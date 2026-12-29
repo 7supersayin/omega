@@ -8,7 +8,7 @@
 
 import type { ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { firstOwnFile, forkOwnScript } from "../module-scope.js";
+import { firstOwnFile, forkOwnScript } from "../module-scope.js"; import { hasHostRules } from "./host-rules.js";
 import { StudioIpc, type StudioIpcChannel, type StudioWorkerLoadStartup, type StudioWorkerStartup } from "./ipc.js";
 import type { StudioParentIpc } from "./attempts.js";
 import type { StudioWorkerProject, StudioWorkerReady, StudioWorkerTarget } from "./messages.js";
@@ -20,7 +20,7 @@ import {
 } from "./launch-policy.js";
 import { studioHostEnvNameClass } from "@omega/studio-protocol";
 import { workerEnvWriteProblem } from "./worker-env.js";
-import { resolveInstalledRuntime, studioProjectRoot } from "./installed-runtime.js";
+import { resolveInstalledRuntime, studioProjectRoot, withinRoot } from "./installed-runtime.js"; import { studioWorkspaceRoot } from "../project/workspace-root.js";
 import {
   consumeLaunchPermit, permitLaunch, prepareLaunchSnapshot, studioBootstrapArgument, studioBootstrapPacket, studioTypeScriptPlan, studioWorkerStdio
 } from "./native-launch.js";
@@ -85,7 +85,7 @@ export interface StudioSessionEnvRevisionCandidate {
   /** The complete environment a worker would start with if the revision were committed. */
   readonly effective: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
-  /** The revision comes from a session key give or forget: the exact name AGENTCC_API_KEY is admitted. */
+  /** The revision comes from a session key give or forget: the exact names AGENTCC_API_KEY and OMEGA_VERTEX_CREDS are admitted. */
   readonly sessionKeys?: boolean;
 }
 
@@ -167,7 +167,20 @@ export interface StudioSpawnedWorker {
 }
 
 const INSPECT_FLAG = /^--(inspect|inspect-brk|inspect-wait|inspect-port|debug-port)(=|$)/;
+
+/**
+ * Worker code runs as this user, so it can signal this host. SIGUSR1 would open Node's inspector on loopback and let it
+ * run code here, with what only the host holds (managed credentials, serve tokens). The host takes the signal instead,
+ * from before its first worker starts; `--inspect` at launch still opens the inspector. Windows has no SIGUSR1.
+ */
+function ignoreInspectorSignal(): void {
+  if (process.platform !== "win32" && !process.listeners("SIGUSR1").includes(inspectorSignalIgnored)) process.on("SIGUSR1", inspectorSignalIgnored);
+}
+
+function inspectorSignalIgnored(): void {}
 const REAP_MS = 5_000;
+/** How long a worker that is let go has until it is killed: its own code can keep it busy. */
+const LEAVE_MS = 1_000;
 /** Stands in for the project of an observed start revoked after ready: no load was sent. Never published (the host is stopped). */
 const REVOKED_UNLOADED_PROJECT: StudioWorkerProject = Object.freeze({
   name: "", root: "", source: "workflow", entries: Object.freeze([]), secretValues: Object.freeze([]), tracing: "off"
@@ -199,13 +212,20 @@ function revoked(stage: StartupStage): StudioLaunchRefusal {
   return new StudioLaunchRefusal("LAUNCH_GENERATION_REVOKED", stage, "host", "generation", "The Studio worker host stopped before this worker was ready.");
 }
 
-/** Kills a child that is still running and waits (bounded) for its actual exit. */
-function reap(child: ChildProcess): Promise<void> {
+/**
+ * Ends a child that is still running and waits (bounded) for its actual exit. Loading a project can start a process of the project's
+ * own (its bridge), and only the worker can end that one: a worker that was told to load is let go, upon which it ends what it
+ * started and exits. It is killed when it does not come to that, and at once when nothing was loaded.
+ */
+function reap(child: ChildProcess, wasLoading: boolean): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise<void>((resolve) => {
+    const kill = (): void => { child.kill("SIGKILL"); };
+    const isLetGo = wasLoading && child.connected;
+    const late = isLetGo ? setTimeout(kill, LEAVE_MS) : undefined;
     const timer = setTimeout(resolve, REAP_MS);
-    child.once("exit", () => { clearTimeout(timer); resolve(); });
-    child.kill("SIGKILL");
+    child.once("exit", () => { clearTimeout(late); clearTimeout(timer); resolve(); });
+    if (isLetGo) child.disconnect(); else kill();
   });
 }
 
@@ -270,7 +290,7 @@ export async function spawnStudioWorker(options: CancellableStudioWorkerSpawnOpt
     );
   }
   const packet = studioBootstrapPacket({
-    generation: host.generation, projectRoot, installedRuntimeDir: installed.installedRuntimeRoot,
+    generation: host.generation, projectRoot, installedRuntimeDir: installed.installedRuntimeRoot, workspaceRoot: withinRoot(installed.installedRuntimeRoot, projectRoot) ? undefined : studioWorkspaceRoot(projectRoot), // a project inside Omega's own checkout needs no more than that
     permittedStartupTokens: [...explicit, ...fromNodeOptions].map(canonicalStartupToken), inspect: options.inspectPort !== undefined
   });
   const snapshot = prepareLaunchSnapshot({
@@ -281,6 +301,7 @@ export async function spawnStudioWorker(options: CancellableStudioWorkerSpawnOpt
   const permit = permitLaunch(snapshot);
   // Check and fork in one synchronous step: nothing can revoke this generation between them.
   consumeLaunchPermit(permit, snapshot, signal, host.stage);
+  ignoreInspectorSignal();
   const child = forkOwnScript(import.meta.url, installed.bootstrapRealpath, snapshot.args, {
     execArgv: [...snapshot.execArgv], env: snapshot.env as NodeJS.ProcessEnv, stdio: [...snapshot.stdio], serialization: "json"
   });
@@ -305,6 +326,7 @@ export async function spawnStudioWorker(options: CancellableStudioWorkerSpawnOpt
   if (observationPlan === undefined) prepare(ipc);
   let observation: StudioObservationSession | undefined;
   let cancelReady: (() => void) | undefined;
+  let wasLoading = false;
   try {
     if (observationPlan !== undefined) prepare(ipc);
     const readyPromise = new Promise<StudioWorkerReady>((resolve, reject) => {
@@ -341,9 +363,10 @@ export async function spawnStudioWorker(options: CancellableStudioWorkerSpawnOpt
       child.once("exit", onExit);
     });
     try {
-      const request = { target: options.target, typescript: typescript.loader, startup } satisfies StudioWorkerLoadStartup & {
+      const request = { target: options.target, typescript: typescript.loader, startup, ...(options.startupMode === "serve" ? { served: true as const } : {}), ...(options.startupMode === "dev" ? { dev: true as const } : {}), ...(hasHostRules() ? { hostRules: true as const } : {}) } satisfies StudioWorkerLoadStartup & {
         readonly target: StudioWorkerTarget; readonly typescript: StudioTypeScriptChoice["loader"];
       };
+      wasLoading = true;
       const load = observation === undefined ? Promise.race([ipc.call("load", request), exitedWhileLoading, aborted]) :
         Promise.race([ipc.call("load", request), exitedWhileLoading]);
       const project = observation === undefined ? await load : await Promise.race([load, observation.failed]);
@@ -355,7 +378,7 @@ export async function spawnStudioWorker(options: CancellableStudioWorkerSpawnOpt
     cancelReady?.();
     observation?.abort(new Error("Studio observation: worker startup failed"));
     ipc.close(error instanceof Error ? error : new Error(String(error)));
-    await reap(child);
+    await reap(child, wasLoading);
     throw error;
   } finally {
     signal.removeEventListener("abort", onAbort!);

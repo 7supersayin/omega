@@ -10,6 +10,7 @@
  * `[label](https://…)`) is applied, and links are scheme-checked — so untrusted spec content cannot inject.
  */
 
+import { notesHtml } from "../facts.js";
 import { DOC_STYLESHEET, docScript } from "./render-chrome.js";
 import type {
   DocBlock,
@@ -73,7 +74,7 @@ ${renderToc(toc, spec.title)}
 <header class="doc-head">
 ${meta.docType !== undefined ? `<p class="kicker">${escapeHtml(meta.docType)}</p>` : ""}
 <h1 class="doc-title">${escapeHtml(spec.title)}</h1>
-${spec.subtitle !== undefined ? `<p class="doc-sub">${renderInline(spec.subtitle)}</p>` : ""}
+${spec.subtitle !== undefined ? `<p class="doc-sub">${renderInline(spec.subtitle)}</p>` : ""}${notesHtml(spec)}
 <div class="doc-meta">${metaBits.join("")}</div>
 </header>
 <div class="body">
@@ -207,7 +208,8 @@ function renderTable(block: DocTableBlock): string {
     .map((row) => `<tr>${row.map((cell) => `<td>${renderInline(cell)}</td>`).join("")}</tr>`)
     .join("");
   const caption = block.caption !== undefined ? `<div class="t-cap">${renderInline(block.caption)}</div>` : "";
-  return `<div class="tw"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>${caption}</div>`;
+  const wide = block.columns.length > 8 ? " wide" : ""; // the printed page has smaller type for it: paper does not scroll
+  return `<div class="tw${wide}"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>${caption}</div>`;
 }
 
 function renderQuote(block: DocQuoteBlock): string {

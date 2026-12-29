@@ -265,7 +265,7 @@ The store decides where memory lives, not what a search returns. Scopes, tenant 
 
 <details><summary>Source</summary>
 
-The four methods of `MemoryStore` (`packages/memory/src/stores/memory.ts:265-295`). The runtime's store is the one you pass, or a new in-process store (`packages/core/src/runtime.ts:2417`). The pgvector search loads the records of the query's scopes and tenant, then admits and ranks them in your process (`packages/memory/src/backends/memory-pgvector.ts:458-482`, `packages/memory/src/backends/memory-pgvector.ts:647-664`).
+The four methods of `MemoryStore` (`packages/memory/src/stores/memory.ts:317-347`). The runtime's store is the one you pass, or a new in-process store (`packages/core/src/runtime.ts:2421`). The pgvector search loads the records of the query's scopes and tenant, then admits and ranks them in your process (`packages/memory/src/backends/memory-pgvector.ts:458-482`, `packages/memory/src/backends/memory-pgvector.ts:647-664`).
 
 Run the test: `support-org.docker.test.ts` runs the two days on a real PostgreSQL with pgvector, through `psql` in the container, and checks that they print what the in-process store prints. It reads back the 7 records; with no embedder, no vector is written. A second test gives the store a small deterministic embedder and `ann` mode. `indexVectors()` writes one vector per handbook rule into a `vector(5)` column with an HNSW index. A question that shares no word with any rule then finds the duplicate-charge rule, and pgvector's own `<=>` operator ranks it first too. Both tests are skipped when no server answers.
 
@@ -334,7 +334,7 @@ Shipping is built the same way, with `track_parcel` and `save_case_note`. The re
 
 <details><summary>Source</summary>
 
-The recall search and its query (`packages/core/src/contexts.ts:243-255`). A routed hop runs with `Continue this task. Handoff context: <reason>`, followed by a blank line and `Original request: <the user's input>`, and the conversation so far, and fails closed on a route that requires approval (`packages/core/src/framework.ts:2007-2025`, `packages/core/src/framework.ts:5135-5163`).
+The recall search and its query (`packages/core/src/contexts.ts:242-254`). A routed hop runs with `Continue this task. Handoff context: <reason>`, followed by a blank line and `Original request: <the user's input>`, and the conversation so far, and fails closed on a route that requires approval (`packages/core/src/framework.ts:2007-2025`, `packages/core/src/framework.ts:5135-5163`).
 
 </details>
 
@@ -510,7 +510,7 @@ A fixed-order team fits a brief whose steps you know in advance. For an investig
 
 <details><summary>Source</summary>
 
-`app.runWorkflow` passes the session, user, org and workspace ids to the runner (`packages/core/src/framework.ts:8102-8115`), which gives them to every agent node's run (`packages/core/src/workflow.ts:3807-3817`).
+`app.runWorkflow` passes the session, user, org and workspace ids to the runner (`packages/core/src/framework.ts:8102-8115`), which gives them to every agent node's run (`packages/core/src/workflow.ts:3810-3820`).
 
 </details>
 
@@ -816,7 +816,7 @@ Triage and billing each ran once, each with its own run and trace id. Billing's 
 export function liveProvider(env: NodeJS.ProcessEnv = process.env): ModelProvider {
   const spec = env.OMEGA_LIVE_MODEL;
   if (spec === undefined || !spec.includes(":")) {
-    throw new Error("Set OMEGA_LIVE_MODEL=<vendor:model>, for example openai:gpt-4o-mini.");
+    throw new Error("Set OMEGA_LIVE_MODEL=<vendor:model>, for example openai:gpt-6-luna.");
   }
   const vendor = spec.slice(0, spec.indexOf(":"));
   const model = spec.slice(spec.indexOf(":") + 1);
@@ -870,7 +870,7 @@ Without `DATABASE_URL`, memory stays in the process for both days; with it, memo
 <!-- tab: OpenAI -->
 ```text title="Not run by CI: calls OpenAI"
 export OPENAI_API_KEY="<your OpenAI API key>"
-OMEGA_LIVE_MODEL=openai:gpt-4o-mini node --import tsx examples/docs/showcases/support-org/scenario.ts
+OMEGA_LIVE_MODEL=openai:gpt-6-luna node --import tsx examples/docs/showcases/support-org/scenario.ts
 ```
 <!-- tab: Anthropic -->
 ```text title="Not run by CI: calls Anthropic"
@@ -926,7 +926,7 @@ The manager in `scenario.ts` approves no matter what the brief recommends, becau
 
 <details><summary>Source</summary>
 
-`thoughtSignatureFallback` sends the placeholder for a replayed call that has no signature, and is meant only for Gemini endpoints (`packages/core/src/models.ts:873-883`). A replayed call keeps the signature captured from Gemini's reply and gets the placeholder only when it has none (`packages/core/src/models.ts:8161-8171`). `createProviderFromModel` builds the `google:` route without it (`packages/core/src/models.ts:7221-7237`); the Vertex AI provider turns it on (`packages/core/src/vertex-auth.ts:285`). An empty `reasoningEffort` sends a thinking budget of 0 instead of a reasoning effort (`packages/core/src/vertex-auth.ts:264-272`).
+`thoughtSignatureFallback` sends the placeholder for a replayed call that has no signature, and is meant only for Gemini endpoints (`packages/core/src/models.ts:883-893`). A replayed call keeps the signature captured from Gemini's reply and gets the placeholder only when it has none (`packages/core/src/models.ts:8265-8275`). `createProviderFromModel` builds the `google:` route without it (`packages/core/src/models.ts:7263-7279`); the Vertex AI provider turns it on (`packages/core/src/vertex-auth.ts:285`). An empty `reasoningEffort` sends a thinking budget of 0 instead of a reasoning effort (`packages/core/src/vertex-auth.ts:264-272`).
 
 </details>
 

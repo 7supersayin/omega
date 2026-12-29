@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { collectSkillInventory, renderSkillInventory } from "./skill-inventory.js";
+import { chatSkillNotes } from "./chat-skill-notes.js";
+import { writeSkillLock } from "./chat/skill-files.js";
 import {
   createEd25519SkillVerifier,
   createSecretPatternSkillScan,
@@ -36,6 +38,9 @@ import {
 export interface SkillCommandIo {
   readonly stdout?: Pick<NodeJS.WriteStream, "write">;
   readonly stderr?: Pick<NodeJS.WriteStream, "write">;
+  /** Workspace and environment seams for the lock command. */
+  readonly cwd?: string;
+  readonly env?: NodeJS.ProcessEnv;
   /** Optional injected signature verifier (for testing). When absent the presence-only check applies. */
   readonly verifySignature?: OmegaSkillVerificationOptions["verifySignature"];
 }
@@ -45,13 +50,18 @@ function hasFlag(args: readonly string[], flag: string): boolean {
 }
 
 const HELP = [
-  "omega skill <list|verify>",
+  "omega skill <list|lock|verify>",
   "",
   "omega skill list [--capability-pack-store <path>] [--learning-skill-store <path>] [--json]",
   "",
   "  Lists every skill this install can see: skills carried by installed capability packs,",
   "  skills recorded in the skill store, and skills this project declares in",
   "  omega.capabilities.json. Sources that are absent are named as absent, never hidden.",
+  "",
+  "omega skill lock [--json]",
+  "",
+  "  Records the current project SKILL.md folders in skills-lock.json (version 2).",
+  "  Later loads compare every locked folder with its computedHash and withhold drift.",
   "",
   "omega skill verify <artifact.json> [--public-key <publisher.pem>] [--no-require-signature] [--allow-unverified] [--json]",
   "",
@@ -74,12 +84,14 @@ const HELP = [
 ].join("\n");
 
 /** `omega skill list` — the honest inventory over every source a skill can come from. */
-async function skillList(args: readonly string[], out: Pick<NodeJS.WriteStream, "write">): Promise<number> {
+async function skillList(args: readonly string[], io: SkillCommandIo, out: Pick<NodeJS.WriteStream, "write">, err: Pick<NodeJS.WriteStream, "write">): Promise<number> {
   const valueAfter = (flag: string): string | undefined => {
     const index = args.indexOf(flag);
     return index >= 0 && index + 1 < args.length ? args[index + 1] : undefined;
   };
+  const cwd = io.cwd ?? process.cwd();
   const inventory = await collectSkillInventory({
+    cwd,
     ...(valueAfter("--capability-pack-store") !== undefined
       ? { capabilityPackStore: valueAfter("--capability-pack-store")! }
       : {}),
@@ -90,10 +102,27 @@ async function skillList(args: readonly string[], out: Pick<NodeJS.WriteStream, 
   });
   if (hasFlag(args, "--json")) {
     out.write(`${JSON.stringify({ count: inventory.skills.length, ...inventory }, null, 2)}\n`);
-    return 0;
+  } else {
+    out.write(`${renderSkillInventory(inventory)}\n`);
   }
-  out.write(`${renderSkillInventory(inventory)}\n`);
+  for (const line of await chatSkillNotes(cwd, io.env ?? process.env)) err.write(`omega skill list: ${line}\n`);
   return 0;
+}
+
+async function skillLock(args: readonly string[], io: SkillCommandIo, out: Pick<NodeJS.WriteStream, "write">, err: Pick<NodeJS.WriteStream, "write">): Promise<number> {
+  try {
+    const result = await writeSkillLock({ workspaceRoot: io.cwd ?? process.cwd() });
+    if (hasFlag(args, "--json")) {
+      out.write(`${JSON.stringify({ version: 2, file: result.file, skills: result.skills, skipped: result.skipped }, null, 2)}\n`);
+    } else {
+      out.write(`✓ recorded ${result.skills} skill${result.skills === 1 ? "" : "s"} in ${result.file}\n`);
+      for (const skip of result.skipped) out.write(`  not recorded ${skip.name || "(unnamed)"}: ${skip.reason}\n`);
+    }
+    return 0;
+  } catch (error) {
+    err.write(`skill lock: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 2;
+  }
 }
 
 export async function skillCommand(
@@ -111,12 +140,16 @@ export async function skillCommand(
   }
 
   if (sub === "list" || sub === "ls") {
-    return await skillList(args.slice(1), out);
+    return await skillList(args.slice(1), io, out, err);
+  }
+
+  if (sub === "lock") {
+    return await skillLock(args.slice(1), io, out, err);
   }
 
   if (sub !== "verify") {
     const target = sub.toLowerCase();
-    const candidates = ["list", "verify", "help"] as const;
+    const candidates = ["list", "lock", "verify", "help"] as const;
     let best: string | undefined;
     let bestDist = 3;
     for (const candidate of candidates) {
@@ -136,7 +169,7 @@ export async function skillCommand(
       }
     }
     const hint = best !== undefined ? ` Did you mean "${best}"?` : "";
-    err.write(`Unknown skill subcommand: ${maskEchoedSpan(sub)}.${hint} Try: omega skill list · omega skill verify <artifact.json>\n`);
+    err.write(`Unknown skill subcommand: ${maskEchoedSpan(sub)}.${hint} Try: omega skill list · omega skill lock · omega skill verify <artifact.json>\n`);
     return 1;
   }
 
@@ -175,7 +208,7 @@ export async function skillCommand(
   // --- Load and parse ---
   let raw: string;
   try {
-    raw = await readFile(artifactPath, "utf8");
+    raw = await readTextFile(artifactPath);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     err.write(`skill verify: cannot read file '${maskEchoedSpan(artifactPath)}': ${maskCaughtErrorText(e, msg)}\n`);
@@ -227,20 +260,21 @@ export async function skillCommand(
   // artifact passed. Without one the signature is merely present, and the verdict must not say otherwise.
   const signatureVerified = result.ok && signed && verifySignature !== undefined;
 
+  const say = (text: string) => out.write(wrapOutside(text, terminalColumns()));
   if (json) {
     out.write(JSON.stringify({ ...result, signatureVerified }) + "\n");
   } else if (result.ok && signed && verifySignature === undefined) {
-    out.write(
-      `skill artifact '${typedArtifact.skill?.name ?? artifactPath}' passed checks; ` +
+    say(
+      `skill artifact '${consentText(String(typedArtifact.skill?.name ?? artifactPath))}' passed checks; ` +
         "signature present, NOT cryptographically verified (set OMEGA_SKILL_SIGNING_KEY or pass --public-key)\n"
     );
   } else if (result.ok) {
-    out.write(
-      `skill artifact '${typedArtifact.skill?.name ?? artifactPath}' verified OK\n`
+    say(
+      `skill artifact '${consentText(String(typedArtifact.skill?.name ?? artifactPath))}' verified OK\n`
     );
   } else {
-    out.write(
-      `skill artifact '${typedArtifact.skill?.name ?? artifactPath}' BLOCKED: ${result.blockedReason}\n`
+    say(
+      `skill artifact '${consentText(String(typedArtifact.skill?.name ?? artifactPath))}' BLOCKED: ${consentText(String(result.blockedReason), 1000)}\n`
     );
   }
 
@@ -253,3 +287,7 @@ export async function skillCommand(
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { maskCaughtErrorText, maskEchoedSpan } from "./environment-variable-name.js";
+import { consentText, terminalColumns, wrapOutside } from "./consent-text.js";
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readTextFile } from "./json-file.js";

@@ -1,22 +1,17 @@
 import { isNonPublicHostname, type ToolCall, type ToolDefinition } from "@omega/core";
 import { ownField, regExpTest, splitLiteral } from "../own-fields.js";
+import { carriesKey } from "./key-in-address.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 
 /**
  * Environment variable naming explicit public hostnames (comma- or whitespace-separated,
  * supporting exact hosts like `docs.futureagi.com` and wildcard prefixes like `*.futureagi.com`)
- * that `web_fetch` / `web_fetch_many` may contact in `omega chat` without first asking the operator.
+ * that `web_fetch`, `web_fetch_many`, and `video_transcript` may contact in `omega chat` without first asking the operator.
  */
 export const OMEGA_WEB_FETCH_ALLOWED_DOMAINS_ENV = "OMEGA_WEB_FETCH_ALLOWED_DOMAINS";
 export const OMEGA_CHAT_ALLOWED_FETCH_DOMAINS_ENV = "OMEGA_CHAT_ALLOWED_FETCH_DOMAINS";
 
 const SENSITIVE_QUERY_KEY_RE = /^(?:token|secret|api[_-]?key|apikey|access[_-]?token|auth|authorization|password|passwd|pwd|credential|session|cookie|key|bearer|private[_-]?key)$/i;
-const KNOWN_SECRET_PREFIX_RE = /(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})/i;
-const HAS_LOWER_RE = /[a-z]/;
-const HAS_UPPER_RE = /[A-Z]/;
-const HAS_DIGIT_RE = /\d/;
-const HAS_SYMBOL_RE = /[^A-Za-z0-9]/;
-const LONG_HEX_OR_B64_RE = /^[A-Fa-f0-9]{24,}$|^[A-Za-z0-9+/_-]{28,}={0,2}$/;
 
 export interface WebFetchEgressTarget {
   readonly rawUrl: string;
@@ -24,6 +19,8 @@ export interface WebFetchEgressTarget {
   /** The URL scheme with its colon (`https:`), as `URL.protocol` gives it. */
   readonly protocol?: string;
   readonly pathname?: string;
+  /** What stands behind the `#`. The browser that opens a page hands it to the page, and a reading service gets the whole address. */
+  readonly fragment?: string;
   readonly queryEntries: readonly (readonly [string, string])[];
   readonly unparseable?: boolean;
 }
@@ -38,7 +35,7 @@ export interface WebFetchEgressAssessment {
 }
 
 export function isWebFetchToolName(name: string): boolean {
-  return name === "web_fetch" || name === "web_fetch_many";
+  return name === "web_fetch" || name === "web_fetch_many" || name === "video_transcript";
 }
 
 export function parseWebFetchAllowedDomains(
@@ -79,35 +76,6 @@ export function hostMatchesWebFetchAllowlist(host: string, allowlist: readonly s
   return false;
 }
 
-function shannonEntropy(value: string): number {
-  const counts = new Map<string, number>();
-  for (const ch of value) {
-    counts.set(ch, (counts.get(ch) ?? 0) + 1);
-  }
-  let entropy = 0;
-  for (const count of counts.values()) {
-    const p = count / value.length;
-    entropy -= p * Math.log2(p);
-  }
-  return entropy;
-}
-
-function looksLikeHighEntropyPayload(value: string): boolean {
-  const trimmed = value.trim();
-  if (trimmed.length < 12) return false;
-  if (regExpTest(KNOWN_SECRET_PREFIX_RE, trimmed)) return true;
-  if (trimmed.length >= 24 && regExpTest(LONG_HEX_OR_B64_RE, trimmed) && shannonEntropy(trimmed) >= 3.2) {
-    return true;
-  }
-  if (trimmed.length >= 16) {
-    const classes = [HAS_LOWER_RE, HAS_UPPER_RE, HAS_DIGIT_RE, HAS_SYMBOL_RE].filter((re) => regExpTest(re, trimmed)).length;
-    if (classes >= 3 && regExpTest(HAS_DIGIT_RE, trimmed) && shannonEntropy(trimmed) >= 3.3) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function parseSingleWebFetchTarget(rawUrl: unknown, rawQuery: unknown): WebFetchEgressTarget {
   const queryEntries: [string, string][] = [];
   if (rawQuery !== null && typeof rawQuery === "object" && !Array.isArray(rawQuery)) {
@@ -131,6 +99,7 @@ function parseSingleWebFetchTarget(rawUrl: unknown, rawQuery: unknown): WebFetch
       host: parsed.hostname.toLowerCase(),
       protocol: parsed.protocol,
       pathname: parsed.pathname,
+      ...(parsed.hash.length > 1 ? { fragment: parsed.hash.slice(1) } : {}),
       queryEntries
     };
   } catch {
@@ -157,14 +126,15 @@ export function extractWebFetchTargets(toolName: string, args: unknown): readonl
       return parseSingleWebFetchTarget(ownField(item as Record<string, unknown>, "url"), ownField(item as Record<string, unknown>, "query"));
     });
   }
+  if (toolName === "video_transcript") {
+    return [parseSingleWebFetchTarget(ownField(args as Record<string, unknown>, "url"), undefined)];
+  }
   return [];
 }
 
 /**
- * Why Omega's own fetcher will refuse this target whatever the operator answers (a non-http(s)
- * scheme, or a loopback, private, link-local or metadata host), or `undefined` when it may fetch it.
- * The wording matches the fetcher's own refusal. An injected `fetch` owns its destination policy, so
- * callers apply this only when the native fetcher runs.
+ * Why Omega's own fetcher refuses this target whatever the operator answers (a non-http(s) scheme, or a loopback,
+ * private, link-local or metadata host), or `undefined` when it may fetch it. An injected `fetch` owns its own policy.
  */
 export function webFetchTargetRefusal(target: WebFetchEgressTarget): string | undefined {
   if (target.unparseable === true || target.protocol === undefined) return undefined;
@@ -173,18 +143,26 @@ export function webFetchTargetRefusal(target: WebFetchEgressTarget): string | un
   return undefined;
 }
 
+/** So long an address is asked about before each of its parts is looked at. */
+const LONGEST_ADDRESS = 8_000;
+
 export function targetHasHighEntropyOrSensitivePayload(target: WebFetchEgressTarget): boolean {
-  for (const [key, value] of target.queryEntries) {
+  const fragment = ownField(target, "fragment");
+  const inQuery = target.queryEntries.reduce((sum, [key, value]) => sum + key.length + value.length, 0);
+  if ((target.pathname?.length ?? 0) + (fragment?.length ?? 0) + inQuery > LONGEST_ADDRESS) return true;
+  const inFragment = fragment === undefined ? [] : [...new URLSearchParams(fragment)];
+  for (const [key, value] of [...target.queryEntries, ...inFragment]) {
     if (regExpTest(SENSITIVE_QUERY_KEY_RE, key) && value.trim().length >= 6) {
       return true;
     }
-    if (looksLikeHighEntropyPayload(value)) {
+    if (carriesKey(value) || carriesKey(key)) {
       return true;
     }
   }
   if (target.pathname !== undefined) {
-    for (const segment of splitLiteral(target.pathname, "/")) {
-      if (looksLikeHighEntropyPayload(segment)) {
+    const segments = splitLiteral(target.pathname, "/");
+    for (const [at, segment] of segments.entries()) {
+      if (carriesKey(segment, at === segments.length - 1)) {
         return true;
       }
     }
@@ -192,8 +170,15 @@ export function targetHasHighEntropyOrSensitivePayload(target: WebFetchEgressTar
   return false;
 }
 
+/** Whether something in the address looks like a key or a password, also in front of an `@`. */
+export function addressHoldsSecret(address: string): boolean {
+  if (!URL.canParse(address)) return false;
+  const { username, password } = new URL(address);
+  return password !== "" || carriesKey(username) || targetHasHighEntropyOrSensitivePayload(parseSingleWebFetchTarget(address, undefined));
+}
+
 /**
- * Evaluate whether a `web_fetch` / `web_fetch_many` call requires operator approval before contacting
+ * Evaluate whether a `web_fetch`, `web_fetch_many`, or `video_transcript` call requires operator approval before contacting
  * a public host. Prevents prompt-injected data exfiltration in trusted directories.
  */
 export function assessWebFetchEgress(

@@ -1,5 +1,6 @@
-import type { Message, RunOutput } from "@omega/core";
+import { OmegaRuntime, ProviderRegistry, ToolRegistry, type Message, type RunOutput, type ToolApprovalDecision } from "@omega/core";
 import { describe, expect, it } from "vitest";
+import { approvalDeclineReason } from "./approval-decline-copy.js";
 import { createPlanSlashCommand } from "./plan-surface.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 import type { ChatPlanStepConfirm } from "../chat-plan.js";
@@ -22,6 +23,8 @@ function createHarness(input: {
   readonly workflowReceipt?: ChatWorkflowTurnReceipt;
   readonly planText?: string;
   readonly stepToolResults?: (stepTurn: number) => RunOutput["toolResults"];
+  /** Why the turn of a step was stopped before it finished. */
+  readonly stepStopped?: (stepTurn: number) => string | undefined;
 } = {}): {
   readonly out: ReturnType<typeof capture>;
   readonly prompts: readonly string[];
@@ -41,11 +44,13 @@ function createHarness(input: {
     runModel: async (modelInput) => {
       prompts.push(modelInput);
       const isStep = modelInput.includes("Execute ONLY this step");
-      return runOutput({
+      const stopped = isStep ? input.stepStopped?.(prompts.length - 1) : undefined;
+      const output = runOutput({
         id: `run-${prompts.length}`,
         content: isStep ? `completed ${prompts.length}` : input.planText ?? planText(),
         ...(isStep && input.stepToolResults !== undefined ? { toolResults: input.stepToolResults(prompts.length - 1) } : {})
       });
+      return stopped === undefined ? output : { ...output, noProgress: { message: stopped } };
     },
     confirmStep: async (request) => {
       confirmations.push(request);
@@ -89,6 +94,25 @@ function jsonLines(output: string): unknown[] {
 }
 
 describe("plan slash surface", () => {
+  it("leaves the goal once in the notes as it was typed, and no prompt made from it", async () => {
+    const typed: (string | undefined)[] = [];
+    const command = createPlanSlashCommand({
+      io: { stdout: capture().stdout },
+      json: false,
+      getHistory: () => [],
+      runModel: async (prompt, _history, notes) => {
+        typed.push(notes?.typedInput);
+        return runOutput({ id: `run-${typed.length}`, content: prompt.includes("Execute ONLY this step") ? "did it" : planText() });
+      },
+      confirmStep: async () => "approved",
+      persistTranscript: async () => undefined
+    });
+    await command.run("/plan wire three lane breakdown", {});
+    expect(typed).toEqual(["wire three lane breakdown", "", ""]);
+    await command.run("/plan wire it again --draft", {});
+    expect(typed.at(-1)).toBe("wire it again");
+  });
+
   it("threads workflow cockpit evidence through plan prompts, JSON receipts, gated steps, and persistence", async () => {
     const h = createHarness({ workflowReceipt: planWorkflowReceipt() });
 
@@ -135,6 +159,7 @@ describe("plan slash surface", () => {
     });
     expect(JSON.stringify(h.persisted[0])).toContain("[plan step 1] Inspect plan route evidence");
     expect(JSON.stringify(h.persisted[0])).toContain("[plan step 2] Wire task distribution planner");
+    expect(h.persisted[0]!.filter((row) => row.role === "user").map((row) => row.metadata)).toEqual([{ omegaSyntheticTurn: "plan-step" }, { omegaSyntheticTurn: "plan-step" }]);
   });
 
   it("prints workflow cockpit evidence in human plan output", async () => {
@@ -192,7 +217,73 @@ describe("plan slash surface", () => {
     expect(execution.planExecution.steps[0]?.toolCalls).toEqual({ ok: 0, failed: 1 });
     expect(execution.planExecution.steps[1]?.toolCalls).toEqual({ ok: 1, failed: 1 });
   });
+
+  describe("a step that was stopped for going in circles", () => {
+    const STOPPED = "The run was stopped before it finished: the model made the same book_room call 16 times.";
+    // Step 3 does not build on step 1, so it runs unless the plan ends there.
+    const step = (title: string, dependsOn: number[]) => ({ title, intent: title, risk: "low", reversible: true, dependsOn });
+    const plan = JSON.stringify({ steps: [step("book", []), step("look", []), step("tell", [2])] });
+    const runsStepOne = async (booking: ToolApprovalDecision | Error, stopped: boolean) => {
+      const booked = await bookResults(booking);
+      const h = createHarness({
+        planText: plan,
+        stepToolResults: (stepTurn) => (stepTurn === 1 ? booked : [{ id: "t", name: "file_read", ok: true, content: "ok" }]),
+        stepStopped: (stepTurn) => (stopped && stepTurn === 1 ? STOPPED : undefined)
+      });
+      await h.run("/plan --json book and tell");
+      const { planExecution } = jsonLines(h.out.text())[1] as { planExecution: { aborted: boolean; steps: Array<{ status: string }> } };
+      return { aborted: planExecution.aborted, steps: planExecution.steps.map(({ status }) => status) };
+    };
+    const stopsStepOne = (booking: ToolApprovalDecision | Error) => runsStepOne(booking, true);
+
+    it.each(["Booking declined: the room is taken", "The booking was not confirmed."])("is failed when its tool says %s", async (says) => {
+      expect(await stopsStepOne(new Error(says))).toEqual({ aborted: false, steps: ["failed", "verified", "verified"] });
+      // A step that the model ended by itself is judged as it always was.
+      expect(await runsStepOne(new Error(says), false)).toEqual({ aborted: true, steps: ["denied", "verified"] });
+    });
+
+    it.each(["denied", "timed_out", undefined] as const)("is denied and ends the plan when a call in it was not approved (%s)", async (cause) => {
+      const reason = approvalDeclineReason("this tool request", cause, "Declined: high-risk tool request not confirmed.");
+      const decision = { approved: false, reason, ...(cause !== undefined ? { metadata: { declineCause: cause } } : {}) };
+      expect(await stopsStepOne(decision)).toEqual({ aborted: true, steps: ["denied", "verified"] });
+    });
+
+    it("is denied and ends the plan when its tool failed because the person denied what it asked for", async () => {
+      const says = `the tests were not approved, so they did not run: ${approvalDeclineReason("the tests", "denied", "")}`;
+      expect(await stopsStepOne(new Error(says))).toEqual({ aborted: true, steps: ["denied", "verified"] });
+    });
+  });
 });
+
+/** What the runtime records for a call of `book_room` that was not approved, or that ran and failed. */
+async function bookResults(booking: ToolApprovalDecision | Error): Promise<RunOutput["toolResults"]> {
+  let asked = 0;
+  const runtime = new OmegaRuntime({
+    providers: new ProviderRegistry().register({
+      id: "scripted",
+      supports: ["text"],
+      generate: async () => {
+        asked += 1;
+        return asked === 1 ? { content: "", toolCalls: [{ id: "call-1", name: "book_room", arguments: {} }] } : { content: "done" };
+      }
+    }),
+    tools: new ToolRegistry().register({
+      name: "book_room",
+      description: "Book a room",
+      inputSchema: { type: "object", properties: {} },
+      annotations: { readOnly: false, approval: { mode: "always" } },
+      execute: async () => {
+        throw booking;
+      }
+    }),
+    maxTurns: 3,
+    approveTool: () => (booking instanceof Error ? { approved: true } : booking)
+  });
+  const agent = { id: "plan-step", name: "Plan step", model: "scripted", instructions: "Book a room.", tools: ["book_room"], sandbox: { mode: "none" as const } };
+  const { toolResults } = await runtime.run(agent, { input: "book" });
+  expect(toolResults).toEqual([expect.objectContaining({ name: "book_room", ok: false, error: booking instanceof Error ? booking.message : booking.reason })]);
+  return toolResults;
+}
 
 function planText(): string {
   return [

@@ -102,8 +102,8 @@ import {
   type WorkflowEvalSuiteRecordCreateInput,
   type WorkflowEvalSuiteRecordFilter
 } from "./eval-registry.js";
-import { createId } from "./id.js";
-import { runWithColdInitRetry } from "./sqlite-brain-memory.js";
+import { createId, nowIso } from "./id.js";
+import { runWithColdInitRetry } from "./sqlite-brain-memory.js"; import { checkpointSqliteWal } from "./sqlite-wal-checkpoint.js"; import { compressWorkflowCheckpoints } from "./workflow-checkpoint-delta.js";
 import { createLearningItem, isLearningItem, learningStoreWriteGate, type LearningStore, type LearningStoreOptions } from "./learning.js"; import { stripErrorDerivedTrendGroupKey } from "./learning-trend-key.js";
 import {
   filterModelRoutePolicyDriftWorkerRuns,
@@ -305,7 +305,7 @@ export class SqliteMemoryStore implements MemoryConnector {
   async [Symbol.for("omega.memory.applyDreamRollback")](patch: {
     readonly deleteIds: readonly string[];
     readonly restoreUpdated: readonly { readonly id: string; readonly before: MemoryRecord; readonly afterSha256?: string }[];
-    readonly restorePurged: readonly MemoryRecord[];
+    readonly restorePurged: readonly MemoryRecord[]; readonly erasuresOfDream?: Readonly<Record<string, number>>;
   }): Promise<{ readonly skippedRecordIds: readonly string[] }> {
   for (const id of patch.deleteIds) memoryCallId(id, "applyDreamRollback", "record id"); // the one boundary, before any statement
   for (const item of patch.restoreUpdated) memoryCallId(item.id, "applyDreamRollback", "record id");
@@ -341,8 +341,8 @@ export class SqliteMemoryStore implements MemoryConnector {
         this.db.prepare("DELETE FROM omega_memory WHERE id = ?").run(item.id);
         this.insertMemoryRecord(item.before);
       }
-      for (const rec of patch.restorePurged) {
-        if (this.memoryRecord(rec.id) !== undefined) {
+      const counts = sqliteErasureCounts(this.db), isErased = this.db.prepare("SELECT 1 FROM omega_memory_erased_ids WHERE id = ? LIMIT 1"); for (const rec of patch.restorePurged) {
+        if (this.memoryRecord(rec.id) !== undefined || (isErased.get(rec.id) !== undefined && ownField(patch.erasuresOfDream ?? {}, rec.id) !== (counts.get(rec.id) ?? 0))) { // erased by somebody other than the dream
           skipped.push(rec.id);
           continue;
         }
@@ -1575,14 +1575,14 @@ export class SqliteDurableRunStore implements DurableRunStore {
   }
 
   async get(id: string): Promise<DurableRunRecord | undefined> {
-    const row = this.db.prepare("SELECT payload_json FROM omega_durable_runs WHERE id = ?").get(id);
+    const row = this.db.prepare("SELECT payload_json, updated_at FROM omega_durable_runs WHERE id = ?").get(id);
     return row === undefined || row === null ? undefined : durableRunRecordFromRow(row);
   }
 
   async list(status?: DurableRunStatus): Promise<DurableRunRecord[]> {
     const rows = status === undefined
-      ? this.db.prepare("SELECT payload_json FROM omega_durable_runs ORDER BY created_at ASC, rowid ASC").all()
-      : this.db.prepare("SELECT payload_json FROM omega_durable_runs WHERE status = ? ORDER BY created_at ASC, rowid ASC").all(status);
+      ? this.db.prepare("SELECT payload_json, updated_at FROM omega_durable_runs ORDER BY created_at ASC, rowid ASC").all()
+      : this.db.prepare("SELECT payload_json, updated_at FROM omega_durable_runs WHERE status = ? ORDER BY created_at ASC, rowid ASC").all(status);
     return rows.map(durableRunRecordFromRow);
   }
 
@@ -1614,13 +1614,19 @@ export class SqliteDurableRunStore implements DurableRunStore {
   }
 
   async heartbeat(id: string, expectedStartedAt: string | undefined): Promise<DurableRunRecord> {
-    return this.transaction(() => {
-      const current = this.requireRunSync(id);
-      if (current.status !== "running" || current.startedAt !== expectedStartedAt) return current;
-      const record = patchDurableRunRecord(current, {});
-      this.saveRecord(record);
-      return record;
-    });
+    const updatedAt = nowIso();
+    if (expectedStartedAt === undefined) {
+      this.db
+        .prepare("UPDATE omega_durable_runs SET updated_at = ? WHERE id = ? AND status = 'running' AND started_at IS NULL")
+        .run(updatedAt, id);
+    } else {
+      this.db
+        .prepare("UPDATE omega_durable_runs SET updated_at = ? WHERE id = ? AND status = 'running' AND started_at = ?")
+        .run(updatedAt, id, expectedStartedAt);
+    }
+    // The conditional update is the claim fence. Re-read the row so a superseded worker receives the
+    // current claim, while a successful heartbeat sees the liveness column rather than stale JSON.
+    return this.requireRunSync(id);
   }
 
   async claim(id: string, patch: DurableRunPatch, expectedStatus?: DurableRunStatus): Promise<DurableRunClaimResult> {
@@ -1655,7 +1661,7 @@ export class SqliteDurableRunStore implements DurableRunStore {
   async createIfAbsent(run: DurableRunCreate, isDuplicate: DurableRunDuplicateCheck): Promise<DurableRunRecord | undefined> {
     return this.transaction(() => {
       const records = this.db
-        .prepare("SELECT payload_json FROM omega_durable_runs ORDER BY created_at ASC, rowid ASC")
+        .prepare("SELECT payload_json, updated_at FROM omega_durable_runs ORDER BY created_at ASC, rowid ASC")
         .all()
         .map(durableRunRecordFromRow);
       if (isDuplicate(records)) {
@@ -1672,7 +1678,7 @@ export class SqliteDurableRunStore implements DurableRunStore {
   }
 
   private requireRunSync(id: string): DurableRunRecord {
-    const row = this.db.prepare("SELECT payload_json FROM omega_durable_runs WHERE id = ?").get(id);
+    const row = this.db.prepare("SELECT payload_json, updated_at FROM omega_durable_runs WHERE id = ?").get(id);
     if (row === undefined || row === null) {
       throw new Error(`Durable run not found: ${id}`);
     }
@@ -2086,7 +2092,7 @@ export class SqliteWorkflowRunStore implements WorkflowRunStore {
   }
 
   private saveRecord(record: WorkflowRunRecord, preserveDeltaCheckpoints = false): void {
-    const payload = workflowRunRecordToJson(record);
+    const payload = workflowRunRecordToJson(workflowRunRecordAsStored(this, record));
     this.transaction(() => {
       if (!preserveDeltaCheckpoints) {
         this.db.prepare("DELETE FROM omega_workflow_run_checkpoints WHERE run_id = ?").run(record.id);
@@ -3247,11 +3253,16 @@ function appProofBundleRecordFromRow(row: unknown): AppProofBundleRecord {
 }
 
 function durableRunRecordFromRow(row: unknown): DurableRunRecord {
-  const value = JSON.parse(stringColumn(asRow(row), "payload_json")) as unknown;
+  const columns = asRow(row);
+  const value = JSON.parse(stringColumn(columns, "payload_json")) as unknown;
   if (!isDurableRunRecord(value)) {
     throw new Error("SQLite durable run payload is invalid.");
   }
-  return durableRunRecordToJson(withoutDurableRunSignal(value));
+  const persisted = withoutDurableRunSignal(value); // fresh from JSON.parse and owned by this call: no second JSON round trip
+  return {
+    ...persisted,
+    ...(typeof columns.updated_at === "string" ? { updatedAt: columns.updated_at } : {})
+  };
 }
 
 function durableTaskJournalRecordFromRow(row: unknown): OmegaDurableTaskJournalRecord {
@@ -3267,7 +3278,15 @@ function workflowRunRecordFromRow(row: unknown): WorkflowRunRecord {
   if (!isWorkflowRunRecord(value)) {
     throw new Error("SQLite workflow run payload is invalid.");
   }
-  return workflowRunRecordToJson(normalizeWorkflowRunRecord(value));
+  // Parsed just now: it is JSON already and nobody else holds it, so neither its events nor the whole are copied again. For a
+  // run with a large result those copies took several times as long as reading it.
+  const events: unknown = value.streamEvents;
+  const record = normalizeWorkflowRunRecord({ ...value, streamEvents: [] });
+  return { ...record, streamEvents: Array.isArray(events) ? events.filter(isStoredEvent) : [] };
+}
+
+function isStoredEvent(event: unknown): event is JsonObject {
+  return typeof event === "object" && event !== null && !Array.isArray(event);
 }
 
 function durableRunRecordToJson(record: DurableRunRecord): DurableRunRecord {
@@ -3969,31 +3988,6 @@ function scrubErasedRecordFromSqliteSnapshotEntries(db: SqliteDatabase, memoryId
     rewritten += 1;
   }
   return rewritten;
-}
-
-/**
- * C3: fold the WAL into the main file and empty it, retrying a checkpoint a reader blocks with a short backoff for up to `waitMs`
- * (the busy timeout is lifted for the attempts, so the wait stays bounded). True when the checkpoint completed: not busy, and every
- * frame of the log checkpointed (an in-memory database answers -1 for both).
- */
-function checkpointSqliteWal(db: SqliteDatabase, waitMs = 2_000): boolean {
-  const timeout = Number((db.prepare("PRAGMA busy_timeout;").get() as { timeout?: unknown } | undefined)?.timeout ?? 0);
-  const pause = new Int32Array(new SharedArrayBuffer(4)), deadline = performance.now() + waitMs;
-  db.exec("PRAGMA busy_timeout = 0;");
-  try {
-    for (let delay = 10; ; delay = Math.min(delay * 2, 200)) {
-      try {
-        const row = db.prepare("PRAGMA wal_checkpoint(TRUNCATE);").get() as { busy?: unknown; log?: unknown; checkpointed?: unknown } | undefined;
-        if (row !== undefined && Number(row.busy) === 0 && Number(row.log) === Number(row.checkpointed)) return true;
-      } catch {
-        // a locked database: retried below, and reported as a residual when the wait runs out
-      }
-      if (performance.now() >= deadline) return false;
-      Atomics.wait(pause, 0, 0, delay);
-    }
-  } finally {
-    db.exec(`PRAGMA busy_timeout = ${Number.isFinite(timeout) && timeout >= 0 ? Math.trunc(timeout) : 0};`);
-  }
 }
 
 /** The open's rebuild and the clear of the index-dirty marker, in one `BEGIN IMMEDIATE`: a delete another connection commits between them would otherwise have its mark cleared while its boundary keys stay in the index. */
@@ -4953,4 +4947,55 @@ async function findLiveSqliteMemoryStore(
   };
   const listed = await memoryCallerList(opts, load, tenancy, scope);
   return applySqliteBoundedLiveWindow(listed, page);
+}
+
+// Declared last so the lines above keep their numbers (docs cite them).
+
+/** The options {@link openSqliteWorkflowRunStore} takes: the shared SQLite options, plus how saved runs store their checkpoints. */
+export interface SqliteWorkflowRunStoreOptions extends SqliteStoreOptions {
+  /**
+   * How `save`, `saveIf` and `saveIfOwned` write a run's checkpoints into its row. `"full"` writes every checkpoint
+   * whole, as `SqliteWorkflowRunStore.open` does. `"delta"` writes the first checkpoint whole and each later one as
+   * its change from the one before, the encoding the file and Postgres workflow run stores already use: each step is
+   * stored once and a node's output only when it changes, but other state, such as state channels, is copied whole into
+   * every checkpoint. A run whose state is mostly node outputs and steps gets a row many times smaller and a save many
+   * times faster. Reads decode both forms, so one file can hold both, and switching back needs no migration.
+   * Turn on `"delta"` only when every process that opens the file runs a release that has this option: older
+   * releases can misread delta rows without an error. The earliest core releases do not decode them on read, and
+   * Studio servers released before this option copy and trim the stored checkpoints without decoding them. Studio
+   * and the CLI open their stores with the default, so they write full rows. Any other value throws a `RangeError`.
+   *
+   * @default "full"
+   */
+  readonly workflowCheckpointEncoding?: "full" | "delta";
+}
+
+/**
+ * Opens a {@link SqliteWorkflowRunStore} with the workflow-run options. Without `workflowCheckpointEncoding` (or with
+ * `"full"`) the store is the one `SqliteWorkflowRunStore.open` returns, and writes the same rows.
+ */
+export async function openSqliteWorkflowRunStore(
+  databasePath: string,
+  options: SqliteWorkflowRunStoreOptions = {}
+): Promise<SqliteWorkflowRunStore> {
+  const { workflowCheckpointEncoding, ...storeOptions } = options;
+  if (workflowCheckpointEncoding !== undefined && workflowCheckpointEncoding !== "full" && workflowCheckpointEncoding !== "delta") {
+    const got: unknown = workflowCheckpointEncoding;
+    throw new RangeError(`workflowCheckpointEncoding must be "full" or "delta", got ${typeof got === "string" ? JSON.stringify(got) : typeof got}`);
+  }
+  const store = await SqliteWorkflowRunStore.open(databasePath, storeOptions);
+  if (workflowCheckpointEncoding === "delta") deltaCheckpointWorkflowRunStores.add(store);
+  return store;
+}
+
+/** Stores opened with `workflowCheckpointEncoding: "delta"`. */
+const deltaCheckpointWorkflowRunStores = new WeakSet<SqliteWorkflowRunStore>();
+
+/**
+ * The record as `saveRecord` writes it: with delta-encoded checkpoints for a store opened with `"delta"`, else the
+ * record itself. Only the written copy changes; `save` and `saveIf*` still return the record with full checkpoints.
+ */
+function workflowRunRecordAsStored(store: SqliteWorkflowRunStore, record: WorkflowRunRecord): WorkflowRunRecord {
+  if (!deltaCheckpointWorkflowRunStores.has(store)) return record;
+  return { ...record, run: { ...record.run, checkpoints: compressWorkflowCheckpoints(record.run.checkpoints) } };
 }

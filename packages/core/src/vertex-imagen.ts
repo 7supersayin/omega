@@ -19,8 +19,8 @@ export interface VertexImagenProviderOptions {
   readonly project: string;
   /** An Imagen-serving REGION (e.g. "us-central1"). Imagen is NOT served on "global". */
   readonly location: string;
-  /** e.g. "imagen-4.0-generate-001" (quality) or "imagen-4.0-fast-generate-001" (fast). The imagen-3.0* family
-   *  was discontinued 2026-06-30 — calling it returns a 404 that misreads as an access denial. */
+  /** An Imagen model id. Google ended every Imagen model on Vertex AI on 2026-06-30: a call returns a 404 that misreads
+   *  as an access denial. The models in their place take another request: use `createVertexGeminiImageProvider`. */
   readonly model: string;
   /** The Vertex AI REST API version in the endpoint path. Default: `"v1"`. */
   readonly apiVersion?: string;
@@ -45,7 +45,7 @@ export interface ImageGenerateOptions {
   readonly sampleCount?: number;
 }
 
-/** An image-generation service: a text prompt in, image bytes out. `createVertexImagenProvider` returns one. */
+/** An image-generation service: a text prompt in, image bytes out. `createVertexGeminiImageProvider` returns one. */
 export interface ImageProvider {
   /** The provider's id; the Vertex Imagen provider uses `vertex-imagen:<model>`. */
   readonly id: string;
@@ -53,14 +53,18 @@ export interface ImageProvider {
   generateImages(prompt: string, options?: ImageGenerateOptions): Promise<readonly GeneratedImage[]>;
 }
 
-/** Build the Vertex Imagen provider. Construction only — no network until `generateImages` is called. */
+/**
+ * Build the Vertex Imagen provider. Construction only — no network until `generateImages` is called.
+ *
+ * @deprecated Google ended every Imagen model on Vertex AI on 2026-06-30. Use `createVertexGeminiImageProvider`.
+ */
 export function createVertexImagenProvider(options: VertexImagenProviderOptions): ImageProvider {
-  const fetchImpl = options.fetch ?? fetch;
+  const fetchImpl = sameHostFetch(options.fetch ?? fetch);
   const apiVersion = options.apiVersion ?? "v1";
   const token = guardVertexTokenSource(options.tokenSource ?? createServiceAccountTokenSource(options.serviceAccount, options.fetch !== undefined ? { fetch: options.fetch } : {}), options.tokenSource !== undefined ? "tokenSource" : "serviceAccount", "createVertexImagenProvider");
   // Imagen is served per region: a `location` of "global" gets a 404 from this endpoint.
   const host = `${options.location}-aiplatform.googleapis.com`;
-  const url = `https://${host}/${apiVersion}/projects/${options.project}/locations/${options.location}/publishers/google/models/${options.model}:predict`;
+  const url = `https://${host}/${apiVersion}/${vertexPath(options.project, options.location)}/publishers/google/models/${options.model}:predict`;
 
   return {
     id: `vertex-imagen:${options.model}`,
@@ -75,7 +79,7 @@ export function createVertexImagenProvider(options: VertexImagenProviderOptions)
         body: JSON.stringify({ instances: [{ prompt }], parameters })
       });
       if (!res.ok) {
-        throw new Error(`vertex imagen predict failed: ${res.status} ${maskSentBearerTokens(await res.text())}`);
+        throw new Error(`vertex imagen predict failed: ${res.status}${res.status === 404 ? IMAGEN_ENDED : ""} ${maskSentBearerTokens(await res.text())}`);
       }
       const json = (await res.json()) as { predictions?: readonly { bytesBase64Encoded?: string; mimeType?: string }[] };
       const predictions = json.predictions ?? [];
@@ -91,4 +95,7 @@ export function createVertexImagenProvider(options: VertexImagenProviderOptions)
     }
   };
 }
+const IMAGEN_ENDED = ". Google ended every Imagen model on Vertex AI on 30 June 2026: use createVertexGeminiImageProvider. Google's answer:";
 import { guardVertexTokenSource, maskSentBearerTokens } from "./vertex-token-guard.js";
+import { vertexPath } from "./path-segment.js";
+import { sameHostFetch } from "./same-host-fetch.js";

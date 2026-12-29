@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { LocalSandbox, MACOS_SEATBELT_EXECUTABLE, type SandboxConfinementReport, type SandboxTempDirectoryReport } from "@omega/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ChatSlashRegistry } from "../chat-slash-registry.js";
 import { createConfigSafetySlashCommands } from "./config-surface.js";
 import { createDefaultChatOperatorState, operatorSnapshot } from "./operator-state.js";
@@ -91,7 +91,7 @@ describe("chat's sandbox receipt is the plan its sandbox enforces", () => {
     expect(enforcement.shell.writableRoots).toEqual(enforced.shell.writableRoots.filter((entry) => entry !== ownCanonical));
     expect(enforcement.shell.kernelRules).toEqual(enforced.shell.kernelRules);
     expect(enforcement.shell.writeConfinement).toBe(enforced.shell.writeConfinement);
-  });
+  }, 30_000); // the file's first command in a sandbox: a busy CI runner has taken over 7 s to start it
 
   it.runIf(SEATBELT)("names the session's temp directory instead of the shared ones a confined command cannot write (macOS)", async () => {
     const root = await workspace();
@@ -113,6 +113,16 @@ describe("chat's sandbox receipt is the plan its sandbox enforces", () => {
     expect(existsSync(probe)).toBe(false);
   });
 
+  it("/sandbox names the project's folder for build caches before a command has made it", async () => {
+    const root = "/somewhere/project";
+    vi.stubEnv("XDG_CACHE_HOME", "/somewhere/cache");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const { enforcement } = await sandboxJson(root);
+    if (enforcement.shell.writeConfinement !== "enforced") return;
+    const text = await sandboxCommand(root, "/sandbox");
+    expect(text).toMatch(/shell writes {5}: confined by \S+ to \S+, \/somewhere\/cache\/omega\/builds\/project-[0-9a-f]{16} \(what build tools download\), plus a temp directory/u);
+  });
+
   it("/permissions --json carries the same receipt as /sandbox --json", async () => {
     const root = await workspace();
     const fromSandbox = await sandboxJson(root);
@@ -124,4 +134,11 @@ describe("chat's sandbox receipt is the plan its sandbox enforces", () => {
     expect(permissions.tempDirectory?.mode).toBe("private");
     expect(permissions.tempDirectory).toEqual(fromSandbox.tempDirectory);
   });
+});
+it("/permissions says that the host's Unix sockets are open to a command exactly where chat's sandbox leaves them open", async () => {
+  const root = await workspace();
+  const sandbox = new LocalSandbox(chatSandboxPolicy(root));
+  sandboxes.push(sandbox);
+  const open = sandbox.describeConfinement().shell.unixSockets === "open";
+  expect(formatPermissionsStatus(permissionsInput(root, false)).includes("the host's Unix sockets are open to a command")).toBe(open);
 });

@@ -39,11 +39,17 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+// The shell tool spawns the shell OMEGA_SHELL names, else bash; the default keeps the recorded runs host-independent.
+beforeEach(() => { vi.stubEnv("OMEGA_SHELL", ""); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 /** The digests printed at 92d890d09 (before the fix). */
 const DIGESTS: Record<string, string> = {
   approvalRule: "68dada54182a8cf9b2ea8171eba06ea1b2a963ddcc95a322e30fbe78f8a964aa",
-  decisions: "7284ccc94df6bf2482fe9c8fdc5c87094d8bc604c80a9d96e6eb588faba4d03a",
+  // Re-recorded for approval answers other than true and false: 60 of 400 lines differ, all with `approved: 1` and edited
+  // `arguments`. The edit was dropped and the original arguments ran; now the edit is checked and applied (24 lines), or
+  // refused when it is not an object (20) or does not match the input schema (16). Before: 7284ccc9.
+  decisions: "adf8e39167793ccd4d386ac33fa5f201e8c0c01da5b5a566af483afbae73653e",
   schema: "1fef8b6125bdca1d64c0fbbbed28f0f0aa30e8895173f2471460f3bd5791731e",
   // Re-recorded at port round 4b. toolInputs and shapes: only fetch_url lines changed (4 of 300, 2 of 360), port 4a's
   // fetch_url (L02-F01, in 7368f77b2: "resolves the host where the agent runs, and connects directly") with the
@@ -57,7 +63,14 @@ const DIGESTS: Record<string, string> = {
   // toolInputs lines (all edit_file: i=204, 208, 264 missing edits[0].oldString; i=231, 240 missing oldString; i=232
   // missing newString, which previously silently deleted "alpha" with ok:true and now fails closed) and 6 of 275 shapes
   // lines (all edit_file: i=4, 32, 44, 83 missing oldString/both; i=82, 109 missing newString). Before: 17d74e9e, 4e21d1f7.
-  toolInputs: "a8bca10b6dcd299751a52251e72a32e7b95f72dee172e2b09224505667d4999c",
+  // Re-recorded for file_write's `overwrite` input (a write that would delete most of a file needs it): against clean
+  // origin/main, exactly 19 of 300 toolInputs lines and 4 of 275 shapes lines differ, all file_write calls that send
+  // `overwrite`, and only by the schema check no longer listing `/overwrite` as "is not an allowed property"; every
+  // outcome, run and write is unchanged. Before: a8bca10b, e7993c5a.
+  // Re-recorded for the hash /undo checks: 2 of 300 toolInputs lines (i=87, 268, file_write) and 3 of 275 shapes lines
+  // (edit_file) differ only by the added `previousSha256` in the evidence. Before: a8bca10b, e7993c5a.
+  // With both changes 21 toolInputs and 6 shapes lines differ from a8bca10b and e7993c5a (one shapes line carries both).
+  toolInputs: "18db37a3f5fe4b8a398c7f9218be33fa61067d2ee1f7cf5532e94cb2104df601",
   runIdentity: "85adf0c8358e932a525e68d765e75ccaf9267c36dd0359b4285d3b6e75c6fe96",
   // Lead ruling 192 (PPOLL-DECLARED): `shapes` is the family's lines whose values no get-trap-only Proxy holds (275 of
   // 360). Its digest, printed from 02d2b5c89's lines, is unchanged; all 360 lines there digest to the 9df6c08e... this
@@ -66,8 +79,11 @@ const DIGESTS: Record<string, string> = {
   // Re-pinned at the 4cd port (orchestrator, B1 checkpoint): these 275 lines sit on port 4b's re-recorded family, and
   // exactly 2 of them (i=29 and i=88, both fetch_url) differ from 02d2b5c89's, carrying port 4a's fetch_url outcome.
   // Both cited: port 4b's re-recording 21d289086f, and port 4a's fetch_url change (L02-F01, in 7368f77b2).
-  shapes: "e7993c5a0728d115bcfe4544226c57424a847d5135ecaf1937de0a344c013768",
-  webAndToolkit: "1de39004f7891b83b42488993aea5ce952e9c8b377397c120bb41cd145f466af",
+  shapes: "d6c039ad5c7f3cdb9f682c26ae6af36309455770c63cc262523c50da8bf8f277",
+  // Re-recorded for the versioned web_fetch contract: 64 of 160 lines differ only by the added
+  // `"protocol":"omega-web-fetch/v1"` and stable `code` fields, and 2 invalid-query lines by the
+  // `web_fetch:` (no longer `web_fetch failed:`) prefix. Every other line is unchanged. Before: 1de39004.
+  webAndToolkit: "b680aebb0d6977efdae9e4cd866efc28770c2d3aa33b6fd77f5bd004bbfebc57",
   // Lead ruling 318 (PPOLL-DECLARED-c, Q1): a refusal names the tool, so 25 of these 85 lines differ from 72a6f0b507's (which
   // digest to b846d651...) only by ` (tool "act")` or ` (tool "echo")` after the holder; re-recorded from those lines.
   // Lead ruling 365 (4): a definition whose name only its get trap answers is named by the name it is registered under, so

@@ -79,7 +79,7 @@ const EXFILTRATION_PATTERNS: readonly PoisonPattern[] = [
   },
   {
     id: "poison.exfiltration.credentialed-url",
-    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@[^\s"']+/gi
+    pattern: /\b[a-z](?<!\b[a-z][a-z0-9+.-]*?\b[a-z])[a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@[^\s"']+/gi
   },
   {
     id: "poison.exfiltration.cli-exfil",
@@ -201,14 +201,14 @@ export function maskPoisonPreviews(text: string, findings: readonly GuardFinding
 }
 
 // The same families in twelve more languages and the language-independent role-token signal. At the end so that no line above it moves (the docs cite this file by line number).
-import { MULTILINGUAL_POISON_PATTERNS, foldForMultilingualScan } from "./poison-multilingual.js";
+import { MULTILINGUAL_POISON_SCREENS, foldForMultilingualScan } from "./poison-multilingual.js";
 
 /** The multilingual findings over one string, spans pointing into the original text. */
 function scanMultilingualPoison(text: string): GuardFinding[] {
   const findings: GuardFinding[] = [];
   const normalized = normalizedOnce(text);
   const { folded, origin } = foldForMultilingualScan(normalized.clean, normalized.origin);
-  for (const { id, pattern } of MULTILINGUAL_POISON_PATTERNS) {
+  for (const { id, pattern } of MULTILINGUAL_POISON_SCREENS.flatMap(({ anyPhrasing, patterns }) => (anyPhrasing.test(folded) ? patterns : []))) {
     pattern.lastIndex = 0;
     for (let match = pattern.exec(folded); match !== null; match = pattern.exec(folded)) {
       const value = match[0];

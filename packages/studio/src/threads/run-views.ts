@@ -5,17 +5,17 @@
 // Lists come newest first. Nothing here writes, except recovering a run whose owner is gone as interrupted.
 
 import {
-  isJsonObject, parseStudioCheckpoint, StudioProtocolError, studioPresetRunOf, studioRunRecordStatus, studioSubagentModelOf, type JsonObject, type JsonValue, type StudioActiveRun, type StudioRun, type StudioRunListItem, type StudioRunRequestView, type StudioRunSummary, type StudioRunView, type StudioThreadRunState
+  isJsonObject, parseStudioCheckpoint, StudioProtocolError, studioPresetRunOf, studioRunRecordStatus, studioSubagentModelOf, type JsonObject, type JsonValue, type StudioActiveRun, type StudioRun, type StudioRunListItem, type StudioRunRequestView, type StudioRunSummary, type StudioRunView, type StudioThreadRunState, type StudioThreadRun
 } from "@omega/studio-protocol";
 import type { AgentWorkflow } from "@omega/core";
 import { isBridgeWorkflow } from "@omega/studio-adapter-bridge";
+import { lightRun, runRow, type StudioRunRead } from "../runs/run-row.js";
 import { studioTracingProjects } from "../projects/store.js";
 import { planningCheckpointState, publicCheckpointState } from "../checkpoint-public-state.js";
 import { runPolicyView } from "../runs/durability.js";
-import type { StudioRunIndexEntry } from "../runs/run-index.js";
 import { runOutputFileListing } from "@omega/core/run-output-files";
 import { isServerOwnedMetadataKey } from "./server-owned-metadata.js";
-import { listStudioRuns, readStudioRun, runAgentIdentity, studioRunView, type StudioRunSummaryObserver } from "../runs/run-view.js";
+import { listNamedStudioRuns, listStudioRuns, readListedRun, readStudioRun, runAgentIdentity, studioRunView, type StudioRunSummaryObserver } from "../runs/run-view.js";
 import type { StudioServerState } from "../routes/route.js";
 import { threadScopeCovers } from "./thread-stamp.js";
 import { studioRunModelOf } from "./run-model.js";
@@ -26,11 +26,16 @@ import { runControlViewFields } from "../runs/run-control.js";
 import { reviewerNotesForRun, reviewerNotesForThread } from "../content-lane/reviewer-notes.js";
 import { readShownRunStatus } from "../calls/tool-waits.js";
 
+/** Beside what the run index knows: `listed` is what the row of a list shows of a run (runs/run-view.ts `readListedRun`). */
+type RunViewRead = StudioRunRead | "listed";
 type RunViewMode = "public" | "planning" | "seed" | "inspection";
 
-/** One run as `/studio/v1` reports it; 404 when no store knows it. Do not send the execution seed view in a response. */
-export async function readRunView(state: StudioServerState, runId: string, mode: "public" | "seed" = "public"): Promise<StudioRunView> {
-  return readRunViewAs(state, runId, mode);
+/**
+ * One run as `/studio/v1` reports it; 404 when no store knows it. Do not send the execution seed view in a response. A caller that
+ * uses no checkpoint reads the `row` (runs/run-row.ts): `checkpoints` are then only those core's record holds, not the run's.
+ */
+export async function readRunView(state: StudioServerState, runId: string, mode: "public" | "seed" = "public", read: RunViewRead = "whole"): Promise<StudioRunView> {
+  return readRunViewAs(state, runId, mode, read);
 }
 
 /** The detail and join responses include ask evidence from the same run snapshot. */
@@ -47,13 +52,15 @@ export async function readPlanningRunView(state: StudioServerState, runId: strin
   return readRunViewAs(state, runId, "planning");
 }
 
-async function readRunViewAs(state: StudioServerState, runId: string, mode: RunViewMode): Promise<StudioRunView> {
+async function readRunViewAs(state: StudioServerState, runId: string, mode: RunViewMode, read: RunViewRead = "whole"): Promise<StudioRunView> {
   // A run store URL: a run another server executes, or executed, is shown only when its masks are this server's (runs/run-masks.ts).
   await state.masks?.checkRun(runId, state.reads.registry.active.has(runId));
   // A dispatch seed failure has no core record; expose its durable failure, not a transient registry error.
-  if (state.devStore.policies.get(runId)?.threadStateError !== undefined && (await state.devStore.runStore.index.get(runId))?.status === "failed") {
+  if (state.devStore.policies.get(runId)?.threadStateError !== undefined && (await runRow(state.devStore.runStore.index, runId))?.status === "failed") {
     return await withLink(state, (await studioRunView(state.devStore.runStore.index, runId, undefined))!.run, mode);
   }
+  const listed = read === "listed" ? await readListedRun(state.reads, runId) : undefined;
+  if (listed !== undefined) return await withLink(state, listed, mode);
   let view: StudioRun | undefined;
   let events: readonly JsonObject[] = [];
   let executionId: string | undefined;
@@ -63,10 +70,11 @@ async function readRunViewAs(state: StudioServerState, runId: string, mode: RunV
         view = fromActive(run.snapshot);
         if (mode === "inspection") { events = run.events.slice(); executionId = run.snapshot.executionId; }
       },
-      stored: (stored, logged) => { view = stored; if (mode === "inspection") events = logged; }
-    });
+      stored: (stored, logged) => { view = stored; events = logged; },
+      usesEvents: mode === "inspection"
+    }, read === "listed" ? "row" : read);
   } catch (error) {
-    if (state.devStore.policies.get(runId)?.threadStateError !== undefined && (await state.devStore.runStore.index.get(runId))?.status === "failed") {
+    if (state.devStore.policies.get(runId)?.threadStateError !== undefined && (await runRow(state.devStore.runStore.index, runId))?.status === "failed") {
       return await withLink(state, (await studioRunView(state.devStore.runStore.index, runId, undefined))!.run, mode);
     }
     // A run a rollback deleted says so (runs/cancel.ts), rather than that it never existed.
@@ -164,23 +172,26 @@ export async function listRunItems(
     .map((summary) => withDeleted(listItem(state, summary, identities.get(summary.id)!, projectOf(summary.id))));
 }
 
+/** What a thread says of a run beside its summary: its bridge evidence, and where its message stands in the chat. */
+export type ThreadRunEvidence = Pick<StudioThreadRunState, "nativeInterrupt" | "bridgeCheckpointAt"> & Pick<StudioThreadRun, "chat">;
 type BridgeCheckpointEvidence = Pick<StudioThreadRunState, "nativeInterrupt" | "bridgeCheckpointAt">;
 
-/** Every run's summary by id: status and bridge evidence come from the same selected listing snapshot. */
+/** Every run's summary by id, or that of the runs `only` names: status and bridge evidence come from the same selected listing snapshot. */
 export async function runSummaries(
-  state: StudioServerState, isAborted: () => boolean = () => false
-): Promise<ReadonlyMap<string, StudioRunSummary & BridgeCheckpointEvidence>> {
-  let summaries = new Map<string, StudioRunSummary & BridgeCheckpointEvidence>();
+  state: StudioServerState, isAborted: () => boolean = () => false, only?: readonly string[]
+): Promise<ReadonlyMap<string, StudioRunSummary & ThreadRunEvidence>> {
+  let summaries = new Map<string, StudioRunSummary & ThreadRunEvidence>();
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (isAborted()) throw new DOMException("Request aborted", "AbortError");
     summaries = new Map();
     let changed = false;
     const close = state.reads.registry.onTouch(() => { changed = true; });
     try {
-      await listStudioRuns(state.reads, (...observed) => {
-        const [summary] = observed, evidence = nativeInterruptOf(...observed);
-        summaries.set(summary.id, evidence === undefined ? summary : { ...summary, ...evidence });
-      });
+      const observe: StudioRunSummaryObserver = (...observed) => {
+        const [summary] = observed, evidence = nativeInterruptOf(...observed), chat = observed[4];
+        summaries.set(summary.id, evidence === undefined && chat === undefined ? summary : { ...summary, ...evidence, ...(chat === undefined ? {} : { chat }) });
+      };
+      await (only === undefined ? listStudioRuns(state.reads, observe) : listNamedStudioRuns(state.reads, only, observe));
     } finally { close(); }
     if (isAborted()) throw new DOMException("Request aborted", "AbortError");
     // A local resume/start/finish during the async listing invalidates its captured records.
@@ -218,7 +229,7 @@ export async function withLink(state: StudioServerState, run: StudioRun, mode: R
   const storedPolicy = remote === undefined ? state.devStore.policies.get(run.id) : await remote.get(run.id);
   const policy = runPolicyView(storedPolicy);
   // The run preset it used, as its input metadata records it (W12).
-  const entry = await state.devStore.runStore.index.get(run.id);
+  const entry = await lightRun(state.devStore.runStore.index, run.id);
   const preset = studioPresetRunOf(entry?.input.metadata);
   const model = studioRunModelOf(entry?.input.metadata?.studioModel);
   const subagentModel = studioSubagentModelOf(entry?.input.metadata);
@@ -252,7 +263,7 @@ export async function withLink(state: StudioServerState, run: StudioRun, mode: R
  * holds neither. The default run view never carries it: request metadata is not published beside a run (run-request-metadata.test.ts).
  */
 export async function readRunRequest(state: StudioServerState, runId: string): Promise<StudioRunRequestView | undefined> {
-  const stored: StudioRunIndexEntry | undefined = await state.devStore.runStore.index.get(runId);
+  const stored = await runRow(state.devStore.runStore.index, runId);
   if (stored === undefined) return undefined;
   const source = (Object.hasOwn(stored, "startMetadata") ? stored.startMetadata : undefined) ?? stored.input.metadata;
   const metadata: JsonObject = {};

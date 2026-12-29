@@ -10,6 +10,13 @@ A planner splits a question (should a bus depot go electric?) into facets. One r
 omega hub run research-society
 ```
 
+Without the Omega command line, in this folder:
+
+```bash
+npm install
+node main.ts
+```
+
 Scripted models play the planner and the researchers. The pages, the parallel crew, the claim check and the report are real code.
 
 It prints:
@@ -33,7 +40,7 @@ report:
 
 ```bash
 export OPENAI_API_KEY=...
-omega hub run research-society --live openai:gpt-4o-mini
+omega hub run research-society --live openai:gpt-6-luna
 ```
 
 Your model plays the planner and every researcher. A live run takes its own path; the cap is eighty model calls (four facets, at most eight turns each, and one more round for any facet that comes back empty), billed to your account.

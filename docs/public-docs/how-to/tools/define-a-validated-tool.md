@@ -69,7 +69,7 @@ The model is sent the tool's name, its description and the whole schema, so it c
 export const quoteDesk = agent({
   name: "Quote desk",
   instructions: "Price orders with quote_order, then answer in one sentence.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: [quoteOrder]
 });
 ```
@@ -114,7 +114,7 @@ Validation runs before any approval gate, so a person is not asked about a call 
 
 <details><summary>Source</summary>
 
-`tool()` expands the map form into an object schema with every key required and `additionalProperties: false` (`packages/core/src/framework.ts:3336-3341`, `packages/core/src/framework.ts:3419-3421`, `packages/core/src/framework.ts:5308-5337`). The runtime validates each call and sends a refusal to the model as `{ ok: false, error }` (`packages/core/src/runtime.ts:7230-7273`), before it asks for approval (`packages/core/src/runtime.ts:7680-7684`); the message is built in `packages/core/src/tools.ts:645-653`.
+`tool()` expands the map form into an object schema with every key required and `additionalProperties: false` (`packages/core/src/framework.ts:3336-3341`, `packages/core/src/framework.ts:3419-3421`, `packages/core/src/framework.ts:5308-5337`). The runtime validates each call and sends a refusal to the model as `{ ok: false, error }` (`packages/core/src/runtime.ts:7370-7413`), before it asks for approval (`packages/core/src/runtime.ts:7832-7836`); the message is built in `packages/core/src/tools.ts:645-653`.
 
 </details>
 
@@ -139,7 +139,7 @@ The call returns `ok: false` with `Invalid input for quote_order: input.quantity
 
 <details><summary>Source</summary>
 
-`validateToolInput` defaults to `true` and applies to the registry the runtime creates (`packages/core/src/runtime.ts:2104-2115`, `packages/core/src/runtime.ts:2361`); a list of tools goes into a validating registry and a registry is used as given (`packages/core/src/framework.ts:5515-5527`). A registry you construct validates only with `validateInput` (`packages/core/src/tools.ts:515-519`).
+`validateToolInput` defaults to `true` and applies to the registry the runtime creates (`packages/core/src/runtime.ts:2108-2119`, `packages/core/src/runtime.ts:2365`); a list of tools goes into a validating registry and a registry is used as given (`packages/core/src/framework.ts:5515-5527`). A registry you construct validates only with `validateInput` (`packages/core/src/tools.ts:515-519`).
 
 </details>
 
@@ -147,7 +147,7 @@ The call returns `ok: false` with `Invalid input for quote_order: input.quantity
 
 > [!WARNING]
 > **Limits.**
-> - Validation checks `type`, `enum`, `const`, `required`, `properties`, `items`, `additionalProperties` (false or a schema), `patternProperties`, and the minimum, maximum and exclusive bounds on numbers, plus lengths and item counts. It also checks `if`/`then`/`else`, `pattern`, the common `format`s (`date-time`, `date`, `email`, `uri`, `uuid` and more), `anyOf`, `oneOf`, `allOf` and `not`, and a local `$ref` such as `#/$defs/Cat`, plus `multipleOf`, `uniqueItems`, `minProperties`/`maxProperties`, `propertyNames`, `dependentRequired`/`dependentSchemas`, `contains` and `prefixItems`. An unknown `format`, a remote `$ref`, `unevaluatedProperties`/`unevaluatedItems` and `$dynamicRef` reach the model but are not checked, and do not make a `oneOf` or `not` reject. See [Known issues](../../help/known-issues.md#schema-validation-checks-a-subset-of-json-schema).
+> - Validation checks `type`, `enum`, `const`, `required`, `properties`, `items`, `additionalProperties` (false or a schema), `patternProperties`, and the minimum, maximum and exclusive bounds on numbers, plus lengths and item counts. It also checks `if`/`then`/`else`, `pattern`, the common `format`s (`date-time`, `date`, `email`, `uri`, `uuid` and more), `anyOf`, `oneOf`, `allOf` and `not`, and a local `$ref` such as `#/$defs/Cat`, plus `multipleOf`, `uniqueItems`, `minProperties`/`maxProperties`, `propertyNames`, `dependentRequired`/`dependentSchemas`, `contains` and `prefixItems`. An unknown `format`, a remote `$ref`, `unevaluatedProperties`/`unevaluatedItems` and `$dynamicRef` reach the model but are not checked, and do not make a `oneOf` or `not` reject. In the schema of a tool from an MCP server, `pattern` and `patternProperties` are not checked either: the server checks them. See [Known issues](../../help/known-issues.md#schema-validation-checks-a-subset-of-json-schema).
 > - A map with a key named after a JSON Schema keyword, such as `type` or `items`, is read as a finished schema. Wrap it as `{ $params: { ... } }` to name those arguments. See [Tool options](../../components/tools-options.md#inputschema).
 
 <details><summary>Source</summary>
@@ -164,7 +164,7 @@ The keywords the validator checks (`packages/core/src/tool-contract.ts:61-68`, `
 
 <details><summary>Source</summary>
 
-The allowlist refusal, made before validation (`packages/core/src/runtime.ts:6962-6995`).
+The allowlist refusal, made before validation (`packages/core/src/runtime.ts:7102-7135`).
 
 </details>
 

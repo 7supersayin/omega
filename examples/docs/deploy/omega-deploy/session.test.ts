@@ -89,7 +89,7 @@ test("deploy uploads an omega-deploy/1 bundle with the workspace token and a key
     const sent = item.body as { protocol: string; kind: string; name: string; env: unknown; secretRefs: unknown; serve: unknown; bundle: { format: string } };
     return { protocol: sent.protocol, kind: sent.kind, name: sent.name, env: sent.env, secretRefs: sent.secretRefs, serve: sent.serve, format: sent.bundle.format };
   };
-  assert.deepEqual(body(first), { protocol: "omega-deploy/1", kind: "project", name: "support-bot", env: {}, secretRefs: [], serve: { studio: true }, format: "tar+gzip" });
+  assert.deepEqual(body(first), { protocol: "omega-deploy/1", kind: "project", name: "support-bot", env: undefined, secretRefs: undefined, serve: { studio: true }, format: "tar+gzip" });
   assert.deepEqual(body(second).env, { SUPPORT_TONE: "friendly" });
   // After the upload, the deployment is read until it is live: one read here, as the stand-in goes live on the first.
   assert.deepEqual(step(ran, "deploy").exchanges.map((item) => `${item.method} ${item.path} ${item.status}`), [

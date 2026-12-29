@@ -9,6 +9,7 @@ import {
   type JsonObject, type StudioCheckpointState, type StudioThreadHistoryQuery, type StudioHistoryPage
 } from "@omega/studio-protocol";
 import { BRIDGE_ENTRY_KIND, isBridgeWorkflow } from "@omega/studio-adapter-bridge";
+import { runRow } from "../runs/run-row.js";
 import { parseJsonBody, readBody } from "../http/body.js";
 import { bridgeNamespaceItem, readBridgeNamespace } from "../threads/bridge-subgraph-read.js";
 import { historyPage, runCheckpoints } from "../threads/history-view.js";
@@ -18,6 +19,7 @@ import { childCheckpoints, childrenIn } from "../threads/subgraph-state.js";
 import { storedChildrenIn } from "../threads/stored-subgraphs.js";
 import { threadFromRecords } from "../threads/thread-lookup.js";
 import { filterNamesServerOwnedKey, isServerOwnedMetadataKey } from "../threads/server-owned-metadata.js";
+import { threadHistoryPlace } from "../threads/thread-head.js";
 import { readRunView } from "../threads/run-views.js";
 import { reviewerNotesForThread } from "../content-lane/reviewer-notes.js";
 import type { StudioRoute, StudioRouteContext, StudioServerState } from "./route.js";
@@ -45,7 +47,7 @@ async function answerThreadHistory(context: StudioRouteContext, parseQuery: () =
   let bridge = thread.entryId !== null && context.state.entries.get(thread.entryId)?.kind === BRIDGE_ENTRY_KIND;
   for (const id of runIds) {
     if (bridge) break;
-    const row = await context.state.devStore.runStore.index.get(id);
+    const row = await runRow(context.state.devStore.runStore.index, id);
     bridge = row !== undefined && isBridgeWorkflow(row.workflow);
   }
   // A namespace of a bridge thread is read from its LangGraph graph (below); a metadata or checkpoint filter beside it stays refused.
@@ -64,6 +66,8 @@ async function answerThreadHistory(context: StudioRouteContext, parseQuery: () =
   const owns: JsonObject[] = [];
   // Each run's chat turns follow the runs before it: one pass over the thread, read when a run has chat turns.
   let priors: Map<string, ChatPrior> | undefined;
+  /** The runs that edited a bridge thread's state, and whether the edit stands beside the thread's own state. */
+  const edits = new Map<string, boolean>();
   if (native !== undefined) {
     // Newest first, as the graph lists them; the metadata is the native keys only (the graph keeps no run metadata).
     for (const checkpoint of native.checkpoints) {
@@ -74,6 +78,8 @@ async function answerThreadHistory(context: StudioRouteContext, parseQuery: () =
   for (const runId of native !== undefined ? [] : [...runIds].reverse()) {
     const own = await runStartMetadata(context.state, runId);
     const view = await readRunView(context.state, runId);
+    const place = bridge ? threadHistoryPlace(view) : "run";
+    if (place !== "run") edits.set(runId, place === "beside");
     if (namespace === undefined) {
       for (const item of runCheckpoints(view, hasChat(view) ? (priors ??= await threadChatPriors(context.state, thread.id)).get(runId) : undefined)) {
         items.push({ ...item, metadata: threadHistoryMetadata(item, own) });
@@ -109,6 +115,16 @@ async function answerThreadHistory(context: StudioRouteContext, parseQuery: () =
         }
       }
     }
+  }
+  // An edit is a run of its own, and the run that waited then goes on after it: newest first is by when each checkpoint was made, as in
+  // the graph's own history (a stable sort keeps a run's order between equal times). The first item is the thread's state now, so an
+  // edit beside that state never is the first.
+  if (namespace === undefined && edits.size > 0) {
+    const order = items.map((item, index) => ({ item, own: owns[index]! }))
+      .sort((left, right) => right.item.checkpoint.createdAt.localeCompare(left.item.checkpoint.createdAt));
+    const head = order.findIndex(({ item }) => edits.get(item.runId) !== true);
+    if (head > 0) order.unshift(...order.splice(head, 1));
+    order.forEach(({ item, own }, index) => { items[index] = item; owns[index] = own; });
   }
   const filter = query.metadata;
   // A filter naming a server-owned key matches nothing, whatever the item's metadata holds.
@@ -207,7 +223,7 @@ function bridgeFilterMetadata(item: StudioCheckpointState, own: JsonObject): Jso
 async function runStartMetadata(state: StudioServerState, runId: string): Promise<JsonObject> {
   // The write-once start record, so a resume's added keys stay off earlier checkpoints; runs recorded before it (and
   // forks, which inherit their input) fall back to the run's input.
-  const entry = await state.devStore.runStore.index.get(runId);
+  const entry = await runRow(state.devStore.runStore.index, runId);
   const metadata = (entry !== undefined && Object.hasOwn(entry, "startMetadata") ? entry.startMetadata : undefined)
     ?? entry?.input.metadata ?? (await state.devStore.runs.get(runId))?.input?.metadata;
   const own: JsonObject = {};

@@ -62,14 +62,14 @@ Not run by CI. `node examples/cookbook/run-all.mjs --live --only 55-regression-a
 
 <!-- verified-by: examples/cookbook/run-all.mjs -->
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/55-regression-and-trajectory-evals/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/55-regression-and-trajectory-evals/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/55-regression-and-trajectory-evals/index.mjs
 ```
 
 The output has three lines: `live (<your model>):`, one verdict line in the scripted run's format, and the model's answer. A model that looks the order up once and answers prints:
 
 ```text
-live (openai:gpt-4o-mini):
+live (openai:gpt-6-luna):
   PASS  status-question  tools=lookup_order
   answer: <the model's reply about order C-300>
 ```
@@ -79,7 +79,7 @@ It evaluates only `status-question`, with `maxTurns: 1` and a three-call cap. It
 
 <details><summary>Source</summary>
 
-The source dependencies and local tools (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:15-74`); live selection (`packages/core/src/testing/live-model.ts:42-57`) and call cap (`packages/core/src/testing/live-model.ts:185-190`); tracing opt-out (`packages/core/src/futureagi-tracing.ts:61-72`, `packages/core/src/default-trace-sink.ts:271-274`). Final-response turns refuse tools (`packages/core/src/runtime.ts:6136-6200`).
+The source dependencies and local tools (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:15-74`); live selection (`packages/core/src/testing/live-model.ts:42-57`) and call cap (`packages/core/src/testing/live-model.ts:185-190`); tracing opt-out (`packages/core/src/futureagi-tracing.ts:61-72`, `packages/core/src/default-trace-sink.ts:271-274`). Final-response turns refuse tools (`packages/core/src/runtime.ts:6229-6316`).
 
 </details>
 
@@ -287,7 +287,7 @@ The scripted demo intentionally prints failed verdicts and exits zero. Neither i
 
 <details><summary>Source</summary>
 
-The demo branches (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:153-183`); the test runner selects tests in keyless mode and clears live-model and Future AGI tracing variables (`examples/cookbook/run-all.mjs:65-89`, `examples/cookbook/run-all.mjs:113-128`).
+The demo branches (`examples/cookbook/55-regression-and-trajectory-evals/index.mjs:153-183`); the test runner selects tests in keyless mode and clears live-model and Future AGI tracing variables (`examples/cookbook/run-all.mjs:77-103`, `examples/cookbook/run-all.mjs:128-143`).
 
 </details>
 

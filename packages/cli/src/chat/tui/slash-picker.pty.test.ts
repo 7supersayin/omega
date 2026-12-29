@@ -1,11 +1,12 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Terminal } from "@xterm/headless";
 import { afterAll, describe, expect, it } from "vitest";
+import { messageBoxAt } from "./message-box.test-helper.js";
 
 /**
  * The slash-command picker in the real `omega chat`, from this source tree (tsx), in a real pseudo-terminal
@@ -62,7 +63,7 @@ type Step = readonly [string, ...(string | number)[]];
 
 /** The composer is up: the trust and setup screens are answered by flags, so this is the first screen. */
 const READY: readonly Step[] = [
-  ["wait", "type a task, or /help", 150],
+  ["wait", "What should we do?", 150],
   ["quiet", 1.5, 20],
 ];
 
@@ -73,8 +74,16 @@ interface Capture {
   readonly raw: Buffer;
 }
 
-function drive(cols: number, rows: number, steps: readonly Step[]): Capture {
+/** `messageBox: "end"`: the terminal itself keeps the chat, so all of it can be read afterwards. The other form leaves the terminal with its screen. */
+async function drive(
+  cols: number,
+  rows: number,
+  steps: readonly Step[],
+  messageBox: "bottom" | "end" = "bottom",
+): Promise<Capture> {
   const { env, work } = freshMachine();
+  mkdirSync(env.OMEGA_HOME!, { recursive: true });
+  writeFileSync(path.join(env.OMEGA_HOME!, "tui-preferences.json"), JSON.stringify({ messageBox }));
   const spec = {
     argv: [
       process.execPath,
@@ -94,12 +103,16 @@ function drive(cols: number, rows: number, steps: readonly Step[]): Capture {
     rows,
     steps: [...READY, ...steps],
   };
-  const result = spawnSync("python3", ["-I", DRIVER, JSON.stringify(spec)], {
-    encoding: "utf8",
-    timeout: 280_000,
-    maxBuffer: 64 * 1024 * 1024,
+  // Not spawnSync: a session can outlast vitest's 60-second limit on a worker's call to the runner, and a worker that
+  // blocks that long fails the whole run with `Timeout calling "onTaskUpdate"` even when every test passed.
+  const stdout = await new Promise<string>((resolve, reject) => {
+    const child = spawn("python3", ["-I", DRIVER, JSON.stringify(spec)], { stdio: ["ignore", "pipe", "ignore"], timeout: 280_000 });
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.on("error", reject);
+    child.on("close", () => resolve(Buffer.concat(chunks).toString("utf8")));
   });
-  const parsed = JSON.parse(result.stdout) as {
+  const parsed = JSON.parse(stdout) as {
     ok: boolean;
     failedWait: string | null;
     marks: number[];
@@ -136,20 +149,25 @@ const keys = (...pressed: readonly string[]): Step[] => pressed.map((key): Step 
 
 describe("slash picker in a real terminal (real PTY, scripted offline model)", () => {
   it("keys typed faster than the screen repaints still run the command they name", async () => {
-    const capture = drive(80, 24, [
-      // One write: `/mot`, Tab completes /motion, `red` narrows its value list to `reduced`, Enter runs it.
-      ["send", "/mot\tred\r"],
-      ["wait", "motion → reduced", 40],
-      ["quiet", 1.0, 10],
-      // One write per key, no pause: the same through Tab, ending on `off`.
-      ...keys("/", "m", "o", "t", "\t", "o", "f", "f", "\r"),
-      ["wait", "motion → off", 40],
-      ["quiet", 1.0, 10],
-      // A letter match: `/mdl` is /model by its letters, and Enter runs it (the model picker opens).
-      ...keys("/", "m", "d", "l", "\r"),
-      ["wait", "select model", 40],
-      ["quiet", 1.0, 10],
-    ]);
+    const capture = await drive(
+      80,
+      24,
+      [
+        // One write: `/mot`, Tab completes /motion, `red` narrows its value list to `reduced`, Enter runs it.
+        ["send", "/mot\tred\r"],
+        ["wait", "motion → reduced", 40],
+        ["quiet", 1.0, 10],
+        // One write per key, no pause: the same through Tab, ending on `off`.
+        ...keys("/", "m", "o", "t", "\t", "o", "f", "f", "\r"),
+        ["wait", "motion → off", 40],
+        ["quiet", 1.0, 10],
+        // A letter match: `/mdl` is /model by its letters, and Enter runs it (the model picker opens).
+        ...keys("/", "m", "d", "l", "\r"),
+        ["wait", "Choose a model", 40],
+        ["quiet", 1.0, 10],
+      ],
+      "end",
+    );
     const screen = await screenAt(capture, 80, 24);
     expect(capture.failedWait, screen.viewport.join("\n")).toBeNull();
     expect(capture.ok).toBe(true);
@@ -157,13 +175,13 @@ describe("slash picker in a real terminal (real PTY, scripted offline model)", (
     // Each command ran exactly as named: no stray Tab in the line, no half-typed token sent as a command.
     expect(text).toContain("motion → reduced");
     expect(text).toContain("motion → off");
-    expect(text).not.toMatch(/No command \/mot/u);
+    expect(text).not.toMatch(/There is no \/mot/u);
     expect(text).not.toMatch(/Unknown command|isn't a command/u);
   }, 300_000);
 
-  it("the composer stays on the same row while the list narrows, turns into a value list, and hits a typo", async () => {
+  it("the composer and the title of the list stay on their rows while the list narrows, turns into a value list, and hits a typo", async () => {
     const settle: Step = ["quiet", 0.8, 10];
-    const capture = drive(80, 24, [
+    const capture = await drive(80, 24, [
       ["send", "/"],
       settle,
       ["mark"],
@@ -178,7 +196,7 @@ describe("slash picker in a real terminal (real PTY, scripted offline model)", (
       ["mark"],
       ["send", "z"],
       settle,
-      ["mark"], // `/motz` — no command: the did-you-mean card
+      ["mark"], // `/motz` — no such command
       ["send", "\x7f"],
       settle,
       ["mark"], // back to `/mot`
@@ -188,83 +206,18 @@ describe("slash picker in a real terminal (real PTY, scripted offline model)", (
     ]);
     expect(capture.failedWait).toBeNull();
     const rows: number[] = [];
-    const tops: number[] = [];
+    const titles: number[] = [];
     for (const mark of capture.marks) {
       const { viewport } = await screenAt(capture, 80, 24, mark);
-      // The composer's prompt line, and the top border of the card above it.
-      const prompt =
-        viewport
-          .map((line, index) => (/^│ › /u.test(line) ? index : -1))
-          .filter((index) => index >= 0)
-          .pop() ?? -1;
+      // The line that is typed into: the list above it keeps its height, so neither the box nor the chat above the list moves.
+      const prompt = messageBoxAt(viewport);
       expect(prompt, viewport.join("\n")).toBeGreaterThan(0);
       rows.push(prompt);
-      let top = prompt - 2;
-      while (top > 0 && !viewport[top]!.startsWith("╭")) top -= 1;
-      tops.push(top);
+      titles.push(viewport.findIndex((line) => /^ *│ *(?:All|Commands|\/motion) /u.test(line)));
       for (const line of viewport) expect([...line].length).toBeLessThanOrEqual(80);
     }
     expect(new Set(rows).size, `composer rows per keystroke: ${rows.join(",")}`).toBe(1);
-    expect(new Set(tops).size, `card tops per keystroke: ${tops.join(",")}`).toBe(1);
-  }, 300_000);
-
-  it("a bare / opens on Essentials, and → and ← switch the group tabs without running anything", async () => {
-    const settle: Step = ["quiet", 0.8, 10];
-    const capture = drive(80, 24, [
-      ["send", "/"],
-      ["wait", "[Essentials", 40],
-      settle,
-      ["mark"],
-      ["send", "\x1b[C"],
-      ["wait", "[Basics", 20],
-      settle,
-      ["mark"],
-      ["send", "\x1b[C"],
-      ["wait", "[Files", 20],
-      settle,
-      ["mark"],
-      // ← twice: back through Basics to Essentials.
-      ["send", "\x1b[D"],
-      ["wait", "[Basics", 20],
-      settle,
-      ["send", "\x1b[D"],
-      ["wait", "[Essentials", 20],
-      settle,
-      ["mark"],
-      // → then Enter: the first Basics row is filled in, not run.
-      ["send", "\x1b[C"],
-      ["wait", "[Basics", 20],
-      settle,
-      ["send", "\r"],
-      settle,
-      ["mark"],
-    ]);
-    const final = await screenAt(capture, 80, 24);
-    expect(capture.failedWait, final.viewport.join("\n")).toBeNull();
-    expect(capture.ok).toBe(true);
-    const screens = await Promise.all(capture.marks.map((mark) => screenAt(capture, 80, 24, mark)));
-    const promptRow = (viewport: readonly string[]): number =>
-      viewport
-        .map((line, index) => (/^│ › /u.test(line) ? index : -1))
-        .filter((index) => index >= 0)
-        .pop() ?? -1;
-    const [essentials, basics, files, back, filled] = screens.map((screen) => screen.viewport);
-    expect(essentials!.join("\n")).toMatch(/\[Essentials \d+\]/u);
-    expect(essentials!.join("\n")).toContain("←/→ tabs");
-    expect(basics!.join("\n")).toMatch(/\[Basics \d+\]/u);
-    expect(files!.join("\n")).toMatch(/\[Files \d+\]/u);
-    expect(back!.join("\n")).toMatch(/\[Essentials \d+\]/u);
-    // A tab switch lands on the group's first row without choosing it: the hint line says ⏎ fills it.
-    const picked = /▸ (\/[a-z][a-z-]*)/u.exec(basics!.join("\n"))?.[1];
-    expect(picked, basics!.join("\n")).toBeDefined();
-    expect(basics!.join("\n")).toMatch(new RegExp(`⏎ (fill|add arguments to) ${picked}`, "u"));
-    // The tabs never move the composer.
-    const rows = [essentials, basics, files, back].map((viewport) => promptRow(viewport!));
-    expect(rows[0], essentials!.join("\n")).toBeGreaterThan(0);
-    expect(new Set(rows).size, `composer rows per tab: ${rows.join(",")}`).toBe(1);
-    // Enter filled the row into the composer and ran nothing.
-    const line = filled![promptRow(filled!)] ?? "";
-    expect(line, filled!.join("\n")).toContain(`› ${picked}`);
-    expect(final.history.join("\n")).not.toMatch(/Unknown command|isn't a command/u);
+    expect(titles[0]).toBeGreaterThanOrEqual(0);
+    expect(new Set(titles).size, `title rows per keystroke: ${titles.join(",")}`).toBe(1);
   }, 300_000);
 });

@@ -94,7 +94,7 @@ export function evalCaseFailureMessage(caseResult: EvalCaseOutcome): string {
   const judges = (turn ?? judged).judgeResults.filter((judge) => !judge.passed);
   const required = judges.filter((judge) => judge.required);
   const reasons = (required.length > 0 ? required : judges).map((judge) => `${judge.id}: ${judge.reason}`).join("; ");
-  return `${turnPrefix(judged)}${reasons || `score ${(turn ?? judged).score.toFixed(3)} is below the pass threshold`}${runs}`;
+  return `${turnPrefix(judged)}${(ownField(turn ?? judged, "stopped") ?? reasons) || `score ${(turn ?? judged).score.toFixed(3)} is below the pass threshold`}${runs}`;
 }
 
 /** One testcase of a JUnit report. */

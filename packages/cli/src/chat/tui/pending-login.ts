@@ -17,8 +17,11 @@
  * component is `components/PendingLoginLine.tsx`; the state lives in `use-pending-login.ts`.
  */
 
-/** How the waiting login finishes: a browser callback to this machine, or a code entered on another device. */
-export type PendingLoginFlow = "browser" | "device";
+/**
+ * How the waiting login finishes: a browser callback to this machine, a code entered on another device, a code that is pasted here, or a
+ * new key that works at last.
+ */
+export type PendingLoginFlow = "browser" | "device" | "code" | "key";
 
 /** What the controller reports when the waiting step starts (after the terms card, never before). */
 export interface PendingLoginInfo {
@@ -57,7 +60,7 @@ export function formatLoginClock(ms: number): string {
 }
 
 function flowNoun(flow: PendingLoginFlow): string {
-  return flow === "device" ? "device sign-in" : "browser login";
+  return flow === "key" ? "key" : flow === "device" ? "device sign-in" : flow === "code" ? "sign-in" : "browser login";
 }
 
 /**
@@ -71,29 +74,28 @@ export function formatPendingLoginStatus(
   escCancels: boolean,
 ): string {
   const elapsed = formatLoginClock(nowMs - view.startedAtMs);
-  return `waiting for ${view.label} ${flowNoun(view.flow)} · ${elapsed} · ${escCancels ? "esc cancel" : "/login cancel"}`;
+  const what = view.flow === "key" ? `trying the ${view.label} key` : `waiting for ${view.label} ${flowNoun(view.flow)}`;
+  return `${what} · ${elapsed} · ${escCancels ? "esc cancel" : "/login cancel"}`;
 }
 
-/** The line once a cancelled login has stopped. Says what stopped and that nothing was stored. */
-export function formatLoginCancelledLine(info: Pick<PendingLoginInfo, "label" | "flow">): string {
-  const stopped =
-    info.flow === "device" ? "stopped waiting for the code" : "closed the sign-in listener";
-  return `${info.label} ${flowNoun(info.flow)} cancelled — ${stopped}; nothing was stored.`;
-}
+/** The line once a sign-in was stopped. */
+export const LOGIN_STOPPED = "Stopped. Nothing was changed.";
 
 /**
  * The line once a login ran out of time. `allowedMs` is the wait the flow had (five minutes for the
  * browser callback); without it the line just says the login expired.
  */
 export function formatLoginTimedOutLine(
-  info: Pick<PendingLoginInfo, "label" | "flow">,
+  info: Pick<PendingLoginInfo, "label" | "flow"> & Partial<Pick<PendingLoginInfo, "vendor">>,
   allowedMs?: number,
 ): string {
-  const after =
-    allowedMs !== undefined && allowedMs > 0 ? ` after ${formatLoginClock(allowedMs)}` : "";
+  const minutes = Math.round((allowedMs ?? 0) / 60_000);
   const what =
     info.flow === "device"
-      ? "the device code was not approved in time"
-      : "the browser never called back";
-  return `${info.label} ${flowNoun(info.flow)} timed out${after} — ${what}; nothing was stored.`;
+      ? "The code ran out before somebody signed in with it."
+      : `Nobody signed in${minutes > 0 ? ` within ${minutes} minutes` : " in time"}.`;
+  return `${what} Nothing was changed. ${otherChatGptSignIn(info.vendor)}`.trimEnd();
 }
+
+// Imported last so the lines above keep their numbers (docs cite them).
+import { otherChatGptSignIn } from "../../connect/chatgpt-token-sharing.js";

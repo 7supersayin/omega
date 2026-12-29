@@ -539,6 +539,7 @@ describe("multimodal pipeline: images, scanned/hybrid PDFs, audio, video, Office
 
   it("wires Gemini, OpenRouter, Whisper, and Gemini Multimodal Embedding HTTP adapters cleanly", async () => {
     const seenUrls: string[] = [];
+    const seenAudioModels: string[] = [];
     const mockFetch = async (url: string, init?: RequestInit): Promise<Response> => {
       seenUrls.push(url);
       if (url.includes(":embedContent")) {
@@ -569,6 +570,9 @@ describe("multimodal pipeline: images, scanned/hybrid PDFs, audio, video, Office
       }
       if (url.includes("/audio/transcriptions")) {
         expect(init?.body).toBeInstanceOf(FormData);
+        const form = init?.body as FormData;
+        seenAudioModels.push(String(form.get("model")));
+        expect(form.get("response_format")).toBe("verbose_json");
         return new Response(
           JSON.stringify({ language: "en", duration: 6, segments: [{ start: 1, end: 5, text: "Whisper transcript" }] }),
           { status: 200 }
@@ -590,6 +594,14 @@ describe("multimodal pipeline: images, scanned/hybrid PDFs, audio, video, Office
     const vidRes = await gemini.videoAnalyzer.analyzeVideo({ bytes: MP4_HEADER, mediaType: "video/mp4" });
     expect(vidRes.scenes[0]?.visualSummary).toBe("Slide 1");
 
+    const openaiAudio = createOpenRouterMultimodalAdapters({
+      apiKey: "test-key-not-secret",
+      whisperEndpoint: "https://api.openai.com/v1/audio/transcriptions",
+      fetch: mockFetch
+    });
+    expect(openaiAudio.audioTranscriber.id).toBe("whisper-audio:gpt-transcribe");
+    await openaiAudio.audioTranscriber.transcribeAudio({ bytes: WAV_HEADER, mediaType: "audio/wav" });
+
     const openrouter = createOpenRouterMultimodalAdapters({
       apiKey: "test-key-not-secret",
       whisperEndpoint: "https://api.example.com/v1/audio/transcriptions",
@@ -599,11 +611,22 @@ describe("multimodal pipeline: images, scanned/hybrid PDFs, audio, video, Office
     expect(orImg.extractedText).toBe("OpenRouter OCR");
     const whisperRes = await openrouter.audioTranscriber.transcribeAudio({ bytes: WAV_HEADER, mediaType: "audio/wav" });
     expect(whisperRes.segments[0]?.text).toBe("Whisper transcript");
+    expect(openrouter.audioTranscriber.id).toBe("whisper-audio:whisper-1");
+
+    const explicitOpenaiAudio = createOpenRouterMultimodalAdapters({
+      apiKey: "test-key-not-secret",
+      whisperEndpoint: "https://api.openai.com/v1/audio/transcriptions",
+      whisperModel: "whisper-1",
+      fetch: mockFetch
+    });
+    expect(explicitOpenaiAudio.audioTranscriber.id).toBe("whisper-audio:whisper-1");
+    await explicitOpenaiAudio.audioTranscriber.transcribeAudio({ bytes: WAV_HEADER, mediaType: "audio/wav" });
+    expect(seenAudioModels).toEqual(["gpt-transcribe", "whisper-1", "whisper-1"]);
 
     const mmEmbedder = createGeminiMultimodalEmbedder({ apiKey: "test-key-not-secret", fetch: mockFetch });
     const vec = await mmEmbedder.embedMultimodal({ text: "pricing card", bytes: PNG_HEADER, mediaType: "image/png", kind: "document" });
     expect(vec).toEqual([0.6, 0.8, 0]);
-    expect(seenUrls.length).toBe(6);
+    expect(seenUrls.length).toBe(8);
 
     // Citation formatter sanity
     expect(formatMultimodalCitation("file:///deck.pptx", { type: "slide", ordinal: 4, label: "Slide 4: Pricing" })).toBe(

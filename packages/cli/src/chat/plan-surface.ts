@@ -1,4 +1,4 @@
-import type { Message, RunOutput } from "@omega/core";
+import type { Message, OmegaRuntimeRunOptions, RunOutput } from "@omega/core";
 import {
   ChatPlanParseError,
   chatPlanPrompt,
@@ -15,9 +15,10 @@ import {
 } from "../chat-plan.js";
 import type { ChatPlan } from "../chat-plan.js";
 import type { ChatSlashCommand } from "../chat-slash-registry.js";
-import { loadChatPlanFile, openChatPlanInEditor, saveChatPlanFile, type ChatPlanEditorOutcome } from "./plan-file.js";
+import { adoptChatPlanFile, loadChatPlanFile, openChatPlanInEditor, saveChatPlanFile, type ChatPlanAdoptionResult, type ChatPlanEditorOutcome } from "./plan-file.js"; import type { ChatPlanUser } from "./plan-user.js";
 import type { ChatCommandIo } from "./types.js";
 import { contentToText, writeOut } from "./utils.js";
+import { withTurnOrigin } from "./transcript-turns.js";
 import {
   buildWorkflowCockpitSummary,
   formatWorkflowCockpitSummary,
@@ -32,7 +33,8 @@ export interface PlanSlashCommandInput {
   readonly json: boolean;
   readonly getHistory: () => Message[];
   readonly appendHistory?: (...messages: Message[]) => void;
-  readonly runModel: (input: string, history: readonly Message[]) => Promise<RunOutput>;
+  /** `notes` says what the automatic note of this run may hold: the goal as it was typed, once, and no prompt made from it. */
+  readonly runModel: (input: string, history: readonly Message[], notes?: Pick<OmegaRuntimeRunOptions, "typedInput">) => Promise<RunOutput>;
   readonly confirmStep: (request: ChatPlanStepConfirm, json: boolean) => Promise<ChatPlanStepDecision>;
   readonly persistTranscript: (history: Message[]) => Promise<void>;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
@@ -41,6 +43,8 @@ export interface PlanSlashCommandInput {
   /** the live session id and the workspace; with both, every drafted plan is saved as a Markdown file (plan-file.ts). */
   readonly getSessionId?: () => string;
   readonly workspaceRoot?: string;
+  /** The chat's user, and where its chats are saved: the plan is that user's file. */
+  readonly planUser?: ChatPlanUser;
   /** The environment the editor command is read from (`$VISUAL`, `$EDITOR`). */
   readonly env?: NodeJS.ProcessEnv;
   /** `/plan edit` opens `$EDITOR` only at a terminal the editor can take over (line mode). */
@@ -49,6 +53,10 @@ export interface PlanSlashCommandInput {
   readonly confirmPlanRun?: (plan: ChatPlan, json: boolean) => Promise<boolean>;
   /** Test seam for the editor round-trip. */
   readonly openEditor?: (file: string) => ChatPlanEditorOutcome;
+  /** Adopt a plan file from another session into the current session. */
+  readonly adoptPlan?: (sourceSessionId: string) => Promise<ChatPlanAdoptionResult> | ChatPlanAdoptionResult;
+  /** Refresh the model-facing saved-plan context after a plan is written or adopted. */
+  readonly refreshPlanContext?: () => Promise<void> | void;
 }
 
 interface ParsedPlanCommand {
@@ -56,8 +64,10 @@ interface ParsedPlanCommand {
   readonly goal: string;
   /** `/plan <goal> --draft`: draft and save the plan file, run nothing. */
   readonly draft?: boolean;
-  /** Exact `/plan edit`, `/plan run` or `/plan show` (anything after the word makes it a goal). */
-  readonly subcommand?: "edit" | "run" | "show";
+  /** Exact saved-plan controls (anything after the word makes it a goal, except retry's step ids and adopt's session). */
+  readonly subcommand?: "edit" | "run" | "show" | "resume" | "retry" | "adopt";
+  readonly retryStepIds?: readonly number[];
+  readonly adoptSessionId?: string;
 }
 
 export function createPlanSlashCommand<Ctx>(
@@ -71,7 +81,7 @@ export function createPlanSlashCommand<Ctx>(
     run: async (line) => {
       const parsed = parsePlanCommand(input, line);
       if (parsed.subcommand !== undefined && input.getSessionId !== undefined && input.workspaceRoot !== undefined) {
-        await runSavedPlanCommand(input, parsed.subcommand, parsed.json);
+        await runSavedPlanCommand(input, parsed.subcommand, parsed.json, parsed.retryStepIds, parsed.adoptSessionId);
         return;
       }
       if (parsed.goal.length === 0) {
@@ -99,8 +109,8 @@ export async function runPlanCommand(
 
   let planText: string;
   try {
-    const planRun = await input.runModel(workflowAwarePlanPrompt(goal, workflow), input.getHistory());
-    planText = contentToText(planRun.content);
+    const planRun = await input.runModel(workflowAwarePlanPrompt(goal, workflow), input.getHistory(), { typedInput: goal });
+    const circle = notFinished(planRun); if (circle !== undefined) throw new Error(`${circle} Nothing was run.`); planText = contentToText(planRun.content);
   } catch (error) {
     const detail = (error instanceof Error ? error.message : String(error)).slice(0, 160);
     writeOut(
@@ -128,7 +138,10 @@ export async function runPlanCommand(
     throw error;
   }
 
-  const planFile = input.getSessionId !== undefined && input.workspaceRoot !== undefined ? saveChatPlanFile(plan, input.getSessionId(), input.workspaceRoot) : undefined;
+  const planFile = input.getSessionId !== undefined && input.workspaceRoot !== undefined
+    ? await saveChatPlanFile(plan, input.getSessionId(), input.workspaceRoot, input.planUser)
+    : undefined;
+  if (planFile !== undefined) await input.refreshPlanContext?.();
   if (planJson) {
     writeOut(
       input.io,
@@ -161,30 +174,32 @@ export async function runPlanCommand(
   await executeReviewedPlan(input, plan, planJson, workflow);
 }
 
-/** Run a plan through the step gate and print the receipt (shared by `/plan <goal>`, `/plan run` and `/plan edit`). */
+/** Run a plan through the step gate and print the receipt (shared by `/plan <goal>`, `/plan run` and saved-plan controls). */
 async function executeReviewedPlan(
   input: PlanSlashCommandInput,
   plan: ChatPlan,
   planJson: boolean,
-  workflow: ChatWorkflowCockpitSummary | undefined
+  workflow: ChatWorkflowCockpitSummary | undefined,
+  options: { readonly retryStepIds?: readonly number[] } = {}
 ): Promise<void> {
-  const runPlanStep = async (step: ChatPlanStep): Promise<ChatPlanStepRun | ChatPlanStepRunOutput> => {
+  let stepStopped = false; const runPlanStep = async (step: ChatPlanStep): Promise<ChatPlanStepRun | ChatPlanStepRunOutput> => {
     const stepInput = [
       "Execute ONLY this step of the plan, then stop:",
       `Step ${step.id}: ${step.title}`,
       `Intent: ${step.intent}`,
+      ...(step.dependsOn !== undefined ? [`Dependencies already verified: ${step.dependsOn.length > 0 ? step.dependsOn.join(", ") : "none"}`] : []),
       ...(step.preview !== undefined ? [`Suggested action: ${step.preview}`] : []),
       "Do exactly this step and report what you did in one line. Do not start later steps."
     ].join("\n");
-    const stepRun = await input.runModel(stepInput, input.getHistory());
-    const text = contentToText(stepRun.content).trim();
+    const stepRun = await input.runModel(stepInput, input.getHistory(), { typedInput: "" });
+    const text = answerOf(stepRun).trim(), circle = notFinished(stepRun), said = [circle, text.split("\n")[0]].filter((part, at, all) => part && all.indexOf(part) === at).join(" ").slice(0, circle === undefined ? 200 : 400);
     const history = input.getHistory();
     (input.appendHistory ?? ((...messages: Message[]) => history.push(...messages)))(
-      { role: "user", content: `[plan step ${step.id}] ${step.title}` },
+      withTurnOrigin({ role: "user", content: `[plan step ${step.id}] ${step.title}` }),
       { role: "assistant", content: text }
     );
     const toolResults: RunOutput["toolResults"] = Array.isArray(stepRun.toolResults) ? stepRun.toolResults : [];
-    // An operator denial of an action inside the step stops the plan, whatever else the turn did.
+    // An operator denial of an action inside the step stops the plan, whatever else the turn did. A tool may word its own error like a refusal, so in a turn that went round in a circle those words count only on a call that the approval gate rejected. The first ones are Omega's own.
     const toolDenied = toolResults.some((entry: unknown) => {
       if (entry === null || typeof entry !== "object") return false;
       const rec = entry as Record<string, unknown>;
@@ -194,11 +209,11 @@ async function executeReviewedPlan(
       const err = typeof rec["error"] === "string" ? rec["error"] : "";
       const content = typeof rec["content"] === "string" ? rec["content"] : "";
       const combined = `${err}\n${content}`;
-      return /\bDeclined:\s|operator chose deny|not confirmed|did not confirm/iu.test(combined);
+      return /operator chose deny/iu.test(combined) || ((circle === undefined || ownField(rec["content"] ?? {}, "approval") === "rejected") && /\bDeclined:\s|not confirmed|did not confirm/iu.test(combined));
     });
     if (toolDenied) {
-      return { status: "denied", detail: text.length > 0 ? text.split("\n")[0]!.slice(0, 200) : "denied by operator" };
-    }
+      return { status: "denied", detail: said || "denied by operator" };
+    } if (circle !== undefined) { stepStopped = true; return { status: "stopped", detail: said }; }
     return {
       detail: text.length > 0 ? text.split("\n")[0]!.slice(0, 200) : "(no reply)",
       toolCallsOk: toolResults.filter(planToolCallSucceeded).length,
@@ -210,10 +225,15 @@ async function executeReviewedPlan(
   const executorIo: ChatPlanExecutorIo = {
     confirm: (request) => input.confirmStep(request, planJson),
     runStep: runPlanStep,
+    ...(plan.checkpoint !== undefined ? { previousResults: plan.checkpoint.steps } : {}),
+    ...(options.retryStepIds !== undefined ? { retryStepIds: options.retryStepIds } : {}),
     ...(planJson ? {} : { writeLine: (text: string) => writeOut(input.io, `${text}\n`) }),
     ...(signal !== undefined ? { signal } : {})
   };
   const execution = await executeChatPlan(plan, executorIo);
+  if (input.getSessionId !== undefined && input.workspaceRoot !== undefined) {
+    await saveChatPlanFile({ ...plan, checkpoint: { aborted: execution.aborted, steps: execution.steps } }, input.getSessionId(), input.workspaceRoot, input.planUser);
+  }
   await input.persistTranscript(input.getHistory());
   if (planJson) {
     writeOut(input.io, `${JSON.stringify({
@@ -225,7 +245,7 @@ async function executeReviewedPlan(
       }
     })}\n`);
   } else {
-    writeOut(input.io, renderChatPlanReceipt(execution));
+    writeOut(input.io, renderChatPlanReceipt(execution)); if (stepStopped && input.getSessionId !== undefined && input.workspaceRoot !== undefined) writeOut(input.io, "  Next: /plan retry runs the stopped step again and goes on from there, /plan edit changes the plan first.\n");
     if (workflow !== undefined) {
       writeOut(input.io, planWorkflowLine(workflow));
     }
@@ -238,25 +258,54 @@ function parsePlanCommand(input: Pick<PlanSlashCommandInput, "json">, line: stri
   const draft = control.bodyArgs.length > 1 && control.bodyArgs.at(-1) === "--draft";
   const body = draft ? control.bodyArgs.slice(0, -1) : control.bodyArgs;
   const only = body.length === 1 ? body[0]!.toLowerCase() : undefined;
-  const subcommand = !draft && (only === "edit" || only === "run" || only === "show") ? only : undefined;
+  const first = body[0]?.toLowerCase();
+  const adopt = first === "adopt" && body.length === 2 ? body[1] : undefined;
+  const subcommand = !draft && (only === "edit" || only === "run" || only === "show" || only === "resume" || first === "retry")
+    ? (first as ParsedPlanCommand["subcommand"])
+    : !draft && adopt !== undefined ? "adopt" : undefined;
+  const retryStepIds = subcommand === "retry"
+    ? body.slice(1).map((value) => Number(value)).filter((value) => Number.isInteger(value) && value > 0)
+    : undefined;
   return {
     json: input.json || control.json,
-    goal: body.join(" ").trim(),
+    goal: subcommand === "retry" ? "" : body.join(" ").trim(),
     ...(draft ? { draft: true } : {}),
-    ...(subcommand !== undefined ? { subcommand } : {})
+    ...(subcommand !== undefined ? { subcommand } : {}),
+    ...(retryStepIds !== undefined && retryStepIds.length > 0 ? { retryStepIds } : {}),
+    ...(adopt !== undefined ? { adoptSessionId: adopt } : {})
   };
 }
 
 /** `/plan edit`, `/plan run` and `/plan show`: the session's saved plan file. */
-async function runSavedPlanCommand(input: PlanSlashCommandInput, subcommand: "edit" | "run" | "show", planJson: boolean): Promise<void> {
+async function runSavedPlanCommand(
+  input: PlanSlashCommandInput,
+  subcommand: "edit" | "run" | "show" | "resume" | "retry" | "adopt",
+  planJson: boolean,
+  retryStepIds: readonly number[] = [],
+  adoptSessionId?: string
+): Promise<void> {
   const sessionId = input.getSessionId!();
   const workspaceRoot = input.workspaceRoot!;
+  if (subcommand === "adopt") {
+    const sourceSessionId = adoptSessionId?.trim() ?? "";
+    const result = input.adoptPlan !== undefined
+      ? await input.adoptPlan(sourceSessionId)
+      : await adoptChatPlanFile(sourceSessionId, sessionId, workspaceRoot, input.planUser);
+    if (result.ok) await input.refreshPlanContext?.();
+    const human = result.ok
+      ? `\n  Adopted the plan from session ${result.sourceSessionId}: ${result.file}\n`
+      : `\n  Could not adopt the plan from session ${result.sourceSessionId || "(missing session id)"}: ${result.reason}\n`;
+    writeOut(input.io, planJson
+      ? `${JSON.stringify({ planFile: { action: subcommand, ...result } })}\n`
+      : human);
+    return;
+  }
   const env = input.env;
   const workflow = planWorkflowCockpit(input);
   const report = (payload: Record<string, unknown>, human: string): void => {
     writeOut(input.io, planJson ? `${JSON.stringify({ planFile: { action: subcommand, ...payload } })}\n` : human);
   };
-  let loaded = loadChatPlanFile(sessionId, workspaceRoot);
+  let loaded = loadChatPlanFile(sessionId, workspaceRoot, input.planUser);
   if (!loaded.ok && loaded.missing) {
     report({ ok: false, file: loaded.file, reason: loaded.reason }, `\n  No saved plan: ${loaded.reason}.\n`);
     return;
@@ -274,13 +323,14 @@ async function runSavedPlanCommand(input: PlanSlashCommandInput, subcommand: "ed
       report({ ok: false, file: loaded.file, reason: opened.reason }, `\n  Could not open the plan in your editor: ${opened.reason}. The plan is unchanged: ${loaded.file}\n`);
       return;
     }
-    loaded = loadChatPlanFile(sessionId, workspaceRoot);
+    loaded = loadChatPlanFile(sessionId, workspaceRoot, input.planUser);
   }
   if (!loaded.ok) {
     report({ ok: false, file: loaded.file, reason: loaded.reason }, `\n  \u26a0 The plan file no longer reads as a plan (${loaded.reason}). Nothing was run. Fix it with /plan edit: ${loaded.file}\n`);
     return;
   }
   const plan = loaded.plan;
+  await input.refreshPlanContext?.();
   if (subcommand === "show") {
     report({ ok: true, file: loaded.file, plan }, `${renderChatPlanCard(plan)}  plan file: ${loaded.file}\n`);
     return;
@@ -297,7 +347,9 @@ async function runSavedPlanCommand(input: PlanSlashCommandInput, subcommand: "ed
   } else if (planJson) {
     writeOut(input.io, `${JSON.stringify({ planFile: { action: subcommand, ok: true, file: loaded.file, plan } })}\n`);
   }
-  await executeReviewedPlan(input, plan, planJson, workflow);
+  await executeReviewedPlan(input, plan, planJson, workflow, {
+    ...(subcommand === "retry" ? { retryStepIds: retryStepIds.length > 0 ? retryStepIds : plan.steps.filter((step) => plan.checkpoint?.steps.some((result) => result.id === step.id && result.status === "failed")).map((step) => step.id) } : {})
+  });
 }
 
 function parseJsonControlArgs(args: readonly string[]): { readonly json: boolean; readonly bodyArgs: readonly string[] } {
@@ -318,7 +370,7 @@ function parseJsonControlArgs(args: readonly string[]): { readonly json: boolean
 function formatPlanMissingArgumentError(line: string, parsed: ParsedPlanCommand): string {
   const input = line.trim();
   const args = input.split(/\s+/).slice(1).join(" ");
-  const valid = ["/plan <goal>", "/plan <goal> --json", "/plan <goal> --draft", "/plan edit", "/plan run", "/plan show"];
+  const valid = ["/plan <goal>", "/plan <goal> --json", "/plan <goal> --draft", "/plan edit", "/plan run", "/plan show", "/plan resume", "/plan retry [step]", "/plan adopt <session-id>"];
   const examples = ["/plan rename the retry budget across the chat module --json"];
   if (parsed.json) {
     return `${JSON.stringify({
@@ -340,7 +392,7 @@ function formatPlanMissingArgumentError(line: string, parsed: ParsedPlanCommand)
   }
   return [
     "",
-    "  Command not run: /plan missing plan goal.",
+    "  Command not run: /plan needs a goal.",
     args.length > 0 ? `  Arguments: ${args}` : "  Arguments: none",
     `  Valid: ${valid.join(" | ")}`,
     `  Try: ${examples[0]}`,
@@ -387,3 +439,5 @@ function planToolCallSucceeded(result: RunOutput["toolResults"][number]): boolea
   if (Object.hasOwn(record, "exitCode") && typeof record["exitCode"] === "number" && record["exitCode"] !== 0) return false;
   return true;
 }
+import { answerOf, notFinished } from "./last-answer.js";
+import { ownField } from "../own-fields.js";

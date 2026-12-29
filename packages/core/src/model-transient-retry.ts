@@ -17,6 +17,7 @@ import { isOneKeyReplayForbidden } from "./one-key-gateway-evidence.js";
 import { errorForbidsModelResend } from "./openai-responses-mcp.js";
 import { ownField } from "./own-fields.js";
 import { isProviderMaskRefusal } from "./provider-secret-mask.js";
+import { createResendAllowance } from "./model-resend-allowance.js";
 
 /** Fixed, value-free class names recorded on `model.call.retried` trace events. */
 export type TransientModelErrorClass =
@@ -105,7 +106,7 @@ function readRetryDataProp(value: unknown, key: string): unknown {
   let holder: object | null = value;
   for (let depth = 0; holder !== null && depth < 32; depth += 1) {
     const desc = Object.getOwnPropertyDescriptor(holder, key);
-    if (desc !== undefined) return Object.hasOwn(desc, "value") ? desc.value : UNREADABLE_PROP;
+    if (desc !== undefined) return Object.hasOwn(desc, "value") ? desc.value : key === "name" && ERROR_PROTOTYPES.has(holder) ? undefined : UNREADABLE_PROP;
     holder = Object.getPrototypeOf(holder);
   }
   return undefined;
@@ -371,11 +372,13 @@ export async function retryTransientModelCall<T>(
   }
 ): Promise<T> {
   const { policy, signal, canRetryError, onRetry } = options;
-  let retries = 0;
+  let retries = 0; let begun = 0; // answers of this call that had begun
   for (;;) {
+    const allowance = createResendAllowance(policy.enabled ? policy.maxRetries - retries : 0);
     try {
-      return await runAttempt();
+      return await inPaidCallResends(retries, policy.resendStreamCutAfterOutput ? policy.maxRetries - begun : Number.POSITIVE_INFINITY, () => allowance.run(runAttempt));
     } catch (error) {
+      retries += allowance.taken(); const began = begunAnswersOf(error) || (isTransportCutInterruption(error) ? 1 : 0);
       if (!policy.enabled || retries >= policy.maxRetries) throw error;
       if (isSignalAborted(signal)) throw error;
       let errorClass: TransientModelErrorClass | undefined;
@@ -384,7 +387,7 @@ export async function retryTransientModelCall<T>(
         if (errorForbidsModelResend(error) || hasRetryVetoOrUnreadableField(error)) throw error;
         const dispatched = modelRequestDispatchState(error);
         if (dispatched === true || dispatched === "unknown") throw error;
-        if (isModelTransportRetriesExhausted(error)) throw error;
+        if (isModelTransportRetriesExhausted(error) || (policy.resendStreamCutAfterOutput && begun + began > policy.maxRetries)) throw error;
         // An inner retry wrapper rules a mid-stream transport cut after output final without spending a retry when its own
         // policy does not resend after output. resendStreamCutAfterOutput here opts in to that resend, so this layer may still
         // resend it within its own maxRetries; canRetryError applies the opt-in and the resend vetoes, and spent inner retries are never stacked.
@@ -397,10 +400,20 @@ export async function retryTransientModelCall<T>(
       if (errorClass === undefined) throw error;
       const cap = modelRetryDelayMs(retries, policy.baseDelayMs, policy.maxDelayMs);
       const delayMs = policy.jitter === "full" ? Math.floor(policy.random() * cap) : cap;
-      retries += 1;
+      retries += 1; begun += began;
       await onRetry?.({ attempt: retries, errorClass, delayMs });
       if (isSignalAborted(signal)) throw error;
       await sleepAbortable(policy.sleep, delayMs, signal);
     }
   }
 }
+// Declared last so the lines above keep their numbers.
+import { begunAnswersOf, inPaidCallResends } from "./model-call-resends.js";
+/**
+ * The prototypes `hardenIntrinsics()` freezes with an accessor for `name`, so that `this.name = "MyError"` still works.
+ * An error that names itself nowhere below one of them has that error's plain name: nothing hidden, no veto. Read as an
+ * unreadable field, it kept every process that hardens (the `omega` command does) from ever retrying an HTTP error here.
+ */
+const ERROR_PROTOTYPES: ReadonlySet<object> = new Set(
+  [Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError, AggregateError].map((type) => type.prototype as object)
+);

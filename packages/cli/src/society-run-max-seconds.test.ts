@@ -22,6 +22,9 @@ import type { ModelProvider, ModelRequest, ModelResponse } from "@omega/core";
 import { societyCommand, type SocietyCommandIo } from "./society-command.js";
 import type { SocietyModelResolution } from "./society-run-command.js";
 
+/** What `--json` prints on stdout for a usage error: the message on stderr, without its command prefix. */
+const usageJson = (err: string): unknown => ({ deliverable: false, error: err.replace(/^society run: /u, "").trimEnd() });
+
 /** What core was handed: each runSocietyTree call's maxWallClockMs, and each runElasticSociety deadline as ms from the call. */
 const seen = vi.hoisted(() => ({ treeWallClockMs: [] as Array<number | undefined>, elasticDeadlineInMs: [] as number[] }));
 
@@ -58,6 +61,8 @@ const REFUSAL = (value: string) => `society run: --max-seconds needs a whole num
 
 let root: string;
 const slowTimers = new Set<ReturnType<typeof setTimeout>>();
+// The elastic members' tool runtime is imported on the first elastic run: load it once, outside any test's time limit.
+beforeAll(() => import("./society/member-copies-runtime.js"), 120_000);
 beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), "omega-society-max-seconds-"));
 });
@@ -272,7 +277,7 @@ describe("controls", () => {
         const result = await run(["--goal", GOAL, "--route", route, "--max-seconds", value, "--json"], { resolveModel: model.resolveModel });
         expect(result.code, `${route} ${value}`).toBe(2);
         expect(result.err, `${route} ${value}`).toBe(REFUSAL(value));
-        expect(result.out).toBe("");
+        expect(JSON.parse(result.out)).toEqual(usageJson(result.err));
         expect(model.specs).toEqual([]);
       }
     }
@@ -284,7 +289,7 @@ describe("controls", () => {
   it("--help states the flag and each route's time limit", async () => {
     let out = "";
     expect(await societyCommand(["run", "--help"], { stdout: { write: (chunk: string) => { out += chunk; return true; } }, stderr: { write: () => true } })).toBe(0);
-    expect(out).toContain("[--max-agents <n>] [--max-seconds <n>] [--token-budget <n>] [--cost-budget-usd <usd>] [--max-output-tokens <n>] [--sandbox <auto|local|docker>] [--docker-image <image>] [--json]");
+    expect(out).toContain("[--max-agents <n>] [--max-depth <n>] [--max-seconds <n>] [--token-budget <n>] [--cost-budget-usd <usd>] [--max-output-tokens <n>] [--sandbox <auto|local|docker>] [--docker-image <image>] [--json]");
     expect(out).toContain("fixed (default): a team with roles from the goal, one synthesized answer, 60 s in all.");
     expect(out).toContain("elastic: members scale to the independent parts of the goal, 120 s in all.");
     expect(out).toContain("tree: the society tree with omega chat's execution verifier, 180 s in all;");

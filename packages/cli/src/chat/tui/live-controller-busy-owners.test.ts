@@ -247,7 +247,7 @@ describe("settle lane — the fold's busy period keeps its own label and yields 
     const requestsBefore = provider.requests.length;
 
     controller.dispatchSlash!("/retry");
-    await vi.waitFor(() => expect(c.messages.some((m) => m.id.startsWith("cmd-") && m.text.includes("retry"))).toBe(true), { timeout: 10_000 });
+    await vi.waitFor(() => expect(c.messages.some((m) => m.id.startsWith("cmd-") && m.text.includes("Asking again: hi four"))).toBe(true), { timeout: 10_000 });
     await sleep(200);
 
     expect(queue.snapshot().items.map((item) => item.input)).toEqual(["hi four"]);
@@ -289,4 +289,25 @@ describe("settle lane — a /goal loop never runs its next iteration beside a ru
     // /compact ends the period, and the loop carries on from there.
     await vi.waitFor(() => expect(iterations()).toBe(2), { timeout: 20_000 });
   }, 90_000);
+});
+
+describe("/retry --replace in the TUI", () => {
+  it("re-asks the prompt once: neither the retried request nor the kept history repeats it", async () => {
+    const { controller, provider, c } = await startPressureController(false);
+    await settleTurn(controller, c, "remember the number 4242");
+    const settledBefore = settledCount(c.status);
+    const requestsBefore = provider.requests.length;
+    provider.replyText = "REPLACED-ANSWER";
+
+    controller.dispatchSlash!("/retry --replace");
+    await vi.waitFor(() => expect(provider.requests.length).toBeGreaterThan(requestsBefore), { timeout: 20_000 });
+    await vi.waitFor(() => expect(settledCount(c.status)).toBeGreaterThan(settledBefore), { timeout: 20_000 });
+    const promptRows = (index: number): number => provider.requests[index]!.messages
+      .filter((message) => message.role === "user" && JSON.stringify(message.content).includes("remember the number 4242")).length;
+    expect(promptRows(requestsBefore)).toBe(1);
+
+    provider.replyText = "ok";
+    await settleTurn(controller, c, "and now?");
+    expect(promptRows(provider.requests.length - 1)).toBe(1);
+  }, 60_000);
 });

@@ -126,7 +126,7 @@ A checkpointer also keeps at most `maxCheckpoints` checkpoints per run (default 
 
 <details><summary>Source</summary>
 
-The run options and the two readers: `packages/core/src/framework.ts:9060-9088`, `packages/core/src/framework.ts:9099-9115`; `app.runWorkflow` hands a run with either option to the checkpointer: `packages/core/src/framework.ts:2350-2359`. The checkpointer: `packages/core/src/workflow-thread-checkpointer.ts:156-188`. What the next run on a thread does: `packages/core/src/workflow-thread-checkpointer.ts:293-322`. Each round written as the runner takes it: `packages/core/src/workflow-thread-checkpointer.ts:348-430`. A new run starts with the channels where the last run left them: `packages/core/src/workflow-thread-checkpointer.ts:548-579`. The thread's runs, newest first: `packages/core/src/workflow-thread-index.ts:38-48`, `packages/core/src/sqlite.ts:2045-2050`.
+The run options and the two readers: `packages/core/src/framework.ts:9060-9088`, `packages/core/src/framework.ts:9099-9115`; `app.runWorkflow` hands a run with either option to the checkpointer: `packages/core/src/framework.ts:2350-2359`. The checkpointer: `packages/core/src/workflow-thread-checkpointer.ts:156-188`. What the next run on a thread does: `packages/core/src/workflow-thread-checkpointer.ts:293-322`. Each round written as the runner takes it: `packages/core/src/workflow-thread-checkpointer.ts:348-430`. A new run starts with the channels where the last run left them: `packages/core/src/workflow-thread-checkpointer.ts:548-579`. The thread's runs, newest first: `packages/core/src/workflow-thread-index.ts:38-48`, `packages/core/src/sqlite.ts:2051-2056`.
 
 </details>
 
@@ -145,7 +145,7 @@ For waiting runs, crash recovery variations and store limits, see [Workflow thre
 
 ## If something goes wrong
 
-- **`WorkflowThreadBusyError` with reason `run_in_progress`.** The thread's newest run is still running in this process. Wait for it to return, then call again.
+- **`WorkflowThreadBusyError` with reason `run_in_progress`.** Another call still runs this thread, here or in another process of this Linux machine. Try later. Calls that start together are not refused: [call from one process at a time](keep-workflow-state-on-a-thread-details.md#store-limits).
 - **`WorkflowThreadBusyError` with reason `run_taken_over`, or `WorkflowRunClaimError`.** Another caller resumed the thread's newest run first. Read the thread again.
 - **`WorkflowThreadLifecycleUnsupportedError`.** The checkpointer's store has no `deleteByThread` or `pruneThread`. Use the in-memory, file or SQLite run store for the thread.
 - **`checkpointer must come from createWorkflowCheckpointer.`** Pass the object `createWorkflowCheckpointer` returned, not a store.

@@ -1,6 +1,8 @@
 import { readFile, stat } from "node:fs/promises";
-import { API_KEY_ENV, CONNECT_VENDORS, vendorForBackend } from "../connect/backend.js";
-import { connectStorePath, isUnusedClaudeToken, type ConnectVendor } from "../connect/store.js";
+import { CONNECT_VENDORS, vendorEnvApiKey, vendorForBackend } from "../connect/backend.js";
+import { canChatOn, type ConnectVendor } from "../connect/store.js";
+import { jsonReadErrorText } from "../json-read-error.js";
+import { hasPrivateFilePermissions } from "../private-file-permissions.js";
 import type {
   ChatSetupSmoke,
   ChatSetupSmokeCheck
@@ -16,7 +18,7 @@ export interface ChatSetupStoredCredentialSnapshot {
 export async function inspectSetupStoredCredentials(
   env: NodeJS.ProcessEnv = process.env
 ): Promise<ChatSetupStoredCredentialSnapshot> {
-  const file = connectStorePath(env);
+  const file = savedKeyStore(env).file;
   let info;
   try {
     info = await stat(file);
@@ -28,7 +30,7 @@ export async function inspectSetupStoredCredentials(
   }
 
   const mode = info.mode & 0o777;
-  if ((mode & 0o077) !== 0) {
+  if (!hasPrivateFilePermissions(mode)) {
     return credentialStoreFailure(
       `credential store permissions are unsafe (mode ${mode.toString(8)}); run chmod 600 ${file}`
     );
@@ -46,10 +48,10 @@ export async function inspectSetupStoredCredentials(
       credentials?: unknown;
     };
     const credentials = isRecord(parsed.credentials) ? parsed.credentials : {};
-    // A quarantined Claude subscription token is never sent, so it is not counted.
+    // A sign-in the chat cannot run on is not counted.
     const vendors = CONNECT_VENDORS.filter((vendor) => {
       const credential = credentials[vendor];
-      return isRecord(credential) && !isUnusedClaudeToken(vendor, credential.authMode);
+      return isRecord(credential) && canChatOn(vendor, credential, env);
     });
     return {
       ok: true,
@@ -57,7 +59,7 @@ export async function inspectSetupStoredCredentials(
       backends: vendors
     };
   } catch (error) {
-    return credentialStoreFailure(`credential store metadata is unreadable: ${safeErrorMessage(error)}`);
+    return credentialStoreFailure(`credential store metadata is unreadable: ${redactCredentialLikeText(jsonReadErrorText(error))}`);
   }
 }
 
@@ -70,8 +72,7 @@ export function setupStoredCredentialCheck(
   if (vendor === undefined) {
     return undefined;
   }
-  const envName = API_KEY_ENV[vendor];
-  const envPresent = typeof env?.[envName] === "string" && env[envName]!.length > 0;
+  const envPresent = vendorEnvApiKey(vendor, env ?? {}) !== undefined;
   if (envPresent || snapshot.ok) {
     return undefined;
   }
@@ -132,3 +133,4 @@ function redactCredentialLikeText(value: string): string {
     .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer <redacted>")
     .replace(/(access[_-]?token|refresh[_-]?token|api[_-]?key|secret)(\s*[=:]\s*)\S+/gi, "$1$2<redacted>");
 }
+import { savedKeyStore } from "./key-stores.js"; // appended so no line above moves

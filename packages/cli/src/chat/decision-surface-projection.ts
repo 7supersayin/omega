@@ -146,9 +146,9 @@ function rawAtoms(fieldId: string, text: string, start: number): Atom[] {
     sourceStart: token.sourceStart, sourceEnd: token.sourceEnd, tokens: Object.freeze([token])
   }));
 }
-/** One atom per scalar: spreading them into push() overflows the call stack past ~125K arguments. */
-function pushAll(target: Atom[], items: readonly Atom[]): void {
-  for (const item of items) target.push(item);
+/** One atom for each character, too many for one call of `push`: that overflowed the stack from about 120,000 on. */
+function addAll(atoms: Atom[], more: readonly Atom[]): void {
+  for (const atom of more) atoms.push(atom);
 }
 function finishProjection(fieldId: string, sourceUnits: number, hasHidden: boolean, atoms: Atom[]): DecisionProjection {
   const tokens = Object.freeze(atoms.flatMap((atom) => atom.tokens));
@@ -200,33 +200,66 @@ export function projectRedactedDecisionField(
   requireField(fieldId, original);
   let hidden = hasHiddenDecisionText(original);
   try {
-    const edits = redact(original);
-    if (!Array.isArray(edits) || utilTypes.isProxy(edits) || Object.getPrototypeOf(edits) !== Array.prototype) {
-      fail("K1_REDACTION_FAILED");
-    }
     const atoms: Atom[] = [];
     let cursor = 0;
-    for (let index = 0; index < edits.length; index++) {
-      const edit = dataField(edits, String(index));
-      if (edit === null || typeof edit !== "object") fail("K1_REDACTION_FAILED");
-      const start = dataField(edit, "start");
-      const end = dataField(edit, "end");
-      const replacement = dataField(edit, "replacement");
-      if (typeof start !== "number" || typeof end !== "number") fail("K1_REDACTION_FAILED");
-      requireUnits(start); requireUnits(end);
-      requireString(replacement);
-      if (start < cursor || end <= start || end > original.length || replacement.length === 0
-        || !scalarBoundary(original, start) || !scalarBoundary(original, end)) fail("K1_REDACTION_FAILED");
-      pushAll(atoms, rawAtoms(fieldId, original.slice(cursor, start), cursor));
+    for (const { start, end, replacement } of checkedRedactions(original, redact(original))) {
+      addAll(atoms, rawAtoms(fieldId, original.slice(cursor, start), cursor));
       const tokens = Object.freeze(tokensFor(fieldId, replacement, start, end));
       atoms.push(Object.freeze({ sourceStart: start, sourceEnd: end, tokens }));
       hidden = hidden || hasHiddenDecisionText(replacement);
       cursor = end;
     }
-    pushAll(atoms, rawAtoms(fieldId, original.slice(cursor), cursor));
+    addAll(atoms, rawAtoms(fieldId, original.slice(cursor), cursor));
     return finishProjection(fieldId, original.length, hidden, atoms);
   } catch {
     // No original payload, replacement or policy exception is exposed by an error.
+    return fail("K1_REDACTION_FAILED");
+  }
+}
+
+/** The redactions of a policy, or a failure: sorted, apart from each other, none empty, none inside a character. */
+function checkedRedactions(original: string, edits: readonly DecisionRedaction[]): DecisionRedaction[] {
+  if (!Array.isArray(edits) || utilTypes.isProxy(edits) || Object.getPrototypeOf(edits) !== Array.prototype) {
+    fail("K1_REDACTION_FAILED");
+  }
+  let cursor = 0;
+  return Array.from({ length: edits.length }, (_, index) => {
+    const edit = dataField(edits, String(index));
+    if (edit === null || typeof edit !== "object") fail("K1_REDACTION_FAILED");
+    const start = dataField(edit, "start");
+    const end = dataField(edit, "end");
+    const replacement = dataField(edit, "replacement");
+    if (typeof start !== "number" || typeof end !== "number") fail("K1_REDACTION_FAILED");
+    requireUnits(start); requireUnits(end);
+    requireString(replacement);
+    if (start < cursor || end <= start || end > original.length || replacement.length === 0
+      || !scalarBoundary(original, start) || !scalarBoundary(original, end)) fail("K1_REDACTION_FAILED");
+    cursor = end;
+    return { start, end, replacement };
+  });
+}
+
+/** The characters that a preview does not show as they are: the unsafe ones, a backslash and a tab. */
+const SHOWN_OTHERWISE = new RegExp(
+  `[\\\\\\t\\p{Cs}${UNSAFE_RANGES.map(([lo, hi]) => `\\u{${lo.toString(16)}}-\\u{${hi.toString(16)}}`).join("")}]`, "gu");
+const previewed = (text: string): string => text.replace(SHOWN_OTHERWISE, (scalar) =>
+  scalar === "\\" ? "\\\\" : scalar === "\t" ? "  " : markerText(scalar.split("").map((unit) => unit.charCodeAt(0))));
+
+/**
+ * The text of {@link projectRedactedDecisionField} in the "preview" layout, without its map. The map holds several objects
+ * for each character, so a new file of 500 KB took more than a second and hundreds of megabytes before its card came.
+ */
+export function redactedPreviewText(original: string, redactions: readonly DecisionRedaction[]): string {
+  requireString(original);
+  try {
+    let shown = "";
+    let cursor = 0;
+    for (const { start, end, replacement } of checkedRedactions(original, redactions)) {
+      shown += previewed(original.slice(cursor, start)) + previewed(replacement);
+      cursor = end;
+    }
+    return shown + previewed(original.slice(cursor));
+  } catch {
     return fail("K1_REDACTION_FAILED");
   }
 }

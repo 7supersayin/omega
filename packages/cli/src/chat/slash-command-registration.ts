@@ -2,23 +2,16 @@ import type {
   ChatSlashCommand,
   ChatSlashRegistry
 } from "../chat-slash-registry.js";
-import {
-  createProjectInitSlashCommand,
-  type ProjectInitSlashCommandInput
-} from "./project-init-surface.js";
+import { createProjectInitSlashCommand } from "./project-init-command.js";
+import type { ProjectInitSlashCommandInput } from "./project-init-surface.js";
+import type { BuildAgentSlashCommandInput } from "./build-agent-surface.js";
 import {
   createHelpSlashCommand,
   createQuickstartSlashCommand,
   type ChatHelpSlashCommandInput
 } from "./help-surface.js";
-import {
-  createHomeSlashCommand,
-  type HomeSlashCommandInput
-} from "./home-surface.js";
-import {
-  createNowSlashCommand,
-  type NowSlashCommandInput
-} from "./now-surface.js";
+import type { HomeSlashCommandInput } from "./home-surface.js";
+import type { NowSlashCommandInput } from "./now-surface.js";
 import { createActivitySlashCommand, type ActivitySlashCommandInput } from "./activity-surface.js";
 import { createQueueSlashCommand, type QueueSlashCommandInput } from "./queue-surface.js";
 import { createTurnActionsSlashCommand, type TurnActionsSlashCommandInput } from "./turn-actions-surface.js";
@@ -31,43 +24,19 @@ import {
   createRecapSlashCommand,
   type HandoffSlashCommandInput
 } from "./handoff-surface.js";
-import {
-  createTerminalSetupSlashCommand,
-  type TerminalSetupSlashCommandInput
-} from "./terminal-setup-surface.js";
+import type { TerminalSetupSlashCommandInput } from "./terminal-setup-surface.js";
 import {
   createConnectionSlashCommand,
   type ConnectionSlashCommandInput
 } from "./connection-surface.js";
-import {
-  createChannelsSlashCommand,
-  type ChannelsSlashCommandInput
-} from "./channels-surface.js";
-import {
-  createNotificationsSlashCommand,
-  type NotificationsSlashCommandInput
-} from "./notifications-surface.js";
-import {
-  createBugSlashCommand,
-  type BugSlashCommandInput
-} from "./bug-surface.js";
-import { createChangelogSlashCommand } from "./changelog-surface.js";
-import { createRemoteManagedSlashCommands } from "./remote-managed-surface.js";
-import { createRetryStartSlashCommand } from "./retry-start-surface.js";
+import type { ChannelsSlashCommandInput } from "./channels-surface.js";
+import type { NotificationsSlashCommandInput } from "./notifications-surface.js";
+import type { BugSlashCommandInput } from "./bug-surface.js";
 import { createScheduleSlashCommand } from "./schedule-surface.js";
-import { createProfilesSlashCommand } from "./profile-surface.js";
-import {
-  createPrCommentsSlashCommand,
-  type PrCommentsSlashCommandInput
-} from "./pr-comments-surface.js";
-import {
-  createVerificationSlashCommand,
-  type VerificationSlashCommandInput
-} from "./verification-surface.js";
-import {
-  createDogfoodSlashCommand,
-  type DogfoodSlashCommandInput
-} from "./dogfood-surface.js";
+import type { PrCommentsSlashCommandInput } from "./pr-comments-surface.js";
+import type { PrSlashCommandInput } from "./pr-surface.js";
+import type { VerificationSlashCommandInput } from "./verification-surface.js";
+import type { DogfoodSlashCommandInput } from "./dogfood-surface.js";
 import type { ChatExternalPlatformSlashCommands } from "./external-platform-surface.js";
 import {
   createCompactSlashCommand,
@@ -77,25 +46,33 @@ import {
   createStatusSlashCommand,
   type StatusSlashCommandInput
 } from "./status-surface.js";
+import { createStateSlashCommand, type ChatStateSlashCommandInput } from "./state-directory.js";
 import {
   createSetupSlashCommand,
   type ChatSetupSlashCommandInput
 } from "./setup-surface.js";
+import type { WorkflowGuideSlashCommandInput } from "./workflow-guide-surface.js";
 import {
-  createWorkflowGuideSlashCommand,
-  createWorkflowsSlashCommand,
-  type WorkflowGuideSlashCommandInput
-} from "./workflow-guide-surface.js";
-import {
-  createComponentRoutesSlashCommand,
-  createM1BlockersSlashCommand,
-  createM1ProgressSlashCommand,
-  createM1ReleaseNotesSlashCommand,
-  createM1ReleaseSlashCommand,
-  createReadinessSlashCommand,
-  createTodosSlashCommand,
-  type ReadinessSlashCommandInput
-} from "./readiness-surface.js";
+  bugCommandLater,
+  buildAgentCommandLater,
+  changelogCommandLater,
+  channelsCommandLater,
+  dogfoodCommandLater,
+  homeCommandLater,
+  notificationsCommandLater,
+  nowCommandLater,
+  prCommandLater,
+  prCommentsCommandLater,
+  profilesCommandLater,
+  readinessCommandsLater,
+  remoteManagedCommandsLater,
+  retryStartCommandLater,
+  terminalSetupCommandLater,
+  verificationCommandLater,
+  workflowGuideCommandLater,
+  workflowsCommandLater
+} from "./commands-later.js";
+import type { ReadinessSlashCommandInput } from "./readiness-surface.js";
 import type { ChatCapabilitySlashCommands } from "./capability-surface.js";
 import type { ChatHealthSlashCommands } from "./health-surface.js";
 
@@ -111,6 +88,7 @@ export interface ChatAuthSlashCommands<Ctx> {
 
 export interface ChatBuiltinSlashCommandRegistrationInput<Ctx> {
   readonly projectInit: ProjectInitSlashCommandInput;
+  readonly build?: BuildAgentSlashCommandInput;
   readonly home: HomeSlashCommandInput;
   readonly now: NowSlashCommandInput;
   readonly activity: ActivitySlashCommandInput;
@@ -119,6 +97,10 @@ export interface ChatBuiltinSlashCommandRegistrationInput<Ctx> {
   readonly help: Omit<ChatHelpSlashCommandInput, "getPalette">;
   /** Line-mode `/schedule` writes real tasks under this workspace root (the store the tick drains). */
   readonly scheduleWorkspaceRoot?: string;
+  /** The chat's `--user`, which owns the tasks `/schedule` creates. */
+  readonly scheduleUserId?: string; /** Where the chat's model is; a task made in line mode remembers it. */ readonly schedulePlace?: () => string;
+  /** Reservation check for explicit saved-workflow schedule targets. */
+  readonly isReservedWorkflowCommand?: (command: string) => boolean;
   readonly projectInstructions: ProjectInstructionSlashCommandInput;
   readonly handoff: HandoffSlashCommandInput;
   readonly terminalSetup: TerminalSetupSlashCommandInput;
@@ -127,6 +109,7 @@ export interface ChatBuiltinSlashCommandRegistrationInput<Ctx> {
   readonly notifications: NotificationsSlashCommandInput;
   readonly auth: ChatAuthSlashCommands<Ctx>;
   readonly bug: BugSlashCommandInput;
+  readonly pr?: PrSlashCommandInput;
   readonly prComments: PrCommentsSlashCommandInput;
   readonly verification: VerificationSlashCommandInput;
   readonly dogfood: DogfoodSlashCommandInput;
@@ -145,6 +128,7 @@ export interface ChatBuiltinSlashCommandRegistrationInput<Ctx> {
   readonly workflowModes: readonly ChatSlashCommand<Ctx>[];
   readonly plan: ChatSlashCommand<Ctx>;
   readonly status: StatusSlashCommandInput;
+  readonly state?: ChatStateSlashCommandInput;
   readonly sessions: ChatSlashCommand<Ctx>;
   readonly configSafety: readonly ChatSlashCommand<Ctx>[];
   readonly setup: ChatSetupSlashCommandInput;
@@ -154,6 +138,7 @@ export interface ChatBuiltinSlashCommandRegistrationInput<Ctx> {
   readonly localWorkflow: readonly ChatSlashCommand<Ctx>[];
   readonly promptWorkflow: readonly ChatSlashCommand<Ctx>[];
   readonly diff: ChatSlashCommand<Ctx>;
+  readonly runSummary: ChatSlashCommand<Ctx>;
   readonly copy: ChatSlashCommand<Ctx>;
   readonly paste: ChatSlashCommand<Ctx>;
   readonly lastResponse: ChatSlashCommand<Ctx>;
@@ -161,6 +146,7 @@ export interface ChatBuiltinSlashCommandRegistrationInput<Ctx> {
   readonly rewind: ChatSlashCommand<Ctx>;
   readonly retry: ChatSlashCommand<Ctx>;
   readonly backgroundLane: readonly ChatSlashCommand<Ctx>[];
+  readonly claims: ChatSlashCommand<Ctx>;
   readonly taskTree: ChatSlashCommand<Ctx>;
   readonly process: ChatSlashCommand<Ctx>;
   readonly feedback: ChatSlashCommand<Ctx>;
@@ -218,14 +204,16 @@ export function createBuiltinSlashCommands<Ctx>(
       };
   return [
     createProjectInitSlashCommand<Ctx>(input.projectInit),
-    createHomeSlashCommand<Ctx>(input.home),
-    createNowSlashCommand<Ctx>(input.now),
+    ...(input.build !== undefined ? [buildAgentCommandLater<Ctx>(input.build)] : []),
+    homeCommandLater<Ctx>(input.home),
+    nowCommandLater<Ctx>(input.now),
     createActivitySlashCommand<Ctx>(input.activity),
     createQueueSlashCommand<Ctx>(input.queue),
     createTurnActionsSlashCommand<Ctx>(input.turnActions),
     createHelpSlashCommand<Ctx>({
       io: input.help.io,
       json: input.help.json,
+      ...(input.help.person !== undefined ? { person: input.help.person } : {}),
       ...(input.help.getLastWorkflowReceipt !== undefined ? { getLastWorkflowReceipt: input.help.getLastWorkflowReceipt } : {}),
       ...(input.help.getSurfaceCommands !== undefined ? { getSurfaceCommands: input.help.getSurfaceCommands } : {}),
       getPalette: () => registry.palette()
@@ -235,27 +223,34 @@ export function createBuiltinSlashCommands<Ctx>(
       json: input.help.json,
       ...(input.help.getLastWorkflowReceipt !== undefined ? { getLastWorkflowReceipt: input.help.getLastWorkflowReceipt } : {})
     }),
-    createChangelogSlashCommand<Ctx>({ io: input.help.io, json: input.help.json }),
+    changelogCommandLater<Ctx>({ io: input.help.io, json: input.help.json }),
     // OMEGA-QA-041 / OMEGA-QA-048 — names the catalog advertises must resolve to something honest
     // everywhere, not just in the mode that implements them.
-    ...createRemoteManagedSlashCommands<Ctx>({ io: input.help.io, json: input.help.json }),
-    createRetryStartSlashCommand<Ctx>({ io: input.help.io, json: input.help.json }),
+    ...remoteManagedCommandsLater<Ctx>({ io: input.help.io, json: input.help.json }),
+    retryStartCommandLater<Ctx>({ io: input.help.io, json: input.help.json }),
     // OMEGA-QA-012 — the TUI resolves /schedule to its own scheduler before this registry is
     // reached; line mode gets an honest answer rather than an advertised name that cannot run.
-    createScheduleSlashCommand<Ctx>({ io: input.help.io, json: input.help.json, ...(input.scheduleWorkspaceRoot !== undefined ? { workspaceRoot: input.scheduleWorkspaceRoot } : {}) }),
-    createProfilesSlashCommand<Ctx>({ io: input.help.io, json: input.help.json }),
+    createScheduleSlashCommand<Ctx>({
+      io: input.help.io,
+      json: input.help.json,
+      ...(input.scheduleWorkspaceRoot !== undefined ? { workspaceRoot: input.scheduleWorkspaceRoot } : {}),
+      ...(input.scheduleUserId !== undefined ? { userId: input.scheduleUserId } : {}), ...(input.schedulePlace !== undefined ? { place: input.schedulePlace } : {}),
+      ...(input.isReservedWorkflowCommand !== undefined ? { isReservedWorkflowCommand: input.isReservedWorkflowCommand } : {})
+    }),
+    profilesCommandLater<Ctx>({ io: input.help.io, json: input.help.json }),
     createProjectInstructionSlashCommand<Ctx>(input.projectInstructions),
     createHandoffSlashCommand<Ctx>(input.handoff),
     createRecapSlashCommand<Ctx>(input.handoff),
-    createTerminalSetupSlashCommand<Ctx>(input.terminalSetup),
+    terminalSetupCommandLater<Ctx>(input.terminalSetup),
     createConnectionSlashCommand<Ctx>(input.connection),
-    createChannelsSlashCommand<Ctx>(input.channels),
-    createNotificationsSlashCommand<Ctx>(input.notifications),
+    channelsCommandLater<Ctx>(input.channels),
+    notificationsCommandLater<Ctx>(input.notifications),
     input.auth.login,
-    createBugSlashCommand<Ctx>(input.bug),
-    createPrCommentsSlashCommand<Ctx>(input.prComments),
-    createVerificationSlashCommand<Ctx>(input.verification),
-    createDogfoodSlashCommand<Ctx>(input.dogfood),
+    bugCommandLater<Ctx>(input.bug),
+    ...(input.pr !== undefined ? [prCommandLater<Ctx>(input.pr)] : []),
+    prCommentsCommandLater<Ctx>(input.prComments),
+    verificationCommandLater<Ctx>(input.verification),
+    dogfoodCommandLater<Ctx>(input.dogfood),
     ...input.externalPlatform,
     input.cost,
     ...input.health.usage,
@@ -272,25 +267,21 @@ export function createBuiltinSlashCommands<Ctx>(
     ...input.workflowModes,
     input.plan,
     createStatusSlashCommand<Ctx>(input.status),
+    ...(input.state !== undefined ? [createStateSlashCommand<Ctx>(input.state)] : []),
     input.sessions,
     input.health.doctor,
     input.health.debug,
     input.capability.skills,
     ...input.configSafety,
     createSetupSlashCommand<Ctx>(input.setup),
-    createM1ReleaseSlashCommand<Ctx>(readinessInput),
-    createM1ReleaseNotesSlashCommand<Ctx>(readinessInput),
-    createComponentRoutesSlashCommand<Ctx>(readinessInput),
-    createM1ProgressSlashCommand<Ctx>(readinessInput),
-    createTodosSlashCommand<Ctx>(readinessInput),
-    createM1BlockersSlashCommand<Ctx>(readinessInput),
-    createReadinessSlashCommand<Ctx>(readinessInput),
-    createWorkflowsSlashCommand<Ctx>(input.workflowGuide),
-    createWorkflowGuideSlashCommand<Ctx>(input.workflowGuide),
+    ...readinessCommandsLater<Ctx>(readinessInput),
+    workflowsCommandLater<Ctx>(input.workflowGuide),
+    workflowGuideCommandLater<Ctx>(input.workflowGuide),
     ...input.context,
     ...input.localWorkflow,
     ...input.promptWorkflow,
     input.diff,
+    input.runSummary,
     input.copy,
     input.paste,
     input.lastResponse,
@@ -298,6 +289,7 @@ export function createBuiltinSlashCommands<Ctx>(
     input.rewind,
     input.retry,
     ...input.backgroundLane,
+    input.claims,
     input.taskTree,
     input.process,
     input.feedback,

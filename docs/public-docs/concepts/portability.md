@@ -64,7 +64,7 @@ const lookupOrder = tool({
 });
 
 export async function main(
-  models = ["openai:gpt-4o-mini", "anthropic:claude-sonnet-4-6", "groq:openai/gpt-oss-120b"]
+  models = ["openai:gpt-6-luna", "anthropic:claude-sonnet-4-6", "groq:openai/gpt-oss-120b"]
 ) {
   const results = [];
   for (const model of models) {
@@ -91,14 +91,14 @@ What each vendor received, from a run against recorded replies:
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/concepts/b/portability-wire.ts -->
 ```text
-api.openai.com  responses  model=gpt-4o-mini  tools=lookup_order
+api.openai.com  responses  model=gpt-6-luna  tools=lookup_order
 api.anthropic.com  anthropic-messages  model=claude-sonnet-4-6  tools=lookup_order,web_search,web_fetch
 api.groq.com  chat-completions  model=openai/gpt-oss-120b  tools=lookup_order
 ```
 
 <details><summary>Source</summary>
 
-The routes, key variables and the error for an unknown prefix: `packages/core/src/models.ts:6945-6955`, `packages/core/src/models.ts:7155-7238`, `packages/core/src/models.ts:10075-10079`. `runAgent` builds the provider when no `providers` are passed: `packages/core/src/framework.ts:2989-2995`. The three transports: `packages/core/src/models.ts:1117`, `packages/core/src/models.ts:2339`, `packages/core/src/models.ts:4463`. Explicit providers: `packages/core/src/framework.ts:4358`, `packages/core/src/vertex-auth.ts:249`. Thought signatures on replayed calls: `packages/core/src/models.ts:874-883`. Prices keyed by provider id: `packages/core/src/spend-budget.ts:124-138`.
+The routes, key variables and the error for an unknown prefix: `packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7187-7280`, `packages/core/src/models.ts:10192-10196`. `runAgent` builds the provider when no `providers` are passed: `packages/core/src/framework.ts:2989-2995`. The three transports: `packages/core/src/models.ts:1136`, `packages/core/src/models.ts:2382`, `packages/core/src/models.ts:4411`. Explicit providers: `packages/core/src/framework.ts:4358`, `packages/core/src/vertex-auth.ts:249`. Thought signatures on replayed calls: `packages/core/src/models.ts:884-893`. Prices keyed by provider id: `packages/core/src/spend-budget.ts:125-139`.
 
 </details>
 
@@ -116,7 +116,7 @@ The routes, key variables and the error for an unknown prefix: `packages/core/sr
 
 <details><summary>Source</summary>
 
-The kit and its gates: `packages/core/src/models.ts:6836-6938`, `packages/core/src/models.ts:7397-7500`. The CLI's provider kinds: `packages/cli/src/model-command.ts:254`, `packages/cli/src/model-command.ts:959`, `packages/cli/src/model-command.ts:990-1001`. `ready` only when every gate passed: `packages/core/src/models.ts:6879-6884`, `packages/core/src/models.ts:7546-7556`.
+The kit and its gates: `packages/core/src/models.ts:6863-6965`, `packages/core/src/models.ts:7511-7614`. The CLI's provider kinds: `packages/cli/src/model-command.ts:254`, `packages/cli/src/model-command.ts:959`, `packages/cli/src/model-command.ts:990-1001`. `ready` only when every gate passed: `packages/core/src/models.ts:6906-6911`, `packages/core/src/models.ts:7660-7670`.
 
 </details>
 
@@ -131,7 +131,7 @@ The kit and its gates: `packages/core/src/models.ts:6836-6938`, `packages/core/s
 
 <details><summary>Source</summary>
 
-`packages/cli/src/model-command.ts:1000`, `packages/cli/src/model-command.ts:1028`, `packages/core/src/spend-budget.ts:109-127`, `packages/core/src/spend-budget.ts:155-159`, `packages/core/src/models.ts:7183-7198`, `packages/core/src/models.ts:10080-10084`, `packages/core/src/model-registry/models-dev-providers.ts:121`.
+`packages/cli/src/model-command.ts:1000`, `packages/cli/src/model-command.ts:1028`, `packages/core/src/spend-budget.ts:110-128`, `packages/core/src/spend-budget.ts:156-160`, `packages/core/src/models.ts:7225-7240`, `packages/core/src/models.ts:10197-10201`, `packages/core/src/model-registry/models-dev-providers.ts:121`.
 
 </details>
 

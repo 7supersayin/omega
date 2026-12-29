@@ -18,7 +18,11 @@ import { defaultTuiTheme } from "./chat/tui/theme.js";
 import { dispatchBackendSlashCommand, offlineSlashRefusal } from "./chat/tui/backend-bridge.js";
 import { resolveChatStartupRuntime } from "./chat/startup-runtime.js";
 import { createLiveTuiController } from "./chat/tui/live-controller.js";
-import { classifyInstall, runUpdateCommand, updateInstructionFor } from "./update/update-command.js";
+import {
+  classifyInstall,
+  runUpdateCommand,
+  updateInstructionFor,
+} from "./update/update-command.js";
 import type { ChatTuiController, TuiEventHandlers, TuiMessage } from "./chat/tui/types.js";
 
 // Count every offline-bridge dispatch the controller makes, while keeping the real implementation.
@@ -39,13 +43,27 @@ function makeIo(env: NodeJS.ProcessEnv, extras: Record<string, unknown> = {}) {
   let out = "";
   let err = "";
   return {
-    stdout: { write: (s: string) => { out += s; return true; } },
-    stderr: { write: (s: string) => { err += s; return true; } },
+    stdout: {
+      write: (s: string) => {
+        out += s;
+        return true;
+      },
+    },
+    stderr: {
+      write: (s: string) => {
+        err += s;
+        return true;
+      },
+    },
     env,
     isTty: false,
     ...extras,
-    get out() { return out; },
-    get err() { return err; }
+    get out() {
+      return out;
+    },
+    get err() {
+      return err;
+    },
   };
 }
 
@@ -53,9 +71,14 @@ function waitTick(ms = 60): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function failedStartHandlers(messages: TuiMessage[], onDelta: (text: string) => void = () => {}): TuiEventHandlers {
+function failedStartHandlers(
+  messages: TuiMessage[],
+  onDelta: (text: string) => void = () => {},
+): TuiEventHandlers {
   return {
-    onMessage: (m) => { messages.push(m); },
+    onMessage: (m) => {
+      messages.push(m);
+    },
     onStatus: () => {},
     onStreamDelta: onDelta,
     onStreamEnd: () => {},
@@ -64,7 +87,7 @@ function failedStartHandlers(messages: TuiMessage[], onDelta: (text: string) => 
     onModelOptions: () => {},
     onSocietyTree: () => {},
     onApproval: () => {},
-    onExit: () => {}
+    onExit: () => {},
   };
 }
 
@@ -79,7 +102,11 @@ describe("CLI/TUI auth, default preservation, and provider unification", () => {
   it("preserves global default on secondary login and setup, switches with --default, and repairs on logout", async () => {
     const home = makeTempDir("omega-defaults-");
     const workspace = makeTempDir("omega-ws-");
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      OMEGA_HOME: path.join(home, ".omega"),
+    };
     delete env["GOOGLE_API_KEY"];
     delete env["GEMINI_API_KEY"];
     delete env["OPENROUTER_API_KEY"];
@@ -88,19 +115,28 @@ describe("CLI/TUI auth, default preservation, and provider unification", () => {
 
     // 1. First login sets global default to google.
     const io1 = makeIo(env);
-    expect(await loginCommand(["google", "--api-key", "--key", "test-google-key-00001"], io1)).toBe(0);
+    expect(await loginCommand(["google", "--api-key", "--key", "test-google-key-00001"], io1)).toBe(
+      0,
+    );
     const cfgPath = path.join(home, ".omega", "config.json");
     expect(JSON.parse(readFileSync(cfgPath, "utf8")).backend).toBe("google");
 
     // 2. Second login without --default preserves google and informs the user.
     const io2 = makeIo(env);
-    expect(await loginCommand(["openrouter", "--api-key", "--key", "test-openrouter-key-0001"], io2)).toBe(0);
+    expect(
+      await loginCommand(["openrouter", "--api-key", "--key", "test-openrouter-key-0001"], io2),
+    ).toBe(0);
     expect(JSON.parse(readFileSync(cfgPath, "utf8")).backend).toBe("google");
     expect(io2.out).toContain("Global default backend unchanged");
 
     // 3. Explicit --default switches the global default to openrouter.
     const io3 = makeIo(env);
-    expect(await loginCommand(["openrouter", "--api-key", "--key", "test-openrouter-key-0001", "--default"], io3)).toBe(0);
+    expect(
+      await loginCommand(
+        ["openrouter", "--api-key", "--key", "test-openrouter-key-0001", "--default"],
+        io3,
+      ),
+    ).toBe(0);
     expect(JSON.parse(readFileSync(cfgPath, "utf8")).backend).toBe("openrouter");
 
     // 4. Logging out of the default provider repairs config.json to the remaining provider (google).
@@ -113,7 +149,7 @@ describe("CLI/TUI auth, default preservation, and provider unification", () => {
     const io5 = makeIo(env, {
       isTty: true,
       workspaceRoot: workspace,
-      prompt: async () => prompts.shift() ?? ""
+      prompt: async () => prompts.shift() ?? "",
     });
     expect(await setupCommand(["--provider", "openrouter"], io5)).toBe(0);
     expect(JSON.parse(readFileSync(cfgPath, "utf8")).backend).toBe("google");
@@ -124,7 +160,8 @@ describe("CLI/TUI auth, default preservation, and provider unification", () => {
       isTty: true,
       workspaceRoot: workspace,
       prompt: async () => "",
-      fetch: async () => new Response(JSON.stringify({ models: [{ name: "llama3.2" }] }), { status: 200 })
+      fetch: async () =>
+        new Response(JSON.stringify({ models: [{ name: "llama3.2" }] }), { status: 200 }),
     });
     expect(await setupCommand(["--provider", "ollama"], io6)).toBe(0);
     expect(JSON.parse(readFileSync(cfgPath, "utf8")).backend).toBe("google");
@@ -139,7 +176,7 @@ describe("CLI/TUI auth, default preservation, and provider unification", () => {
       ...process.env,
       HOME: home,
       OMEGA_HOME: path.join(home, ".omega"),
-      OMEGA_PROVIDERS_FILE: customProvidersFile
+      OMEGA_PROVIDERS_FILE: customProvidersFile,
     };
     delete env["OPENROUTER_API_KEY"];
 
@@ -148,21 +185,27 @@ describe("CLI/TUI auth, default preservation, and provider unification", () => {
       providerId: "openrouter",
       label: "default",
       authMethod: "api-key",
-      material: { kind: "api-key", secret: new RedactedSecret("test-openrouter-account-9999", "openrouter-apiKey") }
+      material: {
+        kind: "api-key",
+        secret: new RedactedSecret("test-openrouter-account-9999", "openrouter-apiKey"),
+      },
     });
 
     // --backend openrouter resolves via connect/backend.ts
     const resolved = await resolveConnectBackend({
       vendor: "openrouter",
       store: new OmegaConnectStore({ env }),
-      env
+      env,
     });
     expect(resolved.ok).toBe(true);
 
     // omega whoami --json lists openrouter and exits 0
     const whoamiIo = makeIo(env);
     expect(await gatewayWhoamiCommand(["--json"], whoamiIo)).toBe(0);
-    const whoamiJson = JSON.parse(whoamiIo.out) as { authenticated: boolean; providers: Array<{ vendor: string }> };
+    const whoamiJson = JSON.parse(whoamiIo.out) as {
+      authenticated: boolean;
+      providers: Array<{ vendor: string }>;
+    };
     expect(whoamiJson.authenticated).toBe(true);
     expect(whoamiJson.providers.some((p) => p.vendor === "openrouter")).toBe(true);
 
@@ -184,7 +227,7 @@ describe("CLI/TUI auth, default preservation, and provider unification", () => {
       ...process.env,
       HOME: home,
       OMEGA_HOME: path.join(home, ".omega"),
-      OMEGA_PROVIDERS_FILE: path.join(home, "custom-providers.json")
+      OMEGA_PROVIDERS_FILE: path.join(home, "custom-providers.json"),
     };
     delete env["OPENROUTER_API_KEY"];
     const args = ["--model", "openrouter/openai/gpt-4o-mini", "--no-society-auto"];
@@ -197,7 +240,10 @@ describe("CLI/TUI auth, default preservation, and provider unification", () => {
       providerId: "openrouter",
       label: "default",
       authMethod: "api-key",
-      material: { kind: "api-key", secret: new RedactedSecret("test-openrouter-account-7777", "openrouter-apiKey") }
+      material: {
+        kind: "api-key",
+        secret: new RedactedSecret("test-openrouter-account-7777", "openrouter-apiKey"),
+      },
     });
     const withAccount = await resolveChatStartupRuntime(args, { workspace, env, isTty: false });
     expect(withAccount.ok, withAccount.ok ? "" : withAccount.message).toBe(true);
@@ -206,13 +252,23 @@ describe("CLI/TUI auth, default preservation, and provider unification", () => {
 
 describe("TUI /login validation, alias resolution, and failed-start recovery", () => {
   it("rejects /login typo-provider without opening an overlay and resolves /login gemini to google", async () => {
-    const switchModel = vi.fn(async () => ({ ok: true as const, vendor: "openrouter", model: "openai/gpt-4o-mini", providerId: "openrouter" }));
+    const switchModel = vi.fn(async () => ({
+      ok: true as const,
+      vendor: "openrouter",
+      model: "openai/gpt-4o-mini",
+      providerId: "openrouter",
+    }));
     const loginApiKey = vi.fn(async (vendor: string) => ({ ok: true as const, vendor }));
     let handlers: TuiEventHandlers | undefined;
     const controller: ChatTuiController = {
       start: async (h) => {
         handlers = h;
-        h.onStatus({ model: "claude-sonnet-4-6", vendor: "anthropic", busy: false, statusLabel: "ready" });
+        h.onStatus({
+          model: "claude-sonnet-4-6",
+          vendor: "anthropic",
+          busy: false,
+          statusLabel: "ready",
+        });
       },
       submit: () => {},
       dispatchSlash: () => {},
@@ -221,15 +277,28 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
       resolveApproval: () => {},
       switchModel,
       loginApiKey,
-      hasStartupFailure: () => false
+      hasStartupFailure: () => false,
     };
 
     const app = render(
       React.createElement(ChatApp, {
         controller,
-        initialStatus: { model: "claude-sonnet-4-6", vendor: "anthropic", mode: "default", sandbox: false, turn: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, costPriced: false, bgTasks: 0, busy: false, statusLabel: "ready" },
-        theme: defaultTuiTheme
-      })
+        initialStatus: {
+          model: "claude-sonnet-4-6",
+          vendor: "anthropic",
+          mode: "default",
+          sandbox: false,
+          turn: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+          costPriced: false,
+          bgTasks: 0,
+          busy: false,
+          statusLabel: "ready",
+        },
+        theme: defaultTuiTheme,
+      }),
     );
     await waitTick(100);
     expect(handlers).toBeDefined();
@@ -240,7 +309,7 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
     const frameTypo = app.lastFrame() ?? "";
     expect(frameTypo).toContain("Unsupported vendor");
     expect(frameTypo).toContain("Supported vendors:");
-    expect(frameTypo).not.toContain("Use an API key");
+    expect(frameTypo).not.toContain("Paste an API key");
 
     // /login gemini resolves alias to canonical google
     app.stdin.write("/login gemini\r");
@@ -254,7 +323,11 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
   it("refuses /mode, /browser, and /model after failed startup and exposes plain omega chat restart", async () => {
     const home = makeTempDir("omega-failstart-");
     const workspace = makeTempDir("omega-failstart-ws-");
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      OMEGA_HOME: path.join(home, ".omega"),
+    };
     delete env["OPENROUTER_API_KEY"];
     delete env["ANTHROPIC_API_KEY"];
     delete env["OPENAI_API_KEY"];
@@ -262,12 +335,14 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
     const controller = createLiveTuiController({
       args: ["--backend", "openrouter"],
       workspaceRoot: workspace,
-      io: { env, stdout: { write: () => true } }
+      io: { env, stdout: { write: () => true } },
     });
 
     const systemMessages: string[] = [];
     await controller.start({
-      onMessage: (m) => { if (m.role === "system") systemMessages.push(m.text); },
+      onMessage: (m) => {
+        if (m.role === "system") systemMessages.push(m.text);
+      },
       onStatus: () => {},
       onStreamDelta: () => {},
       onStreamEnd: () => {},
@@ -275,11 +350,11 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
       onTool: () => {},
       onModelOptions: () => {},
       onApproval: () => {},
-      onExit: () => {}
+      onExit: () => {},
     });
 
     expect(controller.hasStartupFailure?.()).toBe(true);
-    expect(systemMessages.join("\n")).toContain("omega chat");
+    expect(systemMessages.join("\n")).toContain("OpenRouter is not connected yet.");
 
     // /model switch refuses cleanly instead of returning ok
     const sw = await controller.switchModel?.("openrouter", "openai/gpt-4o-mini");
@@ -306,7 +381,7 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
     const pending = dispatchBackendSlashCommand("/status", {
       workspaceRoot: "/tmp",
       signal: ac.signal,
-      run: () => new Promise<number>(() => {})
+      run: () => new Promise<number>(() => {}),
     });
     ac.abort();
     expect(await pending).toContain("cancelled");
@@ -315,13 +390,17 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
   it("after a failed start, /run, /test, /lint and /git are refused by the controller and spawn nothing", async () => {
     const home = makeTempDir("omega-failstart-exec-");
     const workspace = makeTempDir("omega-failstart-exec-ws-");
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      OMEGA_HOME: path.join(home, ".omega"),
+    };
     delete env["OPENROUTER_API_KEY"];
 
     const controller = createLiveTuiController({
       args: ["--backend", "openrouter"],
       workspaceRoot: workspace,
-      io: { env, stdout: { write: () => true } }
+      io: { env, stdout: { write: () => true } },
     });
     const messages: TuiMessage[] = [];
     await controller.start(failedStartHandlers(messages));
@@ -336,7 +415,10 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
     }
     await waitTick(300);
 
-    const replies = messages.slice(before).filter((m) => m.role === "system").map((m) => m.text);
+    const replies = messages
+      .slice(before)
+      .filter((m) => m.role === "system")
+      .map((m) => m.text);
     expect(replies).toHaveLength(4);
     for (const [i, token] of ["/run", "/test", "/lint", "/git"].entries()) {
       expect(replies[i], token).toContain(`${token} requires an active session`);
@@ -352,17 +434,25 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
   it("retryStart('echo') recovers a failed start in process: mode reads back and a turn replies", async () => {
     const home = makeTempDir("omega-retrystart-");
     const workspace = makeTempDir("omega-retrystart-ws-");
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      OMEGA_HOME: path.join(home, ".omega"),
+    };
     delete env["OPENROUTER_API_KEY"];
 
     const controller = createLiveTuiController({
       args: ["--backend", "openrouter"],
       workspaceRoot: workspace,
-      io: { env, stdout: { write: () => true } }
+      io: { env, stdout: { write: () => true } },
     });
     const messages: TuiMessage[] = [];
     let streamed = "";
-    await controller.start(failedStartHandlers(messages, (text) => { streamed += text; }));
+    await controller.start(
+      failedStartHandlers(messages, (text) => {
+        streamed += text;
+      }),
+    );
     expect(controller.hasStartupFailure?.()).toBe(true);
 
     const retried = await controller.retryStart!("echo");
@@ -374,7 +464,10 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
 
     controller.submit("hello probe");
     const replyText = (): string =>
-      `${streamed}\n${messages.filter((m) => m.role === "assistant").map((m) => m.text).join("\n")}`;
+      `${streamed}\n${messages
+        .filter((m) => m.role === "assistant")
+        .map((m) => m.text)
+        .join("\n")}`;
     await vi.waitFor(() => expect(replyText()).toContain("Echo: hello probe"), { timeout: 30_000 });
 
     if (controller.shutdown !== undefined) {
@@ -386,8 +479,11 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
 });
 
 describe("Staged-diff card full totals and truncation notice through state reducer", () => {
-  it("preserves +2000 for src/long.ts and +1 for src/sum.ts with visible truncation notice when diff exceeds 16,384 chars", () => {
-    const longBody = Array.from({ length: 2000 }, (_, i) => `+export const line_${i + 1} = ${i + 1};`).join("\n");
+  it("preserves +2,000 for src/long.ts and +1 for src/sum.ts with visible truncation notice when diff exceeds 16,384 chars", () => {
+    const longBody = Array.from(
+      { length: 2000 },
+      (_, i) => `+export const line_${i + 1} = ${i + 1};`,
+    ).join("\n");
     const fullDiff = [
       "diff --git a/src/long.ts b/src/long.ts",
       "new file mode 100644",
@@ -400,31 +496,46 @@ describe("Staged-diff card full totals and truncation notice through state reduc
       "+++ b/src/sum.ts",
       "@@ -1,1 +1,2 @@",
       " export const a = 1;",
-      "+export const b = 2;"
+      "+export const b = 2;",
     ].join("\n");
     expect(fullDiff.length).toBeGreaterThan(MAX_SETTLED_TOOL_CARD_CHARS);
 
-    const s0 = initialTuiState({ model: "echo", mode: "default", sandbox: false, turn: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, costPriced: false, bgTasks: 0, busy: false, statusLabel: "ready" });
+    const s0 = initialTuiState({
+      model: "echo",
+      mode: "default",
+      sandbox: false,
+      turn: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+      costPriced: false,
+      bgTasks: 0,
+      busy: false,
+      statusLabel: "ready",
+    });
     const s1 = applyTuiEvent(
       applyTuiEvent(s0, {
         type: "tool",
-        tool: { id: "diff-1", name: "diff", state: "ok", detail: "staged", output: fullDiff }
+        tool: { id: "diff-1", name: "diff", state: "ok", detail: "staged", output: fullDiff },
       }),
-      { type: "streamEnd" }
+      { type: "streamEnd" },
     );
     const toolMsg = s1.messages.find((m) => m.role === "tool");
     expect(toolMsg?.tool?.diffTruncated).toBe(true);
-    expect(toolMsg?.tool?.diffSummary?.files.map((f) => f.path)).toEqual(["src/long.ts", "src/sum.ts"]);
+    expect(toolMsg?.tool?.diffSummary?.files.map((f) => f.path)).toEqual([
+      "src/long.ts",
+      "src/sum.ts",
+    ]);
     expect(toolMsg?.tool?.diffSummary?.files[0]?.added).toBe(2000);
     expect(toolMsg?.tool?.diffSummary?.files[1]?.added).toBe(1);
 
     const rendered = render(
-      React.createElement(MessageLine, { message: toolMsg!, theme: defaultTuiTheme, columns: 120 })
+      React.createElement(MessageLine, { message: toolMsg!, theme: defaultTuiTheme, columns: 120 }),
     );
     const frame = rendered.lastFrame() ?? "";
     expect(frame).toContain("src/long.ts");
     expect(frame).toContain("src/sum.ts");
-    expect(frame).toContain("+2000");
+    expect(frame).toContain("+2,000");
     expect(frame).toContain("+1");
     expect(frame).toContain("preview truncated");
     rendered.unmount();
@@ -436,24 +547,44 @@ describe("omega update channel classification and npm/Homebrew --check", () => {
     expect(
       classifyInstall({
         entryPath: "/home/user/.omega/install/node_modules/@omega/cli/omega.mjs",
-        nearestPackage: { name: "@omega/cli", version: "1.0.0", bin: { omega: "./omega.mjs" }, publishedAs: "@future-agi/omega" },
-        ownedByInstaller: true
-      })
+        nearestPackage: {
+          name: "@omega/cli",
+          version: "1.0.0",
+          bin: { omega: "./omega.mjs" },
+          publishedAs: "@future-agi/omega",
+        },
+        ownedByInstaller: true,
+      }),
     ).toEqual({ kind: "npm-bundle", version: "1.0.0" });
 
     const brewMethod = classifyInstall({
-      entryPath: "/opt/homebrew/Cellar/omega/1.0.0/libexec/lib/node_modules/@future-agi/omega/omega.mjs",
-      nearestPackage: { name: "@future-agi/omega", version: "1.0.0", bin: { omega: "./omega.mjs" }, publishedAs: "@future-agi/omega" },
+      entryPath:
+        "/opt/homebrew/Cellar/omega/1.0.0/libexec/lib/node_modules/@future-agi/omega/omega.mjs",
+      nearestPackage: {
+        name: "@future-agi/omega",
+        version: "1.0.0",
+        bin: { omega: "./omega.mjs" },
+        publishedAs: "@future-agi/omega",
+      },
       ownedByInstaller: false,
-      homebrewKeg: { prefix: "/opt/homebrew", kegVersion: "1.0.0" }
+      homebrewKeg: { prefix: "/opt/homebrew", kegVersion: "1.0.0" },
     });
-    expect(brewMethod).toEqual({ kind: "homebrew", formula: "future-agi/tap/omega", version: "1.0.0", prefix: "/opt/homebrew" });
+    expect(brewMethod).toEqual({
+      kind: "homebrew",
+      formula: "future-agi/tap/omega",
+      version: "1.0.0",
+      prefix: "/opt/homebrew",
+    });
     expect(updateInstructionFor(brewMethod)).toContain("brew upgrade future-agi/tap/omega");
   });
 
   it("reports available updates and up-to-date status for npm and Homebrew --check", async () => {
     const home = makeTempDir("omega-upd-check-");
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      OMEGA_HOME: path.join(home, ".omega"),
+    };
 
     const brewOutdatedIo = makeIo(env);
     expect(
@@ -461,8 +592,8 @@ describe("omega update channel classification and npm/Homebrew --check", () => {
         ["--check"],
         brewOutdatedIo,
         { kind: "homebrew", formula: "future-agi/tap/omega", version: "1.0.0" },
-        { fetchLatestVersion: async () => "1.0.1" }
-      )
+        { fetchLatestVersion: async () => "1.0.1" },
+      ),
     ).toBe(0);
     expect(brewOutdatedIo.out).toContain("1.0.1 is available (you have 1.0.0)");
     expect(brewOutdatedIo.out).toContain("brew upgrade future-agi/tap/omega");
@@ -472,9 +603,14 @@ describe("omega update channel classification and npm/Homebrew --check", () => {
       await runUpdateCommand(
         ["--check"],
         npmOutdatedIo,
-        { kind: "npm-registry", packageName: "@future-agi/omega", version: "1.0.0", prefix: "/usr/local" },
-        { fetchLatestVersion: async () => "1.0.1" }
-      )
+        {
+          kind: "npm-registry",
+          packageName: "@future-agi/omega",
+          version: "1.0.0",
+          prefix: "/usr/local",
+        },
+        { fetchLatestVersion: async () => "1.0.1" },
+      ),
     ).toBe(0);
     expect(npmOutdatedIo.out).toContain("1.0.1 is available (you have 1.0.0)");
     expect(npmOutdatedIo.out).toContain("npm install -g @future-agi/omega@latest");
@@ -485,8 +621,8 @@ describe("omega update channel classification and npm/Homebrew --check", () => {
         ["--check"],
         npmCurrentIo,
         { kind: "npm-registry", packageName: "@future-agi/omega", version: "1.0.1" },
-        { fetchLatestVersion: async () => "1.0.1" }
-      )
+        { fetchLatestVersion: async () => "1.0.1" },
+      ),
     ).toBe(0);
     expect(npmCurrentIo.out).toContain("up to date (1.0.1)");
   });

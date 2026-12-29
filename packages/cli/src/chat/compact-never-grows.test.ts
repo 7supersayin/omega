@@ -80,7 +80,7 @@ describe("/compact does not grow the transcript (S5)", () => {
     const provider = new SummaryProvider(LONG_SUMMARY);
     const out = await run(provider, [...MID_TURNS, "/compact --keep-recent 1", "cobalt after", "/history --json"]);
     expect(provider.summaryRequests.length, out).toBe(1);
-    const kept = /\/compact: kept the turns: a summary of (\d+) turns would not be shorter \(~(\d+) vs ~(\d+) tokens\)/.exec(out);
+    const kept = /Nothing was summed up, the chat stays as it was: a summary of the first (\d+) messages would not be shorter \(about (\d+) tokens, not (\d+)\)\./.exec(out);
     expect(kept, out).not.toBeNull();
     expect(kept![1]).toBe("3");
     expect(Number(kept![2])).toBeGreaterThanOrEqual(Number(kept![3]));
@@ -111,11 +111,11 @@ describe("/compact does not grow the transcript (S5)", () => {
     const provider = new SummaryProvider(SHORT_SUMMARY);
     const out = await run(provider, [...LONG_TURNS, "/compact --keep-recent 1", "cobalt after"]);
     // brief: "the size before and after in one plain clause".
-    const folded = /\/compact: folded (\d+) earlier turns into a summary[^\n]*\n {2}The conversation went from about (\d+) to about (\d+) tokens\./.exec(out);
+    const folded = /The first (\d+) messages of this chat are summed up now[^\n]*\n {2}The conversation went from about (\d+) to about (\d+) tokens\./.exec(out);
     expect(folded, out).not.toBeNull();
     expect(folded![1]).toBe("3");
     expect(Number(folded![2])).toBeGreaterThan(Number(folded![3]));
-    expect(out).not.toContain("kept the turns");
+    expect(out).not.toContain("Nothing was summed up");
     const next = provider.turnRequests.at(-1)!.messages.map(text);
     expect(next.some((t) => t.startsWith(SUMMARY_ROW)), out).toBe(true);
   }, 60_000);

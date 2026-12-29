@@ -120,7 +120,7 @@ The agent is a [realtime session](realtime-rooms.md) with a tool, and the speech
 ```ts
 export async function main(options: { clock?: () => number; model?: string } = {}) {
   const clock = options.clock ?? Date.now;
-  const model = options.model ?? process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-4o-mini";
+  const model = options.model ?? process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-6-luna";
   const desk = new OmegaRealtimeSession({ // (1)
     agent: {
       id: "desk",
@@ -383,7 +383,7 @@ export async function main(options: { clock?: () => number } = {}) {
       apiKey: process.env.OPENAI_API_KEY ?? ""
     }),
     run: async (transcript, { signal, degraded, recommendedModel }) => { // (2)
-      const model = degraded && recommendedModel ? recommendedModel : "openai:gpt-4o-mini";
+      const model = degraded && recommendedModel ? recommendedModel : "openai:gpt-6-luna";
       models.push(model);
       const agent = { name: "Store", instructions: "Answer in one short sentence.", model };
       const result = await runAgent(agent, transcript, signal ? { run: { signal } } : {});
@@ -437,7 +437,7 @@ export async function main(options: { clock?: () => number } = {}) {
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/gaps/gap-rt/live-conversation/deep-voice-output.ts -->
 ```text
-turn 1 on openai:gpt-4o-mini: committed, effective latency -700 ms
+turn 1 on openai:gpt-6-luna: committed, effective latency -700 ms
   said: We close at eight tonight. to caller, partner
   latency: DEGRADE (llm took 600 ms); next turn degraded: true
 turn 2 on groq:openai/gpt-oss-120b: rolled_back
@@ -449,7 +449,7 @@ Effective latency is when the answer started minus when the speaker finished: ne
 
 <details><summary>Source</summary>
 
-`speculate` and `finalize` are `packages/core/src/deep-voice-pipeline.ts:424-593`; the prefix rule is `:495-497`, the degrade flag `:443-447` and `:574`, and the measured stages `:624-632`. The committed frame asks for audio fidelity (`packages/core/src/deep-voice-pipeline.ts:544`).
+`speculate` and `finalize` are `packages/core/src/deep-voice-pipeline.ts:431-601`; the prefix rule is `:502-504`, the degrade flag `:450-454` and `:581`, and the measured stages `:632-640`. The committed frame asks for audio fidelity (`packages/core/src/deep-voice-pipeline.ts:551`).
 
 </details>
 
@@ -942,7 +942,7 @@ A listener passed to `on()` that throws is ignored.
 
 <details><summary>Source</summary>
 
-The first partial is frozen at `packages/core/src/live-conversation.ts:61-71` and `:954-961`; text is appended at `:894-897`. The handler error path rolls back whatever is active (`packages/core/src/live-conversation.ts:794-802`, `:601-618`). Answers are sent as text at `packages/core/src/live-conversation.ts:681-686`. The deep voice pipeline's frame and stages are `packages/core/src/deep-voice-pipeline.ts:544-553` and `:624-632`, and a partial that extends the one in flight drops it without resolving it at `packages/core/src/deep-voice-pipeline.ts:430-440`. A frame keeps the audio reference only at audio fidelity (`packages/core/src/semantic-media-plane.ts:615-618`). The plane keeps the transcript on every frame (`packages/core/src/semantic-media-plane.ts:590-597`) and `close` only sets its status (`:646-649`).
+The first partial is frozen at `packages/core/src/live-conversation.ts:61-71` and `:954-961`; text is appended at `:894-897`. The handler error path rolls back whatever is active (`packages/core/src/live-conversation.ts:794-802`, `:601-618`). Answers are sent as text at `packages/core/src/live-conversation.ts:681-686`. The deep voice pipeline's frame and stages are `packages/core/src/deep-voice-pipeline.ts:551-560` and `:632-640`, and a partial that extends the one in flight drops it without resolving it at `packages/core/src/deep-voice-pipeline.ts:437-447`. A frame keeps the audio reference only at audio fidelity (`packages/core/src/semantic-media-plane.ts:615-618`). The plane keeps the transcript on every frame (`packages/core/src/semantic-media-plane.ts:590-597`) and `close` only sets its status (`:646-649`).
 
 </details>
 

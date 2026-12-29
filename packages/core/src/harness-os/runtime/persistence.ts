@@ -12,24 +12,34 @@
 // async serialized queue. Sync write-through and async logical ordering are
 // orthogonal; mixing them risks a stale snapshot renaming over a fresh one.
 
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
+  copyFileSync,
   existsSync,
   ftruncateSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeSync
 } from "node:fs";
+import { rename as renameAsync } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileLinesSync, type FileLine } from "../../file-lines.js";
 import { withJsonlAppendBoundarySync } from "./jsonl-append-boundary.js";
 
 const PRIVATE_FILE_MODE = 0o600;
 const MAX_OPEN_RETRIES = 16;
+const RENAME_RETRY_TOTAL_MS = 1_500;
+const RENAME_RETRY_DELAY_MS = 50;
+const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
 
 /** Low-level synchronous I/O seam used only by deterministic persistence tests. */
 export interface PersistenceSyncIoForTesting {
@@ -45,6 +55,15 @@ export interface PersistenceSyncIoForTesting {
 export interface PersistenceWriteOptions {
   /** Acknowledgement waits for file data and newly created/renamed directory entries to reach stable storage. */
   readonly durable?: boolean;
+}
+
+/** Test overrides for {@link renameSyncWithRetry} and {@link renameWithRetry}. */
+export interface RenameRetryOptions {
+  /** Override the platform in deterministic tests. Production defaults to the running platform. */
+  readonly platform?: NodeJS.Platform;
+  /** Override the retry window and delay in deterministic tests. */
+  readonly totalMs?: number;
+  readonly delayMs?: number;
 }
 
 const NODE_SYNC_IO: PersistenceSyncIoForTesting = {
@@ -79,6 +98,59 @@ export function ensureParentDir(filePath: string): void {
   mkdirSync(path.dirname(filePath), { recursive: true });
 }
 
+/** Rename an atomic-write temp file, retrying transient Windows sharing violations. */
+export function renameSyncWithRetry(
+  oldPath: string,
+  newPath: string,
+  options: RenameRetryOptions = {},
+  io: PersistenceSyncIoForTesting = persistenceSyncIo
+): void {
+  const platform = options.platform ?? process.platform;
+  const totalMs = options.totalMs ?? RENAME_RETRY_TOTAL_MS;
+  const delayMs = options.delayMs ?? RENAME_RETRY_DELAY_MS;
+  // The clock is read only after a failed rename, so the common path does no extra work.
+  let deadline: number | undefined;
+  for (;;) {
+    try {
+      io.renameSync(oldPath, newPath);
+      return;
+    } catch (error) {
+      if (platform !== "win32" || !isRetryableRenameError(error)) throw error;
+      deadline ??= Date.now() + totalMs;
+      if (Date.now() >= deadline) throw error;
+      if (delayMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+    }
+  }
+}
+
+/** Async counterpart used by CLI and other stores whose writes already use fs/promises. */
+export async function renameWithRetry(
+  oldPath: string,
+  newPath: string,
+  options: RenameRetryOptions = {}
+): Promise<void> {
+  const platform = options.platform ?? process.platform;
+  const totalMs = options.totalMs ?? RENAME_RETRY_TOTAL_MS;
+  const delayMs = options.delayMs ?? RENAME_RETRY_DELAY_MS;
+  // The clock is read only after a failed rename, so the common path does no extra work.
+  let deadline: number | undefined;
+  for (;;) {
+    try {
+      await renameAsync(oldPath, newPath);
+      return;
+    } catch (error) {
+      if (platform !== "win32" || !isRetryableRenameError(error)) throw error;
+      deadline ??= Date.now() + totalMs;
+      if (Date.now() >= deadline) throw error;
+      await sleep(delayMs);
+    }
+  }
+}
+
+function isRetryableRenameError(error: unknown): boolean {
+  return error instanceof Error && RETRYABLE_RENAME_CODES.has((error as NodeJS.ErrnoException).code ?? "");
+}
+
 /**
  * Atomically write a JSON value to `filePath`: serialize, write to a temp sibling,
  * then rename over the target. A concurrent or crashed writer can never leave a
@@ -96,8 +168,13 @@ export function writeJsonAtomicSync(
 /**
  * THE atomic file writer (every store in the repo funnels here): write `data` to a private temp sibling, fsync when
  * durable, then rename over `filePath`. Callers needing text use `writeFileAtomicSync` (atomic-json-file.ts).
+ * With `keepPreviousAs`, the file that is replaced stays on disk under that name.
  */
-export function writeBytesAtomicSync(filePath: string, data: Buffer, options: PersistenceWriteOptions = {}): void {
+export function writeBytesAtomicSync(
+  filePath: string,
+  data: Buffer,
+  options: PersistenceWriteOptions & { readonly keepPreviousAs?: string } = {}
+): void {
   ensureParentDir(filePath);
   const io = persistenceSyncIo;
   const temp = openAtomicTempFile(filePath, io);
@@ -108,7 +185,8 @@ export function writeBytesAtomicSync(filePath: string, data: Buffer, options: Pe
       writeFully(io, fd, data);
       if (options.durable === true) io.fsyncSync(fd);
     });
-    io.renameSync(temp.filePath, filePath);
+    if (options.keepPreviousAs !== undefined) keepPreviousFile(filePath, options.keepPreviousAs);
+    renameSyncWithRetry(temp.filePath, filePath, {}, io);
     cleanupPath = undefined;
     if (options.durable === true) syncParentDirectory(filePath, io);
   } catch (error) {
@@ -123,12 +201,40 @@ export function writeBytesAtomicSync(filePath: string, data: Buffer, options: Pe
   }
 }
 
+/**
+ * Give the file a write is about to replace a second name. `filePath` itself stays where it is until the rename, so a
+ * kill in here never leaves it missing. A hard link costs the same for a file of any size; a file system without hard
+ * links gets a real copy. Both are made under a private name and then renamed: the older copy stays until the new one
+ * is whole, and nothing writes into `keptPath`, which can be the very file another program reads as `filePath`.
+ * When neither works the write goes on: the new state matters more than the old one.
+ */
+function keepPreviousFile(filePath: string, keptPath: string): void {
+  if (!existsSync(filePath)) return;
+  const temp = `${keptPath}.tmp-${randomUUID()}`;
+  try {
+    try {
+      linkSync(filePath, temp);
+    } catch {
+      copyFileSync(filePath, temp);
+    }
+    renameSync(temp, keptPath);
+  } catch {
+    // No copy this time; the next write tries again.
+  }
+  try {
+    // Still there after a failure, and after a rename between two names of one file, which does nothing.
+    rmSync(temp, { force: true });
+  } catch {
+    // A private temp file does no harm.
+  }
+}
+
 /** Read + parse a JSON file, or return undefined if it does not exist. Throws only on malformed JSON. */
 export function readJsonSync<T>(filePath: string): T | undefined {
   if (!existsSync(filePath)) {
     return undefined;
   }
-  return JSON.parse(readFileSync(filePath, "utf8")) as T;
+  return parseJsonOfFile(readFileSync(filePath, "utf8"), filePath) as T;
 }
 
 /**
@@ -172,21 +278,23 @@ export function repairJsonlTailSync(
   options: PersistenceWriteOptions = {}
 ): JsonlTailRepair {
   if (!existsSync(filePath)) return "none";
-  const data = readFileSync(filePath);
   let repair: JsonlTailRepair = "none";
   let fileSynced = false;
-
-  if (data.length > 0 && data[data.length - 1] !== 0x0a) {
-    const lastNewline = data.lastIndexOf(0x0a);
-    const tailStart = lastNewline + 1;
-    const tail = data.subarray(tailStart);
+  let tail: { readonly start: number; readonly complete: boolean } | undefined;
+  for (const line of jsonlLines(filePath)) {
+    if (line.terminated) continue;
     let complete = false;
     try {
-      JSON.parse(tail.toString("utf8"));
+      JSON.parse(line.bytes.toString("utf8"));
       complete = true;
     } catch {
       complete = false;
     }
+    tail = { start: line.start, complete };
+  }
+
+  if (tail !== undefined) {
+    const { start, complete } = tail;
 
     const io = persistenceSyncIo;
     if (complete) {
@@ -199,7 +307,7 @@ export function repairJsonlTailSync(
     } else {
       const fd = io.openSync(filePath, constants.O_RDWR);
       withDescriptor(io, fd, (opened) => {
-        io.ftruncateSync(opened, tailStart);
+        io.ftruncateSync(opened, start);
         if (options.durable === true) io.fsyncSync(opened);
       });
       repair = "truncated";
@@ -229,15 +337,35 @@ export function readJsonlSync<T>(filePath: string): JsonlLoadResult<T> {
   if (!existsSync(filePath)) {
     return { records: [], skipped: 0 };
   }
-  const lines = readFileSync(filePath, "utf8").split("\n");
+  return parseJsonlLines<T>(jsonlLines(filePath));
+}
+
+/** The lines of a log, one at a time: a log can be larger than the longest text JavaScript can hold (about 512 MB). */
+function* jsonlLines(filePath: string): Generator<FileLine, void> {
+  const fd = openSync(filePath, "r");
+  try {
+    yield* fileLinesSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Parse the text of a JSONL log as `readJsonlSync` does: a line that does not parse is counted, not fatal. */
+export function parseJsonl<T>(text: string): JsonlLoadResult<T> {
+  return parseJsonlLines<T>(text.split("\n"));
+}
+
+/** {@link parseJsonl} for lines that come one at a time. */
+export function parseJsonlLines<T>(lines: Iterable<string | FileLine>): JsonlLoadResult<T> {
   const records: T[] = [];
   let skipped = 0;
   for (const line of lines) {
-    if (line.trim().length === 0) {
-      continue;
-    }
     try {
-      records.push(JSON.parse(line) as T);
+      const text = typeof line === "string" ? line : line.bytes.toString("utf8");
+      if (text.trim().length === 0) {
+        continue;
+      }
+      records.push(JSON.parse(text) as T);
     } catch {
       skipped += 1;
     }
@@ -349,3 +477,6 @@ export function syncJsonlDurabilitySync(filePath: string): void {
   syncFile(filePath, persistenceSyncIo);
   syncParentDirectory(filePath, persistenceSyncIo);
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { parseJsonOfFile } from "@omega/memory/json-fault";

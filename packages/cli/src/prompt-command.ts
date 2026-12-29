@@ -18,7 +18,8 @@ import {
   type PromptVariableType,
   type PromptVersion
 } from "@omega/core";
-import { promptRemoteCommand } from "./prompt-remote.js"; import { fileReadReason } from "./file-read-reason.js";
+import { promptRemoteCommand } from "./prompt-remote.js"; import { fileReadReason } from "./json-read-error.js";
+import { readStdinBounded } from "./stdin-input.js";
 import { PROMPT_COMMANDS, renderFamilyHelp } from "./family-command-lines.js";
 
 export interface PromptCommandIo {
@@ -125,7 +126,7 @@ async function promptCreate(args: string[], io: PromptCommandIo): Promise<void> 
 
 async function promptFromSpec(args: string[], io: PromptCommandIo): Promise<void> {
   const specPath = valueAfter(args, "--spec") ?? "omega.agent.json";
-  const agent = parseAgentSpec(JSON.parse(await readFile(specPath, "utf8")));
+  const agent = parseAgentSpec(await readJsonInput(specPath, "omega prompt"));
   const store = promptStoreFromArgs(args);
   const version = await store.createVersion(createPromptVersionFromAgentSpec(agent, cleanPromptFromSpecOptions({
     promptId: valueAfter(args, "--prompt-id"),
@@ -338,11 +339,7 @@ function metadataFromArgs(args: string[], flag = "--metadata"): JsonObject | und
 }
 
 async function readStdin(stdin: AsyncIterable<Buffer | string>): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stdin) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  }
-  return Buffer.concat(chunks).toString("utf8");
+  return readStdinBounded(stdin);
 }
 
 function tagsFromArgs(args: string[]): string[] {
@@ -437,3 +434,6 @@ async function readTemplateFile(templateFile: string): Promise<string> {
     throw new Error(`Template file ${templateFile} could not be read: ${fileReadReason(error)}.`);
   }
 }
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readJsonInput } from "./run-spec-file.js";

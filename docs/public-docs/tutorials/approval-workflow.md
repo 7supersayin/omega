@@ -136,7 +136,7 @@ Then the agent that drafts the notes, and the graph:
 <!-- include: examples/docs/tutorials/approval-workflow/01-draft-and-wait.ts#L58-L102 -->
 ```ts
 /** The model that drafts the notes: a `vendor:model` string, from the environment. */
-export const MODEL = process.env.RELEASE_MODEL ?? "openai:gpt-4o-mini";
+export const MODEL = process.env.RELEASE_MODEL ?? "openai:gpt-6-luna";
 
 export const writer = {
   id: "release-writer",
@@ -221,7 +221,7 @@ Release 2.4.0
 
 <details><summary>Source</summary>
 
-An approval step with no decision returns a `waiting` state with its reason and input; with one, it outputs `approved` and `reason`: `packages/core/src/workflow.ts:3987-4050`. An agent step whose spec lists `tools: []` runs with no tools: `packages/core/src/workflow.ts:2650-2658`.
+An approval step with no decision returns a `waiting` state with its reason and input; with one, it outputs `approved` and `reason`: `packages/core/src/workflow.ts:3990-4053`. An agent step whose spec lists `tools: []` runs with no tools: `packages/core/src/workflow.ts:2650-2658`.
 
 </details>
 
@@ -402,7 +402,7 @@ The same holds for every step: one that was running when the process died runs a
 
 <details><summary>Source</summary>
 
-The runner awaits `onEvent`, and emits each round's checkpoint before it schedules the next round: `packages/core/src/workflow.ts:1938-1951`, `packages/core/src/workflow.ts:3329-3338`.
+The runner awaits `onEvent`, and emits each round's checkpoint before it schedules the next round: `packages/core/src/workflow.ts:1938-1951`, `packages/core/src/workflow.ts:3332-3341`.
 
 </details>
 

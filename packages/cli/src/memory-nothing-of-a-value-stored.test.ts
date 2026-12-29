@@ -140,7 +140,9 @@ function expectNothingOfAValue(label: string, text: string, json: unknown = pars
 /** The conversation as typed: where a value may appear as the message itself, and only there. */
 const CONVERSATION_AS_TYPED: readonly { readonly file: RegExp; readonly isMessage: (at: readonly (string | number)[]) => boolean }[] = [
   { file: /^\.omega\/chat-sessions\.v2\/records\/[^/]+\.json$/, isMessage: (at) => at.length === 4 && at[0] === "metadata" && at[1] === "transcript" && typeof at[2] === "number" && at[3] === "content" },
-  { file: /^\.omega\/chat-input-history\.jsonl$/, isMessage: (at) => at.length === 2 && typeof at[0] === "number" && at[1] === "text" }
+  { file: /^\.omega\/chat-input-history\.jsonl$/, isMessage: (at) => at.length === 2 && typeof at[0] === "number" && at[1] === "text" },
+  // The session picker's label: the first and the last message as typed, one bounded line each (erasure drops the row with the record).
+  { file: /^\.omega\/chat-sessions\.v2\/index\.json$/, isMessage: (at) => at.length === 3 && at[0] === "entries" && typeof at[1] === "number" && (at[2] === "firstMessage" || at[2] === "lastMessage") }
 ];
 
 function filesUnder(root: string, out: string[] = []): string[] {
@@ -458,20 +460,20 @@ describe("every file omega chat leaves, after its writes, holds nothing of a val
     try {
       await vi.waitFor(() => expect(started).toBeDefined(), { timeout: 20_000 });
       await started;
-      await vi.waitFor(() => expect(frame()).toContain("type a task"), { timeout: 20_000 });
+      await vi.waitFor(() => expect(frame()).toMatch(/What should we do\?|First connect a model/u), { timeout: 20_000 });
       app.stdin.write(input);
       await vi.waitFor(() => expect(frame()).toContain("Remember this:"));
       await pause(COMPOSER_ALT_ENTER_MS + 20);
       app.stdin.write("\r");
       await vi.waitFor(() => expect(status.filter((item) => item.settledTurn === true).length).toBe(1), { timeout: 20_000 });
-      await vi.waitFor(() => expect(frame()).toContain("type a task"), { timeout: 20_000 });
+      await vi.waitFor(() => expect(frame()).toMatch(/What should we do\?|First connect a model/u), { timeout: 20_000 });
       // A draft cleared with Ctrl-C is kept in the history too (↑ brings it back); then the double Ctrl-C exit.
       app.stdin.write(TWO);
       await vi.waitFor(() => expect(frame()).toContain("Mail ada."));
       app.stdin.write(CTRL_C);
-      await vi.waitFor(() => expect(frame()).toMatch(/draft cleared/u));
+      await vi.waitFor(() => expect(frame()).toMatch(/Cleared\. Up brings it back\./u));
       app.stdin.write(CTRL_C);
-      await vi.waitFor(() => expect(frame()).toContain("press Ctrl-C again to exit"));
+      await vi.waitFor(() => expect(frame()).toContain("Ctrl+C again leaves"));
       app.stdin.write(CTRL_C);
       await vi.waitFor(() => expect(exited).toBe(true));
     } finally {

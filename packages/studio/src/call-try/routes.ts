@@ -13,10 +13,12 @@ import {
   parseStudioCallTryRequest, STUDIO_CALL_TRY_TIMEOUT_MS, STUDIO_MODEL_CALL_EVENT_KIND, studioCallCostUsd, studioPresetRunOf, StudioProtocolError,
   type StudioCallTryChange, type StudioCallTryMessage, type StudioCallTryResult, type StudioCallTryStart, type StudioModelCall, type StudioToolCall
 } from "@omega/studio-protocol";
+import { runRow } from "../runs/run-row.js";
 import { assertRunPresetCurrent } from "../presets/incarnation.js";
 import { studioPresetOptions } from "../presets/options.js";
 import { usageOf } from "../calls/model-calls.js";
 import { decodePathSegment, parseJsonBody, readBody } from "../http/body.js";
+import { ratesForCall } from "../prices/price-book.js";
 import type { StudioEntryBody } from "../project/types.js";
 import type { StudioRoute, StudioRouteContext } from "../routes/route.js";
 import { runIdOf } from "../routes/runs.js";
@@ -144,7 +146,7 @@ async function tryBase(context: StudioRouteContext, runId: string, callId: strin
     throw new StudioProtocolError("entry_unavailable", `Studio cannot tell which agent made this call (step ${recorded.nodeId}).`, 409, { nodeId: recorded.nodeId });
   }
   const allowed = agentTools(entry.body, agent);
-  const metadata = (await state.devStore.runStore.index.get(runId))?.input?.metadata ?? (await state.devStore.runs.get(runId))?.input?.metadata;
+  const metadata = (await runRow(state.devStore.runStore.index, runId))?.input?.metadata ?? (await state.devStore.runs.get(runId))?.input?.metadata;
   return { runId, callId, recorded, entryId: entry.id, body: entry.body, agent, allowed, metadata, ran: studioCallRanWith(agent, allowed, metadata) };
 }
 
@@ -202,7 +204,7 @@ async function tryCall(context: StudioRouteContext): Promise<void> {
       : new StudioProtocolError("call_try_failed", `${model} answered with an error: ${answer.message}`, 502, { model });
   }
   const usage = usageOf(answer.usage ?? undefined);
-  const price = state.calls.prices.priceOf(model);
+  const price = ratesForCall(state.calls.prices.priceOf(model), { inputTokens: usage?.inputTokens ?? undefined });
   // A model that runs on this machine bills no provider: the try costs $0 unless you set a price for it (that wins).
   const costUsd = studioCallCostUsd(usage, price) ?? (price === undefined && answer.runsHere === true ? 0 : null);
   const result: StudioCallTryResult = {

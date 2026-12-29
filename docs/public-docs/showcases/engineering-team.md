@@ -439,7 +439,7 @@ In the run above, the slugify engineer first asks to run `npm install slugify`. 
 
 <details><summary>Source</summary>
 
-With `fullAccess: false` the toolkit keeps each tool's own approval policy (`packages/core/src/agent-toolkit.ts:215-227`). `file_write` asks `on-risk` (`packages/core/src/personal-tools.ts:1018-1023`) and takes `risk: "high"` from the file tools' entry (`packages/core/src/personal-tools.ts:155-163`, `packages/core/src/personal-tools.ts:1336-1349`). `shell` is `risk: "high"` and `on-risk` (`packages/core/src/baseline-bash-tools.ts:230-243`). `file_list` and `file_read` do not ask (`packages/core/src/personal-tools.ts:477-481`, `packages/core/src/personal-tools.ts:588-592`). An `on-risk` call needs approval when its risk is at or above the threshold, `high` by default (`packages/core/src/runtime.ts:1844-1851`, `packages/core/src/runtime.ts:11748-11751`).
+With `fullAccess: false` the toolkit keeps each tool's own approval policy (`packages/core/src/agent-toolkit.ts:215-227`). `file_write` asks `on-risk` (`packages/core/src/personal-tools.ts:1118-1123`) and takes `risk: "high"` from the file tools' entry (`packages/core/src/personal-tools.ts:167-175`, `packages/core/src/personal-tools.ts:1470-1484`). `shell` is `risk: "high"` and `on-risk` (`packages/core/src/baseline-bash-tools.ts:248-261`). `file_list` and `file_read` do not ask (`packages/core/src/personal-tools.ts:498-502`, `packages/core/src/personal-tools.ts:609-613`). An `on-risk` call needs approval when its risk is at or above the threshold, `high` by default (`packages/core/src/runtime.ts:1848-1855`, `packages/core/src/runtime.ts:11941-11944`).
 
 </details>
 
@@ -494,7 +494,7 @@ export async function docsCrew(team: Team, workspace: string, model: ModelProvid
 
 <details><summary>Source</summary>
 
-Each round calls `decomposeParallel` with the last feedback (`packages/core/src/elastic-society.ts:280-287`). After a failed `verify`, the feedback is the verdict's reason followed by what it observed (`packages/core/src/elastic-society.ts:481-491`).
+Each round calls `decomposeParallel` with the last feedback (`packages/core/src/elastic-society.ts:280-287`). After a failed `verify`, the feedback is the verdict's reason followed by what it observed (`packages/core/src/elastic-society.ts:537-547`).
 
 </details>
 
@@ -602,7 +602,7 @@ Subtasks verified before the deadline stay in `verified.json`, and the next run 
 
 <details><summary>Source</summary>
 
-The ledger reserves before dispatch: it lowers the output reservation to what the remaining cap can pay for, and refuses a call when not one output token fits (`packages/core/src/spend-budget.ts:884-921`). The call is sent with the reservation's `maxOutputTokens` (`packages/core/src/spend-budget.ts:1265`). Failed or aborted calls incur their reserved charge only if dispatched (`packages/core/src/spend-budget.ts:937-949`). A provider binds to one ledger (`packages/core/src/spend-budget.ts:1062-1073`).
+The ledger reserves before dispatch: it lowers the output reservation to what the remaining cap can pay for, and refuses a call when not one output token fits (`packages/core/src/spend-budget.ts:912-971`). The call is sent with the reservation's `maxOutputTokens` (`packages/core/src/spend-budget.ts:1378`). Failed or aborted calls incur their reserved charge only if dispatched (`packages/core/src/spend-budget.ts:987-999`). A provider binds to one ledger (`packages/core/src/spend-budget.ts:1175-1186`).
 
 </details>
 
@@ -809,7 +809,7 @@ A small model can sink this run. Measured on 9 October 2026, two live runs each,
 | `openai:gpt-4.1` | 0 of 1 | A helper cut at the wrong word boundary three times. |
 | `openai:gpt-4o-mini` | 0 of 2 | Fails; do not use it for this showcase. |
 
-The default `openai:gpt-4o-mini` in the code is the stand-in id the keyless run answers with, not a recommendation for a live run: set `OMEGA_LIVE_MODEL` as in the commands above.
+The default `openai:gpt-6-luna` in the code is the stand-in id the keyless run answers with, not a recommendation for a live run: set `OMEGA_LIVE_MODEL` as in the commands above.
 
 A live model writes its own plan and code, so your trace will differ from the one above; [Limits](#limits) says which plans the project can finish. What decides does not change: the maintainers' checks, the approval policy, the ledgers and the deadline.
 

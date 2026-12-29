@@ -2,8 +2,13 @@ import {
   projectChatConfigPath,
   readChatConfigFileForWrite,
   readJsonFileSafely,
-  writeChatConfigFileAtomically,
+  setModelUnlessDefault,
+  withChatConfigFileLock,
+  writeChatConfigFileAtomicallyWhileLocked,
 } from "./config.js";
+import { modelTypedFor } from "./named-setup-model.js";
+import { oldDefaultModel } from "./old-default-models.js";
+import { chatProviderBackendId } from "./provider-catalog.js";
 
 export interface OnboardingProviderChoicePersistence {
   readonly backend: string;
@@ -32,6 +37,8 @@ interface PersistOnboardingProviderChoiceInput {
   readonly workspaceRoot: string;
   readonly backend: string;
   readonly model: string;
+  /** Somebody named `model` for this chat: it is used and not saved, and what the settings name for `backend` stays. */
+  readonly modelNamed?: boolean;
   readonly now?: () => Date;
   /**
    * Whether the chosen provider actually has a usable credential (env key or stored login).
@@ -56,43 +63,54 @@ export function persistOnboardingProviderChoice(
   }
   const configured = input.configured !== false;
   const file = projectChatConfigPath(input.workspaceRoot);
-  // A corrupt config file REFUSES the write (quarantined by the reader) — persisting a provider
-  // choice must never rebuild the whole project config from `{}` over one bad byte.
-  const raw = readChatConfigFileForWrite(file);
-  const target = chatSectionOf(raw);
-  const currentSetup = setupSectionOf(target);
-  target.backend = backend;
-  target.model = input.model;
-  if (configured) {
-    const completedAt = typeof currentSetup.completedAt === "string" && currentSetup.completedAt.length > 0
-      ? currentSetup.completedAt
-      : (input.now ?? (() => new Date()))().toISOString();
-    const { pendingProvider: _pending, ...restSetup } = currentSetup;
+  return withChatConfigFileLock(file, () => {
+    // A corrupt config file REFUSES the write (quarantined by the reader) — persisting a provider
+    // choice must never rebuild the whole project config from `{}` over one bad byte.
+    const raw = readChatConfigFileForWrite(file);
+    const target = chatSectionOf(raw);
+    const currentSetup = setupSectionOf(target);
+    const saved = typeof target.backend === "string" ? target.backend : undefined;
+    target.backend = backend;
+    // Nobody chose an earlier default: it is used at an address of one's own, or because the provider refused the one of now.
+    if (input.modelNamed !== true && oldDefaultModel(backend, input.model) !== undefined) delete target.model;
+    else if (input.modelNamed !== true) setModelUnlessDefault(target, backend, input.model);
+    else if (saved === undefined || chatProviderBackendId(saved) !== chatProviderBackendId(backend)) {
+      // The saved model stays only when it is one of `backend`: without a saved provider its own name says so.
+      const model = saved === undefined && typeof target.model === "string" ? modelTypedFor(backend, target.model) : undefined;
+      if (model === undefined) delete target.model;
+      else target.model = model;
+    }
+    if (configured) {
+      const completedAt = typeof currentSetup.completedAt === "string" && currentSetup.completedAt.length > 0
+        ? currentSetup.completedAt
+        : (input.now ?? (() => new Date()))().toISOString();
+      const { pendingProvider: _pending, ...restSetup } = currentSetup;
+      target.setup = {
+        ...restSetup,
+        completedAt,
+      };
+      writeChatConfigFileAtomicallyWhileLocked(file, raw);
+      return {
+        backend,
+        model: input.model,
+        completedAt,
+        setupCompleted: true,
+      };
+    }
+    // Keyless: save the choice, mark it pending, and never stamp completion.
+    const { completedAt: _completedAt, ...restSetup } = currentSetup;
     target.setup = {
       ...restSetup,
-      completedAt,
+      pendingProvider: backend,
     };
-    writeChatConfigFileAtomically(file, raw);
+    writeChatConfigFileAtomicallyWhileLocked(file, raw);
     return {
       backend,
       model: input.model,
-      completedAt,
-      setupCompleted: true,
+      pendingProvider: backend,
+      setupCompleted: false,
     };
-  }
-  // Keyless: save the choice, mark it pending, and never stamp completion.
-  const { completedAt: _completedAt, ...restSetup } = currentSetup;
-  target.setup = {
-    ...restSetup,
-    pendingProvider: backend,
-  };
-  writeChatConfigFileAtomically(file, raw);
-  return {
-    backend,
-    model: input.model,
-    pendingProvider: backend,
-    setupCompleted: false,
-  };
+  });
 }
 
 export interface OnboardingDismissalPersistence {
@@ -114,12 +132,14 @@ export function persistOnboardingDismissal(input: {
   readonly now?: () => Date;
 }): OnboardingDismissalPersistence {
   const file = projectChatConfigPath(input.workspaceRoot);
-  const raw = readChatConfigFileForWrite(file);
-  const target = chatSectionOf(raw);
-  const dismissedAt = (input.now ?? (() => new Date()))().toISOString();
-  target.setup = { ...setupSectionOf(target), dismissedAt };
-  writeChatConfigFileAtomically(file, raw);
-  return { dismissedAt };
+  return withChatConfigFileLock(file, () => {
+    const raw = readChatConfigFileForWrite(file);
+    const target = chatSectionOf(raw);
+    const dismissedAt = (input.now ?? (() => new Date()))().toISOString();
+    target.setup = { ...setupSectionOf(target), dismissedAt };
+    writeChatConfigFileAtomicallyWhileLocked(file, raw);
+    return { dismissedAt };
+  });
 }
 
 /**

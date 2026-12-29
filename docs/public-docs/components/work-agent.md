@@ -381,7 +381,7 @@ export function plannerModel(model: string): PlannerModel {
   };
 }
 
-export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-4o-mini") {
+export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-6-luna") {
   const planner = createModelPlanner({ model: plannerModel(model), maxSteps: 6 }); // (1)
   const { plan, modelMeta } = await planner.planFromText({
     taskText: "list the five largest files and archive the logs",
@@ -460,7 +460,7 @@ A scripted model writes the plan here; the planner, the risk check, the executor
 
 <details><summary>Source</summary>
 
-The planner (`packages/core/src/harness-os/model-planner/planner.ts:27-105`) and its errors (`packages/core/src/harness-os/model-planner/errors.ts:11-30`); the risk check (`packages/core/src/harness-os/model-planner/risk.ts:67-117`); the prompt (`packages/core/src/harness-os/model-planner/prompt.ts:11-105`); the plan-inside-the-executor wrapper and its resume rule (`packages/core/src/harness-os/model-planner/executor.ts:64-124`); the command-plan executor's approval stop, budget check and file check (`packages/core/src/harness-os/managed/executor.ts:85-113`, `:193-211`).
+The planner (`packages/core/src/harness-os/model-planner/planner.ts:27-105`) and its errors (`packages/core/src/harness-os/model-planner/errors.ts:11-30`); the risk check (`packages/core/src/harness-os/model-planner/risk.ts:67-117`); the prompt (`packages/core/src/harness-os/model-planner/prompt.ts:11-105`); the plan-inside-the-executor wrapper and its resume rule (`packages/core/src/harness-os/model-planner/executor.ts:64-124`); the command-plan executor's approval stop, budget check and file check (`packages/core/src/harness-os/managed/executor.ts:85-112`, `:192-210`).
 
 </details>
 

@@ -67,6 +67,8 @@ export interface ChatPlanStep {
   readonly reversibility: string;
   /** Optional concrete tool/command this step would run, shown verbatim (never paraphrased). */
   readonly preview?: string;
+  /** 1-based step ids that must be verified before this step can run. Omitted means legacy ordered execution. */
+  readonly dependsOn?: readonly number[];
 }
 
 /**
@@ -82,6 +84,8 @@ export interface ChatPlan {
   readonly steps: readonly ChatPlanStep[];
   /** Optional one-line framing/summary the model offered for the plan as a whole. */
   readonly summary?: string;
+  /** The last durable run receipt, used by /plan resume and /plan retry. */
+  readonly checkpoint?: ChatPlanCheckpoint;
 }
 
 /** Does a step require the per-step approval gate? high/critical risk OR irreversible ⇒ yes. */
@@ -114,14 +118,16 @@ export function chatPlanPrompt(goal: string): string {
     `      "risk": "low" | "moderate" | "high" | "critical",`,
     `      "reversible": true | false,`,
     `      "reversibility": "<how to undo it, or why it can't be undone>",`,
-    `      "preview": "<optional: the concrete command or file edit this step would run>"`,
+    `      "preview": "<optional: the concrete command or file edit this step would run>",`,
+    `      "dependsOn": [<1-based step ids that must finish first>]`,
     `    }`,
     `  ]`,
     `}`,
     ``,
-    `Rules: order the steps; rate each step's risk honestly; mark a step NOT reversible if its effect`,
-    `cannot be cleanly undone (deletes, force-pushes, schema/data migrations, external side-effects).`,
-    `Keep it to the steps actually needed — no filler.`
+    `Rules: order the steps; include dependsOn for every step (use [] when it has no prerequisites);`,
+    `independent steps may share a wave, and a step may run only after every dependency is verified.`,
+    `Rate each step's risk honestly; mark a step NOT reversible if its effect cannot be cleanly undone`,
+    `(deletes, force-pushes, schema/data migrations, external side-effects). Keep it to the steps actually needed — no filler.`
   ].join("\n");
 }
 
@@ -140,9 +146,10 @@ export class ChatPlanParseError extends Error {
  * there is no fence, fall back to the outermost `{ … }` span. Returns the raw JSON text or `undefined`.
  */
 function extractPlanJson(text: string): string | undefined {
-  const fence = text.match(/```(?:json)?\s*\n?([\s\S]*?)```/i);
-  if (fence && fence[1] !== undefined) {
-    const inner = fence[1].trim();
+  const open = text.indexOf("```");
+  const close = open === -1 ? -1 : text.indexOf("```", open + 3);
+  if (close !== -1) {
+    const inner = text.slice(open + 3, close).replace(/^json/i, "").trim();
     if (inner.length > 0) {
       return inner;
     }
@@ -157,7 +164,7 @@ function extractPlanJson(text: string): string | undefined {
 }
 
 /** Normalize one raw step object into a typed {@link ChatPlanStep}, fail-closed on missing fields. */
-function parseStep(raw: unknown, id: number): ChatPlanStep {
+function parseStep(raw: unknown, id: number, totalSteps: number): ChatPlanStep {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new ChatPlanParseError(`step ${id} is not an object`);
   }
@@ -180,6 +187,7 @@ function parseStep(raw: unknown, id: number): ChatPlanStep {
         ? "reversible"
         : "not reversible";
   const previewRaw = typeof obj.preview === "string" ? trimUnlessProtected(obj.preview) : ""; // only outer whitespace is kept, never altered text
+  const dependsOn = parseStepDependencies(obj.dependsOn, id, totalSteps);
   const step: ChatPlanStep = {
     id,
     title,
@@ -187,9 +195,41 @@ function parseStep(raw: unknown, id: number): ChatPlanStep {
     risk: obj.risk,
     reversible: obj.reversible,
     reversibility,
-    ...(previewRaw.length > 0 ? { preview: previewRaw } : {})
+    ...(previewRaw.length > 0 ? { preview: previewRaw } : {}),
+    ...(dependsOn !== undefined ? { dependsOn } : {})
   };
   return step;
+}
+
+/** Preserve omitted dependencies for legacy plans, but validate an explicitly supplied dependency list. */
+function parseStepDependencies(value: unknown, id: number, totalSteps: number): readonly number[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value) || value.some((dependency) => typeof dependency !== "number" || !Number.isInteger(dependency))) {
+    throw new ChatPlanParseError(`step ${id} has invalid 'dependsOn' (use a list of 1-based step ids)`);
+  }
+  const dependencies = value as number[];
+  if (new Set(dependencies).size !== dependencies.length || dependencies.some((dependency) => dependency < 1 || dependency > totalSteps || dependency === id)) {
+    throw new ChatPlanParseError(`step ${id} has invalid 'dependsOn' (ids must be unique, in range, and cannot include itself)`);
+  }
+  return dependencies;
+}
+
+function hasDependencyCycle(steps: readonly ChatPlanStep[]): boolean {
+  const byId = new Map(steps.map((step) => [step.id, step]));
+  const visiting = new Set<number>();
+  const visited = new Set<number>();
+  const visit = (id: number): boolean => {
+    if (visiting.has(id)) return true;
+    if (visited.has(id)) return false;
+    visiting.add(id);
+    const cyclic = (byId.get(id)?.dependsOn ?? []).some(visit);
+    visiting.delete(id);
+    visited.add(id);
+    return cyclic;
+  };
+  return steps.some((step) => visit(step.id));
 }
 
 /**
@@ -219,7 +259,11 @@ export function parseChatPlan(modelText: string, goal: string): ChatPlan {
   if (obj.steps.length === 0) {
     throw new ChatPlanParseError("the plan has zero steps (nothing to do)");
   }
-  const steps = obj.steps.map((raw, index) => parseStep(raw, index + 1));
+  const rawSteps = obj.steps;
+  const steps = rawSteps.map((raw, index) => parseStep(raw, index + 1, rawSteps.length));
+  if (hasDependencyCycle(steps)) {
+    throw new ChatPlanParseError("the plan's dependsOn lists contain a dependency cycle");
+  }
   const summary = typeof obj.summary === "string" && obj.summary.trim().length > 0 ? trimUnlessProtected(obj.summary) : undefined;
   return {
     kind: CHAT_PLAN_KIND,
@@ -265,6 +309,9 @@ export function renderChatPlanCard(plan: ChatPlan): string {
     lines.push(`  │    ${riskGlyph(step.risk)} risk: ${step.risk} · ${rev}${gated}`);
     lines.push(`  │    ${step.intent}`);
     lines.push(`  │    ↺ ${step.reversibility}`);
+    if (step.dependsOn !== undefined) {
+      lines.push(`  │    ↳ depends on: ${step.dependsOn.length > 0 ? step.dependsOn.join(", ") : "none"}`);
+    }
     if (step.preview !== undefined) {
       lines.push(`  │    $ ${step.preview}`);
     }
@@ -323,24 +370,32 @@ export interface ChatPlanStepRun {
  *  - `denied`     the operator denied the step or an action inside it (the plan stops there);
  *  - `aborted`    the abort happened AT this step.
  */
-export type ChatPlanStepStatus = "verified" | "unverified" | "failed" | "skipped" | "denied" | "aborted";
+export type ChatPlanStepStatus = "verified" | "unverified" | "failed" | "skipped" | "denied" | "aborted" | "blocked";
 
 /** The per-step outcome recorded in the execution receipt. */
 export interface ChatPlanStepResult {
   readonly id: number;
   readonly title: string;
   readonly status: ChatPlanStepStatus;
+  /** The dependency wave in which this step ran (or was blocked). */
+  readonly wave?: number;
   /** When the step ran (or was denied), the one-line result text from `runStep` (or an error/denial note). */
   readonly detail?: string;
   /** The tool-call evidence for a step that ran (absent when `runStep` reported none). */
   readonly toolCalls?: { readonly ok: number; readonly failed: number };
 }
 
+/** Durable progress kept beside the editable plan so a stopped run can resume without repeating verified work. */
+export interface ChatPlanCheckpoint {
+  readonly aborted: boolean;
+  readonly steps: readonly ChatPlanStepResult[];
+}
+
 /**
  * A summary-only return value of `ChatPlanExecutorIo.runStep`: a plain summary string or a structured status + detail.
  * Neither carries tool evidence, so `ran` is recorded `unverified`; `denied` stops the plan.
  */
-export type ChatPlanStepRunOutput = string | { readonly status: "ran" | "denied"; readonly detail: string };
+export type ChatPlanStepRunOutput = string | { readonly status: "ran" | "denied" | "stopped"; readonly detail: string };
 
 /** The full, honest receipt of a plan execution: per-step results + whether the plan was aborted. */
 export interface ChatPlanExecution {
@@ -361,12 +416,16 @@ export interface ChatPlanExecutorIo {
   /**
    * Run one approved step. Returns the step's evidence ({@link ChatPlanStepRun}); a bare string (or a structured
    * `ran` status) is a summary with no evidence and is recorded `unverified`; a structured `denied` status means the
-   * operator denied an action inside the step and stops the plan. A throw is captured as the step's error and marks
-   * it `failed`.
+   * operator denied an action inside the step and stops the plan. A `stopped` step went round in a circle and is not done: it is
+   * `failed`, and nothing that comes after it in the plan runs. A throw is captured as the step's error and marks it `failed`.
    */
   readonly runStep: (step: ChatPlanStep) => Promise<ChatPlanStepRun | ChatPlanStepRunOutput>;
   /** Emit a human-readable progress line (the executor narrates each step). Optional. */
   readonly writeLine?: (line: string) => void;
+  /** Verified results from an earlier run. They are carried forward instead of being repeated. */
+  readonly previousResults?: readonly ChatPlanStepResult[];
+  /** When set, only these previously completed steps are eligible to run again. */
+  readonly retryStepIds?: readonly number[];
   /**
    * The operator's stop (Esc / Ctrl-C / `/stop` on a running `/plan`). Once it fires, the next step
    * boundary aborts the rest of the plan exactly like a `[q]uit` at a gate — gated or not.
@@ -407,78 +466,187 @@ function planStopped(io: ChatPlanExecutorIo): boolean {
 }
 
 export async function executeChatPlan(plan: ChatPlan, io: ChatPlanExecutorIo): Promise<ChatPlanExecution> {
-  const results: ChatPlanStepResult[] = [];
-  let aborted = false;
+  const resultsById = new Map<number, ChatPlanStepResult>();
+  const retryIds = new Set(io.retryStepIds ?? []);
+  const dependencyScheduling = plan.steps.some((step) => step.dependsOn !== undefined);
+  const prior = new Map((io.previousResults ?? []).map((result) => [result.id, result]));
+
+  // Only carry forward verified work. A retry also invalidates downstream verified work because its
+  // evidence may have depended on the step being retried.
   for (const step of plan.steps) {
-    const gated = stepNeedsApproval(step);
-    let decision: ChatPlanStepDecision;
+    const previous = prior.get(step.id);
+    if (
+      previous?.status === "verified" &&
+      previous.title === step.title &&
+      !retryIds.has(step.id) &&
+      !dependsOnAnyRetriedStep(step, plan.steps, retryIds)
+    ) {
+      resultsById.set(step.id, previous);
+    }
+  }
+
+  const pending = plan.steps.filter((step) => !resultsById.has(step.id));
+  let aborted = false;
+  let wave = 0;
+  while (pending.length > 0) {
+    wave += 1;
     if (planStopped(io)) {
-      decision = "aborted";
-    } else if (gated) {
-      if (io.confirm === undefined) {
-        // Fail-closed: a gated step we cannot ask about is skipped, never run unattended.
-        decision = "skipped";
-      } else {
-        const request: ChatPlanStepConfirm = {
-          command: stepCommand(step),
-          risk: step.risk,
-          factor: stepFactor(step)
-        };
-        try {
-          decision = await io.confirm(request);
-        } catch {
-          // A throwing gate is a DENY for this step — but not an abort of the plan.
-          decision = "skipped";
-        }
-        // A stop that landed while the gate was open answers the gate too (the interrupt denies it).
-        if (planStopped(io)) {
-          decision = "aborted";
-        }
-      }
-    } else {
-      decision = "approved"; // non-gated steps run in order without prompting
+      const step = pending[0]!;
+      resultsById.set(step.id, { id: step.id, title: step.title, status: "aborted", wave });
+      io.writeLine?.(`  ⊘ aborted at step ${step.id} (${step.title}); later steps not run.`);
+      aborted = true;
+      break;
     }
 
-    if (decision === "aborted") {
-      io.writeLine?.(`  ⊘ aborted at step ${step.id} (${step.title}); ${plan.steps.length - step.id} later step(s) not run.`);
-      results.push({ id: step.id, title: step.title, status: "aborted" });
+    if (dependencyScheduling) {
+      // A failed or unverified prerequisite cannot unblock its dependants, but does not prevent
+      // unrelated work in the same plan from continuing.
+      const blocked = pending.filter((step) => (step.dependsOn ?? []).some((id) => {
+        const dependency = resultsById.get(id);
+        return dependency !== undefined && dependency.status !== "verified";
+      }));
+      for (const step of blocked) {
+        const failedDependencies = (step.dependsOn ?? []).filter((id) => resultsById.get(id)?.status !== "verified");
+        const result: ChatPlanStepResult = {
+          id: step.id,
+          title: step.title,
+          status: "blocked",
+          wave,
+          detail: `blocked by step${failedDependencies.length === 1 ? "" : "s"} ${failedDependencies.join(", ")}`
+        };
+        resultsById.set(step.id, result);
+        pending.splice(pending.indexOf(step), 1);
+        io.writeLine?.(`  ↳ step ${step.id} blocked — ${result.detail}`);
+      }
+      if (blocked.length > 0) {
+        continue;
+      }
+    }
+
+    const ready = dependencyScheduling
+      ? pending.filter((step) => (step.dependsOn ?? []).every((id) => resultsById.get(id)?.status === "verified"))
+      : [pending[0]!];
+    if (ready.length === 0) {
+      for (const step of pending) {
+        resultsById.set(step.id, {
+          id: step.id,
+          title: step.title,
+          status: "blocked",
+          wave,
+          detail: "blocked by an unresolved dependency cycle"
+        });
+      }
+      pending.splice(0, pending.length);
+      break;
+    }
+
+    const waveResults = await Promise.all(ready.map((step) => executePlanStep(step, wave, io)));
+    for (const { result } of waveResults) {
+      resultsById.set(result.id, result);
+      const index = pending.findIndex((step) => step.id === result.id);
+      if (index !== -1) pending.splice(index, 1);
+    }
+    // With dependencies the loop above blocks what needs the stopped step; without them every later step builds on it.
+    const stopped = dependencyScheduling ? undefined : waveResults.find((entry) => entry.stopped === true)?.result;
+    if (stopped !== undefined) {
+      for (const step of pending.splice(0)) {
+        const detail = `blocked by step ${stopped.id}`;
+        resultsById.set(step.id, { id: step.id, title: step.title, status: "blocked", wave, detail });
+        io.writeLine?.(`  ↳ step ${step.id} blocked — ${detail}`);
+      }
+    }
+    if (waveResults.some(({ result }) => result.status === "aborted" || result.status === "denied")) {
       aborted = true;
       break;
     }
-    if (decision === "denied") {
-      const remaining = plan.steps.length - step.id;
-      const tail = remaining > 0 ? `; ${remaining} later step(s) not run` : "";
-      io.writeLine?.(`  ✗ step ${step.id} denied (${step.title})${tail}.`);
-      results.push({ id: step.id, title: step.title, status: "denied", detail: "denied by operator" });
-      aborted = true;
-      break;
-    }
-    if (decision === "skipped") {
-      io.writeLine?.(`  – skipped step ${step.id} (${step.title}).`);
-      results.push({ id: step.id, title: step.title, status: "skipped" });
-      continue;
-    }
-    // approved (or non-gated): run it.
-    io.writeLine?.(`  ▸ step ${step.id}/${plan.steps.length}: ${step.title}…`);
-    let result: ChatPlanStepResult;
-    try {
-      result = judgeStepRun(step, await io.runStep(step));
-    } catch (error) {
-      const detail = `error: ${cutForDisplay(maskCaughtErrorText(error, error instanceof Error ? error.message : String(error)), 200)}`;
-      result = { id: step.id, title: step.title, status: "failed", detail };
-    }
-    if (result.status === "denied") {
-      const remaining = plan.steps.length - step.id;
-      const tail = remaining > 0 ? ` (${remaining} later step(s) not run)` : "";
-      io.writeLine?.(`  ✗ step ${step.id} denied — ${result.detail ?? ""}${tail}`);
-      results.push(result);
-      aborted = true;
-      break;
-    }
-    io.writeLine?.(`  ${STATUS_MARK[result.status]} step ${step.id} ${STATUS_WORD[result.status]} — ${result.detail ?? ""}${evidenceNote(result)}`);
-    results.push(result);
   }
-  return { goal: plan.goal, steps: results, aborted };
+
+  return {
+    goal: plan.goal,
+    steps: plan.steps
+      .map((step) => resultsById.get(step.id))
+      .filter((result): result is ChatPlanStepResult => result !== undefined),
+    aborted
+  };
+}
+
+async function executePlanStep(
+  step: ChatPlanStep,
+  wave: number,
+  io: ChatPlanExecutorIo
+): Promise<{ readonly result: ChatPlanStepResult; readonly stopped?: boolean }> {
+  const gated = stepNeedsApproval(step);
+  let decision: ChatPlanStepDecision;
+  if (planStopped(io)) {
+    decision = "aborted";
+  } else if (gated) {
+    if (io.confirm === undefined) {
+      // Fail-closed: a gated step we cannot ask about is skipped, never run unattended.
+      decision = "skipped";
+    } else {
+      const request: ChatPlanStepConfirm = { command: stepCommand(step), risk: step.risk, factor: stepFactor(step) };
+      try {
+        decision = await io.confirm(request);
+      } catch {
+        decision = "skipped";
+      }
+      if (planStopped(io)) decision = "aborted";
+    }
+  } else {
+    decision = "approved";
+  }
+
+  if (decision === "aborted") {
+    const result = { id: step.id, title: step.title, status: "aborted" as const, wave };
+    io.writeLine?.(`  ⊘ aborted at step ${step.id} (${step.title}); later steps not run.`);
+    return { result };
+  }
+  if (decision === "denied") {
+    const result = { id: step.id, title: step.title, status: "denied" as const, wave, detail: "denied by operator" };
+    io.writeLine?.(`  ✗ step ${step.id} denied (${step.title}); later steps not run.`);
+    return { result };
+  }
+  if (decision === "skipped") {
+    const result = { id: step.id, title: step.title, status: "skipped" as const, wave };
+    io.writeLine?.(`  – skipped step ${step.id} (${step.title}).`);
+    return { result };
+  }
+
+  io.writeLine?.(`  ▸ step ${step.id}/${step.title} (wave ${wave})…`);
+  let result: ChatPlanStepResult;
+  let stopped = false;
+  try {
+    const run = await io.runStep(step);
+    stopped = typeof run === "object" && Object.hasOwn(run, "status") && (run as { status?: string }).status === "stopped";
+    result = { ...judgeStepRun(step, run), wave };
+  } catch (error) {
+    const detail = `error: ${cutForDisplay(maskCaughtErrorText(error, error instanceof Error ? error.message : String(error)), 200)}`;
+    result = { id: step.id, title: step.title, status: "failed", detail, wave };
+  }
+  if (result.status === "denied") {
+    io.writeLine?.(`  ✗ step ${step.id} denied — ${result.detail ?? ""}; later steps not run`);
+  } else {
+    io.writeLine?.(`  ${STATUS_MARK[result.status]} step ${step.id} ${STATUS_WORD[result.status]} — ${result.detail ?? ""}${evidenceNote(result)}`);
+  }
+  return { result, stopped };
+}
+
+function dependsOnAnyRetriedStep(
+  step: ChatPlanStep,
+  steps: readonly ChatPlanStep[],
+  retryIds: ReadonlySet<number>
+): boolean {
+  const byId = new Map(steps.map((candidate) => [candidate.id, candidate]));
+  const seen = new Set<number>();
+  const pending = [...(step.dependsOn ?? [])];
+  while (pending.length > 0) {
+    const id = pending.pop()!;
+    if (seen.has(id)) continue;
+    if (retryIds.has(id)) return true;
+    seen.add(id);
+    pending.push(...(byId.get(id)?.dependsOn ?? []));
+  }
+  return false;
 }
 
 const STATUS_MARK: Record<ChatPlanStepStatus, string> = {
@@ -487,7 +655,8 @@ const STATUS_MARK: Record<ChatPlanStepStatus, string> = {
   failed: "✗",
   skipped: "–",
   denied: "✗",
-  aborted: "⊘"
+  aborted: "⊘",
+  blocked: "↳"
 };
 
 const STATUS_WORD: Record<ChatPlanStepStatus, string> = {
@@ -496,7 +665,8 @@ const STATUS_WORD: Record<ChatPlanStepStatus, string> = {
   failed: "failed",
   skipped: "skipped",
   denied: "denied",
-  aborted: "aborted"
+  aborted: "aborted",
+  blocked: "blocked"
 };
 
 /**
@@ -509,7 +679,8 @@ function judgeStepRun(step: ChatPlanStep, run: ChatPlanStepRun | ChatPlanStepRun
   }
   if (Object.hasOwn(run, "status")) {
     const summary = run as Exclude<ChatPlanStepRunOutput, string>;
-    return { id: step.id, title: step.title, status: summary.status === "denied" ? "denied" : "unverified", detail: summary.detail };
+    const status = summary.status === "denied" ? "denied" : summary.status === "stopped" ? "failed" : "unverified";
+    return { id: step.id, title: step.title, status, detail: summary.detail };
   }
   const evidence = run as ChatPlanStepRun;
   const ok = Math.max(0, evidence.toolCallsOk);
@@ -537,11 +708,13 @@ function evidenceNote(result: ChatPlanStepResult): string {
 export function renderChatPlanReceipt(execution: ChatPlanExecution): string {
   const count = (status: ChatPlanStepStatus): number => execution.steps.filter((s) => s.status === status).length;
   const denied = count("denied");
+  const blocked = count("blocked");
   const lines: string[] = [];
   lines.push("");
   lines.push(
     `  plan ${execution.aborted ? "aborted" : "complete"} · ${count("verified")} verified · ${count("unverified")} unverified · ` +
       `${count("failed")} failed · ${count("skipped")} skipped` +
+      `${blocked > 0 ? ` · ${blocked} blocked` : ""}` +
       `${denied > 0 ? ` · ${denied} denied` : ""}` +
       `${execution.aborted ? " · stopped early" : ""}`
   );

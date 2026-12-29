@@ -480,9 +480,13 @@ describe("GATE-CMP-019 — no assembly may build the chat approval gate without 
       "chat/background-runtime.ts",
       // The orchestration-script fixture gate (test helper); it takes the same trust gate as the assemblies.
       "chat/orchestration-script-sbux2.test-helper.ts",
+      // The gate that makes the approval cards for the tests of small windows; it says itself which folder is trusted.
+      "chat/tui/components/approval-small-window.test-helper.ts",
       "chat/tui/live-controller.ts",
       // The session's gate the terminal asks before a team member's tool has its tests run.
       "chat/tui/live-controller.ts",
+      // A chat whose teams write, for the writing-team tests (test helper); it says itself that the folder is trusted.
+      "chat/writing-team.test-helper.ts",
       // `omega society run --member-copies` members run on the chat's approval gate over the workspace.
       "society/member-copies-runtime.ts"
     ]);
@@ -521,6 +525,9 @@ describe("GATE-CMP-019 — no assembly may build the chat approval gate without 
       "chat/omega-runtime.ts": "forwards",
       "chat/tui/live-controller.ts": "forwards",
       "chat/tui/tui-surface-binding.ts": "forwards",
+      // The rule for sending data out after untrusted and sensitive reads: takes a handler in and returns one that asks it with
+      // the reason added; the decision is the handler's own.
+      "chat/approval-gate.ts": "forwards",
       // The declined-write wrapper takes a handler in and returns a handler out.
       "chat/declined-write-gate.ts": "forwards",
       // The run stop takes a handler in and returns one that stops a REDUCED run nobody can answer before it.
@@ -529,6 +536,8 @@ describe("GATE-CMP-019 — no assembly may build the chat approval gate without 
       // other request to the chat gate it wraps; it approves nothing itself.
       "chat/chat-forge-wiring.ts": "forwards",
       "chat/clth-fusion-runner.ts": "forwards",
+      // The chat of the writing-team tests (test helper): makeChatApproveTool over the test's own folder (covered by the scan above).
+      "chat/writing-team.test-helper.ts": "constructs",
       // `omega web` — the fourth assembly, over `options.workspace ?? process.cwd()`.
       "web-command.ts": "constructs",
       // `omega run --review` / `--permission-store`: approves from the permission store, whose requests a person answers

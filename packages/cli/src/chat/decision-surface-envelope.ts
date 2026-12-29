@@ -122,17 +122,13 @@ import {
   DECISION_MARKER_LEGEND_WORDS_PENDING, hasHiddenDecisionText,
   layoutDecisionProjection, projectDecisionField, projectRedactedDecisionField
 } from "./decision-surface-projection.js";
-import { redactApprovalVisibleText } from "./sensitive-text-redaction.js";
+import { withoutSecretsOnCard } from "./shown-secrets.js";
 import { credentialValueMustBeHidden, isCredentialKeyName } from "./credential-value.js";
 import { hasHiddenApprovalText } from "./terminal-text-sanitizer.js";
 
 /** In-process only. Never serialize these objects into logs, stores or transports. */
 class InvalidDisplay extends Error {
   constructor(readonly problem: K1Problem) { super(problem); }
-}
-/** True when a display was refused because its content is past the display budget. */
-export function isDisplayBudgetExceeded(error: unknown): boolean {
-  return error instanceof InvalidDisplay && error.problem === "budget-exceeded";
 }
 function requireThat(condition: unknown, problem: K1Problem = "missing-source"): asserts condition {
   if (!condition) throw new InvalidDisplay(problem);
@@ -312,7 +308,7 @@ export function k1OriginalRedactions(field: K1FieldInput): readonly DecisionReda
     && isCredentialKeyName(value.originalKey) && credentialValueMustBeHidden(value.original))) {
     replacement = "[redacted]";
   } else {
-    replacement = redactApprovalVisibleText(value.original);
+    replacement = withoutSecretsOnCard(value.original);
   }
   if (value.original.length === 0 || replacement === value.original) return Object.freeze([]);
   return Object.freeze([Object.freeze({ start: 0, end: value.original.length, replacement: replacement || "[redacted]" })]);

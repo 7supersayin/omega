@@ -444,6 +444,8 @@ interface AgentContractSandbox {
     readonly secretEnv?: readonly string[] | undefined;
     // (undocumented)
     readonly timeoutMs?: number | undefined;
+    // (undocumented)
+    readonly trustedCommandLines?: readonly string[] | undefined;
 }
 
 // @public (undocumented)
@@ -518,7 +520,7 @@ type AgentMailboxDeliveryStatus = "queued" | "claimed" | "acknowledged" | "block
 // @public (undocumented)
 type AgentMailboxParticipantRole = "main" | "worker" | "reviewer" | "integrator" | "observer" | "tool" | "human" | "custom";
 
-// @public (undocumented)
+// @public
 interface AgentMailboxPeerEdge {
     readonly fromId: string;
     readonly toId: string;
@@ -1815,7 +1817,7 @@ interface AgentTask {
     // (undocumented)
     readonly parentTaskId?: string;
     // (undocumented)
-    readonly sandbox?: Pick<SandboxPolicy, "mode" | "network" | "root" | "commandAllowlist" | "commandDenylist">;
+    readonly sandbox?: Pick<SandboxPolicy, "mode" | "network" | "root" | "commandAllowlist" | "trustedCommandLines" | "commandDenylist">;
     // (undocumented)
     readonly status: AgentTaskStatus;
     // (undocumented)
@@ -2309,7 +2311,7 @@ interface DelegatedWorkSession {
     // (undocumented)
     readonly runtime: DelegatedWorkRuntimeRef;
     // (undocumented)
-    readonly sandbox?: Pick<SandboxPolicy, "mode" | "network" | "root" | "commandAllowlist" | "commandDenylist">;
+    readonly sandbox?: Pick<SandboxPolicy, "mode" | "network" | "root" | "commandAllowlist" | "trustedCommandLines" | "commandDenylist">;
     // (undocumented)
     readonly sessionId: string;
     // (undocumented)
@@ -2362,6 +2364,7 @@ interface EvalCaseResult {
     readonly runId: string;
     readonly samples?: readonly EvalCaseResult[];
     readonly score: number;
+    readonly stopped?: string;
     readonly tags?: string[];
     readonly traceEvents: TraceEvent[];
     readonly traceId: string;
@@ -5458,6 +5461,16 @@ interface RunInput {
     readonly recallText?: string;
 }
 
+// @public
+interface RunNoProgress {
+    readonly message: string;
+    readonly repeatedCall?: {
+        readonly toolName: string;
+        readonly times: number;
+        readonly answersChanged?: true;
+    };
+}
+
 // @public (undocumented)
 interface RunOutput {
     readonly actionFollowThrough?: {
@@ -5491,6 +5504,7 @@ interface RunOutput {
         readonly effective: string;
         readonly source: "run" | "agent" | "subagent";
     };
+    readonly noProgress?: RunNoProgress;
     readonly outputTruncation?: OutputTruncation;
     readonly reasoning?: readonly ModelReasoningBlock[];
     readonly reliabilitySignals?: OmegaReliabilitySignal[];
@@ -5526,10 +5540,15 @@ interface RuntimeContext {
 type RunVerificationVerdict = "verified" | "refuted" | "unverified";
 
 // @public
+type SandboxOutputEncoding = "utf8" | "cp437" | "cp850" | "windows-1252";
+
+// @public
 interface SandboxPolicy {
     readonly commandAllowlist?: string[];
     readonly commandDenylist?: string[];
     readonly containerWorkspaceRoot?: string;
+    readonly dockerNetwork?: string;
+    readonly dockerSocket?: "host";
     readonly egressAllowlist?: readonly string[];
     readonly env?: Record<string, string>;
     readonly image?: string;
@@ -5537,10 +5556,12 @@ interface SandboxPolicy {
     readonly maxOutputBytes?: number;
     readonly mode: "none" | "local" | "docker" | "remote";
     readonly network?: "none" | "egress" | "full";
+    readonly outputEncoding?: SandboxOutputEncoding;
     readonly provider?: string;
     readonly root?: string;
     readonly secretEnv?: string[];
     readonly timeoutMs?: number;
+    readonly trustedCommandLines?: string[];
 }
 
 // @public
@@ -5607,6 +5628,7 @@ interface SimulationTurnResult {
     readonly runId: string;
     // (undocumented)
     readonly score: number;
+    readonly stopped?: string;
     // (undocumented)
     readonly traceEvents: TraceEvent[];
     // (undocumented)
@@ -5767,6 +5789,9 @@ interface ToolCall {
     readonly providerMetadata?: JsonValue;
 }
 
+// @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
 // @public (undocumented)
 type ToolName = string;
 
@@ -5800,6 +5825,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)
@@ -5918,7 +5945,7 @@ type TraceEventKind =
 * and its compatibility alias `tool`. */
 | "tool.restored" | "tool.projection_failed" | "tool.result.redacted" | "tool.result.screened" | "tool.result.injection_flagged"
 /** A tool-use behavior selected an answer; ordinary final-answer checks still decide acceptance. */
-| "tool.output.selected" | "context.rot.detected" | "tool.reliability.applied" | "tool.preaction.authorized" | "tool.syscall.authorized" | "agent.message.sent" | "agent.task.delegated" | "agent.task.completed" | "agent.commitment.updated" | "agent.context_lease.created" | "agent.negotiation.updated" | "agent.society.formed" | "agent.society.deliberation" | "agent.society.decision" | "agent.ask.started" | "agent.ask.offered" | "agent.ask.finished" | "agent.ask.refused" | "agent.ask.not_sent" | "agent.ask.received" | "agent.ask.collect" | "agent.ask.collected" | "subagent.started" | "subagent.finished" | "subagent.failed" | "subagent.timed_out" | "subagent.cancelled" | "subagent.refused" | "subagent.session_persist_failed" | "learning.captured" | "memory.written" | "memory.write.rejected" | "memory.write.failed" | "memory.write.admitted" | "memory.write.retracted" | "guardrail.blocked" | "guardrail.redacted" | "guardrail.flagged" | "guardrail.unenforced"
+| "tool.output.selected" | "context.rot.detected" | "tool.reliability.applied" | "tool.preaction.authorized" | "tool.syscall.authorized" | "agent.control" | "agent.message.sent" | "agent.task.delegated" | "agent.task.completed" | "agent.commitment.updated" | "agent.context_lease.created" | "agent.negotiation.updated" | "agent.society.formed" | "agent.society.deliberation" | "agent.society.decision" | "agent.ask.started" | "agent.ask.offered" | "agent.ask.finished" | "agent.ask.refused" | "agent.ask.not_sent" | "agent.ask.received" | "agent.ask.collect" | "agent.ask.collected" | "subagent.started" | "subagent.finished" | "subagent.failed" | "subagent.timed_out" | "subagent.cancelled" | "subagent.refused" | "subagent.session_persist_failed" | "learning.captured" | "memory.written" | "memory.write.rejected" | "memory.write.failed" | "memory.write.admitted" | "memory.write.retracted" | "guardrail.blocked" | "guardrail.redacted" | "guardrail.flagged" | "guardrail.unenforced"
 /** A parallel input check passed; data holds guardrailId, stage, severity and reason, not checked text. */
 | "guardrail.passed" | "eval.suite.started" | "eval.case.finished" | "eval.suite.finished" | "simulation.started" | "simulation.turn.finished" | "simulation.finished" | "optimization.started" | "optimization.candidate.finished" | "optimization.finished" | "optimization.generate.started" | "optimization.generate.round" | "optimization.generate.finished" | "workflow.started" | "workflow.checkpointed" | "workflow.step.started" | "workflow.step.retrying" | "workflow.step.waiting" | "workflow.step.finished" | "workflow.step.failed" | "workflow.model.stream" | "workflow.waiting" | "workflow.finished" | "workflow.failed" | "run.finished" | "remote_a2a.conversation_evicted" | "run.failed" | "run.steer.delivered" | "run.steer.not_delivered" | "run.model_call_limit" | "run.middleware_end" | "run.middleware_jump" | "run.deadline_reached" | "voice.latency.governed" | "model.dual_process.routed" | "embodiment.recalled" | "embodiment.remembered" | "embodiment.exploration_proposed" | "tool_forge.proposed" | "tool_forge.adopted" | "tool_forge.name_conflict" | "tool_forge.offer_refused" | "context.assembled" | "context.reviewed" | "context.fresh_start" | "context.compacted" | "context.compaction_skipped" | "hook.failed" | "context.consolidated" | "context.escalated" | "context.admitted" | "curiosity.observed" | "foraging.researched" | "pressure.observed" | "goal_stack.snapshot_ignored" | "tool_skill.recalled" | "session.rewound" | "session.cleared";
 

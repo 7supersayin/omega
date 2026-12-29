@@ -39,7 +39,7 @@ Give `runAgent` a list of content parts instead of a string to send an image wit
 ```ts
 import { runAgent } from "@omega/core";
 
-export async function main(model = "openai:gpt-4o-mini") {
+export async function main(model = "openai:gpt-6-luna") {
   const result = await runAgent(
     { name: "Receipt reader", instructions: "Answer from the image only.", model },
     [
@@ -116,7 +116,7 @@ A history that replays a finished tool call:
 ```ts
 import { runAgent, type Message } from "@omega/core";
 
-export async function main(model = "openai:gpt-4o-mini") {
+export async function main(model = "openai:gpt-6-luna") {
   const history: Message[] = [
     { role: "user", content: "Where is order A-1001?", id: "m1", createdAt: "2026-09-24T09:00Z" },
     {
@@ -182,7 +182,7 @@ The runtime does not run such a call. The model gets a tool error that names the
 
 <details><summary>Source</summary>
 
-The types: `packages/core/src/types.ts:164-207`. How each route sends a tool turn: `packages/core/src/models.ts:8072-8141` (Chat Completions), `packages/core/src/models.ts:8250-8313` (Responses), `packages/core/src/models.ts:5714-5740`, `packages/core/src/models.ts:5762-5787` (Anthropic). What `providerMetadata` each route fills in and sends back: `packages/core/src/models.ts:1325-1327`, `packages/core/src/models.ts:8173-8187` (Chat Completions), `packages/core/src/models.ts:6009-6016`, `packages/core/src/models.ts:6156-6166` (Anthropic), `packages/core/src/models.ts:8592-8603`, `packages/core/src/models.ts:8712-8722`, `packages/core/src/models.ts:8619-8629`, `packages/core/src/models.ts:8679-8706` (Responses), `packages/core/src/vertex-gemini-stream.ts:554-564`, `packages/core/src/vertex-gemini-stream.ts:719-728`, `packages/core/src/bedrock-converse-answer.ts:140-147`, `packages/core/src/bedrock-converse.ts:363-367`. The Bedrock thinking blocks are kept out of `extra_content` by `packages/core/src/models.test.ts:1173-1188`.
+The types: `packages/core/src/types.ts:164-207`. How each route sends a tool turn: `packages/core/src/models.ts:8176-8245` (Chat Completions), `packages/core/src/models.ts:8354-8417` (Responses), `packages/core/src/models.ts:5737-5763`, `packages/core/src/models.ts:5785-5810` (Anthropic). What `providerMetadata` each route fills in and sends back: `packages/core/src/models.ts:1345-1347`, `packages/core/src/models.ts:8277-8291` (Chat Completions), `packages/core/src/models.ts:6032-6039`, `packages/core/src/models.ts:6179-6189` (Anthropic), `packages/core/src/models.ts:8696-8707`, `packages/core/src/models.ts:8816-8826`, `packages/core/src/models.ts:8723-8733`, `packages/core/src/models.ts:8783-8810` (Responses), `packages/core/src/vertex-gemini-stream.ts:554-564`, `packages/core/src/vertex-gemini-stream.ts:719-728`, `packages/core/src/bedrock-converse-answer.ts:140-147`, `packages/core/src/bedrock-converse.ts:363-367`. The Bedrock thinking blocks are kept out of `extra_content` by `packages/core/src/models.test.ts:1229-1244`.
 
 </details>
 
@@ -279,7 +279,7 @@ export async function main(): Promise<string> {
 
 <details><summary>Source</summary>
 
-`packages/core/src/types.ts:62-159`, `packages/core/src/models.ts:7591-7601`, `packages/core/src/models.ts:7753-7763`.
+`packages/core/src/types.ts:62-159`, `packages/core/src/models.ts:7705-7715`, `packages/core/src/models.ts:7857-7867`.
 
 </details>
 
@@ -291,7 +291,7 @@ Each vendor route sends the roles in its own shape. Pass earlier turns in `histo
 ```ts
 import { runAgent, type Message } from "@omega/core";
 
-export async function main(model = "openai:gpt-4o-mini") {
+export async function main(model = "openai:gpt-6-luna") {
   const history: Message[] = [
     { role: "developer", content: "The customer is on the Pro plan." }, // (1)
     { role: "user", content: "My export failed." },
@@ -334,7 +334,7 @@ gemini messages:     user: CSV, about 2 GB.
 
 <details><summary>Source</summary>
 
-`packages/core/src/models.ts:8234-8249`, `packages/core/src/models.ts:5710-5713`, `packages/core/src/models.ts:5793`, `packages/core/src/models.ts:8087`, `packages/core/src/models.ts:8142-8150`. The cache marker and its default `ttl`: `packages/core/src/models.ts:5267-5271`, `packages/core/src/models.ts:4669-4672`.
+`packages/core/src/models.ts:8338-8353`, `packages/core/src/models.ts:5733-5736`, `packages/core/src/models.ts:5816`, `packages/core/src/models.ts:8191`, `packages/core/src/models.ts:8246-8254`. The cache marker and its default `ttl`: `packages/core/src/models.ts:5312-5316`, `packages/core/src/models.ts:4620-4623`.
 
 </details>
 
@@ -356,7 +356,7 @@ const lookUpOrder = tool({
 const support = {
   name: "Support",
   instructions: "Look up orders and answer briefly.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: [lookUpOrder]
 };
 
@@ -387,7 +387,7 @@ The test checks that the second run sends the tool turn back to OpenAI as a `fun
 
 <details><summary>Source</summary>
 
-The transcript starts with one system message built from the instructions, then `history`, then the input: `packages/core/src/runtime.ts:11159-11163`. It is returned as `messages`: `packages/core/src/runtime.ts:10228`. The Responses API route joins every system message into `instructions`: `packages/core/src/models.ts:8241-8249`, `packages/core/src/models.ts:8326`. The token estimate: `packages/core/src/context-budget.ts:37-52`.
+The transcript starts with one system message built from the instructions, then `history`, then the input: `packages/core/src/runtime.ts:11355-11359`. It is returned as `messages`: `packages/core/src/runtime.ts:10413`. The Responses API route joins every system message into `instructions`: `packages/core/src/models.ts:8345-8353`, `packages/core/src/models.ts:8430`. The token estimate: `packages/core/src/context-budget.ts:38-53`.
 
 </details>
 
@@ -412,7 +412,7 @@ node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/comp
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/components/messages-and-multimodal/wire-parts.ts -->
 ```text
-openai:gpt-4o-mini
+openai:gpt-6-luna
   image url, detail high  input_image image_url=https://example.com/c.png detail=high
   image data              input_image image_url=data:image/png;base6...
   file data               input_file filename=file.pdf file_data=data:application/pdf...
@@ -438,7 +438,7 @@ An agent's `modalities` list (`["text"]` by default) only declares what it handl
 
 <details><summary>Source</summary>
 
-What each provider supports: `packages/core/src/models.ts:1119-1122`, `packages/core/src/models.ts:2346-2347`, `packages/core/src/models.ts:4465-4466`. The refusal: `packages/core/src/runtime.ts:10494-10497`, `packages/core/src/models.ts:7603-7623`. Anthropic's file parts: `packages/core/src/models.ts:5856-5889`. OpenAI's: `packages/core/src/models.ts:8391-8404`. The agent's modalities: `packages/core/src/types.ts:1137-1143`, `packages/core/src/runtime.ts:5419`, `packages/core/src/agent-contract.ts:980-1005`.
+What each provider supports: `packages/core/src/models.ts:1138-1141`, `packages/core/src/models.ts:2389-2390`, `packages/core/src/models.ts:4413-4414`. The refusal: `packages/core/src/runtime.ts:10681-10684`, `packages/core/src/models.ts:7717-7737`. Anthropic's file parts: `packages/core/src/models.ts:5879-5912`. OpenAI's: `packages/core/src/models.ts:8495-8508`. The agent's modalities: `packages/core/src/types.ts:1143-1149`, `packages/core/src/runtime.ts:5481`, `packages/core/src/agent-contract.ts:981-1006`.
 
 </details>
 
@@ -589,13 +589,13 @@ const vision = (imageDetailPolicy?: "standard" | "original") =>
   });
 
 export const ROUTES: readonly (readonly [string, () => ModelProvider | string])[] = [
-  ["openai:gpt-4o-mini", () => "openai:gpt-4o-mini"],
+  ["openai:gpt-6-luna", () => "openai:gpt-6-luna"],
   [
     "structuredResponsesModel, supportsOriginalImageDetail: true",
     () => structuredResponsesModel({
       id: "responses",
       baseUrl: "https://api.openai.com/v1",
-      model: "gpt-4o-mini",
+      model: "gpt-6-luna",
       supportsOriginalImageDetail: true
     })
   ],
@@ -614,7 +614,7 @@ node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/comp
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/components/messages-and-multimodal/image-detail.ts -->
 ```text
 imageDetail:                                                  (unset)   high      original
-openai:gpt-4o-mini                                            none      high      auto
+openai:gpt-6-luna                                             none      high      original
 structuredResponsesModel, supportsOriginalImageDetail: true   none      high      original
 chatCompletionsModel                                          none      none      none
 chatCompletionsModel, imageDetailPolicy: "standard"           none      high      auto
@@ -628,7 +628,7 @@ anthropic:claude-sonnet-4-6                                   none      none    
 
 <details><summary>Source</summary>
 
-`packages/core/src/models.ts:8331-8355`, `packages/core/src/models.ts:8381-8390`, `packages/core/src/models.ts:8357-8364`, `packages/core/src/models.ts:7902-7909`, `packages/core/src/models.ts:7206`, `packages/core/src/model-registry/transport-flags.ts:82-88`.
+`packages/core/src/models.ts:8435-8459`, `packages/core/src/models.ts:8485-8494`, `packages/core/src/models.ts:8461-8468`, `packages/core/src/models.ts:8006-8013`, `packages/core/src/models.ts:7248`, `packages/core/src/model-registry/transport-flags.ts:82-88`.
 
 </details>
 
@@ -654,7 +654,7 @@ export const viewChart = tool({
   }
 });
 
-export async function main(model = "openai:gpt-4o-mini") {
+export async function main(model = "openai:gpt-6-luna") {
   const result = await runAgent(
     { name: "Analyst", instructions: "Look at the chart, then answer.", model, tools: [viewChart] },
     "Did sales go up today?"
@@ -689,7 +689,7 @@ A run keeps at most 16 media parts from its tools in the model's view, and 16 Mi
 
 <details><summary>Source</summary>
 
-`emitMedia` and the per-run budget: `packages/core/src/types.ts:1763-1772`, `packages/core/src/tools.ts:59-73`, `packages/core/src/tools.ts:343-453`, `packages/core/src/runtime.ts:1730-1739`, `packages/core/src/runtime.ts:3875-3876`. Eviction of `"recent"` media: `packages/core/src/types.ts:2013-2022`, `packages/core/src/tool-media-window.ts:57-89`, `packages/core/src/tool-media-window.ts:152-171`; media an `afterTool` middleware returns takes its call's place: `packages/core/src/runtime.ts:8494`, `packages/core/src/tool-media-window.ts:92-151`. The media joins the tool message: `packages/core/src/runtime.ts:8645-8653`. Which providers carry it, and the placeholder: `packages/core/src/model-provider-media.ts:10-109`. The cloud routes that get the image bridge: `packages/core/src/model-registry/transport-flags.ts:146-168`. Tools hidden from a route that cannot carry their media: `packages/core/src/runtime.ts:4814-4818`.
+`emitMedia` and the per-run budget: `packages/core/src/types.ts:1789-1798`, `packages/core/src/tools.ts:59-73`, `packages/core/src/tools.ts:343-453`, `packages/core/src/runtime.ts:1734-1743`, `packages/core/src/runtime.ts:3885-3886`. Eviction of `"recent"` media: `packages/core/src/types.ts:2039-2048`, `packages/core/src/tool-media-window.ts:57-89`, `packages/core/src/tool-media-window.ts:152-171`; media an `afterTool` middleware returns takes its call's place: `packages/core/src/runtime.ts:8667`, `packages/core/src/tool-media-window.ts:92-151`. The media joins the tool message: `packages/core/src/runtime.ts:8818-8826`. Which providers carry it, and the placeholder: `packages/core/src/model-provider-media.ts:11-111`. The cloud routes that get the image bridge: `packages/core/src/model-registry/transport-flags.ts:146-168`. Tools hidden from a route that cannot carry their media: `packages/core/src/runtime.ts:4874-4878`.
 
 </details>
 
@@ -698,6 +698,7 @@ A run keeps at most 16 media parts from its tools in the model's view, and 16 Mi
 | What happened | What you get |
 | --- | --- |
 | A part the provider does not take (audio, video or an event on any built-in provider, or a file on a Chat Completions route other than Gemini's and OpenRouter's) | `Model provider <id> does not support required modalities: <list>.`, before the call |
+| The input is a list of chat messages (`role`, `content`), not of parts | `The input is a list of chat messages.`, before the call. Pass the new text as the input and the earlier messages as `history` |
 | A tool emits an image the route cannot carry | `emitMedia` returns `accepted: false` with reason `provider_unsupported`, and the tool result's `metadata.mediaAdmissionOmissionReason` says so |
 | A tool annotated `resultMedia: ["image"]` delivers no image | A failed tool result: `Tool required result media was not delivered: image.` The model sees the failure |
 | Tools emit more than the run's `toolMediaBudget` (16 parts or 16 MiB by default), and no `resultMediaRetention: "recent"` media can make room | `emitMedia` returns `accepted: false` with reason `budget_exceeded` |
@@ -705,7 +706,7 @@ A run keeps at most 16 media parts from its tools in the model's view, and 16 Mi
 
 <details><summary>Source</summary>
 
-`packages/core/src/runtime.ts:10494-10497`, `packages/core/src/models.ts:1119-1122`, `packages/core/src/tools.ts:738-772`, `packages/core/src/tools.ts:879-889`, `packages/core/src/tools.ts:343-453`, `packages/core/src/models.ts:5856-5889`.
+`packages/core/src/runtime.ts:10681-10684`, `packages/core/src/models.ts:1138-1141`, `packages/core/src/tools.ts:740-774`, `packages/core/src/tools.ts:881-891`, `packages/core/src/tools.ts:343-453`, `packages/core/src/models.ts:5879-5912`.
 
 </details>
 
@@ -717,7 +718,7 @@ A run keeps at most 16 media parts from its tools in the model's view, and 16 Mi
 > - Anthropic's provider takes only PDF and `text/*` file parts.
 > - A Chat Completions route takes a file part only as a PDF, and only on Gemini's routes and OpenRouter; it sends a tool's image only with `toolResultImageBridge`.
 > - Anthropic's route does not send `imageDetail`.
-> - Under a spend budget in its default `block` mode, the Responses API provider counts each image as an upper bound on its tokens, up to 73,800 when it cannot read the image's size. Anthropic's provider refuses a PDF given by URL, counts an inline PDF as 10,784 tokens per page, and counts an image given by URL as 4,784 tokens.
+> - Under a spend budget in its default `block` mode, every provider counts an image by its size in pixels, as its model counts one of that size at most. A 1280x800 screenshot is 1,334 tokens on Claude, 1,200 on GPT-6 Astra and 2,240 on Gemini 3 and 4. OpenAI lists no count for GPT-6 Luna, GPT-6.1, GPT-6.2 and GPT-6.3, which count 2,460 for it. A model that Omega knows no rule for counts as the dearest one known: 36,835 for it, and 73,800 for an image whose size cannot be read. So does an Azure deployment, whose name does not say which model answers. Each answer corrects this: a model without a rule then counts an image as the most it can have cost in the answers so far, and where an answer shows that an image cost more than its rule says, the answers count from then on, never less than the rule. A name behind which several models answer keeps the dearest count. Anthropic's provider refuses a PDF given by URL, counts an inline PDF as 10,784 tokens per page, and counts an image given by URL as 4,784 tokens.
 
 ## Related
 

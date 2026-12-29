@@ -46,7 +46,7 @@ export async function main(baseUrl = "http://localhost:11434/v1") {
 
 <details><summary>Source</summary>
 
-The prefixes are `MODEL_VENDOR_ROUTES` plus `anthropic` and `claude` (`packages/core/src/models.ts:6945-6955`, `packages/core/src/models.ts:7169-7182`); `cohere`, `sap-ai-core`, `vertex-anthropic` and `watsonx` are the routes `packages/core/src/native-protocol-routes.ts:32-45` records, and `ollama` and `vertex` the two at `packages/core/src/native-protocol-routes.ts:50-51`, tried after `azure` and `bedrock` (`packages/core/src/models.ts:7191-7194`); any other prefix goes to the models.dev catalog (`packages/core/src/models.ts:7195-7197`), which throws for an id it does not have (`packages/core/src/models.ts:10075-10079`).
+The prefixes are `MODEL_VENDOR_ROUTES` plus `anthropic` and `claude` (`packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7201-7224`); `cohere`, `sap-ai-core`, `vertex-anthropic` and `watsonx` are the routes `packages/core/src/native-protocol-routes.ts:32-45` records, and `ollama` and `vertex` the two at `packages/core/src/native-protocol-routes.ts:50-51`, tried after `azure` and `bedrock` (`packages/core/src/models.ts:7233-7236`); any other prefix goes to the models.dev catalog (`packages/core/src/models.ts:7237-7239`), which throws for an id it does not have (`packages/core/src/models.ts:10192-10196`).
 
 </details>
 
@@ -75,14 +75,14 @@ The prefix is registered in `packages/core/src/native-protocol-routes.ts`; the e
 
 </details>
 
-## Agent contract blocked: $.model: No provider is registered for model 'gpt-4o-mini'.
+## Agent contract blocked: $.model: No provider is registered for model 'gpt-6-luna'.
 
 **What you see**
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/help/troubleshooting/hl1/models-and-keys/what-you-see.ts bare-model -->
 ```text
 Agent contract blocked:
-$.model: No provider is registered for model 'gpt-4o-mini'. Register a provider matching the agent's model id: providers: [model] for createOmega/runAgent, or registry.register(model) on a ProviderRegistry for createAgentContract/OmegaRuntime. runAgent's providerFromModel is consulted only for vendor:model ids when no providers are given.
+$.model: No provider is registered for model 'gpt-6-luna'. Register a provider matching the agent's model id: providers: [model] for createOmega/runAgent, or registry.register(model) on a ProviderRegistry for createAgentContract/OmegaRuntime. runAgent's providerFromModel is consulted only for vendor:model ids when no providers are given.
 ```
 
 **Why.** `runAgent` builds a provider from the model string only when it has a `vendor:` prefix. A bare model name reaches the contract check with no provider behind it, and the run stops before any request. When you pass `providers`, the same check requires one of them to have the agent's `model` as its `id`.
@@ -93,7 +93,7 @@ $.model: No provider is registered for model 'gpt-4o-mini'. Register a provider 
 ```ts
 import { runAgent } from "@omega/core";
 
-export async function main(model = "openai:gpt-4o-mini") {
+export async function main(model = "openai:gpt-6-luna") {
   const result = await runAgent(
     { name: "Helper", instructions: "Answer in one sentence.", model }, // (1)
     "What is the capital of Portugal?"
@@ -103,13 +103,13 @@ export async function main(model = "openai:gpt-4o-mini") {
 ```
 
 <!-- annotations -->
-1. `model` is `"openai:gpt-4o-mini"` unless you pass another string. With your own provider, it is that provider's `id`.
+1. `model` is `"openai:gpt-6-luna"` unless you pass another string. With your own provider, it is that provider's `id`.
 
 **Related:** [The model id names a provider](../../components/models-and-providers.md#the-model-id-names-a-provider)
 
 <details><summary>Source</summary>
 
-`runAgent` infers a provider only for a string with a colon, and only when no `providers` are passed (`packages/core/src/framework.ts:2989-2995`). The contract check's message is `packages/core/src/agent-contract.ts:1006-1012`.
+`runAgent` infers a provider only for a string with a colon, and only when no `providers` are passed (`packages/core/src/framework.ts:2989-2995`). The contract check's message is `packages/core/src/agent-contract.ts:1007-1013`.
 
 </details>
 
@@ -119,7 +119,7 @@ export async function main(model = "openai:gpt-4o-mini") {
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/help/troubleshooting/hl1/models-and-keys/what-you-see.ts empty-model -->
 ```text
-Invalid model spec 'openai:'. Use 'vendor:model' (e.g. 'openai:gpt-4o-mini').
+Invalid model spec 'openai:'. Use 'vendor:model' (e.g. 'openai:gpt-6-luna').
 ```
 
 **Why.** Nothing follows the colon, so there is no model name to send. A template string such as `` `openai:${model}` `` produces it when `model` is empty.
@@ -130,7 +130,7 @@ Invalid model spec 'openai:'. Use 'vendor:model' (e.g. 'openai:gpt-4o-mini').
 
 <details><summary>Source</summary>
 
-`packages/core/src/models.ts:7159-7161`.
+`packages/core/src/models.ts:7191-7193`.
 
 </details>
 
@@ -162,11 +162,11 @@ The message names the vendor and the variable to set, for every built-in vendor.
 | `deepseek:` | `DEEPSEEK_API_KEY` |
 | `mistral:` | `MISTRAL_API_KEY` |
 
-**Related:** [Model provider errors](model-provider-errors.md#model-provider-openaigpt-4o-mini-failed-401) (a key that is set but wrong)
+**Related:** [Model provider errors](model-provider-errors.md#model-provider-openaigpt-6-luna-failed-401) (a key that is set but wrong)
 
 <details><summary>Source</summary>
 
-The variables are `packages/core/src/models.ts:6945-6955` and `packages/core/src/models.ts:7169-7170`. With no key the provider sends no `Authorization` header (`packages/core/src/models.ts:1244-1247`, `packages/core/src/models.ts:3044`), and Anthropic's `x-api-key` is the empty string (`packages/core/src/models.ts:7170`, `packages/core/src/models.ts:5141`).
+The variables are `packages/core/src/models.ts:6972-6982` and `packages/core/src/models.ts:7201-7202`. With no key the provider sends no `Authorization` header (`packages/core/src/models.ts:1263-1266`, `packages/core/src/models.ts:3066`), and Anthropic's `x-api-key` is the empty string (`packages/core/src/models.ts:7202`, `packages/core/src/models.ts:5182`).
 
 </details>
 
@@ -202,7 +202,7 @@ curl -s -o /dev/null -w "%{http_code}\n" https://generativelanguage.googleapis.c
 
 **The whole reply.** The error's `cause` holds the vendor's reply, masked and cut to 2 KiB: `console.error(error)` prints it under `[cause]`. The examples print it with `--debug`.
 
-**Related:** [Model provider errors](model-provider-errors.md#model-provider-openaigpt-4o-mini-failed-401)
+**Related:** [Model provider errors](model-provider-errors.md#model-provider-openaigpt-6-luna-failed-401)
 
 ## Provider unavailable: No openai credential found.
 
@@ -226,7 +226,7 @@ With `--debug`, the line has no hint, a second line says `No request was sent.`,
 
 <details><summary>Source</summary>
 
-The order and the message: `packages/cli/src/connect/backend.ts:1049-1084`, `packages/cli/src/connect/backend.ts:1158`. `omega run` prints the no-key line (`packages/cli/src/run-key-lines.ts`) and exits 1 (`packages/cli/src/cli-main.ts:1479-1486`).
+The order and the message: `packages/cli/src/connect/backend.ts:1094-1123`, `packages/cli/src/connect/backend.ts:1267`. `omega run` prints the no-key line (`packages/cli/src/run-key-lines.ts`) and exits 1 (`packages/cli/src/cli-main.ts:1528-1535`).
 
 </details>
 
@@ -258,7 +258,7 @@ ran helper (agent.json, model gateway) · to run it in Studio and see each step:
 
 <details><summary>Source</summary>
 
-`packages/cli/src/chat/backend-resolution.ts:128-130`, `packages/cli/src/chat/backend-resolution.ts:424-437`.
+`packages/cli/src/chat/backend-resolution.ts:122-124`, `packages/cli/src/chat/backend-resolution.ts:444-459`.
 
 </details>
 
@@ -300,7 +300,7 @@ Provider unavailable: No Vertex service-account credential found. Set one of OME
 ```text
 $ GOOGLE_APPLICATION_CREDENTIALS=~/keys/omega-sa.json omega chat --no-tui
 omega: no --backend given, so chat is using Vertex AI (gemini-3.5-flash) because GOOGLE_APPLICATION_CREDENTIALS is set; this bills Google Cloud project "my-project". Pass --backend echo to stay offline.
-omega chat: this directory is running REDUCED (directory trust), so commands and network tools ask before they run, and nobody here can answer, so the run stops at the first one. To trust it, run `omega permissions trust-directory trusted` in ..
+omega chat: this directory is running REDUCED (directory trust), so commands and network tools ask before they run, and nobody here can answer, so the run stops at the first one. To trust it, run `omega permissions trust-directory trusted` in .. Lines you start with ! do not wait for this: they have checks of their own.
 ```
 
 **Why.** With no backend named, `omega chat` uses Vertex AI whenever `OMEGA_VERTEX_CREDS`, `OMEGA_VERTEX_SA` or `GOOGLE_APPLICATION_CREDENTIALS` names a readable service-account key, and other Google Cloud tools often set the last one. Memory recall embeds text on Vertex AI with the same key only when `OMEGA_SEMANTIC_RECALL=1` is also set, and says so once: `omega: memory recall is embedding text with Vertex …; this bills Google Cloud project "…"`.
@@ -311,7 +311,7 @@ omega chat: this directory is running REDUCED (directory trust), so commands and
 
 <details><summary>Source</summary>
 
-The choice and the notice: `packages/cli/src/chat/backend-resolution.ts:395-421`, `packages/cli/src/chat/backend-resolution.ts:181-189`, `packages/cli/src/chat/vertex-backend.ts:136-138`. The recall opt-in: `packages/cli/src/model-resolver.ts:170-187`. The recall notice, written before the first embedding request: `packages/cli/src/model-resolver.ts:199-209`, `packages/cli/src/model-resolver.ts:260-282`.
+The choice and the notice: `packages/cli/src/chat/backend-resolution.ts:412-441`, `packages/cli/src/chat/backend-resolution.ts:175-183`, `packages/cli/src/chat/vertex-backend.ts:136-138`. The recall opt-in: `packages/cli/src/model-resolver.ts:173-190`. The recall notice, written before the first embedding request: `packages/cli/src/model-resolver.ts:202-212`, `packages/cli/src/model-resolver.ts:274-296`.
 
 </details>
 
@@ -323,7 +323,7 @@ The choice and the notice: `packages/cli/src/chat/backend-resolution.ts:395-421`
 ```text
 $ omega run --spec agent.json --input "What is the capital of Portugal?" \
     --backend opneai
-Provider unavailable: no backend "opneai" (--backend), so nothing was run. Closest: openai. Known: echo, gateway, vertex, claude-code, anthropic, openai, google, groq, openrouter, xai, deepseek, mistral, qwen, moonshot, zai, nvidia, together, fireworks, cerebras, perplexity, ollama, lmstudio, huggingface, baseten, nebius, upstage, ai21, siliconflow, sarvam, deepinfra, sambanova, aimlapi, clova, featherless, telnyx, apertis, doubleword, github-copilot, opencode. A vendor Omega routes natively (cohere, bedrock, azure, ...) also needs --model <id>.
+Provider unavailable: no backend "opneai" (--backend), so nothing was run. Closest: openai. Known: echo, gateway, vertex, claude-code, anthropic, openai, openai-chatgpt, google, groq, openrouter, poe, xai, deepseek, mistral, qwen, moonshot, zai, nvidia, together, fireworks, cerebras, perplexity, ollama, lmstudio, huggingface, baseten, nebius, upstage, ai21, siliconflow, sarvam, deepinfra, sambanova, aimlapi, clova, featherless, telnyx, apertis, doubleword, github-copilot, snowflake-cortex, opencode, azure, gitlab, digitalocean. A vendor Omega routes natively (cohere, bedrock, azure, ...) also needs --model <id>.
 (exit status 2)
 ```
 
@@ -333,13 +333,13 @@ The `--backend` value is not a vendor, an alias, a built-in (`echo`, `gateway`, 
 
 `omega run`, `omega web`, `omega mcp serve` and `omega chat` refuse such a name with exit code 2 before any request, naming the closest backends when one is close and listing the known ones.
 
-**Fix.** Use the name it suggests, or check the spelling against the list. For a vendor that only Omega's own routes reach, such as `cohere`, `bedrock` or `azure`, also pass `--model`; without it `omega run` says `unknown custom provider` and exits 1.
+**Fix.** Use the name it suggests, or check the spelling against the list. For a vendor that only Omega's own routes reach, such as `cohere` or `bedrock`, also pass `--model`; without it `omega run` exits 1 and says `unknown custom provider: cohere`, or `--backend bedrock needs a model`.
 
 **Related:** [Register from the CLI](../../components/models-and-providers.md#register-from-the-cli)
 
 <details><summary>Source</summary>
 
-The refusal, before any key is read: `packages/cli/src/backend-provider.ts:49-55`; the names it knows and the closest: `packages/cli/src/backend-name-refusal.ts:15-71`; exit code 2: `packages/cli/src/cli-main.ts:1484-1485`. The custom providers file: `packages/cli/src/chat/custom-providers/path.ts:4-10`. Omega's own route for a known vendor: `packages/cli/src/run-spec-file.ts:160-162`.
+The refusal, before any key is read: `packages/cli/src/backend-provider.ts:52-58`; the names it knows and the closest: `packages/cli/src/backend-name-refusal.ts:16-76`; exit code 2: `packages/cli/src/cli-main.ts:1523-1524`. The custom providers file: `packages/cli/src/chat/custom-providers/path.ts:4-10`. Omega's own route for a known vendor: `packages/cli/src/run-spec-file.ts:147-149`.
 
 </details>
 
@@ -368,7 +368,7 @@ ran helper (agent.json, model echo) · to run it in Studio and see each step: om
 
 <details><summary>Source</summary>
 
-`packages/cli/src/cli-main.ts:1474-1490`.
+`packages/cli/src/cli-main.ts:1523-1539`.
 
 </details>
 

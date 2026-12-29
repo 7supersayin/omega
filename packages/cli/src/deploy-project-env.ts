@@ -9,8 +9,9 @@
 //   next plain deploy keeps those (agent-server envSetSettings), unless the project or --env gives the name or --reset-settings drops them.
 // Explicit flags (--env, --env-file, --secret) win key by key. Every line printed carries keys only, never a value, and
 // every name is checked against NAME first, so a name cannot carry terminal escapes into a line.
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { refuseMaskedValues } from "./deploy-masked-value.js";
 import { deployEnvNameProblem } from "@omega/agent-server";
 import { readLangGraphDotenv } from "@omega/studio";
 import { ownField, regExpTest } from "./own-fields.js";
@@ -153,6 +154,7 @@ export function controlPlaneProjectEnvironment(
     }
   }
   const found = projectEnvironment(root, { secrets: {}, settings: flags.settings, secretNames: flags.secretRefs, noProjectEnv: flags.noProjectEnv, sendTo: url.host });
+  refuseMaskedValues({ ...found.settings, ...found.secrets });
   // A control plane refuses an empty secret value (a .env line such as `KEY=`): leave those out and name them, keys only.
   const empty = Object.keys(found.secrets).filter((key) => found.secrets[key] === "");
   if (empty.length === 0) return found;
@@ -240,8 +242,17 @@ function langGraphEnvSetting(root: string): string | Readonly<Record<string, unk
   const info = lstatSync(config, { throwIfNoEntry: false });
   if (info === undefined || !info.isFile() || info.size > CONFIG_MAX_BYTES) return undefined;
   let parsed: unknown;
-  try { parsed = JSON.parse(readFileSync(config, "utf8")); } catch { return undefined; }
+  try { parsed = readJsonFileSync(config); } catch { return undefined; }
   const env = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? ownField(parsed, "env") : undefined;
   if (typeof env === "string") return env;
   return env !== null && typeof env === "object" && !Array.isArray(env) ? env as Readonly<Record<string, unknown>> : undefined;
 }
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readJsonFileSync } from "./json-file.js";
+
+/** The settings that a plain deploy keeps because they were set with `omega deploy env set`: names only, none when the record cannot say. */
+export function settingsSetByHand(root: string, name: string): readonly string[] {
+  try { return currentEnvironmentNames(readLocalRecord(root, name))?.envSet ?? []; } catch { return []; }
+}
+import { readLocalRecord } from "@omega/agent-server";

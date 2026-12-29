@@ -78,7 +78,7 @@ export async function main() {
   const result = await runSociety(goal, candidates, { societyId: "sqlite-research" }, {
     roles,
     decompositionProvider: createMockDecompositionProvider(plan), // (3)
-    workerProvider: createProviderFromModel("openai:gpt-4o-mini"), // (4)
+    workerProvider: createProviderFromModel("openai:gpt-6-luna"), // (4)
     maxPeerRounds: 0, askMember: false
   });
   for (const run of result.subtaskExecution ?? []) {
@@ -353,7 +353,7 @@ Every field, with its default and a tested example, is in [SocietyRuntimeOptions
 
 <details><summary>Source</summary>
 
-`runSociety` (`packages/core/src/society-runtime.ts:2896`), the blocked formation (`packages/core/src/society-runtime.ts:3209-3213`), and its options with their defaults (`packages/core/src/society-runtime.ts:1566-2027`, `:1909-1924`). The peer review rounds (`packages/core/src/society-peer-review.ts:62-119`), `ask_member` (`packages/core/src/society-member-ask.ts:159-259`) and the debate (`packages/core/src/society-runtime.ts:4378-4399`). Termination defaults (`packages/core/src/society-runtime.ts:488-537`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6359-6360`). `createMockDecompositionProvider` (`packages/core/src/society-runtime.ts:2538`).
+`runSociety` (`packages/core/src/society-runtime.ts:3002`), the blocked formation (`packages/core/src/society-runtime.ts:3321-3325`), and its options with their defaults (`packages/core/src/society-runtime.ts:1653-2122`, `:1995-2010`). The peer review rounds (`packages/core/src/society-peer-review.ts:62-119`), `ask_member` (`packages/core/src/society-member-ask.ts:159-259`) and the debate (`packages/core/src/society-runtime.ts:4536-4557`). Termination defaults (`packages/core/src/society-runtime.ts:490-539`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6487-6488`). `createMockDecompositionProvider` (`packages/core/src/society-runtime.ts:2644`).
 
 </details>
 
@@ -407,17 +407,25 @@ Read the verdict in the tool's content, not in the tool call's `ok`: `executionS
 
 By default the model may name 2 to 8 lanes as `children`, each with a specialist role, a scope and a success criterion quoting required output text; the tool admits or refuses them before members run, once per tool. `task`-only calls run as before. `fanOutAdmission: true` requires lanes; `false` turns it off.
 
-The tool's defaults differ: `assignmentPolicy` is `"contract-net"`, `minimumMemberResults` asks for at least two lanes, and `memberWorkspaceIsolation` is `"shared-workspace"`, so a lane that may change files runs the plan one lane at a time. Every field is in [DelegateSocietyOptions](society-options.md#delegatesocietyoptions).
+The tool's defaults differ: `assignmentPolicy` is `"contract-net"`, `minimumMemberResults` asks for at least two lanes, and `memberWorkspaceIsolation` is `"shared-workspace"`, so a lane that may change files runs the plan one lane at a time. Each lane that the model names has a member of its own, also when all of them are of one role. Every field is in [DelegateSocietyOptions](society-options.md#delegatesocietyoptions).
 
 <details><summary>Source</summary>
 
-`createDelegateSocietyTool` and its bounds (`packages/core/src/delegate-society-tool.ts:484-560`, `:1101-1125`); fan-out admission (`packages/core/src/delegate-society-tool.ts:1382-1423`, `:1395-1419`). The verification notice (`packages/core/src/society-answer-qualification.ts:389`).
+`createDelegateSocietyTool` and its bounds (`packages/core/src/delegate-society-tool.ts:494-570`, `:1190-1214`); fan-out admission (`packages/core/src/delegate-society-tool.ts:1510-1551`, `:1520-1544`). The verification notice (`packages/core/src/society-answer-qualification.ts:468`).
 
 </details>
 
 ## Fan-out limits
 
-A width read from a setting goes through one parser, `resolveFanOutConcurrency`: unset gives 4, and a value outside 1 to 32 is refused with an error that names the setting. `omega chat` reads its width from `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY`. Admission accepts at most 8 lanes, whatever the width.
+A width read from a setting goes through one parser, `resolveFanOutConcurrency`: unset gives 4, and a value outside 1 to 32 is refused with an error that names the setting. Admission accepts at most 8 lanes, whatever the width (`admissionMaxChildren`). In `omega chat` it is different:
+
+| In `omega chat` | What holds |
+| --- | --- |
+| Width | Read from `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY`. |
+| Lanes that the model names | All of them work at the same time, up to 32, unless that setting is set or the chat has a limit of money (`--max-budget-usd`), which keeps it at 4. |
+| More lanes than the width | One call may name as many as the work has. Those beyond the width start as places get free. |
+| Scopes of the lanes | Such lanes work at the same time, whatever their scopes say, while every member holds only tools that read. |
+| Long answers | When the answers together take more than about 200 KB, or more than a quarter of the model's context window, the model gets the beginning of each, and all of them stand whole in a file in `.tool-output`. |
 
 <!-- include: examples/docs/orchestration/society/fan-out-limits.ts#L6-L17 -->
 ```ts
@@ -450,7 +458,7 @@ eight -> OMEGA_SOCIETY_FAN_OUT_CONCURRENCY must be an integer between 1 and 32, 
 
 <details><summary>Source</summary>
 
-`resolveFanOutConcurrency` and the limits (`packages/core/src/fan-out-limits.ts:47-93`); the chat lanes read the variable in `packages/cli/src/chat/delegate-society-wiring.ts:64`; the tool's bound on `maxConcurrentSubtasks` (`packages/core/src/delegate-society-tool.ts:537-542`).
+`resolveFanOutConcurrency` and the limits (`packages/core/src/fan-out-limits.ts:47-93`); the chat lanes read the variable in `packages/cli/src/chat/delegate-society-wiring.ts:76`; the tool's bound on `maxConcurrentSubtasks` (`packages/core/src/delegate-society-tool.ts:547-552`).
 
 </details>
 
@@ -461,7 +469,7 @@ eight -> OMEGA_SOCIETY_FAN_OUT_CONCURRENCY must be an integer between 1 and 32, 
 | Opt in | `omega society run --member-copies`. In chat, the society setting `memberCopies`: the launch flag `--society-member-copies` or `/society-config member-copies on|off`. |
 | Where members work | Each member's file tools are rooted in its own copy under `.omega/society-copies/<run>`, and a path that leaves the copy is refused. Its shell starts in the copy. The copies hold no git repository, so `git` in a copy stops with "not a git repository". |
 | Approvals | The shell keeps the session's sandbox and approval rules, so each write and command asks as it does in `omega chat`. Where the host has no shell confinement, a command can reach files outside the copy, as the session's own shell can: read each command card. |
-| At the end | One approval card shows the diff and any conflicts. Approve applies it; deny changes nothing. |
+| At the end | One approval card shows the diff and any conflicts. Approve applies it; deny changes nothing. In `omega chat` a denied card also ends the team's turn: no single agent does the work over, and the answer says that nothing was applied. When the team ran inside a task tree, the turn goes on, and every edit and command in your folder asks you until your next message or until you choose another permission mode, in full access and `auto-edit` too. Saved approvals do not answer in that time, and a web page is not saved in the folder without your yes. |
 | Conflicts | Both versions are kept in the folder the status line names. Inspect it, then remove `.omega/society-copies/<run>`. |
 | Flag off | Nothing changes: teams stay read-only. |
 | Reference | [Member copies](../reference/cli/society.md#member-copies): flags, status line, `--json` field. |
@@ -568,7 +576,7 @@ An elastic crew runs at most `maxMembers` units at once, 8 unless set, and runs 
 
 <details><summary>Source</summary>
 
-`runSocietyTree` and its defaults (`packages/core/src/society-tree.ts:2016-2083`, `:766`, `:1311`), the seed rule (`packages/core/src/society-tree.ts:2205-2222`) and `verifyNode` (`packages/core/src/society-tree.ts:538-555`); a helper's charter has one level of depth less, and none is made at 0 (`packages/core/src/society-tree.ts:1737`, `packages/core/src/society-tree.ts:668-669`). `runElasticSociety`, its limits and its deadline (`packages/core/src/elastic-society.ts:241-495`).
+`runSocietyTree` and its defaults (`packages/core/src/society-tree.ts:2445-2512`, `:1137`, `:1689`), the seed rule (`packages/core/src/society-tree.ts:2640-2657`) and `verifyNode` (`packages/core/src/society-tree.ts:909-926`); a helper's charter has one level of depth less, and none is made at 0 (`packages/core/src/society-tree.ts:2159`, `packages/core/src/society-tree.ts:1039-1040`). `runElasticSociety`, its limits and its deadline (`packages/core/src/elastic-society.ts:241-551`).
 
 </details>
 
@@ -723,7 +731,7 @@ weightedFusion: "Draft B\n---\nDraft A"
 
 <details><summary>Source</summary>
 
-`selectBid`, `consensus` and `weightedFusion` (`packages/core/src/society-runtime.ts:369-482`).
+`selectBid`, `consensus` and `weightedFusion` (`packages/core/src/society-runtime.ts:371-484`).
 
 </details>
 
@@ -820,7 +828,7 @@ With `mesh: { enabled: true }`, `runSocietyTree` builds one bus for the whole tr
 
 <details><summary>Source</summary>
 
-`createSocietyMeshBus` and `renderMeshInbox` (`packages/core/src/society-mesh-bus.ts:154-249`). The tree builds and injects the bus (`packages/core/src/society-tree.ts:2130-2161`).
+`createSocietyMeshBus` and `renderMeshInbox` (`packages/core/src/society-mesh-bus.ts:154-249`). The tree builds and injects the bus (`packages/core/src/society-tree.ts:2559-2590`).
 
 </details>
 
@@ -892,10 +900,11 @@ The handle has `roster()`, `assign(work, { memberId?, dueBy?, withinCapacity? })
 | `accepted` | `in_progress`, `handed_off`, `dropped` |
 | `in_progress` | `completed`, `handed_off`, `dropped` |
 
-- `complete` is legal only from `in_progress`, so start the work first. An illegal move throws `SocietySchedulerError` `ILLEGAL_ASSIGNMENT_TRANSITION`.
-- `descale(n)` removes paused members first, then the least loaded, and hands their work on, to members below capacity first. It checks the whole batch first: if any removal would leave work without enough capacity to take it, it throws `DESCALE_REFUSED` and removes nobody.
-- A removed member's dispatch lease fails with `stale_lease` ([fencing](scheduling-and-queues-options.md)).
-- Deadlines are checked only when you call `detectBreaches`.
+| Call | What to know |
+| --- | --- |
+| `complete` | It is legal only from `in_progress`, so start the work first. An illegal move throws `SocietySchedulerError` `ILLEGAL_ASSIGNMENT_TRANSITION`. |
+| `descale(n)` | It removes paused members first, then the least loaded, and hands their work on, to members below capacity first. It checks the whole batch first: if any removal would leave work without enough capacity to take it, it throws `DESCALE_REFUSED` and removes nobody. A removed member's dispatch lease fails with `stale_lease` ([fencing](scheduling-and-queues-options.md)). |
+| `detectBreaches` | Deadlines are checked only when you call it. |
 
 Every move is an `omega-society-event/v0` ledger event with a sequence number. For a new society using the default file-backed store under `rootDir`, the ledger and snapshot use `society/by-id/<key>.jsonl` and `society/by-id/<key>.snapshot.json`, where `<key>` is the SHA-256 hex digest of the full society ID encoded as UTF-16LE. Existing keyed files take precedence; otherwise, legacy files are retained only when all recorded identities agree on the requested society’s trimmed ID. Contradictory legacy ownership involving that ID is refused. `harness.os.societyLedger(name)` reads a society's history across sessions, and `harness.os.societySummaries()` lists the societies kept on disk; without a `rootDir` it lists none.
 
@@ -904,7 +913,7 @@ Every move is an `omega-society-event/v0` ledger event with a sequence number. F
 The handle (`packages/core/src/harness-os/sdk/define-society.ts:78-196`), the scheduler's moves and refusals (`packages/core/src/harness-os/society/scheduler.ts:409-439`, `:531-811`), the assignment states (`packages/core/src/harness-os/society/assignments.ts:42-49`), and the ledger paths (`packages/core/src/harness-os/runtime/society-file-paths.ts:20-59`) and ledger reads and summaries (`packages/core/src/harness-os/runtime/create-harness-os.ts:651-662`).
 
 
-`packages/core/src/society-runtime.ts:7164-7220`, `packages/core/src/society-runtime.ts:7258-7309`, `packages/core/src/society-run-outcome-events.ts:77-174`, `packages/core/src/agent-society-session.ts:419-454`.
+`packages/core/src/society-runtime.ts:7418-7474`, `packages/core/src/society-runtime.ts:7512-7563`, `packages/core/src/society-run-outcome-events.ts:77-174`, `packages/core/src/agent-society-session.ts:419-454`.
 
 </details>
 

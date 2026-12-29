@@ -1,10 +1,12 @@
 // The project watcher on a real directory: a burst of edits arrives as one batch after the quiet period;
 // dependencies, the store, VCS data and editor scratch files never do. No model is involved.
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { changedSince, isIgnoredProjectPath, watchStudioProject, type StudioProjectWatcher } from "./watcher.js";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FileMemoryStore } from "@omega/core";
+import { changedSince, isIgnoredProjectPath, studioOwnFiles, watchStudioProject, type StudioProjectWatcher } from "./watcher.js";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
@@ -20,6 +22,48 @@ describe("project watcher", () => {
     for (const watched of ["entries/router.ts", "omega.studio.json", ".env", "src/tools/lookup.mjs"]) {
       expect(isIgnoredProjectPath(watched), watched).toBe(false);
     }
+  });
+
+  it("hands over a change in a linked package of the workspace too, named from the project, and stops with it", async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-studio-watch-linked-")));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const [project, shared] = [path.join(root, "agent"), path.join(root, "shared")];
+    for (const dir of [project, path.join(shared, "src"), path.join(shared, "dist"), path.join(root, "node_modules")]) mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(root, "package.json"), JSON.stringify({ workspaces: ["agent", "shared"] }));
+    writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "agent", dependencies: { shared: "*" } }));
+    writeFileSync(path.join(shared, "package.json"), JSON.stringify({ name: "shared" }));
+    symlinkSync(shared, path.join(root, "node_modules", "shared"), "junction");
+    const way = path.join(root, "node_modules", ".links", "way");
+    mkdirSync(path.dirname(way));
+    symlinkSync(project, way, "junction");
+    const [store, notes] = [path.join(shared, "runs.sqlite"), path.join(shared, "notes.txt")];
+    await wait(100);
+    const batches: string[][] = [];
+    const watcher = watchStudioProject({ root: way, ignoredFiles: [store], ignore: (file) => file === "../shared/notes.txt", debounceMs: 150, onChange: (files) => { batches.push([...files]); } });
+    cleanups.push(() => watcher.close());
+    await wait(100);
+    for (const file of [store, `${store}-wal`, notes, path.join(shared, "dist", "built.js")]) writeFileSync(file, "x");
+    writeFileSync(path.join(shared, "src", "index.ts"), "export const a = 1;\n");
+    writeFileSync(path.join(project, "own.ts"), "export const b = 1;\n");
+    await expect.poll(() => batches.flat(), { timeout: 3_000 }).toEqual(expect.arrayContaining(["../shared/src/index.ts", "own.ts"]));
+    expect(batches.flat().filter((file) => /dist|runs|notes/.test(file))).toEqual([]);
+    watcher.close();
+    const seen = batches.length;
+    writeFileSync(path.join(shared, "src", "index.ts"), "export const a = 2;\n");
+    await wait(500);
+    expect(batches).toHaveLength(seen);
+  }, 10_000);
+
+  it("knows Studio's own files through a link, also where the native lookup of a real path fails, as on some Windows drives", () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-studio-watch-names-")));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    mkdirSync(path.join(root, "real", "project"), { recursive: true });
+    symlinkSync(path.join(root, "real"), path.join(root, "way"), "junction");
+    const known = () => studioOwnFiles(path.join(root, "way", "project"), [path.join(root, "real", "project", "runs.sqlite")])("runs.sqlite");
+    expect(known()).toBe(true);
+    const native = vi.spyOn(realpathSync, "native").mockImplementation(() => { throw new Error("EISDIR"); });
+    cleanups.push(() => native.mockRestore());
+    expect(known()).toBe(true);
   });
 
   it("hands a burst of edits over once, after the quiet period, and nothing for ignored paths", async () => {
@@ -71,6 +115,36 @@ describe("project watcher", () => {
     for (let tries = 0; tries < 50 && batches.length === 0; tries += 1) await wait(50);
     await wait(200);
     expect(batches).toEqual([["entries/a.ts"]]);
+  });
+
+  it("is not started by a database or a memory file the project's agents write, and still by the files beside them", async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-studio-watch-stores-")));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const data = path.join(root, "data");
+    mkdirSync(data);
+    await wait(100);
+    const batches: string[][] = [];
+    const watcher = watchStudioProject({ root, debounceMs: 200, onChange: (files) => { batches.push([...files]); } });
+    cleanups.push(() => watcher.close());
+    await wait(100);
+    const memory = new FileMemoryStore(path.join(data, "customers.json"));
+    for (const turn of [1, 2]) {
+      // Opened and closed by the turn, as a tool does: SQLite removes the files beside the database again.
+      for (const mode of ["WAL", "DELETE"]) {
+        const db = new DatabaseSync(path.join(data, `${mode}.sqlite`));
+        db.exec(`PRAGMA journal_mode=${mode}; CREATE TABLE IF NOT EXISTS facts (n); INSERT INTO facts VALUES (${turn})`);
+        db.close();
+      }
+      await memory.put({ scope: "global", content: `Fact ${turn}`, tags: [], importance: 0.5 });
+      await memory.search({ text: "Fact", scopes: ["global"] });
+      await wait(700);
+      expect(batches, `turn ${turn}`).toEqual([]);
+    }
+    writeFileSync(path.join(data, "prices.json"), "{}");
+    writeFileSync(path.join(data, "customers.json.ts"), "export {};");
+    for (let tries = 0; tries < 50 && batches.length === 0; tries += 1) await wait(50);
+    await wait(300);
+    expect(batches).toEqual([["data/customers.json.ts", "data/prices.json"]]);
   });
 
   it("takes a file last changed before the worker began loading for no change (a late event of a fresh copy); a gone one is", async () => {

@@ -3,9 +3,11 @@ import path from "node:path";
 import { isDurableRunRecord, type DurableRunRecord, type JsonObject } from "@omega/core";
 import { knownSecretValues, stringifyRedacted } from "./connect/known-secret-values.js";
 import { projectChatConfigPath } from "./chat/config.js";
-import { openChatSessionStore, resolveSessionStorePath } from "./chat/session-controls.js";
-import { chatSessionStoreV2Root } from "./chat/session-store-v2.js";
+import { mayClose } from "./chat/omega-dir.js";
+import { peekChatSessions, resolveSessionStorePath } from "./chat/session-controls.js";
+import { ownChatFiles } from "./chat/session-store-v2.js";
 import { regExpTest } from "./own-fields.js";
+import { ANY_KEY } from "./secret-key-starts.js";
 
 export const PROJECT_ARCHIVE_PROTOCOL = "omega-project-snapshot/v1" as const;
 const WORKSPACE_PLACEHOLDER = "$OMEGA_WORKSPACE";
@@ -40,6 +42,7 @@ const SECRET_KEY =
   /(?:api[-_]?key|secret|password|passwd|credential|authorization|cookie|private[-_]?key|access[-_]?token|refresh[-_]?token|token$)/iu;
 const SECRET_VALUE =
   /(?:api[-_]?key|secret|password|passwd|credential|authorization|cookie|private[-_]?key)\s*(?:[:=]|\bis\b)|(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[0-9A-Za-z-]{16,}|Bearer\s+\S+|-----BEGIN [A-Z ]*PRIVATE KEY-----)/u;
+const KNOWN_KEY = new RegExp(ANY_KEY);
 interface ProjectArchive {
   readonly protocol: typeof PROJECT_ARCHIVE_PROTOCOL;
   readonly createdAt: string;
@@ -93,7 +96,9 @@ function sanitizeValue(
       sourceRoot === undefined && targetRoot === undefined
         ? value
         : remapText(value, sourceRoot, targetRoot);
-    return regExpTest(SECRET_VALUE, remapped) ? "[redacted]" : remapped;
+    return regExpTest(SECRET_VALUE, remapped) || regExpTest(KNOWN_KEY, remapped)
+      ? "[redacted]"
+      : remapped;
   }
   if (Array.isArray(value)) {
     return value.map((entry) => sanitizeValue(entry, sourceRoot, targetRoot, omitWorktrees));
@@ -224,22 +229,23 @@ async function readProjectConfig(
 ): Promise<Record<string, unknown> | undefined> {
   const file = projectChatConfigPath(root);
   if (!(await exists(file))) return undefined;
-  const parsed = JSON.parse(await readFile(file, "utf8")) as unknown;
+  const parsed = parseJsonOfFile(await readTextFile(file), file);
   return projectConfig(parsed, sourceRoot);
 }
 
 async function readSessions(root: string): Promise<DurableRunRecord[]> {
-  const legacy = resolveSessionStorePath([], root);
-  const v2 = chatSessionStoreV2Root(legacy);
-  if (!(await exists(legacy)) && !(await exists(v2))) return [];
-  const store = openChatSessionStore([], root, { notify: () => undefined });
-  return store.list();
+  return peekChatSessions([], root);
+}
+
+/** Why saved chats stay out of the archive: a link that came with the project leads to them. */
+async function chatsLeftOut(root: string): Promise<string | undefined> {
+  return (await ownChatFiles(resolveSessionStorePath([], root)).catch(() => undefined))?.note;
 }
 
 export async function exportProjectArchive(
   archiveFile: string,
   cwd = process.cwd(),
-): Promise<{ readonly archive: string; readonly sessions: number }> {
+): Promise<{ readonly archive: string; readonly sessions: number; readonly leftOut?: string }> {
   const root = path.resolve(cwd);
   await assertRealDirectory(root);
   const output = path.resolve(root, archiveFile);
@@ -259,7 +265,12 @@ export async function exportProjectArchive(
   const text = stringifyRedacted(archive, values, 2);
   await writeFile(output, `${text}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
   await chmod(output, 0o600).catch(() => undefined);
-  return { archive: output, sessions: sessions.length };
+  const leftOut = await chatsLeftOut(root);
+  return {
+    archive: output,
+    sessions: sessions.length,
+    ...(leftOut !== undefined ? { leftOut } : {}),
+  };
 }
 
 function validateArchive(value: unknown): ProjectArchive {
@@ -385,8 +396,8 @@ export async function importProjectArchive(
     );
   }, 0);
   const omega = path.join(root, ".omega");
-  await mkdir(omega, { recursive: true, mode: 0o700 });
-  await chmod(omega, 0o700).catch(() => undefined);
+  const made = await mkdir(omega, { recursive: true, mode: 0o700 });
+  if (mayClose(omega, made)) await chmod(omega, 0o700).catch(() => undefined);
   if (sessions.length > 0) {
     await writeFile(
       path.join(omega, "chat-sessions.json"),
@@ -457,6 +468,8 @@ export async function projectArchiveCommand(
           })
         : `Exported project snapshot ${result.archive} (${result.sessions} session${result.sessions === 1 ? "" : "s"}).`,
     );
+    if (result.leftOut !== undefined)
+      process.stderr.write(`Some saved chats are not in the archive: ${result.leftOut}\n`);
   } else {
     const result = await importProjectArchive(parsed.archive, io.cwd);
     print(
@@ -472,3 +485,6 @@ export async function projectArchiveCommand(
   }
   return 0;
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { parseJsonOfFile, readTextFile } from "./json-file.js";

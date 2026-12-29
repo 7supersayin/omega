@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { nowIso } from "./id.js";
-import { SECRET_TEXT_REDACTION_RULES } from "./secret-redaction.js";
+import { nowIso } from "./id.js"; import { riskWordsNote, toolRiskLevel } from "./tool-risk-level.js";
+import { SECRET_TEXT_REDACTION_RULES } from "./secret-redaction.js"; import { replaceSecretShape } from "./private-key-blocks.js";
 import {
   comparePatchContentDigests,
   indexPatchContentDigests,
@@ -626,13 +626,13 @@ export function evaluateOmegaWorkerPatchPolicy(
   const metrics = patchPolicyMetrics(capture, policy);
   let findings = patchPolicyFindings(capture, policy, metrics);
   const riskBeforeRiskCap = patchPolicyRiskLevel(findings);
-  if (PATCH_RISK_ORDER[riskBeforeRiskCap] > PATCH_RISK_ORDER[policy.maxRiskLevel]) {
+  if (PATCH_RISK_ORDER[riskBeforeRiskCap] > PATCH_RISK_ORDER[toolRiskLevel(policy.maxRiskLevel) ?? "low"]) {
     findings = [
       ...findings,
       patchPolicyFinding({
         kind: "risk_level_threshold",
         severity: "blocking",
-        summary: `Patch risk ${riskBeforeRiskCap} exceeds max allowed risk ${policy.maxRiskLevel}.`,
+        summary: `Patch risk ${riskBeforeRiskCap} exceeds max allowed risk ${policy.maxRiskLevel}.${riskWordsNote(undefined, policy.maxRiskLevel)}`,
         metadata: { maxRiskLevel: policy.maxRiskLevel, observedRiskLevel: riskBeforeRiskCap }
       })
     ];
@@ -1056,7 +1056,7 @@ function matchesPathRule(rule: string, filePath: string): boolean {
   }
   if (trimmed === filePath) return true;
   if (!trimmed.includes("*")) return false;
-  const pattern = new RegExp(`^${escapeRegExp(trimmed).replace(/\\\*\\\*/g, ".*").replace(/\\\*/g, "[^/]*")}$`);
+  const pattern = new RegExp(`^${escapeRegExp(trimmed).replace(/\\\*\\\*/g, ".*").replace(/\\\*/g, "[^/]*")}$`, "s");
   return pattern.test(filePath);
 }
 
@@ -1304,7 +1304,7 @@ function redactPatchDiffSecrets(text: string): { text: string; redacted: boolean
   let redacted = false;
   // The shared free-text rules (`secret-redaction.ts`), conservative so code diffs are not corrupted.
   for (const [pattern, replacement] of SECRET_TEXT_REDACTION_RULES) {
-    const next = out.replace(pattern, replacement);
+    const next = replaceSecretShape(out, pattern, replacement);
     if (next !== out) {
       redacted = true;
       out = next;

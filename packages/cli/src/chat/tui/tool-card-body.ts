@@ -94,6 +94,72 @@ function contentFailureError(parsed: Record<string, unknown>): string | undefine
   return parsed.ok === false && typeof parsed.error === "string" && parsed.error.trim().length > 0 ? parsed.error : undefined;
 }
 
+/**
+ * Whether every number literal in `json` reads back as written. Re-serializing changes a literal that
+ * does not: a 20-digit id loses its last digits, `1e400` becomes `null`, `1.50` becomes `1.5`.
+ */
+function numbersRoundTrip(json: string): boolean {
+  let inString = false;
+  for (let index = 0; index < json.length; index += 1) {
+    const character = json[index]!;
+    if (inString) {
+      if (character === "\\") index += 1;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') {
+      inString = true;
+      continue;
+    }
+    if (character === "-" || (character >= "0" && character <= "9")) {
+      const literal = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+      literal.lastIndex = index;
+      const match = literal.exec(json);
+      if (match === null) return false;
+      if (String(Number(match[0])) !== match[0]) return false;
+      index += match[0].length - 1;
+    }
+  }
+  return true;
+}
+
+/** A JSON object or array whose text re-serializes without changing what it says, else `undefined`. */
+function parseStructured(text: string): unknown {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return parsed !== null && typeof parsed === "object" && numbersRoundTrip(text) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Pretty-print a complete JSON document or JSON-lines output for the card surface.
+ *
+ * This is intentionally a render-only transform: transcript entries keep the original `output`, so
+ * `/raw` and copy still expose exactly what the tool returned. Only objects and arrays are formatted,
+ * and only when every number in them reads back unchanged, so scalar line output (`seq`, `jq .id`)
+ * and large ids are shown exactly as the tool printed them. JSON-lines records are separated by a
+ * blank line so each object reads as its own block instead of one dense wall.
+ */
+export function formatToolOutput(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return text;
+
+  const document = parseStructured(trimmed);
+  if (document !== undefined) return JSON.stringify(document, null, 2);
+
+  const records = trimmed.split(/\r?\n/u);
+  if (records.length < 2 || records.some((record) => record.trim().length === 0)) return text;
+  const parsedRecords: unknown[] = [];
+  for (const record of records) {
+    const parsed = parseStructured(record);
+    if (parsed === undefined) return text;
+    parsedRecords.push(parsed);
+  }
+  return parsedRecords.map((record) => JSON.stringify(record, null, 2)).join("\n\n");
+}
+
 /** Fields that NAME a row (what/where it is). The first present one heads the line. */
 const ROW_LABEL_FIELDS = ["title", "name", "path", "file", "label", "id"] as const;
 /** Fields that LOCATE a row inside its label (a line number, a status, a count). */
@@ -207,13 +273,14 @@ export function toolResultBody(name: string, content: unknown, summary?: string)
     if (detail !== undefined && detail.length > 0) {
       return { text: detail, condensed: true };
     }
-    const toolSearch = name === "tool_search" ? toolSearchCardBody(content) : undefined;
-    if (toolSearch !== undefined) return { text: toolSearch, condensed: true };
   }
   if (typeof content === "string") {
     return { text: content, condensed: false };
   }
-  return bodyFromValue(content, safeCompact(content), summary);
+  // Arrays and objects have their own bounded presentation below; serializing them here would build a
+  // second, full-size JSON copy before the preview path can enforce its cap.
+  const fallback = typeof content === "object" && content !== null ? "" : safeCompact(content);
+  return bodyFromValue(content, fallback, summary);
 }
 
 /**
@@ -227,7 +294,7 @@ function extractableText(parsed: Record<string, unknown>): string | undefined {
   for (const field of TEXT_FIELDS) {
     const value = parsed[field];
     if (typeof value === "string" && value.length > 0) {
-      const trimmed = value.replace(/\s+$/, "");
+      const trimmed = value.trimEnd();
       if (trimmed.length > 0) {
         parts.push(trimmed);
       }
@@ -323,20 +390,4 @@ function outlineLines(parsed: Record<string, unknown>): readonly string[] {
     if (rows.length >= OUTLINE_MAX_ROWS) { break; }
   }
   return rows;
-}
-
-/**
- * the body of a `tool_search` card: the best match only. The search returns every tool that shares a word
- * with the query, so listing each one put unrelated tools (`organism_status`, `run_task_tree_society`) on the answer
- * screen beside the tool that ran. The header keeps the count, and `/verbose` keeps every row of the receipt.
- * Undefined for a result without a `results` list, which keeps the default presentation.
- */
-function toolSearchCardBody(content: Record<string, unknown>): string | undefined {
-  const results = content["results"];
-  if (!Array.isArray(results)) return undefined;
-  if (results.length === 0) return "no matching tools";
-  const first: unknown = results[0];
-  const best = isObj(first) && typeof first["name"] === "string" && first["name"].length > 0 ? first["name"] : undefined;
-  if (best === undefined) return undefined;
-  return results.length > 1 ? `best match: ${best} · /verbose lists all ${results.length}` : `best match: ${best}`;
 }

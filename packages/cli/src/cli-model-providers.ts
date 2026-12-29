@@ -120,8 +120,8 @@ function vertexProvider(args: readonly string[], env: Readonly<Record<string, st
   if (project === undefined || project === "") {
     throw new Error("Missing a Google Cloud project for the vertex provider: pass --project or set GOOGLE_CLOUD_PROJECT (the key has no project_id).");
   }
-  const location = valueAfter(args, "--location") ?? env.GOOGLE_CLOUD_LOCATION ?? "global";
-  const model = valueAfter(args, "--model") ?? env.OMEGA_MODEL ?? DEFAULT_CLI_VERTEX_MODEL;
+  const location = valueAfter(args, "--location") ?? (env.GOOGLE_CLOUD_LOCATION?.trim() || "global");
+  const model = valueAfter(args, "--model") ?? env.OMEGA_MODEL ?? DEFAULT_CLI_VERTEX_MODEL; requirePermittedModel(env, model, "vertex");
   return withProviderId(createVertexGeminiProvider({ serviceAccount: key.serviceAccount, project, location, model, totalTimeoutMs: clientModelTotalTimeoutMs(undefined, env) }), valueAfter(args, "--provider-id"));
 }
 
@@ -133,8 +133,8 @@ function vendorProvider(
   const model = valueAfter(args, "--model") ?? env.OMEGA_MODEL;
   if (!model) {
     throw new Error(`Missing --model or OMEGA_MODEL for the ${kind} provider.`);
-  }
-  const apiKeyEnv = valueAfter(args, "--api-key-env");
+  } const address = kind === "openai" ? env.OPENAI_BASE_URL?.trim() || undefined : undefined;
+  const apiKeyEnv = valueAfter(args, "--api-key-env"); requirePermittedModel(env, model, kind, apiKeyEnv !== undefined ? withOwnKey(address) : { address, oneKey: "environment" });
   const apiKey = apiKeyEnv !== undefined ? env[apiKeyEnv] : undefined;
   if (apiKeyEnv !== undefined && !apiKey) {
     throw new Error(`Missing ${environmentVariableNameForMessage(apiKeyEnv)} for the ${kind} provider.`);
@@ -154,14 +154,14 @@ function vendorProvider(
       model,
       baseUrl: normalizeOpenAIBaseUrl(customOpenAiBaseUrl),
       apiKey: resolvedKey,
-      env: { ...env },
+      env: { ...env }, ...toolPictures(model, env),
       totalTimeoutMs: clientModelTotalTimeoutMs(undefined, env)
     });
     return withProviderId(provider, valueAfter(args, "--provider-id"));
   }
   const provider = createProviderFromModel(`${CORE_PREFIX[kind] ?? kind}:${model}`, {
     env: { ...env },
-    ...(apiKey !== undefined ? { apiKey } : {}), retry: modelRetryEnabled(env.OMEGA_MODEL_RETRY, true) ? { resendStreamCutBeforeOutput: true, resendGatewayErrorStatus: true, connectionBackoff: {} } : false, totalTimeoutMs: clientModelTotalTimeoutMs(undefined, env)
+    ...(apiKey !== undefined ? { apiKey } : {}), retry: modelRetryEnabled(env.OMEGA_MODEL_RETRY, true) ? { resendStreamCutBeforeOutput: true, resendGatewayErrorStatus: true, connectionBackoff: {}, rateLimitBackoff: RATE_LIMIT_BACKOFF, onRetry: sayProviderPause() } : false, totalTimeoutMs: clientModelTotalTimeoutMs(undefined, env)
   });
   return withProviderId(provider, valueAfter(args, "--provider-id"));
 }
@@ -190,3 +190,9 @@ import { environmentVariableNameForMessage } from "./environment-variable-name.j
 import { linkWrappedProviderForDetection } from "@omega/core";
 import { modelRetryEnabled } from "@omega/core";
 import { clientModelTotalTimeoutMs } from "./model-total-timeout.js";
+import { requirePermittedModel } from "./model-policy.js"; import { withOwnKey } from "./sign-in-policy.js";
+import { RATE_LIMIT_BACKOFF } from "./chat/retry-policy.js";
+import { sayProviderPause } from "./chat/inner-waits.js";
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { toolPictures } from "./connect/tool-pictures.js";

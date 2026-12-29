@@ -1,4 +1,5 @@
 import { CODE_WORKER_COMMANDS, renderFamilyHelp } from "./family-command-lines.js";
+import { readStdinBounded } from "./stdin-input.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
@@ -201,6 +202,7 @@ export { OMEGA_CODE_WORKER_PROTOTYPE_PROOF_PROTOCOL };
 
 export interface CodeWorkerCommandIo {
   readonly stdout?: Pick<NodeJS.WriteStream, "write">;
+  readonly stderr?: Pick<NodeJS.WriteStream, "write">;
   readonly stdin?: Pick<NodeJS.ReadStream, "on" | "once" | "resume" | "setEncoding">;
   readonly provider?: ModelProvider;
   readonly fetch?: typeof fetch;
@@ -246,6 +248,7 @@ export async function codeWorkerCommand(
   }
   const refused = codeWorkerSubcommandArgumentProblem(command, rest);
   if (refused !== undefined) return codeWorkerRefusedArgumentsExit(refused);
+  if (["chat", "run", "ask", "prototype", "repl", "shell", "terminal", "interactive"].includes(command)) sayUnknownShellConfinement("code-worker", rest);
 
   if (command === "chat" || command === "run" || command === "ask" || command === "prototype") {
     resolveSurfaceShellConfinement(rest); return codeWorkerChat(rest, io); // a bad --confine-shell exits 2 before the run
@@ -1360,7 +1363,6 @@ async function codeWorkerMailboxRunOnce(
         : undefined
     );
     const chatArgs = codeWorkerMailboxRunChatArgs(args, {
-      task,
       transport: input.transport,
       sessionId: input.sessionId,
       sourceDeliveryId: claimed.id,
@@ -1373,7 +1375,7 @@ async function codeWorkerMailboxRunOnce(
     const chatExitCode = await codeWorkerChat(chatArgs, {
       ...io,
       stdout: { write: (chunk: string) => { chatStdout.push(chunk); return true; } }
-    });
+    }, { task });
     const run = JSON.parse(chatStdout.join("")) as JsonObject;
     const acknowledgement = codeWorkerMailboxRunHandledAcknowledgementInput({
       args,
@@ -1423,7 +1425,8 @@ function codeWorkerMailboxTransportFromArgs(args: readonly string[], io: CodeWor
 async function codeWorkerChat(
   args: readonly string[],
   io: CodeWorkerCommandIo,
-  options: { readonly usageCommand?: "chat" | "continue" } = {}
+  /** `task`: the text to work on when it is not the person's own `--task`, such as a mailbox message's. */
+  options: { readonly usageCommand?: "chat" | "continue"; readonly task?: string } = {}
 ): Promise<number> {
   if (resolveTerminalBenchReleasePolicy(process.env).releaseGate) {
     if (
@@ -1438,7 +1441,7 @@ async function codeWorkerChat(
       );
     }
   }
-  const baseTask = await codeWorkerTaskFromArgs(args, io);
+  const baseTask = options.task ?? await codeWorkerTaskFromArgs(args, io);
   if (baseTask === undefined || baseTask.trim() === "") {
     // Name the subcommand the user typed: `continue` reaches this through codeWorkerContinue.
     throw new Error(`Usage: omega code-worker ${options.usageCommand ?? "chat"} --task "..." [--sandbox-root .] [--json]`);
@@ -1469,7 +1472,7 @@ async function codeWorkerChat(
   // Embodiment persistence is owned by runCodeWorkerChatRuntime's finally block
   // (it persists the IN-RUN accumulated state). No command-level instance here —
   // a second instance would clobber the runtime's state with stale pre-run data.
-  const profile = await terminalWorkerProfileFromArgs(args);
+  const profile = await terminalWorkerProfileFromArgs(args, (text) => (io.stderr ?? process.stderr).write(text));
   const provider = io.provider ?? await codeWorkerProviderFromArgs(args, io);
   const agent = codeWorkerAgentFromArgs(args, provider.id, profile);
   const mailboxBridgeRunSessionId = codeWorkerMailboxRuntimeSessionIdFromArgs(args);
@@ -1485,6 +1488,10 @@ async function codeWorkerChat(
   const workerControlResponder = preparedMailboxBridge !== undefined
     ? await codeWorkerMailboxBridgeResponderProfileFromArgs(args, sandboxRoot)
     : undefined;
+  const tellRefusedCommands = (run: RunOutput): void => {
+    const line = hasFlag(args, "--json") ? undefined : refusedCommandsLine(run);
+    if (line !== undefined) (io.stderr ?? process.stderr).write(`${line}\n`);
+  };
   let output: RunOutput;
   let traceEvents: readonly TraceEvent[];
   let agentTaskResult: Pick<
@@ -1536,6 +1543,7 @@ async function codeWorkerChat(
       error,
       aborted
     });
+    tellRefusedCommands(output);
     const artifact = createCodeWorkerChatFailedRunReceipt({
       now,
       baseTask,
@@ -1575,6 +1583,7 @@ async function codeWorkerChat(
     }
     return 1;
   }
+  tellRefusedCommands(output);
   if (hasFlag(args, "--require-final-content") && !runOutputHasFinalContent(output)) {
     const error = "Code-worker finished without final content.";
     const artifact = createCodeWorkerChatFailedRunReceipt({
@@ -2006,16 +2015,7 @@ async function readStdin(stdin: CodeWorkerCommandIo["stdin"]): Promise<string> {
   if (stdin === undefined) {
     return "";
   }
-  stdin.setEncoding("utf8");
-  stdin.resume();
-  return new Promise((resolve, reject) => {
-    let value = "";
-    stdin.on("data", (chunk) => {
-      value += String(chunk);
-    });
-    stdin.once("end", () => resolve(value));
-    stdin.once("error", reject);
-  });
+  return readStdinBounded(stdin);
 }
 
 function valueAfter(args: readonly string[], flag: string): string | undefined {
@@ -2078,7 +2078,7 @@ async function writeJsonFile(outputPath: string, value: unknown): Promise<void> 
 
 async function readJsonObjectIfExists(inputPath: string): Promise<JsonObject | undefined> {
   try {
-    const parsed = JSON.parse(await readFile(inputPath, "utf8")) as unknown;
+    const parsed = await readJsonInput(inputPath, "omega code-worker");
     if (!isJsonObject(parsed)) {
       throw new Error(`${inputPath} must contain a JSON object.`);
     }
@@ -2293,10 +2293,14 @@ code-worker daemon is a first-class bounded watch process for hosted or local na
 }
 
 // `--confine-shell` (audit L05-F18). Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
-import { resolveSurfaceShellConfinement } from "./shell-confinement-flag.js";
+import { resolveSurfaceShellConfinement, sayUnknownShellConfinement } from "./shell-confinement-flag.js";
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { maskCaughtErrorText, maskEchoedField, maskEchoedValue } from "./environment-variable-name.js";
+import { refusedCommandsLine } from "./code-worker-refused-command.js";
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { regExpReplace, splitLiteral } from "./own-fields.js";
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readJsonInput } from "./run-spec-file.js";

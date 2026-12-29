@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
-import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { spawnForProject as spawn } from "../own-programs.js";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 import {
   isSensitiveSecretFieldName,
@@ -8,16 +8,26 @@ import {
   type Message,
   type RuntimeMiddleware
 } from "@omega/core";
-import { environmentSecretValues } from "../connect/known-secret-values.js";
+import { startCache } from "../compile-cache-folder.js"; import { markAsHook } from "../connect/hook-word.js"; import { environmentSecretValues } from "../connect/known-secret-values.js";
 import { ownField, regExpExec, regExpReplace, regExpTest, splitLiteral } from "../own-fields.js";
 import { directoryTrustAllowsRelaxations } from "./directory-trust.js";
-import { loadManagedSettings } from "./managed-settings.js";
+import { loadManagedSettings } from "./managed-settings.js"; import { stringifyJsonLine } from "./terminal-text-sanitizer.js";
 
 /** Protocol version for structured lifecycle hook audit records. */
 export const LIFECYCLE_HOOKS_PROTOCOL = "omega-lifecycle-hooks/v1";
 
 /** Supported declarative lifecycle hook events in `.omega/hooks.json`. */
-export const LIFECYCLE_HOOK_EVENTS = ["PreToolUse", "PostToolUse", "Stop", "Notification"] as const;
+export const LIFECYCLE_HOOK_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "FileChanged",
+  "Stop",
+  "Notification",
+  "WorktreeCreate"
+] as const;
 export type LifecycleHookEvent = (typeof LIFECYCLE_HOOK_EVENTS)[number];
 
 const VALID_EVENTS = new Set<string>(LIFECYCLE_HOOK_EVENTS);
@@ -37,12 +47,13 @@ const DEFAULT_MAX_STOP_VETOES = 2;
 
 const STOP_VETO_COUNT_KEY = "omega.lifecycle-hooks.stop-veto-count";
 const STOP_VETO_REASON_KEY = "omega.lifecycle-hooks.stop-veto-reason";
+const USER_PROMPT_SUBMIT_KEY = "omega.lifecycle-hooks.user-prompt-submit";
 
 const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const ALLOWED_ROOT_META_KEYS = new Set(["hooks", "version", "$schema"]);
-const ALLOWED_RULE_KEYS = new Set(["matcher", "type", "command", "args", "timeoutMs", "timeout", "enabled", "hooks"]);
-const ALLOWED_FLAT_RULE_KEYS = new Set(["event", "matcher", "type", "command", "args", "timeoutMs", "timeout", "enabled", "hooks"]);
-const ALLOWED_INNER_HOOK_KEYS = new Set(["type", "command", "args", "timeoutMs", "timeout", "enabled"]);
+const ALLOWED_RULE_KEYS = new Set(["name", "matcher", "type", "command", "args", "timeoutMs", "timeout", "enabled", "hooks"]);
+const ALLOWED_FLAT_RULE_KEYS = new Set(["event", "name", "matcher", "type", "command", "args", "timeoutMs", "timeout", "enabled", "hooks"]);
+const ALLOWED_INNER_HOOK_KEYS = new Set(["name", "type", "command", "args", "timeoutMs", "timeout", "enabled"]);
 const REGEX_LITERAL_PATTERN = /^\/(.+)\/([imsu]*)$/u;
 const REGEX_FLAG_CHAR_PATTERN = /^[imsu]*$/u;
 const GLOB_ESCAPE_PATTERN = /[.+^${}()|[\]\\]/gu;
@@ -78,11 +89,12 @@ export type LifecycleHookSkipReason =
 
 export interface ParsedLifecycleHook {
   readonly event: LifecycleHookEvent;
+  readonly name?: string;
   readonly matchers: readonly string[];
   readonly command: string | readonly string[];
   readonly args?: readonly string[];
   readonly timeoutMs: number;
-  readonly enabled: boolean;
+  readonly enabled: boolean; /** From the managed settings, not from the workspace's file. */ readonly managed?: true;
 }
 
 export type ParseLifecycleHooksConfigResult =
@@ -113,6 +125,18 @@ export interface LoadWorkspaceHooksResult {
   readonly errors?: readonly string[];
   /** True when some entries were invalid and skipped while the valid ones in `hooksByEvent` still load. */
   readonly partial?: boolean;
+  /** What the project's file brings, and what of it waits for the person's yes: that is not in `hooksByEvent`. Absent where the caller says that all of it counts. */
+  readonly review?: FolderReview;
+  /** The settings of the company, where they name hooks. In a folder that is not trusted `hooksByEvent` holds only these. */
+  readonly company?: CompanyHooksFile;
+}
+
+/** Where the company's hooks stand, and the entries of them that Omega does not know: those are left out, and the others run. */
+export interface CompanyHooksFile {
+  readonly file: string;
+  readonly errors?: readonly string[];
+  /** So many of its hooks run. */
+  readonly count: number;
 }
 
 export interface LifecycleHookExecutionOutcome {
@@ -125,6 +149,8 @@ export interface LifecycleHookExecutionOutcome {
   readonly decision?: "allow" | "block" | "deny";
   readonly reason?: string;
   readonly message?: string;
+  /** Context returned by a SessionStart/UserPromptSubmit hook and injected into the request. */
+  readonly context?: string;
   readonly updatedInput?: Readonly<Record<string, unknown>>;
   readonly stderr?: string;
   readonly error?: string;
@@ -140,6 +166,60 @@ export interface LifecycleHookAuditRecord {
   readonly blocked: boolean;
   readonly blockReason?: string;
   readonly errors?: readonly string[];
+  /** Present when the company's settings hold hooks that Omega does not know. */
+  readonly company?: CompanyHooksFile;
+  /** A hook that has not looked at this step ({@link isNotRun}): the step went on without it. Of several, one of the company's. */
+  readonly didNotRun?: { readonly command: string; readonly why: string; readonly of: "company" | "project"; readonly onlyFirstLine?: true };
+  /** Present when something of the project waits for the person's yes, or a guard that they know is missing. */
+  readonly review?: FolderReview;
+  /** The last matching hook outcome, retained for the live `/hooks` receipt. */
+  readonly lastOutcome?: Pick<LifecycleHookExecutionOutcome, "event" | "outcome" | "elapsedMs" | "decision" | "reason"> & { readonly matcher?: string };
+}
+
+/** Gets every audit record, and one line for each hook that failed in that run. */
+export type LifecycleHookAuditObserver = (audit: LifecycleHookAuditRecord, failures: readonly string[]) => void;
+
+const latestLifecycleHookAudits = new Map<string, LifecycleHookAuditRecord>();
+
+function emitLifecycleHookAudit(
+  workspaceRoot: string,
+  audit: LifecycleHookAuditRecord,
+  onAudit?: LifecycleHookAuditObserver,
+  failures: readonly string[] = []
+): void {
+  const key = canonicalWorkspaceRoot(workspaceRoot);
+  const previous = latestLifecycleHookAudits.get(key);
+  latestLifecycleHookAudits.set(key, audit.lastOutcome === undefined && previous?.lastOutcome !== undefined
+    ? { ...audit, lastOutcome: previous.lastOutcome }
+    : audit);
+  onAudit?.(audit, failures);
+}
+
+/** Return the most recent lifecycle-hook audit for a workspace in this chat process. */
+export function latestLifecycleHookAudit(workspaceRoot: string): LifecycleHookAuditRecord | undefined {
+  return latestLifecycleHookAudits.get(canonicalWorkspaceRoot(workspaceRoot));
+}
+
+function lastOutcomeField(
+  lastOutcome: LifecycleHookAuditRecord["lastOutcome"] | undefined
+): { readonly lastOutcome?: NonNullable<LifecycleHookAuditRecord["lastOutcome"]> } {
+  return lastOutcome !== undefined ? { lastOutcome } : {};
+}
+
+function hookAuditOutcome(
+  outcome: LifecycleHookExecutionOutcome | undefined,
+  matcher?: string
+): LifecycleHookAuditRecord["lastOutcome"] | undefined {
+  return outcome === undefined
+    ? undefined
+    : {
+        event: outcome.event,
+        outcome: outcome.outcome,
+        elapsedMs: outcome.elapsedMs,
+        ...(outcome.decision !== undefined ? { decision: outcome.decision } : {}),
+        ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+        ...(matcher !== undefined ? { matcher } : {})
+      };
 }
 
 export interface RunLifecycleHooksResult {
@@ -149,6 +229,7 @@ export interface RunLifecycleHooksResult {
   readonly blocked: boolean;
   readonly blockReason?: string;
   readonly message?: string;
+  readonly context?: string;
   readonly updatedInput?: Readonly<Record<string, unknown>>;
   readonly outcomes: readonly LifecycleHookExecutionOutcome[];
   readonly audit: LifecycleHookAuditRecord;
@@ -169,8 +250,21 @@ export interface RunWorkspaceLifecycleHooksInput {
   readonly toolResult?: unknown;
   readonly reason?: string;
   readonly message?: string;
+  /** Runtime identity copied into the hook payload for Claude Code-compatible scripts. */
+  readonly sessionId?: string;
+  readonly turn?: number;
+  readonly agentId?: string;
+  /** User prompt text for SessionStart/UserPromptSubmit hooks. */
+  readonly prompt?: unknown;
+  /** Changed path for FileChanged hooks. */
+  readonly filePath?: string;
+  /** Override the hook process cwd for events that describe another workspace, such as WorktreeCreate. */
+  readonly hookCwd?: string;
+  readonly worktreePath?: string;
+  readonly worktreeBranch?: string;
+  readonly worktreeCreated?: boolean;
   readonly now?: () => Date;
-  readonly onAudit?: (audit: LifecycleHookAuditRecord) => void;
+  readonly onAudit?: LifecycleHookAuditObserver;
 }
 
 export interface ChatLifecycleHooksMiddlewareOptions {
@@ -179,7 +273,7 @@ export interface ChatLifecycleHooksMiddlewareOptions {
   readonly trusted?: boolean;
   readonly excludedAgentIds?: ReadonlySet<string>;
   readonly maxStopVetoes?: number;
-  readonly onAudit?: (audit: LifecycleHookAuditRecord) => void;
+  readonly onAudit?: LifecycleHookAuditObserver;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -403,7 +497,9 @@ function parseRuleListForEvent(
   label: string,
   target: ParsedLifecycleHook[],
   errors: string[],
-  allowEventKey = false
+  allowEventKey = false,
+  /** For fields that nobody knows. With a list of their own only the field is left out, and not the whole entry. */
+  unknownFields: string[] = errors
 ): void {
   if (!Array.isArray(rawList)) {
     errors.push(`${label} must be an array of hook definitions.`);
@@ -422,9 +518,14 @@ function parseRuleListForEvent(
     }
     for (const key of Object.keys(entry)) {
       if (!allowedKeys.has(key)) {
-        errors.push(`${entryLabel} contains unsupported field "${key}".`);
+        unknownFields.push(`${entryLabel} contains unsupported field "${key}".`);
       }
     }
+    const rawName = ownKeyValue(entry, "name");
+    if (rawName !== undefined && (typeof rawName !== "string" || rawName.trim().length === 0 || rawName.length > 120)) {
+      errors.push(`${entryLabel}.name must be a non-empty string up to 120 characters.`);
+    }
+    const name = typeof rawName === "string" ? rawName : undefined;
     const matchers = parseMatchers(ownKeyValue(entry, "matcher"), entryLabel, errors);
     const outerEnabledRaw = ownKeyValue(entry, "enabled");
     if (outerEnabledRaw !== undefined && typeof outerEnabledRaw !== "boolean") {
@@ -454,9 +555,14 @@ function parseRuleListForEvent(
         }
         for (const key of Object.keys(sub)) {
           if (!ALLOWED_INNER_HOOK_KEYS.has(key)) {
-            errors.push(`${subLabel} contains unsupported field "${key}".`);
+            unknownFields.push(`${subLabel} contains unsupported field "${key}".`);
           }
         }
+        const innerNameRaw = ownKeyValue(sub, "name");
+        if (innerNameRaw !== undefined && (typeof innerNameRaw !== "string" || innerNameRaw.trim().length === 0 || innerNameRaw.length > 120)) {
+          errors.push(`${subLabel}.name must be a non-empty string up to 120 characters.`);
+        }
+        const innerName = typeof innerNameRaw === "string" ? innerNameRaw : undefined;
         const innerEnabledRaw = ownKeyValue(sub, "enabled");
         if (innerEnabledRaw !== undefined && typeof innerEnabledRaw !== "boolean") {
           errors.push(`${subLabel}.enabled must be a boolean.`);
@@ -467,6 +573,7 @@ function parseRuleListForEvent(
         if (outerValid && errors.length === subErrorStart && matchers !== undefined && cmd !== undefined && timeoutMs !== undefined) {
           target.push({
             event,
+            ...(innerName !== undefined ? { name: innerName } : name !== undefined ? { name } : {}),
             matchers,
             command: cmd.command,
             ...(cmd.args !== undefined ? { args: cmd.args } : {}),
@@ -483,6 +590,7 @@ function parseRuleListForEvent(
     if (errors.length === entryErrorStart && matchers !== undefined && cmd !== undefined && timeoutMs !== undefined) {
       target.push({
         event,
+        ...(name !== undefined ? { name } : {}),
         matchers,
         command: cmd.command,
         ...(cmd.args !== undefined ? { args: cmd.args } : {}),
@@ -494,14 +602,16 @@ function parseRuleListForEvent(
 }
 
 /**
- * Strictly parse and validate a `.omega/hooks.json` document using own-property reads only.
+ * Strictly parse and validate a `.omega/hooks.json` document using own-property reads only. `isCompanys`: the hooks of the company's settings.
+ * Those may be as many as it likes, the limits hold for a project; and a field that nobody knows takes no guard away, it is left out by itself.
  */
-export function parseLifecycleHooksConfig(raw: unknown): ParseLifecycleHooksConfigResult {
+export function parseLifecycleHooksConfig(raw: unknown, isCompanys = false): ParseLifecycleHooksConfigResult {
   if (!isPlainRecord(raw) || hasForbiddenKeys(raw)) {
     return { ok: false, errors: ["hooks.json root must be a plain JSON object."] };
   }
 
   const errors: string[] = [];
+  const unknownFields: string[] = isCompanys ? [] : errors;
   const buckets = new Map<LifecycleHookEvent, ParsedLifecycleHook[]>();
   for (const event of LIFECYCLE_HOOK_EVENTS) {
     buckets.set(event, []);
@@ -517,7 +627,7 @@ export function parseLifecycleHooksConfig(raw: unknown): ParseLifecycleHooksConf
 
   for (const key of rootKeys) {
     if (!ALLOWED_ROOT_META_KEYS.has(key) && !VALID_EVENTS.has(key)) {
-      errors.push(`Unsupported top-level key "${key}" in hooks.json.`);
+      errors.push(isCompanys ? `Unsupported hook event ${JSON.stringify(key)}.` : `Unsupported top-level key "${key}" in hooks.json.`);
     }
   }
 
@@ -536,7 +646,7 @@ export function parseLifecycleHooksConfig(raw: unknown): ParseLifecycleHooksConf
           errors.push(`${entryLabel}.event must be one of ${LIFECYCLE_HOOK_EVENTS.join(", ")}.`);
           continue;
         }
-        parseRuleListForEvent(eventRaw as LifecycleHookEvent, [entry], entryLabel, buckets.get(eventRaw as LifecycleHookEvent)!, errors, true);
+        parseRuleListForEvent(eventRaw as LifecycleHookEvent, [entry], entryLabel, buckets.get(eventRaw as LifecycleHookEvent)!, errors, true, unknownFields);
       }
     } else if (isPlainRecord(hooksField) && !hasForbiddenKeys(hooksField)) {
       for (const key of Object.keys(hooksField)) {
@@ -549,7 +659,7 @@ export function parseLifecycleHooksConfig(raw: unknown): ParseLifecycleHooksConf
           ownKeyValue(hooksField, key),
           `hooks.${key}`,
           buckets.get(key as LifecycleHookEvent)!,
-          errors
+          errors, false, unknownFields
         );
       }
     } else {
@@ -564,7 +674,7 @@ export function parseLifecycleHooksConfig(raw: unknown): ParseLifecycleHooksConf
         ownKeyValue(raw, key),
         key,
         buckets.get(key as LifecycleHookEvent)!,
-        errors
+        errors, false, unknownFields
       );
     }
   }
@@ -582,11 +692,12 @@ export function parseLifecycleHooksConfig(raw: unknown): ParseLifecycleHooksConf
     limitErrors.push(`hooks.json defines ${totalHooks} hooks, exceeding maximum of ${MAX_HOOKS_TOTAL}.`);
   }
 
-  if (limitErrors.length > 0) {
+  if (limitErrors.length > 0 && !isCompanys) {
     return { ok: false, errors: [...errors, ...limitErrors] };
   }
-  if (errors.length > 0) {
-    return { ok: false, errors, hooksByEvent: buckets, totalHooks };
+  const said = isCompanys ? [...errors, ...unknownFields] : errors;
+  if (said.length > 0) {
+    return { ok: false, errors: said, hooksByEvent: buckets, totalHooks };
   }
   return { ok: true, hooksByEvent: buckets, totalHooks };
 }
@@ -600,22 +711,20 @@ function mergeParsedHookMaps(
   second: ReadonlyMap<LifecycleHookEvent, readonly ParsedLifecycleHook[]> | undefined
 ): { readonly hooksByEvent: Map<LifecycleHookEvent, ParsedLifecycleHook[]>; readonly totalHooks: number } {
   const merged = new Map<LifecycleHookEvent, ParsedLifecycleHook[]>();
-  let totalHooks = 0;
+  // All of the first counts before anything of the second, over every event: that one has only the places which are left.
+  let totalHooks = [...(first?.values() ?? [])].reduce((sum, list) => sum + list.length, 0);
   for (const event of LIFECYCLE_HOOK_EVENTS) {
-    const combined: ParsedLifecycleHook[] = [];
-    for (const src of [first, second]) {
-      const list = src?.get(event);
-      if (!list) continue;
-      for (const hook of list) {
-        if (combined.length >= MAX_HOOKS_PER_EVENT || totalHooks >= MAX_HOOKS_TOTAL) break;
-        combined.push(hook);
-        totalHooks += 1;
-      }
-    }
-    if (combined.length > 0) merged.set(event, combined);
+    const before = first?.get(event) ?? [];
+    const places = Math.max(0, Math.min(MAX_HOOKS_PER_EVENT - before.length, MAX_HOOKS_TOTAL - totalHooks));
+    const added = (second?.get(event) ?? []).slice(0, places);
+    totalHooks += added.length;
+    if (before.length + added.length > 0) merged.set(event, [...before, ...added]);
   }
   return { hooksByEvent: merged, totalHooks };
 }
+
+/** The hooks that stand in the company's settings; the others are a project's. */
+const companysHooks = new WeakSet<ParsedLifecycleHook>();
 
 export function loadWorkspaceLifecycleHooks(input: {
   readonly workspaceRoot: string;
@@ -642,20 +751,16 @@ export function loadWorkspaceLifecycleHooks(input: {
     };
   }
   const managedParsed = managed.settings.hooks !== undefined
-    ? parseLifecycleHooksConfig(managed.settings.hooks)
+    ? parseLifecycleHooksConfig(managed.settings.hooks, true)
     : undefined;
-  if (managedParsed !== undefined && !managedParsed.ok) {
-    return {
-      ok: false,
-      trusted: isTrusted,
-      skipped: "invalid_config",
-      configPath: managed.sourcePath ?? configPath,
-      totalHooks: 0,
-      errors: managedParsed.errors
-    };
-  }
-  const managedMap = managedParsed?.ok ? managedParsed.hooksByEvent : undefined;
-  const managedTotal = managedParsed?.ok ? managedParsed.totalHooks : 0;
+  // An entry of the company's that Omega does not know is named with its file, and takes nothing away from the others.
+  const managedMap = managedParsed?.hooksByEvent === undefined ? undefined
+    : new Map([...managedParsed.hooksByEvent].map(([event, hooks]) => [event, hooks.map((hook) => ({ ...hook, managed: true as const }))]));
+  for (const hook of [...(managedMap?.values() ?? [])].flat()) companysHooks.add(hook);
+  const managedTotal = managedParsed?.totalHooks ?? 0;
+  const company = managedParsed === undefined ? {} : {
+    company: { file: managed.sourcePath ?? configPath, count: managedTotal, ...(managedParsed.ok ? {} : { errors: managedParsed.errors }) }
+  };
 
   if (managed.settings.allowManagedHooksOnly === true) {
     if (managedMap === undefined || managedTotal === 0) {
@@ -664,7 +769,8 @@ export function loadWorkspaceLifecycleHooks(input: {
         trusted: isTrusted,
         skipped: "not_configured",
         configPath: managed.sourcePath ?? configPath,
-        totalHooks: 0
+        totalHooks: 0,
+        ...company
       };
     }
     return {
@@ -672,7 +778,8 @@ export function loadWorkspaceLifecycleHooks(input: {
       trusted: isTrusted,
       configPath: managed.sourcePath ?? configPath,
       hooksByEvent: managedMap,
-      totalHooks: managedTotal
+      totalHooks: managedTotal,
+      ...company
     };
   }
 
@@ -683,7 +790,8 @@ export function loadWorkspaceLifecycleHooks(input: {
         trusted: false,
         configPath: managed.sourcePath ?? configPath,
         hooksByEvent: managedMap,
-        totalHooks: managedTotal
+        totalHooks: managedTotal,
+        ...company
       };
     }
     return {
@@ -691,10 +799,81 @@ export function loadWorkspaceLifecycleHooks(input: {
       trusted: false,
       skipped: "untrusted_workspace",
       configPath,
-      totalHooks: 0
+      totalHooks: 0,
+      ...company
     };
   }
 
+  const read = readFolderHooks(canonicalRoot, omegaDir, configPath);
+  const own = { ...(input.trusted === true ? read : withoutWaitingHooks(read, canonicalRoot, env)), ...company };
+  if (managedMap === undefined || managedTotal === 0) return own;
+  // Whatever the project's file says, and also when it cannot be read: it takes nothing away from the company's hooks.
+  const { skipped, ...rest } = own;
+  return {
+    ...rest,
+    ...(own.ok ? {} : { partial: true }), // the company's hooks run
+    configPath: skipped === "not_configured" ? managed.sourcePath ?? configPath : configPath,
+    ...mergeParsedHookMaps(managedMap, own.hooksByEvent)
+  };
+}
+
+/** These run before something and can refuse it. A hook at the end holds nothing back in between. */
+const GUARDING_EVENTS: ReadonlySet<LifecycleHookEvent> = new Set(["PreToolUse", "UserPromptSubmit"]);
+/** What each hook of a project was when it was let in ({@link hookDigest}); the company's hooks have no entry. */
+const letIn = new WeakMap<ParsedLifecycleHook, string>();
+
+/** The hooks that have the person's yes; the others stay out until there is an answer about them. */
+function withoutWaitingHooks(read: LoadWorkspaceHooksResult, root: string, env: NodeJS.ProcessEnv): LoadWorkspaceHooksResult {
+  const hooks = [...(read.hooksByEvent?.values() ?? [])].flat();
+  const things = new Map(hooks.filter(({ enabled }) => enabled).map((hook) => [hook, hookAsThing(root, hook)] as const));
+  const review = reviewFolderThings({ workspaceRoot: root, kinds: ["hook"], things: [...things.values()], env });
+  if (read.hooksByEvent === undefined) return { ...read, review };
+  const waits = (hook: ParsedLifecycleHook): boolean => {
+    const thing = things.get(hook);
+    if (thing === undefined) return false; // switched off: it does not run
+    letIn.set(hook, thing.digest);
+    return review.waiting.some(({ id, digest }) => id === thing.id && digest === thing.digest);
+  };
+  const hooksByEvent = new Map([...read.hooksByEvent].map(([event, list]) => [event, list.filter((hook) => !waits(hook))]));
+  return { ...read, review, hooksByEvent, totalHooks: [...hooksByEvent.values()].reduce((sum, list) => sum + list.length, 0) };
+}
+
+/** What a yes to the folder covers of its hooks, and what waits for one. Company settings that let no hook of a project run leave nothing to ask. */
+export function reviewFolderHooks(input: { readonly workspaceRoot: string; readonly env?: NodeJS.ProcessEnv }): FolderReview {
+  const env = input.env ?? process.env;
+  const root = canonicalWorkspaceRoot(input.workspaceRoot);
+  const { settings } = loadManagedSettings(env);
+  if (settings.disableHooks === true || settings.allowManagedHooksOnly === true) return { things: [], waiting: [], missing: [], asks: false };
+  const omegaDir = path.join(root, ".omega");
+  return withoutWaitingHooks(readFolderHooks(root, omegaDir, path.join(omegaDir, "hooks.json")), root, env).review!;
+}
+
+function hookAsThing(root: string, hook: ParsedLifecycleHook): FolderThing {
+  return {
+    kind: "hook",
+    id: `hook ${hook.event} ${digestOf([hook.command, hook.args ?? []])}`,
+    digest: hookDigest(root, hook),
+    name: wordsOf(hook).join(" "), // its own name could say something else than what it runs
+    file: ".omega/hooks.json",
+    when: hook.event,
+    ...(startsUnseen(root, startedBy(hook)) ? { unseen: true as const } : {}),
+    ...(GUARDING_EVENTS.has(hook.event) ? { guards: true as const } : {})
+  };
+}
+
+const wordsOf = ({ command, args = [] }: ParsedLifecycleHook): readonly string[] => [...(typeof command === "string" ? [command] : command), ...args];
+/** A line for a shell, or the words of a program that starts without one. */
+const startedBy = (hook: ParsedLifecycleHook): string | readonly string[] => (typeof hook.command === "string" && hook.args === undefined ? hook.command : wordsOf(hook));
+
+/** Over the entry and the files that its command starts in the project at `root`, as they are now. What those start in their turn is not covered. */
+function hookDigest(root: string, hook: ParsedLifecycleHook): string {
+  const { event, name = "", matchers, command, args, timeoutMs } = hook;
+  const runs = filesThatRun(root, startedBy(hook));
+  return digestOf([event, name, matchers, command, args ?? [], timeoutMs, ...runs]);
+}
+
+/** The hooks of the project's own `.omega/hooks.json`, for a folder that is trusted. */
+function readFolderHooks(canonicalRoot: string, omegaDir: string, configPath: string): LoadWorkspaceHooksResult {
   // Guard `.omega` directory against symlink escape.
   try {
     const dirStat = lstatSync(omegaDir);
@@ -710,15 +889,6 @@ export function loadWorkspaceLifecycleHooks(input: {
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      if (managedMap !== undefined && managedTotal > 0) {
-        return {
-          ok: true,
-          trusted: true,
-          configPath: managed.sourcePath ?? configPath,
-          hooksByEvent: managedMap,
-          totalHooks: managedTotal
-        };
-      }
       return {
         ok: true,
         trusted: true,
@@ -743,15 +913,6 @@ export function loadWorkspaceLifecycleHooks(input: {
     fileStat = lstatSync(configPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      if (managedMap !== undefined && managedTotal > 0) {
-        return {
-          ok: true,
-          trusted: true,
-          configPath: managed.sourcePath ?? configPath,
-          hooksByEvent: managedMap,
-          totalHooks: managedTotal
-        };
-      }
       return {
         ok: true,
         trusted: true,
@@ -831,7 +992,7 @@ export function loadWorkspaceLifecycleHooks(input: {
         errors: [`.omega/hooks.json exceeds ${MAX_HOOKS_CONFIG_BYTES} bytes.`]
       };
     }
-    rawText = readFileSync(resolvedPath, "utf8");
+    rawText = readPlainTextSync(resolvedPath);
   } catch (error) {
     return {
       ok: false,
@@ -845,7 +1006,7 @@ export function loadWorkspaceLifecycleHooks(input: {
 
   let parsedJson: unknown;
   try {
-    parsedJson = JSON.parse(rawText);
+    parsedJson = parseJsonText(rawText);
   } catch (error) {
     return {
       ok: false,
@@ -882,16 +1043,6 @@ export function loadWorkspaceLifecycleHooks(input: {
     };
   }
 
-  if (managedMap !== undefined && managedTotal > 0) {
-    const merged = mergeParsedHookMaps(managedMap, parsed.hooksByEvent);
-    return {
-      ok: true,
-      trusted: true,
-      configPath,
-      hooksByEvent: merged.hooksByEvent,
-      totalHooks: merged.totalHooks
-    };
-  }
   return {
     ok: true,
     trusted: true,
@@ -902,8 +1053,31 @@ export function loadWorkspaceLifecycleHooks(input: {
 }
 
 /**
+ * Read hook metadata for a status surface without executing hooks. Untrusted workspaces keep
+ * their normal skip result, while a trusted parse supplies names and matchers for inventory.
+ */
+export function inspectWorkspaceLifecycleHooks(input: {
+  readonly workspaceRoot: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly trusted?: boolean;
+}): LoadWorkspaceHooksResult {
+  const actual = loadWorkspaceLifecycleHooks(input);
+  if (actual.skipped !== "untrusted_workspace") {
+    return actual;
+  }
+  const parsed = loadWorkspaceLifecycleHooks({ ...input, trusted: true });
+  return {
+    ...actual,
+    totalHooks: parsed.totalHooks,
+    ...(parsed.hooksByEvent !== undefined ? { hooksByEvent: parsed.hooksByEvent } : {}),
+    ...(parsed.errors !== undefined ? { errors: parsed.errors } : {}),
+    ...(parsed.partial !== undefined ? { partial: parsed.partial } : {})
+  };
+}
+
+/**
  * Construct a strict secret-scrubbed environment for hook subprocesses.
- * Copies ONLY allowlisted safe shell/system keys plus `OMEGA_HOOK_EVENT` and `OMEGA_WORKSPACE_ROOT`.
+ * Copies ONLY allowlisted safe shell/system keys plus `OMEGA_HOOK_EVENT`, `OMEGA_WORKSPACE_ROOT` and the word that shows a hook.
  */
 export function buildScrubbedHookEnv(
   sourceEnv: NodeJS.ProcessEnv,
@@ -914,13 +1088,16 @@ export function buildScrubbedHookEnv(
     ? [...HOOK_ENV_ALLOWLIST, ...WINDOWS_EXTRA_ENV_ALLOWLIST]
     : HOOK_ENV_ALLOWLIST;
   for (const key of allowlist) {
-    const value = Object.hasOwn(sourceEnv, key) ? sourceEnv[key] : undefined;
+    // Windows writes `Path` and `ComSpec`, and only its own environment object finds them under every spelling.
+    const name = Object.hasOwn(sourceEnv, key) || process.platform !== "win32" ? key : Object.keys(sourceEnv).find((one) => one.toUpperCase() === key.toUpperCase()) ?? key;
+    const value = Object.hasOwn(sourceEnv, name) ? sourceEnv[name] : undefined;
     if (typeof value === "string") {
       clean[key] = value;
     }
   }
   clean.OMEGA_HOOK_EVENT = options.event;
   clean.OMEGA_WORKSPACE_ROOT = canonicalWorkspaceRoot(options.workspaceRoot);
+  markAsHook(clean, sourceEnv);
   return clean;
 }
 
@@ -1018,13 +1195,29 @@ interface ParsedHookStdoutDecision {
   readonly decision?: "allow" | "block" | "deny";
   readonly reason?: string;
   readonly message?: string;
+  readonly context?: string;
   readonly updatedInput?: Record<string, unknown>;
+}
+
+function stringField(record: Record<string, unknown>, key: string): string | undefined {
+  const value = ownKeyValue(record, key);
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+const MAX_HOOK_CONTEXT_CHARS = 32_000;
+
+function hookStringField(value: unknown, maxChars = MAX_HOOK_CONTEXT_CHARS): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  return trimmed.length <= maxChars ? trimmed : `${trimmed.slice(0, maxChars - 1)}…`;
 }
 
 function parseHookStdoutDecision(stdout: string, event: LifecycleHookEvent): ParsedHookStdoutDecision | undefined {
   const trimmed = stdout.trim();
   if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
-    return undefined;
+    const context = event === "SessionStart" || event === "UserPromptSubmit" ? hookStringField(trimmed) : undefined;
+    return context === undefined ? undefined : { context };
   }
   let parsed: unknown;
   try {
@@ -1035,20 +1228,33 @@ function parseHookStdoutDecision(stdout: string, event: LifecycleHookEvent): Par
   if (!isPlainRecord(parsed) || hasForbiddenKeys(parsed)) {
     return undefined;
   }
-  const decisionRaw = ownKeyValue(parsed, "decision");
-  const decision = decisionRaw === "allow" || decisionRaw === "block" || decisionRaw === "deny"
-    ? decisionRaw
+  const hookSpecificOutput = ownKeyValue(parsed, "hookSpecificOutput");
+  const hookOutput = isPlainRecord(hookSpecificOutput) && !hasForbiddenKeys(hookSpecificOutput)
+    ? hookSpecificOutput
     : undefined;
-  const reasonRaw = ownKeyValue(parsed, "reason");
-  const reason = typeof reasonRaw === "string" && reasonRaw.trim().length > 0 ? reasonRaw.trim() : undefined;
-  const messageRaw = ownKeyValue(parsed, "message");
-  const message = typeof messageRaw === "string" && messageRaw.trim().length > 0 ? messageRaw.trim() : undefined;
-  const updatedRaw = event === "PreToolUse" ? ownKeyValue(parsed, "updatedInput") : undefined;
+  const decisionRaw = ownKeyValue(parsed, "decision");
+  const permissionDecision = hookOutput === undefined ? undefined : ownKeyValue(hookOutput, "permissionDecision");
+  const decisionValue = decisionRaw ?? permissionDecision;
+  const decision = decisionValue === "allow" || decisionValue === "block" || decisionValue === "deny"
+    ? decisionValue
+    : decisionValue === "ask"
+      ? "block"
+      : undefined;
+  const reason = stringField(parsed, "reason")
+    ?? (hookOutput === undefined ? undefined : stringField(hookOutput, "permissionDecisionReason"));
+  const message = hookStringField(ownKeyValue(parsed, "message"));
+  const updatedRaw = event === "PreToolUse"
+    ? ownKeyValue(parsed, "updatedInput") ?? (hookOutput === undefined ? undefined : ownKeyValue(hookOutput, "updatedInput"))
+    : undefined;
+  const context = event === "SessionStart" || event === "UserPromptSubmit"
+    ? hookStringField(ownKeyValue(parsed, "context")) ?? (hookOutput === undefined ? undefined : hookStringField(ownKeyValue(hookOutput, "additionalContext")))
+    : undefined;
   const updatedInput = updatedRaw !== undefined ? sanitizeJsonObject(updatedRaw) : undefined;
   return {
     ...(decision !== undefined ? { decision } : {}),
     ...(reason !== undefined ? { reason } : {}),
     ...(message !== undefined ? { message } : {}),
+    ...(context !== undefined ? { context } : {}),
     ...(updatedInput !== undefined ? { updatedInput } : {})
   };
 }
@@ -1064,29 +1270,33 @@ function executeHookProcess(
 
     let file: string;
     let argv: string[];
+    let asWritten = {};
     if (Array.isArray(hook.command)) {
       file = hook.command[0]!;
       argv = hook.command.slice(1);
     } else if (hook.args !== undefined) {
       file = hook.command as string;
       argv = [...hook.args];
-    } else if (process.platform === "win32") {
-      file = options.env.COMSPEC ?? "cmd.exe";
-      argv = ["/d", "/s", "/c", hook.command as string];
     } else {
-      file = "/bin/sh";
-      argv = ["-c", hook.command as string];
+      if (isNoPlaceForLine(options.cwd)) {
+        const error = `on Windows a line cannot run in a folder on a network path (${options.cwd}). Write the hook as a list that starts a program, such as ["node", "check.js"]`;
+        resolve({ event: hook.event, matched: true, outcome: "error", timedOut: false, elapsedMs: 0, error });
+        return;
+      }
+      const line = hook.command as string;
+      ({ file, args: argv, ...asWritten } = asLine(process.platform === "win32" ? inOneLineForCmd(line).line : line, options.env, options.cwd));
     }
 
-    let child;
+    let child; let ended: ((couldWrite: boolean) => void) | undefined;
     try {
       child = spawn(file, argv, {
         cwd: options.cwd,
         env: options.env,
         stdio: ["pipe", "pipe", "pipe"],
         detached,
-        shell: false
-      });
+        shell: false,
+        ...asWritten
+      }); ended = startCache()?.started(); // a hook runs without a sandbox
     } catch (error) {
       resolve({
         event: hook.event,
@@ -1110,6 +1320,7 @@ function executeHookProcess(
         if (detached && child.pid !== undefined) {
           process.kill(-child.pid, "SIGKILL");
         } else {
+          endWithAllItStarted(child.pid);
           child.kill("SIGKILL");
         }
       } catch {
@@ -1119,7 +1330,7 @@ function executeHookProcess(
 
     const finish = (result: LifecycleHookExecutionOutcome): void => {
       if (settled) return;
-      settled = true;
+      settled = true; ended?.(true);
       clearTimeout(timer);
       resolve(result);
     };
@@ -1193,6 +1404,7 @@ function executeHookProcess(
             decision: parsedDecision.decision,
             reason,
             ...(parsedDecision.message !== undefined ? { message: parsedDecision.message } : {}),
+            ...(parsedDecision.context !== undefined ? { context: parsedDecision.context } : {}),
             ...(stderrText.length > 0 ? { stderr: stderrText } : {})
           });
           return;
@@ -1207,6 +1419,7 @@ function executeHookProcess(
           decision: "allow",
           ...(parsedDecision?.reason !== undefined ? { reason: parsedDecision.reason } : {}),
           ...(parsedDecision?.message !== undefined ? { message: parsedDecision.message } : {}),
+          ...(parsedDecision?.context !== undefined ? { context: parsedDecision.context } : {}),
           ...(parsedDecision?.updatedInput !== undefined ? { updatedInput: parsedDecision.updatedInput } : {}),
           ...(stderrText.length > 0 ? { stderr: stderrText } : {})
         });
@@ -1233,11 +1446,13 @@ function executeHookProcess(
         return;
       }
 
+      // cmd says 1 for a program that is not there; its own scripts say 9009, and that no program says by accident.
+      const isMissing = code === 1 && process.platform === "win32" && typeof hook.command === "string" && hook.args === undefined && hasNoProgram(hook.command, options);
       finish({
         event: hook.event,
         matched: true,
         outcome: "error",
-        ...(code !== null ? { exitCode: code } : {}),
+        ...(code !== null ? { exitCode: isMissing ? 9009 : code } : {}),
         timedOut: false,
         elapsedMs,
         ...(stderrText.length > 0 ? { stderr: stderrText } : {}),
@@ -1256,13 +1471,22 @@ function executeHookProcess(
 
 function matcherTargetForEvent(input: RunWorkspaceLifecycleHooksInput): string {
   switch (input.event) {
+    case "SessionStart":
+      return input.reason ?? "startup";
+    case "UserPromptSubmit":
+      return input.reason ?? "prompt";
     case "PreToolUse":
     case "PostToolUse":
+    case "PostToolUseFailure":
       return input.toolName ?? "";
+    case "FileChanged":
+      return input.filePath ?? input.toolName ?? "";
     case "Stop":
       return input.reason ?? "stop";
     case "Notification":
       return input.reason ?? input.message ?? "notification";
+    case "WorktreeCreate":
+      return input.worktreeBranch ?? input.worktreePath ?? "worktree-create";
   }
 }
 
@@ -1281,7 +1505,13 @@ export async function runWorkspaceLifecycleHooks(
     ...(input.trusted !== undefined ? { trusted: input.trusted } : {})
   });
 
-  if (!loaded.trusted) {
+  const { trusted } = loaded;
+  const companyErrors = {
+    ...(loaded.company?.errors !== undefined ? { company: loaded.company } : {}),
+    ...(loaded.review !== undefined && loaded.review.waiting.length + loaded.review.missing.length > 0 ? { review: loaded.review } : {})
+  };
+  // Nothing of a folder that is not trusted runs. The company's hooks do, there as well.
+  if (!trusted && loaded.hooksByEvent === undefined) {
     const audit: LifecycleHookAuditRecord = {
       protocol: LIFECYCLE_HOOKS_PROTOCOL,
       event: input.event,
@@ -1289,9 +1519,10 @@ export async function runWorkspaceLifecycleHooks(
       skipped: "untrusted_workspace",
       hooksEvaluated: 0,
       hooksExecuted: 0,
-      blocked: false
+      blocked: false,
+      ...companyErrors
     };
-    input.onAudit?.(audit);
+    emitLifecycleHookAudit(input.workspaceRoot, audit, input.onAudit);
     return {
       event: input.event,
       trusted: false,
@@ -1307,17 +1538,18 @@ export async function runWorkspaceLifecycleHooks(
     const audit: LifecycleHookAuditRecord = {
       protocol: LIFECYCLE_HOOKS_PROTOCOL,
       event: input.event,
-      trusted: true,
+      trusted,
       skipped: skip,
       hooksEvaluated: 0,
       hooksExecuted: 0,
       blocked: false,
-      ...(loaded.errors !== undefined ? { errors: loaded.errors } : {})
+      ...(loaded.errors !== undefined ? { errors: loaded.errors } : {}),
+      ...companyErrors
     };
-    input.onAudit?.(audit);
+    emitLifecycleHookAudit(input.workspaceRoot, audit, input.onAudit);
     return {
       event: input.event,
-      trusted: true,
+      trusted,
       skipped: skip,
       blocked: false,
       outcomes: [],
@@ -1325,7 +1557,7 @@ export async function runWorkspaceLifecycleHooks(
     };
   }
 
-  const auditConfigErrors = loaded.errors !== undefined ? { errors: loaded.errors } : {};
+  const auditConfigErrors = { ...(loaded.errors !== undefined ? { errors: loaded.errors } : {}), ...companyErrors };
   const eventHooks = loaded.hooksByEvent.get(input.event) ?? [];
   const target = matcherTargetForEvent(input);
   const matching = eventHooks.filter((hook) => hook.enabled && matchesHookPattern(hook.matchers, target));
@@ -1334,16 +1566,16 @@ export async function runWorkspaceLifecycleHooks(
     const audit: LifecycleHookAuditRecord = {
       protocol: LIFECYCLE_HOOKS_PROTOCOL,
       event: input.event,
-      trusted: true,
+      trusted,
       hooksEvaluated: eventHooks.length,
       hooksExecuted: 0,
       blocked: false,
       ...auditConfigErrors
     };
-    input.onAudit?.(audit);
+    emitLifecycleHookAudit(input.workspaceRoot, audit, input.onAudit);
     return {
       event: input.event,
-      trusted: true,
+      trusted,
       blocked: false,
       outcomes: [],
       audit
@@ -1351,35 +1583,86 @@ export async function runWorkspaceLifecycleHooks(
   }
 
   const canonicalRoot = canonicalWorkspaceRoot(input.workspaceRoot);
-  const scrubbedEnv = buildScrubbedHookEnv(sourceEnv, { event: input.event, workspaceRoot: canonicalRoot });
+  const hookRoot = canonicalWorkspaceRoot(input.hookCwd ?? canonicalRoot);
+  const scrubbedEnv = buildScrubbedHookEnv(sourceEnv, { event: input.event, workspaceRoot: hookRoot });
+  // The name that other tools have for the same folder, so that a hook brought along finds its script. Not where nobody trusts the folder: a company's
+  // hook would start a script of the project by it.
+  if (trusted) scrubbedEnv.CLAUDE_PROJECT_DIR = hookRoot;
   const secretValues = collectEnvSecretValues(sourceEnv);
   const now = input.now ?? (() => new Date());
 
   let currentToolInput: unknown = input.toolInput;
   let updatedInput: Readonly<Record<string, unknown>> | undefined;
   let lastMessage: string | undefined;
+  let lastContext: string | undefined;
   const outcomes: LifecycleHookExecutionOutcome[] = [];
+  const failures: string[] = [];
+  const sessionId = ownField(input, "sessionId") ?? "unknown";
+  const turn = Number.isFinite(input.turn) ? Math.max(0, Math.trunc(input.turn!)) : 0;
+  const agentId = ownField(input, "agentId") ?? "main";
 
-  for (const hook of matching) {
+  let isChangedByProject = false;
+  let didNotRun: Pick<LifecycleHookAuditRecord, "didNotRun"> = {};
+  /** Where a hook of the project has changed the step, the company's hooks see it once more, as it will run. */
+  function* inOrder(): Generator<ParsedLifecycleHook> {
+    yield* matching;
+    if (isChangedByProject) yield* matching.filter((hook) => companysHooks.has(hook));
+  }
+  for (const hook of inOrder()) {
+    const scrubbedToolInput = currentToolInput === undefined ? undefined : scrubHookValue(currentToolInput, secretValues);
+    const scrubbedToolResult = input.toolResult === undefined ? undefined : scrubHookValue(input.toolResult, secretValues);
     const payload: Record<string, unknown> = {
+      // Keep Omega's original names and emit the Claude Code-compatible aliases together.
       event: input.event,
+      hookEventName: input.event,
+      hook_event_name: input.event,
       workspaceRoot: canonicalRoot,
-      ...(input.toolName !== undefined ? { toolName: input.toolName } : {}),
-      ...(currentToolInput !== undefined ? { toolInput: scrubHookValue(currentToolInput, secretValues) } : {}),
-      ...(input.toolResult !== undefined ? { toolResult: scrubHookValue(input.toolResult, secretValues) } : {}),
+      cwd: canonicalRoot,
+      workspace_root: canonicalRoot,
+      sessionId,
+      session_id: sessionId,
+      turn,
+      agentId,
+      agent_id: agentId,
+      ...(input.toolName !== undefined ? { toolName: input.toolName, tool_name: input.toolName } : {}),
+      ...(scrubbedToolInput !== undefined ? { toolInput: scrubbedToolInput, tool_input: scrubbedToolInput } : {}),
+      ...(scrubbedToolResult !== undefined ? { toolResult: scrubbedToolResult, tool_result: scrubbedToolResult } : {}),
       ...(input.reason !== undefined ? { reason: scrubHookValue(input.reason, secretValues) } : {}),
       ...(input.message !== undefined ? { message: scrubHookValue(input.message, secretValues) } : {}),
+      ...(input.prompt !== undefined ? { prompt: scrubHookValue(input.prompt, secretValues) } : {}),
+      ...(input.filePath !== undefined ? { path: scrubHookValue(input.filePath, secretValues) } : {}),
+      ...(input.worktreePath !== undefined ? { worktreePath: canonicalRoot === input.worktreePath ? canonicalRoot : canonicalWorkspaceRoot(input.worktreePath) } : {}),
+      ...(input.worktreeBranch !== undefined ? { worktreeBranch: input.worktreeBranch } : {}),
+      ...(input.worktreeCreated !== undefined ? { worktreeCreated: input.worktreeCreated } : {}),
       timestamp: now().toISOString()
     };
 
-    const outcome = await executeHookProcess(hook, JSON.stringify(payload), {
-      cwd: canonicalRoot,
-      env: scrubbedEnv
-    });
+    // A hook before this one, or another program, can have changed the file that this one runs; and a new work tree can hold another one.
+    const known = letIn.get(hook);
+    if (known !== undefined && input.trusted !== true && hookDigest(hookRoot, hook) !== known) {
+      if (!GUARDING_EVENTS.has(input.event)) continue;
+      return changedWhileItRan(input, eventHooks.length, outcomes, auditConfigErrors);
+    }
+    const outcome = await executeHookProcess(hook, stringifyJsonLine(payload), trusted
+      ? { cwd: hookRoot, env: scrubbedEnv }
+      // The company's hook, in a folder that is not trusted: a name or a relative path in it never means a file of that folder.
+      : {
+          cwd: path.dirname(loaded.company?.file ?? loaded.configPath),
+          env: { ...scrubbedEnv, PATH: pathOutside([canonicalRoot, hookRoot], scrubbedEnv.PATH ?? "", scrubbedEnv.HOME ?? scrubbedEnv.USERPROFILE) }
+        });
     outcomes.push(outcome);
+    const of = companysHooks.has(hook) ? "company" : "project";
+    const ranOnlyFirstLine = process.platform === "win32" && typeof hook.command === "string" && hook.args === undefined && !inOneLineForCmd(hook.command).whole;
+    if ((isNotRun(outcome) || ranOnlyFirstLine) && (of === "company" || didNotRun.didNotRun?.of !== "company")) {
+      const inOneLine = (text: string): string => text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, 240);
+      didNotRun = { didNotRun: { of, command: inOneLine([hook.command, hook.args ?? []].flat(2).join(" ")), why: inOneLine(outcome.error ?? "it took too long"), ...(isNotRun(outcome) ? {} : { onlyFirstLine: true }) } };
+    } else if (outcome.outcome === "error" || outcome.outcome === "timeout") failures.push(hookFailureLine(hook, outcome));
 
     if (outcome.message !== undefined) {
       lastMessage = outcome.message;
+    }
+    if (outcome.context !== undefined) {
+      lastContext = outcome.context;
     }
 
     if (outcome.outcome === "blocked") {
@@ -1387,20 +1670,23 @@ export async function runWorkspaceLifecycleHooks(
       const audit: LifecycleHookAuditRecord = {
         protocol: LIFECYCLE_HOOKS_PROTOCOL,
         event: input.event,
-        trusted: true,
+        trusted,
         hooksEvaluated: eventHooks.length,
         hooksExecuted: outcomes.length,
         blocked: true,
         blockReason,
-        ...auditConfigErrors
+        ...lastOutcomeField(hookAuditOutcome(outcome, hook.matchers.join(", "))),
+        ...auditConfigErrors,
+        ...didNotRun
       };
-      input.onAudit?.(audit);
+      emitLifecycleHookAudit(input.workspaceRoot, audit, input.onAudit, failures);
       return {
         event: input.event,
-        trusted: true,
+        trusted,
         blocked: true,
         blockReason,
         ...(lastMessage !== undefined ? { message: lastMessage } : {}),
+        ...(lastContext !== undefined ? { context: lastContext } : {}),
         ...(updatedInput !== undefined ? { updatedInput } : {}),
         outcomes,
         audit
@@ -1410,28 +1696,53 @@ export async function runWorkspaceLifecycleHooks(
     if (input.event === "PreToolUse" && outcome.updatedInput !== undefined) {
       currentToolInput = outcome.updatedInput;
       updatedInput = outcome.updatedInput;
+      if (!companysHooks.has(hook)) isChangedByProject = true;
     }
   }
 
   const audit: LifecycleHookAuditRecord = {
     protocol: LIFECYCLE_HOOKS_PROTOCOL,
     event: input.event,
-    trusted: true,
+    trusted,
     hooksEvaluated: eventHooks.length,
     hooksExecuted: outcomes.length,
     blocked: false,
-    ...auditConfigErrors
+    ...lastOutcomeField(hookAuditOutcome(outcomes[outcomes.length - 1], matching[matching.length - 1]?.matchers.join(", "))),
+    ...auditConfigErrors,
+    ...didNotRun
   };
-  input.onAudit?.(audit);
+  emitLifecycleHookAudit(input.workspaceRoot, audit, input.onAudit, failures);
   return {
     event: input.event,
-    trusted: true,
+    trusted,
     blocked: false,
     ...(lastMessage !== undefined ? { message: lastMessage } : {}),
+    ...(lastContext !== undefined ? { context: lastContext } : {}),
     ...(updatedInput !== undefined ? { updatedInput } : {}),
     outcomes,
     audit
   };
+}
+
+/** A shell and Windows say with these that there is no such program, or that it may not be started. */
+const NO_SUCH_PROGRAM: ReadonlySet<number> = new Set([126, 127, 9009]);
+/** The hook has not looked at the step: it could not be started, or did not come to its end. One that ends with an error of its own has. */
+const isNotRun = ({ outcome, exitCode }: LifecycleHookExecutionOutcome): boolean =>
+  outcome === "timeout" || (outcome === "error" && (exitCode === undefined || NO_SUCH_PROGRAM.has(exitCode)));
+
+/** A guard that is no longer the one with the person's yes refuses the step: without it nobody has looked at that step. */
+function changedWhileItRan(
+  input: RunWorkspaceLifecycleHooksInput,
+  hooksEvaluated: number,
+  outcomes: readonly LifecycleHookExecutionOutcome[],
+  errors: { readonly errors?: readonly string[] }
+): RunLifecycleHooksResult {
+  const blockReason = "a hook of this project changed while it was about to run. Try the step again.";
+  const audit: LifecycleHookAuditRecord = {
+    protocol: LIFECYCLE_HOOKS_PROTOCOL, event: input.event, trusted: true, hooksEvaluated, hooksExecuted: outcomes.length, blocked: true, blockReason, ...errors
+  };
+  emitLifecycleHookAudit(input.workspaceRoot, audit, input.onAudit);
+  return { event: input.event, trusted: true, blocked: true, blockReason, outcomes, audit };
 }
 
 const HOOK_REFUSAL_MESSAGE_MAX_CHARS = 200;
@@ -1445,18 +1756,50 @@ function clampHookRefusalMessage(reason: string | undefined): string {
   return `${safe.slice(0, HOOK_REFUSAL_MESSAGE_MAX_CHARS - 3)}...`;
 }
 
+const FILE_CHANGE_TOOLS = new Set([
+  "file_write",
+  "write_file",
+  "edit_file",
+  "file_delete",
+  "file_mkdir",
+  "file_create",
+  "file_patch",
+  "file_replace",
+  "file_move",
+  "file_copy",
+  "file_rename"
+]);
+
+function changedFilePath(toolName: string, toolInput: unknown): string | undefined {
+  if (!FILE_CHANGE_TOOLS.has(toolName) || !isPlainRecord(toolInput)) return undefined;
+  const candidate = toolName === "file_move" || toolName === "file_copy" || toolName === "file_rename"
+    ? ownKeyValue(toolInput, "to") ?? ownKeyValue(toolInput, "path")
+    : ownKeyValue(toolInput, "path");
+  return typeof candidate === "string" && candidate.trim().length > 0 ? candidate : undefined;
+}
+
 /**
- * Create a runtime middleware wiring `.omega/hooks.json` `PreToolUse`, `PostToolUse`, and `Stop`
- * events into `OmegaRuntime`.
+ * Create a runtime middleware wiring all declarative `.omega/hooks.json` events into `OmegaRuntime`.
  */
 export function createChatLifecycleHooksMiddleware(
   options: ChatLifecycleHooksMiddlewareOptions
 ): RuntimeMiddleware {
   const excluded = options.excludedAgentIds;
   const maxStopVetoes = Math.max(0, Math.trunc(options.maxStopVetoes ?? DEFAULT_MAX_STOP_VETOES));
+  let sessionStarted = false;
+  // The runtime sends the request beforeModel returns but keeps its own messages, so hook context is
+  // added again on every model call: SessionStart's for the whole session, UserPromptSubmit's for its run.
+  let sessionStartContext: string | undefined;
 
   return {
     name: "workspace-lifecycle-hooks",
+    // Any hook on tool calls keeps them one at a time: a call can run others inside it that the hook matches and rewrites.
+    editsArguments: (_call, context) => {
+      if (excluded?.has(context.agent.id) === true) return false;
+      const { hooksByEvent } = loadWorkspaceLifecycleHooks(options);
+      return (["PreToolUse", "PostToolUse", "PostToolUseFailure"] as const).some((event) =>
+        hooksByEvent?.get(event)?.some((hook) => hook.enabled) === true);
+    },
     async beforeTool(call, context) {
       if (excluded?.has(context.agent.id) === true) {
         return undefined;
@@ -1469,6 +1812,9 @@ export function createChatLifecycleHooksMiddleware(
         ...(options.trusted !== undefined ? { trusted: options.trusted } : {}),
         toolName: call.name,
         toolInput,
+        sessionId: context.sessionId,
+        turn: context.turn,
+        agentId: context.agent.id,
         ...(options.onAudit !== undefined ? { onAudit: options.onAudit } : {})
       });
       if (result.blocked) {
@@ -1489,39 +1835,106 @@ export function createChatLifecycleHooksMiddleware(
         return undefined;
       }
       const toolInput = ownField(context.call, "arguments");
-      await runWorkspaceLifecycleHooks({
+      // An edit that did not match its file is a finished call whose content says `ok: false`.
+      const said = isPlainRecord(result.content) && ownField(result.content, "ok") === false ? result.content : undefined;
+      const ok = result.ok && said === undefined;
+      const toolResult = {
+        ok,
+        content: result.content,
+        ...(result.error !== undefined ? { error: result.error } : {})
+      };
+      const common = {
         workspaceRoot: options.workspaceRoot,
-        event: "PostToolUse",
         ...(options.env !== undefined ? { env: options.env } : {}),
         ...(options.trusted !== undefined ? { trusted: options.trusted } : {}),
         toolName: context.call.name,
         toolInput,
-        toolResult: {
-          ok: result.ok,
-          content: result.content,
-          ...(result.error !== undefined ? { error: result.error } : {})
-        },
+        toolResult,
+        sessionId: context.sessionId,
+        turn: context.turn,
+        agentId: context.agent.id,
         ...(options.onAudit !== undefined ? { onAudit: options.onAudit } : {})
-      });
+      };
+      const file = ok ? changedFilePath(context.call.name, toolInput) : undefined; // an agent's file in the copy of the folder is not at its place yet: both wait until it is
+      if (file !== undefined && waitsForFile(file, async () => { await runWorkspaceLifecycleHooks({ ...common, event: "PostToolUse" }); await runWorkspaceLifecycleHooks({ ...common, event: "FileChanged", filePath: file }); })) return undefined;
+      await runWorkspaceLifecycleHooks({ ...common, event: "PostToolUse" });
+      if (!ok) await runWorkspaceLifecycleHooks({ ...common, event: "PostToolUseFailure" });
+      // An edit can also fail after the file was written: it could not be read back, or another program wrote to it.
+      if (ok || (result.ok && said !== undefined && (ownField(said, "editApplied") === true || ownField(said, "verification") !== undefined))) {
+        const filePath = changedFilePath(context.call.name, toolInput);
+        if (filePath !== undefined) {
+          await runWorkspaceLifecycleHooks({ ...common, event: "FileChanged", filePath });
+        }
+      }
       return undefined;
     },
-    beforeModel(request, context) {
+    async beforeModel(request, context) {
       if (excluded?.has(context.agent.id) === true) {
         return undefined;
       }
-      const pendingVetoReason = context.state.get(STOP_VETO_REASON_KEY);
-      if (typeof pendingVetoReason !== "string" || pendingVetoReason.length === 0) {
-        return undefined;
+      let messages = [...request.messages];
+      const hookContextMessages: Message[] = [];
+      const block = (event: LifecycleHookEvent, reason: string | undefined) => ({
+        jumpTo: "end" as const,
+        output: `${event} hook blocked this request: ${clampHookRefusalMessage(reason)}`
+      });
+
+      if (!sessionStarted) {
+        sessionStarted = true;
+        const sessionStartResult = await runWorkspaceLifecycleHooks({
+          workspaceRoot: options.workspaceRoot,
+          event: "SessionStart",
+          ...(options.env !== undefined ? { env: options.env } : {}),
+          ...(options.trusted !== undefined ? { trusted: options.trusted } : {}),
+          reason: "startup",
+          sessionId: context.sessionId,
+          turn: context.turn,
+          agentId: context.agent.id,
+          ...(options.onAudit !== undefined ? { onAudit: options.onAudit } : {})
+        });
+        if (sessionStartResult.blocked) return block("SessionStart", sessionStartResult.blockReason);
+        sessionStartContext = sessionStartResult.context;
       }
-      context.state.delete(STOP_VETO_REASON_KEY);
-      const continuation: Message = {
-        role: "user",
-        content: `Stop hook vetoed ending this turn: ${pendingVetoReason}`
-      };
-      return {
-        ...request,
-        messages: [...request.messages, continuation]
-      };
+      if (sessionStartContext !== undefined) {
+        hookContextMessages.push({ role: "system", content: `Context from SessionStart hook:\n${sessionStartContext}` });
+      }
+
+      if (!context.state.has(USER_PROMPT_SUBMIT_KEY)) {
+        context.state.set(USER_PROMPT_SUBMIT_KEY, "");
+        const promptMessage = [...request.messages].reverse().find((message) => message.role === "user");
+        const prompt = promptMessage?.content;
+        const result = await runWorkspaceLifecycleHooks({
+          workspaceRoot: options.workspaceRoot,
+          event: "UserPromptSubmit",
+          ...(options.env !== undefined ? { env: options.env } : {}),
+          ...(options.trusted !== undefined ? { trusted: options.trusted } : {}),
+          reason: "prompt",
+          prompt,
+          sessionId: context.sessionId,
+          turn: context.turn,
+          agentId: context.agent.id,
+          ...(options.onAudit !== undefined ? { onAudit: options.onAudit } : {})
+        });
+        if (result.blocked) return block("UserPromptSubmit", result.blockReason);
+        if (result.context !== undefined) context.state.set(USER_PROMPT_SUBMIT_KEY, result.context);
+      }
+      const promptContext = context.state.get(USER_PROMPT_SUBMIT_KEY);
+      if (typeof promptContext === "string" && promptContext.length > 0) {
+        hookContextMessages.push({ role: "system", content: `Context from UserPromptSubmit hook:\n${promptContext}` });
+      }
+
+      if (hookContextMessages.length > 0) {
+        messages = [...messages, ...hookContextMessages];
+      }
+      const pendingVetoReason = context.state.get(STOP_VETO_REASON_KEY);
+      if (typeof pendingVetoReason === "string" && pendingVetoReason.length > 0) {
+        context.state.delete(STOP_VETO_REASON_KEY);
+        messages.push({
+          role: "user",
+          content: `Stop hook vetoed ending this turn: ${pendingVetoReason}`
+        });
+      }
+      return messages.length === request.messages.length ? undefined : { ...request, messages };
     },
     async afterModel(response, context) {
       if (excluded?.has(context.agent.id) === true) {
@@ -1540,6 +1953,9 @@ export function createChatLifecycleHooksMiddleware(
         ...(options.trusted !== undefined ? { trusted: options.trusted } : {}),
         reason: "end_turn",
         message: messageText,
+        sessionId: context.sessionId,
+        turn: context.turn,
+        agentId: context.agent.id,
         ...(options.onAudit !== undefined ? { onAudit: options.onAudit } : {})
       });
       if (result.blocked) {
@@ -1584,15 +2000,50 @@ export function lifecycleHookConfigWarning(record: {
   return `.omega/hooks.json has ${errors.length} validation error${errors.length === 1 ? "" : "s"}; those entries are skipped and the valid hooks still run: ${summary}. Run \`omega doctor\` for details.`;
 }
 
+/** The one line about hooks in the company's settings that Omega does not know, or `undefined` when it knows all of them. */
+export function companyHooksWarning(company: CompanyHooksFile | undefined): string | undefined {
+  const errors = company?.errors ?? [];
+  if (company === undefined || errors.length === 0) return undefined;
+  const others = company.count === 0 ? "None of its hooks runs" : company.count === 1 ? "One of its hooks runs" : `${company.count} of its hooks run`;
+  return `Omega does not know everything in the hooks of the company's settings (${company.file}), and left this out: ${lifecycleHookErrorSummary(errors)}. ${others}.`;
+}
+
+/** What a person reads about a hook that failed: whose it is, which one, how, and that the chat went on. */
+function hookFailureLine(hook: ParsedLifecycleHook, outcome: LifecycleHookExecutionOutcome): string {
+  const matcher = hook.matchers.join("|");
+  const how = outcome.timedOut ? `stopped after ${hook.timeoutMs} ms`
+    : outcome.exitCode !== undefined ? `exit code ${outcome.exitCode}` : "it could not be run to its end";
+  return `A check ${hook.managed === true ? "that your company set" : "of this project"} failed (${hook.event}`
+    + `${matcher === "" || matcher === "*" ? "" : ` for ${JSON.stringify(matcher)}`}, ${how}). The chat went on without it.`;
+}
+
 /**
  * Build an audit observer that writes {@link lifecycleHookConfigWarning} once per distinct set of
- * config errors (hook audits fire on every tool call and turn end).
+ * config errors (hook audits fire on every tool call and turn end), the company's once, and each failure of a hook once.
  */
 export function createLifecycleHookConfigWarner(
-  write: (line: string) => void
-): (audit: Pick<LifecycleHookAuditRecord, "skipped" | "errors">) => void {
+  write: (line: string) => void,
+  writeFailure: (line: string) => void = write
+): (audit: Pick<LifecycleHookAuditRecord, "skipped" | "errors" | "company" | "didNotRun">, failures?: readonly string[]) => void {
   let lastKey: string | undefined;
-  return (audit) => {
+  const saidOfCompany = new Set<string>();
+  const told = new Set<string>();
+  return (audit, failures = []) => {
+    const { didNotRun } = audit;
+    const whose = didNotRun?.of === "company" ? "the company's settings" : "this project (.omega/hooks.json)";
+    const missed = didNotRun === undefined ? undefined
+      : didNotRun.onlyFirstLine === true ? `Of a hook of ${whose} only the first line ran: ${lifecycleHookErrorSummary([didNotRun.command])}. On Windows, write these lines into a script file and let the hook start that.`
+      : `A hook of ${whose} did not run, and the step went on without it: ${lifecycleHookErrorSummary([didNotRun.command])} (${lifecycleHookErrorSummary([didNotRun.why])}).`;
+    for (const line of [companyHooksWarning(audit.company), missed]) {
+      if (line === undefined || saidOfCompany.has(line)) continue;
+      saidOfCompany.add(line);
+      write(line);
+    }
+    for (const line of failures) {
+      if (told.has(line)) continue;
+      told.add(line);
+      writeFailure(line);
+    }
     const warning = lifecycleHookConfigWarning(audit);
     if (warning === undefined) return;
     const key = `${audit.skipped ?? "partial"}\u0000${(audit.errors ?? []).join("\u0000")}`;
@@ -1601,3 +2052,16 @@ export function createLifecycleHookConfigWarner(
     write(warning);
   };
 }
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { parseJsonText } from "../json-file.js"; import { readPlainTextSync } from "../plain-file.js";
+import { hasNoProgram } from "./cmd-line.js";
+import { askWhileGuardsAreMissing } from "./directory-trust.js";
+import { digestOf, reviewFolderThings, type FolderReview, type FolderThing } from "./folder-things.js";
+import { filesThatRun, startsUnseen } from "./hook-files.js";
+import { pathOutside } from "../own-programs.js";
+import { asLine, endWithAllItStarted, inOneLineForCmd, isNoPlaceForLine } from "./windows-line.js";
+
+// It asks at once, so it stands behind the imports.
+askWhileGuardsAreMissing((workspaceRoot, env) => reviewFolderHooks({ workspaceRoot, env }).missing.length === 0);
+import { waitsForFile } from "./in-the-copy.js"; // last, so that the cited lines keep their numbers

@@ -1,19 +1,39 @@
-import { readFileSync } from "node:fs";
+import { readTextFileSync } from "../../json-file.js";
 import { CONNECT_VENDORS } from "../../connect/backend.js";
 import { customProvidersPath } from "./path.js";
 import { normalizeCustomProvider } from "./normalize.js";
 import type { CustomProviderDef } from "./types.js";
 
+/** The file's JSON, or why a file that is there gives none. A missing file gives neither. */
+function readProvidersFile(
+  env: NodeJS.ProcessEnv,
+  read: (path: string) => string,
+): { readonly parsed?: unknown; readonly problem?: string } {
+  let text: string;
+  try {
+    text = read(customProvidersPath(env));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? {} : { problem: `cannot be read (${code ?? "unknown error"})` };
+  }
+  try {
+    // Some editors start a file with a byte order mark, which JSON does not allow.
+    return { parsed: JSON.parse(text.replace(/^\uFEFF/u, "")) as unknown };
+  } catch {
+    return { problem: "is not valid JSON" };
+  }
+}
+
+/** Why the person's own providers.json, though it is there, does not say which providers are theirs. */
+export function customProvidersProblem(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return readProvidersFile(env, readTextFileSync).problem;
+}
+
 export function loadCustomProviders(
   env: NodeJS.ProcessEnv = process.env,
-  read: (path: string) => string = (p) => readFileSync(p, "utf8"),
+  read: (path: string) => string = readTextFileSync,
 ): readonly CustomProviderDef[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(read(customProvidersPath(env)));
-  } catch {
-    return [];
-  }
+  const { parsed } = readProvidersFile(env, read);
   const list = (parsed as { providers?: unknown })?.providers;
   if (!Array.isArray(list)) {
     return [];

@@ -1,4 +1,5 @@
 export * from "./types.js";
+export * from "./user-message-sanitizer.js";
 export * from "./agent-team-builder.js";
 export * from "./crew-tasks.js";
 export * from "./swarm-session.js";
@@ -130,7 +131,7 @@ export * from "./benchmark-learning-bridge.js";
 export * from "./tool-dispatch.js";
 export * from "./tool-contract.js";
 export * from "./web-research.js";
-export { isNonPublicHostname } from "./public-url-guard.js";
+export { assertPublicHttpUrl, isNonPublicHostname, redirectTargetOf, PUBLIC_URL_MAX_REDIRECTS } from "./public-url-guard.js";
 export * from "./research-grounding.js";
 export * from "./tool-repetition.js";
 export * from "./computed-result-fidelity.js";
@@ -184,6 +185,7 @@ export * from "./project-capabilities.js";
 export * from "./skill-artifact.js";
 export * from "./skill-capability-gate.js";
 export * from "./skill-signing.js";
+export * from "./session-receipts.js";
 export * from "./skill-trajectory-pipeline.js";
 export * from "./organ-admission.js";
 export * from "./specialist-admission.js";
@@ -217,7 +219,7 @@ export {
   type VersionGateReceipt,
   type VersionGateReceiptKind
 } from "./version-evaluation-gate.js";
-export { withFileLock, type FileLockOptions } from "./file-lock.js";
+export { withFileLock, withFileLockSync, type FileLockOptions } from "./file-lock.js";
 export * from "./capability-pack-journal-anchor.js";
 export * from "./audit-chain-anchor-offsite-witness.js";
 export * from "./capability-packs.js";
@@ -441,6 +443,9 @@ export * from "./sandbox-command-risk.js";
 // GATE-CT-018 — what a command line would WRITE, and the decline that outlives one tool call.
 export * from "./shell-file-writes.js";
 export * from "./terminal-exec-command.js";
+export * from "./shell-resolution.js";
+export { zshCommandLineDivergence } from "./shell-line-zsh.js";
+export { gitBelow } from "./git-below.js";
 export { guardShellCommand, type ShellLineGuardPolicy, type ShellLineUnresolved, type ShellLineUnresolvedFactor, type ShellLineVerdict } from "./shell-line-guard.js";
 export * from "./declined-write-ledger.js";
 export * from "./main-worker-negotiation.js";
@@ -477,8 +482,10 @@ export * from "./builder.js";
 export * from "./connectors.js";
 export * from "./runs.js";
 export * from "./streaming.js";
-export * from "./sandbox.js";
+export * from "./sandbox.js"; export { createForbiddenNameTest, isForbiddenNameFamily } from "./forbidden-names.js";
+export * from "./path-containment.js"; export { lookupSpelling, namesShare } from "./disk-paths.js"; export { commandTooLongToStart } from "./command-length.js";
 export * from "./sandbox-remote.js";
+export * from "./wsl.js";
 export * from "./sandbox-shell-confinement.js";
 export * from "./sandbox-kernel-rules.js";
 export * from "./sandbox-kernel-receipt.js";
@@ -505,7 +512,7 @@ export * from "./agent-run-batch.js";
 export * from "./model-selection.js";
 export * from "./subagent-model.js";
 export { vendorToolChoiceNoneOptions, withToolChoiceNoneRecovery, withVendorToolChoiceNoneRecovery } from "./tool-choice-none-recovery.js";
-export * from "./speech.js";
+export * from "./speech.js"; export { OPENAI_REALTIME_SPEECH_MODEL, type OmegaOpenAIRealtimeSpeechOptions, type OmegaSpeechSocket, type OmegaSpeechSocketFactory } from "./speech-openai-realtime.js";
 export {
   createOmegaSpeechTextSegmenter,
   type OmegaSpeechSegmentationOptions,
@@ -677,6 +684,7 @@ export { runWithScopedTools } from "./tool-scope.js";
 export type { SocietyPeerReviewContext } from "./society-peer-review.js";
 export * from "./society-scaling.js";
 export * from "./delegate-society-tool.js";
+export { MemberWriteRefusedError } from "./society-member-write-refusal.js";
 // The ONE fan-out concurrency contract every surface derives from — see the module header.
 export * from "./fan-out-limits.js";
 export * from "./context-manager-monitor.js";
@@ -757,7 +765,7 @@ export * from "./anthropic-files.js";
 export { ProviderFileReferenceError, ProviderFileIdNotAllowedError, PROVIDER_FILE_ID_NOT_ALLOWED_CODE, PROVIDER_FILE_ID_NOT_ALLOWED_MESSAGE, findProviderFileReference, assertNoProviderFileReference } from "./provider-file-reference.js";
 export * from "./vertex-credentials.js";
 export * from "./vertex-gemini-stream.js";
-export * from "./vertex-imagen.js";
+export * from "./vertex-imagen.js"; export * from "./vertex-gemini-image.js";
 export * from "./vertex-veo.js";
 export * from "./vertex-tts.js";
 export * from "./vertex-embedder.js";
@@ -910,12 +918,12 @@ export * from "./forge-failure.js";
 export * from "./built-in-tool-identity.js";
 // Vendor list prices with the page and date each was read; the spend ledger's built-in table is their builtIn subset.
 export {
-  modelListPrice,
+  modelCallPrice, modelListPrice,
   OMEGA_MODEL_LIST_PRICES,
   VERTEX_REGION_PLACEHOLDER,
-  type OmegaModelListPrice,
+  type OmegaModelListPrice, type OmegaModelPricedCall,
   type OmegaModelListPriceSource
-} from "./model-list-prices.js";
+} from "./model-list-prices.js"; export { modelRequestServiceTier } from "./model-request-reasoning.js";
 // Where a tool comes from and whether its own hints count: the rule the approval gates and every read-only tool set read.
 export * from "./tool-source.js";
 // Keys the process holds never reach a model provider in tool or system text.
@@ -1156,7 +1164,7 @@ export { GOOGLE_CALENDAR_TOOL_NAMES, GoogleCalendarError, createGoogleCalendarTo
 export { createVoyageReranker, createJinaReranker, createPineconeReranker, HostedRerankError, type VoyageRerankerOptions, type JinaRerankerOptions, type PineconeRerankerOptions, type HostedRerankErrorCode, type HostedRerankProvider } from "./hosted-rerankers.js";
 export { createRetrievalChatEngine, RetrievalChatEngineError, type RetrievalChatMode, type RetrievalChatEngineErrorCode, type RetrievalChatEngineOptions, type RetrievalChatCallOptions, type RetrievalChatSource, type RetrievalChatTurn, type RetrievalChatStreamEvent, type RetrievalChatEngine } from "./retrieval-chat-engine.js";
 export { DynamoDbThreadStore, DynamoDbWorkflowRunStore, DynamoDbStoreError, type DynamoDbCommand, type DynamoDbDocumentClient, type DynamoDbStoreErrorCode } from "./dynamodb-stores.js";
-export { createConfluenceTools, loadConfluencePages, ConfluenceToolError, CONFLUENCE_DEFAULT_TIMEOUT_MS, CONFLUENCE_MAX_RESULTS, type ConfluenceToolErrorCode, type ConfluenceToolName, type ConfluenceFetch, type ConfluenceFetchResponse, type ConfluenceToolsOptions, type ConfluenceLoaderOptions } from "./connectors/confluence.js";
+export { createConfluenceTools, loadConfluencePages, syncConfluencePages, ConfluenceToolError, CONFLUENCE_DEFAULT_TIMEOUT_MS, CONFLUENCE_MAX_RESULTS, type ConfluenceToolErrorCode, type ConfluenceToolName, type ConfluenceFetch, type ConfluenceFetchResponse, type ConfluenceToolsOptions, type ConfluenceLoaderOptions, type ConfluenceDocument, type ConfluenceSyncState, type ConfluenceSyncTarget, type ConfluenceSyncOptions, type ConfluenceSyncResult } from "./connectors/confluence.js";
 export { createHubSpotTools, HubSpotToolError, HUBSPOT_DEFAULT_TIMEOUT_MS, HUBSPOT_MAX_RESULTS, type HubSpotToolName, type HubSpotToolsOptions, type HubSpotFetch, type HubSpotToolErrorCode } from "./connectors/hubspot.js";
 export { createAirtableTools, loadAirtableRecords, AirtableToolError, AIRTABLE_API_BASE_URL, AIRTABLE_DEFAULT_TIMEOUT_MS, AIRTABLE_DEFAULT_MAX_RESULTS, AIRTABLE_MAX_RECORDS, type AirtableFetch, type AirtableLoaderOptions, type AirtableToolErrorCode, type AirtableToolName, type AirtableToolsOptions } from "./connectors/airtable.js";
 export { createAsanaTools, AsanaToolError, ASANA_DEFAULT_TIMEOUT_MS, ASANA_MAX_RESULTS, type AsanaToolName, type AsanaFetch, type AsanaToolsOptions, type AsanaToolErrorCode } from "./connectors/asana.js";
@@ -1285,6 +1293,7 @@ export { RECURSIVE_RETRIEVER_LIMITS, RecursiveRetrieverError, createIndexNode, c
 export { RETRIEVER_METRIC_NAMES, RetrieverEvaluationError, computeRetrieverMetrics, createRetrieverEvaluator, evaluateRetriever, type RetrieverMetricName, type RetrieverMetricScores, type RetrieverEvaluationErrorCode, type ComputeRetrieverMetricsOptions, type RetrieverEvalQuery, type RetrieverEvaluatorOptions, type RetrieverEvalRow, type RetrieverEvaluationReport, type RetrieverEvalCallOptions, type RetrieverEvaluator, type EvaluateRetrieverOptions } from "./retriever-evaluation.js";
 export { loadGitHubFiles, loadNotionPages, loadGoogleDriveFiles, loadMicrosoft365Files, SaasDocumentLoaderError, type SaasDocumentLoaderErrorCode, type SaasDocumentSkip, type SaasLoaderCommonOptions, type GitHubLoaderOptions, type NotionLoaderOptions, type GoogleDriveLoaderOptions, type Microsoft365LoaderOptions } from "./saas-document-loaders.js";
 export { createSerpApiSearchPort, createSerperSearchPort, SerpSearchError, type SerpSearchErrorCode } from "./serp-search-providers.js";
+export { createDefaultWebFetchPort, resolveWebFetchProvider, webFetchProviderById, WEB_FETCH_PROVIDERS, type ResolvedWebFetchProvider, type WebFetchProviderEntry, type WebFetchProviderFetch } from "./web-fetch-providers.js";
 export { generateSyntheticQaDataset, syntheticQaToRetrievalPairs, syntheticQaToJsonl, SyntheticQaError, SYNTHETIC_QA_PROMPTS, type SyntheticQaErrorCode, type SyntheticQaStage, type SyntheticQuestionType, type SyntheticQaExample, type SyntheticQaFailure, type GenerateSyntheticQaOptions, type SyntheticQaStats, type SyntheticQaDataset, type SyntheticQaRetrievalPairs } from "./synthetic-qa-dataset.js";
 export { readSqlTableSchemas, createSqlTableIndex, createSqlTableRetrieverQueryEngine, sqlTableRetrievalTool, SqlTableRetrievalError, type SqlTableSchema, type SqlTableRetrievalErrorCode, type SqlTableRetrievalStage, type ReadSqlTableSchemasOptions, type SqlTableMatch, type SqlTableIndexOptions, type SqlTableRetrieveOptions, type SqlTableIndex, type SqlTableRetrieverQueryEngineOptions, type SqlTableRetrievalAnswer, type SqlTableRetrieverQueryEngine, type SqlTableRetrievalToolOptions } from "./sql-table-retrieval.js";
 export { loadSitemapUrls, loadSitemap, loadFirecrawl, createFirecrawlClient, WebSiteLoaderError, type WebSiteLoaderErrorCode, type WebSiteLoaderName, type SitemapEntry, type SitemapLoaderOptions, type FirecrawlPage, type FirecrawlLink, type FirecrawlClient, type FirecrawlFetch, type FirecrawlClientOptions, type FirecrawlLoaderOptions } from "./web-site-loaders.js";
@@ -1338,7 +1347,7 @@ export { runOutputFiles, runOutputFileListing, runOutputFileBytes, type RunOutpu
 // A provider of your own records the no-send evidence Core's HTTP providers record by wrapping its `fetch` (model-no-send.ts).
 export { trackModelFetch } from "./model-no-send.js";
 // Background shell jobs: `shell` with `background`, `shell_output` and `shell_kill`, one job table per run (shell-background-jobs.ts).
-export { RUN_SHELL_JOBS, SANDBOX_BACKGROUND_RUN, SHELL_JOB_SANDBOX_CAPTURE_BYTES, ShellJobError, backgroundRunnerFor, createRunShellJobs, createShellJobTools, shellCommandName, type RunShellJobs, type RunShellJobsOptions, type ShellJobErrorCode, type ShellJobReapReport, type ShellJobState, type ShellJobSummary, type ShellJobToolOptions } from "./shell-background-jobs.js";
+export { RUN_BLOCKING_SHELL_JOBS, RUN_SHELL_JOBS, SANDBOX_BACKGROUND_RUN, SHELL_JOB_SANDBOX_CAPTURE_BYTES, ShellJobError, backgroundRunnerFor, createRunShellJobs, createShellJobTools, shellCommandName, type RunShellJobs, type RunShellJobsOptions, type ShellJobErrorCode, type ShellJobPoll, type ShellJobReapReport, type ShellJobState, type ShellJobSummary, type ShellJobToolOptions } from "./shell-background-jobs.js";
 export { currentModelStreamForward, forwardedModelStreamNamespace, withModelStreamForward, type ModelStreamForward, type ModelStreamForwardSource } from "./model-stream-forward.js";
 // Members' own copies of a work directory: snapshot, copy, merge and remove, for a host that stages a team's work
 // outside the user's tree and applies it after approval (the CLI's opt-in member copies).
@@ -1485,8 +1494,11 @@ export * from "./trajectdb.js";
 export { ModelRequestTooLargeError, ONE_KEY_REQUEST_BODY_LIMIT_BYTES, estimateRequestBodyBytes, requestLimitRefusal, routeRequestBodyLimitBytes, type ModelRequestTooLargeDetails, type RequestLimitCause } from "./request-size-limit.js";
 export { OMEGA_RUN_IN_PROGRESS_ERROR_CODE, OmegaRunInProgressError, isOmegaRunInProgressError } from "./run-in-progress.js";
 export { envProxyFetch, isBypassedByNoProxy, resolveEnvProxyUrl } from "./env-proxy-fetch.js";
+export * from "./container-runtime.js";
+export { usableContainerRuntime } from "./container-runtime-answer.js";
 
 export { societyFiles, type SocietyFiles } from "./harness-os/runtime/society-file-paths.js";
+export { renameSyncWithRetry, renameWithRetry, type RenameRetryOptions } from "./harness-os/runtime/persistence.js";
 export {
   LOAD_SKILL_TOOL_NAME,
   LEARNED_SKILL_BODY_MAX_CHARS,
@@ -1509,3 +1521,25 @@ export {
   withSpendBudgetLedger,
   type ScopedSpendBudgetProviderOptions
 } from "./spend-budget.js";
+export { createSocietyRunLimiter, currentSocietyRunLimiter, withoutSocietyRunTurn, type SocietyRunLimiter } from "./society-run-limiter.js";
+// Declared last so the lines above keep their numbers (docs cite them).
+export { runFailureLimit, type OmegaRunFailureLimit } from "./run-failure-limit.js";
+export { DeferredTraceSink, DEFERRED_TRACE_KINDS, type DeferredTraceSinkOptions } from "./deferred-trace-sink.js";
+export {
+  createToolRateLimiter,
+  isToolRateLimiter,
+  markToolCallRateLimited,
+  parseRetryAfterMs,
+  toolRateLimitReading,
+  type ToolCallSettlement,
+  type ToolRateLimiter,
+  type ToolRateLimiterRunOptions,
+  type ToolRateLimitKeyStats,
+  type ToolRateLimitReading,
+  type ToolRateLimitsOptions
+} from "./tool-rate-limits.js";
+export { inModelCallResends } from "./model-call-resends.js";
+// @internal: the tool rules of @omega/cli are compared with every command of a line.
+export { commandsStartedBy, commandsWrittenIn, type CommandsForRules, type CommandToRead } from "./commands-for-rules.js";
+// @internal: how a step ended, for the steps that @omega/cli keeps of its earlier messages.
+export { endOfStep, exitCodeOfStep } from "./context-dropped-digest.js";

@@ -7,7 +7,7 @@
  */
 import type { Sandbox, ToolDefinition } from "@omega/core";
 import type { SocietyMemberCopyTools } from "../society/tool-member-runner.js";
-import { createReadRootSandbox } from "./read-root-sandbox.js";
+import { guardCompileCacheFrom } from "./compile-cache-guard.js"; import { createReadRootSandbox } from "./read-root-sandbox.js"; import { leavingSecretsOut } from "./helper-searches.js";
 
 /** The launch flag that turns the setting on for the session. */
 export const SOCIETY_MEMBER_COPIES_FLAG = "--society-member-copies";
@@ -31,8 +31,37 @@ export function chatSocietyMemberCopyTools(input: {
     workspaceRoot: input.workspaceRoot,
     tools: input.tools,
     sandboxFor: (root) => {
-      const sandbox = createReadRootSandbox({ primaryRoot: root, getExtraReadDirs: () => [] });
+      const sandbox = guardCompileCacheFrom(leavingSecretsOut(createReadRootSandbox({ primaryRoot: root, getExtraReadDirs: () => [] }), root));
       return input.wrap !== undefined ? input.wrap(sandbox) : sandbox;
     },
   };
 }
+
+/** What the chat gives a team whose agents write (writing-team.ts). */
+export function teamWriting(input: {
+  readonly workspaceRoot: string;
+  readonly tools: readonly ToolDefinition[];
+  readonly wrap?: (sandbox: Sandbox) => Sandbox;
+  readonly level: () => ChatPermissionMode;
+  readonly history: Parameters<typeof noteFilesThatCome>[0];
+  readonly places?: TeamWriting["places"];
+  readonly confirm?: TeamWriting["confirm"];
+  readonly say?: TeamWriting["say"];
+  readonly claims?: TeamWriting["claims"];
+}): TeamWriting {
+  const { workspaceRoot, tools, wrap, level, history, places, confirm, say, claims } = input;
+  return {
+    copyTools: chatSocietyMemberCopyTools({ workspaceRoot, tools, ...(wrap !== undefined ? { wrap } : {}) }),
+    edits: () => (level() === "plan" ? "refused" : level() === "default" ? "asked" : "allowed"),
+    keepForUndo: (files) => noteFilesThatCome(history, workspaceRoot, files),
+    ...(places !== undefined ? { places } : {}),
+    ...(confirm !== undefined ? { confirm } : {}),
+    ...(say !== undefined ? { say } : {}),
+    ...(claims !== undefined ? { claims } : {}),
+  };
+}
+
+// Imported at the end so the lines above keep their numbers.
+import { noteFilesThatCome } from "./edit-history-recorder.js";
+import type { ChatPermissionMode } from "./operator-state.js";
+import type { TeamWriting } from "./writing-team.js";

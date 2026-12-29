@@ -24,7 +24,15 @@ vi.mock("node:fs", async (importOriginal) => {
     reads.stats.push(String(file));
     return (actual.statSync as (...args: unknown[]) => unknown)(file, ...rest);
   }) as typeof actual.statSync;
-  return { ...actual, readFileSync, statSync, default: { ...actual, readFileSync, statSync } };
+  const lstatSync = ((file: Parameters<typeof actual.lstatSync>[0], ...rest: unknown[]) => {
+    reads.stats.push(String(file));
+    return (actual.lstatSync as (...args: unknown[]) => unknown)(file, ...rest);
+  }) as typeof actual.lstatSync;
+  const openSync = ((file: Parameters<typeof actual.openSync>[0], ...rest: unknown[]) => {
+    reads.paths.push(String(file));
+    return (actual.openSync as (...args: unknown[]) => unknown)(file, ...rest);
+  }) as typeof actual.openSync;
+  return { ...actual, readFileSync, statSync, lstatSync, openSync, default: { ...actual, readFileSync, statSync, lstatSync, openSync } };
 });
 
 // Every child-process start is counted, to show the store read starts none.
@@ -102,7 +110,7 @@ describe("standard output and standard error never echo a stored key typed on th
       expect(text.length, args.join(" ")).toBeGreaterThan(0);
       expect(text, args.join(" ")).not.toContain(KEY);
     }
-  });
+  }, 30_000); // it loads three commands first
 
   it("a command that does not echo its long argument reads no store", async () => {
     await omega(["learn", "--help", "--dataset", path.join(home, "a-long-dataset-file-name.json")]);
@@ -2351,11 +2359,11 @@ describe("r32 round 14: byte floor for normalized forms; linear sanitizer; argv 
   it("runMain help with a tab-padded extra operand reads the store no more than plain help (help aligns with spaces, never tabs)", async () => {
     reads.paths.length = 0;
     reads.stats.length = 0;
-    await omega(["--help"]);
+    await omega(["learn", "--help"]);
     const plain = touches();
     reads.paths.length = 0;
     reads.stats.length = 0;
-    await omega(["--help", `help${TAB.repeat(12)}`]); // its normalized form "help" is in the help text; the operand itself is not
+    await omega(["learn", "--help", `learn${TAB.repeat(12)}`]); // its normalized form "learn" is in the help text; the operand itself is not
     expect(touches()).toBe(plain);
   });
 });

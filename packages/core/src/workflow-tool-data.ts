@@ -37,7 +37,7 @@ interface WorkflowToolDataMemo {
 }
 
 /** Root sections of the template root that hold no step output (see workflowStateRoot in workflow.ts). */
-const PLAIN_SECTIONS = new Set(["remainingSteps", "loops", "childSessionSeed", "toolJournalRunId", "childForkState", "gotoRun", "parentCommand"]);
+const PLAIN_SECTIONS = new Set(["remainingSteps", "loops", "childSessionSeed", "toolJournalRunId", "childForkState", "gotoRun", "parentCommand", "approvalEarlierIds"]);
 const TEMPLATE = /\{\{\s*([^}]+?)\s*\}\}/g;
 
 /**

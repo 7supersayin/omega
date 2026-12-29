@@ -229,3 +229,42 @@ describe("omega migrate red-team regressions (B-P0-01, B-P1-05, B-P1-12..14)", (
     expect(parsed.error).toMatch(/Unknown migrate subcommand/i);
   });
 });
+
+describe("a mistyped word of omega migrate", () => {
+  const run = async (args: string[]) => {
+    const root = makeTempDir("omega-mig-typo-");
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await migrateCommand(args, {
+      stdout: { write: (text) => (out.push(text), true) },
+      stderr: { write: (text) => (err.push(text), true) },
+      workspaceRoot: root,
+      env: { HOME: root }
+    });
+    return { code, out: out.join(""), err: err.join("") };
+  };
+
+  it.each([
+    [["aply", "--dry-run"], 1, 'Unknown migrate subcommand "aply". Use detect, apply, rollback, or backups.', "apply"],
+    [["apply", "--dryrun", "--from", "codex"], 2, 'Unknown migrate option "--dryrun". Run `omega migrate --help` for supported flags.', "--dry-run"],
+    [["detect", "--soruce=codex"], 2, 'Unknown migrate option "--soruce=codex". Run `omega migrate --help` for supported flags.', "--source"],
+    [["detect", "--from", "codx"], 2, "Unknown migration source(s): codx. Supported sources: ", "codex"]
+  ] as const)("%j gets the closest word after the message it always had", async (args, code, message, near) => {
+    const plain = await run([...args]);
+    expect(plain).toMatchObject({ code, out: "" });
+    expect(plain.err.startsWith(message)).toBe(true);
+    expect(plain.err.endsWith(`.\nDid you mean ${near}?\n`)).toBe(true);
+
+    const json = await run([...args, "--json"]);
+    expect(json.code).toBe(code);
+    // stdout still holds one object with the message alone.
+    expect(JSON.parse(json.out)).toEqual({ ok: false, error: plain.err.split("\n")[0] });
+    expect(json.err).toBe(`Did you mean ${near}?\n`);
+  });
+
+  it("gets no hint when nothing is close", async () => {
+    for (const args of [["-x"], ["frobnicate"], ["detect", "--from", "wordperfect"]]) {
+      expect((await run(args)).err, args.join(" ")).not.toContain("Did you mean");
+    }
+  });
+});

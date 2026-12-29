@@ -7,7 +7,7 @@
  * not unique across users, so a session selects only the records it does not attribute to someone else); `--org-id`, when
  * given, keeps only the records of that org. `--user`
  * matches `ownerId` only: `omega chat` writes a remembered fact with the chat project as its `workspaceId` and no owner, so a
- * chat project is `--workspace-id <project>`.
+ * chat project is `--workspace-id <project>`. The selectors add up, so a person at a terminal who names two of them is asked first (memory-erase-ask.ts).
  *
  * The selected ids go to ONE `verifiablyDeleteMemories` call, so a byte-identical copy held by another record of the same
  * request verifies after the whole set is erased, while a copy held by a record outside the request keeps its
@@ -29,12 +29,15 @@
  * No existence oracle (refusal spec r3): an empty selection gives one neutral answer, MEMORY_ERASE_NO_RECORDS with the same cause
  * whether the named user or workspace has records elsewhere (another org) or none at all.
  *
+ * With `--user`, and with `--transcripts` for the selected chats, the records of their past turns are taken out of their files
+ * (chat-words-left.ts); with both, the user's scheduled tasks go too. They have no receipts and are counted.
+ *
  * Exit codes: 0 at least one record matched and every receipt verified; 1 no record matched (MEMORY_ERASE_NO_RECORDS) or a
  * thrown failure; 2 a usage refusal (no selector, an unknown flag); 3 erased with at least one receipt verified=false after the
- * re-check (a result, not a refusal).
+ * re-check, or a file of past turns or scheduled tasks that could not be read or changed (a result, not a refusal).
  */
 import { omegaDocsUrl } from "./docs-urls.js";
-import { constants } from "node:fs";
+import { createHash } from "node:crypto"; import { constants, existsSync } from "node:fs";
 import { access, chmod, mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -47,12 +50,13 @@ import {
   type JsonObject,
   type MemoryRecord
 } from "@omega/core";
-import { MEMORY_ERASE_USAGE } from "./memory-erase-usage.js";
-import { maskEchoedValue } from "./environment-variable-name.js";
+import { type EraseAskIo, mayEraseAll, selectorsAddUp } from "./memory-erase-ask.js"; import { MEMORY_ERASE_USAGE } from "./memory-erase-usage.js";
+import { maskEchoedValue } from "./environment-variable-name.js"; import { ownField } from "./own-fields.js"; import { playbooksOfUsers } from "./playbooks-of-users.js"; import { keptLineUsers, madeFromLinesFirst, SAID_BY_UNKNOWN } from "./chat/chat-user-memory.js";
 import { parseStrictFlags, refuseStrictFlags, type StrictFlagTable } from "./strict-flags.js";
 
-interface MemoryEraseIo {
+interface MemoryEraseIo extends EraseAskIo {
   readonly stdout: { write(chunk: string): unknown };
+  readonly stderr?: { write(chunk: string): unknown };
 }
 
 /** The flags `omega memory erase` reads; any other is refused (exit 2). No --tenancy, --all-tenants or --no-cascade. */
@@ -62,7 +66,7 @@ export const MEMORY_ERASE_FLAG_TABLE: StrictFlagTable = Object.freeze({
     "--user", "--owner-id", "--user-id", "--workspace-id", "--sessions", "--session-id", "--org-id",
     "--store", "--receipt-dir", "--reason", "--requested-by", "--session-store"
   ]),
-  booleanFlags: Object.freeze(["--dry-run", "--verbose", "--json", "--help", "-h", "--blocks", "--verify-receipts", "--transcripts"])
+  booleanFlags: Object.freeze(["--dry-run", "--verbose", "--json", "--help", "-h", "--blocks", "--verify-receipts", "--transcripts", "--yes"])
 });
 
 const DEFAULT_STORE = ".omega/memory.json";
@@ -94,7 +98,7 @@ export interface MemoryEraseSelection {
  */
 export interface MemoryEraseRefusal {
   readonly kind: "input";
-  readonly code: "MEMORY_ERASE_NO_SELECTOR" | "MEMORY_ERASE_FLAG_REFUSED" | "MEMORY_ERASE_NO_RECORDS" | "MEMORY_ERASE_RECEIPT_DIR" | "MEMORY_ERASE_STORE";
+  readonly code: "MEMORY_ERASE_NO_SELECTOR" | "MEMORY_ERASE_FLAG_REFUSED" | "MEMORY_ERASE_NO_RECORDS" | "MEMORY_ERASE_RECEIPT_DIR" | "MEMORY_ERASE_STORE" | "MEMORY_ERASE_CHAT_AT_WORK";
   readonly cause: string;
   readonly next: string;
   readonly docs: string;
@@ -173,34 +177,44 @@ export async function memoryEraseCommand(rawArgs: readonly string[], io: MemoryE
     ...(orgId !== undefined ? { orgId } : {})
   };
   if (ownerId === undefined && workspaceId === undefined && sessionIds.length === 0) {
-    return refuse(io, json, memoryEraseRefusal("MEMORY_ERASE_NO_SELECTOR", "omega memory erase needs a selector: --user, --workspace-id or --sessions. Nothing was erased.", "Name the records, for example omega memory erase --user <id> --sessions a,b, or --workspace-id <project> for an omega chat project."), 2);
+    return refuse(io, json, memoryEraseRefusal("MEMORY_ERASE_NO_SELECTOR", "omega memory erase needs a selector: --user, --workspace-id or --sessions. Nothing was erased.", "Name the records, for example omega memory erase --sessions a,b for some chats, or --workspace-id <project> for everything of an omega chat project."), 2);
   } if (switches.has("--transcripts") && orgId !== undefined) return refuse(io, json, memoryEraseRefusal("MEMORY_ERASE_FLAG_REFUSED", "--org-id does not narrow a saved chat session, which carries no org, so --transcripts cannot keep to that org. Nothing was erased.", "Run the erase with --transcripts and without --org-id, or with --org-id and without --transcripts."), 2);
   const storePath = last("--store") ?? DEFAULT_STORE;
   const receiptDir = last("--receipt-dir") ?? DEFAULT_RECEIPT_DIR;
   const dryRun = switches.has("--dry-run");
   const verbose = switches.has("--verbose");
   const words = selectionWords(selection);
-  const store = new FileMemoryStore(storePath);
-  const sessions = new Set(sessionIds);
-  const records = (await store.list()).filter((record) => memoryEraseSelects(record, selection, sessions)); const withBlocks = switches.has("--blocks"); const blocks = withBlocks ? (await store.listBlocks()).filter((block) => memoryEraseSelectsBlock(block, selection)) : []; const transcripts = await selectTranscripts(switches, last("--session-store"), selection); // --blocks, --transcripts
-  if (records.length === 0 && blocks.length === 0 && (transcripts?.records.length ?? 0) === 0) {
-    return refuse(io, json, memoryEraseRefusal("MEMORY_ERASE_NO_RECORDS", `0 records erased: no record in ${shown(path.basename(storePath))}${transcripts !== undefined ? ` and no chat session in ${shown(path.basename(transcripts.storePath))}` : ""} matches (${words}).`, "Check the selector and --store; an omega chat project is --workspace-id <project> with --store .omega/chat-memory.json."), 1);
+  const store = openMemoryFile(storePath);
+  const sessions = new Set(sessionIds), chatStore = last("--session-store") ?? ".omega/chat-sessions.json";
+  const [{ projectOfChats }, { projectHadUsers }] = await Promise.all([import("./chat/plans-of-user.js"), import("./chat/plan-user.js")]);
+  const listed = await store.list(), lineUsers = keptLineUsers(listed, () => projectHadUsers(projectOfChats(chatStore), chatStore)), selected = madeFromLinesFirst(listed.filter((record) => memoryEraseSelects(ownerId !== undefined && lineUsers.get(record.id)?.has(ownerId) === true ? { ...record, ownerId } : record, selection, sessions)), lineUsers), records = [...playbooksOfUsers(listed, selected), ...selected], kept = await keptOf(listed, selection, last("--session-store"), records), noted = kept.goes.filter((record) => !records.includes(record)); /* a line a chat kept goes before its turn, which says whose it is, and what a dream made of it before both */ const withBlocks = switches.has("--blocks"); const blocks = withBlocks ? (await store.listBlocks()).filter((block) => memoryEraseSelectsBlock(block, selection)) : []; // --blocks
+  const transcripts = await selectTranscripts(switches, last("--session-store"), selection); // --transcripts
+  if (typeof transcripts === "string") return refuse(io, json, memoryEraseRefusal("MEMORY_ERASE_STORE", `The ${transcripts} Nothing was erased.`, "Look at where the link leads, remove it, then run the erase again."), 1);
+  if (transcripts !== undefined && transcripts.linked.length > 0) (io.stderr ?? process.stderr).write(`${linkedChatsLine(transcripts.linked)}\n`);
+  const unclearLines = listed.filter((record) => lineUsers.get(record.id)?.has(null) === true && !selected.some(({ id }) => id === record.id));
+  const userFiles = ownerId === undefined ? undefined : await filesOfUser(ownerId, transcripts, last("--session-store"), unclearLines.length);
+  const pastTurns = await pastTurnsOf(selection, [...records, ...noted], transcripts, storePath);
+  if (records.length === 0 && noted.length === 0 && blocks.length === 0 && (transcripts?.records.length ?? 0) === 0 && pastTurns.matched === 0 && (transcripts === undefined || (userFiles?.plans.files.length ?? 0) + (userFiles?.tasks.count ?? 0) === 0)) {
+    const turns = dryRun || ownerId === undefined ? undefined : pastTurns.left(), stays = turns !== undefined && ["trajectoriesLeft", "trajectoryFilesFailed"].some((name) => turns.fields[name] !== undefined) ? turns.text([]) : undefined; return refuse(io, json, memoryEraseRefusal("MEMORY_ERASE_NO_RECORDS", `0 records erased: no record in ${shown(path.basename(storePath))}${transcripts !== undefined ? ` and no chat session in ${shown(path.basename(transcripts.storePath))}` : ""} matches (${words}).${stays === undefined ? "" : ` Not erased here: ${stays}`}${kept.stays === undefined ? "" : ` ${kept.stays}`}${(userFiles?.lines() ?? []).map((line) => ` ${line.replace(/^s/u, "S")}.`).join("")}`, nothingMatchesHint(selection)), 1);
   }
   const ids = records.map((record) => record.id);
   const header = transcripts === undefined
     ? `erase: ${ids.length} record${ids.length === 1 ? "" : "s"}${withBlocks ? ` and ${blocks.length} block${blocks.length === 1 ? "" : "s"}` : ""} match (${words}) in ${shown(path.basename(storePath))}${memoryEraseKindWords(records)}`
     : `erase: ${ids.length} record${ids.length === 1 ? "" : "s"}${withBlocks ? `, ${blocks.length} block${blocks.length === 1 ? "" : "s"}` : ""} and ${transcriptWords(transcripts.records.length)} match (${words}) in ${shown(path.basename(storePath))} and ${shown(path.basename(transcripts.storePath))}${memoryEraseKindWords(records)}`;
-  if (dryRun) {
+  const atWork = transcripts === undefined ? [] : await transcripts.module.tasksAtWorkWith(transcripts.storePath, transcripts.records);
+  const atWorkWords = transcripts?.module.tasksAtWorkWords(atWork, shown);
+  if (atWorkWords !== undefined && !dryRun) return refuse(io, json, memoryEraseRefusal("MEMORY_ERASE_CHAT_AT_WORK", `${atWorkWords.cause} Nothing was erased.`, atWorkWords.next), 1);
+  const addUp = selectorsAddUp(selection, shown, kept.areExact); if (dryRun) {
     const shown = verbose ? ids : ids.slice(0, SHOWN);
-    output(io, json, { store: storePath, selection, dryRun: true, matched: ids.length, erased: 0, verified: 0, receiptDir, receipts: [], ...(withBlocks ? { blocksMatched: blocks.length, blocksErased: 0, blocksVerified: 0, blockReceipts: [] } : {}), ...(transcripts !== undefined ? transcriptsBody(transcripts, []) : {}) }, [
+    output(io, json, { store: storePath, selection, dryRun: true, matched: ids.length, erased: 0, verified: 0, receiptDir, receipts: [], ...(withBlocks ? { blocksMatched: blocks.length, blocksErased: 0, blocksVerified: 0, blockReceipts: [] } : {}), ...(transcripts !== undefined ? transcriptsBody(transcripts, []) : {}), ...pastTurns.fields(), ...(userFiles?.fields() ?? {}), ...notedBody(noted, 0) }, [
       header,
       ...shown.map((id) => `  ${id}`), ...moreLine(ids.length - shown.length), ...(verbose ? blocks : blocks.slice(0, SHOWN)).map((block) => `  ${block.id}`), ...moreLine(verbose ? 0 : blocks.length - SHOWN),
-      ...(transcripts?.matches ?? []).map((match) => `  ${transcripts!.module.chatSessionMatchLine(match, shownValue)}`),
-      "nothing erased (--dry-run)"
+      ...(transcripts?.matches ?? []).map((match) => `  ${transcripts!.module.chatSessionMatchLine(match, shownValue)}`), ...transcriptOutputLines(transcripts, verbose), ...(noted.length > 0 ? [`  with ${notedWords(noted, sessionIds)}`] : []), ...(atWorkWords === undefined ? [] : [`  ${atWorkWords.cause} The erase waits for that: it erases nothing until then.`]), ...pastTurns.lines(), ...(userFiles?.lines() ?? []),
+      ...(kept.stays === undefined ? [] : [kept.stays]), ...(addUp === undefined ? [] : [addUp]), "nothing erased (--dry-run)"
     ]);
     return 0;
   }
-  const reason = last("--reason") ?? DEFAULT_REASON;
+  const answer = addUp === undefined || json || switches.has("--yes") ? undefined : await mayEraseAll(io, [header, ...(noted.length > 0 ? [`  with ${notedWords(noted, sessionIds)}`] : []), addUp].join("\n")); if (answer !== undefined) return answer ? memoryEraseCommand([...rawArgs, "--yes"], io) : 1; const reason = last("--reason") ?? DEFAULT_REASON; requireWritableMemory(store);
   const requestedBy = last("--requested-by") ?? requestedByDefault(selection);
   // The receipt folder is made and checked BEFORE anything is erased, so a folder that cannot take the receipts erases nothing.
   const receiptFiles = new Map(ids.map((id) => [id, path.join(receiptDir, `${id}.json`)]));
@@ -214,14 +228,31 @@ export async function memoryEraseCommand(rawArgs: readonly string[], io: MemoryE
   } catch {
     return refuse(io, json, memoryEraseRefusal("MEMORY_ERASE_RECEIPT_DIR", `The receipt folder ${shown(receiptDir)} cannot be created or written. Nothing was erased.`, "Pass --receipt-dir with a folder this user can write."), 1);
   }
+  // A line that stays although nobody can say whose it is: no chat may use it either when the last user is gone.
+  for (const { id, metadata } of unclearLines) if (metadata?.["saidBy"] !== SAID_BY_UNKNOWN) await store.update(id, { metadata: { ...metadata, saidBy: SAID_BY_UNKNOWN } });
+  if (transcripts !== undefined) {
+    // First of all: only the chats say whose a plan, a page or a run of an earlier release is that stays without them.
+    const [{ nameSessionFiles }, { projectOfChats }] = await Promise.all([import("./chat/name-session-files.js"), import("./chat/plans-of-user.js")]);
+    try {
+      nameSessionFiles(transcripts.matches.map(({ sessionId }) => sessionId), projectOfChats(transcripts.storePath), transcripts.storePath);
+    } catch (error) {
+      const code = error instanceof Error ? ownField(error as NodeJS.ErrnoException, "code") : undefined;
+      return refuse(io, json, memoryEraseRefusal("MEMORY_ERASE_STORE", `A saved plan, shared page or offloaded run of these chats could not be marked with its user (${typeof code === "string" ? code : "error"}). Nothing was erased.`, "Make .omega/plans, .omega/shares and .omega/handoff-runs.json writable, then run the erase again."), 1);
+    }
+  }
+  // First: a selected record is not confirmed as gone while one of these holds its text.
+  const notedReceipts = noted.length > 0 ? await verifiablyDeleteMemories(store, noted.map(({ id }) => id), { reason, requestedBy }) : [], notedLeft = notedReceipts.filter((receipt) => receipt.found && !receipt.verified && !heldTextSignature(receipt));
   const firstPass = ids.length > 0 ? await verifiablyDeleteMemories(store, ids, { reason, requestedBy }) : []; const blockReceipts = await eraseSelectedBlocks(store, blocks, receiptDir, { reason, requestedBy });
+  const turnsErased = pastTurns.erase(), plansKept = userFiles?.erase() ?? []; // before the chats: only they say whose a plan of an earlier release or a past turn is
   const sessionReceipts = transcripts !== undefined ? await transcripts.module.eraseChatSessions(transcripts.storePath, transcripts.records, receiptDir, { reason, requestedBy }) : [];
   // each receipt that read verified=false is re-checked once, after the whole set is erased.
   const recheck = await recheckUnverified(store, records, firstPass, { reason, requestedBy });
-  const receipts = firstPass.map((receipt) => recheck.verified.get(receipt.recordId) ?? receipt);
-  const receiptJson = receipts.map((receipt) => recheck.verified.has(receipt.recordId)
-    ? { ...memoryDeletionReceiptToJson(receipt), recheck: true }
-    : memoryDeletionReceiptToJson(receipt));
+  const backups = backupCopiesLeft([...records, ...noted]);
+  for (const line of backups.lines) (io.stderr ?? process.stderr).write(`${line}\n`);
+  const receipts = firstPass.map((first) => recheck.verified.get(first.recordId) ?? first).map((receipt) => (backups.kept.has(receipt.recordId) ? { ...receipt, verified: false } : receipt));
+  const receiptJson = receipts.map((receipt): JsonObject => ({
+    ...memoryDeletionReceiptToJson(receipt), ...(recheck.verified.has(receipt.recordId) ? { recheck: true } : {}), ...backupCopiesBody(backups, receipt.recordId)
+  }));
   for (const receipt of receiptJson) {
     const file = receiptFiles.get(String(receipt.recordId)) ?? path.join(receiptDir, `${receipt.recordId}.json`);
     await writeFile(file, `${JSON.stringify(receipt, null, 2)}\n`, { encoding: "utf8", mode: 0o644 });
@@ -240,7 +271,7 @@ export async function memoryEraseCommand(rawArgs: readonly string[], io: MemoryE
   const recheckBody = recheck.checked > 0
     ? { recheck: { checked: recheck.checked, verified: recheck.verified.size, heldBy: Object.fromEntries(recheck.heldBy) as JsonObject } }
     : {};
-  output(io, json, { store: storePath, selection, dryRun: false, matched: ids.length, erased, verified, receiptDir, receipts: receiptJson, ...recheckBody, ...(withBlocks ? { blocksMatched: blocks.length, blocksErased: blockReceipts.filter((receipt) => receipt.found).length, blocksVerified: blockReceipts.filter((receipt) => receipt.verified).length, blockReceipts } : {}), ...(transcripts !== undefined ? transcriptsBody(transcripts, sessionReceipts) : {}) }, [
+  const left = pastTurns.left(turnsErased); output(io, json, { store: storePath, selection, dryRun: false, matched: ids.length, erased, verified, receiptDir, receipts: receiptJson, ...pastTurns.fields(turnsErased), ...left.fields, ...(userFiles?.fields(plansKept) ?? {}), ...backupCopiesBody(backups), ...recheckBody, ...(withBlocks ? { blocksMatched: blocks.length, blocksErased: blockReceipts.filter((receipt) => receipt.found).length, blocksVerified: blockReceipts.filter((receipt) => receipt.verified).length, blockReceipts } : {}), ...(transcripts !== undefined ? transcriptsBody(transcripts, sessionReceipts) : {}), ...notedBody(noted, noted.length - notedLeft.length) }, [
     header,
     ...lines, ...blockReceipts.map((receipt, index) => `  ${summarizeMemoryBlockErasure(receipt, blocks[index])}`),
     ...sessionReceipts.map((receipt) => `  ${transcripts!.module.summarizeChatSessionErasure(receipt, shownValue)}`),
@@ -248,10 +279,12 @@ export async function memoryEraseCommand(rawArgs: readonly string[], io: MemoryE
     ...(recheck.checked > 0 ? [`re-checked ${recheck.checked} receipt(s) after the set: ${recheck.verified.size} verified`] : []),
     ...recheck.unverified.map((id) => `  ${heldByLine(id, recheck.heldBy.get(id) ?? [], recheck.derived.includes(id), firstPass.find((receipt) => receipt.recordId === id))}`),
     `${erased} erased, ${verified} verified · ${withBlocks ? blockCountWords(blockReceipts) : ""}${transcripts !== undefined ? transcripts.module.chatSessionCountWords(sessionReceipts) : ""}${receipts.length + blockReceipts.length + sessionReceipts.length} receipts in ${shownDir}`,
+    ...(noted.length === 0 ? [] : [notedLeft.length === 0 ? `erased with ${notedWords(noted, sessionIds)}; such notes get no receipts` : `${notedLeft.length} of ${notedWords(noted, sessionIds)}: not confirmed as gone (${notedLeft[0]!.physicalResidualReason ?? notedLeft[0]!.auditVerificationReason ?? "the store did not delete it"}). Run the erase again.`]), ...(kept.stays === undefined ? [] : [kept.stays]),
     ...unverifiedHints(receipts, recheck), // one line per cause, from each receipt's own cause; nothing about another owner's records
-    notErasedHereLine(withBlocks, transcripts !== undefined)
+    ...pastTurns.lines(turnsErased), ...(userFiles?.lines(plansKept) ?? []),
+    notErasedHereLine(withBlocks, transcripts !== undefined, left.text, sessionIds.length > 0 && workspaceId === undefined)
   ]);
-  return verified === receipts.length && blockReceipts.every((receipt) => receipt.verified) && sessionReceipts.every((receipt) => receipt.verified) ? 0 : ERASE_EXIT_UNVERIFIED;
+  return plansKept.length === 0 && !left.isIncomplete && userFiles?.tasksFailed() === undefined && verified === receipts.length && notedLeft.length === 0 && blockReceipts.every((receipt) => receipt.verified) && sessionReceipts.every((receipt) => receipt.verified) ? 0 : ERASE_EXIT_UNVERIFIED;
 }
 
 /** What the re-check after the set found: the ids it re-checked, the receipts that verified, and the live records holding a copy. */
@@ -429,6 +462,49 @@ export function memoryEraseSelects(record: MemoryRecord, selection: MemoryEraseS
     && (record.workspaceId === undefined || record.workspaceId === selection.workspaceId);
 }
 
+/**
+ * What memory keeps of the chats of `--sessions` under the project's name: it goes with them, as with `/delete` in the chat. Nobody
+ * selected these records one by one, so they have no receipts and are counted apart. A short answer such as "Done." stands in other
+ * chats too, and those stay: that is no failure here. A name such as `main` can be of chats in several projects: its notes
+ * go when one saved chat alone has it, and those of that project only. `stays` is the line for the others. `areExact`: no chat has such a name.
+ */
+async function keptOf(listed: readonly MemoryRecord[], selection: MemoryEraseSelection, sessionStore: string | undefined, taken: readonly MemoryRecord[]): Promise<{ readonly goes: readonly MemoryRecord[]; readonly stays?: string; readonly areExact: boolean }> {
+  const [sessionIds = [], orgId] = [ownField(selection, "sessionIds"), ownField(selection, "orgId")];
+  if (sessionIds.length === 0) return { goes: [], areExact: true };
+  const { isNameOfOneChat, keptOfChats, notesOfSomeProject } = await import("./chat/deleted-chat-memory.js");
+  const ofOrg = orgId === undefined ? listed : listed.filter((record) => ownField(record, "orgId") === orgId);
+  const [project, userId] = [ownField(selection, "workspaceId"), ownField(selection, "ownerId")];
+  const named = sessionIds.filter((id) => !isNameOfOneChat(id)), areExact = named.length === 0;
+  const names = project === undefined ? named : []; // with the project, all of it goes
+  const saved = names.length === 0 ? [] : await savedChatsNamed(names, userId, sessionStore);
+  const projectsOf = (name: string): number => new Set(saved.filter(({ sessionId }) => sessionId === name).map(({ projectId }) => projectId)).size;
+  const goes = keptOfChats(ofOrg, [...sessionIds.map((sessionId) => ({ sessionId, projectId: project ?? "", userId })), ...saved.filter(({ sessionId }) => projectsOf(sessionId) === 1)]);
+  const count = notesOfSomeProject(ofOrg, names, userId).filter((record) => !goes.includes(record) && !taken.includes(record)).length;
+  if (count === 0) return { goes, areExact };
+  const most = Math.max(...names.map(projectsOf)), why = most > 1 ? `chats of that name are saved in ${most} projects` : "no chat of that name saved here is of their project";
+  return { goes, areExact, stays: `${count} note${count === 1 ? "" : "s"} of a chat named ${names.map(shown).join(" or ")} stay${count === 1 ? "s" : ""}: ${why}. omega memory list --json shows them, omega memory delete <id> --erase takes one.` };
+}
+
+/** The saved chats with these names, each with its project. */
+async function savedChatsNamed(names: readonly string[], userId: string | undefined, sessionStore: string | undefined) {
+  const { DEFAULT_CHAT_SESSION_STORE, projectsOfChats } = await import("./chat-session-erasure.js");
+  return await projectsOfChats(sessionStore ?? DEFAULT_CHAT_SESSION_STORE, names, userId);
+}
+
+/** What to look at when nothing matched. `--workspace-id` is all of a project, so nobody is sent there who asked for less. */
+function nothingMatchesHint(selection: MemoryEraseSelection): string {
+  const store = "omega chat keeps its memory in .omega/chat-memory.json.";
+  if (ownField(selection, "workspaceId") !== undefined) return `Check the project and --store; ${store}`;
+  if (ownField(selection, "ownerId") !== undefined) return `Check the user and --store; ${store} A chat without --user names no owner there, and --workspace-id <project> erases everything of the project.`;
+  return `Check the id of the chat and --store; ${store}`;
+}
+
+function notedWords(noted: readonly MemoryRecord[], sessionIds: readonly string[]): string {
+  return `${noted.length} note${noted.length === 1 ? "" : "s"} that memory kept of ${sessionIds.length === 1 ? "this chat" : "these chats"}${memoryEraseKindWords(noted)}`;
+}
+
+const notedBody = (noted: readonly MemoryRecord[], erased: number): JsonObject => (noted.length === 0 ? {} : { chatNotes: { matched: noted.length, erased } });
+
 /** The selection as words for line 1 and the refusal: `owner dana or workspace dana or session s1,s2; org acme`, each value scrubbed. */
 function selectionWords(selection: MemoryEraseSelection): string {
   return shown(selectionText(selection));
@@ -455,7 +531,7 @@ function output(io: MemoryEraseIo, json: boolean, body: unknown, lines: readonly
 }
 // (S8): `--blocks`, appended so no line above moves. Each selected block (its owner is --user, or its workspace is
 // --workspace-id) is erased with verifiablyEraseMemoryBlock after the records, and its receipt is written to <receipt-dir>/<blockId>.json.
-import { eraseMemoryBlockWithReceipt, memoryBlockShortIdOf, memoryEraseSelectsBlock, summarizeMemoryBlockErasure, writeMemoryBlockReceipt } from "./memory-block-erasure.js";
+import { eraseMemoryBlockWithReceipt, memoryBlockShortIdOf, memoryEraseSelectsBlock, summarizeMemoryBlockErasure, writeMemoryBlockReceipt } from "./memory-block-erasure.js"; import { openMemoryFile, requireWritableMemory } from "./project-memory-store.js";
 import type { MemoryBlock, MemoryBlockErasureReceipt } from "@omega/memory";
 
 async function eraseSelectedBlocks(store: FileMemoryStore, blocks: readonly MemoryBlock[], receiptDir: string, options: { readonly reason: string; readonly requestedBy: string }): Promise<MemoryBlockErasureReceipt[]> {
@@ -477,6 +553,7 @@ function blockCountWords(receipts: readonly MemoryBlockErasureReceipt[]): string
 // (S8): the dry run counts the ids it does not print, and `--verify-receipts` re-checks a receipt folder against the store
 // as it reads at the call (for example after a restart). Appended so no line above moves.
 import { readdir, readFile } from "node:fs/promises";
+import { backupCopiesBody, backupCopiesLeft } from "./memory-backup-copies.js";
 import { recheckMemoryDeletionReceipt, type MemoryDeletionReceiptRecheck } from "@omega/memory";
 
 /** The dry run's count of the ids it did not print, `  … 24 more (all with --verbose)`, or nothing. */
@@ -521,7 +598,7 @@ async function memoryEraseVerifyReceipts(io: MemoryEraseIo, json: boolean, value
   } catch {
     return refuse(io, json, memoryEraseRefusal("MEMORY_ERASE_STORE", `The store ${shown(path.basename(storePath))} does not exist or cannot be read, so no receipt can be re-checked against it.`, "Pass --store with the store the receipts were written from."), 1);
   }
-  const store = new FileMemoryStore(storePath);
+  const store = openMemoryFile(storePath);
   const checked: VerifiedReceiptFile[] = [];
   for (const file of names) {
     const receipt = await readReceiptFile(path.join(receiptDir, file));
@@ -585,15 +662,34 @@ interface SelectedTranscripts {
   readonly storePath: string;
   readonly records: Awaited<ReturnType<ChatSessionErasureModule["listChatSessionRecords"]>>;
   readonly matches: ReturnType<ChatSessionErasureModule["chatSessionMatch"]>[];
+  /** Saved chat files that are links: no erase looks behind them. */
+  readonly linked: readonly string[];
 }
 
-/** The saved chat sessions `--transcripts` selects, or undefined without the flag. */
-async function selectTranscripts(switches: ReadonlySet<string>, sessionStore: string | undefined, selection: MemoryEraseSelection): Promise<SelectedTranscripts | undefined> {
+/** The saved chat sessions `--transcripts` selects, undefined without the flag, or why the store cannot be erased from. */
+async function selectTranscripts(switches: ReadonlySet<string>, sessionStore: string | undefined, selection: MemoryEraseSelection): Promise<SelectedTranscripts | string | undefined> {
   if (!switches.has("--transcripts")) return undefined;
   const module = await import("./chat-session-erasure.js");
   const storePath = sessionStore ?? module.DEFAULT_CHAT_SESSION_STORE;
   const records = (await module.listChatSessionRecords(storePath)).filter((record) => module.chatSessionEraseSelects(record, selection));
-  return { module, storePath, records, matches: records.map((record) => module.chatSessionMatch(record)) };
+  const matches = await module.chatSessionMatchesWithOutputs(storePath, records);
+  if (typeof matches === "string") return matches;
+  const linked = await module.linkedChatFiles(storePath);
+  return { module, storePath, records, matches, linked };
+}
+
+/** What stays because it is behind a link; it names no user, so it tells nothing about whose chats are there. */
+function linkedChatsLine(linked: readonly string[]): string {
+  const names = linked.slice(0, SHOWN).map(shown).join(", ");
+  return linked.length === 1
+    ? `Not looked at: ${names} is a symbolic link, so the saved chat it leads to stays. To erase that chat, run this command in the folder it leads to.`
+    : `Not looked at: ${linked.length} saved chat files are symbolic links (${names}${linked.length > SHOWN ? ", ..." : ""}), so the chats they lead to stay. To erase those chats, run this command in the folders they lead to.`;
+}
+
+/** The dry run's lines naming the saved tool output files that go with the selected sessions: the first few, or all with --verbose. */
+function transcriptOutputLines(transcripts: SelectedTranscripts | undefined, verbose: boolean): string[] {
+  const lines = (transcripts?.matches ?? []).flatMap((match) => transcripts!.module.chatSessionOutputLines(match, shownValue));
+  return [...lines.slice(0, verbose ? undefined : SHOWN).map((line) => `  ${line}`), ...moreLine(verbose ? 0 : lines.length - SHOWN)];
 }
 
 /** `1 chat session`, `2 chat sessions`. */
@@ -610,8 +706,9 @@ function shownValue(value: string): string {
 function transcriptsBody(transcripts: SelectedTranscripts, receipts: ReadonlyArray<Awaited<ReturnType<ChatSessionErasureModule["eraseChatSessions"]>>[number]>): JsonObject {
   return {
     sessionStore: transcripts.storePath,
+    ...(transcripts.linked.length > 0 ? { linkedChatFiles: [...transcripts.linked] } : {}),
     sessionsMatched: transcripts.records.length,
-    sessions: transcripts.matches.map((match) => ({ ...match })),
+    sessions: transcripts.matches.map(({ savedOutputs, ...match }) => ({ ...match, ...(savedOutputs !== undefined ? { savedOutputs: [...savedOutputs] } : {}) })),
     sessionsErased: receipts.filter((receipt) => receipt.erased).length,
     sessionsVerified: receipts.filter((receipt) => receipt.verified).length,
     sessionReceipts: receipts.map((receipt) => ({ ...receipt, heldBy: [...receipt.heldBy] }))
@@ -621,12 +718,77 @@ function transcriptsBody(transcripts: SelectedTranscripts, receipts: ReadonlyArr
 export const MEMORY_ERASE_USER_DATA_DOCS = omegaDocsUrl("how-to/memory/erase-a-users-data");
 
 /** The trailing line: what this erase leaves, by what it was asked to erase. */
-function notErasedHereLine(blocks: boolean, transcripts: boolean): string {
-  if (blocks && transcripts) return "not erased here: nothing";
-  if (transcripts) return `not erased here: memory blocks (docs: ${MEMORY_ERASE_USER_DATA_DOCS})`;
-  return blocks
-    ? `not erased here: chat transcripts (docs: ${MEMORY_ERASE_USER_DATA_DOCS})`
-    : `not erased here: memory blocks and chat transcripts (docs: ${MEMORY_ERASE_USER_DATA_DOCS})`;
+function notErasedHereLine(blocks: boolean, transcripts: boolean, words: (others: readonly string[]) => string | undefined, onlyChats: boolean): string {
+  const others = [...(blocks ? [] : ["memory blocks"]), ...(transcripts ? [] : ["chat transcripts"]), ...(onlyChats ? [KEPT_BESIDE_CHATS] : [])];
+  const text = words(others) ?? (others.length > 1 ? `${others.slice(0, -1).join(", ")} and ${others.at(-1)!}` : others[0]);
+  return text === undefined ? "not erased here: nothing" : `not erased here: ${text} (docs: ${MEMORY_ERASE_USER_DATA_DOCS})`;
+}
+
+/** Of an erase with `--sessions`: it takes the records of the chosen chats, not what the project remembers for all of them. */
+const KEPT_BESIDE_CHATS = "what the project remembers for all its chats, with the same words in its other chats (--workspace-id <project> erases the whole project)";
+
+type ChatWords = typeof import("./chat-words-left.js");
+type TurnsErased = ReturnType<ChatWords["eraseTurns"]>;
+
+/** The records of past turns of the erased chats or user, and what else was typed there and is in local files (chat-words-left.ts). */
+interface PastTurns {
+  /** How many records an erase takes out. */
+  readonly matched: number;
+  erase(): TurnsErased;
+  /** For the answer: of a dry run without `erased`, of an erase with what {@link erase} did. */
+  lines(erased?: TurnsErased): string[];
+  fields(erased?: TurnsErased): JsonObject;
+  /** What is still there after the erase. `isIncomplete`: some of it is what the erase was to take. */
+  left(erased?: TurnsErased): { readonly fields: JsonObject; readonly text: (others: readonly string[]) => string | undefined; readonly isIncomplete: boolean };
+}
+
+/** Asked before the chats are erased: only they say whose a past turn is. */
+async function pastTurnsOf(selection: MemoryEraseSelection, records: readonly MemoryRecord[], transcripts: SelectedTranscripts | undefined, storePath: string): Promise<PastTurns> {
+  const [words, { restoreTranscript }] = await Promise.all([import("./chat-words-left.js"), import("./chat/session-controls.js")]);
+  const saved = transcripts?.records ?? [], store = transcripts === undefined ? undefined : path.dirname(path.resolve(transcripts.storePath));
+  // Sessions saved outside of a project's .omega (OMEGA_STATE_DIR) can be of any folder; those of this one lie under a hash of it.
+  const isHere = store === undefined || store.endsWith(path.join("projects", createHash("sha256").update(process.cwd()).digest("hex").slice(0, 16)));
+  const folder = isHere ? process.cwd() : /^(.*)[\\/]\.omega$/su.exec(store)?.[1];
+  const ownerOf = (record: SelectedTranscripts["records"][number]) => transcripts!.module.chatSessionOwner(record);
+  const chosen = new Set(saved.map(({ id }) => id)), stay = transcripts === undefined || saved.length === 0 ? [] : (await transcripts.module.listChatSessionRecords(transcripts.storePath)).filter(({ id }) => !chosen.has(id)).map(ownerOf);
+  /** The store masks a user name that looks like a key, so such a chat can be of any user. */
+  const isShared = ({ sessionId, userId }: ReturnType<typeof ownerOf>): boolean => stay.some((other) => other.sessionId === sessionId && (other.userId === userId || other.userId?.includes("[redacted") === true));
+  const erased: Parameters<typeof words.findChatWordsLeft>[0] = {
+    sessions: saved.map(ownerOf).map((of) => ({ ...of, isShared: isShared(of) })), userId: ownField(selection, "ownerId"),
+    typed: saved.flatMap((record) => words.typedIn(restoreTranscript(record))),
+    remembered: records.map(({ content }) => content),
+    workspaceRoot: folder, env: process.env, files: [path.join(path.dirname(path.resolve(storePath)), "trajectories.jsonl")]
+  };
+  // A past turn names no org, so an erase that keeps to one org takes none and does not mark any.
+  const goes = ownField(selection, "orgId") === undefined, matched = goes ? words.countTurns(erased) : 0;
+  const countWords = (count: number): string => (count === 1 ? "1 record of a past turn" : `${count} records of past turns`);
+  return {
+    matched,
+    erase: () => (goes ? words.eraseTurns(erased) : { erased: 0, goals: [], failed: [] }),
+    lines: (done) => (done === undefined
+      ? [...(matched > 0 ? [`  ${countWords(matched)}`] : []), ...(goes ? words.findChatWordsLeft(erased).unread : []).map(({ file, code }) => `  the records of past turns in ${shown(file)} cannot all be read (${code})`)]
+      : done.erased > 0 ? [`  ${countWords(done.erased)} erased`] : []),
+    fields: (done) => {
+      const all = Math.max(matched, done?.erased ?? 0);
+      return all === 0 ? {} : { trajectoriesMatched: all, trajectoriesErased: done?.erased ?? 0 };
+    },
+    left: (turnsErased) => {
+      const { marked, failed } = goes ? words.markErasedTurns(erased) : { marked: 0, failed: undefined };
+      const left = words.findChatWordsLeft({ ...erased, ...(turnsErased !== undefined ? { turnsErased } : {}) }), isOfUser = ownField(selection, "ownerId") !== undefined;
+      const recall = failed !== undefined
+        ? [`The records of past turns could not be marked (${failed}), so a new chat can still recall them until you delete them.`]
+        : !goes || left.turns + marked === 0 ? [] : [
+          `No chat recalls the past turns of ${isOfUser ? "this user in these files any more, in any project" : "these chats in these files any more"}.`,
+          "A chat with a --memory-store of its own has its past turns beside that file: erase again with --store for it.",
+          ...(left.unclearTurns > 0 ? ["Some of the records that may be of these chats may still be recalled."] : [])
+        ];
+      return {
+        fields: { ...words.chatWordsLeftFields(left), ...(marked > 0 ? { pastTurnsMarked: marked } : {}), ...(failed !== undefined ? { pastTurnsNotMarked: failed } : {}) },
+        text: (others) => { const said = [words.chatWordsLeftText(left, shown, others) ?? [], recall].flat().join(" "); return said === "" ? undefined : said; },
+        isIncomplete: goes && words.mayHoldErased(left)
+      };
+    }
+  };
 }
 
 // ---- the verified=false lines come from each receipt's own cause ----
@@ -688,4 +850,54 @@ function unverifiedHints(receipts: ReadonlyArray<Awaited<ReturnType<typeof verif
     ...(counts.log > 0 ? [`${counts.log} receipt(s) read verified=false: an operation-log entry in the erased record's place still names it or holds its text; re-check with omega memory delete <id> --erase`] : []),
     ...(counts.rest > 0 ? [`${counts.rest} receipt(s) read verified=false: each receipt names its cause; re-check with omega memory delete <id> --erase`] : [])
   ];
+}
+
+// ---- what a chat keeps of its user beside the memory records: saved plans, and lines that do not say who said them ----
+interface FilesOfUser {
+  readonly plans: import("./chat/plans-of-user.js").PlansOfUser;
+  readonly tasks: import("./chat/scheduler-store.js").TasksOfUser;
+  /** Why scheduled tasks are still there that {@link erase} was to take. */
+  tasksFailed(): string | undefined;
+  /** Erases the plans and the scheduled tasks with `--transcripts`; the answer has the plans that are still there. */
+  erase(): readonly string[];
+  /** For the answer: before the erase without `kept`, after it with what {@link erase} left. */
+  lines(kept?: readonly string[]): string[];
+  fields(kept?: readonly string[]): JsonObject;
+}
+
+async function filesOfUser(ownerId: string, transcripts: SelectedTranscripts | undefined, sessionStore: string | undefined, unclearLines: number): Promise<FilesOfUser> {
+  const { erasePlans, plansOfUser, projectOfChats } = await import("./chat/plans-of-user.js");
+  const store = path.resolve(transcripts?.storePath ?? sessionStore ?? ".omega/chat-sessions.json"), folder = projectOfChats(store), plans = plansOfUser(ownerId, folder, store);
+  const { files, unclear } = plans, goes = transcripts !== undefined;
+  // Asked before the chats are erased. An erase keeps both: a shared page was given to somebody, and an offloaded run may be running.
+  const { sessionEntryRule } = await import("./chat/session-entry-user.js"), isThere = (...file: string[]): boolean => existsSync(path.join(folder, ".omega", ...file));
+  const who = { userId: ownerId, sessionStorePath: store }, hers = sessionEntryRule(folder, who), everybodys = sessionEntryRule(folder, { ...who, userId: undefined });
+  const left = (entries: readonly import("./chat/session-entry-user.js").SessionEntry[]): number => entries.filter((entry) => hers(entry) !== "no" && everybodys(entry) !== "yes").length;
+  const shares = isThere("shares", "index.json") ? left((await import("./chat/share-surface.js")).listChatShares(folder)) : 0;
+  const runs = isThere("handoff-runs.json") ? left((await import("./chat/session-handoff.js")).fileSessionHandoffStore(folder).load().records) : 0;
+  const tasks = (await import("./chat/scheduler-store.js")).tasksOfUser(ownerId, folder); let erased: ReturnType<typeof tasks.erase> | undefined;
+  const taskWords = (count: number): string => `${count} scheduled task${count === 1 ? "" : "s"}`, tasksFailed = (): string | undefined => (!goes ? undefined : erased === undefined ? ownField(tasks, "unread") : ownField(erased, "failed"));
+  const name = (file: string): string => shown(path.relative(process.cwd(), file)), count = `${files.length} saved plan${files.length === 1 ? "" : "s"}`;
+  return {
+    plans, tasks, tasksFailed,
+    erase: () => { if (goes) erased = tasks.erase(); return goes ? erasePlans(files) : []; },
+    lines: (kept) => [
+      ...(erased !== undefined ? (erased.erased > 0 ? [`  ${taskWords(erased.erased)} erased`] : []) : tasks.count === 0 ? [] : goes ? [`  ${taskWords(tasks.count)}`] : [`still stored: ${taskWords(tasks.count)} of this user (add --transcripts to erase ${tasks.count === 1 ? "it" : "them"})`]),
+      ...(tasksFailed() === undefined ? [] : [`  the scheduled tasks in ${name(tasks.file)} ${erased === undefined ? "cannot be read" : "could not be erased"} (${tasksFailed()!})`]),
+      ...(files.length === 0 ? [] : !goes ? [`still stored: ${count} of this user (add --transcripts to erase ${files.length === 1 ? "it" : "them"})`] : kept === undefined ? files.map((file) => `  plan ${name(file)}`) : [`  ${files.length - kept.length} of ${count} erased`]),
+      ...(kept ?? []).map((file) => `  plan ${name(file)} NOT erased: the file could not be deleted`),
+      ...unclear.map((file) => `still stored: ${name(file)}, a plan that can be this user's. Nothing says who made it, and no chat uses it; delete the file to remove it`),
+      ...(unclearLines > 0 ? [`still stored: ${unclearLines} line${unclearLines === 1 ? "" : "s"} that a chat kept ("Remember ...") and that ${unclearLines === 1 ? "does" : "do"} not say who said ${unclearLines === 1 ? "it" : "them"}. No chat uses ${unclearLines === 1 ? "it" : "them"}; omega memory list shows ${unclearLines === 1 ? "it" : "them"}`] : []),
+      ...(shares > 0 ? [`still stored: ${shares} shared page${shares === 1 ? "" : "s"} that ${shares === 1 ? "is" : "are"} this user's or can be. .omega/shares/index.json has the id${shares === 1 ? "" : "s"}; /share revoke <id> in a chat takes one back`] : []),
+      ...(runs > 0 ? [`still stored: ${runs} offloaded run${runs === 1 ? "" : "s"} that ${runs === 1 ? "is" : "are"} this user's or can be, in .omega/handoff-runs.json`] : [])
+    ],
+    fields: (kept) => ({
+      ...(Math.max(tasks.count, erased?.erased ?? 0) === 0 ? {} : goes ? { scheduledTasksMatched: Math.max(tasks.count, erased?.erased ?? 0), scheduledTasksErased: erased?.erased ?? 0 } : { scheduledTasksLeft: tasks.count }),
+      ...(tasksFailed() === undefined ? {} : { scheduledTasksFailed: [{ file: name(tasks.file), code: tasksFailed()! }] }),
+      ...(files.length === 0 ? {} : !goes || kept === undefined ? { [goes ? "plansMatched" : "plansLeft"]: files.map(name) } : { plansErased: files.length - kept.length, ...(kept.length > 0 ? { plansFailed: kept.map(name) } : {}) }),
+      ...(unclear.length > 0 ? { plansUnclear: unclear.map(name) } : {}),
+      ...(unclearLines > 0 ? { linesUnclear: unclearLines } : {}),
+      ...(shares > 0 ? { sharesLeft: shares } : {}), ...(runs > 0 ? { offloadsLeft: runs } : {})
+    })
+  };
 }

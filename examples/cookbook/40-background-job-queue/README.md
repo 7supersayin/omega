@@ -57,7 +57,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/40-background-job-queue/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/40-background-job-queue/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/40-background-job-queue/index.mjs
 ```
 
@@ -66,7 +66,7 @@ Only the in-process agent changes: its answer comes from the live model. Its run
 
 <details><summary>Source</summary>
 
-The live model is capped at three calls at `examples/cookbook/40-background-job-queue/index.mjs:157`, and the runtime gets `maxTurns: 1` at `examples/cookbook/40-background-job-queue/index.mjs:166`. The answer-turn retry is at `packages/core/src/runtime.ts:6136-6148`. The CLI's provider kinds are at `packages/cli/src/cli-main.ts:7672-7739`.
+The live model is capped at three calls at `examples/cookbook/40-background-job-queue/index.mjs:157`, and the runtime gets `maxTurns: 1` at `examples/cookbook/40-background-job-queue/index.mjs:166`. The answer-turn retry is at `packages/core/src/runtime.ts:6229-6241`. The CLI's provider kinds are at `packages/cli/src/cli-main.ts:7926-8002`.
 
 </details>
 
@@ -127,7 +127,7 @@ The store is chosen by its path. A path ending in `.sqlite`, `.sqlite3` or `.db`
 
 <details><summary>Source</summary>
 
-`omega run --durable` submits or starts the run at `packages/cli/src/cli-main.ts:1538-1552`, and `submit` writes the `queued` record at `packages/core/src/runs.ts:791-797`. The store is picked at `packages/cli/src/run-stores.ts:16-20`, by the extension test at `packages/cli/src/delegated-work-artifact-store.ts:29-31`. The first-open retry is at `packages/core/src/sqlite.ts:2539-2552`.
+`omega run --durable` submits or starts the run at `packages/cli/src/cli-main.ts:1754-1766`, and `submit` writes the `queued` record at `packages/core/src/runs.ts:793-799`. The store is picked at `packages/cli/src/run-stores.ts:16-20`, by the extension test at `packages/cli/src/delegated-work-artifact-store.ts:29-31`. The first-open retry is at `packages/core/src/sqlite.ts:2545-2558`.
 
 </details>
 
@@ -161,13 +161,13 @@ The exit code tells a scheduler what happened, and `--json` prints the same verd
 
 - **0**: every drained run succeeded, or nothing was queued.
 - **1**: nothing was queued, and `--fail-on-idle` was passed.
-- **2**: a drained run failed. `failedRunIds` names it.
+- **2**: a drained run failed (`failedRunIds` names it), or a queued run waits for a worker that serves its model (`waitingRunIds`).
 
 With `--server <url>` instead of a run store, `omega worker` claims runs from an Omega server, which is part of the hosted Future AGI product, not included in the open-source packages. The `--run-store` worker shown here is open source.
 
 <details><summary>Source</summary>
 
-A claim is tried on each queued run, oldest first, at `packages/core/src/runs.ts:1239-1259`, with the order from `packages/core/src/sqlite.ts:1582-1587`. SQLite claims in a transaction at `packages/core/src/sqlite.ts:1626-1637`, and the JSON store under its lock at `packages/core/src/runs.ts:654-664`. The CLI sets the stop rules at `packages/cli/src/cli-main.ts:5937-5952` and `packages/cli/src/cli-main.ts:5989-5995`, and hands `--server` to the remote worker at `packages/cli/src/cli-main.ts:5910-5911`. The exit codes are at `packages/cli/src/worker-exit-code.ts:13-18`.
+A claim is tried on each queued run, oldest first, at `packages/core/src/runs.ts:1241-1261`, with the order from `packages/core/src/sqlite.ts:1582-1587`. SQLite claims in a transaction at `packages/core/src/sqlite.ts:1632-1643`, and the JSON store under its lock at `packages/core/src/runs.ts:656-666`. The CLI sets the stop rules at `packages/cli/src/cli-main.ts:6159-6176` and `packages/cli/src/cli-main.ts:6213-6219`, and hands `--server` to the remote worker at `packages/cli/src/cli-main.ts:6096-6099`. The exit codes are at `packages/cli/src/worker-exit-code.ts:13-18`.
 
 </details>
 
@@ -223,7 +223,7 @@ A running record counts as stale once its latest valid `updatedAt` or `startedAt
 
 <details><summary>Source</summary>
 
-Stale recovery is `recoverStaleRun` at `packages/core/src/runs.ts:1323-1377`, and the stale test is `isStaleRunning` at `packages/core/src/runs.ts:2118-2125`. The CLI's controller is built without a lease store at `packages/cli/src/cli-main.ts:5932-5936`. A completion from a superseded claim, or on a run whose status is not `running`, is refused at `packages/core/src/runs.ts:1271-1275`, and `dispatchClaimed` returns the stored record at `packages/core/src/runs.ts:930-1147`.
+Stale recovery is `recoverStaleRun` at `packages/core/src/runs.ts:1325-1379`, and the stale test is `isStaleRunning` at `packages/core/src/runs.ts:2130-2137`. The CLI's controller is built without a lease store at `packages/cli/src/cli-main.ts:6154-6158`. A completion from a superseded claim, or on a run whose status is not `running`, is refused at `packages/core/src/runs.ts:1273-1277`, and `dispatchClaimed` returns the stored record at `packages/core/src/runs.ts:932-1149`.
 
 </details>
 
@@ -281,7 +281,7 @@ See [DurableRunWorkerOptions](../../../docs/public-docs/orchestration/durable-ru
 
 <details><summary>Source</summary>
 
-The CLI's declared-tool stubs are described at `packages/core/src/project-capabilities.ts:7-23`. The worker loop and its stop rules are at `packages/core/src/runs.ts:1572-1601`, and the options at `packages/core/src/runs.ts:405-425`.
+The CLI's declared-tool stubs are described at `packages/core/src/project-capabilities.ts:7-23`. The worker loop and its stop rules are at `packages/core/src/runs.ts:1576-1613`, and the options at `packages/core/src/runs.ts:405-427`.
 
 </details>
 
@@ -293,7 +293,7 @@ The CLI's declared-tool stubs are described at `packages/core/src/project-capabi
 - after the `SIGKILL`, the run is `running` and assigned to `worker-a`, and a worker without the flag drains nothing and exits 0. A worker with `--recover-stale-after-ms 500` drains it to `succeeded`, with the recovery checkpoint and `recoveredByWorkerId: "worker-c"`. The model endpoint received two requests for that one run;
 - the in-process worker ran the queued run with `lookup_order` and its real result, the model was shown the ticket and the tool, and its second call had tools switched off;
 - a worker on an empty queue exits 0, or 1 with `--fail-on-idle`;
-- a run whose model the worker does not serve ends `failed` with `No provider is registered for model 'support-model'`, and the worker exits 2 with that run's id in `failedRunIds`;
+- a run whose model the worker does not serve stays `queued`, and the worker exits 2 with that run's id in `waitingRunIds`;
 - `pause` on a run whose model call is in flight records a request and leaves it `running`, `waitForInput` is refused, and the run still ends `succeeded` with its answer;
 - `node examples/cookbook/40-background-job-queue/index.mjs` exits 0 and prints the summary.
 
@@ -303,14 +303,14 @@ The CLI's declared-tool stubs are described at `packages/core/src/project-capabi
 > **Limits.**
 > - Recovery runs the agent again after its latest saved tool turn, so the model is called again and tools with side effects after that turn fire again ([details](../../../docs/public-docs/help/known-issues.md#stale-run-recovery-restarts-from-scratch)). For steps that must not repeat, journal them and make the external write idempotent (for example, pass the step's `idempotencyKey` to the system that takes the write), as in [42 · Payment saga](../42-payment-saga/README.md). A step interrupted mid-call runs again on re-drive after `claimLeaseMs`.
 > - Set `--recover-stale-after-ms` well above your longest run. A shorter threshold can take over a run that is still alive once its latest valid `updatedAt` or `startedAt` is that old, so it runs twice.
-> - `omega worker` serves one provider, `echo` unless you pass `--provider`. It still claims a run for another model, which then fails with `No provider is registered for model '…'`, and the worker exits 2. `omega run --backend <name>` queues the run with that backend's model id, and `omega worker` has no `--backend` flag.
+> - `omega worker` serves one provider, `echo` unless you pass `--provider`. It leaves a run for another model in the queue, names the command that serves it on stderr, and exits 2. `omega run --backend <name>` queues the run with that backend's model id, and `omega worker` has no `--backend` flag.
 > - `omega worker` sets no deadline on a run. From code, give the controller `maxRunDurationMs` or a run `maxDurationMs`. `waitForInput` refuses a running run. `pause` records a request that a run honours at its next committed tool turn, so a run like these that answers first finishes anyway. The request belongs to that claim: if stale recovery or retry requeues the run first, the next claim ignores it ([details](../../../docs/public-docs/help/known-issues.md#a-running-run-pauses-only-in-an-epoch-the-controller-runs)). `cancel` aborts it instead: at once in the process running it, at that worker's next heartbeat from another ([details](../../../docs/public-docs/orchestration/durable-runs.md#durable-runs-and-workers)).
 > - `--idle-timeout-ms` counts from when the worker started, not from its last run. With `--watch` and no timeout, a worker never stops on its own.
 > - The run store keeps each ticket and answer as plain text ([details](../../../docs/public-docs/help/known-issues.md#plain-text-run-stores)).
 
 <details><summary>Source</summary>
 
-`omega run --backend` replaces the spec's model at `packages/cli/src/cli-main.ts:1476-1490`. A running run is refused by `waitForInput` at `packages/core/src/runs.ts:2235-2241`, `pause` records the request at `packages/core/src/runs.ts:1400-1427`, and `cancel` writes the record and stops a run this controller is running at `packages/core/src/runs.ts:1504-1512`. The late completion is refused at `packages/core/src/runs.ts:1271-1275`. The idle timeout counts from the worker's start at `packages/core/src/runs.ts:1592-1595`.
+`omega run --backend` replaces the spec's model at `packages/cli/src/cli-main.ts:1645-1658`. A running run is refused by `waitForInput` at `packages/core/src/runs.ts:2247-2253`, `pause` records the request at `packages/core/src/runs.ts:1402-1429`, and `cancel` writes the record and stops a run this controller is running at `packages/core/src/runs.ts:1506-1514`. The late completion is refused at `packages/core/src/runs.ts:1273-1277`. The idle timeout counts from the worker's start at `packages/core/src/runs.ts:1604-1607`.
 
 </details>
 

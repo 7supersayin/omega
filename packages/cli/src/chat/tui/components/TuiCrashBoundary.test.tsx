@@ -14,14 +14,15 @@ const savedForceColor = vi.hoisted(() => {
 });
 
 import { render } from "ink-testing-library";
-import { defaultTuiTheme, lightTuiTheme, neutralTuiTheme, plainTuiTheme, setAutoThemeBackground } from "../theme.js";
-import { TuiCrashBoundary } from "./TuiCrashBoundary.js";
+import { defaultTuiTheme, lightTuiTheme, neutralTuiTheme, plainTuiTheme, readableOnThisTerminal, setAutoThemeBackground } from "../theme.js";
+import { crashWayBackIs, TuiCrashBoundary } from "./TuiCrashBoundary.js";
 
 const SECRET = "sk-ant-crash-boundary-secret-424242";
 const ESC = String.fromCharCode(27);
 
 const homes: string[] = [];
 afterEach(() => {
+  crashWayBackIs(() => undefined);
   setAutoThemeBackground(undefined);
   vi.restoreAllMocks();
 });
@@ -54,7 +55,7 @@ function crashFrame(props: { readonly theme?: typeof defaultTuiTheme; readonly e
     </TuiCrashBoundary>
   );
   const frame = lastFrame() ?? "";
-  expect(frame).toContain("omega chat crashed");
+  expect(frame).toContain("Omega broke off");
   return frame;
 }
 
@@ -102,8 +103,8 @@ describe("TuiCrashBoundary (audit: a render crash must show a card, not vanish i
       </TuiCrashBoundary>
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("omega chat crashed");
-    expect(frame).toContain("internal error");
+    expect(frame).toContain("Omega broke off");
+    expect(frame).toContain("a fault in Omega");
     expect(frame).toContain("/bug");
     expect(frame).toContain("[TUI-CRASH-001]");
     expect(frame).toContain("kaboom while painting");
@@ -113,6 +114,20 @@ describe("TuiCrashBoundary (audit: a render crash must show a card, not vanish i
     const detail = onCrash.mock.calls[0]![0] as string;
     expect(detail).toContain("kaboom while painting");
     expect(detail).not.toContain(SECRET);
+  });
+
+  it("names the command for this very chat, last, and only when something of it is saved", () => {
+    const command = "To go on with this chat: omega chat --session chat-7";
+    crashWayBackIs(() => command);
+    const saved = crashFrame({ env: { NO_COLOR: "1", OMEGA_HOME: omegaHome() } }).replace(/\x1b\[[0-9;]*m/gu, "");
+    expect(saved.trimEnd().endsWith(command)).toBe(true);
+    expect(saved).not.toContain("omega -c");
+    for (const read of [() => undefined, () => { throw new Error("no answer"); }]) {
+      crashWayBackIs(read);
+      const frame = crashFrame({ env: { NO_COLOR: "1", OMEGA_HOME: omegaHome() } });
+      expect(frame).toContain("Start omega again.");
+      expect(frame).not.toMatch(/omega -c|--session/u);
+    }
   });
 
   it("remounts the presentation once, keeps the first crash recoverable, and makes the next crash terminal", () => {
@@ -128,6 +143,8 @@ describe("TuiCrashBoundary (audit: a render crash must show a card, not vanish i
     const onCrash = vi.fn((_detail: string, _error: unknown, recoverable?: boolean) => {
       if (recoverable) allowRecovery = true;
     });
+    const wayBack = vi.fn(() => "To go on with this chat: omega chat --session chat-7");
+    crashWayBackIs(wayBack);
     const env = { OMEGA_HOME: omegaHome() };
     const app = render(
       <TuiCrashBoundary recoverOnce onCrash={onCrash} env={env}>
@@ -135,28 +152,30 @@ describe("TuiCrashBoundary (audit: a render crash must show a card, not vanish i
       </TuiCrashBoundary>
     );
 
-    expect(app.lastFrame() ?? "").toContain("reloaded after render error");
+    expect(app.lastFrame() ?? "").toContain("The screen was drawn again after a fault in Omega.");
     expect(app.lastFrame() ?? "").toContain("presentation recovered");
     expect(onCrash).toHaveBeenNthCalledWith(1, expect.stringContaining("first paint failed"), expect.any(Error), true);
 
+    expect(wayBack).not.toHaveBeenCalled(); // the chat goes on, and the question would close its counts
     throwAgain = true;
     app.rerender(
       <TuiCrashBoundary recoverOnce onCrash={onCrash} env={env}>
         <Crashable />
       </TuiCrashBoundary>
     );
-    expect(app.lastFrame() ?? "").toContain("omega chat crashed");
+    expect(app.lastFrame() ?? "").toContain("Omega broke off");
     expect(app.lastFrame() ?? "").toContain("second paint failed");
+    expect(app.lastFrame() ?? "").toContain("omega chat --session chat-7");
     expect(onCrash).toHaveBeenNthCalledWith(2, expect.stringContaining("second paint failed"), expect.any(Error), false);
     app.unmount();
   });
 });
 
 describe("the crash card honours NO_COLOR and `/theme plain`", () => {
-  it("under NO_COLOR it writes no colour SGR, even when handed a colour palette: the ✗ glyph and bold carry it", () => {
+  it("under NO_COLOR it writes no colour SGR, even when handed a colour palette: the word and bold carry it", () => {
     const frame = crashFrame({ theme: defaultTuiTheme, env: { NO_COLOR: "1", OMEGA_HOME: omegaHome({ theme: "color" }) } });
     expect(colourCodes(frame)).toEqual([]); // was [31, 39, 31, 39, …]: a hard-coded red border and title
-    expect(frame).toContain("✗ omega chat crashed");
+    expect(frame.replace(/\x1b\[[0-9;]*m/gu, "")).toContain("Stopped    Omega broke off");
     expect(sgrRuns(frame).flat()).toContain(1); // bold
   });
 
@@ -164,7 +183,7 @@ describe("the crash card honours NO_COLOR and `/theme plain`", () => {
     expect(colourCodes(crashFrame({ theme: plainTuiTheme, env: { OMEGA_HOME: omegaHome() } }))).toEqual([]);
     const saved = crashFrame({ env: { OMEGA_HOME: omegaHome({ theme: "plain" }) } });
     expect(colourCodes(saved)).toEqual([]);
-    expect(saved).toContain("✗ omega chat crashed");
+    expect(saved.replace(/\x1b\[[0-9;]*m/gu, "")).toContain("Stopped    Omega broke off");
   });
 
   it("with `/access on` saved (the plain theme and the mono skin) it writes no colour SGR", () => {
@@ -186,7 +205,7 @@ describe("the crash card honours NO_COLOR and `/theme plain`", () => {
     // A fresh install opens on `auto`: with the background unknown, that is the neutral palette.
     setAutoThemeBackground(undefined);
     const fresh = crashFrame({ env: { OMEGA_HOME: omegaHome() } });
-    expect(fresh).toContain(fg(neutralTuiTheme.danger));
+    expect(fresh).toContain(fg(readableOnThisTerminal(neutralTuiTheme).danger));
     expect(colourCodes(fresh)).not.toContain(31);
   });
 
@@ -206,7 +225,7 @@ describe("the crash card honours NO_COLOR and `/theme plain`", () => {
       expect(light, kind).toContain(fg(lightTuiTheme.danger));
       setAutoThemeBackground(undefined);
       const unknown = crashFrame({ env: { OMEGA_HOME: brokenHome(kind) } });
-      expect(unknown, kind).toContain(fg(neutralTuiTheme.danger));
+      expect(unknown, kind).toContain(fg(readableOnThisTerminal(neutralTuiTheme).danger));
       expect(colourCodes(unknown), kind).not.toEqual([]); // not the plain palette
     }
   });

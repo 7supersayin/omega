@@ -519,6 +519,8 @@ interface AgentContractSandbox {
     readonly secretEnv?: readonly string[] | undefined;
     // (undocumented)
     readonly timeoutMs?: number | undefined;
+    // (undocumented)
+    readonly trustedCommandLines?: readonly string[] | undefined;
 }
 
 // @public (undocumented)
@@ -1082,10 +1084,15 @@ interface SandboxNetworkNoneHostReport {
 }
 
 // @public
+type SandboxOutputEncoding = "utf8" | "cp437" | "cp850" | "windows-1252";
+
+// @public
 interface SandboxPolicy {
     readonly commandAllowlist?: string[];
     readonly commandDenylist?: string[];
     readonly containerWorkspaceRoot?: string;
+    readonly dockerNetwork?: string;
+    readonly dockerSocket?: "host";
     readonly egressAllowlist?: readonly string[];
     readonly env?: Record<string, string>;
     readonly image?: string;
@@ -1093,10 +1100,12 @@ interface SandboxPolicy {
     readonly maxOutputBytes?: number;
     readonly mode: "none" | "local" | "docker" | "remote";
     readonly network?: "none" | "egress" | "full";
+    readonly outputEncoding?: SandboxOutputEncoding;
     readonly provider?: string;
     readonly root?: string;
     readonly secretEnv?: string[];
     readonly timeoutMs?: number;
+    readonly trustedCommandLines?: string[];
 }
 
 // @public
@@ -1214,6 +1223,9 @@ interface ToolCall {
     readonly providerMetadata?: JsonValue;
 }
 
+// @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
 // @public (undocumented)
 type ToolName = string;
 
@@ -1247,6 +1259,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)

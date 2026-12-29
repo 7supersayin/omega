@@ -30,7 +30,7 @@ The CLI package is `@future-agi/omega`. In this checkout-based section, `omega` 
 
 <!-- output-of: node packages/cli/dist/index.js --version -->
 ```text
-1.9.0
+1.16.0
 ```
 
 The CLI dispatches <!-- n: cli-families -->83<!-- /n --> command families. `omega help --all` lists the public ones, `omega <command> --help` prints every option of one command, and the [CLI reference](../reference/cli.md) documents each family.
@@ -41,7 +41,8 @@ For running `omega` in scripts and CI or talking to an agent with `chat` and `we
 
 | Command | What it does |
 | --- | --- |
-| `omega setup` | A guided first run: finds a credential you already have (a stored one, or a vendor's API-key variable), and otherwise asks for an API key and stores it |
+| `omega` | Opens the chat, as `omega chat` does. `omega "fix the failing test"` opens it and sends that message, and the flags of the chat need no `chat`: `omega --continue`. In a pipe and in CI it prints where to begin |
+| `omega setup` | A guided first run: finds a credential you already have (a stored one, or a vendor's API-key variable), and otherwise shows the ways to connect a model as a list to pick from |
 | `omega login <vendor> --api-key` | Stores an API key for one vendor. Pass the key with `--key <value>`, or run it in a terminal to be prompted (without a TTY and without `--key` it exits with "No API key provided"). The vendors include `anthropic`, `openai`, `google`, `groq`, `openrouter`, `xai`, `deepseek` and `mistral` |
 | `omega login claude` | Opens the Anthropic Console's API-keys page in your browser, then stores the key you create there (metered). Without a terminal it stores nothing and names the page |
 | `omega login --reuse` | Checks that Claude Code (`claude`) is installed and signed in (`claude auth status --json`, launching `claude auth login --claudeai` when interactive) for `omega chat --backend claude-code` and `omega code-worker chat --provider claude-code`. Reads no Claude credential and stores nothing |
@@ -54,7 +55,7 @@ Stored credentials go to `~/.omega/connect.json`, readable only by you. The CLI'
 
 <details><summary>Source</summary>
 
-Credentials are written with mode `0600` in a `0700` directory (`packages/cli/src/connect/store.ts:129-132`). The ChatGPT subscription paths go through one acknowledgment gate, which refuses when there is no terminal to ask on (`packages/cli/src/auth-command.ts:1106-1135`, `packages/cli/src/auth-command.ts:1078-1082`). The Claude routes need no acknowledgment: `omega login claude` reads a key (`packages/cli/src/auth-claude-routes.ts:69-95`), and `omega login --reuse` stores nothing (`packages/cli/src/auth-claude-routes.ts:81-97`).
+Credentials are written with mode `0600` in a `0700` directory (`packages/cli/src/connect/store.ts:140-143`). The ChatGPT subscription paths go through one acknowledgment gate, which refuses when there is no terminal to ask on (`packages/cli/src/auth-command.ts:2262-2291`, `packages/cli/src/auth-command.ts:2234-2238`). The Claude routes need no acknowledgment: `omega login claude` reads a key (`packages/cli/src/auth-claude-routes.ts:69-90`), and `omega login --reuse` stores nothing (`packages/cli/src/auth-claude-routes.ts:97-128`).
 
 </details>
 
@@ -78,7 +79,7 @@ If a `greeter` folder from [Project structure](project-structure.md) is still th
 
 - `omega init` scaffolds a project; `--sandbox local|docker|none|auto` chooses the sandbox its spec asks for.
 - `omega validate` checks the spec against the schema, `omega run` runs it once, and `omega eval` scores it against a suite. Each exits 1 on a failure, so a CI job can gate on it.
-- `omega run` runs on the built-in `echo` model, which answers with its input and needs no key. A spec that names another model is refused (`omega run: no provider for model openai:gpt-4o-mini; pass --backend openai --model gpt-4o-mini, or set the spec's model to echo for a local check.`) unless you pass `--backend <vendor>`, which resolves the vendor the way `omega chat --backend` does.
+- `omega run` runs on the built-in `echo` model, which answers with its input and needs no key. A spec that names another model is refused (`omega run: no provider for model openai:gpt-6-luna; pass --backend openai --model gpt-6-luna, or set the spec's model to echo for a local check.`) unless you pass `--backend <vendor>`, which resolves the vendor the way `omega chat --backend` does.
 - `omega run` refuses a flag it does not read with exit code 2, and reads `--policy=release` as `--policy release`. When a flag it reads is within two edits of the one you typed (three if you typed more than eight characters, dashes included), the message names the nearest: `--polcy` gets "did you mean --policy?".
 - A flag that takes a value needs one. Given last, followed by a token that starts with `--` (another flag, or `--`), or written `--policy=` with nothing after the `=`, it exits 2 with `omega run: --policy needs a value.` and nothing runs. An empty value, `--flag ""` or `--flag=`, is refused the same way. Write a value that starts with `--` as `--input=--value`. `omega release` and `omega memory list` check their flags the same way.
 - `omega run` resolves a relative sandbox `root` against the spec file's folder.
@@ -88,7 +89,7 @@ If a `greeter` folder from [Project structure](project-structure.md) is still th
 
 <details><summary>Source</summary>
 
-`omega run` registers only the echo provider, and resolves a real one only with `--backend` (`packages/cli/src/cli-main.ts:1471-1490`). Its flags are checked against `RUN_FLAG_TABLE` (`packages/cli/src/strict-flag-tables.ts:10-38`, `packages/cli/src/run-spec-file.ts:9-19`); the sandbox root is prepared at `packages/cli/src/run-spec-file.ts:102-119`, and tool results are screened at `packages/cli/src/cli-main.ts:1525`.
+`omega run` registers only the echo provider, and resolves a real one only with `--backend` (`packages/cli/src/cli-main.ts:1520-1539`). Its flags are checked against `RUN_FLAG_TABLE` (`packages/cli/src/strict-flag-tables.ts:10-38`, `packages/cli/src/run-spec-file.ts:9-19`); the sandbox root is prepared at `packages/cli/src/run-spec-file.ts:102-119`, and tool results are screened at `packages/cli/src/cli-main.ts:1574`.
 
 </details>
 

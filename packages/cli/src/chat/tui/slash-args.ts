@@ -23,6 +23,7 @@ import { SPINNER_STYLE_NAMES, TUI_THEME_NAMES } from "./theme.js";
 import { TUI_THEME_OPERATOR_GLOSSES } from "./theme-operator-copy.js";
 import { SKIN_NAMES } from "./skin.js";
 import { MOTION_LEVELS } from "./motion.js";
+import { isOwnSlashCommand } from "./slash-newer-commands.js";
 import { fuzzyMatch, prefixPositions } from "./slash-fuzzy.js";
 
 export interface SlashArgChoice {
@@ -101,10 +102,10 @@ const THEME_CHOICES: readonly SlashArgChoice[] = TUI_THEME_NAMES.map((name) => (
 }));
 
 const MODE_CHOICES: readonly SlashArgChoice[] = [
-  { value: "default", summary: "balanced permissions" },
-  { value: "auto-edit", summary: "edit autonomously within normal gates" },
-  { value: "plan", summary: "plan before taking actions" },
-  { value: "full-access", summary: "maximum local autonomy under configured safety", fillFirst: true }
+  { value: "default", summary: "asks before edits and most commands" },
+  { value: "auto-edit", summary: "edits without asking" },
+  { value: "plan", summary: "only plans, changes nothing" },
+  { value: "full-access", summary: "rarely asks", fillFirst: true }
 ];
 
 // Exactly the sources import-config.ts `detectImportSources` can actually read — nothing else is offered.
@@ -149,6 +150,13 @@ const ACCESS_CHOICES: readonly SlashArgChoice[] = [
   { value: "status", summary: "show whether the calm profile is on" }
 ];
 
+// slash.ts `/ime`: on / off / status.
+const IME_CHOICES: readonly SlashArgChoice[] = [
+  { value: "on", summary: "keep IME candidate windows at the input caret" },
+  { value: "off", summary: "hide the terminal cursor at the input caret" },
+  { value: "status", summary: "show whether the IME cursor is on" }
+];
+
 // slash.ts `resolveTuiClearWords`: the canonical word of each form (synonyms still work when typed).
 const CLEAR_CHOICES: readonly SlashArgChoice[] = [
   { value: "screen", summary: "clear this view; the conversation is kept (the default)" },
@@ -164,6 +172,7 @@ const SLASH_ARG_CHOICES: Record<string, readonly SlashArgChoice[]> = {
   // The whole ladder, for a surface that does not know the model. The full-screen terminal replaces it with
   // the CURRENT model's own levels (effort-slash-args.ts), so it never offers a level the model lacks.
   "/effort": [
+    { value: "off", summary: "disable reasoning; send no effort setting" },
     { value: "low", summary: "least native reasoning" },
     { value: "medium", summary: "default native reasoning" },
     { value: "high", summary: "strong native reasoning" },
@@ -183,9 +192,9 @@ const SLASH_ARG_CHOICES: Record<string, readonly SlashArgChoice[]> = {
   "/societymode": SOCIETY_MODE_CHOICES,
   "/society_mode": SOCIETY_MODE_CHOICES,
   "/fast": [
-    { value: "on", summary: "fast tier on where the model has one (else low effort)" },
+    { value: "on", summary: "faster answers, on every model that can" },
     { value: "off", summary: "standard speed" },
-    { value: "status", summary: "show current state" }
+    { value: "status", summary: "show the speed of now" }
   ],
   "/indicator": INDICATOR_CHOICES,
   "/spinner": INDICATOR_CHOICES,
@@ -195,6 +204,8 @@ const SLASH_ARG_CHOICES: Record<string, readonly SlashArgChoice[]> = {
   "/motion": MOTION_CHOICES,
   "/animation": MOTION_CHOICES,
   "/vim": VIM_CHOICES,
+  "/ime": IME_CHOICES,
+  "/hardware-cursor": IME_CHOICES,
   "/access": ACCESS_CHOICES,
   "/accessibility": ACCESS_CHOICES,
   "/clear": CLEAR_CHOICES,
@@ -267,9 +278,32 @@ export function slashArgSourcesWithOverrides(
   return source;
 }
 
+/** What of each command is in use now, for the commands whose values are settings. */
+export function slashArgInUse(
+  command: string,
+  now: { readonly effort?: string | undefined; readonly mode?: string | undefined; readonly model?: string | undefined; readonly theme?: string | undefined; readonly vim: boolean },
+): string | undefined {
+  switch (command) {
+    case "/effort":
+      return now.effort;
+    case "/mode":
+    case "/permission-mode":
+      return now.mode;
+    case "/model":
+      return now.model;
+    case "/theme":
+      return now.theme;
+    case "/vim":
+      return now.vim ? "on" : "off";
+    default:
+      return undefined;
+  }
+}
+
 /** All choices for a command (empty when the command has no picker). */
 export function slashArgChoices(command: string, sources?: SlashArgSources): readonly SlashArgChoice[] {
   const key = command.toLowerCase();
+  if (isOwnSlashCommand(key, true)) return []; // the values are the built-in's
   return sources?.(key) ?? SLASH_ARG_CHOICES[key] ?? [];
 }
 

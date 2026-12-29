@@ -1,4 +1,5 @@
-import stringWidth from "string-width";
+import { stripVTControlCharacters } from "node:util";
+import { cellWidth, headOf } from "./cell-width.js";
 import { chatOutputColumns } from "./terminal-io.js";
 import type { ChatCommandIo } from "./types.js";
 import { writeOut } from "./utils.js";
@@ -6,7 +7,6 @@ import { BRAILLE_SPINNER_FRAMES, chatStyle, resolveChatColor } from "./theme.js"
 
 // Premium braille spinner (modern CLI standard), replacing the old ASCII `- \ | /`.
 const ACTIVITY_FRAMES = BRAILLE_SPINNER_FRAMES;
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const DEFAULT_INTERRUPT_HINT = "Ctrl-C, /stop, or /cancel to interrupt";
 const ACTIVE_INPUT_HINT = "input: text queues next; command slash drains after turn";
 const FIRST_RESPONSE_HINT = "first response can take a moment";
@@ -30,6 +30,10 @@ export interface ChatActivityIndicatorInput {
   readonly intervalMs?: number;
   readonly maxWidth?: number;
   readonly now?: () => number;
+  /** Read at each paint: a label to show in place of `label` while it answers one. */
+  readonly labelNow?: () => string | undefined;
+  /** Platform override for terminal-reflow detection (defaults to `process.platform`). */
+  readonly platform?: NodeJS.Platform;
 }
 
 export interface ChatActivityIndicator {
@@ -83,6 +87,11 @@ function paintFor(io: ChatCommandIo): ChatActivityPaint {
   return paint;
 }
 
+/** `copy` writes to the same terminal as `output`, so a question on one of them pauses the row of the other too. */
+export function sharesTerminal(copy: object, output: NonNullable<ChatCommandIo["stdout"]>): void {
+  activityPaint.set(copy, paintFor({ stdout: output }));
+}
+
 /** Clear transient paint before a card takes input. The idempotent return value resumes painting.
  * Nested approvals share the pause; starts, label updates and stops cannot repaint their input row.
  */
@@ -100,42 +109,118 @@ export function pauseChatActivity(io: ChatCommandIo): () => void {
   };
 }
 
+/** Whether the terminal reflows existing lines onto extra physical rows when narrowed. */
+export function terminalWrapsOnNarrow(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform === "win32") return false;
+  if (env.STY && !env.TMUX) return false;
+  return (
+    env.TMUX !== undefined ||
+    env.VTE_VERSION !== undefined ||
+    env.KITTY_WINDOW_ID !== undefined ||
+    env.ALACRITTY_WINDOW_ID !== undefined ||
+    /^(?:iTerm\.app|Apple_Terminal|WezTerm|ghostty|vscode)$/iu.test(env.TERM_PROGRAM ?? "") ||
+    /^xterm-(?:kitty|ghostty)$/u.test(env.TERM ?? "")
+  );
+}
+
+function chatOutputRows(io: ChatCommandIo): number | undefined {
+  const stdout = io.stdout as { readonly rows?: unknown } | undefined;
+  if (typeof stdout?.rows === "number" && Number.isFinite(stdout.rows) && stdout.rows > 0) {
+    return Math.floor(stdout.rows);
+  }
+  const fallback = process.stdout.rows;
+  return typeof fallback === "number" && Number.isFinite(fallback) && fallback > 0
+    ? Math.floor(fallback)
+    : undefined;
+}
+
 export function createChatActivityIndicator(input: ChatActivityIndicatorInput): ChatActivityIndicator {
   const paint = paintFor(input.io);
   let active = false;
   let rendered = false;
+  let renderedCells = 0;
   let frameIndex = 0;
   let startedAt = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let unlistenResize: (() => void) | undefined;
   const now = input.now ?? (() => Date.now());
   let label = input.label;
   let state = input.state;
   let hint = input.hint;
 
+  /**
+   * When a reflowing terminal narrows while a single-line activity row is on screen, that row wraps onto
+   * extra physical rows and `\r\x1b[K` alone leaves the wrapped head stranded above. Step up over only the
+   * rows our previous frame wrapped into and clear them before rewriting or clearing.
+   */
+  const rewindWrappedPrefix = (columns: number | undefined): string => {
+    if (
+      !rendered ||
+      columns === undefined ||
+      columns <= 0 ||
+      renderedCells <= columns ||
+      !terminalWrapsOnNarrow(input.io.env, input.platform)
+    ) {
+      return "";
+    }
+    const maxUp = Math.max(0, (chatOutputRows(input.io) ?? 24) - 1);
+    const extraRows = Math.min(Math.ceil(renderedCells / columns) - 1, maxUp);
+    return extraRows > 0 ? `\r\u001b[2K${"\u001b[1A\u001b[2K".repeat(extraRows)}` : "";
+  };
+
   const clearFrame = (): void => {
     if (!rendered) return;
+    const columns = chatOutputColumns(input.io);
+    const rewind = rewindWrappedPrefix(columns);
     rendered = false;
-    const indent = "  ".slice(0, Math.max(0, chatOutputColumns(input.io) ?? 2));
-    writeOut(input.io, `\r${indent}\u001b[K`);
+    renderedCells = 0;
+    const indent = "  ".slice(0, Math.max(0, columns ?? 2));
+    // It ends on the indent, not on the erase's own "K": the output mask holds back a letter at the end of a write (a key could
+    // start there), and the next text, often on stderr, would land inside the half-written escape and lose its first letter.
+    writeOut(input.io, `${rewind}\r${indent}\u001b[K\r${indent}`);
   };
 
   const render = (): void => {
     if (!active || !input.enabled || paint.pauses > 0) {
       return;
     }
-    rendered = true;
     const columns = chatOutputColumns(input.io);
+    const rewind = rewindWrappedPrefix(columns);
     const maxWidth = input.maxWidth === undefined || input.maxWidth <= 0 ? columns : Math.min(input.maxWidth, columns ?? input.maxWidth);
-    writeOut(input.io, renderChatActivityFrame({
+    const frame = renderChatActivityFrame({
       frame: ACTIVITY_FRAMES[frameIndex % ACTIVITY_FRAMES.length]!,
-      label,
+      label: input.labelNow?.() ?? label,
       ...(state !== undefined ? { state } : {}),
       elapsedMs: Math.max(0, now() - startedAt),
       ...(hint !== undefined ? { hint } : {}),
       ...(maxWidth !== undefined ? { maxWidth } : {}),
       color: resolveChatColor(input.io)
-    }));
+    });
+    rendered = true;
+    renderedCells = visibleFrameCells(frame);
+    writeOut(input.io, `${rewind}${frame}`);
     frameIndex += 1;
+  };
+
+  const onResize = (): void => {
+    if (active && rendered) render();
+  };
+
+  const listenResize = (): void => {
+    const out = (input.io.stdout ?? process.stdout) as {
+      readonly on?: (event: string, listener: () => void) => unknown;
+      readonly off?: (event: string, listener: () => void) => unknown;
+      readonly removeListener?: (event: string, listener: () => void) => unknown;
+    };
+    if (typeof out.on !== "function") return;
+    out.on("resize", onResize);
+    unlistenResize = () => {
+      if (typeof out.off === "function") out.off("resize", onResize);
+      else if (typeof out.removeListener === "function") out.removeListener("resize", onResize);
+    };
   };
 
   return {
@@ -147,11 +232,12 @@ export function createChatActivityIndicator(input: ChatActivityIndicatorInput): 
       render();
     },
     start(): void {
-      if (!input.enabled || active) {
+      if (!input.enabled || active || (input.io.env ?? process.env).TERM?.trim().toLowerCase() === "dumb") {
         return;
       }
       active = true;
       paint.clearFrames.add(clearFrame);
+      listenResize();
       startedAt = now();
       render();
       timer = setInterval(render, input.intervalMs ?? 120);
@@ -162,11 +248,17 @@ export function createChatActivityIndicator(input: ChatActivityIndicatorInput): 
         clearInterval(timer);
         timer = undefined;
       }
+      unlistenResize?.();
+      unlistenResize = undefined;
       active = false;
       clearFrame();
       paint.clearFrames.delete(clearFrame);
     }
   };
+}
+
+function visibleFrameCells(frame: string): number {
+  return cellWidth(stripVTControlCharacters(frame).replace(/^\r/, ""));
 }
 
 export function renderChatActivityFrame(input: {
@@ -318,18 +410,10 @@ function formatElapsed(ms: number): string {
 }
 
 function truncateActivityLine(line: string, maxWidth: number | undefined): string {
-  if (maxWidth === undefined || stringWidth(line) <= maxWidth) return line;
+  if (maxWidth === undefined || cellWidth(line) <= maxWidth) return line;
   if (maxWidth <= 0) return "";
   const suffix = maxWidth <= 3 ? "" : "...";
-  let left = maxWidth - suffix.length;
-  let prefix = "";
-  for (const { segment } of GRAPHEMES.segment(line)) {
-    const width = stringWidth(segment);
-    if (width > left) break;
-    left -= width;
-    prefix += segment;
-  }
-  return prefix + suffix;
+  return headOf(line, maxWidth - suffix.length) + suffix;
 }
 
 function activityAttemptHint(input: Pick<ChatActivityDescriptorInput, "attempt" | "maxAttempts">): string | undefined {
@@ -337,7 +421,7 @@ function activityAttemptHint(input: Pick<ChatActivityDescriptorInput, "attempt" 
     return undefined;
   }
   if (input.maxAttempts !== undefined) {
-    return `attempt=${input.attempt}/${input.maxAttempts}`;
+    return `attempt=${input.attempt}/${Math.max(input.attempt ?? 1, input.maxAttempts)}`;
   }
   return `attempt=${input.attempt}`;
 }

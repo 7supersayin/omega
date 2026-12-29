@@ -30,7 +30,7 @@ test("check that it works: the worker drains the queued run, state stays in .ome
   assert.equal(serve!.stderr.trim(), `omega serve needs a bearer token. Give it with --token-file <path> (or --token-file <path> --create-token-file to make one) or the OMEGA_SERVE_TOKEN variable. A token is 32 random bytes in base64url, for example: node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`);
 });
 
-test("a worker whose provider id is not the spec's model fails the run with a contract error", (t) => {
+test("a worker whose provider id is not the spec's model leaves the run queued and names the command that serves it", (t) => {
   const ops = new OpsSession();
   t.after(() => ops.dispose());
   writeFileSync(join(ops.dir, "omega.agent.json"), JSON.stringify(SPEC));
@@ -40,7 +40,10 @@ test("a worker whose provider id is not the spec's model fails the run with a co
       "--provider chat-completions --max-runs 1"
   );
   assert.equal(worker.status, 2);
-  assert.match(worker.stdout, /Agent contract blocked:\n\$\.model: No provider is registered for model 'echo'\./);
+  assert.match(worker.stderr, /queued run \S+ needs model 'echo', and this worker has no provider for it/);
+  const served = ops.sh("omega worker --run-store .omega/runs.sqlite --max-runs 1");
+  assert.equal(served.status, 0);
+  assert.match(served.stdout, /: succeeded/);
   const missing = ops.sh("omega worker --run-store .omega/runs.sqlite --provider chat-completions --max-runs 1");
   assert.equal(missing.status, 1);
   assert.match(`${missing.stdout}${missing.stderr}`, /Missing --base-url or OMEGA_MODEL_BASE_URL for chat-completions provider\./);
@@ -51,7 +54,9 @@ test("the commands that need a server refuse or ask for --server in the public C
   const ops = new OpsSession();
   t.after(() => ops.dispose());
   const refused = "is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not included in the open-source packages.";
-  for (const command of ["omega personal start"]) {
+  const personalRow = PAGE.split("\n").find((line) => line.startsWith("| `omega personal start`"));
+  assert.ok(personalRow, "the page lists omega personal start");
+  for (const [, command = ""] of personalRow.split("|")[1]!.matchAll(/`([^`]+)`/g)) {
     const run = ops.sh(command);
     assert.equal(run.status, 1, command);
     assert.ok(run.stderr.includes(refused), command);

@@ -10,6 +10,7 @@ import {
   type ModelResponse,
   type RunInput,
   type RunOutput,
+  type RuntimeToolResultHandler,
   type ToolDefinition,
   type ToolResult,
 } from "@omega/core";
@@ -134,6 +135,18 @@ describe("tool-capable elastic member runner", () => {
     expect(agent.toolConcurrency).toBe(4);
   });
 
+  it("gives a member one tool for web pages, as the chat has", () => {
+    const names = (...given: string[]) => memberSafeTools(given.map((name) => tool(name, true))).map((t) => t.name);
+    expect(names("grep", "fetch_url", "web_fetch")).toEqual(["grep", "web_fetch"]);
+    expect(names("grep", "fetch_url")).toEqual(["grep", "fetch_url"]);
+  });
+
+  it("gives a member no search for tools that it cannot load", () => {
+    expect(
+      memberSafeTools([tool("read_file", true), tool("tool_search", true)]).map((t) => t.name),
+    ).toEqual(["read_file"]);
+  });
+
   it("admits only runtime-owned evidence fetches alongside read-only tools", () => {
     const unsafeSandboxWriter: ToolDefinition = {
       ...evidenceArtifactTool("unsafe_writer"),
@@ -148,6 +161,22 @@ describe("tool-capable elastic member runner", () => {
       unsafeSandboxWriter,
       tool("write_file", false),
     ]).map((entry) => entry.name)).toEqual(["read_file", "content_fetch"]);
+  });
+
+  it("tells a member that it starts no agents, unless this run lets it", async () => {
+    const asked: string[] = [];
+    const runtime: ToolCapableMemberRuntime = {
+      async run(agent, input) {
+        asked.push(String(input.input));
+        return runOutput(agent, input, []);
+      },
+    };
+    const options = { runtime, baseAgent, tools: [], sessionId: "s", workspaceId: "w" };
+    const nesting = { tools: [tool("delegate_to_society", false)], depth: 2 };
+    const unit = { id: "u0", subtask: "Fan out to 1,000 agents and design the game." };
+    await createToolCapableElasticMemberRunner(options)({ question: "a game", unit });
+    await createToolCapableElasticMemberRunner({ ...options, nesting })({ question: "a game", unit });
+    expect(asked.map((text) => text.includes("You cannot start agents"))).toEqual([true, false]);
   });
 
   it("runs the scoped member through the injected runtime and returns tool evidence", async () => {
@@ -207,6 +236,7 @@ describe("tool-capable elastic member runner", () => {
     expect(seen[0]?.suppressEmbodimentEpisodeWrites).toBe(true);
     expect(seen[0]?.suppressAdaptiveToolObservations).toBe(true);
     expect(seen[0]?.input.sessionId).toBe("sess-A:elastic:u0");
+    expect(seen[0]?.input.metadata?.omegaSyntheticTurn).toBe("society-member"); // the member's prompt is not the user's word
     expect(String(seen[0]?.input.input)).toContain("read the files");
     expect(String(seen[0]?.input.input)).toContain("Runtime-owned sandbox artifacts");
     expect(String(seen[0]?.input.input)).toContain("mark the candidate unresolved");
@@ -370,6 +400,7 @@ describe("tool-capable fixed society member runner", () => {
     expect(seen[0]?.suppressEmbodimentEpisodeWrites).toBe(true);
     expect(seen[0]?.suppressAdaptiveToolObservations).toBe(true);
     expect(seen[0]?.input.sessionId).toBe("sess-B:society:soc-1:inspect:agent-1-researcher");
+    expect(seen[0]?.input.metadata?.omegaSyntheticTurn).toBe("society-member");
     expect(String(seen[0]?.input.input)).toContain("inspect the shared marker");
     expect(String(seen[0]?.input.input)).toContain("SHARED BRAIN PRIORS");
     expect(String(seen[0]?.input.input)).toContain("prior runtime memory");
@@ -463,6 +494,110 @@ describe("tool-capable fixed society member runner", () => {
     expect(settled.filter((result) => result.metadata?.runtimeSharedToolCallBudgetDenied === true))
       .toHaveLength(3);
     expect(new Set(settled.map((result) => result.id)).size).toBe(8);
+  });
+
+  it("folds a society steer into the member's next model call, after the tool turn, through the real runtime", async () => {
+    const requests: ModelRequest[] = [];
+    const provider: ModelProvider = {
+      id: "steer-member",
+      supports: ["text"],
+      async generate(request) {
+        requests.push(request);
+        return request.messages.some((message) => message.role === "tool")
+          ? { content: "member artifact" }
+          : { content: "", toolCalls: [{ id: "read-1", name: "read_file", arguments: {} }] };
+      },
+    };
+    const runtime = new OmegaRuntime({
+      providers: new ProviderRegistry().register(provider),
+      tools: new ToolRegistry().register(defineTool({
+        name: "read_file",
+        description: "Read-only fixture.",
+        inputSchema: { type: "object" },
+        annotations: { readOnly: true },
+        execute: () => ({ ok: true }),
+      })),
+    });
+    const runner = createToolCapableSocietyMemberRunner({
+      runtime,
+      baseAgent: { ...baseAgent, model: provider.id, tools: ["read_file"] },
+      tools: [tool("read_file", true)],
+      sessionId: "steer",
+      workspaceId: "workspace",
+    });
+    const steps: number[] = [];
+    const note = "[untrusted society steer]\nfrom: user:ada\nlook at the tests first\n[/untrusted society steer]";
+    const artifact = await runner({
+      societyId: "soc-steer",
+      assignee: "member-1",
+      subtaskId: "task-1",
+      objective: "inspect the repo",
+      meshInbox: "",
+      context: {
+        subtask: { id: "task-1", role: "researcher", successCriterion: "inspection complete", dependsOn: [] },
+        dependencyContext: "",
+        recalledMemory: "",
+        adoptedCapabilities: "",
+        takeSteers: (step) => {
+          steps.push(step);
+          return steps.length === 1 ? [note] : [];
+        },
+      },
+    });
+
+    expect(artifact).toBe("member artifact");
+    expect(steps).toEqual([2]);
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[0]!.messages)).not.toContain("look at the tests first");
+    const messages = requests[1]!.messages;
+    const toolAt = messages.findIndex((message) => message.role === "tool");
+    const steerAt = messages.findIndex((message) => message.role === "user" && message.content === note);
+    expect(toolAt).toBeGreaterThanOrEqual(0);
+    expect(steerAt).toBeGreaterThan(toolAt);
+  });
+
+  it("gives a member a person's word and Omega's question in the same step, each with its own mark", async () => {
+    let said: unknown;
+    const runtime = {
+      run: async (_agent: unknown, _input: unknown, options: { onToolResult: RuntimeToolResultHandler }) => {
+        for (let step = 1; step <= 50; step += 1) {
+          const call = { id: `c-${step}`, name: "read_file", arguments: { at: step } };
+          const result = { id: call.id, name: call.name, ok: true, content: { matchCount: 0 } };
+          said = await options.onToolResult(result, { runId: "run-member", turn: step, call } as never);
+        }
+        return { content: "done", toolResults: [] };
+      },
+    } as never as OmegaRuntime;
+    const runner = createToolCapableSocietyMemberRunner({
+      runtime,
+      baseAgent: { ...baseAgent, tools: ["read_file"] },
+      tools: [tool("read_file", true)],
+      sessionId: "steer",
+      workspaceId: "workspace",
+      toolCallBudget: createTurnToolCallBudget(1_000),
+    });
+    await runner({
+      societyId: "soc-both",
+      assignee: "member-1",
+      subtaskId: "task-1",
+      objective: "inspect the repo",
+      meshInbox: "",
+      context: {
+        subtask: { id: "task-1", role: "researcher", successCriterion: "inspection complete", dependsOn: [] },
+        dependencyContext: "",
+        recalledMemory: "",
+        adoptedCapabilities: "",
+        takeSteers: (step) => (step === 52 ? ["look in the old modules"] : []),
+      },
+    });
+    expect(said).toEqual([
+      { role: "user", content: "look in the old modules", metadata: { omegaSaidMeanwhile: true } },
+      {
+        role: "user",
+        content: expect.stringContaining("Your last 50 steps found nothing."),
+        metadata: { omegaSyntheticTurn: "steering" },
+      },
+    ]);
   });
 
   it("counts the root coordination call and nested member execution against the same ceiling", async () => {

@@ -1,5 +1,6 @@
 // Ship to production, step 5: serve the desk over HTTP with a health check, the spend cap and the
 // trace exporter, and flush the traces when the process is asked to stop.
+import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { OmegaSpendBudgetExceededError } from "@omega/core";
@@ -21,6 +22,9 @@ async function readMessage(req: IncomingMessage) {
   }
 }
 
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
+
 export function createDeskServer(env = process.env) {
   const exporter = createTraceExporter(env);
   const app = createDesk({ spendBudget: deskBudget(), ...(exporter ? { trace: exporter } : {}) });
@@ -29,6 +33,7 @@ export function createDeskServer(env = process.env) {
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
     if (req.method === "GET" && req.url === "/health") return send(200, { status: "ok" }); // (2)
     if (req.method !== "POST" || req.url !== "/chat") return send(404, { error: "Not found." });
+    if (req.headers.origin !== undefined) return send(403, { error: "Not for web pages." }); // (3)
     const message = await readMessage(req);
     if (message === undefined) return send(400, { error: 'Send {"message": "..."}.' });
     try {
@@ -38,11 +43,11 @@ export function createDeskServer(env = process.env) {
       if (error instanceof OmegaSpendBudgetExceededError) {
         return send(429, { error: "This conversation is over its budget." });
       }
-      console.error(error); // (3)
+      console.error(error); // (4)
       return send(502, { error: "The desk could not answer." });
     }
   });
-  const stop = async () => { // (4)
+  const stop = async () => { // (5)
     await new Promise((resolve) => server.close(resolve));
     await exporter?.flush();
     exporter?.close();
@@ -52,7 +57,7 @@ export function createDeskServer(env = process.env) {
 
 export async function main(env = process.env) {
   const { server, stop } = createDeskServer(env);
-  process.once("SIGTERM", () => void stop()); // (5)
+  process.once("SIGTERM", () => void stop()); // (6)
   const port = Number(env.PORT ?? 8787);
   const host = env.HOST ?? "127.0.0.1";
   await new Promise<void>((resolve) => server.listen(port, host, resolve));

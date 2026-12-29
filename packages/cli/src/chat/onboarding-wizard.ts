@@ -1,22 +1,25 @@
 import { readFileSync } from "node:fs";
 import { resolveVertexCredentialsPath } from "@omega/core";
-import { CONNECT_VENDORS, VENDOR_PROFILES, defaultModelForVendor, vendorEnvApiKey } from "../connect/backend.js";
-import { connectStorePath, isUnusedClaudeToken } from "../connect/store.js";
+import { CONNECT_VENDORS, VENDOR_PROFILES, defaultModelForVendor, vendorEnvApiKey, vendorsByEnvKey } from "../connect/backend.js";
+import { canChatOn, connectStorePath } from "../connect/store.js"; import { accountBeforeKey } from "../connect/agreed-key.js";
 import type { ConnectVendor } from "../connect/store.js";
 import { resolveVertexServiceAccount } from "../connect/vertex-service-account.js";
 import type { ChatSlashCommand } from "../chat-slash-registry.js";
 import { connectorExampleLabels, joinExampleLabels } from "./connector-examples.js";
+import { gettingStartedChecklist } from "./getting-started-checklist.js";
 import { CLAUDE_CODE_BACKEND, CLAUDE_CODE_DEFAULT_MODEL, claudeCodeBinaryPresent } from "./claude-code-backend.js";
+import { declinedEnvKeys } from "./chat-model-memory.js";
 import { chatProviderCatalogEntryForBackend } from "./provider-catalog.js";
 import {
   persistOnboardingProviderChoice,
   type OnboardingProviderChoiceOutcome
 } from "./onboarding-persistence.js";
 import {
-  ONBOARDING_STEP_LABELS,
+  onboardingStepLabels,
   ONBOARDING_TEXT_STEP_IDS,
   type OnboardingConceptId
 } from "./onboarding-steps.js";
+import { workspaceHasGit } from "./first-task-guide.js";
 import { groupModelVendors, modelRecommendationRank, recommendedModelVendor } from "./onboarding-model-picker.js";
 import { chatOutputColumns } from "./terminal-io.js";
 import { chatStyle, resolveChatColor, sectionRule, type ChatStyle } from "./theme.js";
@@ -70,7 +73,7 @@ export interface ProviderStatus {
   /** "local" = a keyless local server (Ollama/LM Studio): no credential needed, needs the server running. */
   readonly via: "connect" | "env" | "local" | "none";
   /** The stored Connect credential's auth mode when `via === "connect"` (drives the Codex vs api-key default). */
-  readonly authMode?: "oauth" | "apiKey";
+  readonly authMode?: "oauth" | "apiKey"; readonly sharedKey?: true; // as in TuiModelOption
   /**
    * How this provider is authenticated, when that is NOT "paste an API key". `service-account` means a
    * Google service-account JSON key file — so the copy must never say "paste a key" or "/login", both
@@ -111,21 +114,11 @@ export function connectConfiguredVendorAuthModes(
   env: NodeJS.ProcessEnv = process.env,
   read: (path: string) => string = (p) => readFileSync(p, "utf8")
 ): ReadonlyMap<ConnectVendor, "oauth" | "apiKey"> {
-  try {
-    const parsed = JSON.parse(read(connectStorePath(env))) as {
-      credentials?: Record<string, { authMode?: string }>;
-    };
-    const out = new Map<ConnectVendor, "oauth" | "apiKey">();
-    for (const [vendor, cred] of Object.entries(parsed.credentials ?? {})) {
-      if ((cred?.authMode === "oauth" || cred?.authMode === "apiKey") &&
-        !isUnusedClaudeToken(vendor, cred.authMode)) {
-        out.set(vendor as ConnectVendor, cred.authMode);
-      }
-    }
-    return out;
-  } catch {
-    return new Map();
+  const out = new Map<ConnectVendor, "oauth" | "apiKey">();
+  for (const [vendor, mode] of storedAuthModes(env, read)) {
+    if (mode === "oauth" || mode === "apiKey") out.set(vendor, mode);
   }
+  return out;
 }
 
 /** Vendors that have a stored Omega Connect credential. Injectable read for tests; fail-soft to none. */
@@ -133,20 +126,27 @@ export function connectConfiguredVendors(
   env: NodeJS.ProcessEnv = process.env,
   read: (path: string) => string = (p) => readFileSync(p, "utf8")
 ): ReadonlySet<ConnectVendor> {
-  try {
-    const parsed = JSON.parse(read(connectStorePath(env))) as {
-      credentials?: Record<string, { authMode?: string }>;
-    };
-    const usable: ConnectVendor[] = [];
-    for (const [vendor, cred] of Object.entries(parsed.credentials ?? {})) {
-      if (!isUnusedClaudeToken(vendor, cred?.authMode)) {
-        usable.push(vendor as ConnectVendor);
+  return new Set(storedAuthModes(env, read).keys());
+}
+
+/** What is stored for each vendor in the homes a chat can use: the saved profile's own home counts before the other one. */
+function storedAuthModes(
+  env: NodeJS.ProcessEnv,
+  read: (path: string) => string
+): ReadonlyMap<ConnectVendor, string | undefined> {
+  const out = new Map<ConnectVendor, string | undefined>();
+  const own = savedProfileHomeDir(env);
+  for (const file of [connectStorePath(env), ...(own === undefined ? [] : [path.join(own, "connect.json")])]) {
+    try {
+      const { credentials } = JSON.parse(read(file)) as { credentials?: Record<string, { authMode?: string }> };
+      for (const [vendor, credential] of Object.entries(credentials ?? {})) {
+        if (canChatOn(vendor, credential ?? {}, env)) out.set(vendor as ConnectVendor, credential?.authMode);
       }
+    } catch {
+      // No file, or one that can not be read, adds nothing.
     }
-    return new Set(usable);
-  } catch {
-    return new Set();
   }
+  return out;
 }
 
 /**
@@ -170,10 +170,10 @@ function connectProviderStatuses(
   connectVendors: ReadonlySet<ConnectVendor>,
   connectAuthModes: ReadonlyMap<ConnectVendor, "oauth" | "apiKey">
 ): readonly ProviderStatus[] {
-  return CONNECT_VENDORS.map((vendor) => {
+  return vendorsByEnvKey(env, connectVendors).map((vendor) => {
     const profile = VENDOR_PROFILES[vendor];
-    const hasEnv = vendorEnvApiKey(vendor, env) !== undefined;
-    // Legacy quarantined Claude tokens are already filtered by connectConfiguredVendors / AuthModes.
+    const envKey = vendorEnvApiKey(vendor, env), hasEnv = envKey !== undefined && !accountBeforeKey(connectStorePath(env), vendor, envKey.envVar, env);
+    // A sign-in the chat cannot run on is already left out by connectConfiguredVendors / AuthModes.
     const hasConnect = connectVendors.has(vendor);
     // A keyless local server (Ollama/LM Studio) needs no credential to SELECT — but this read cannot know
     // it is actually running, so it is NOT counted as a ready provider here (that would falsely tell a
@@ -187,13 +187,13 @@ function connectProviderStatuses(
     return {
       vendor,
       label: profile.label,
-      // Auth-aware default: openai+oauth (Codex) advertises gpt-5.6-terra, not the api-key gpt-4o — so the
+      // Auth-aware default: openai+oauth (Codex) advertises its own default, not the api-key one — so the
       // picker passes a model the ChatGPT-account backend actually accepts.
-      defaultModel: defaultModelForVendor(vendor, authMode),
+      defaultModel: hasEnv || hasConnect ? defaultAtStart(vendor, defaultModelForVendor(vendor, authMode), env) : defaultModelForVendor(vendor, authMode),
       apiKeyEnv: profile.apiKeyEnv,
       configured: hasEnv || hasConnect,
       via: hasConnect ? "connect" : hasEnv ? "env" : keyless ? "local" : "none",
-      ...(authMode !== undefined ? { authMode } : {})
+      ...(authMode !== undefined ? { authMode } : {}), ...(envKey?.shared === true && !hasConnect ? { sharedKey: true as const } : {})
     };
   });
 }
@@ -217,9 +217,10 @@ export interface SetupRecapStatus {
  * environment it used to say "OpenAI is ready." while nothing was bound, and the first reply then said no
  * model was connected. Now, when the session runs no model, a configured provider is named as found and not
  * in use, with the one command that uses it: "OpenAI key found (OPENAI_API_KEY), not in use — /model openai
- * to use it." A bound session still reads "<provider> is ready."
+ * to use it." A bound session still reads "<provider> is ready." A key the person said no to is named only when they have
+ * no other, and with that no: the command uses it all the same, which must not come as a surprise.
  */
-export function setupRecapModelLine(options: readonly SetupRecapOption[], status: SetupRecapStatus): string {
+export function setupRecapModelLine(options: readonly SetupRecapOption[], status: SetupRecapStatus, env: NodeJS.ProcessEnv = process.env): string {
   const configured = options.filter((option) => option.configured && option.vendor !== "echo");
   if (configured.length === 0) {
     return "no AI model connected yet — /login connects one (about a minute).";
@@ -229,15 +230,20 @@ export function setupRecapModelLine(options: readonly SetupRecapOption[], status
     return `${bound.label} is ready.`;
   }
   // The same pick as the chooser's "quick setup — use <provider>" (native, then compatible, then local).
-  const best = [...configured].sort((a, b) => modelRecommendationRank(a.vendor) - modelRecommendationRank(b.vendor))[0]!;
+  const declined = declinedEnvKeys(env);
+  const saidNo = ({ vendor, via }: SetupRecapOption): boolean =>
+    via === "env" && Object.hasOwn(VENDOR_PROFILES, vendor) && declined.includes(vendorEnvApiKey(vendor as ConnectVendor, env)?.envVar ?? "");
+  const best = [...configured].sort((a, b) => Number(saidNo(a)) - Number(saidNo(b)) || modelRecommendationRank(a.vendor) - modelRecommendationRank(b.vendor))[0]!;
   const profile = (VENDOR_PROFILES as Record<string, (typeof VENDOR_PROFILES)[ConnectVendor] | undefined>)[best.vendor];
   const found = best.via === "local"
     ? `${best.label} is running`
     : best.via === "connect"
       ? `${best.label} credential found (saved in Omega)`
       : profile !== undefined
-        ? `${best.label} key found (${profile.apiKeyEnv})`
+        ? `${best.label} key found (${vendorEnvApiKey(best.vendor as ConnectVendor, env)?.envVar ?? profile.apiKeyEnv})`
         : `${best.label} key found`;
+  if (saidNo(best))
+    return `${found}, not in use: you said no to it. /model ${best.vendor} uses it all the same; /login connects something else.`;
   return `${found}, not in use — /model ${best.vendor} to use it.`;
 }
 
@@ -245,7 +251,7 @@ export interface OnboardingWizardInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
   readonly workspaceRoot: string;
-  readonly currentModel: string;
+  readonly currentModel: string; /** The model somebody named for a provider, used before its default. */ readonly namedModel?: (backend: string) => string | undefined;
   readonly env?: NodeJS.ProcessEnv;
   /** Optional live model switch (best-effort); persistence to config is the real apply. */
   readonly switchModel?: (target: string) => void | Promise<void>;
@@ -263,7 +269,6 @@ export interface OnboardingWizardInput {
 // pins the TUI wizard to the same list, so the two surfaces can no longer silently drift.
 type Step = OnboardingConceptId;
 const STEPS: readonly Step[] = ONBOARDING_TEXT_STEP_IDS;
-const STEP_LABELS: Readonly<Record<Step, string>> = ONBOARDING_STEP_LABELS;
 
 function parseStep(token: string): Step {
   const idx = /^\d+$/.test(token) ? Number.parseInt(token, 10) - 1 : STEPS.indexOf(token as Step);
@@ -350,7 +355,7 @@ export async function runOnboarding(input: OnboardingWizardInput, line: string):
   }
   const s = chatStyle(resolveChatColor(input.io));
   const width = Math.min((chatOutputColumns(input.io) ?? 64) - 4, 60);
-  writeOut(input.io, renderStep(step, providers, input.currentModel, s, width));
+  writeOut(input.io, renderStep(step, providers, input.currentModel, s, width, workspaceHasGit(input.workspaceRoot)));
 }
 
 /** Every id `/getstarted use <x>` accepts, house model first — the same order the picker renders. */
@@ -406,7 +411,31 @@ async function applyProvider(input: OnboardingWizardInput, vendor: string, json:
     : house ?? VENDOR_PROFILES[match as ConnectVendor];
   const profileLabel = profile.label;
   const profileKeyEnv = profile.apiKeyEnv;
-  const model = profile.defaultModel;
+  const named = input.namedModel?.(match), model = named ?? (isClaudeCode || house !== undefined ? profile.defaultModel : defaultAtStart(match as ConnectVendor, profile.defaultModel, input.env ?? process.env));
+  // Checked before anything is saved or switched.
+  const refusal = checkCurrentModelPolicy(input.env ?? process.env, model, match);
+  if (!refusal.allowed) {
+    writeOut(input.io, json
+      ? `${JSON.stringify({
+          onboarding: {
+            protocol: CHAT_ONBOARDING_PROTOCOL,
+            status: "blocked-by-policy",
+            backend: match,
+            model,
+            reason: refusal.reason,
+            persisted: false,
+            modelTurn: false,
+            ...(workflow !== undefined ? { workflow } : {})
+          }
+        })}\n`
+      : [
+          "",
+          `  ${s.danger(`${profileLabel} was not selected.`)} ${refusal.reason}`,
+          `  ${s.muted(`Nothing was saved; this chat stays on ${input.currentModel}. Pick another provider: /getstarted 3`)}`,
+          ""
+        ].join("\n"));
+    return;
+  }
   // Detect the credential BEFORE persisting so a keyless choice is recorded as pending, never "complete".
   const configured = isClaudeCode
     ? claudeCodeBinaryPresent(input.env ?? process.env)
@@ -415,7 +444,7 @@ async function applyProvider(input: OnboardingWizardInput, vendor: string, json:
     persistOnboardingProviderChoice({
       workspaceRoot,
       backend,
-      model: selectedModel,
+      model: selectedModel, modelNamed: named !== undefined,
       configured,
       ...(input.now !== undefined ? { now: input.now } : {})
     }));
@@ -490,11 +519,13 @@ function renderStep(
   providers: readonly ProviderStatus[],
   currentModel: string,
   s: ChatStyle,
-  width: number
+  width: number,
+  hasGit: boolean
 ): string {
   const stepNo = STEPS.indexOf(step) + 1;
   const anyConfigured = providers.some((p) => p.configured);
-  const head = `  ${sectionRule(`setup ${stepNo}/${STEPS.length} · ${STEP_LABELS[step]}`, width, s)}`;
+  const labels = onboardingStepLabels(hasGit);
+  const head = `  ${sectionRule(`setup ${stepNo}/${STEPS.length} · ${labels[step]}`, width, s)}`;
   const nav = stepNo < STEPS.length
     ? `continue: /getstarted next   ·   exit: /getstarted skip`
     : anyConfigured
@@ -556,12 +587,19 @@ function renderStep(
       }
     }
     lines.push("", `  ${s.muted("set one:")} ${s.accent("/getstarted use <provider>")} ${s.muted("e.g. /getstarted use anthropic")}`);
-  } else if (step === "project") {
+  } else if (step === "project" && hasGit) {
     lines.push(
       `  ${s.bold("Scan your project")}`,
       `  ${s.muted("Let omega scan your repo's structure; inspect stored notes with /memory.")}`,
       "",
       `  ${s.accent("/init")} ${s.muted("scan this project (takes a few seconds)")}`
+    );
+  } else if (step === "project") {
+    lines.push(
+      `  ${s.bold("Look at this folder")}`,
+      `  ${s.muted("Let omega look at the files here; inspect stored notes with /memory.")}`,
+      "",
+      `  ${s.accent("/init")} ${s.muted("look at this folder (takes a few seconds)")}`
     );
   } else if (step === "connect") {
     const tools = connectorExampleLabels(["productivity", "dev"], 3).join(", ");
@@ -576,15 +614,18 @@ function renderStep(
       `  ${s.muted("Native hosted chat is live for Telegram, Slack & WhatsApp (omega gateway); others ride MCP bridges.")}`,
       `  ${s.muted("In the full-screen chat, /getstarted lists every catalog connector (Space adds one); from a shell: omega mcp add <id> <command>.")}`
     );
-  } else if (anyConfigured) {
-    lines.push(
-      `  ${s.bold("You're set.")}`,
-      `  ${s.muted("/help for everything · /tour for a feature tour · or just type a task.")}`
-    );
   } else {
     lines.push(
-      `  ${s.bold("Almost there — no AI model is connected yet.")}`,
-      `  ${s.muted("Connect one:")} ${s.accent("omega login <vendor> --api-key")} ${s.muted("· or pick one: /getstarted 3")}`
+      `  ${s.bold(anyConfigured ? "You're set." : "Almost there — no AI model is connected yet.")}`,
+      ...(anyConfigured
+        ? [`  ${s.muted("/help for everything · /tour for a feature tour · or just type a task.")}`]
+        : [`  ${s.muted("Connect one:")} ${s.accent("omega login <vendor> --api-key")} ${s.muted("· or pick one: /getstarted 3")}`]),
+      "",
+      `  ${s.bold("Getting started")}`,
+      ...gettingStartedChecklist(anyConfigured).map((item) =>
+        `  ${item.complete ? s.success("✓") : s.muted("○")} ${s.muted(item.label)} ${s.dim("—")} ${s.accent(item.command)}`
+      ),
+      `  ${s.dim("Dismiss with /getstarted skip · revisit the path with /tour.")}`
     );
   }
   lines.push("", `  ${s.muted(nav)}`, "");
@@ -608,3 +649,9 @@ export function createOnboardingSlashCommands<Ctx>(input: OnboardingWizardInput)
     }
   ];
 }
+
+// Imported last (imports are hoisted) so the line numbers above stay put.
+import { checkCurrentModelPolicy } from "./managed-settings.js";
+import path from "node:path";
+import { savedProfileHomeDir } from "../connect/store.js";
+import { defaultAtStart } from "./start-default-model.js";

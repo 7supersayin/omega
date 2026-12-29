@@ -3,23 +3,23 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "examples/cookbook/27-website-and-database-knowledge/README.md": {
-      "packages/core/src/contexts.ts:215-255": [{ "text": "const searchLimit = () => {", "sha": "e3297f3e799b" }],
-      "packages/core/src/runtime.ts:10111-10113": [{ "text": "const automaticMemoryWrites = agent.memory?.enabled === true;", "sha": "950bc0d164cf" }],
-      "packages/core/src/runtime.ts:10147": [{ "text": "if (automaticMemoryWrites && agent.memory?.writeAssistantMessages && finalResponse) {", "sha": "cc989aaf587c" }],
-      "packages/core/src/runtime.ts:11093": [{ "text": "renderSystem: (pack) => [agent.instructions, skillInstructions, renderContextPack(pack), procedures.text].filter(Boolean).join(\"\\n\\n\")", "sha": "5855e1985892" }],
-      "packages/memory/src/ingest/connector-crawl.ts:105-109": [{ "text": "/**", "sha": "c8aff34b8b3c" }],
-      "packages/memory/src/ingest/connector-crawl.ts:117-119": [{ "text": "export const DEFAULT_CRAWL_MAX_PAGES = 50;", "sha": "1c9480fe82a4" }],
+      "packages/core/src/contexts.ts:215-254": [{ "text": "const searchLimit = () => {", "sha": "962b304b8d6f" }],
+      "packages/core/src/runtime.ts:10296-10298": [{ "text": "const automaticMemoryWrites = agent.memory?.enabled === true;", "sha": "552cde408194" }],
+      "packages/core/src/runtime.ts:10332": [{ "text": "if (automaticMemoryWrites && agent.memory?.writeAssistantMessages && finalResponse && savesTurnNotes()) {", "sha": "37bd93556dfe" }],
+      "packages/core/src/runtime.ts:11289": [{ "text": "renderSystem: (pack) => [agent.instructions, skillInstructions, pack === undefined || (recallPlacementIsTurn(agent) && pack === contextPack) ? \"\" : renderContextPack(pack), procedures.text].filter(Boolean).join(\"\\n\\n\")", "sha": "714ec70c3046" }],
+      "packages/memory/src/ingest/connector-crawl.ts:116-120": [{ "text": "/**", "sha": "c8aff34b8b3c" }],
+      "packages/memory/src/ingest/connector-crawl.ts:128-130": [{ "text": "export const DEFAULT_CRAWL_MAX_PAGES = 50;", "sha": "1c9480fe82a4" }],
       "packages/memory/src/ingest/connector-crawl.ts:17-22": [{ "text": "* ## What it does NOT do, said plainly", "sha": "a7f9a4cba783" }],
-      "packages/memory/src/ingest/connector-crawl.ts:188-285": [{ "text": "export async function crawlSite(options: MemoryCrawlOptions): Promise<{ pages: CrawledPage[]; log: CrawlLog }> {", "sha": "e5087572c882" }],
-      "packages/memory/src/ingest/connector-crawl.ts:199": [{ "text": "const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));", "sha": "7f3694dbb48c" }],
-      "packages/memory/src/ingest/connector-crawl.ts:267-283": [{ "text": "let response: MemoryCrawlResponse;", "sha": "9d37a5cd299c" }],
-      "packages/memory/src/ingest/connector-crawl.ts:432-481": [{ "text": "/**", "sha": "d02eb3eabff4" }],
-      "packages/memory/src/ingest/connector-crawl.ts:62-66": [{ "text": "export interface MemoryCrawlOptions extends CrawlScope {", "sha": "61d76451058b" }],
+      "packages/memory/src/ingest/connector-crawl.ts:199-305": [{ "text": "export async function crawlSite(options: MemoryCrawlOptions): Promise<{ pages: CrawledPage[]; log: CrawlLog }> {", "sha": "21d186a7b8e3" }],
+      "packages/memory/src/ingest/connector-crawl.ts:210": [{ "text": "const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));", "sha": "7f3694dbb48c" }],
+      "packages/memory/src/ingest/connector-crawl.ts:287-303": [{ "text": "let response: MemoryCrawlResponse;", "sha": "9d37a5cd299c" }],
+      "packages/memory/src/ingest/connector-crawl.ts:471-520": [{ "text": "/**", "sha": "d02eb3eabff4" }],
+      "packages/memory/src/ingest/connector-crawl.ts:73-77": [{ "text": "export interface MemoryCrawlOptions extends CrawlScope {", "sha": "61d76451058b" }],
       "packages/memory/src/ingest/connector-database.ts:118-133": [{ "text": "/**", "sha": "1391d5f70522" }],
       "packages/memory/src/ingest/connector-database.ts:246-290": [{ "text": "const excluded = new Set((spec.excludeColumns ?? []).map((name) => name.toLowerCase()));", "sha": "15dbfd90e151" }],
       "packages/memory/src/ingest/crawl-boilerplate.ts:152-156": [{ "text": "const required = Math.max(minPages, Math.ceil(threshold * pages.length));", "sha": "063766461bf3" }],
       "packages/memory/src/ingest/crawl-boilerplate.ts:80-82": [{ "text": "export const DEFAULT_BOILERPLATE_MIN_PAGES = 3;", "sha": "ddb06eff8262" }],
-      "packages/memory/src/ingest/crawl-policy.ts:244-262": [{ "text": "export function inCrawlScope(url: string, scope: CrawlScope, seedHosts: readonly string[]): boolean {", "sha": "429380cd80b9" }],
+      "packages/memory/src/ingest/crawl-policy.ts:295-313": [{ "text": "export function inCrawlScope(url: string, scope: CrawlScope, seedHosts: readonly string[]): boolean {", "sha": "429380cd80b9" }],
       "packages/memory/src/ingest/html-sanitize.ts:40": [{ "text": "const CHROME_ELEMENTS = new Set([\"nav\", \"footer\", \"aside\", \"form\", \"menu\", \"dialog\", \"select\", \"datalist\"]);", "sha": "6d5833e4c51b" }],
       "packages/memory/src/ingest/pipeline.ts:314-321": [{ "text": "if (value === null || typeof value !== \"object\") continue;", "sha": "0c61275beb29" }],
       "packages/memory/src/ingest/pipeline.ts:452-491": [{ "text": "await previous;", "sha": "047e73f7564a" }],
@@ -31,7 +31,7 @@
       "packages/memory/src/ingest/source-pull.ts:218-278": [{ "text": "for await (const pulled of puller.pull()) {", "sha": "16487dea1aae" }],
       "packages/memory/src/ingest/source-pull.ts:273-283": [{ "text": "} catch (error) {", "sha": "d89518af5f78" }],
       "packages/memory/src/ingest/source-pull.ts:280-292": [{ "text": "if (truncated) {", "sha": "d032fb4f6a7b" }],
-      "packages/memory/src/stores/memory.ts:6247-6264": [{ "text": "function renderLabelledContextMemory({ citation, record }: Pick<ContextPackEntry, \"citation\" | \"record\">, label = \"\", times = false, forms: ContextPackForms = {}, showSeq = false): string {", "sha": "a7e4ba78564e" }]
+      "packages/memory/src/stores/memory.ts:5284-5301": [{ "text": "function renderLabelledContextMemory({ citation, record }: Pick<ContextPackEntry, \"citation\" | \"record\">, label = \"\", times = false, forms: ContextPackForms = {}, showSeq = false): string {", "sha": "a7e4ba78564e" }]
     }
   }
 }

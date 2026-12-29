@@ -282,6 +282,7 @@ export function classifyStepRisk(step: CommandPlanStep): RiskFinding;
 interface CollectArtifactsOptions {
     readonly label?: string;
     readonly maxFiles?: number;
+    readonly onWorkspaceTree?: (tree: SandboxWorkspaceTree) => void;
     readonly rejectSymlinks?: boolean;
 }
 
@@ -787,6 +788,9 @@ interface ManagedModelSpendReservation {
 
 // @public
 interface ManagedModelSpendSettlement {
+    readonly cacheReadInputTokens?: number;
+    readonly cacheWrite1hInputTokens?: number;
+    readonly cacheWriteInputTokens?: number;
     // (undocumented)
     readonly conservative: boolean;
     // (undocumented)
@@ -807,6 +811,9 @@ interface ManagedModelSpendSettlement {
 // @public
 interface ManagedModelUsageRecord {
     readonly accountingStatus: "reported" | "missing" | "invalid";
+    readonly cacheReadInputTokens?: number;
+    readonly cacheWrite1hInputTokens?: number;
+    readonly cacheWriteInputTokens?: number;
     readonly costUsd?: number;
     // (undocumented)
     readonly inputTokens?: number;
@@ -1047,6 +1054,7 @@ interface ManagedTaskResult {
     readonly executionCompositionAttestation?: OmegaExecutionCompositionAttestation;
     // (undocumented)
     readonly failureCode?: string;
+    readonly failureLimit?: OmegaRunFailureLimit;
     // (undocumented)
     readonly failureReason?: string;
     readonly finalMessage?: AgentNarration;
@@ -1224,6 +1232,8 @@ type ModelCapabilitySource =
 | "builtin"
 /** models.dev ingest */
 | "catalog"
+/** context and output limits reported by the active provider account or server */
+| "provider"
 /** transport-wide default constraint */
 | "transport"
 /** endpoint constraint declared in-repo (a route forbids it) */
@@ -1867,6 +1877,12 @@ interface OmegaReliabilityPolicy {
 }
 
 // @public
+interface OmegaRunFailureLimit {
+    readonly dimension: "tokens" | "usd" | "time" | "model_calls" | "tool_calls" | "turns" | "output_limit_repeated";
+    readonly limit: number;
+}
+
+// @public
 type OneKeyGatewayEvidence = {
     readonly dispatched: true | false | "unknown";
     readonly final?: true;
@@ -2093,6 +2109,9 @@ interface SandboxOutputChunk {
 }
 
 // @public
+type SandboxOutputEncoding = "utf8" | "cp437" | "cp850" | "windows-1252";
+
+// @public
 type SandboxOutputObserver = (chunk: SandboxOutputChunk) => void;
 
 // @public
@@ -2100,6 +2119,8 @@ interface SandboxPolicy {
     readonly commandAllowlist?: string[];
     readonly commandDenylist?: string[];
     readonly containerWorkspaceRoot?: string;
+    readonly dockerNetwork?: string;
+    readonly dockerSocket?: "host";
     readonly egressAllowlist?: readonly string[];
     readonly env?: Record<string, string>;
     readonly image?: string;
@@ -2107,10 +2128,12 @@ interface SandboxPolicy {
     readonly maxOutputBytes?: number;
     readonly mode: "none" | "local" | "docker" | "remote";
     readonly network?: "none" | "egress" | "full";
+    readonly outputEncoding?: SandboxOutputEncoding;
     readonly provider?: string;
     readonly root?: string;
     readonly secretEnv?: string[];
     readonly timeoutMs?: number;
+    readonly trustedCommandLines?: string[];
 }
 
 // @public
@@ -2171,13 +2194,31 @@ interface SandboxWorkspace {
 }
 
 // @public
+interface SandboxWorkspaceLeftOut {
+    // (undocumented)
+    readonly path: string;
+    readonly target?: string;
+}
+
+// @public
 interface SandboxWorkspaceSpec {
     readonly baseDir?: string;
+    readonly directoryModes?: Readonly<Record<string, number>>;
     readonly fileModes?: Readonly<Record<string, number>>;
     readonly files?: Readonly<Record<string, string | Uint8Array>>;
     readonly label?: string;
+    readonly links?: Readonly<Record<string, string>>;
+    readonly modifiedTimes?: Readonly<Record<string, number>>;
     readonly ownershipScope?: string;
     readonly prefix?: string;
+}
+
+// @public
+interface SandboxWorkspaceTree {
+    readonly directoryModes: Readonly<Record<string, number>>;
+    readonly leftOut?: readonly SandboxWorkspaceLeftOut[];
+    readonly links?: Readonly<Record<string, string>>;
+    readonly modifiedTimes?: Readonly<Record<string, number>>;
 }
 
 // @public
@@ -2229,6 +2270,7 @@ interface SocietyAnswerQualification {
     readonly protocol: typeof OMEGA_SOCIETY_ANSWER_QUALIFICATION_PROTOCOL;
     // (undocumented)
     readonly totalCriteria: number;
+    readonly uncheckedCriteria?: number;
     readonly unverifiedCriteria: number;
     readonly verifiedCriteria: number;
 }
@@ -2449,6 +2491,9 @@ interface ToolCallDelta {
 }
 
 // @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
+// @public
 type ToolFormat = {
     readonly type: "text";
 } | {
@@ -2466,6 +2511,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)

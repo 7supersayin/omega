@@ -5,6 +5,7 @@
 import { STUDIO_ENTRY_ID_PATTERN } from "../manifest.js";
 import { STUDIO_RUN_CANCELLATION_REASONS, STUDIO_STREAM_MODES } from "../stream-modes.js";
 import { STUDIO_RUN_STEER_MAX_CHARS } from "../run-steer.js";
+import { STUDIO_SOCIETY_CONTROL_ACTIONS, STUDIO_SOCIETY_CONTROL_NOTE_MAX_CHARS, STUDIO_SOCIETY_CONTROL_SOCIETY_MAX_CHARS } from "../society-control.js";
 import { STUDIO_THREAD_STATUSES } from "../thread.js";
 import { STUDIO_DECISION_REASON_LIMIT } from "../interrupt.js";
 import type { StudioJsonSchema } from "./json-schema.js";
@@ -89,6 +90,15 @@ export const STUDIO_RUN_COMPONENT_SCHEMAS: Readonly<Record<string, Schema>> = {
     object({ runId: text, status: { const: "not_delivered" }, reason: { const: "finished_first" }, agent: steerAgent, receipt: text, resend: text }),
     object({ runId: text, status: { const: "queued" }, agent: steerAgent, receipt: text }, ["agent"])
   ] },
+  StudioSocietyControlRequest: object({
+    action: { enum: [...STUDIO_SOCIETY_CONTROL_ACTIONS] },
+    note: { type: "string", minLength: 1, maxLength: STUDIO_SOCIETY_CONTROL_NOTE_MAX_CHARS, pattern: "\\S" },
+    society: { type: "string", minLength: 1, maxLength: STUDIO_SOCIETY_CONTROL_SOCIETY_MAX_CHARS }
+  }, ["note", "society"]),
+  StudioSocietyControlResult: object({
+    runId: text, scope: { enum: ["member", "swarm"] }, action: { enum: [...STUDIO_SOCIETY_CONTROL_ACTIONS] },
+    status: { enum: ["delivered", "queued", "not_running"] }, taskId: text
+  }, ["taskId"]),
   StudioRunSteer: { oneOf: [
     object({ runId: text, actor: text, agent: steerAgent, status: { const: "delivered" }, step: { type: "integer", minimum: 1 }, afterTool: text, at: text },
       ["afterTool"]),
@@ -243,8 +253,9 @@ export const STUDIO_RUN_COMPONENT_SCHEMAS: Readonly<Record<string, Schema>> = {
   StudioCronDeleted: object({ id: text, deleted: { const: true } }),
   StudioThreadRun: object({
     id: text, status: runStatus, toolCallWaiting: { type: "boolean" }, nativeInterrupt: { type: "boolean" }, bridgeCheckpointAt: text,
-    parentRunId: text, relation: { enum: ["fork", "replay", "copy"] }
-  }, ["nativeInterrupt", "bridgeCheckpointAt", "parentRunId", "relation"]),
+    parentRunId: text, relation: { enum: ["fork", "replay", "copy"] },
+    chat: object({ turn: text, after: nullableText })
+  }, ["nativeInterrupt", "bridgeCheckpointAt", "parentRunId", "relation", "chat"]),
   StudioThreadTtl: object({ strategy: { const: "delete" }, ttlMinutes: { type: "integer", minimum: 1, maximum: 525600 } }),
   StudioThread: object(threadFields, ["model", "ttl", "extracted", "values", "interrupts"]),
   // A listThreads item under `select`: only the selected fields, always with id.

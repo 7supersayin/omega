@@ -7,7 +7,7 @@ import {
 } from "@omega/core";
 import { resolveVertexServiceAccount, vertexCredentialValueLabel } from "../connect/vertex-service-account.js";
 import { OmegaConnectStore } from "../connect/store.js";
-import { resolveConnectBackend } from "../connect/backend.js";
+// ../connect/backend.js loads below, when Vertex is used: every command reads the names in this file.
 
 /**
  * `--backend vertex` — the house model (`gemini-3.5-flash` on Google Vertex AI, service-account auth)
@@ -49,7 +49,7 @@ export const VERTEX_CREDENTIALS_ENV = "GOOGLE_APPLICATION_CREDENTIALS";
 export const VERTEX_SA_OVERRIDE_ENV = "OMEGA_VERTEX_SA";
 
 export type VertexChatBackendResolution =
-  | { readonly ok: true; readonly provider: ModelProvider; readonly model: string }
+  | { readonly ok: true; readonly provider: ModelProvider; readonly model: string; /** Where the tokens of the key file come from, when that is not Google. */ readonly tokenLine?: string }
   | { readonly ok: false; readonly reason: string };
 
 export interface ResolveVertexChatBackendOptions {
@@ -67,19 +67,19 @@ export interface ResolveVertexChatBackendOptions {
 export async function resolveVertexChatBackend(
   options: ResolveVertexChatBackendOptions
 ): Promise<VertexChatBackendResolution> {
-  const env = options.env;
+  const env = options.env; const { resolveConnectBackend } = await import("../connect/backend.js"); // before the try: a failed load is told
   const model = options.model?.trim() || env[VERTEX_MODEL_ENV]?.trim() || VERTEX_DEFAULT_MODEL;
 
   // `omega auth login --vertex --adc` stores the imported ADC token in Connect. Reuse that
   // credential here so the built-in `--backend vertex` route and the Connect route share refresh.
   try {
-    const stored = await new OmegaConnectStore({ env }).load();
+    const store = new OmegaConnectStore({ dir: keyHomeOf("vertex", keyHomes(env)) }), stored = await store.load();
     if (stored.credentials.vertex?.authMode === "oauth") {
       const connected = await resolveConnectBackend({
         vendor: "vertex",
         model,
         env,
-        store: new OmegaConnectStore({ env }),
+        store,
         ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
         ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {})
       });
@@ -123,7 +123,7 @@ export async function resolveVertexChatBackend(
     ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
     ...(options.fetch !== undefined ? { fetch: options.fetch } : {})
   });
-  return { ok: true, provider, model };
+  const tokenLine = tokenServiceLine(parsed.serviceAccount.token_uri); return { ok: true, provider, model, ...(tokenLine !== undefined ? { tokenLine } : {}) };
 }
 
 /**
@@ -136,3 +136,5 @@ export async function resolveVertexChatBackend(
 export function vertexCredentialPresent(env: NodeJS.ProcessEnv): boolean {
   return resolveVertexCredentialsPath(env) !== undefined;
 }
+import { keyHomeOf, keyHomes } from "./key-homes.js";
+import { tokenServiceLine } from "../google-token-address.js";

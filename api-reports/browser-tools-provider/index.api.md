@@ -306,6 +306,7 @@ export interface BrowserPageSource {
     // (undocumented)
     currentUrl(): string;
     dispatchInput?(evt: TakeoverInputEvent): Promise<void>;
+    endWhenSilent?(): () => void;
     // (undocumented)
     hasPage(): boolean;
     lastNavError?(): string | undefined;
@@ -676,6 +677,9 @@ interface ChromiumExecutableResolutionOptions {
 export function chromiumPipeArgv(input: Launch & {
     extraArgs?: readonly string[];
 }): readonly string[];
+
+// @public
+export function chromiumSandboxArgs(uid?: number | undefined): readonly string[];
 
 // @public
 export function collectBrowserDomQuery(input: NormalizedBrowserDomQueryInput, projectUrl: CredentialSafeUrlProjection): BrowserDomQueryCollection;
@@ -1564,6 +1568,7 @@ export type OmegaBrowserOpenInput = JsonObject & {
     readonly waitUntil?: OmegaBrowserWaitUntil;
     readonly timeoutMs?: number;
     readonly includeScreenshot?: boolean;
+    readonly dismissConsent?: boolean;
 };
 
 // @public
@@ -1822,6 +1827,21 @@ export interface OmegaBrowserTableScopeContext extends JsonObject {
     readonly windowed: "yes" | "unknown";
 }
 
+// @public
+export interface OmegaBrowserTiming extends JsonObject {
+    // (undocumented)
+    readonly durationMs: number;
+    // (undocumented)
+    readonly phases: Readonly<Partial<Record<OmegaBrowserTimingPhase, number>>>;
+    // (undocumented)
+    readonly slowestPhase: OmegaBrowserTimingPhase;
+    // (undocumented)
+    readonly slowestPhaseMs: number;
+}
+
+// @public
+export type OmegaBrowserTimingPhase = "navigation" | "interaction" | "snapshot" | "screenshot" | "tab_settle";
+
 // @public (undocumented)
 export interface OmegaBrowserToolResult extends JsonObject {
     readonly accessibilitySnapshot?: string;
@@ -1870,7 +1890,9 @@ export interface OmegaBrowserToolResult extends JsonObject {
     // (undocumented)
     readonly screenshotMediaOmissionReason?: "budget_exceeded" | "capture_too_large" | "provider_unsupported" | "execution_settled" | "invalid_media_type"
     /** A host (the agent harness's default browser) withheld the screenshot because a frame of the page is outside its reach. */
-    | "frame_outside_default_reach";
+    | "frame_outside_default_reach"
+    /** The provider withheld the screenshot: a frame shows a secret it typed, outside the origin it was typed on (`secret_outside_origin`), or a frame of the page kept changing, or could not be masked, while a typed secret was masked (`page_changed`). */
+    | "secret_outside_origin" | "page_changed";
     readonly screenshotMediaOmitted?: boolean;
     // (undocumented)
     readonly screenshotMimeType?: "image/png";
@@ -1878,6 +1900,7 @@ export interface OmegaBrowserToolResult extends JsonObject {
     readonly tabs?: OmegaBrowserAgentTab[];
     // (undocumented)
     readonly textPreview: string;
+    readonly timing?: OmegaBrowserTiming;
     // (undocumented)
     readonly title: string;
     // (undocumented)
@@ -2068,6 +2091,7 @@ export class OmegaPlaywrightBrowserToolsProvider {
     activateTab(id: string, modelGeneration?: number): Promise<BrowserTabDescriptor[]>;
     activeTabId(): string | undefined;
     aggregateTable(input: OmegaBrowserTableAggregateInput): Promise<OmegaBrowserTableAggregateResult>;
+    answers(withinMs: number): Promise<boolean>;
     assertModelPixelPublication(generation?: number): void;
     beginTaskEvidence(scopeId: string): void;
     bindSession(sessionId: string): void;
@@ -2102,6 +2126,7 @@ export class OmegaPlaywrightBrowserToolsProvider {
     downloadDiagnostics(): readonly DownloadDiskDiagnostic[];
     downloadsEnabled(): boolean;
     drag(input: OmegaBrowserDragInput, signal?: AbortSignal): Promise<OmegaBrowserToolResult>;
+    endWhenSilent(): () => void;
     readonly engine: OmegaBrowserEngine;
     fillForm(input: OmegaBrowserFillFormInput, signal?: AbortSignal): Promise<OmegaBrowserToolResult>;
     // (undocumented)

@@ -84,7 +84,7 @@ test("/color, /focus, /scroll-speed, /tui and /profile change nothing; typed, ea
       timeout: 60_000
     });
     assert.equal(human.status, 0, human.stderr);
-    assert.match(human.stdout, /^ {2}\/tui → the full-screen layout is a launch flag: omega chat --fullscreen$/m);
+    assert.match(human.stdout, /^ {2}\/tui → \/message-box, in the chat: the message box stays at the bottom, or your terminal scrolls$/m);
     assert.match(human.stdout, /^ {2}\/color → \/theme sets the colours$/m);
   } finally {
     ws.cleanup();

@@ -3,7 +3,7 @@ import { handleFeedbackCommand, type ChatFeedbackItem, type ChatOperatorState } 
 import { loadLocalDiagnostics } from "./local-diagnostics.js";
 import { writeFeedbackPack, type WrittenFeedbackPack } from "./local-feedback-pack.js";
 import type { ChatCommandIo } from "./types.js";
-import { truncateText, writeOut } from "./utils.js";
+import { cutBeforeKey } from "./shown-secrets.js"; import { writeOut } from "./utils.js";
 import {
   buildWorkflowCockpitSummary,
   formatWorkflowCockpitSummary,
@@ -24,6 +24,8 @@ export interface FeedbackSlashCommandInput {
   readonly getModel?: () => string | undefined;
   readonly getProviderId?: () => string | undefined;
   readonly appVersion?: string;
+  /** A person reads the answer: plain words and the page to send it on. A script and `/verbose` get the rows as before. */
+  readonly forPerson?: boolean;
 }
 
 interface ParsedFeedbackArgs {
@@ -101,8 +103,8 @@ function formatFeedbackExportHuman(written: WrittenFeedbackPack): string {
 
 function formatFeedbackCommand(input: FeedbackSlashCommandInput, note: string, json: boolean): string {
   const workflow = feedbackWorkflowCockpit(input).workflow;
-  if (workflow === undefined) {
-    return handleFeedbackCommand(note, input.state, json);
+  if (workflow === undefined || (input.forPerson === true && !json)) {
+    return handleFeedbackCommand(note, input.state, json, input.forPerson);
   }
   if (note.length === 0) {
     const items = input.state.feedbackItems.map(({ id, text, createdAt }) => ({ id, text, createdAt }));
@@ -117,7 +119,7 @@ function formatFeedbackCommand(input: FeedbackSlashCommandInput, note: string, j
   }
   const item: ChatFeedbackItem = {
     id: `fb-${input.state.feedbackItems.length + 1}`,
-    text: truncateText(note, 500),
+    text: cutBeforeKey(note, 500),
     createdAt: new Date().toISOString()
   };
   input.state.feedbackItems.push(item);

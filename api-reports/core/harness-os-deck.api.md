@@ -144,7 +144,7 @@ export type DeckErrorCode = "generation_failed" | "invalid_spec" | "invalid_deck
 export type DeckGeminiPort = GeminiPort;
 
 // @public
-export interface DeckGenerationInput {
+export interface DeckGenerationInput extends DeliverableFactsInput {
     readonly audience?: string;
     readonly mode?: DeckThemeMode;
     readonly preset?: DeckPalettePreset;
@@ -219,7 +219,7 @@ export interface DeckSlide {
 export type DeckSlideLayout = "title" | "section" | "statement" | "bullets" | "two-column" | "metrics" | "roadmap" | "closing";
 
 // @public
-export interface DeckSpec {
+export interface DeckSpec extends DeliverableFacts {
     // (undocumented)
     readonly metadata?: DeckSpecMetadata;
     // (undocumented)
@@ -267,6 +267,19 @@ export function deckUserPrompt(input: DeckGenerationInput): string;
 
 // @public
 export const DEFAULT_DECK_PRESET: DeckPalettePreset;
+
+// @public
+interface DeliverableFacts {
+    readonly example?: boolean;
+    readonly leftOut?: readonly string[];
+    readonly missing?: readonly string[];
+}
+
+// @public
+interface DeliverableFactsInput {
+    readonly example?: boolean;
+    readonly source?: string;
+}
 
 // @public
 interface DeliverableGenerator<Spec = unknown> {
@@ -541,6 +554,8 @@ type ModelCapabilitySource =
 | "builtin"
 /** models.dev ingest */
 | "catalog"
+/** context and output limits reported by the active provider account or server */
+| "provider"
 /** transport-wide default constraint */
 | "transport"
 /** endpoint constraint declared in-repo (a route forbids it) */
@@ -876,10 +891,15 @@ interface RuntimeContext {
 }
 
 // @public
+type SandboxOutputEncoding = "utf8" | "cp437" | "cp850" | "windows-1252";
+
+// @public
 interface SandboxPolicy {
     readonly commandAllowlist?: string[];
     readonly commandDenylist?: string[];
     readonly containerWorkspaceRoot?: string;
+    readonly dockerNetwork?: string;
+    readonly dockerSocket?: "host";
     readonly egressAllowlist?: readonly string[];
     readonly env?: Record<string, string>;
     readonly image?: string;
@@ -887,10 +907,12 @@ interface SandboxPolicy {
     readonly maxOutputBytes?: number;
     readonly mode: "none" | "local" | "docker" | "remote";
     readonly network?: "none" | "egress" | "full";
+    readonly outputEncoding?: SandboxOutputEncoding;
     readonly provider?: string;
     readonly root?: string;
     readonly secretEnv?: string[];
     readonly timeoutMs?: number;
+    readonly trustedCommandLines?: string[];
 }
 
 // @public
@@ -942,6 +964,9 @@ interface ToolCallDelta {
 }
 
 // @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
+// @public
 type ToolFormat = {
     readonly type: "text";
 } | {
@@ -959,6 +984,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)

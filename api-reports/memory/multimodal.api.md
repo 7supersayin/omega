@@ -347,10 +347,10 @@ export interface DecomposedVideoTracks {
 export const DEFAULT_GEMINI_EMBEDDING_MODEL = "gemini-embedding-001";
 
 // @public
-export const DEFAULT_GEMINI_MULTIMODAL_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MULTIMODAL_MODEL = "gemini-3.5-flash-lite";
 
 // @public
-export const DEFAULT_GEMINI_VISUAL_RERANK_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_VISUAL_RERANK_MODEL = "gemini-3.5-flash-lite";
 
 // @public
 export const DEFAULT_MEDIA_MAX_BYTES: Readonly<Record<MemorySourceModality, number>>;
@@ -1000,6 +1000,7 @@ export interface MediaVaultCascadeEraseResult {
     readonly erasedArtifactRefs: readonly string[];
     // (undocumented)
     readonly retainedArtifactRefs: readonly string[];
+    readonly unerasedArtifactRefs?: readonly string[];
 }
 
 // @public
@@ -1102,6 +1103,11 @@ interface MemoryDeletionReceipt {
     // (undocumented)
     readonly tombstonesErased?: number;
     readonly verified: boolean;
+}
+
+// @public (undocumented)
+interface MemoryDeletionReceipt {
+    readonly summariesErased?: number;
 }
 
 // @public
@@ -1917,7 +1923,6 @@ interface MultimodalEmbeddingInput {
 
 // @public
 export interface MultimodalErasureReceipt {
-    // (undocumented)
     readonly allVerified: boolean;
     // (undocumented)
     readonly deletionReceipts: readonly MemoryDeletionReceipt[];
@@ -2580,6 +2585,11 @@ interface VerifiableDeleteOptions {
     readonly requestedBy?: string;
     readonly verifyAttempts?: number;
     readonly verifyRetryDelayMs?: number;
+}
+
+// @public (undocumented)
+interface VerifiableDeleteOptions {
+    readonly keepSummaryIds?: readonly string[];
 }
 
 // @public

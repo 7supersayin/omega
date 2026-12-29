@@ -26,7 +26,7 @@ import {
   formatChatFastSelection
 } from "./operator-effort-selection.js";
 import type { ChatCommandIo } from "./types.js";
-import { truncateText, writeOut } from "./utils.js";
+import { cutBeforeKey } from "./shown-secrets.js"; import { writeOut } from "./utils.js";
 import {
   buildWorkflowCockpitSummary,
   formatWorkflowCockpitSummary,
@@ -42,6 +42,8 @@ export interface OperatorControlSlashCommandInput {
   readonly rich: boolean;
   readonly state: ChatOperatorState;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
+  /** Called whenever /goal or /side mutates the session goal or side notes so callers can persist them. */
+  readonly onGoalStateChanged?: () => void;
   /**
    * The model the session is on and its route. With it, `/effort` and `/fast` are model-aware: the levels are
    * the model's own, a level it lacks falls back visibly, and `/fast` drives the route's fast tier where it has
@@ -85,14 +87,14 @@ export function createOperatorControlSlashCommands<Ctx>(
     },
     {
       name: "/fast",
-      summary: "toggle the model's fast tier where it has one (else low-effort steering) - /fast [on|off|status]",
+      summary: "standard or fast answers, for every model - /fast [on|off|status]",
       acceptsArgs: true,
       source: "builtin",
       run: (line) => runFastCommand(input, line)
     },
     {
       name: "/effort",
-      summary: "show or set reasoning effort for this model - /effort [low|medium|high|xhigh|max]",
+      summary: "show or set reasoning effort for this model - /effort [off|none|minimal|low|medium|high|xhigh|max]",
       acceptsArgs: true,
       source: "builtin",
       run: (line) => runEffortCommand(input, line)
@@ -127,6 +129,7 @@ export function createOperatorControlSlashCommands<Ctx>(
       run: (line) => {
         const parsed = parseFreeFormOperatorArgs(input, line);
         writeOut(input.io, formatSideNoteCommand(input, parsed.value, parsed.json));
+        if (parsed.value.length > 0) input.onGoalStateChanged?.();
       }
     }
   ];
@@ -227,9 +230,7 @@ function toggleFast(input: OperatorControlSlashCommandInput, route: ChatEffortRo
     return;
   }
   if (!json) {
-    const follow = selection.kind === "tier"
-      ? `/fast ${selection.on ? "off" : "on"} turns it ${selection.on ? "off" : "on"} · /effort shows this model's levels`
-      : selection.on && selection.takesEffort ? "/effort shows the levels this model takes" : undefined;
+    const follow = selection.on ? "/fast off goes back to Standard." : undefined;
     writeOut(input.io, formatModelAwareReceipt(input, [formatChatFastSelection(selection), ...(follow !== undefined ? [follow] : [])]));
     return;
   }
@@ -273,7 +274,8 @@ function fastTierPayload(input: OperatorControlSlashCommandInput, route: ChatEff
 /** The level actually sent: fitted to the route's model when known, else the session's effective effort. */
 function effectiveEffortFor(input: OperatorControlSlashCommandInput, route: ChatEffortRoute | undefined): string {
   if (route === undefined) return effectiveChatEffort(input.state);
-  return resolveChatEffort(input.state, chatModelEffortProfile(route)).level ?? "none";
+  const resolved = resolveChatEffort(input.state, chatModelEffortProfile(route));
+  return resolved.level ?? (resolved.requested === "off" ? "off" : "none");
 }
 
 function runEffortCommand(input: OperatorControlSlashCommandInput, line: string): void {
@@ -289,7 +291,7 @@ function runEffortCommand(input: OperatorControlSlashCommandInput, line: string)
   const profile = route === undefined ? undefined : chatModelEffortProfile(route);
   if (parsedArgs.value.length === 0) {
     if (route !== undefined && profile !== undefined && !parsedArgs.json) {
-      writeOut(input.io, formatChatEffortCard(input.state, profile));
+      writeOut(input.io, formatChatEffortCard(input.state, profile, effortKeptWords(personTypesLines(input.io))));
       return;
     }
     writeOut(input.io, formatOperatorControlReceipt(input, "effort", {
@@ -300,7 +302,7 @@ function runEffortCommand(input: OperatorControlSlashCommandInput, line: string)
     }, parsedArgs.json));
     return;
   }
-  // The `/effort` menu's `fast` row: on a route with a fast tier it is the fast toggle. Elsewhere `fast` keeps
+  // `/effort fast`, a row of the menu before speed had its own card: on a route with a fast tier it is the fast toggle. Elsewhere `fast` keeps
   // its older meaning, an alias of `low`.
   if (/^fast$/i.test(parsedArgs.value) && route !== undefined && profile?.fast !== undefined) {
     toggleFast(input, route, undefined, parsedArgs.json);
@@ -316,7 +318,7 @@ function runEffortCommand(input: OperatorControlSlashCommandInput, line: string)
   }
   const selection = applyChatEffortSelection(input.state, normalizeChatEffortMode(parsedArgs.value)!, route);
   if (route !== undefined && !parsedArgs.json) {
-    writeOut(input.io, formatModelAwareReceipt(input, [formatChatEffortSelection(selection)]));
+    writeOut(input.io, formatModelAwareReceipt(input, [formatChatEffortSelection(selection, effortKeptWords(personTypesLines(input.io)))]));
     return;
   }
   writeOut(input.io, formatOperatorControlReceipt(input, "effort", {
@@ -351,7 +353,7 @@ function runResponseStyleCommand(
   // used to share `state.personality`, so a style silently replaced the personality.
   const field = command === "output-style" ? "outputStyle" : "personality";
   if (parsed.value.length > 0) {
-    input.state[field] = /^(default|reset|clear)$/i.test(parsed.value) ? "default" : truncateText(parsed.value, 120);
+    input.state[field] = /^(default|reset|clear)$/i.test(parsed.value) ? "default" : cutBeforeKey(parsed.value, 120);
   }
   writeOut(input.io, formatOperatorControlReceipt(input, command, { [field]: input.state[field] }, parsed.json));
 }
@@ -364,7 +366,8 @@ function runGoalCommand(input: OperatorControlSlashCommandInput, line: string): 
     writeOut(input.io, formatOperatorControlReceipt(input, "goal", { goal: input.state.goal ?? "none" }, parsed.json));
     return;
   }
-  input.state.goal = /^(clear|reset|none)$/i.test(parsed.value) ? undefined : truncateText(parsed.value, 240);
+  input.state.goal = /^(clear|reset|none)$/i.test(parsed.value) ? undefined : cutBeforeKey(parsed.value, 240);
+  input.onGoalStateChanged?.();
   writeOut(input.io, formatOperatorControlReceipt(input, "goal", { goal: input.state.goal ?? "none" }, parsed.json));
 }
 
@@ -374,14 +377,15 @@ function formatOperatorControlReceipt(
   payload: Record<string, unknown>,
   json: boolean
 ): string {
+  const { chatAnswers: _, ...shown } = payload; // for a person: `approvedCommands` names the same answers
   const workflow = operatorWorkflowCockpit(input).workflow;
   if (workflow === undefined) {
-    return formatControlReceipt(command, json ? protocolOperatorControlPayload(payload) : payload, json);
+    return formatControlReceipt(command, json ? protocolOperatorControlPayload(payload) : shown, json);
   }
   if (json) {
     return `${JSON.stringify({ [command]: { ...protocolOperatorControlPayload(payload), workflow } })}\n`;
   }
-  return `${formatControlReceipt(command, payload, false).trimEnd()}\n  workflow: ${formatWorkflowCockpitSummary(workflow)}\n`;
+  return `${formatControlReceipt(command, shown, false).trimEnd()}\n  workflow: ${formatWorkflowCockpitSummary(workflow)}\n`;
 }
 
 function formatSideNoteCommand(
@@ -411,7 +415,7 @@ function formatSideNoteCommand(
       ? `${JSON.stringify({ side: { protocol: OPERATOR_CONTROL_PROTOCOL, cleared, workflow } })}\n`
       : `\n  cleared ${cleared} side note(s).\n  workflow: ${formatWorkflowCockpitSummary(workflow)}\n`;
   }
-  pushUniqueBounded(input.state.sideNotes, truncateText(note, 240), 12);
+  pushUniqueBounded(input.state.sideNotes, cutBeforeKey(note, 240), 12);
   return json
     ? `${JSON.stringify({ side: { protocol: OPERATOR_CONTROL_PROTOCOL, ok: true, notes: input.state.sideNotes, workflow } })}\n`
     : `\n  side note added (${input.state.sideNotes.length} active).\n  workflow: ${formatWorkflowCockpitSummary(workflow)}\n`;
@@ -437,7 +441,7 @@ function formatSideNoteCommandWithoutWorkflow(
     state.sideNotes.length = 0;
     return `${JSON.stringify({ side: { protocol: OPERATOR_CONTROL_PROTOCOL, cleared } })}\n`;
   }
-  pushUniqueBounded(state.sideNotes, truncateText(note, 240), 12);
+  pushUniqueBounded(state.sideNotes, cutBeforeKey(note, 240), 12);
   return `${JSON.stringify({ side: { protocol: OPERATOR_CONTROL_PROTOCOL, ok: true, notes: state.sideNotes } })}\n`;
 }
 
@@ -548,3 +552,7 @@ function formatOperatorArgumentError(
     ""
   ].join("\n");
 }
+
+// Imported last so the lines above keep their numbers: the docs cite them.
+import { effortKeptWords } from "./model-effort-profile.js";
+import { personTypesLines } from "./own-slash-commands.js";

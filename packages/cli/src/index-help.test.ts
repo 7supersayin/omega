@@ -86,7 +86,8 @@ describe("root CLI help", () => {
     // The Omega runtime API server's usage (the hosted product's) is never advertised; `omega serve` for a Studio project is.
     expect(out).not.toContain("omega serve --spec");
     expect(out).toContain("omega serve --token-file <path>");
-    expect(out.split("\n").length).toBeLessThan(30);
+    expect(out).toContain("omega -c"); // how a person uses it every day stands first
+    expect(out.split("\n").length).toBeLessThan(36);
   });
 
   it("`omega serve` never starts without a bearer token: it says how to give one, binds nothing and exits 1", async () => {

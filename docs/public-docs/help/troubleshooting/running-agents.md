@@ -10,7 +10,7 @@ Errors when you run an agent with `omega run`, `omega worker` or `runAgent`: a s
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/help/troubleshooting/hl1/running-agents/cli.ts no-spec -->
 ```text
 $ omega run --input "How do I install Omega?"
-omega run: cannot read the agent spec omega.agent.json: no such file. Pass --spec <file> (default omega.agent.json).
+omega run: cannot read the agent spec omega.agent.json: no such file. Pass --spec <file> (default omega.agent.json). This folder has no agent project. To create one, type: omega init my-agent. To chat without one, type: omega chat
 (exit status 1)
 ```
 
@@ -22,7 +22,7 @@ omega run: cannot read the agent spec omega.agent.json: no such file. Pass --spe
 
 <details><summary>Source</summary>
 
-`packages/cli/src/run-spec-file.ts:122-137` and the `runSpec` call in `packages/cli/src/cli-main.ts:903-905`.
+`packages/cli/src/json-file.ts:44-55` and the `runSpec` call in `packages/cli/src/cli-main.ts:927-929`.
 
 </details>
 
@@ -43,6 +43,7 @@ mcp: no user-scope server in ~/.omega/config.json provides the tool the spec nam
 mcp: no user-scope servers in ~/.omega/config.json (add one with `omega mcp add`)
 Agent contract blocked:
 $.tools[0]: No tool is registered for 'search_docs'.
+Next: declare these tools in omega.capabilities.json next to the agent spec, as omega init does, or take them out of "tools" in the spec.
 (exit status 1)
 
 $ cat omega.capabilities.json
@@ -69,7 +70,7 @@ ran docs-helper (agent.json, model echo) · to run it in Studio and see each ste
 
 <details><summary>Source</summary>
 
-A declared tool registers as a stub (`packages/core/src/project-capabilities.ts:6-23`). `omega validate` warns on stderr (`packages/cli/src/cli-main.ts:1741-1756`); the contract check's message is `packages/core/src/agent-contract.ts:1027-1029`.
+A declared tool registers as a stub (`packages/core/src/project-capabilities.ts:6-23`). `omega validate` warns on stderr (`packages/cli/src/cli-main.ts:1791-1806`); the contract check's message is `packages/core/src/agent-contract.ts:1028-1030`.
 
 </details>
 
@@ -85,7 +86,7 @@ A declared tool registers as a stub (`packages/core/src/project-capabilities.ts:
 
 <details><summary>Source</summary>
 
-`packages/cli/src/cli-main.ts:1471-1490`, `packages/core/src/models.ts:612-620`.
+`packages/cli/src/cli-main.ts:1520-1539`, `packages/core/src/models.ts:612-620`.
 
 </details>
 
@@ -122,7 +123,7 @@ export async function main(maxTurns = 8) {
       {
         name: "Docs helper",
         instructions: "Search the docs, then answer in one sentence.",
-        model: "openai:gpt-4o-mini",
+        model: "openai:gpt-6-luna",
         tools: [searchDocs]
       },
       "How do I install Omega?",
@@ -146,7 +147,7 @@ export async function main(maxTurns = 8) {
 
 <details><summary>Source</summary>
 
-The error: `packages/core/src/runtime.ts:913-942`. A final-response turn is sent with `toolChoice: "none"` (`packages/core/src/runtime.ts:5286-5287`), an empty turn gets one retry with thinking off (`packages/core/src/runtime.ts:6352-6362`), and a second empty turn throws (`packages/core/src/runtime.ts:6396`).
+The error: `packages/core/src/runtime.ts:911-940`. A final-response turn is sent with `toolChoice: "none"` (`packages/core/src/runtime.ts:5350-5351`), an empty turn gets one retry with thinking off (`packages/core/src/runtime.ts:6475-6485`), and a second empty turn throws (`packages/core/src/runtime.ts:6519`).
 
 </details>
 
@@ -169,7 +170,7 @@ model calls: 4
 
 <details><summary>Source</summary>
 
-`maxTurns` defaults to 8 (`packages/core/src/runtime.ts:1693-1701`, `packages/core/src/runtime.ts:2383`). The skipped call and the second one: `packages/core/src/runtime.ts:6136-6154`.
+`maxTurns` defaults to 8 (`packages/core/src/runtime.ts:1697-1705`, `packages/core/src/runtime.ts:2387`). The skipped call and the second one: `packages/core/src/runtime.ts:6229-6247`.
 
 </details>
 
@@ -194,12 +195,12 @@ import { agent, createOmega, createProviderFromModel, jsonObjectOutput } from "@
 
 export function atlasApp() {
   return createOmega({
-    providers: [createProviderFromModel("openai:gpt-4o-mini")],
+    providers: [createProviderFromModel("openai:gpt-6-luna")],
     agents: [
       agent({
         name: "Atlas",
         instructions: "Name the capital of the country the user asks about.",
-        model: "openai:gpt-4o-mini",
+        model: "openai:gpt-6-luna",
         output: jsonObjectOutput({ country: "string", capital: "string" }) // (1)
       })
     ]
@@ -224,13 +225,13 @@ The checks and their messages: `packages/core/src/framework.ts:5272-5306`, `pack
 
 </details>
 
-## OmegaSpendBudgetExceededError: Paid model provider openai:gpt-4o-mini has no valid positive price-table entry
+## OmegaSpendBudgetExceededError: Paid model provider openai:gpt-6-luna has no valid positive price-table entry
 
 **What you see**
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/help/troubleshooting/hl1/running-agents/what-you-see.ts unpriced-budget -->
 ```text
-OmegaSpendBudgetExceededError: Paid model provider openai:gpt-4o-mini has no valid positive price-table entry: no price for openai:gpt-4o-mini; add priceTable["openai:gpt-4o-mini"] with positive input/output rates. Only a provider object you implement can declare billing: "free"; the built-in chat-completions, Responses, Anthropic and Vertex Gemini providers are always billed as paid. Physical attempt refused before dispatch.
+OmegaSpendBudgetExceededError: Paid model provider openai:gpt-6-luna has no valid positive price-table entry: no price for openai:gpt-6-luna; add priceTable["openai:gpt-6-luna"] with positive input/output rates. Only a provider object you implement can declare billing: "free"; the built-in chat-completions, Responses, Anthropic and Vertex Gemini providers are always billed as paid. Physical attempt refused before dispatch.
 dimension: usd
 ```
 
@@ -245,9 +246,9 @@ import { runAgent } from "@omega/core";
 export async function main() {
   const price = { inputPerMillionUsd: 5, outputPerMillionUsd: 20 }; // your vendor's rates
   const result = await runAgent(
-    { name: "Helper", instructions: "Answer in one sentence.", model: "openai:gpt-4o-mini" },
+    { name: "Helper", instructions: "Answer in one sentence.", model: "openai:gpt-6-luna" },
     "What is the capital of Portugal?",
-    { spendBudget: { maxRunUsd: 0.05, priceTable: { "openai:gpt-4o-mini": price } } } // (1)
+    { spendBudget: { maxRunUsd: 0.05, priceTable: { "openai:gpt-6-luna": price } } } // (1)
   );
   return result.content;
 }
@@ -260,7 +261,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-Built-in prices: `packages/core/src/spend-budget.ts:107-127`. The refusal and its `dimension`: `packages/core/src/spend-budget.ts:1017-1025`.
+Built-in prices: `packages/core/src/spend-budget.ts:108-128`. The refusal and its `dimension`: `packages/core/src/spend-budget.ts:1069-1077`.
 
 </details>
 
@@ -286,7 +287,7 @@ import { runAgent } from "@omega/core";
 export async function main(signal: AbortSignal = AbortSignal.timeout(60_000)) {
   try {
     const result = await runAgent(
-      { name: "Helper", instructions: "Answer in one sentence.", model: "openai:gpt-4o-mini" },
+      { name: "Helper", instructions: "Answer in one sentence.", model: "openai:gpt-6-luna" },
       "What is the capital of Portugal?",
       { run: { signal } } // (1)
     );
@@ -343,7 +344,7 @@ Exit 1: No run was available to drain (--fail-on-idle).
 
 <details><summary>Source</summary>
 
-`packages/cli/src/cli-main.ts:5937-5939`, `packages/cli/src/cli-main.ts:10166-10167`, `packages/cli/src/worker-exit-code.ts:63-72`.
+`packages/cli/src/cli-main.ts:5986-5988`, `packages/cli/src/cli-main.ts:10214-10215`, `packages/cli/src/worker-exit-code.ts:66-75`.
 
 </details>
 
@@ -359,7 +360,7 @@ Exit 1: No run was available to drain (--fail-on-idle).
 
 <details><summary>Source</summary>
 
-`packages/cli/src/worker-exit-code.ts:86-232`, printed by `packages/cli/src/cli-main.ts:5966`, `packages/cli/src/cli-main.ts:8847` and `packages/cli/src/cli-main.ts:8864`. Tested by `packages/cli/src/worker-stale-hint.test.ts` and `packages/cli/src/worker-idle-running-reason.test.ts`.
+`packages/cli/src/worker-exit-code.ts:89-238`, printed by `packages/cli/src/cli-main.ts:6190`, `packages/cli/src/cli-main.ts:8897` and `packages/cli/src/cli-main.ts:8914`. Tested by `packages/cli/src/worker-stale-hint.test.ts` and `packages/cli/src/worker-idle-running-reason.test.ts`.
 
 </details>
 
@@ -367,7 +368,7 @@ Exit 1: No run was available to drain (--fail-on-idle).
 
 **What you see.** Outbound connections from `omega` while you work offline, or at start-up.
 
-**Why.** Once a day at most, the CLI checks for an update in the background, and it can refresh the models.dev model catalogue.
+**Why.** When a chat starts, and once an hour while it is open, the CLI checks for an update in the background, and it can refresh the models.dev model catalogue.
 
 **Fix.** Set `OMEGA_NO_UPDATE_CHECK=1` to turn off the update check, and `OMEGA_OFFLINE=1` to stop the catalogue refresh. [Self-hosting](../../deploy/self-hosting.md#network-what-omega-contacts-on-its-own) lists everything Omega contacts on its own.
 
@@ -375,7 +376,7 @@ Exit 1: No run was available to drain (--fail-on-idle).
 
 <details><summary>Source</summary>
 
-The daily interval: `packages/cli/src/update/start-notice.ts:27`. The opt-outs: `packages/cli/src/update/update-command.ts:711-713`, `packages/cli/src/connect/models-dev.ts:182`.
+How often: `packages/cli/src/update/start-notice.ts:52-56`. The opt-outs: `packages/cli/src/update/update-command.ts:756-758`, `packages/cli/src/connect/models-dev.ts:183`.
 
 </details>
 

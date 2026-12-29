@@ -129,8 +129,8 @@ describe.each(e2eEngines())("Omega Studio page in %s (built omega dev; router us
       await startRun(page, QUESTION);
       await page.waitForSelector('[data-node-id="route"][data-status="running"]');
       expect(await calmViolations(page)).toEqual([]);
-      // The running node's soft pulse (it stops under prefers-reduced-motion; see the reduced-motion test).
-      expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-node-id="route"]')!).animationName)).toBe("pulse");
+      // The running node says so in words and stands still: what runs moves in one place, the star beside the run's word.
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-node-id="route"]')!).animationName)).toBe("none");
       expect(await page.locator(S.runAction).textContent()).toContain("Stop");
       expect(await page.locator(S.runAction).getAttribute("data-variant")).toBe("secondary");
       await waitForRunStatus(page, "succeeded");
@@ -399,6 +399,7 @@ describe.each(e2eEngines())("Omega Studio page in %s (built omega dev; router us
         const interrupted = await second.api(`/studio/v1/runs/${encodeURIComponent(runId)}`);
         expect(interrupted.status).toBe("interrupted");
         await page.locator(S.runAction).click();
+        await page.getByTestId("continue-again-confirm").click(); // the step that was at work runs again (run/ContinueAgain.tsx)
         await waitForRunStatus(page, "succeeded");
         await page.waitForSelector('[data-node-id="final"][data-status="done"]');
         expect(await nodeStatuses(page)).toMatchObject({ input: "done", route: "done", fast: "done", slow: "not-run", final: "done" });
@@ -429,7 +430,7 @@ describe.each(e2eEngines())("Omega Studio page in %s (built omega dev; router us
       await waitForRunStatus(page, "waiting");
       expect(await page.locator(S.runStatus).textContent()).toBe("Waiting for you");
       await page.waitForSelector('[data-node-id="review"][data-status="waiting"]');
-      expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-node-id="review"]')!).animationName)).toBe("pulse-slow");
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-node-id="review"]')!).animationName)).toBe("none");
       // The header counts what waits: read again when the page moves.
       await page.evaluate(() => { window.location.hash = "#/"; });
       await page.waitForSelector(S.waitingBadge);
@@ -507,7 +508,7 @@ describe.each(e2eEngines())("Omega Studio page in %s (built omega dev; router us
     await watched.context.close();
   }, 90_000);
 
-  it("reduced motion: the running pulse and the waiting pulse animate, a taken edge turns solid at once, and nothing moves under prefers-reduced-motion",
+  it("no motion on the map: a running card, a waiting card and a taken edge stand still, with and without prefers-reduced-motion",
     async () => {
       // The animations of what `selector` matches, read in the same frame that shows exactly the `want` ids drawn:
       // the canvas can hold no edges at the moment the run bar says succeeded, so a read after a separate wait could
@@ -543,10 +544,10 @@ describe.each(e2eEngines())("Omega Studio page in %s (built omega dev; router us
         expectClean(watched);
         await watched.context.close();
       }
-      // Calm rule 8 (STUDIO-10X §3) names the four kinds of motion; a taken edge drawing in is not one of them: lane U3's
-      // map turns a taken edge solid at once (graph/map.css), so it never animates, with or without reduced motion.
+      // One thing moves while something works: the star beside the run's own line (story/story.css). On the map a card says
+      // its state in words and by its surface, and a taken edge turns solid at once (graph/map.css).
       expect(seen).toEqual({
-        "no-preference": { running: ["pulse"], taken: ["none"], waiting: ["pulse-slow"] },
+        "no-preference": { running: ["none"], taken: ["none"], waiting: ["none"] },
         reduce: { running: ["none"], taken: ["none"], waiting: ["none"] }
       });
     }, 120_000);

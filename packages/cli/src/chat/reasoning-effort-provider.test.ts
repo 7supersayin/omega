@@ -188,3 +188,52 @@ describe("chat reasoning effort provider", () => {
     }
   });
 });
+
+it("fits explicit internal requests too, and suppresses a launch override when the proxy disables reasoning", async () => {
+  const inner = new CapturingProvider("custom");
+  let enabled = true;
+  const wrapper = createChatReasoningEffortProvider(inner, {
+    getModel: () => "custom",
+    getEffort: () => "max",
+    getExplicitWireEffort: () => "max",
+    getRoute: () => ({
+      customProvider: true,
+      overlay: { provider: "proxy", id: "custom", capabilities: {reasoning: enabled ? ["minimal", "low"] : false} },
+    }),
+  });
+  await wrapper.generate({...baseRequest, reasoningEffort:"xhigh"});
+  enabled = false;
+  await wrapper.generate(baseRequest);
+  expect(inner.requests.map(item => item.reasoningEffort)).toEqual(["low", ""]);
+});
+
+it("forwards explicit launch and request effort for discovered proxy models lacking reasoning metadata, while still suppressing reasoningField none", async () => {
+  const discoveredInner = new CapturingProvider("discovered-model");
+  const discoveredWrapper = createChatReasoningEffortProvider(discoveredInner, {
+    getModel: () => "discovered-model",
+    getEffort: () => "high",
+    getEffortChosen: () => true,
+    getExplicitWireEffort: () => "high",
+    getRoute: () => ({
+      customBaseUrl: true,
+      overlay: { provider: "openai", id: "discovered-model" },
+    }),
+  });
+  await discoveredWrapper.generate(baseRequest);
+  await discoveredWrapper.generate({ ...baseRequest, reasoningEffort: "xhigh" });
+  expect(discoveredInner.requests.map((item) => item.reasoningEffort)).toEqual(["high", "xhigh"]);
+
+  const noneFieldInner = new CapturingProvider("no-field-model");
+  const noneFieldWrapper = createChatReasoningEffortProvider(noneFieldInner, {
+    getModel: () => "no-field-model",
+    getEffort: () => "high",
+    getEffortChosen: () => true,
+    getExplicitWireEffort: () => "high",
+    getRoute: () => ({
+      customProvider: true,
+      overlay: { provider: "proxy", id: "no-field-model", capabilities: { reasoningField: "none" } },
+    }),
+  });
+  await noneFieldWrapper.generate(baseRequest);
+  expect(noneFieldInner.requests[0]?.reasoningEffort).toBe("");
+});

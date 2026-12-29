@@ -40,7 +40,7 @@
 
 import type { JsonObject, JsonValue, ToolResult } from "./types.js";
 import type { MemoryBackendItem } from "@omega/memory/machinery";
-import { toolApprovalWasRejected } from "./tool-approval-rejection.js"; import { toolRefusedBeforeRunning } from "./tool-refused-before-running.js";
+import { toolApprovalWasRejected, toolCallDidNotRun } from "./tool-approval-rejection.js"; import { toolRefusedBeforeRunning } from "./tool-refused-before-running.js";
 
 // ---------------------------------------------------------------------------
 // Protocol constant
@@ -267,9 +267,9 @@ export function failureMemoryFromToolResult(
   result: ToolResult,
   context: FailureMemoryContext = {}
 ): FailureMemoryLesson | undefined {
-  // An approval refusal is a control decision, not evidence that an executed method failed.
-  // Teaching "try an alternative" here would train the agent to route around operator consent.
-  if (toolApprovalWasRejected(result) || toolRefusedBeforeRunning(result)) return undefined; // refused arguments or a refused sandbox path say nothing about the tool
+  // A call that a person or a rule kept from running is a control decision, not evidence that an executed method failed.
+  // Teaching "try an alternative" here would train the agent to route around operator consent or a protected path.
+  if (toolApprovalWasRejected(result) || toolCallDidNotRun(result) || toolRefusedBeforeRunning(result)) return undefined; // refused arguments say nothing about the tool either
   if (isTrivial(result, context)) return undefined;
 
   const polarity: LessonPolarity = result.ok ? "success" : "failure";

@@ -6,6 +6,7 @@ import { cleanup, render } from "ink-testing-library";
 import { InMemoryMemoryStore, type ToolCall } from "@omega/core";
 import { ChatApp } from "./tui/App.js";
 import { createLiveTuiController } from "./tui/live-controller.js";
+import { keyAlone, ownPromptTime } from "./tui/prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "./tui/theme.js";
 import type { ChatTuiController, TuiStatus } from "./tui/types.js";
 import { assertMeasurement, begin, cp, emitMeasurements, measure, payload, probes, producerInput, scripted,
@@ -36,7 +37,8 @@ for (const producer of ["SHELL", "TERMEXEC", "EDITPATH", "DELETEPATH", "WRITEADD
   for (const probe of probes) {
     const id = `AS-O-${producer}-${probe.id}`;
     it(id, async () => {
-      const input = producerInput(producer, payload(probe) + "\n" + Array.from({ length: 30 }, (_, n) => `ordinary continuation ${n}`).join("\n"));
+      // More lines than the window has rows, so that some stand in the opened text only. A path is one line, its line breaks as codes.
+      const input = producerInput(producer, payload(probe) + "\n" + Array.from({ length: producer.endsWith("PATH") ? 160 : 60 }, (_, n) => `ordinary continuation ${n}`).join("\n"));
       const call: ToolCall = { id: "fixture-call", name: input.request.toolName, arguments: input.request.arguments };
       let approvalId: string | undefined;
       let started = false;
@@ -55,6 +57,7 @@ for (const producer of ["SHELL", "TERMEXEC", "EDITPATH", "DELETEPATH", "WRITEADD
       const view = render(app(40));
       try {
         await vi.waitFor(() => expect(started, `${id}: real controller started`).toBe(true), { timeout: 10_000 });
+        ownPromptTime();
         real.setWorkflowMode?.("direct");
         real.submit("Perform the single fixture action.");
         await vi.waitFor(() => expect(approvalId !== undefined, `${id}: real io confirm emitted approval`).toBe(true), { timeout: 15_000 });
@@ -66,14 +69,16 @@ for (const producer of ["SHELL", "TERMEXEC", "EDITPATH", "DELETEPATH", "WRITEADD
         }
         view.rerender(app(40));
         await new Promise((resolve) => setTimeout(resolve, 40));
-        const now = Date.now(); vi.spyOn(Date, "now").mockReturnValue(now + 2000);
-        view.stdin.write("v");
+        vi.advanceTimersByTime(2_000);
+        view.stdin.write("v"); await keyAlone();
         await new Promise((resolve) => setTimeout(resolve, 40));
-        expect((view.lastFrame() ?? "").includes("the whole request") || (view.lastFrame() ?? "").includes("the whole change")
-          || (view.lastFrame() ?? "").includes("the change as previewed"), `${id}: real full view opened`).toBe(true);
+        // A question says this below its opened text; a path of thirty lines leaves only the card with a frame.
+        expect(["Nothing has run yet", "the whole request", "the whole change", "the change as previewed"]
+          .some((said) => (view.lastFrame() ?? "").includes(said)), `${id}: real full view opened`).toBe(true);
         assertMeasurement(measure(`${id}-FULL`, "overlay-full-view", producer, probe, view.lastFrame() ?? ""));
         view.stdin.write(cp(27));
       } finally {
+        vi.useRealTimers();
         if (approvalId !== undefined) await real.resolveApproval(approvalId, "deny");
         await real.shutdown?.(); real.stop(); view.unmount();
       }

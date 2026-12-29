@@ -145,6 +145,17 @@ describe("stream record tool cards", () => {
     expectLinesBounded(text);
   });
 
+  it("says a refused file_write wrote nothing, on the card and in the summary", () => {
+    const refused = toolResult({
+      name: "file_write",
+      content: { ok: false, path: "big.txt", error: "Not written: big.txt has 8000 bytes and this content has 4" }
+    });
+    const card = renderToolResultCard(refused);
+    expect(card).toContain("refused, nothing written: big.txt has 8000 bytes");
+    expect(card).not.toContain("applied");
+    expect(toToolResultRecord(refused).summary).toContain("failed: Not written: big.txt");
+  });
+
   it("renders boxed file-operation results with bounded details", () => {
     const longPath = `packages/cli/src/${"deep/".repeat(30)}target.ts`;
 
@@ -794,7 +805,8 @@ describe("stream record tool cards", () => {
       id: "r2",
       name: "terminal_exec",
       ok: true,
-      summary: "exit 17"
+      summary: "exit 17",
+      exitCode: 17
     });
   });
 
@@ -958,4 +970,26 @@ describe("file read line counts", () => {
     expect(renderToolResultCard(toolResult({ name: "file_read", content: page }))).toBe(" → 2 lines of 3 · next offset 3\n");
     expect(toToolResultRecord(toolResult({ name: "file_read", content: page })).summary).toBe("read 2 lines of 3 · next offset 3");
   });
+});
+
+it("a file outside the open folder: the whole sentence stands there, wrapped and not cut", () => {
+  const sentence =
+    '"/home/ana/work/other/src/b.js" lies outside the folder that is open here (/home/ana/work/shop), so this cannot work there and Omega did not ask. ' +
+    "To allow changes in that folder for this chat, type /add-dir --write /home/ana/work/other/src. Or open Omega there.";
+  for (const person of [true, false]) {
+    const card = renderToolResultCard(
+      { id: "a", name: "file_write", ok: false, content: null, error: sentence },
+      { person },
+    );
+    const [, head, ...rows] = card.trimEnd().split("\n");
+    expect(head).toMatch(person ? / Not run \(.+\)$/u : / file_write was not run$/u);
+    // The paths stand there as they are, for a person as well.
+    expect(rows.map((row) => row.replace(/^ {2}│ /u, "")).join(" ")).toBe(sentence);
+    expect(rows.length).toBeGreaterThan(2);
+  }
+  const other = renderToolResultCard(
+    { id: "a", name: "shell", ok: false, content: null, error: sentence },
+    {},
+  );
+  expect(other).toContain("…");
 });

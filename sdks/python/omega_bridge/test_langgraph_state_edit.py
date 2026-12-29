@@ -26,8 +26,8 @@ import sys
 import _pg_reads as P
 from unittest.mock import patch
 
-SELECTION_SHA256 = "b3887e43bd6873d04f4665d22331948b4aba21923b443639e8695bc80f940d58"
-IDENTITY_TRANSPORT_SHA256 = "2ba0552923ae501e25b7ba781c87739dc60b6e81725c7cc9d46035ba05c5291a"
+SELECTION_SHA256 = "0664f471cb7c3dd71c3c188614efb0e22ab212d2f80fcd90d0b4337b22ac7282"
+IDENTITY_TRANSPORT_SHA256 = "0ba9d48791df95df9c11cdd43a4d3c549585386df5ab3dd824eb504f00528850"
 S = IDENTITY_TRANSPORT = None
 GRAPHS = {"chosen": "./selected.py:agent"}
 NODES = ("first", "middle", "last")
@@ -239,9 +239,12 @@ def envelope(**fields):
     return {"__omega_command__": fields}
 
 
-def request(runtime, *, resume=None, identity=False, thread="stable"):
+GO_ON = {}  # An empty input continues an edit; a run with an input runs that input.
+
+
+def request(runtime, *, resume=None, identity=False, thread="stable", given=None):
     body = {"runId": "state-edit-" + secrets.token_hex(12), "entryId": "chosen",
-            "threadId": thread, "input": S.INPUT, "previous": None, "history": [],
+            "threadId": thread, "input": S.INPUT if given is None else given, "previous": None, "history": [],
             "resume": resume, "traceparent": "", "contentLane": True}
     if identity:
         body["checkpointIdentity"] = True
@@ -614,7 +617,7 @@ def cases():
                     self.multi_plain(restarted, root, oracle[1], thread=thread)
 
         def multi_plain(self, runtime, root, expected, thread="stable"):
-            status, frames = request(runtime, thread=thread)
+            status, frames = request(runtime, thread=thread, given=GO_ON)
             self.assertEqual(status, 200)
             terminal = self.terminal(frames, expected["terminal"]["kind"])
             if expected["terminal"]["kind"] == "final":
@@ -826,7 +829,7 @@ agent = builder.compile()
                     self.accepted_multi_edit(runtime, root, checkpoint_id, "ask1")
                 with S.child(root) as restarted:
                     self.ready(restarted, ["chosen"])
-                    status, frames = request(restarted)  # One plain run continues the edited head.
+                    status, frames = request(restarted, given=GO_ON)  # One plain run continues the edited head.
                     self.assertEqual(status, 200)
                     self.terminal(frames)
 
@@ -868,7 +871,7 @@ agent = builder.compile()
                 self.turn(runtime, root, oracle[0])
                 parent = asyncio.run(history(root))[0]["checkpoint_id"]
                 self.edit(runtime, root, {"update": UPDATE, "as_node": "first"}, oracle[1], parent=parent)
-                self.turn(runtime, root, oracle[2])
+                self.turn(runtime, root, oracle[2], given=GO_ON)
                 self.turn(runtime, root, oracle[3])  # Continuation is consumed once, not a permanent input override.
 
         def test_native_update_preserves_plain_input_across_restart_and_copy(self):
@@ -975,8 +978,8 @@ agent = builder.compile()
                 observed_inputs.append(value)
                 yield (), "values", {"streamed": True}
 
-            async def run(agent, directory):
-                events = S.ADAPTER.run(agent, S.INPUT, {"dataDir": str(directory), "entryId": "chosen",
+            async def run(agent, directory, given):
+                events = S.ADAPTER.run(agent, given, {"dataDir": str(directory), "entryId": "chosen",
                     "threadId": "stable", "runId": "markerless-recovery", "contentLane": True, "resume": None})
                 try:
                     return [frame async for frame in events]
@@ -987,14 +990,16 @@ agent = builder.compile()
                 agent = importlib.import_module("selected").agent
                 with patch.object(saver, "aget_tuple", get_tuple), patch.object(S.ADAPTER, "_checkpointer", checkpointer), \
                         patch.object(type(agent), "astream", stream):
-                    for label, intent_base, expected in (("matching", "base", None),
-                                                         ("different base", "earlier-base", S.INPUT),
-                                                         ("no intent", None, S.INPUT)):
+                    # The thread has ended: an input is its next one, and only an empty one goes on with the edit.
+                    for label, intent_base, given, expected in (("matching", "base", GO_ON, None),
+                                                                ("matching, with an input", "base", S.INPUT, S.INPUT),
+                                                                ("different base", "earlier-base", S.INPUT, S.INPUT),
+                                                                ("no intent", None, S.INPUT, S.INPUT)):
                         directory = root / label
                         directory.mkdir()
                         if intent_base is not None:
                             (directory / "state-edit-intent.json").write_text(json.dumps(["stable", intent_base, "a" * 32]))
-                        frames = asyncio.run(run(agent, directory))
+                        frames = asyncio.run(run(agent, directory, given))
                         self.assertEqual(frames, [{"kind": "final", "output": {"streamed": True}}])
                         self.assertEqual(observed_inputs, [expected], label)
                         observed_inputs.clear()
@@ -1041,7 +1046,7 @@ agent = builder.compile()
                     self.assertRegex(intent[2], r"^[0-9a-f]{32}$")
                     with S.child(root) as restarted:
                         self.ready(restarted, ["chosen"])
-                        self.turn(restarted, root, oracle[2])
+                        self.turn(restarted, root, oracle[2], given=GO_ON)
                         self.assertEqual(oracle[2]["values"]["total"], 120 if inferred else 230)
                     if inferred:
                         # Copy must preserve consumption when None created no new root.
@@ -1080,7 +1085,7 @@ agent = builder.compile()
                         source_thread_id="stable", target_thread_id="copy",
                         source_data_dir=str(scope(root)), target_data_dir=str(target))
                 self.assertEqual(asyncio.run(persisted(root)), before)
-                self.turn(runtime, root, oracle[2], thread="copy")
+                self.turn(runtime, root, oracle[2], thread="copy", given=GO_ON)
                 self.assertEqual(asyncio.run(persisted(root)), before)
 
         def test_edit_replay_copy_consumes_marker_and_accepts_normal_input(self):
@@ -1171,7 +1176,7 @@ agent = builder.compile()
                 self.assertEqual(self.terminal(frames, "error")["code"], "unsupported_resume")
                 self.assertEqual(asyncio.run(persisted(root)), before)
                 self.assertEqual(counts(root), before_counts)
-                self.turn(runtime, root, oracle[2])
+                self.turn(runtime, root, oracle[2], given=GO_ON)
                 self.turn(runtime, root, oracle[3])
 
         def test_inferred_latest_edit_returns_values_without_identity(self):
@@ -1181,7 +1186,7 @@ agent = builder.compile()
                 parent = asyncio.run(history(root))[0]["checkpoint_id"]
                 self.edit(runtime, root, {"update": UPDATE}, oracle[1], identity=False, parent=parent)
                 self.assertEqual(oracle[1]["next"], [])
-                self.turn(runtime, root, oracle[2])
+                self.turn(runtime, root, oracle[2], given=GO_ON)
                 self.turn(runtime, root, oracle[3])
 
         def test_fork_middle_checkpoint_preserves_parent_and_continues_after_restart(self):
@@ -1197,7 +1202,7 @@ agent = builder.compile()
                 with S.child(root) as restarted:
                     self.ready(restarted, ["chosen"])
                     self.assertEqual(asyncio.run(history(root))[0], edited)
-                    self.turn(restarted, root, oracle[2])
+                    self.turn(restarted, root, oracle[2], given=GO_ON)
                     after = asyncio.run(history(root))
                     self.assertTrue(any(row["parent_checkpoint_id"] == edited["checkpoint_id"] for row in after))
                     self.assertTrue(all(row in after for row in before))
@@ -1208,7 +1213,7 @@ agent = builder.compile()
                 self.ready(runtime, ["chosen"])
                 oracle = asyncio.run(native_oracle(root / "native.sqlite3", fresh=True))
                 self.edit(runtime, root, {"update": UPDATE, "as_node": "first"}, oracle[1])
-                self.turn(runtime, root, oracle[2])
+                self.turn(runtime, root, oracle[2], given=GO_ON)
 
         def test_unknown_keys_nodes_and_malformed_edits_refused_atomically(self):
             bad = [
@@ -1228,7 +1233,7 @@ agent = builder.compile()
                     self.refused(runtime, root, value)
                 parent = asyncio.run(history(root))[0]["checkpoint_id"]
                 self.edit(runtime, root, {"update": UPDATE, "as_node": "first"}, oracle[1], parent=parent)
-                self.turn(runtime, root, oracle[2])
+                self.turn(runtime, root, oracle[2], given=GO_ON)
 
         def test_foreign_and_missing_checkpoint_ids_preserve_edited_head(self):
             with S.project(SOURCE, GRAPHS) as root:
@@ -1249,7 +1254,7 @@ agent = builder.compile()
                         self.refused(runtime, root, envelope(update=UPDATE, as_node="first", checkpoint_id=checkpoint_id))
                         self.assertEqual(asyncio.run(persisted(root, "other")), other_before)
                 with S.child(root) as restarted:
-                    self.turn(restarted, root, shifted[2])
+                    self.turn(restarted, root, shifted[2], given=GO_ON)
 
     class StateEditControls(S.Assertions):
         def exercise(self, commands, *, plain=False):

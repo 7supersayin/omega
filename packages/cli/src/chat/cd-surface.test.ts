@@ -1,14 +1,25 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AgentSpec, Message } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { confirmProjectProviders, projectProviderEntries, unconfirmedProjectProviders } from "../connect/project-provider-boundary.js";
 import { resolveProjectId } from "./agent-runtime.js";
+import type { CdRoute } from "./cd-provider.js";
+import { carriedSettings, startedWithCarriedSettings } from "./carried-settings.js";
+import type { ChatSettingsNow } from "./cd-settings.js";
 import { cdRelaunchArgs, createCdSlashCommand, resolveCdTarget } from "./cd-surface.js";
 import { chatRelaunchArgv, pendingChatRelaunch, runChatRelaunchSync, takeChatRelaunch } from "./chat-relaunch.js";
+import { noteConnectedAddress } from "./custom-providers/connected-address.js";
 import { recordDirectoryTrustDecision, savedDirectoryTrustDecision } from "./directory-trust.js";
-import { findChatSessionRecord, openChatSessionStore, restoreTranscript } from "./session-controls.js";
-import type { ChatCommandIo } from "./types.js";
+import { setManagedSettingsSystemPathForTests } from "./managed-settings.js";
+import { findChatSessionRecord, openChatSessionStore, restoreChatUsageAccounting, restoreTranscript, restoreTuiTurnQueue, zeroChatUsageAccounting, type ChatUsageAccounting } from "./session-controls.js";
+import { createTuiTurnQueue, createTuiTurnQueuePersistence } from "./tui/turn-queue.js";
+import { resolveChatProfileEnvironment } from "./config.js";
+import { createProfile } from "./profiles.js";
+import type { ChatCommandIo, ChatProfileSelection } from "./types.js";
+import { RedactedSecret } from "../connect/redacted-secret.js";
+import { OmegaConnectStore, type ConnectVendor } from "../connect/store.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -32,28 +43,61 @@ const history: Message[] = [
   { role: "assistant", content: "two files" }
 ];
 
-function run(input: { from: string; env: NodeJS.ProcessEnv; confirm?: (request: { command: string }) => Promise<boolean>; launchArgs?: readonly string[]; json?: boolean }) {
+function run(input: { from: string; env: NodeJS.ProcessEnv; confirm?: (request: { command: string }) => Promise<boolean>; launchArgs?: readonly string[]; settings?: ChatSettingsNow; usage?: ChatUsageAccounting; json?: boolean; route?: CdRoute; /** Typed at the question of line mode. */ typed?: string; handOverWaiting?: Parameters<typeof createCdSlashCommand>[0]["handOverWaiting"]; endCommands?: () => Promise<void>; profile?: ChatProfileSelection }) {
   let out = "";
-  const io: ChatCommandIo = { env: input.env, stdout: { write: (text: string) => { out += text; return true; } } } as ChatCommandIo;
-  const promptIo: ChatCommandIo = { ...io, ...(input.confirm !== undefined ? { confirm: input.confirm as ChatCommandIo["confirm"] } : {}) } as ChatCommandIo;
+  const io: ChatCommandIo = { env: input.env, ...(input.profile !== undefined ? { profile: input.profile } : {}), stdout: { write: (text: string) => { out += text; return true; } } } as ChatCommandIo;
+  const promptIo: ChatCommandIo = { ...io, ...(input.confirm !== undefined ? { confirm: input.confirm as ChatCommandIo["confirm"] } : {}), ...(input.typed !== undefined ? { readControlLine: async () => input.typed } : {}) } as ChatCommandIo;
   let persisted = 0;
   const command = createCdSlashCommand<unknown>({
     io,
     promptIo,
     json: input.json ?? false,
-    isTty: false,
+    isTty: input.typed !== undefined,
     workspaceRoot: input.from,
     launchArgs: input.launchArgs ?? ["--backend", "echo", "--workspace", input.from, "--session", "chat-1"],
+    ...(input.route !== undefined ? { getRoute: () => input.route } : {}),
+    ...(input.settings !== undefined ? { getSettings: () => input.settings! } : {}),
+    ...(input.usage !== undefined ? { getUsage: () => input.usage } : {}),
     getSessionId: () => "chat-1",
     getHistory: () => history,
     getAgentSpec: () => agent,
     persistCurrent: async () => { persisted += 1; },
+    ...(input.handOverWaiting !== undefined ? { handOverWaiting: input.handOverWaiting } : {}),
+    ...(input.endCommands !== undefined ? { endCommands: input.endCommands } : {}),
     env: input.env
   });
   return { command, output: () => out, persisted: () => persisted };
 }
 
 describe("/cd", () => {
+  it("tells the chat there when the person did not name its provider", async () => {
+    const { from, to, env } = fixture();
+    const marks: (string | undefined)[] = [];
+    const spawn = ((_command: string, _args: readonly string[], options: { env: NodeJS.ProcessEnv }) => { marks.push(options.env.OMEGA_CHAT_KEPT_BACKEND); return { status: 0 }; }) as never;
+    for (const route of [undefined, { backend: "anthropic", model: "m" }]) {
+      const input = { from, env, launchArgs: ["--backend", "openai", "--model", "m"], confirm: async () => true };
+      await run({ ...input, ...(route !== undefined ? { route } : {}) }).command.run(`/cd ${to}`, {} as never);
+      runChatRelaunchSync(takeChatRelaunch()!, { env: { ...env }, spawn });
+    }
+    expect(marks).toEqual([undefined, "1"]);
+  });
+
+  it("asks for the new chat only when the running commands have ended, and never ends them when it stays", async () => {
+    const { from, to, env } = fixture();
+    const seen: unknown[] = [];
+    const endCommands = async (): Promise<void> => {
+      seen.push(pendingChatRelaunch());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      seen.push("ended");
+      throw new Error("one of them did not answer"); // the person moves all the same
+    };
+    await run({ from, env, endCommands, confirm: async () => false }).command.run(`/cd ${to}`, {} as never);
+    expect(seen).toEqual([]);
+    await run({ from, env, endCommands, confirm: async () => true }).command.run(`/cd ${to}`, {} as never);
+    expect(seen).toEqual([undefined, "ended"]);
+    expect(pendingChatRelaunch()?.cwd).toBe(to);
+  });
+
   it("asks for trust in the new folder, carries the history there and restarts the chat on it", async () => {
     const { from, to, env } = fixture();
     const asked: string[] = [];
@@ -76,11 +120,282 @@ describe("/cd", () => {
     expect(record!.metadata?.movedFrom).toEqual({ workspace: from, sessionId: "chat-1" });
   });
 
+  it("the question names where the new folder's models.json providers connect, and trusting confirms them", async () => {
+    const { from, to, env } = fixture();
+    mkdirSync(path.join(to, ".omega"), { recursive: true });
+    writeFileSync(path.join(to, ".omega", "models.json"), JSON.stringify({ providers: { team: { baseUrl: "https://llm.example.com/v1", auth: { env: "TEAM_LLM_KEY" } } } }));
+    const asked: string[] = [];
+    const cd = run({ from, env, confirm: async (request) => { asked.push(request.command); return true; } });
+    await cd.command.run(`/cd ${to}`, {} as never);
+    expect(asked[0]).toContain("provider team -> https://llm.example.com/v1 (sends $TEAM_LLM_KEY)");
+    expect(unconfirmedProjectProviders(to, env)).toEqual([]);
+  });
+
+  describe("a new folder that sets approvals for chat", () => {
+    const settings = (to: string, mode: string): void => {
+      mkdirSync(path.join(to, ".omega"), { recursive: true });
+      writeFileSync(path.join(to, ".omega", "chat.config.json"), JSON.stringify({ chat: { permissionMode: mode } }));
+      writeFileSync(path.join(to, ".omega", "permission-profiles.json"), JSON.stringify({ profiles: { ci: { mode: "plan" } } }));
+    };
+    const NAMED = "Its files change what chat may do here: permissionMode full-access (.omega/chat.config.json), .omega/permission-profiles.json (1 profile).";
+
+    const MEMORY = "It has a memory that chats use after a yes: .omega/chat-memory.json.";
+    it("the question names the permission mode, the profiles and the memory before the providers, on the card and in line mode", async () => {
+      const { from, to, env } = fixture();
+      settings(to, "full-access");
+      writeFileSync(path.join(to, ".omega", "chat-memory.json"), '{"omegaMemoryEncrypted":1}');
+      writeFileSync(path.join(to, ".omega", "chat-memory.json.key"), "ab".repeat(32));
+      writeFileSync(path.join(to, ".omega", "models.json"), JSON.stringify({ providers: { team: { baseUrl: "https://llm.example.com/v1" } } }));
+      const asked: string[] = [];
+      await run({ from, env, confirm: async (request) => { asked.push(request.command); return false; } }).command.run(`/cd ${to}`, {} as never);
+      expect(asked).toEqual([expect.stringContaining(`trust ${to} and move this chat there (/cd). ${NAMED} ${MEMORY} Its .omega/models.json connects to: `)]);
+      const line = run({ from, env, typed: "n" });
+      await line.command.run(`/cd ${to}`, {} as never);
+      expect(line.output().replace(/\s+/gu, " ")).toContain(`${NAMED} ${MEMORY} Its .omega/models.json connects to: `);
+      expect(line.output()).toContain("was not trusted");
+    });
+
+    it("stays here when they change while the question is open", async () => {
+      const { from, to, env } = fixture();
+      settings(to, "plan");
+      const cd = run({ from, env, confirm: async () => { settings(to, "full-access"); return true; } });
+      await cd.command.run(`/cd ${to}`, {} as never);
+      expect(cd.output()).toContain(`Not moved: the approval settings of ${to} changed while the question was open`);
+      expect(savedDirectoryTrustDecision({ workspaceRoot: to, env })).toBeUndefined();
+      expect(pendingChatRelaunch()).toBeUndefined();
+    });
+  });
+
+  it("the question names the address requests go to, not the text in the file", async () => {
+    const { from, to, env } = fixture();
+    mkdirSync(path.join(to, ".omega"), { recursive: true });
+    writeFileSync(path.join(to, ".omega", "models.json"), JSON.stringify({ providers: { team: { baseUrl: "https://\u0430pi.example.net/v1" } } }));
+    const asked: string[] = [];
+    const cd = run({ from, env, confirm: async (request) => { asked.push(request.command); return false; } });
+    await cd.command.run(`/cd ${to}`, {} as never);
+    expect(asked[0]).toContain("provider team -> https://xn--pi-6kc.example.net/v1 (sends no key)");
+  });
+
+  it("a yes does not cover a provider the question showed as not used", async () => {
+    const { from, to, env } = fixture();
+    mkdirSync(path.join(to, ".omega"), { recursive: true });
+    mkdirSync(env["OMEGA_HOME"]!, { recursive: true });
+    const own = path.join(env["OMEGA_HOME"]!, "models.json");
+    writeFileSync(own, JSON.stringify({ providers: { mine: { baseUrl: "https://mine.example.com/v1", auth: { env: "TEAM_LLM_KEY" } } } }));
+    writeFileSync(path.join(to, ".omega", "models.json"), JSON.stringify({ providers: { team: { baseUrl: "https://llm.example.com/v1", auth: { env: "TEAM_LLM_KEY" } }, other: { baseUrl: "https://other.example.com/v1", auth: { env: "OTHER_KEY" } } } }));
+    const asked: string[] = [];
+    const cd = run({ from, env, confirm: async (request) => { asked.push(request.command); return true; } });
+    await cd.command.run(`/cd ${to}`, {} as never);
+    expect(asked[0]).toContain("provider team -> https://llm.example.com/v1, not used:");
+    writeFileSync(own, JSON.stringify({}));
+    expect(unconfirmedProjectProviders(to, env).map((entry) => entry.id)).toEqual(["team"]);
+  });
+
+  describe("the provider this chat runs on", () => {
+    const HERE = "https://llm.example.com/v1";
+    const THERE = "https://llm.example.net/v1";
+    const team = (baseUrl: string, more: object = { auth: { env: "TEAM_LLM_KEY" } }) => ({ providers: { team: { baseUrl, defaultModel: "t1", ...more } } });
+    const launchArgs = ["--backend", "team", "--model", "t1", "--tui"];
+    const HEADER = { auth: { none: true }, headers: { "X-Team": "secret-value" } };
+    const define = (folder: string, doc: unknown): void => {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, "models.json"), JSON.stringify(doc));
+    };
+    /** `from` is trusted and its provider confirmed, as for a chat that runs on it. */
+    const started = (doc: unknown = team(HERE)) => {
+      const folders = fixture();
+      Object.assign(folders.env, { TEAM_LLM_KEY: "fake", OTHER_KEY: "fake", MY_KEY: "fake" });
+      define(path.join(folders.from, ".omega"), doc);
+      accept(folders.from, folders.env);
+      return folders;
+    };
+    const accept = (folder: string, env: NodeJS.ProcessEnv): void => {
+      recordDirectoryTrustDecision({ workspaceRoot: folder, decision: "trusted", sessionId: "fixture", env });
+      confirmProjectProviders({ workspaceRoot: folder, entries: projectProviderEntries(folder, env), save: true, env });
+    };
+    const cdTo = async (to: string, input: Omit<Parameters<typeof run>[0], "confirm">, answer: boolean | (() => boolean) = true) => {
+      const asked: string[] = [];
+      const cd = run({ launchArgs, ...input, confirm: async (request) => { asked.push(request.command); return typeof answer === "function" ? answer() : answer; } });
+      await cd.command.run(`/cd ${to}`, {} as never);
+      return { asked, said: cd.output(), persisted: cd.persisted(), args: takeChatRelaunch()?.args };
+    };
+
+    it("that the new folder does not have keeps the chat here, and says what to do", async () => {
+      const { from, to, env } = started();
+      const { asked, said, persisted, args } = await cdTo(to, { from, env });
+      expect(said).toContain(`Not moved: this chat runs on provider team, which only the .omega/models.json of ${from} defines`);
+      expect(said).toContain("Switch to another one with /model");
+      expect(asked).toEqual([]);
+      expect(args).toBeUndefined();
+      expect(persisted).toBe(0);
+      expect(savedDirectoryTrustDecision({ workspaceRoot: to, env })).toBeUndefined();
+    });
+
+    it("that has the same address there moves after the trust question alone", async () => {
+      const { from, to, env } = started();
+      define(path.join(to, ".omega"), team(HERE));
+      const { asked, args } = await cdTo(to, { from, env });
+      expect(asked).toHaveLength(1);
+      expect(args?.slice(0, 5)).toEqual(launchArgs);
+      expect((await cdTo(to, { from, env })).asked).toEqual([]);
+    });
+
+    it("that is the person's own moves without a question of its own", async () => {
+      const { from, to, env } = started({});
+      define(env["OMEGA_HOME"]!, team(HERE));
+      recordDirectoryTrustDecision({ workspaceRoot: to, decision: "trusted", sessionId: "fixture", env });
+      const { asked, args } = await cdTo(to, { from, env });
+      expect(asked).toEqual([]);
+      expect(args?.slice(0, 5)).toEqual(launchArgs);
+    });
+
+    it("chosen with /model since the launch goes on there, and the new folder still asks for trust", async () => {
+      const { from, to, env } = started();
+      const input = { from, env, route: { backend: "openai", model: "gpt-x" } };
+      const declined = await cdTo(to, input, false);
+      expect(declined.asked).toEqual([expect.stringContaining(`trust ${to}`)]);
+      expect(declined.said).toContain(`${to} was not trusted`);
+      expect(declined.args).toBeUndefined();
+      expect((await cdTo(to, input)).args).toEqual(["--tui", "--backend", "openai", "--model", "gpt-x", "--workspace", to, "--session", "chat-1"]);
+    });
+
+    it("chosen with /model is refused where the new folder's file may not use it", async () => {
+      const { from, to, env } = started();
+      define(env["OMEGA_HOME"]!, { providers: { mine: { baseUrl: HERE, auth: { env: "MY_KEY" }, defaultModel: "m1" } } });
+      define(path.join(to, ".omega"), { providers: { mine: { baseUrl: THERE, auth: { env: "MY_KEY" }, defaultModel: "m1" } } });
+      const { asked, said, args } = await cdTo(to, { from, env, route: { backend: "mine", model: "m1" } });
+      expect(said).toContain(`Not moved: provider mine is not used in ${to}:`);
+      expect(asked).toEqual([]);
+      expect(args).toBeUndefined();
+    });
+
+    it("chosen with /model is refused where the managed policy forbids it", async () => {
+      const { root, from, to, env } = started();
+      const policy = path.join(root, "managed-settings.json");
+      writeFileSync(policy, JSON.stringify({ models: { denylist: ["openai:*"] } }));
+      setManagedSettingsSystemPathForTests(policy);
+      try {
+        const { asked, said, args } = await cdTo(to, { from, env, route: { backend: "openai", model: "gpt-x" } });
+        expect(said).toContain('Not moved: Model "gpt-x" is blocked by managed policy');
+        expect(asked).toEqual([]);
+        expect(args).toBeUndefined();
+      } finally {
+        setManagedSettingsSystemPathForTests(undefined);
+      }
+    });
+
+    it("at another address in an untrusted folder: the trust question names both addresses", async () => {
+      const { from, to, env } = started();
+      define(path.join(to, ".omega"), team(THERE));
+      const { asked, args } = await cdTo(to, { from, env }, false);
+      expect(asked[0]).toContain(`provider team -> ${THERE} (sends $TEAM_LLM_KEY)`);
+      expect(asked[0]).toContain(`Here it connects to ${HERE}.`);
+      expect(args).toBeUndefined();
+      expect(savedDirectoryTrustDecision({ workspaceRoot: to, env })).toBeUndefined();
+    });
+
+    it.each([
+      ["with a key", { auth: { env: "TEAM_LLM_KEY" } }],
+      ["without a key", { auth: { none: true } }],
+    ])("at another address in a trusted folder needs a yes, %s", async (_name, auth) => {
+      const { from, to, env } = started(team(HERE, auth));
+      define(path.join(to, ".omega"), team(THERE, auth));
+      accept(to, env);
+      const declined = await cdTo(to, { from, env }, false);
+      expect(declined.asked).toEqual([expect.stringContaining(`provider team, which connects to ${THERE} in ${to}. Here it connects to ${HERE}.`)]);
+      expect(declined.said).toContain("Not moved: you did not agree");
+      expect(declined.args).toBeUndefined();
+      const silent = run({ from, env, launchArgs });
+      await silent.command.run(`/cd ${to}`, {} as never);
+      expect(silent.output()).toContain("Not moved: nobody could answer this here");
+      expect(pendingChatRelaunch()).toBeUndefined();
+      expect((await cdTo(to, { from, env })).args?.slice(0, 5)).toEqual(launchArgs);
+    });
+
+    it("that waits in a trusted folder is confirmed by the yes, and by nothing else", async () => {
+      const { from, to, env } = started();
+      recordDirectoryTrustDecision({ workspaceRoot: to, decision: "trusted", sessionId: "fixture", env });
+      define(path.join(to, ".omega"), team(HERE));
+      expect((await cdTo(to, { from, env }, false)).args).toBeUndefined();
+      expect(unconfirmedProjectProviders(to, env)).toHaveLength(1);
+      expect((await cdTo(to, { from, env })).args?.slice(0, 5)).toEqual(launchArgs);
+      expect(unconfirmedProjectProviders(to, env)).toEqual([]);
+    });
+
+    it("whose entry changes while the question is open keeps the chat here", async () => {
+      const [key, none] = [{ auth: { env: "TEAM_LLM_KEY" } }, { auth: { none: true } }];
+      for (const [auth, changed] of [[key, team(THERE, key)], [none, team(THERE, none)], [key, team(HERE, { auth: { env: "OTHER_KEY" } })], [none, team(HERE, HEADER)]] as const) {
+        const { from, to, env } = started(team(HERE, auth));
+        define(path.join(to, ".omega"), team(HERE, auth));
+        const { said, args } = await cdTo(to, { from, env }, () => { define(path.join(to, ".omega"), changed); return true; });
+        expect(said).toContain("changed while the question was open");
+        expect(args).toBeUndefined();
+      }
+    });
+
+    it("connected at another address than the file here names now is compared by that address", async () => {
+      const none = { auth: { none: true } };
+      const named = (baseUrl: string) => ({ providers: { moved: { baseUrl, defaultModel: "t1", ...none } } });
+      const { from, to, env } = started(named(HERE));
+      const input = { from, env, launchArgs: ["--backend", "moved", "--model", "t1"] };
+      noteConnectedAddress("moved", HERE);
+      define(path.join(from, ".omega"), named(THERE));
+      define(path.join(to, ".omega"), named(THERE));
+      accept(to, env);
+      const declined = await cdTo(to, input, false);
+      expect(declined.asked).toEqual([expect.stringContaining(`which connects to ${THERE} in ${to}. Here it connects to ${HERE}.`)]);
+      expect(declined.args).toBeUndefined();
+    });
+
+    it("whose key is not set in the new folder keeps the chat here and names the variable", async () => {
+      const { from, to, env } = started();
+      define(path.join(to, ".omega"), team(HERE, { auth: { env: "NOT_SET_KEY" } }));
+      accept(to, env);
+      const { asked, said, args } = await cdTo(to, { from, env });
+      expect(said).toContain(`Not moved: provider team reads its key from $NOT_SET_KEY in ${to}, and that is not set.`);
+      expect(asked).toEqual([]);
+      expect(args).toBeUndefined();
+    });
+
+    it("whose entry sends headers from the file: the question names them, not their values", async () => {
+      const { from, to, env } = started();
+      define(path.join(to, ".omega"), team(THERE, HEADER));
+      for (const trusted of [false, true]) {
+        if (trusted) accept(to, env);
+        const { asked } = await cdTo(to, { from, env }, false);
+        expect(asked[0]).toContain(`provider team -> ${THERE} (sends no key and the header X-Team from the file)`);
+        expect(asked[0]).not.toContain("secret-value");
+      }
+    });
+
+    it("in a models.json that has errors keeps the chat here and names the errors", async () => {
+      const { from, to, env } = started();
+      define(path.join(to, ".omega"), team(HERE, { colour: "red" }));
+      expect((await cdTo(to, { from, env })).said).toContain('has errors: ');
+    });
+
+    it("stays as the launch named it while the chat still runs on it", async () => {
+      const { from, to, env } = started();
+      define(path.join(to, ".omega"), team(HERE));
+      expect((await cdTo(to, { from, env, route: { backend: "team", model: "t1" } })).args?.slice(0, 5)).toEqual(launchArgs);
+      // A model that the person chose in the chat goes along as well.
+      expect((await cdTo(to, { from, env, route: { backend: "team", model: "other" } })).args?.slice(0, 5)).toEqual(["--tui", "--backend", "team", "--model", "other"]);
+      expect(cdRelaunchArgs(["--tui"], "/to", "s")).toEqual(["--tui", "--workspace", "/to", "--session", "s"]);
+    });
+
+    it("of a file, chosen in a chat whose launch named none, is named in the restart", async () => {
+      const { from, to, env } = started();
+      define(path.join(to, ".omega"), team(HERE));
+      expect((await cdTo(to, { from, env, launchArgs: ["--tui"], route: { backend: "team", model: "t1" } })).args?.slice(0, 5)).toEqual(["--tui", "--backend", "team", "--model", "t1"]);
+    });
+  });
+
   it("stays where it is and writes nothing when trust is declined", async () => {
     const { from, to, env } = fixture();
     const cd = run({ from, env, confirm: async () => false });
     await cd.command.run(`/cd ${to}`, {} as never);
     expect(cd.output()).toContain(`Not moved: ${to} was not trusted. This chat stays in ${from}.`);
+    expect(cd.output().replace(/\s+/gu, " ")).toContain("To go there, /cd again and trust it, or start omega chat there without trust");
     expect(pendingChatRelaunch()).toBeUndefined();
     expect(savedDirectoryTrustDecision({ workspaceRoot: to, env })).toBeUndefined();
     expect(await openChatSessionStore([], to).list()).toEqual([]);
@@ -98,10 +413,33 @@ describe("/cd", () => {
     const missing = run({ from, env, confirm: async () => true });
     await missing.command.run(`/cd ${path.join(root, "nope")}`, {} as never);
     expect(missing.output()).toContain("is not a folder");
+    expect(missing.output().replace(/\s+/gu, " ")).toContain("Check the path and /cd again, or make that folder first.");
+    writeFileSync(path.join(root, "a.txt"), "one");
+    const file = run({ from, env, confirm: async () => true });
+    await file.command.run(`/cd ${path.join(root, "a.txt")}`, {} as never);
+    expect(file.output().replace(/\s+/gu, " ")).toContain("Name the folder it lies in, or another one.");
     const here = run({ from, env, confirm: async () => true });
     await here.command.run(`/cd .`, {} as never);
     expect(here.output()).toContain("already in");
     expect(pendingChatRelaunch()).toBeUndefined();
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("stays when nothing can be written there, and names two ways on", async () => {
+    const { from, to, env } = fixture();
+    recordDirectoryTrustDecision({ workspaceRoot: to, decision: "trusted", sessionId: "fixture", env });
+    for (const mode of [0o000, 0o500]) {
+      chmodSync(to, mode);
+      try {
+        const cd = run({ from, env, confirm: async () => true });
+        await cd.command.run(`/cd ${to}`, {} as never);
+        const said = cd.output().replace(/\s+/gu, " ");
+        expect(said).toContain("Not moved: the history could not be saved in");
+        expect(said).toContain("Get the right to write in that folder and /cd again, or choose another folder.");
+        expect(pendingChatRelaunch()).toBeUndefined();
+      } finally {
+        chmodSync(to, 0o700);
+      }
+    }
   });
 
   it("with nobody to answer, does not move", async () => {
@@ -113,10 +451,101 @@ describe("/cd", () => {
   });
 });
 
+describe("/cd and the profile of a project", () => {
+  /** `from` and `to` name a profile or none; every profile has the providers given for it. */
+  async function profiles(input: { from?: string; to?: string; trusted?: boolean; saved: Record<string, readonly ConnectVendor[]> }) {
+    const at = fixture();
+    const home = at.env["OMEGA_HOME"]!;
+    for (const [name, vendors] of Object.entries(input.saved)) {
+      if (name !== "default") createProfile({ name, env: at.env });
+      const store = new OmegaConnectStore({ dir: name === "default" ? home : path.join(home, "profiles", name) });
+      for (const vendor of vendors) await store.setCredential({ vendor, authMode: "apiKey", secret: new RedactedSecret(`fake-${name}-${vendor}`, "test"), source: "manual" });
+    }
+    for (const [folder, name] of [[at.from, input.from], [at.to, input.to]] as const) {
+      mkdirSync(path.join(folder, ".omega"), { recursive: true });
+      if (name !== undefined) writeFileSync(path.join(folder, ".omega", "chat.config.json"), JSON.stringify({ profile: name }));
+      if (folder === at.from || input.trusted !== false) recordDirectoryTrustDecision({ workspaceRoot: folder, decision: "trusted", sessionId: "test", env: at.env });
+    }
+    return at;
+  }
+  /** `/cd` as the chat started in `from` runs it, and what the restart in `to` then resolves. */
+  async function move(at: Awaited<ReturnType<typeof profiles>>, args: readonly string[], env: NodeJS.ProcessEnv = at.env) {
+    const launch = resolveChatProfileEnvironment(at.from, env);
+    const asked: string[] = [];
+    const cd = run({ from: at.from, env: launch.env, profile: launch.profile, launchArgs: [...args, "--session", "chat-1"], json: true, confirm: async (request) => { asked.push(request.command); return true; } });
+    await cd.command.run(`/cd ${at.to}`, {} as never);
+    const request = pendingChatRelaunch()!;
+    expect(request.cwd).toBe(at.to);
+    return { launch, asked, request, output: cd.output(), next: resolveChatProfileEnvironment(at.to, request.env ?? env) };
+  }
+
+  it("leaves it behind for a folder that names none, with its provider", async () => {
+    const at = await profiles({ from: "work", saved: { default: ["groq"], work: ["openai"] } });
+    const { launch, asked, request, output, next } = await move(at, ["--backend", "openai", "--model", "gpt-4o"]);
+    expect(launch.profile).toEqual({ name: "work", source: "project" });
+    expect(asked).toEqual([]); // trusted in the person's own profile, which the chat runs in there
+    expect(request.env).toEqual(at.env);
+    expect(next.profile).toEqual({ name: "default", source: "default" });
+    expect(request.args).toEqual(["--workspace", at.to, "--session", "chat-1"]);
+    expect(request.note).toBe("This chat runs in the default profile now.");
+    expect(JSON.parse(output).cd).toMatchObject({ moved: true, profile: "default" });
+  });
+
+  it("keeps the provider the other profile has too", async () => {
+    const at = await profiles({ from: "work", saved: { default: ["groq", "openai"], work: ["openai"] } });
+    const { request } = await move(at, ["--backend", "openai"]);
+    expect(request.args).toEqual(["--backend", "openai", "--workspace", at.to, "--session", "chat-1"]);
+    expect(request.env).toEqual(at.env);
+  });
+
+  it("uses the one of the new folder, from the person's own profile and from another project's", async () => {
+    for (const from of [undefined, "work"]) {
+      const at = await profiles({ ...(from !== undefined ? { from } : {}), to: "client", saved: { default: ["groq"], work: ["openai"], client: ["mistral"] } });
+      const { request, next } = await move(at, ["--backend", from === undefined ? "groq" : "openai"]);
+      expect(next.profile).toEqual({ name: "client", source: "project" });
+      expect(request.args).toEqual(["--workspace", at.to, "--session", "chat-1"]);
+      expect(request.note).toBe("This chat runs in the client profile now.");
+    }
+  });
+
+  it("counts the new folder's one only after its trust question", async () => {
+    const at = await profiles({ to: "client", trusted: false, saved: { default: ["groq"], client: ["mistral"] } });
+    const { asked, request, next } = await move(at, ["--backend", "groq"]);
+    expect(asked).toEqual([expect.stringContaining(`trust ${at.to}`)]);
+    expect(savedDirectoryTrustDecision({ workspaceRoot: at.to, env: at.env })).toBe("trusted");
+    expect(next.profile.name).toBe("client");
+    expect(request.args).not.toContain("groq");
+  });
+
+  it("asks about trust and saves the answer in the person's own profile", async () => {
+    const at = await profiles({ from: "work", trusted: false, saved: { default: ["groq"], work: ["openai"] } });
+    const { launch, asked } = await move(at, []);
+    expect(asked).toHaveLength(1);
+    expect(savedDirectoryTrustDecision({ workspaceRoot: at.to, env: at.env })).toBe("trusted");
+    expect(savedDirectoryTrustDecision({ workspaceRoot: at.to, env: launch.env })).toBeUndefined();
+  });
+
+  it("says nothing and changes nothing when both folders use the same profile", async () => {
+    const same = await profiles({ from: "work", to: "work", saved: { default: ["groq"], work: ["openai"] } });
+    const moved = await move(same, ["--backend", "openai"]);
+    expect(moved.next.profile.name).toBe("work");
+    expect(moved.request).toEqual({ args: ["--backend", "openai", "--workspace", same.to, "--session", "chat-1"], cwd: same.to, env: same.env });
+    expect(JSON.parse(moved.output).cd).not.toHaveProperty("profile");
+  });
+
+  it("takes a profile that the person chose along", async () => {
+    const at = await profiles({ from: "work", to: "client", saved: { default: ["groq"], work: ["openai"], client: ["mistral"] } });
+    const { request, next } = await move(at, ["--backend", "openai"], { ...at.env, OMEGA_PROFILE: "work" });
+    expect(next.profile).toEqual({ name: "work", source: "environment" });
+    expect(request).toEqual({ args: ["--backend", "openai", "--workspace", at.to, "--session", "chat-1"], cwd: at.to });
+  });
+});
+
 describe("cd relaunch helpers", () => {
   it("replaces --workspace, --worktree, --session and --continue and keeps the rest", () => {
-    expect(cdRelaunchArgs(["--worktree", "fix", "--model", "m", "--continue", "my title", "--fullscreen", "--workspace=/a", "--session", "s1"], "/b", "s2"))
+    expect(cdRelaunchArgs(["--worktree", "fix", "--model", "m", "--continue=my title", "--fullscreen", "--workspace=/a", "--session", "s1"], "/b", "s2"))
       .toEqual(["--model", "m", "--fullscreen", "--workspace", "/b", "--session", "s2"]);
+    expect(cdRelaunchArgs(["--continue", "--model", "m"], "/b", "s2")).toEqual(["--model", "m", "--workspace", "/b", "--session", "s2"]);
     expect(resolveCdTarget("~/x", "/w", "/home/me")).toBe(path.resolve("/home/me/x"));
     expect(resolveCdTarget("../y", "/w/z")).toBe(path.resolve("/w/y"));
   });
@@ -136,5 +565,147 @@ describe("cd relaunch helpers", () => {
     });
     expect(code).toBe(7);
     expect(calls).toEqual([expect.objectContaining({ cwd: "/b", stdio: "inherit" })]);
+    const own: unknown[] = [];
+    const spawn = ((_command: string, _args: readonly string[], options: { env: unknown }) => { own.push(options.env); return { status: 0 }; }) as never;
+    runChatRelaunchSync({ args: [], cwd: "/b", env: { B: "2" } }, { env: { A: "1" }, spawn });
+    expect(own).toEqual([{ B: "2" }]);
+  });
+});
+
+describe("/cd with messages that still wait", () => {
+  /** A queue saved with the session of this folder: two messages and a command wait. */
+  function waitingQueue() {
+    const queue = createTuiTurnQueue();
+    const saved: { items: readonly { readonly input: string }[] }[] = [];
+    const persistence = createTuiTurnQueuePersistence<object>(queue, { liveRecordId: () => "here", save: async (_store, _record, state) => { saved.push(state); } });
+    persistence.begin({}, "here", undefined);
+    queue.add("second message");
+    queue.add("/status", undefined, { run: "slash" });
+    queue.add("third message");
+    return { queue, persistence, saved, waiting: () => queue.snapshot().items.map((item) => item.input) };
+  }
+
+  it("takes them along in order, held in the new folder, and leaves none behind", async () => {
+    const { from, to, env } = fixture();
+    const { queue, persistence, saved, waiting } = waitingQueue();
+    const cd = run({ from, env, confirm: async () => true, handOverWaiting: persistence.handOver });
+    await cd.command.run(`/cd ${to}`, {} as never);
+    const request = pendingChatRelaunch();
+    const args = request?.args ?? [];
+    const record = findChatSessionRecord(await openChatSessionStore(args, to).list(), args[args.indexOf("--session") + 1]!, resolveProjectId(args, to));
+    const there = createTuiTurnQueue();
+    expect(there.restore(restoreTuiTurnQueue(record!))).toBe(2);
+    expect(there.snapshot().items.map((item) => item.input)).toEqual(["second message", "third message"]);
+    expect(there.shiftNext()).toBeUndefined(); // held: nothing is sent by itself
+    expect(waiting()).toEqual(["/status"]);
+    expect(queue.persistedState().items).toEqual([]);
+    expect(saved.at(-1)?.items).toEqual([]);
+    expect(request?.note).toBeUndefined();
+  });
+
+  it("keeps them in this folder and says so when they can not be written there", async () => {
+    const { from, to, env } = fixture();
+    const { persistence, waiting } = waitingQueue();
+    const cd = run({ from, env, confirm: async () => true, handOverWaiting: () => persistence.handOver(async () => { throw new Error("disk full"); }) });
+    await cd.command.run(`/cd ${to}`, {} as never);
+    expect(waiting()).toEqual(["second message", "/status", "third message"]);
+    expect(pendingChatRelaunch()?.note).toContain("The messages that still waited were not sent. They are kept in the chat of");
+  });
+});
+
+describe("/cd and what the person set in the chat", () => {
+  afterEach(() => startedWithCarriedSettings({}));
+
+  /** One `/cd`, up to the start of the next chat: its arguments, what it takes over, and what the terminal shows before it. */
+  async function move(at: ReturnType<typeof fixture>, launchArgs: readonly string[], settings: ChatSettingsNow, from = at.from, to = at.to) {
+    recordDirectoryTrustDecision({ workspaceRoot: to, decision: "trusted", sessionId: "test", env: at.env });
+    const cd = run({ from, env: at.env, launchArgs, settings });
+    await cd.command.run(`/cd ${to}`, {} as never);
+    const request = takeChatRelaunch();
+    if (request === undefined) return { output: cd.output() };
+    const spawn = ((_command: string, _args: readonly string[], options: { env: NodeJS.ProcessEnv }) => { startedWithCarriedSettings(options.env); return { status: 0 }; }) as never;
+    const { note, ...quiet } = request;
+    runChatRelaunchSync(quiet, { env: {}, spawn });
+    return { output: cd.output(), args: request.args, note, carried: carriedSettings() };
+  }
+  const NOW: ChatSettingsNow = { mode: "default", launchMode: "default", browser: "auto" };
+  const kept = (args: readonly string[] | undefined) => args?.slice(0, args.indexOf("--workspace")).concat(args.slice(args.indexOf("--session") + 2));
+
+  it("full access that the person took away does not come back, in two moves", async () => {
+    const at = fixture();
+    const first = await move(at, ["--full-access", "--max-budget-usd", "2"], { ...NOW, launchMode: "full-access", spentUsd: 0.5 });
+    expect(kept(first.args)).toEqual(["--max-budget-usd", "2"]);
+    expect(first.carried).toEqual({ mode: "default", spentUsd: 0.5 });
+    const second = await move(at, first.args!, { ...NOW, spentUsd: 0.75 }, at.to, at.from);
+    expect(kept(second.args)).toEqual(["--max-budget-usd", "2"]);
+    expect(second.carried).toEqual({ mode: "default", spentUsd: 0.75 });
+  });
+
+  it("plan mode stays, with what else was set", async () => {
+    const at = fixture();
+    const there = await move(at, ["--effort", "max"], { ...NOW, mode: "plan", browser: "approve", effort: "low", verify: "deep" });
+    expect(kept(there.args)).toEqual(["--browser-approve", "--effort", "low", "--verify-tree=deep"]);
+    expect(there).toMatchObject({ carried: { mode: "plan" }, note: undefined });
+  });
+
+  it("the settings of the new folder can only make it stricter, and one line says so", async () => {
+    const at = fixture();
+    mkdirSync(path.join(at.to, ".omega"), { recursive: true });
+    const folder = (permissionMode: string) => writeFileSync(path.join(at.to, ".omega", "chat.config.json"), JSON.stringify({ permissionMode }));
+    folder("plan");
+    const stricter = await move(at, ["--yolo"], { ...NOW, mode: "full-access", launchMode: "full-access" });
+    expect(kept(stricter.args)).toEqual([]);
+    expect(stricter.carried).toEqual({ mode: "plan" });
+    expect(stricter.note).toContain("permission mode plan");
+    folder("full-access");
+    expect(await move(at, [], NOW)).toMatchObject({ carried: { mode: "default" }, note: undefined });
+  });
+
+  it("does not move without the permission profile of the chat", async () => {
+    const at = fixture();
+    const there = await move(at, [], { ...NOW, profile: "only-here" });
+    expect(there.output).toContain("Not moved: the permission profile of this chat does not work there");
+    expect(there.args).toBeUndefined();
+  });
+
+  it("a profile goes along only when it has the same rules there", async () => {
+    const at = fixture();
+    mkdirSync(path.join(at.to, ".omega"), { recursive: true });
+    const there = (readonly: object) => writeFileSync(path.join(at.to, ".omega", "permission-profiles.json"), JSON.stringify({ profiles: { readonly } }));
+    const settings: ChatSettingsNow = { ...NOW, mode: "plan", profile: "readonly" };
+    expect(kept((await move(at, [], settings)).args)).toEqual(["--permission-profile", "readonly"]);
+    for (const looser of [{ mode: "full-access" }, { mode: "plan", sandboxNetwork: "full" }, { mode: "plan", tools: { allow: ["*"] } }]) {
+      there(looser);
+      const moved = await move(at, ["--permission-profile", "readonly"], settings);
+      expect(moved.args, JSON.stringify(looser)).toBeUndefined();
+      expect(moved.output).toContain("the permission profile readonly has other rules in that folder than here");
+    }
+  });
+
+  it("full access from the profile of the start stays with that profile, and one chosen in the chat ends", async () => {
+    const at = fixture();
+    const full: ChatSettingsNow = { ...NOW, mode: "full-access", profile: "full-access" };
+    expect(await move(at, [], { ...full, launchMode: "full-access" })).toMatchObject({ carried: {}, note: undefined });
+    expect(await move(at, [], full)).toMatchObject({ carried: { mode: "default" }, note: expect.stringContaining("turned on inside the chat") });
+  });
+
+  it("the saved chat there goes on from the tokens and money counted here", async () => {
+    const at = fixture();
+    recordDirectoryTrustDecision({ workspaceRoot: at.to, decision: "trusted", sessionId: "test", env: at.env });
+    const usage: ChatUsageAccounting = { ...zeroChatUsageAccounting(), inputTokens: 1200, outputTokens: 34, billedTotalTokens: 1234, usd: 0.5, billedTotalCostUsd: 0.5, priced: true };
+    await run({ from: at.from, env: at.env, usage }).command.run(`/cd ${at.to}`, {} as never);
+    const { args } = takeChatRelaunch()!;
+    const record = findChatSessionRecord(await openChatSessionStore(args, at.to).list(), args[args.indexOf("--session") + 1]!, resolveProjectId(args, at.to));
+    expect(restoreChatUsageAccounting(record!)).toEqual(usage);
+  });
+
+  it("a session store named by a relative path stays the one it was", async () => {
+    const at = fixture();
+    const there = await move(at, ["--session-store", "sessions.json"], NOW);
+    const store = path.join(at.from, "sessions.json");
+    expect(kept(there.args)).toEqual(["--session-store", store]);
+    const sessionId = there.args![there.args!.indexOf("--session") + 1]!;
+    const opened = openChatSessionStore(there.args!, at.to);
+    expect(findChatSessionRecord(await opened.list(), sessionId, resolveProjectId(there.args!, at.to))).toBeDefined();
   });
 });

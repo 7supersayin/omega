@@ -1,10 +1,16 @@
-import { formatOmegaShellArgv, type JsonObject, type JsonValue, type ModelStreamEvent, type RunOutput } from "@omega/core";
+import type { JsonObject, JsonValue, ModelStreamEvent, RunOutput } from "@omega/core";
+import { ownField } from "../own-fields.js";
 import type { ChatCommandIo } from "./types.js";
 
 export function valueAfter(args: readonly string[], flag: string): string | undefined {
   const index = args.indexOf(flag);
-  const value = index >= 0 ? args[index + 1] : undefined;
-  return value !== undefined && !value.startsWith("--") ? value : undefined;
+  if (index >= 0) {
+    const value = args[index + 1];
+    return value !== undefined && !value.startsWith("--") ? value : undefined;
+  }
+  const inline = args.find((arg) => arg.startsWith(`${flag}=`));
+  const inlineValue = inline?.slice(flag.length + 1);
+  return inlineValue !== undefined && !inlineValue.startsWith("--") ? inlineValue : undefined;
 }
 
 export function numericValueAfter(args: readonly string[], flag: string): number | undefined {
@@ -21,7 +27,61 @@ export function hasFlag(args: readonly string[], flag: string): boolean {
 }
 
 export function writeOut(io: ChatCommandIo, value: string): void {
-  (io.stdout ?? process.stdout).write(value);
+  // The first screen of a chat that still starts takes it above its box (first-screen.ts puts itself there).
+  const screen =
+    io.stdout === undefined
+      ? (ownField(globalThis, Symbol.for("omega.chat.first-screen")) as
+          | { readonly say: (text: string) => void }
+          | undefined)
+      : undefined;
+  if (screen !== undefined) screen.say(value);
+  else (io.stdout ?? process.stdout).write(value);
+}
+
+/**
+ * {@link writeOut} for output that holds text of an agent, a model or a project's file and none of Omega's own colors: the terminal gets it
+ * without control characters. A JSON record, which starts with a brace, escapes them itself and stays as it is.
+ */
+export function writePlainOut(io: ChatCommandIo, value: string): void {
+  writeOut(io, value.startsWith("{") ? value : sanitizeExternalTerminalText(value));
+}
+
+/**
+ * What Omega says beside an answer of the line chat: a helper that ended, work that an earlier chat left behind, a hook that
+ * did not run. Such a line comes when it is ready, so it could fall behind the last word of an answer, in the same row. Here
+ * all of them wait for the end of the answer. Where a script reads the answer (a pipe, `-p`, `--json`), they go to stderr.
+ */
+export interface BesideAnswer {
+  /** Said at once while nothing is answered, otherwise after the answer, on rows of its own. */
+  readonly say: (text: string) => void;
+  /** From here on the screen belongs to the answer. */
+  readonly begins: () => void;
+  readonly ended: () => void;
+}
+
+/** `isRead`: a person reads this chat on a screen. */
+export function createBesideAnswer(io: ChatCommandIo, isRead: boolean): BesideAnswer {
+  const asRows = (text: string): string => (text.endsWith("\n") ? text : `${text}\n`);
+  const toStderr = (text: string): void => void (io.stderr ?? process.stderr).write(asRows(text));
+  const write = (text: string): void => (isRead ? writeOut(io, asRows(text)) : toStderr(text));
+  const held: string[] = [];
+  /** Omega can end in the middle of an answer. What waits must not be lost then: it can say where a helper's work lies. */
+  const sayAtExit = (): void => held.splice(0).forEach(toStderr);
+  let isAnswering = false;
+  return {
+    say: (text) => {
+      if (!isRead || !isAnswering) return write(text);
+      if (held.push(text) === 1) process.once("exit", sayAtExit);
+    },
+    begins: () => {
+      isAnswering = true;
+    },
+    ended: () => {
+      isAnswering = false;
+      process.off("exit", sayAtExit);
+      held.splice(0).forEach(write);
+    },
+  };
 }
 
 export function contentToText(content: ModelStreamEvent["content"] | RunOutput["content"]): string {
@@ -44,18 +104,6 @@ export function commandLineFromArgs(args: JsonObject, preserveWhitespace = false
   return preserveWhitespace ? raw : raw.trim();
 }
 
-/**
- * An argument-list call as one shell line that keeps every word's boundaries, or undefined when there
- * is no argument list. {@link commandLineFromArgs} joins with spaces, so `["restore", ":!x -S"]` would
- * read as a `-S` flag: a risk grader rates both lines and keeps the higher.
- */
-export function quotedCommandLineFromArgs(args: JsonObject): string | undefined {
-  const command = stringArg(args, "command");
-  const list = args.args;
-  if (command === undefined || !Array.isArray(list) || list.length === 0) return undefined;
-  return formatOmegaShellArgv([command, ...list.filter((value): value is string => typeof value === "string")]);
-}
-
 export function stringArg(args: JsonObject, key: string): string | undefined {
   const value = args[key];
   return typeof value === "string" ? value : undefined;
@@ -73,6 +121,19 @@ export function numberField(content: JsonObject, key: string): number | undefine
 export function stringField(content: JsonObject, key: string): string | undefined {
   const value = content[key];
   return typeof value === "string" ? value : undefined;
+}
+
+/** The file's content after a `file_write`: the content, or for `mode: "append"` the current text plus it. */
+export function fileWriteResult(args: unknown, current: string | null): string {
+  const content = ownField(args, "content");
+  const text = typeof content === "string" ? content : "";
+  return ownField(args, "mode") === "append" ? (current ?? "") + text : text;
+}
+
+/** A file's text, and its bytes when they are not that text in UTF-8. */
+export function textAndBytes(bytes: Uint8Array): { readonly text: string; readonly bytes?: Uint8Array } {
+  const text = Buffer.from(bytes).toString("utf8");
+  return Buffer.from(text, "utf8").equals(bytes) ? { text } : { text, bytes };
 }
 
 export function countLines(text: string): number {
@@ -93,8 +154,12 @@ export function excerptLines(text: string | undefined, max: number): string {
   return [...lines.slice(0, max), `…  (${lines.length - max} lines hidden — /verbose to expand)`].join("\n");
 }
 
+/** At most `maxChars` units of `value`, with an ellipsis when cut. An emoji, a flag or an accented letter is never cut in half. */
 export function truncateText(value: string, maxChars: number): string {
-  return value.length <= maxChars ? value : `${value.slice(0, maxChars)}…`;
+  if (value.length <= maxChars) return value;
+  const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const end = characters.segment(value.slice(0, maxChars + 1)).containing(maxChars)?.index ?? maxChars;
+  return `${value.slice(0, end)}…`;
 }
 
 export function requiredStringArg(input: JsonObject, key: string): string {
@@ -140,3 +205,4 @@ export function deriveCognitionSignal(input: string): { readonly novelty: number
   const risk = risky ? "high" : "low";
   return { novelty, risk };
 }
+import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";

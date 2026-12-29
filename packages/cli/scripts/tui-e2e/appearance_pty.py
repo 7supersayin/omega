@@ -10,6 +10,7 @@ The scenario is one JSON object:
   cols, rows  the terminal size
   osc11       the colour an OSC 11 query is answered with (e.g. "rgb:ffff/ffff/ffff"), or null for none
   osc11Delay  seconds before that answer is written (a slow SSH or tmux link)
+  osc11Takes  false for a terminal that says a colour but takes none: else it answers with the one that it was given last
   da1         true to answer a DA1 query (CSI c) the way a terminal does
   da1Delay    seconds before the DA1 answer is written
   steps       ["send", text] | ["wait", needle, seconds] | ["sleep", seconds]
@@ -23,6 +24,7 @@ import fcntl, json, os, pty, re, select, signal, struct, sys, termios, threading
 
 scenario = json.loads(sys.argv[1])
 OSC11_QUERY = b"\x1b]11;?"
+OSC11_SET = re.compile(rb"\x1b\]11;#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?:\x07|\x1b\\)|\x1b\]111(?:\x07|\x1b\\)")
 DA1_QUERY = re.compile(rb"\x1b\[0?c")
 STRIP = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]")
 
@@ -49,6 +51,14 @@ def answer_later(data, delay):
     threading.Thread(target=go, daemon=True).start()
 
 
+def colour_at(offset):
+    """The background that the window has at this place of the output."""
+    orders = list(OSC11_SET.finditer(bytes(buf[:offset]))) if scenario.get("osc11Takes", True) else []
+    if not orders or orders[-1].group(1) is None:
+        return scenario["osc11"].encode()
+    return b"rgb:" + b"/".join(part * 2 for part in orders[-1].groups())
+
+
 def answer_queries():
     """Answer every query once, by its offset in the output (a query can straddle two reads)."""
     while True:
@@ -58,7 +68,7 @@ def answer_queries():
         scanned["osc11"] = j + len(OSC11_QUERY)
         counts["osc11"] += 1
         if scenario.get("osc11"):
-            answer_later(b"\x1b]11;" + scenario["osc11"].encode() + b"\x1b\\", scenario.get("osc11Delay", 0))
+            answer_later(b"\x1b]11;" + colour_at(j) + b"\x1b\\", scenario.get("osc11Delay", 0))
     for m in DA1_QUERY.finditer(bytes(buf), scanned["da1"]):
         scanned["da1"] = m.end()
         counts["da1"] += 1

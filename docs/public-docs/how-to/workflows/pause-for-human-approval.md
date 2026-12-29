@@ -47,7 +47,7 @@ import {
 export const writer = agent({
   name: "Release writer",
   instructions: "Write release notes: the version as a heading, then one bullet per change.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: [] // (1)
 });
 ```
@@ -102,7 +102,7 @@ export const release = defineWorkflow({
 
 <details><summary>Source</summary>
 
-An explicit `tools: []` is kept on the spec (`packages/core/src/framework.ts:3302-3303`), and the workflow runs such an agent with a strict tool allowlist (`packages/core/src/workflow.ts:2650-2658`). The approval step waits when no decision is supplied and otherwise records `{ approved, reason }` (`packages/core/src/workflow.ts:3987-4050`). Fallback edges: `packages/core/src/workflow-scheduling.ts:106-112`.
+An explicit `tools: []` is kept on the spec (`packages/core/src/framework.ts:3302-3303`), and the workflow runs such an agent with a strict tool allowlist (`packages/core/src/workflow.ts:2650-2658`). The approval step waits when no decision is supplied and otherwise records `{ approved, reason }` (`packages/core/src/workflow.ts:3990-4053`). Fallback edges: `packages/core/src/workflow-scheduling.ts:106-112`.
 
 </details>
 
@@ -112,7 +112,7 @@ An explicit `tools: []` is kept on the spec (`packages/core/src/framework.ts:330
 ```ts
 // Step 3: start a release. The draft runs, the approval step stops the run, and the store keeps it.
 export async function startRelease(input: Release, storePath = ".omega/workflow-runs.json") {
-  const app = createOmega({ providers: [createProviderFromModel("openai:gpt-4o-mini")] });
+  const app = createOmega({ providers: [createProviderFromModel("openai:gpt-6-luna")] });
   const run = await app.runWorkflow(release, input); // (1)
   const store = new FileWorkflowRunStore(storePath); // (2)
   return store.save({ workflow: release.workflow, input: { input }, run });
@@ -145,7 +145,7 @@ node packages/cli/dist/index.js workflow approve <runId> --reject --reason "Need
 
 <details><summary>Source</summary>
 
-The queue: `packages/core/src/workflow-runs.ts:968-987`. `approve` loads the record, resumes from the approval's checkpoint with the decision in `metadata.workflowApprovals`, and saves it in place (`packages/cli/src/cli-main.ts:5039-5197`). Inferring the approval id: `packages/cli/src/cli-main.ts:9452-9455`. The default store path: `packages/cli/src/workflow-run-store-path.ts:14`.
+The queue: `packages/core/src/workflow-runs.ts:968-987`. `approve` loads the record, resumes from the approval's checkpoint with the decision in `metadata.workflowApprovals`, and saves it in place (`packages/cli/src/cli-main.ts:5089-5247`). Inferring the approval id: `packages/cli/src/cli-main.ts:9502-9505`. The default store path: `packages/cli/src/workflow-run-store-path.ts:14`.
 
 </details>
 
@@ -237,7 +237,7 @@ To keep the store, [try it on a store you keep](../../reference/cli/workflow.md#
 
 <details><summary>Source</summary>
 
-`omega workflow approve` builds a runtime with one provider (`packages/cli/src/cli-main.ts:5105-5115`), defaulting to `echo` (`packages/cli/src/cli-main.ts:7718-7727`), and records the decision in the continuation (`packages/cli/src/cli-main.ts:5154-5169`). The step reports the decision, including its reason and metadata when supplied, and keeps the reviewed input for plain decisions (`packages/core/src/workflow.ts:4018-4047`) or returns the edited input for an accepted edit (`packages/core/src/workflow.ts:5384-5411`).
+`omega workflow approve` builds a runtime with the models the agents name, or the one `--backend` or `--provider` gives (`packages/cli/src/agent-model-providers.ts:38-75`), defaulting to `echo` (`packages/cli/src/cli-main.ts:7766-7775`), and records the decision in the continuation (`packages/cli/src/cli-main.ts:5204-5219`). The step reports the decision, including its reason and metadata when supplied, and keeps the reviewed input for plain decisions (`packages/core/src/workflow.ts:4021-4050`) or returns the edited input for an accepted edit (`packages/core/src/workflow.ts:5437-5465`).
 
 </details>
 

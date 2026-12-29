@@ -15,7 +15,7 @@
  * plus a `127.0.0.1::` publish keeps the binding loopback-only. Containers carry the
  * workspace, provider, and ownership-nonce labels so `destroyWorkspace` can prove any leaked container.
  */
-import { spawn } from "node:child_process";
+import { spawn } from "../../own-programs.js";
 import { randomBytes } from "node:crypto";
 import {
   DEFAULT_SERVICE_MAX_LOG_BYTES,
@@ -33,6 +33,7 @@ import type {
   ServicePortBinding,
   ServiceProtocol,
   ServiceRecord,
+  ServiceStartupProgress,
   StartServiceInput
 } from "../sandbox/index.js";
 import { buildCliEnv, projectEnvArgs, type ResolvedContainerPolicy } from "./run-args.js";
@@ -133,7 +134,7 @@ export class ContainerServiceManager {
     const launchNonce = randomBytes(32).toString("hex");
     const workdir = containerWorkdir(rootDir, input.cwd ?? ".");
     const { args: envArgs, cliEnvKeys } = projectEnvArgs(serviceEnvironment(input)); // `env` and `envPassthrough` by rule R
-    const cliEnv = buildCliEnv(cliEnvKeys);
+    const cliEnv = buildCliEnv(cliEnvKeys), imageEnv = await imageBuildFolderEnv(this.binaryPath, policy);
     const runArgs = buildServiceRunArgs(policy, {
       containerName,
       workspaceId: registry.id,
@@ -144,7 +145,7 @@ export class ContainerServiceManager {
       workspaceHostRoot: rootDir,
       workdir,
       ports: ports.map((p) => p.containerPort),
-      envArgs,
+      envArgs: [...(imageEnv === undefined ? [] : buildFolderEnvArgs(imageEnv, envArgs, cliEnv)), ...envArgs],
       command,
       commandArgs: [...(input.argv ?? [])]
     });
@@ -158,6 +159,14 @@ export class ContainerServiceManager {
     };
 
     const startedAt = new Date().toISOString();
+    const startupStartedAtMs = Date.now();
+    const readinessTimeoutMs = positiveOr(input.readinessTimeoutMs, DEFAULT_SERVICE_READINESS_TIMEOUT_MS);
+    reportServiceProgress(input, {
+      stage: "pulling_image",
+      elapsedMs: elapsedSince(startupStartedAtMs),
+      timeoutMs: readinessTimeoutMs,
+      remainingMs: readinessTimeoutMs
+    });
     const run = await runContainer({
       binaryPath: this.binaryPath,
       args: runArgs,
@@ -184,6 +193,12 @@ export class ContainerServiceManager {
         `Service '${id}' runtime did not return a full immutable container ID.`
       );
     }
+    reportServiceProgress(input, {
+      stage: "starting",
+      elapsedMs: elapsedSince(startupStartedAtMs),
+      timeoutMs: readinessTimeoutMs,
+      remainingMs: readinessTimeoutMs
+    });
     const owned = await inspectOwnedWorkspaceContainer(this.binaryPath, cliEnv, containerId, ownership);
     if (owned !== "owned") {
       await this.removeFailedStart(containerName, containerId, ownership, launchNonce, cliEnv);
@@ -202,7 +217,6 @@ export class ContainerServiceManager {
       startedAt,
       containerRef: containerName
     };
-    const readinessTimeoutMs = positiveOr(input.readinessTimeoutMs, DEFAULT_SERVICE_READINESS_TIMEOUT_MS);
     const readiness: ContainerServiceReadiness = {
       ports,
       ...(input.healthPath !== undefined ? { healthPath: input.healthPath } : {}),
@@ -213,13 +227,29 @@ export class ContainerServiceManager {
 
     const bindings: ServicePortBinding[] = [];
     for (const port of ports) {
+      const stage = port.protocol === "http" && input.healthPath !== undefined ? "waiting_for_health" : "waiting_for_port";
+      reportServiceProgress(input, {
+        stage,
+        elapsedMs: elapsedSince(startupStartedAtMs),
+        timeoutMs: readinessTimeoutMs,
+        remainingMs: readinessTimeoutMs,
+        port: port.containerPort
+      });
       const hostPort = await this.resolveHostPort(containerId, port.containerPort, cliEnv);
       if (hostPort === undefined) {
         const detail = await this.logsTail(containerId, cliEnv);
         await this.abortStart(services, id, entry, cliEnv);
+        reportServiceProgress(input, {
+          stage: "timed_out",
+          elapsedMs: elapsedSince(startupStartedAtMs),
+          timeoutMs: readinessTimeoutMs,
+          remainingMs: 0,
+          port: port.containerPort,
+          detail: `${stage}: port was not published`
+        });
         throw new ContainerSandboxError(
           "service_unreachable",
-          `Service '${id}' port ${port.containerPort} was not published by the runtime.`,
+          `Service '${id}' timed out at ${stage}: port ${port.containerPort} was not published by the runtime.`,
           { detail }
         );
       }
@@ -229,14 +259,30 @@ export class ContainerServiceManager {
         protocol: port.protocol,
         ...(input.healthPath !== undefined ? { healthPath: input.healthPath } : {}),
         timeoutMs: readinessTimeoutMs,
+        onProgress: ({ remainingMs }) => reportServiceProgress(input, {
+          stage,
+          elapsedMs: elapsedSince(startupStartedAtMs),
+          timeoutMs: readinessTimeoutMs,
+          remainingMs,
+          port: port.containerPort
+        }),
         abort: () => false
       });
       if (!readiness.reachable) {
         const detail = await this.logsTail(containerId, cliEnv);
         await this.abortStart(services, id, entry, cliEnv);
+        const cause = readiness.lastError ?? "unknown";
+        reportServiceProgress(input, {
+          stage: "timed_out",
+          elapsedMs: elapsedSince(startupStartedAtMs),
+          timeoutMs: readinessTimeoutMs,
+          remainingMs: 0,
+          port: port.containerPort,
+          detail: `${stage}: ${cause}`
+        });
         throw new ContainerSandboxError(
           "service_unreachable",
-          `Service '${id}' host port ${hostPort} never became reachable (${readiness.lastError ?? "unknown"}).`,
+          `Service '${id}' timed out at ${stage} on host port ${hostPort} (${cause}).`,
           { detail }
         );
       }
@@ -250,6 +296,12 @@ export class ContainerServiceManager {
     }
 
     entry.record = { ...entry.record, status: "running", ports: bindings };
+    reportServiceProgress(input, {
+      stage: "ready",
+      elapsedMs: elapsedSince(startupStartedAtMs),
+      timeoutMs: readinessTimeoutMs,
+      remainingMs: 0
+    });
     return entry.record;
   }
 
@@ -632,6 +684,22 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function elapsedSince(startedAtMs: number): number {
+  return Math.max(0, Date.now() - startedAtMs);
+}
+
+/** Progress is observational: a broken status renderer must never fail a service start. */
+function reportServiceProgress(
+  input: StartServiceInput,
+  progress: Omit<ServiceStartupProgress, "serviceId">
+): void {
+  try {
+    input.onProgress?.({ serviceId: input.id, ...progress });
+  } catch {
+    // Ignore consumer errors; readiness and cleanup remain authoritative.
+  }
+}
+
 function positiveOr(value: number | undefined, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }
@@ -650,3 +718,6 @@ function serviceEnvironment(input: StartServiceInput): OwnEnvironmentRequest {
 
 // PPOLL-SANDBOX-c: imports are hoisted; they sit here so the change leaves every earlier line where it was.
 import { restrictingEnvironmentRequest, type OwnEnvironmentRequest } from "../../sandbox-request.js";
+
+import { buildFolderEnvArgs } from "./build-folder.js";
+import { imageBuildFolderEnv } from "./container-exec.js";

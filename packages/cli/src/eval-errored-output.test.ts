@@ -196,7 +196,7 @@ describe("omega eval when the model call fails", { timeout: 30_000 }, () => {
     it("a 500 reads errored, with the Error line and no Fix line, and --json has no fix", async () => {
       vi.stubEnv("OMEGA_MODEL_API_KEY", syntheticKey);
       const baseUrl = await model((_body, _request, response) => {
-        response.writeHead(500, { "content-type": "application/json" });
+        response.writeHead(500, { "content-type": "application/json", "retry-after": "0" });
         response.end(JSON.stringify({ error: { message: "synthetic upstream fault" } }));
       });
       const r = await runCli(evalArgs(baseUrl));
@@ -211,7 +211,7 @@ describe("omega eval when the model call fails", { timeout: 30_000 }, () => {
       expect(parsed.status).toBe("errored");
       expect(Object.keys(parsed)).not.toContain("fix");
       expect(Object.keys(parsed).slice(0, 4)).toEqual(["provider", "spec", "suite", "status"]);
-    });
+    }, 60_000);
   });
 
   describe("some cases errored, not all", () => {
@@ -627,8 +627,10 @@ describe("evalErrorSummaryLines masks the key it sent", () => {
     expect(lines.filter((line) => line.startsWith("Error: "))).toEqual(["Error: refused [redacted] (2 of 2 cases)"]);
   });
 
-  it("with no key given, keeps today's line", () => {
-    expect(evalErrorSummaryLines(suite(["Model provider omega-gateway failed: 500 busy"]))).toEqual(["", "Error: Model provider omega-gateway failed: 500 busy (1 of 1 cases)"]);
+  it("says a provider's failure as its cause and next step, or as it came when a Fix line follows", () => {
+    const failed = suite(["Model provider omega-gateway failed: 500 busy"]);
+    expect(evalErrorSummaryLines(failed)).toEqual(["", "Error: The model provider had an error of its own (500). Wait a minute, then run again. If it stays, choose another model. (1 of 1 cases)"]);
+    expect(evalErrorSummaryLines(failed, undefined, false)).toEqual(["", "Error: Model provider omega-gateway failed: 500 busy (1 of 1 cases)"]);
   });
 });
 

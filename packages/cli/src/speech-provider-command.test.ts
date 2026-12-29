@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { RealtimeSpeechStub, voice } from "./realtime-speech.test-helper.js";
 import { speechProviderCommand } from "./speech-provider-command.js";
 
 describe("speech-provider CLI command", () => {
@@ -90,6 +91,26 @@ describe("speech-provider CLI command", () => {
       expect(JSON.stringify(report)).not.toContain(secret);
     } finally {
       await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("tells when the voice of the live smoke said other words, and still passes", async () => {
+    vi.stubGlobal("WebSocket", RealtimeSpeechStub);
+    try {
+      const check = async (says: string, ...flags: string[]) => {
+        voice.says = says;
+        let stdout = "";
+        const args = ["check", "--speech-base-url", "https://api.openai.com/v1", "--speech-model", "gpt-realtime-2.1-mini", "--live-smoke", "--smoke-text", "It costs 15 dollars.", "--check", ...flags];
+        const code = await speechProviderCommand(args, { env: { OMEGA_SPEECH_API_KEY: "test" }, stdout: { write: (chunk: string) => ((stdout += chunk), true) } });
+        return { code, stdout };
+      };
+      const other = await check("It costs 50 dollars.");
+      expect(other.code).toBe(0);
+      expect(other.stdout).toContain('The voice did not read the smoke text word for word. It said: "It costs 50 dollars."\n');
+      expect(JSON.parse((await check("It costs 50 dollars.", "--json")).stdout)).toMatchObject({ ready: true, report: { liveSmoke: { synthesisSpokenText: "It costs 50 dollars." } } });
+      expect((await check("It costs 15 dollars.")).stdout).not.toContain("The voice");
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

@@ -32,6 +32,11 @@ export { parseStudioBreakpoints, type StudioBreakpoints };
 /** The pause a run stopped at a breakpoint carries (core's `output.waiting`). */
 export type StudioBreakpointPause = WorkflowBreakpointPause;
 
+/**
+ * What starts a run. Under `omega serve` a signed-in caller may send a `userId` or `workspaceId` that the sign-in returns or that the caller
+ * used before, and any other one only where the project allows it (`actsForUsers`); another `sessionId` than the thread's stands for a session
+ * of that caller.
+ */
 export interface StudioRunRequest extends Omit<AgentWorkflowRunInput, "signal" | "input" | "orgId"> {
   readonly input: JsonValue | ContentPart[];
   /** Pause the run before or after these nodes; Continue resumes it. */
@@ -210,8 +215,8 @@ export function runFromRecord(record: WorkflowRunRecord): StudioRun {
   };
 }
 
-/** Top-level request metadata keys holding core control state. Nested user data may reuse the names. */
-const RESERVED_INITIAL_RUN_METADATA = ["workflowApprovals", "workflowResumes", WORKFLOW_RUN_CLAIM_METADATA_KEY] as const;
+/** Top-level request metadata keys holding control state of core or Studio. Nested user data may reuse the names. */
+const RESERVED_INITIAL_RUN_METADATA = ["workflowApprovals", "workflowResumes", "studioBoundApprovals", WORKFLOW_RUN_CLAIM_METADATA_KEY] as const;
 /** Resumes may still carry one legacy approval/resume decision; the claim is always server-owned. */
 const RESERVED_RESUME_METADATA = [WORKFLOW_RUN_CLAIM_METADATA_KEY] as const;
 
@@ -221,7 +226,7 @@ function rejectReservedMetadata(candidate: Record<string, unknown>, reserved: re
   if (key === undefined) return;
   const reason = key === WORKFLOW_RUN_CLAIM_METADATA_KEY
     ? "is the server's internal resume claim and cannot be supplied by a client"
-    : "is a workflow control decision; resume a waiting run instead";
+    : key === "studioBoundApprovals" ? "holds the decisions Studio keeps for a run and cannot be supplied by a client" : "is a workflow control decision; resume a waiting run instead";
   throw new StudioProtocolError("invalid_run", `${label} metadata.${key} is reserved: it ${reason}`, 400, { field: `metadata.${key}`, reserved: true });
 }
 

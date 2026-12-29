@@ -4,7 +4,8 @@ import path from "node:path";
 import type { ModelRequest } from "@omega/core";
 import { markTestFetch } from "@omega/core/testing";
 import { vertexCredentialPresent } from "./vertex-backend.js";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { resolveBackendProvider } from "../backend-provider.js";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as modelsDev from "../connect/models-dev.js";
 import {
   KEYLESS_FALLBACK_NOTICE,
@@ -17,6 +18,7 @@ import {
   resolveGatewayLaunchModel,
 } from "./backend-resolution.js";
 import { saveGatewayAuth } from "../gateway-auth-store.js";
+import { setManagedSettingsSystemPathForTests } from "./managed-settings.js";
 import type { ChatCommandIo } from "./types.js";
 import { VENDOR_PROFILES } from "../connect/backend.js";
 import { OmegaConnectStore } from "../connect/store.js";
@@ -179,7 +181,7 @@ describe("a named model never runs on the keyless echo fallback (punch R7)", () 
     if (resolved.ok) throw new Error("expected a non-interactive refusal");
     expect(resolved.message).toBe(KEYLESS_FALLBACK_SCRIPT_NOTICE);
     expect(resolved.message).toContain("omega login <vendor> --api-key");
-    expect(resolved.message).toContain("omega chat --backend <vendor>");
+    expect(resolved.message).toContain("--backend <vendor>");
   });
 
   it("a one-shot without a model refuses, and piped input without --json keeps the labelled echo", async () => {
@@ -410,6 +412,93 @@ describe("--model validation against the provider catalog", () => {
   });
 });
 
+describe("a server with model names of its own and a cached list of the vendor's models", () => {
+  const OWN = "http://127.0.0.1:9/v1";
+  const KEYS = { OPENAI_API_KEY: "sk-test-not-real", ANTHROPIC_API_KEY: "sk-ant-test-not-real" };
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(path.join(tmpdir(), "omega-own-server-home-"));
+    const listed = (id: string, model: string) => ({ id, models: { [model]: { id: model } } });
+    writeFileSync(
+      path.join(home, "models-dev.json"),
+      JSON.stringify({
+        fetchedAt: Date.now(),
+        api: {
+          openai: listed("openai", "gpt-4o"),
+          anthropic: listed("anthropic", "claude-sonnet-5"),
+          lmstudio: listed("lmstudio", "openai/gpt-oss-20b"),
+        },
+      }),
+    );
+  });
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+  /** No request may leave: the resolution reads the cached list and nothing else. */
+  const start = (args: string[], env: Record<string, string>) =>
+    resolveChatBackend(
+      {
+        env: { OMEGA_HOME: home, ...KEYS, ...env } as NodeJS.ProcessEnv,
+        fetch: markTestFetch(async () => {
+          throw new Error("no request was expected");
+        }),
+      },
+      args,
+    );
+
+  it.each([
+    ["openai", { OPENAI_BASE_URL: OWN }],
+    ["anthropic", { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" }],
+    ["lmstudio", {}],
+    ["openai", { OPENAI_BASE_URL: "https://gateway.futureagi.com/v1" }],
+  ])("%s takes a model name that the list does not have", async (backend, env) => {
+    const resolved = await start(["--backend", backend, "--model", "my-own-model"], env);
+    expect(resolved).toMatchObject({ ok: true, model: "my-own-model" });
+  });
+  it.each([
+    ["claude-sonnet-5-6", {}, ["image"]],
+    ["anthropic/claude-sonnet-5-6", {}, ["image"]],
+    ["claude-sonnet-5-6", { OMEGA_TOOL_RESULT_IMAGES: "off" }, []],
+    // Of this name nobody knows whether it sees pictures.
+    ["my-own-model", {}, []],
+  ])("behind OPENAI_BASE_URL %s with %j gets of a tool's pictures: %j", async (model, env, media) => {
+    const own = { OPENAI_BASE_URL: OWN, ...env };
+    const resolved = await start(["--backend", "openai", "--model", model], own);
+    if (!resolved.ok) throw new Error(resolved.message);
+    expect(resolved.provider.toolResultMedia ?? []).toEqual(media);
+  });
+  it.each([
+    ["no address is set", {}],
+    ["the address is empty", { OPENAI_BASE_URL: "  " }],
+    ["the address is the vendor's own", { OPENAI_BASE_URL: "https://api.openai.com/v1" }],
+    ["the address is the vendor's own in a region", { OPENAI_BASE_URL: "https://eu.api.openai.com/v1" }],
+    ["only another vendor has one", { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" }],
+  ])("a wrong name is still refused when %s", async (_when, env) => {
+    const resolved = await start(["--backend", "openai", "--model", "gpt-4o-typo"], env);
+    expect(resolved).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('Unknown model "gpt-4o-typo" for provider "openai"'),
+    });
+  });
+  it("a name that only starts like the vendor's host is an address of one's own", async () => {
+    const env = { OPENAI_BASE_URL: "http://api.openai.com.example.invalid/v1" };
+    expect(await start(["--backend", "openai", "--model", "my-own-model"], env)).toMatchObject({
+      ok: true,
+    });
+  });
+  it("a ChatGPT sign-in does not go to that address, so its list still decides", async () => {
+    await new OmegaConnectStore({ dir: home, env: {} as NodeJS.ProcessEnv }).setCredential({
+      vendor: "openai",
+      authMode: "oauth",
+      secret: new RedactedSecret("made-up-token", "openai-oauth"),
+      source: "login",
+    });
+    const env = { OPENAI_BASE_URL: OWN, OPENAI_API_KEY: "", CODEX_HOME: home };
+    const resolved = await start(["--backend", "openai", "--model", "my-own-model"], env);
+    expect(resolved).toMatchObject({ ok: false });
+  });
+});
+
 describe("a --model shorthand is checked against the catalog as the id it names", () => {
   // A models.dev cache is a fixture file under a fresh OMEGA_HOME; nothing is fetched. The key files hold a fixture
   // built from constants, which must never reach a refusal. At 5761599db the check read the TYPED name, so with a
@@ -434,7 +523,7 @@ describe("a --model shorthand is checked against the catalog as the id it names"
     );
     return dir;
   }
-  const FULL_ANTHROPIC = ["claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5-20251001"];
+  const FULL_ANTHROPIC = ["claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5-20251001"];
 
   async function launch(home: string, backend: string, model: string) {
     return await resolveChatBackend({ env: { OMEGA_HOME: home } as NodeJS.ProcessEnv }, ["--backend", backend, "--model", model]);
@@ -446,7 +535,7 @@ describe("a --model shorthand is checked against the catalog as the id it names"
       for (const [backend, typed, canonical] of [
         ["anthropic", "fable", "claude-fable-5-1"],
         ["anthropic", "FABLE", "claude-fable-5-1"],
-        ["anthropic", "opus", "claude-opus-5-5"],
+        ["anthropic", "opus", "claude-opus-5-6"],
         ["openai", "gpt5", "gpt-5.5"],
         ["openai", "4o", "gpt-4o"],
         ["openai", "GPT-4O", "gpt-4o"],
@@ -560,6 +649,17 @@ describe("an explicit --backend is the only vendor contacted", () => {
     }
   });
 
+  it("reads --backend= and --model= as explicit selections", async () => {
+    const home = homeWith({ "openrouter.key": "sk-or-test" });
+    const resolved = await resolveChatBackend({ env: { OMEGA_HOME: home } as NodeJS.ProcessEnv }, [
+      "--backend=openrouter", "--model=openai/gpt-4o-mini"
+    ]);
+    expect(resolved.ok).toBe(true);
+    if (resolved.ok) {
+      expect(resolved.model).toBe("openai/gpt-4o-mini");
+    }
+  });
+
   it("leaves canonical resolution untouched when no --backend is named", async () => {
     const home = homeWith({ "openrouter.key": "sk-or-test" });
     const resolved = await resolveChatBackend({ env: { OMEGA_HOME: home } as NodeJS.ProcessEnv }, [
@@ -595,6 +695,89 @@ describe("unknown-model copy helpers", () => {
     expect(text).toContain("openrouter");
     expect(text).toContain("/model");
     expect(text).toContain("omega models");
+  });
+});
+
+describe("--backend bedrock", () => {
+  const model = "amazon.nova-lite-v1:0";
+  const args = ["--backend", "bedrock", "--model", model];
+  // Placeholders: every call goes to the injected fetch, never to AWS.
+  const env = {
+    OMEGA_HOME: EMPTY_OMEGA_HOME,
+    AWS_BEARER_TOKEN_BEDROCK: "placeholder-bedrock-token",
+    AWS_REGION: "us-east-1",
+    OMEGA_MODEL_RETRY: "off"
+  } as NodeJS.ProcessEnv;
+  function recordingFetch(): { fetch: typeof fetch; urls: string[] } {
+    const urls: string[] = [];
+    const impl = (async (url: string | URL) => {
+      urls.push(String(url));
+      return new Response(
+        JSON.stringify({ choices: [{ message: { role: "assistant", content: "pong" }, finish_reason: "stop" }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }) as unknown as typeof fetch;
+    return { fetch: markTestFetch(impl), urls };
+  }
+
+  it("chat builds the core bedrock route and sends through the injected fetch", async () => {
+    const recorder = recordingFetch();
+    const chat = await resolveChatBackend({ env, fetch: recorder.fetch }, args);
+    expect(chat.ok, chat.ok ? undefined : chat.message).toBe(true);
+    if (!chat.ok) return;
+    expect(chat.provider.id).toBe(`bedrock:${model}`);
+    await chat.provider.generate(request).catch(() => undefined); // the fake answer is not a Converse body
+    expect(recorder.urls.length).toBeGreaterThan(0);
+    expect(recorder.urls.every((url) => url.startsWith("https://bedrock-runtime.us-east-1.amazonaws.com/model/"))).toBe(true);
+  });
+
+  it("other commands still get the same bedrock provider", async () => {
+    const line = await resolveBackendProvider(args, env);
+    expect(line.ok, line.ok ? undefined : line.message).toBe(true);
+    if (!line.ok) return;
+    expect(line.provider.id).toBe(`bedrock:${model}`);
+    // omega web runs its agent on `model ?? provider.id`, which must be the id the provider registers under.
+    expect(line.model ?? line.provider.id).toBe(line.provider.id);
+  });
+
+  it.each([["0", 1], ["1", 2]])("--max-retries %s sends a refused call %i time(s)", async (retries, sent) => {
+    let calls = 0;
+    const refusing = markTestFetch((async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ message: "Too many requests" }), { status: 429, headers: { "content-type": "application/json", "retry-after": "0" } });
+    }) as unknown as typeof fetch);
+    const { OMEGA_MODEL_RETRY: _off, ...retrying } = env;
+    const chat = await resolveChatBackend({ env: retrying as NodeJS.ProcessEnv, fetch: refusing }, [...args, "--max-retries", retries]);
+    expect(chat.ok, chat.ok ? undefined : chat.message).toBe(true);
+    if (!chat.ok) return;
+    await expect(chat.provider.generate(request)).rejects.toThrow(/429/);
+    expect(calls).toBe(sent);
+  });
+
+  it("without --model, says to pass one", async () => {
+    const chat = await resolveChatBackend({ env }, ["--backend", "bedrock"]);
+    expect(chat.ok).toBe(false);
+    if (chat.ok) return;
+    expect(chat.message).toContain("pass --model <id>");
+    expect(chat.message).not.toContain("unknown custom provider");
+  });
+
+  it("a custom provider named bedrock is still used ahead of the core route", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-bedrock-custom-"));
+    const file = path.join(dir, "providers.json");
+    writeFileSync(file, JSON.stringify({ providers: [{ id: "bedrock", kind: "openai-compatible", baseUrl: "http://127.0.0.1:9/v1", apiKeyEnv: "BEDROCK_PROXY_KEY", defaultModel: model }] }));
+    try {
+      const recorder = recordingFetch();
+      const chat = await resolveChatBackend({ env: { ...env, OMEGA_PROVIDERS_FILE: file, BEDROCK_PROXY_KEY: "placeholder" }, fetch: recorder.fetch }, args);
+      expect(chat.ok, chat.ok ? undefined : chat.message).toBe(true);
+      if (!chat.ok) return;
+      expect(chat.provider.id).not.toBe(`bedrock:${model}`);
+      await chat.provider.generate(request).catch(() => undefined);
+      expect(recorder.urls.length).toBeGreaterThan(0);
+      expect(recorder.urls.every((url) => url.startsWith("http://127.0.0.1:9/v1"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -781,6 +964,30 @@ describe("F-004: the implicit Vertex house default is disclosed, never silent", 
       expect(stderr.text()).toContain('"override-project"');
       expect(stderr.text()).not.toContain("key-project");
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves Vertex AI out where the managed settings list other providers, and says so", async () => {
+    const { dir, file } = saFile("listed-project");
+    const stderr = captureStderr();
+    const rules = path.join(dir, "rules.json");
+    setManagedSettingsSystemPathForTests(rules);
+    try {
+      const start = async (allowedProviders: readonly string[], args: readonly string[] = [], key: NodeJS.ProcessEnv = {}) => {
+        writeFileSync(rules, JSON.stringify({ auth: { allowedProviders } }));
+        return resolveChatBackend({ env: { OMEGA_HOME: dir, OMEGA_VERTEX_SA: file, ...key } }, args);
+      };
+      const auto = ["--model", "auto"];
+      expect(await start(["anthropic"])).toMatchObject({ ok: true, keylessFallback: true });
+      expect(stderr.text().trim()).toBe("omega: OMEGA_VERTEX_SA is set, but the managed settings of your organization do not allow Vertex AI, so this chat does not use it.");
+      expect(await start(["anthropic"], auto)).toMatchObject({ ok: false, message: expect.stringContaining("allow only these providers: anthropic") });
+      const key = { ANTHROPIC_API_KEY: "test-anthropic" };
+      expect(await start(["anthropic"], auto, key)).toMatchObject({ ok: true, resolvedCredentialVendor: "anthropic" });
+      expect(await start(["vertex"], auto, key)).toMatchObject({ ok: true, impliedBackend: "vertex" });
+      expect(await start(["vertex"])).toMatchObject({ ok: true, impliedBackend: "vertex" });
+    } finally {
+      setManagedSettingsSystemPathForTests(undefined);
       rmSync(dir, { recursive: true, force: true });
     }
   });

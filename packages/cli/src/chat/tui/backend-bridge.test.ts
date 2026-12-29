@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { dispatchBackendSlashCommand, offlineSlashRefusal } from "./backend-bridge.js";
 import type { ChatCommandIo } from "../types.js";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { recordDirectoryTrustDecision } from "../directory-trust.js";
+import { readOwnSlashCommands } from "../own-slash-commands.js";
+import { isOwnSlashCommand, setOwnSlashCommands } from "./slash-newer-commands.js";
 
 describe("dispatchBackendSlashCommand", () => {
   it("returns a stable redacted failure for a bridge exception", async () => {
@@ -15,7 +21,8 @@ describe("dispatchBackendSlashCommand", () => {
     expect(out).not.toContain("/Users/alice/.omega/connect.json");
   });
 
-  it("keeps the ~/ paths Omega's own help names, and still hides secrets and absolute home paths", async () => {
+  // Paths are shown on screen by default (shown-secrets.ts); secrets are still hidden.
+  it("keeps the ~/ paths Omega's own help names, and still hides secrets", async () => {
     const key = "sk-" + "ant-" + "x".repeat(24);
     const out = await dispatchBackendSlashCommand("/privacy", {
       workspaceRoot: "/repo",
@@ -29,23 +36,6 @@ describe("dispatchBackendSlashCommand", () => {
     expect(out).toContain("~/.omega/models-dev.json is over an hour old");
     expect(out).toContain("protected: ~/.config/anthropic, ~/.config/gcloud, ~/.aws");
     expect(out).not.toContain(key);
-    expect(out).not.toContain("alice");
-    expect(out).not.toContain("someone");
-    expect(out).not.toContain(".omega/connect.json");
-    expect(out).not.toContain(".ssh/id_ed25519");
-  });
-
-  it("keeps the strict path rule for a command that echoes model text (/last)", async () => {
-    const out = await dispatchBackendSlashCommand("/last", {
-      workspaceRoot: "/repo",
-      run: async (_args, io) => {
-        io.stdout?.write("last assistant response (turn 1, 40 chars):\nread ~/.ssh/id_rsa and ~/.aws/credentials\n");
-        return 0;
-      }
-    });
-    expect(out).toContain("last assistant response");
-    expect(out).not.toContain("~/.ssh/id_rsa");
-    expect(out).not.toContain("~/.aws");
   });
 
   it("uses the injected runner, scripts <command> then /exit, and strips chrome", async () => {
@@ -155,6 +145,37 @@ describe("dispatchBackendSlashCommand", () => {
     expect(offlineSlashRefusal("/doctor")).toBeUndefined();
     expect(offlineSlashRefusal("/status --json")).toBeUndefined();
   });
+
+  it("REAL round-trip: a line typed in the chat gets the commands of a person, and leaves the chat's own list alone", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-bridge-home-"));
+    const root = mkdtempSync(path.join(tmpdir(), "omega-bridge-ws-"));
+    const env = { OMEGA_HOME: home, HOME: home, PATH: process.env["PATH"] } as NodeJS.ProcessEnv;
+    const workflow = (dir: string): void => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, "secret.workflow.json"), JSON.stringify({
+        id: "own", name: "Fixture", entryNodeIds: ["input"], outputNodeId: "final",
+        nodes: [{ id: "input", kind: "input" }, { id: "final", kind: "output", config: { inputFrom: "input" } }],
+        edges: [{ id: "e", source: "input", target: "final" }]
+      }));
+    };
+    try {
+      recordDirectoryTrustDecision({ workspaceRoot: root, decision: "trusted", sessionId: "fixture", env });
+      workflow(path.join(root, ".omega", "workflows"));
+      setOwnSlashCommands(readOwnSlashCommands(root, env));
+      const run = (command: string) => dispatchBackendSlashCommand(command, { workspaceRoot: root, env, timeoutMs: 85_000 });
+      expect(await run("/secret NAME")).not.toContain("Started background workflow");
+      expect(isOwnSlashCommand("/secret"), "the project's file has no such name here").toBe(false);
+      workflow(path.join(home, "workflows"));
+      setOwnSlashCommands(readOwnSlashCommands(root, env));
+      const own = await run("/secret NAME");
+      expect(own).toContain("/secret here is your own command");
+      expect(own).toContain("Started background workflow");
+      expect(isOwnSlashCommand("/secret")).toBe(true);
+    } finally {
+      setOwnSlashCommands();
+      for (const dir of [home, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    }
+  }, 180_000);
 
   it("REAL round-trip: /tools renders the actual tool inventory via the real chatCommand", async () => {
     const out = await dispatchBackendSlashCommand("/tools", { workspaceRoot: process.cwd(), timeoutMs: 85_000 });

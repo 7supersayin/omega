@@ -358,7 +358,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The ledger types (`packages/core/src/society-ledger.ts:28-64`); `SharedMemoryPlaneOptions` (`packages/core/src/shared-memory-plane.ts:221-277`); the persistence contract and the in-memory store (`packages/core/src/shared-memory-plane.ts:343-371`); the resolver runs after the version check (`packages/core/src/shared-memory-plane.ts:775-849`); the learning board (`packages/core/src/learning-propagation.ts:16-114`); `SocietyCapabilityPlaneOptions` (`packages/core/src/society-capability-plane.ts:230-270`); the task and commitment constructors (`packages/core/src/agent-communication.ts:365-405`) and `AgentTaskBudget` (`packages/core/src/agent-communication.ts:67-84`).
+The ledger types (`packages/core/src/society-ledger.ts:28-64`); `SharedMemoryPlaneOptions` (`packages/core/src/shared-memory-plane.ts:221-277`); the persistence contract and the in-memory store (`packages/core/src/shared-memory-plane.ts:343-371`); the resolver runs after the version check (`packages/core/src/shared-memory-plane.ts:775-849`); the learning board (`packages/core/src/learning-propagation.ts:16-114`); `SocietyCapabilityPlaneOptions` (`packages/core/src/society-capability-plane.ts:230-270`); the task and commitment constructors (`packages/core/src/agent-communication.ts:384-424`) and `AgentTaskBudget` (`packages/core/src/agent-communication.ts:67-84`).
 
 </details>
 
@@ -440,7 +440,7 @@ a new plane on the same files recalls: staging DB is read-only on Fridays after 
 
 <details><summary>Source</summary>
 
-The version ladder (`packages/core/src/shared-memory-plane.ts:715-918`); `FileSharedMemoryPlanePersistence` (`packages/core/src/shared-memory-plane.ts:375-466`); unless `sharedMemory` is `false`, `runSociety` attempts to create a plane for the call and gives its members handles; initialization failures are recorded (`packages/core/src/society-runtime.ts:3807-3836`).
+The version ladder (`packages/core/src/shared-memory-plane.ts:715-918`); `FileSharedMemoryPlanePersistence` (`packages/core/src/shared-memory-plane.ts:375-466`); unless `sharedMemory` is `false`, `runSociety` attempts to create a plane for the call and gives its members handles; initialization failures are recorded (`packages/core/src/society-runtime.ts:3961-3990`).
 
 </details>
 
@@ -490,7 +490,7 @@ No engine reads a board for you. Pass it to your members, as the [complex exampl
 
 <details><summary>Source</summary>
 
-`createLearningBoard` is defined at `packages/core/src/learning-propagation.ts:59-114`. Unless `sharedMemory` is `false`, `runSociety` attempts to create a plane for the call and gives its members handles (`packages/core/src/society-runtime.ts:3807-3836`); a member with a handle recalls by subtask id, and a recall error is recorded while the recalled context is cleared (`packages/core/src/society-runtime.ts:4227-4237`).
+`createLearningBoard` is defined at `packages/core/src/learning-propagation.ts:59-114`. Unless `sharedMemory` is `false`, `runSociety` attempts to create a plane for the call and gives its members handles (`packages/core/src/society-runtime.ts:3961-3990`); a member with a handle recalls by subtask id, and a recall error is recorded while the recalled context is cleared (`packages/core/src/society-runtime.ts:4382-4392`).
 
 </details>
 
@@ -593,7 +593,7 @@ a declared identity adopts: identity_not_issued
 
 <details><summary>Source</summary>
 
-`forMember` (`packages/core/src/society-capability-plane.ts:351-373`); `registerPrivate`, `propose` and `adopt` (`packages/core/src/society-capability-plane.ts:390-660`); the runner, the tests and the adopted tool (`packages/core/src/society-capability-code.ts:136-244`); the re-prior (`packages/core/src/society-capability-plane.ts:826-846`).
+`forMember` (`packages/core/src/society-capability-plane.ts:351-373`); `registerPrivate`, `propose` and `adopt` (`packages/core/src/society-capability-plane.ts:390-660`); the runner, the tests and the adopted tool (`packages/core/src/society-capability-code.ts:137-245`); the re-prior (`packages/core/src/society-capability-plane.ts:826-846`).
 
 </details>
 
@@ -691,7 +691,7 @@ Workflows write messages, leases and tasks for each hand-off, and `runSociety` r
 
 <details><summary>Source</summary>
 
-The record types and constructors (`packages/core/src/agent-communication.ts:4-278`, `packages/core/src/agent-communication.ts:344-513`); the summary reads each kind from `data` (`packages/core/src/communication-trace-summary.ts:264-341`).
+The record types and constructors (`packages/core/src/agent-communication.ts:4-297`, `packages/core/src/agent-communication.ts:363-533`); the summary reads each kind from `data` (`packages/core/src/communication-trace-summary.ts:264-341`).
 
 </details>
 
@@ -784,7 +784,7 @@ A done item whose artifact does not match its recorded digest, or that records n
 
 <details><summary>Source</summary>
 
-Durable dispatch in `runSociety` (`packages/core/src/society-runtime.ts:5875-6135`): each subtask is keyed `<societyId>/<subtaskId>`, or `<societyId>/<subtaskId>#<workSha256>` for changed work, and leases only its own item (`packages/core/src/society-runtime.ts:5950-5956`, `packages/core/src/society-runtime.ts:6059-6130`), runs only under that lease and otherwise fails unrun (`packages/core/src/society-runtime.ts:6369-6383`), and settles the lease on its own outcome, recording a completed artifact and its digest (`packages/core/src/society-runtime.ts:6132-6182`). `resume` reuses an artifact whose recorded digest matches, made for the same work, and runs changed work again under its own item, named in `rerunSubtasks` once its lease is granted (`packages/core/src/society-runtime.ts:5991-6003`, `packages/core/src/society-runtime.ts:6005-6044`, `packages/core/src/society-runtime.ts:6107-6112`, `packages/core/src/society-runtime.ts:6255-6279`), and throws a `TypeError` when `policy.societyId` is not declared, because the default id is random (`packages/core/src/society-runtime.ts:2981-2986`). The queue records the result on the done item (`packages/core/src/harness-os/process-queue/queue.ts:434-443`). The idempotency key (`packages/core/src/harness-os/runtime/society-dispatch.ts:66-69`); the tenant and the lease call (`packages/core/src/harness-os/runtime/society-dispatch.ts:445-469`); the 30-second lease default (`packages/core/src/harness-os/process-queue/types.ts:230-234`); lease expiry (`packages/core/src/harness-os/process-queue/types.ts:324-325`).
+Durable dispatch in `runSociety` (`packages/core/src/society-runtime.ts:6053-6313`): each subtask is keyed `<societyId>/<subtaskId>`, or `<societyId>/<subtaskId>#<workSha256>` for changed work, and leases only its own item (`packages/core/src/society-runtime.ts:6128-6134`, `packages/core/src/society-runtime.ts:6237-6308`), runs only under that lease and otherwise fails unrun (`packages/core/src/society-runtime.ts:6594-6609`), and settles the lease on its own outcome, recording a completed artifact and its digest (`packages/core/src/society-runtime.ts:6310-6360`). `resume` reuses an artifact whose recorded digest matches, made for the same work, and runs changed work again under its own item, named in `rerunSubtasks` once its lease is granted (`packages/core/src/society-runtime.ts:6169-6181`, `packages/core/src/society-runtime.ts:6183-6222`, `packages/core/src/society-runtime.ts:6285-6290`, `packages/core/src/society-runtime.ts:6433-6457`), and throws a `TypeError` when `policy.societyId` is not declared, because the default id is random (`packages/core/src/society-runtime.ts:3091-3096`). The queue records the result on the done item (`packages/core/src/harness-os/process-queue/queue.ts:434-443`). The idempotency key (`packages/core/src/harness-os/runtime/society-dispatch.ts:66-69`); the tenant and the lease call (`packages/core/src/harness-os/runtime/society-dispatch.ts:445-469`); the 30-second lease default (`packages/core/src/harness-os/process-queue/types.ts:230-234`); lease expiry (`packages/core/src/harness-os/process-queue/types.ts:324-325`).
 
 </details>
 
@@ -861,7 +861,7 @@ export async function runTeams(model: string) {
   return { tree, board, ledger, timeline, traceEvents };
 }
 
-export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-4o-mini") {
+export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-6-luna") {
   const { tree, board, ledger, timeline, traceEvents } = await runTeams(model);
   for (const line of timeline) console.log(line);
   console.log(`tree: ${tree.metrics.totalNodes} nodes, succeeded=${tree.rootResult.succeeded}`);
@@ -918,7 +918,7 @@ To run it on a real model, set `OMEGA_LIVE_MODEL` and the vendor's key:
 
 ```text title="Not run by CI: calls OpenAI"
 export OPENAI_API_KEY="<your OpenAI API key>"
-OMEGA_LIVE_MODEL=openai:gpt-4o-mini node --import tsx examples/docs/gaps/gap-talk/lessons/lessons.ts
+OMEGA_LIVE_MODEL=openai:gpt-6-luna node --import tsx examples/docs/gaps/gap-talk/lessons/lessons.ts
 ```
 
 Supported `vendor:model` routes work here, including `ollama:<model>` and `vertex:<model>[@region]`. [Native route configuration](../get-started/first-real-model.md#1-choose-a-vendor-and-set-its-key) covers `OLLAMA_HOST`, optional `OLLAMA_API_KEY`, Vertex's service-account file and project, and the explicit `@region` suffix required for regional routing. A live model decides whether to write a `LESSON:` line.
@@ -933,7 +933,7 @@ Supported `vendor:model` routes work here, including `ollama:<model>` and `verte
 
 <details><summary>Source</summary>
 
-The shared-memory error codes and quarantine path are at `packages/core/src/shared-memory-plane.ts:279-308` and `packages/core/src/shared-memory-plane.ts:1048-1104`. Capability operations expose typed refusal reasons (`packages/core/src/society-capability-plane.ts:83-122`); construction can throw for a mismatched society policy, and `forMember` throws for a non-member (`packages/core/src/society-capability-plane.ts:320-355`). With durable dispatch enabled, a plane-setup failure or a refused initial lease prevents the affected subtask's member call (`packages/core/src/society-runtime.ts:5918-5939`, `packages/core/src/society-runtime.ts:6059-6130`, `packages/core/src/society-runtime.ts:6369-6383`), and dispatch errors are returned in the receipt (`packages/core/src/society-runtime.ts:7224-7247`).
+The shared-memory error codes and quarantine path are at `packages/core/src/shared-memory-plane.ts:279-308` and `packages/core/src/shared-memory-plane.ts:1048-1104`. Capability operations expose typed refusal reasons (`packages/core/src/society-capability-plane.ts:83-122`); construction can throw for a mismatched society policy, and `forMember` throws for a non-member (`packages/core/src/society-capability-plane.ts:320-355`). With durable dispatch enabled, a plane-setup failure or a refused initial lease prevents the affected subtask's member call (`packages/core/src/society-runtime.ts:6096-6117`, `packages/core/src/society-runtime.ts:6237-6308`, `packages/core/src/society-runtime.ts:6594-6609`), and dispatch errors are returned in the receipt (`packages/core/src/society-runtime.ts:7478-7501`).
 
 </details>
 

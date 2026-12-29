@@ -1,5 +1,6 @@
 // The code behind "Stream events to a browser": an agent run sent to a browser as server-sent
 // events.
+import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
@@ -37,7 +38,7 @@ const getWeather = tool({
 export const weatherHelper = agent({
   name: "Weather helper",
   instructions: "Call get_weather, then answer in one sentence.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: [getWeather]
 });
 
@@ -75,19 +76,26 @@ async function readMessage(req: IncomingMessage): Promise<string | undefined> {
   }
 }
 
+export const PAGE_ORIGINS = ["http://127.0.0.1:3000", "http://localhost:3000"]; // where your page is served from
+
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
+
 export function createStreamingServer(): Server {
   return createServer(async (req, res) => {
+    const { origin } = req.headers;
+    if (origin !== undefined && !PAGE_ORIGINS.includes(origin)) return void res.writeHead(403).end(); // (1)
     if (req.method !== "POST" || req.url !== "/chat") return void res.writeHead(404).end();
     const message = await readMessage(req);
-    if (message === undefined) return void res.writeHead(400).end(); // (1)
+    if (message === undefined) return void res.writeHead(400).end(); // (2)
     const send = openEventStream(res);
     const caller = new AbortController();
-    res.on("close", () => caller.abort()); // (2)
+    res.on("close", () => caller.abort()); // (3)
     try {
       await streamAnswer(message, send, caller.signal);
     } catch (error) {
       console.error(error);
-      if (!caller.signal.aborted) send("error", { message: "The agent could not answer." }); // (3)
+      if (!caller.signal.aborted) send("error", { message: "The agent could not answer." }); // (4)
     }
     res.end();
   });
@@ -133,7 +141,7 @@ const writer = {
   id: "writer",
   name: "Writer",
   instructions: "Reply to the customer in one sentence.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: []
 };
 
@@ -147,7 +155,7 @@ export const orderReply = defineWorkflow({
 });
 
 export async function streamWorkflow(orderId: string, send: Send) {
-  const app = createOmega({ providers: [createProviderFromModel("openai:gpt-4o-mini")] });
+  const app = createOmega({ providers: [createProviderFromModel("openai:gpt-6-luna")] });
   const run = await app.runWorkflow(orderReply, { orderId }, {
     onEvent: (event) => {
       if (event.kind === "workflow.model.stream") return; // (1)

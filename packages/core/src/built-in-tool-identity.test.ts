@@ -84,6 +84,12 @@ describe("reserved names: a forged tool may not take one, refused when it is cre
     for (const name of ["p95_latency", "file_writer_stats", "shell_escape", "browsers", "web_fetcher"]) expect(reservedBuiltInToolNameReason(name), name).toBeUndefined();
   });
 
+  it("file_move, Omega's own mover, is reserved, and its own tool carries the identity", () => {
+    expect(reservedBuiltInToolNameReason(" File_Move ")).toBe(reason("File_Move"));
+    const mover = createCorePersonalTools().find((tool) => tool.name === "file_move");
+    expect(builtInToolCallName({ toolName: "file_move", annotations: mover?.annotations })).toBe("file_move");
+  });
+
   it("load_skill, the CLI's read-only reader of learned skills, is reserved (SW-TOOLS-11, lead ruling 330 (6))", () => {
     expect(RESERVED_BUILT_IN_TOOL_NAMES.has("load_skill")).toBe(true);
     expect(reservedBuiltInToolNameReason(" Load_Skill ")).toBe(reason("Load_Skill"));

@@ -2,9 +2,12 @@
 // one concern. The server serves whatever project the host loaded last, reports the worker in `info`,
 // streams its events, and records which graph each new run started on.
 
-import { STUDIO_WORKER_EXIT_PREFIX, StudioProtocolError, type StudioDevEvent, type StudioWorkerInfo } from "@omega/studio-protocol";
+import {
+  STUDIO_WORKER_EXIT_PREFIX, StudioProtocolError, type StudioDevEvent, type StudioWorkerInfo
+} from "@omega/studio-protocol";
 import type { RunSteerOutcome } from "@omega/core";
 import type { StudioProject } from "../project/types.js";
+import type { StudioSocietyControlCall, StudioSocietyControlOutcome } from "../society/watch.js";
 import type { StudioRemoteRunStarted } from "./attempts.js";
 
 /** A dev event with the id the dev stream sends it under. */
@@ -25,6 +28,16 @@ export interface StudioDevControl {
   recentEvents(): readonly StudioDevEventRecord[];
   /** Every dev event from now on. Returns the unsubscribe. */
   subscribe(listener: (record: StudioDevEventRecord) => void): () => void;
+  /**
+   * Lets the runs that are going finish before the changed code is loaded, however long they take: this restart only. How many
+   * there are; undefined where none is about to be stopped. Absent on a host that watches no files.
+   */
+  letRunsFinish?(): number | undefined;
+  /**
+   * Whether files were saved whose code is not loaded yet: the runs that are going may finish first, or the new worker starts. A run
+   * accepted meanwhile waits in the queue and starts on the new code (runs/schedule.ts). Absent on a host that watches no files.
+   */
+  changing?(): boolean;
   /** Called with the new project once a new worker loaded it. Returns the unsubscribe. */
   onProject(listener: (project: StudioProject) => void): () => void;
   /** Called at a new run's first event (after the server recorded it). Returns the unsubscribe. */
@@ -46,6 +59,8 @@ export interface StudioDevControl {
   bridgeLifecycle?(action: "stop" | "allow"): Promise<number>;
   /** Steer a run the worker executes (core steerRun). Absent: the runs are in this process. */
   steerRun?(request: { readonly runId: string; readonly message: string; readonly from?: string }): Promise<RunSteerOutcome>;
+  /** Control a society owned by the worker. Absent: society runs are in this process. */
+  societyControl?(request: StudioSocietyControlCall): Promise<StudioSocietyControlOutcome>;
 }
 
 /**

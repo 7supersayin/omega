@@ -1,5 +1,6 @@
-/* Chat for agent entries (UX spec §4.13): one column, centred, at most 760 px; user messages right, the
-   agent's left; actions only on hover or focus. Tokens come from the theme; nothing under 12 px. */
+/* Chat for agent entries (UX spec §4.13): one column of 900 px, the box under it. Who speaks stands in the left margin, beside what is
+   said: "You" at your words, which have a surface of their own, the agent's name at its answer, which stands on the page. Without room
+   for the margin "You" stands before your words and the name above the answer. Nothing under 13 px. */
 
 .chat-workspace > .chat-main { grid-column: 2; grid-row: 1; }
 /* The fourth row holds the composer while a tool call's decision card (ChatAsk.tsx) takes the third; empty otherwise. */
@@ -8,10 +9,10 @@
 .chat-workspace .rail-stateless, .chat-workspace [data-testid="rail-empty"], .chat-workspace .thread-empty { display: none; }
 
 /* The toggle keeps its full width when the header wraps (the bar's other items wrap first): never "Grap". */
-.mode-toggle { flex: none; min-width: max-content; display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface-2); }
-.mode-segment { white-space: nowrap; border: 0; border-radius: 4px; background: none; padding: 0 12px; height: 30px; cursor: pointer; color: var(--text-2); font-size: 13px; font-weight: 500; transition: background var(--ds-duration-fast), color var(--ds-duration-fast); }
+.mode-toggle { flex: none; min-width: max-content; display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: none; }
+.mode-segment { white-space: nowrap; border: 0; border-radius: 0; background: none; padding: 0 12px; height: 30px; cursor: pointer; color: var(--text-2); font-size: 13px; font-weight: 500; }
 .mode-segment:hover { color: var(--text); }
-.mode-segment[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--ds-shadow-raised); }
+.mode-segment[aria-pressed="true"] { color: var(--bright); font-weight: 600; }
 /* The menu takes its widest item's width ("Subagents · 1 running  Alt+S" on one line), within the window at 390 px. */
 .chat-menu .menu { min-width: 168px; max-width: calc(100vw - 16px); }
 /* A ⋯ item with a key, Chat's and the entry view's turn ⋯ Subagents item: label and key on one line. */
@@ -25,7 +26,7 @@
 .agent-graph { position: relative; display: grid; min-height: 0; }
 .agent-graph:has(> .agent-graph-bar) { grid-template-rows: auto minmax(0, 1fr); }
 .agent-graph-bar {
-  order: -1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 16px; border-bottom: 1px solid var(--border); background: var(--surface);
+  order: -1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 16px; border-bottom: 1px solid var(--border); background: var(--bg);
 }
 .agent-graph-bar .mode-toggle { align-self: flex-start; margin-left: auto; }
 /* Below 1280 px the conversations button and Story / Map, which the header holds for other entries (ChatScreen.tsx). */
@@ -37,29 +38,71 @@
   margin: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; max-width: 280px; padding: 6px 10px;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px;
 }
-.agent-tools code { background: var(--surface-2); border-radius: 4px; padding: 0 6px; }
+.agent-tools code { background: var(--surface-2); border-radius: 0; padding: 0 6px; }
 /* Beside the map its own head names the run; the Graph bar names it only where the map is out of sight (phone). */
 .graph-run-label { display: none; }
 /* In the Graph view the map's zoom controls sit at its top left. */
 .agent-graph .map-canvas .react-flow__panel.map-controls { right: auto; left: 0; }
 
 .chat-scroll { overflow: auto; min-height: 0; }
-.chat-column { max-width: 760px; margin: 0 auto; padding: 24px 16px 8px; }
+.chat-column { max-width: 900px; margin: 0 auto; padding: 24px 16px 8px; }
 .chat-empty { text-align: center; margin-top: 64px; }
 .chat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
-.chat-message { display: flex; flex-direction: column; gap: 4px; max-width: 85%; }
-.chat-user { align-self: flex-end; align-items: flex-end; }
-.chat-agent { align-self: flex-start; align-items: flex-start; }
-.chat-bubble {
-  white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 14px; border-radius: var(--radius-lg); line-height: 1.55;
-  background: var(--surface); border: 1px solid var(--border);
+.chat-message { display: flex; flex-direction: column; gap: 4px; position: relative; }
+.chat-bubble { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+/* A reply keeps the size of the messages around it. */
+.chat-bubble .markdown { font-size: inherit; line-height: inherit; }
+.chat-user .chat-bubble { background: var(--message); color: var(--bright); padding: 12px 24px; }
+.chat-user .chat-bubble[data-who]::before { content: attr(data-who); font-weight: 600; margin-right: 16px; }
+.chat-user .chat-tools { padding: 0 24px; margin-bottom: -8px; }
+.chat-agent { padding: 0 24px; align-items: flex-start; }
+.chat-agent .chat-bubble { max-width: 760px; }
+.chat-agent[data-who]::before { content: attr(data-who); font-weight: 600; color: var(--bright); }
+/* Further up in the chat: at the top the message that the text answers, at the bottom how much is newer (ReadingRows.tsx). Each is
+   one row over the text and takes no room of its own. */
+.chat-top, .chat-low { position: sticky; z-index: 2; height: 0; }
+.chat-top { top: 0; } .chat-low { bottom: 0; }
+.chat-stuck, .chat-newer {
+  position: absolute; left: 0; right: 0; height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 0 24px;
+  border: 0; color: var(--bright); font: inherit; text-align: left; cursor: pointer;
 }
-.chat-user .chat-bubble { background: var(--primary-soft); border-color: var(--primary-line); }
+.chat-stuck { top: 0; background: var(--surface-2); box-shadow: 0 12px 0 var(--bg); }
+.chat-newer { bottom: 0; background: var(--surface); box-shadow: 0 -12px 0 var(--bg), 0 12px 0 var(--bg); }
+.chat-newer > span:first-child { white-space: nowrap; }
+.chat-stuck-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-row-hint { flex: none; color: var(--text-2); }
+.chat-stuck[data-who]::before { content: attr(data-who); font-weight: 600; }
+@media (max-width: 599px) { .chat-stuck { justify-content: flex-start; gap: 16px; } .chat-row-hint { display: none; } }
+/* While the answer is on its way Omega's star flows beside the row that says so. */
+.chat-state[data-status="running"] { position: relative; }
+.chat-state[data-status="running"]::before { content: "◆"; font-family: var(--ds-font-mono); font-size: 14px; font-weight: 700; color: var(--star); animation: star-flows 1.8s steps(12) infinite; }
+.chat-state[data-status="running"] svg { display: none; }
+/* From 880 px on the names have the margin, 140 px, 20 px before the surfaces (not beside an open drawer, which takes that room). */
+@media (min-width: 880px) {
+  .chat-workspace[data-drawer=""] .chat-main > :is(.chat-composer, .chat-reload, .chat-decision, .chat-note), .chat-workspace[data-drawer=""] .chat-column {
+    box-sizing: border-box; width: min(900px, 100% - 164px); max-width: none; margin-left: max(140px, (100% - 900px) / 2); margin-right: auto; padding-left: 0; padding-right: 0;
+  }
+  .chat-workspace[data-drawer=""] :is(.chat-user .chat-bubble[data-who], .chat-agent[data-who], .chat-composer :has(> [data-part="field"]), .chat-state[data-status="running"])::before {
+    position: absolute; right: 100%; margin-right: 20px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  /* The name goes with the first words of its answer that are on screen, and leaves with the last one: it has a line of its own
+     height, over which the answer starts. */
+  .chat-workspace[data-drawer=""] .chat-main .chat-agent[data-who]::before {
+    position: sticky; right: auto; top: 62px; align-self: flex-start; box-sizing: border-box; width: 120px; height: 24px; margin: 0 0 0 -164px;
+    text-align: right; line-height: 24px; overflow: clip visible;
+  }
+  .chat-workspace[data-drawer=""] .chat-main .chat-agent[data-who] > :first-child { margin-top: -28px; }
+  .chat-workspace[data-drawer=""] .chat-newer::before { content: ""; position: absolute; right: 100%; top: -12px; bottom: -12px; width: 140px; background: var(--bg); }
+  .chat-workspace[data-drawer=""] .chat-stuck[data-who]::before { position: absolute; right: 100%; top: 0; box-sizing: border-box; width: 140px; height: 50px; padding: 7px 20px 0 0; background: var(--bg); text-align: right; overflow: hidden; text-overflow: ellipsis; }
+  .chat-workspace[data-drawer=""] .chat-main .chat-agent .chat-state[data-status="running"]::before { margin-right: 44px; }
+  .chat-workspace[data-drawer=""] .chat-composer :has(> [data-part="field"])::before { content: "You"; font-weight: 600; color: var(--bright); top: 14px; }
+}
 .chat-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 /* An answered ask's answer, one line under its row (the full answer in its title). */
 .chat-ask-answer { flex-basis: 100%; min-width: 0; padding-left: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-error { overflow-wrap: anywhere; }
-.chat-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 24px; font-size: 12px; color: var(--text-2); }
+.chat-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 24px; font-size: 13px; color: var(--text-2); }
+.chat-agent .run-line { font-style: italic; }
 .chat-tools > .run-defaults-row { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
 /* A spawn that did not start: its reason, on its own line under the reply's chips. */
 .chat-tools > .subagent-not-started { flex-basis: 100%; min-width: 0; margin: 0; overflow-wrap: anywhere; }
@@ -69,8 +112,10 @@
 /* Edit and Retry each send a run: shown on hover or focus, and while unseen they take no click (a tap lands on the message). */
 .chat-message .chat-action { opacity: 0; pointer-events: none; }
 .chat-message:hover .chat-action, .chat-message:focus-within .chat-action { opacity: 1; pointer-events: auto; }
+/* A reply that did not come to its end is answered by Retry alone: that one is seen at rest. */
+.chat-message:is([data-status="interrupted"], [data-status="failed"], [data-status="cancelled"]) .chat-tools > .chat-action { opacity: 1; pointer-events: auto; }
 .chat-action {
-  border: 0; background: none; color: var(--text-2); cursor: pointer; padding: 2px 6px; border-radius: 6px; font-size: 12px; font-weight: 500;
+  border: 0; background: none; color: var(--primary-ink); cursor: pointer; padding: 2px 6px; margin-left: -6px; border-radius: 0; font-size: 13px; font-weight: 500;
 }
 .chat-action:hover, .chat-action:focus-visible { background: var(--surface-2); color: var(--text); }
 /* Edit or Retry the caller's role may not use: greyed, a not-allowed cursor and no hover highlight. Unlike a live one it is seen at
@@ -89,14 +134,14 @@
 
 /* A run started in Graph with no message: one quiet line at its place among the turns, never a bubble. */
 .chat-graph-row {
-  align-self: center; max-width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 8px;
-  padding: 4px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-2);
+  max-width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;
+  padding: 4px 24px;
   font-size: 13px; color: var(--text-2); overflow-wrap: anywhere;
 }
-.chat-graph-result { flex: 1 1 100%; text-align: center; color: var(--text); font-size: 14px; }
-.chat-graph-row[data-focus] { border-style: solid; }
-/* A turn picked before the latest: its reply is outlined and a quiet line under it leads to the later turns. */
-.chat-agent[data-picked] .chat-bubble { border-color: var(--primary-line); box-shadow: 0 0 0 1px var(--primary-line); }
+.chat-graph-result { flex: 1 1 100%; color: var(--text); font-size: 15px; }
+.chat-graph-row[data-focus] { background: var(--surface); }
+/* A turn picked before the latest: its reply stands on a surface and a quiet line under it leads to the later turns. */
+.chat-agent[data-picked] .chat-bubble { background: var(--surface); box-shadow: 0 0 0 12px var(--surface); }
 .chat-later { margin-top: 12px; text-align: center; color: var(--text-2); }
 .chat-from-graph { color: var(--text-2); }
 
@@ -114,7 +159,7 @@
 .chat-call summary .status-mark { white-space: normal; overflow-wrap: anywhere; }
 .chat-state .status-mark { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .chat-call-answer { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
-.chat-call .chat-call-raw > summary { display: list-item; padding: 0; font-size: 12px; color: var(--text-2); }
+.chat-call .chat-call-raw > summary { display: list-item; padding: 0; font-size: 13px; color: var(--text-2); }
 .chat-call-body { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 4px; }
 .chat-call-body .chat-call-withheld-title { text-transform: none; }
 
@@ -122,18 +167,19 @@
 .chat-edit-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .chat-field {
   width: 100%; resize: vertical; min-height: 44px; max-height: 240px; padding: 8px 12px; border: 1px solid var(--border-strong);
-  border-radius: var(--radius); background: var(--surface);
+  border-radius: var(--radius); background: var(--surface-2);
 }
 /* Chat's own message box: never the story's `.composer` (input/input.css), which the Graph beside it shows. */
-.chat-composer { max-width: 760px; width: 100%; margin: 0 auto; padding: 8px 16px 12px; }
+.chat-composer { max-width: 900px; width: 100%; margin: 0 auto; padding: 8px 16px 12px; }
 /* Send (or Add image) the caller's role may not use, or Send held by a missing required value: greyed with a not-allowed cursor,
    never the filled purple or the busy cursor of a disabled button that waits. The box beside it is read-only when the role refuses. */
 .chat-composer .button[data-refused="true"] { cursor: not-allowed; opacity: 1; background: var(--surface-2); border-color: var(--border); color: var(--muted); }
-.chat-field[readonly] { background: var(--surface-2); }
+.chat-field[readonly] { background: none; }
 /* The box the role may not write in still takes focus (it is read, and Tab passes through it), but never in the accent of a box
    that takes typing: its border stays at rest. The box is named by its parts, never by a class the story's composer styles. */
 .chat-composer[data-refused="true"] :has(> [data-part="field"]):focus-within { border-color: var(--border-strong); box-shadow: none; }
 .chat-note { margin: 4px 0 0; font-size: 13px; min-height: 20px; }
+.chat-reload { max-width: 900px; width: 100%; margin: 0 auto; padding: 0 16px; }
 /* A stopped deployment's refusal, stopped line and Resume (ChatStop.tsx): each line wraps at 390 px. */
 .chat-stop { display: flex; flex-wrap: wrap; gap: 4px; font-size: 13px; }
 .chat-stop > *, .chat-stop p { flex-basis: 100%; margin: 0; }
@@ -145,20 +191,46 @@
    between them: its bottom padding is the foot's measured height (--decision-foot-height, set by the card:
    calls/decision-foot-clear.ts) plus a gap, so the Amount box and "Edited: amount" end above the foot at 1280x800 and
    390x844. It has no top padding: the head sticks at its very top, and scrolled text has no strip to show in above it. */
-.chat-decision { max-width: 760px; width: 100%; margin: 0 auto; padding: 0 16px; max-height: max(50vh, 100vh - 320px); overflow: auto; scroll-padding: 56px 0 260px; scroll-padding-bottom: calc(var(--decision-foot-height, 260px) + 12px); }
+.chat-decision { max-width: 900px; width: 100%; margin: 0 auto; padding: 0 16px; max-height: max(50vh, 100vh - 320px); overflow: auto; scroll-padding: 56px 0 260px; scroll-padding-bottom: calc(var(--decision-foot-height, 260px) + 12px); }
 /* The card scrolls inside .chat-decision, so its own clip is off (a clipping card would be the scroller a sticky row looks
    for, and that one does not scroll): the head stays at the top and the foot at the bottom of the visible card while its
    arguments scroll between them. */
 .chat-decision .decision-card { overflow: visible; margin-top: 8px; }
 /* The head ("<agent> wants to run <tool>", "Waiting for you · <time>") sticks at the scroller's top, so the arguments
    scroll under it and the reply's own "Waiting for you" line above the scroller does not sit on cut text. */
-.chat-decision .decision-head { position: sticky; top: 0; z-index: 2; border-radius: 9px 9px 0 0; }
+.chat-decision .decision-head { position: sticky; top: 0; z-index: 2; border-radius: 0; }
 /* The Reason box, the action row, the instruction box and Respond share one sticky foot, so no bar lies over a box and
    Respond is in view at the scroller's bottom whatever the arguments scroll to. Its two boxes take one line each here
    (they grow as typed in), so the foot leaves the arguments room at 1280x800 and 390x844. */
 .chat-decision .decision-foot { position: sticky; bottom: 0; z-index: 1; background: var(--surface); padding-block: 6px; }
 .chat-decision .decision-foot textarea { min-height: 38px; field-sizing: content; max-height: 120px; }
 .chat-decision .decision-foot > .decision-respond-actions { margin-top: 0; }
+/* In a low window (a small phone, a phone with its keyboard up) the head and the foot together are taller than the card's view, so
+   stuck there they hid the call's arguments and Edit arguments whatever the scroll. There the card scrolls as one. */
+@media (max-height: 640px), (max-width: 599px) and (max-height: 760px) {
+  .chat-decision { scroll-padding: 12px 0; }
+  .chat-decision .decision-head, .chat-decision .decision-foot { position: static; }
+}
+/* The same wherever they leave the arguments no room, as with a long reason in the foot (measured: calls/decision-foot-clear.ts). */
+.chat-decision[data-low="true"] { scroll-padding: 12px 0; }
+.chat-decision[data-low="true"] .decision-head, .chat-decision[data-low="true"] .decision-foot { position: static; }
+.chat-decision[data-low="true"] .tool-brief { display: flex; }
+.chat-decision:not([data-low="true"]) .tool-brief { display: none; }
+/* In a low window the bar and the message box left a question that waits a few pixels. While it waits they give it their room: of
+   the box only the row with Stop stays, and the run settings go. Both come back with the answer, with what was typed. Nothing
+   goes while the person uses it: the settings while one of them has the focus or their sheet is open, the box while they write
+   in it. Empty and with the focus, as after a send, it takes no room but still takes the next letter, which brings it back. */
+@media (max-height: 500px), (max-width: 599px) and (max-height: 760px) {
+  .chat-main[data-asking="true"] > .chat-bar .run-bar-main:not(:has(:focus, .run-settings-open)) > :not(.run-title),
+  .chat-main[data-asking="true"] > .chat-bar > .chat-bar-more:not(:has(:focus)),
+  .chat-main[data-asking="true"] > .chat-recorded,
+  .chat-main[data-asking="true"] > .chat-composer > .chat-fresh-note,
+  .chat-main[data-asking="true"] > .chat-composer [data-part="field"]:not(:has(:focus)) { display: none; }
+  .chat-main[data-asking="true"] > .chat-composer [data-part="field"]:has(:focus:placeholder-shown) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .chat-main[data-asking="true"] > .chat-composer { padding-block: 4px; }
+  .chat-main[data-asking="true"] > .chat-composer :has(> [data-part="field"]) { padding-block: 3px; }
+  .chat-main[data-asking="true"] .chat-decision { max-height: none; }
+}
 
 @media (prefers-reduced-motion: reduce) { .chat-message .chat-action { transition: none; } }
 
@@ -183,18 +255,19 @@
 .chat-system { align-self: center; max-width: 100%; }
 .chat-system-line { margin: 0; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* "Rerun from here": quiet, under its message; the refusal is one line beside it. */
+/* "Rerun from here" and "Edit": quiet, on one line under their message; a refusal and the open edit take the width they need. */
+.chat-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; }
 .chat-rerun { font-size: var(--text-sm, 0.875em); }
 .chat-rerun p { margin: 0.25em 0 0; }
 .chat-edit { display: grid; gap: 0.25em; }
 .chat-edit-actions { display: flex; gap: 0.75em; }
 
 .chat-images { display: flex; flex-wrap: wrap; gap: 8px; }
-.chat-image { display: block; max-width: min(100%, 320px); max-height: 320px; border-radius: 8px; border: 1px solid var(--border); }
+.chat-image { display: block; max-width: min(100%, 320px); max-height: 320px; border-radius: 0; border: 1px solid var(--border); }
 .chat-attachments { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .chat-attachments:empty { display: none; }
 .chat-attachment { display: flex; align-items: center; gap: 6px; }
-.chat-thumb { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+.chat-thumb { width: 48px; height: 48px; object-fit: cover; border-radius: 0; border: 1px solid var(--border); }
 
 /* Generative UI (gen-ui/GenUiFrame.tsx): each component in its sandboxed frame under its message, full message width; the
    frame sizes itself from what the component reports. A missing or failed component is a calm dashed note. */
@@ -204,10 +277,10 @@
 .gen-ui-frame { display: block; width: 100%; height: 48px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .gen-ui-placeholder {
   display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius);
-  background: var(--surface-2); font-size: 13px; overflow-wrap: anywhere;
+  background: var(--surface); font-size: 13px; overflow-wrap: anywhere;
 }
 .gen-ui-placeholder-name { font-weight: 600; color: var(--text-2); }
-.gen-ui-placeholder code { background: var(--surface); border-radius: 4px; padding: 0 4px; }
+.gen-ui-placeholder code { background: var(--surface-2); border-radius: 0; padding: 0 4px; }
 
 /* The bar's setting, model and project controls wrap onto a second line in a wide window too, so Chat | Graph and the menu stay inside it. */
 .chat-bar .run-bar-main { flex: 1 1 0; flex-wrap: wrap; gap: 4px 12px; }
@@ -242,7 +315,7 @@
   /* Row 2: the Run settings summary, the row's whole width, a 44 px target. Its label leads its words on one line: the project
      first, then the assistant and the model, cut with an ellipsis where they do not fit (its title and accessible name hold them all). */
   .chat-bar .run-bar-main > .run-settings-bar { order: 1; flex: 1 1 100%; min-width: 0; max-width: 100%; }
-  .chat-bar .run-settings-summary { display: flex; flex-direction: row; align-items: baseline; padding-block: 4px; line-height: 1.3; white-space: nowrap; overflow: hidden; }
+  .chat-bar .run-settings-summary { display: flex; flex-direction: row; align-items: center; padding-block: 4px; line-height: 1.3; white-space: nowrap; overflow: hidden; }
   .chat-bar .run-settings-summary-label { flex: none; margin-right: 6px; }
   .chat-bar .run-settings-summary-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .chat-bar .run-settings-summary-tail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -280,10 +353,10 @@
   .agent-graph-bar::after { content: ""; flex: 0 0 100%; height: 0; margin-top: -4px; }
   .agent-graph-bar :is(.graph-run-label, .agent-tools) { order: 1; }
   /* The open run, cut to what is left of its row (the full words are in its title). */
-  .graph-run-label { display: block; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+  .graph-run-label { display: block; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
   /* With the map shown its head names the run (and offers Jump to latest): the name is never on screen twice. */
   .agent-graph:has(.map-pane:not([hidden])) .graph-run-label { display: none; }
-  .agent-tools { max-width: 100%; flex: 0 1 auto; justify-content: flex-start; padding: 2px 8px; font-size: 12px; }
+  .agent-tools { max-width: 100%; flex: 0 1 auto; justify-content: flex-start; padding: 2px 8px; font-size: 13px; }
   .agent-graph .timing-summary { padding-inline-end: 0px; }
 }
 .chat-decision .decided-sub { padding-inline-start: 20px; }

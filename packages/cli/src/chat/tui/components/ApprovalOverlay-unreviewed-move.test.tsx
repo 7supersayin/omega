@@ -42,9 +42,10 @@ describe("unreviewed command card, small terminal", () => {
       await sleep(60);
       const after = plain(app.lastFrame());
       expect(decided).toBeUndefined();
-      expect(after).toContain("review hidden lines first");
-      expect(after).toMatch(/⏎ deny/);
-      expect(after).not.toMatch(/⏎ once/);
+      // The card says why at once ("Show the rest first"), and the highlight stays on No.
+      expect(after).toMatch(/Show the rest first, \d+ more lines/);
+      expect(after).toMatch(/❯ No/);
+      expect(after).not.toMatch(/❯ (?:Yes|Once)/i);
     } finally {
       app.unmount();
     }

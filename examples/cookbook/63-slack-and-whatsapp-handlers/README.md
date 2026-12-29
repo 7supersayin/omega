@@ -65,7 +65,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs
 ```
 
@@ -78,8 +78,9 @@ The agent makes two model calls, one per platform message, and refuses a third. 
 
 <details><summary>Imports</summary>
 
-<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L18-L40 -->
+<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L18-L41 -->
 ```js
+import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { runAgent } from "@future-agi/omega-core";
 import {
@@ -107,7 +108,7 @@ import { liveOrScripted } from "@future-agi/omega-core/testing";
 
 </details>
 
-<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L61-L79 -->
+<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L62-L80 -->
 ```js
 export function createOnCallBrain({ model = createModel() } = {}) {
   const turns = [];
@@ -134,7 +135,7 @@ Each message is one `runAgent` call. The instructions name the platform, so the 
 
 ### 2. One registry, two platforms
 
-<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L81-L108 -->
+<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L82-L109 -->
 ```js
 // 2. One registry, two platforms. Each registration is data: the secret, how to verify a request, how
 //    to decode it, and the adapter that sends the answer. Slack adds `intercept` for its signed
@@ -182,14 +183,17 @@ Ignoring `bot_id` matters: the bot's own posts come back as events, and answerin
 
 <details><summary>Source</summary>
 
-Slack: the signature and its 300-second window (`packages/gateway/src/adapters/slack.ts:24`, `packages/gateway/src/adapters/slack.ts:31-46`), the handshake (`packages/gateway/src/adapters/slack.ts:49-59`), the decoder (`packages/gateway/src/adapters/slack.ts:96-125`), the reply limit (`packages/gateway/src/adapters/slack.ts:25`). WhatsApp: the signature (`packages/gateway/src/adapters/whatsapp.ts:26-28`), the handshake (`packages/gateway/src/adapters/whatsapp.ts:35-45`), the decoder (`packages/gateway/src/adapters/whatsapp.ts:103-105`), the reply limit (`packages/gateway/src/adapters/whatsapp.ts:20`). `intercept` runs after the signature check (`packages/gateway/src/webhook-registry.ts:284-298`).
+Slack: the signature and its 300-second window (`packages/gateway/src/adapters/slack.ts:24`, `packages/gateway/src/adapters/slack.ts:31-46`), the handshake (`packages/gateway/src/adapters/slack.ts:49-59`), the decoder (`packages/gateway/src/adapters/slack.ts:96-125`), the reply limit (`packages/gateway/src/adapters/slack.ts:25`). WhatsApp: the signature (`packages/gateway/src/adapters/whatsapp.ts:26-28`), the handshake (`packages/gateway/src/adapters/whatsapp.ts:35-45`), the decoder (`packages/gateway/src/adapters/whatsapp.ts:103-105`), the reply limit (`packages/gateway/src/adapters/whatsapp.ts:20`). `intercept` runs after the signature check (`packages/gateway/src/webhook-registry.ts:297-311`).
 
 </details>
 
 ### 3. The server: GET is a handshake, POST is a delivery
 
-<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L110-L128 -->
+<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L111-L132 -->
 ```js
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
+
 // 3. The HTTP server: GET is a registration handshake (answered as plain text when it passes), POST is
 //    a delivery. The registry gets the RAW body, because both platforms sign the exact bytes.
 export function createWebhookServer(registry) {
@@ -215,13 +219,13 @@ export function createWebhookServer(registry) {
 
 <details><summary>Source</summary>
 
-`handleChallenge` (`packages/gateway/src/webhook-registry.ts:331-345`); the adapter branch of `handle` (`packages/gateway/src/webhook-registry.ts:229-247`).
+`handleChallenge` (`packages/gateway/src/webhook-registry.ts:344-358`); the adapter branch of `handle` (`packages/gateway/src/webhook-registry.ts:234-252`).
 
 </details>
 
 ### 4. The outbound side, faked
 
-<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L139-L152 -->
+<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L143-L156 -->
 ```js
 // 4. Fake platform APIs: a `fetch` that answers chat.postMessage and the Graph API /messages send the
 //    way the real ones do, records every call, and refuses anything else, so nothing leaves the machine.
@@ -251,7 +255,7 @@ Slack's adapter can also edit a message (`chat.update`). If your brain reports p
 
 ### 5. Signing like the platforms do
 
-<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L154-L163 -->
+<!-- include: examples/cookbook/63-slack-and-whatsapp-handlers/index.mjs#L158-L167 -->
 ```js
 // 5. Clients that sign the way Slack and Meta do.
 export async function postSlack(base, payload, { secret = DEMO.slack.signingSecret, timestamp = Math.floor(Date.now() / 1000) } = {}) {
@@ -279,7 +283,7 @@ The demo client signs Slack requests with the current time, so the check passes.
 
 <details><summary>Source</summary>
 
-The CLI's Telegram-only check (`packages/cli/src/gateway/gateway-config.ts:41-43`) and what `connect` writes (`packages/cli/src/gateway/gateway-manage.ts:124-129`); the registry answers first unless `ackFirst` is `false` (`packages/gateway/src/webhook-registry.ts:229`, `packages/gateway/src/webhook-registry.ts:234-235`), and refuses at `maxInFlight` (`packages/gateway/src/webhook-registry.ts:230`); the de-duplication ring (`packages/gateway/src/runner.ts:21`, `packages/gateway/src/runner.ts:151-153`). A send the platform rejects is logged, pinned by the test (`examples/cookbook/63-slack-and-whatsapp-handlers/index.test.mjs:118-135`).
+The CLI's Telegram-only check (`packages/cli/src/gateway/gateway-config.ts:41-43`) and what `connect` writes (`packages/cli/src/gateway/gateway-manage.ts:124-129`); the registry answers first unless `ackFirst` is `false` (`packages/gateway/src/webhook-registry.ts:234`, `packages/gateway/src/webhook-registry.ts:239-240`), and refuses at `maxInFlight` (`packages/gateway/src/webhook-registry.ts:235`); the de-duplication ring (`packages/gateway/src/runner.ts:24`, `packages/gateway/src/runner.ts:267-269`). A send the platform rejects is logged, pinned by the test (`examples/cookbook/63-slack-and-whatsapp-handlers/index.test.mjs:118-135`).
 
 </details>
 

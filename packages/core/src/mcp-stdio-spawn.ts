@@ -1,0 +1,242 @@
+/**
+ * How an MCP stdio server is spawned. Unix (and Windows .exe) servers spawn directly, so arguments
+ * reach the server unchanged. On Windows, package-manager commands (`npx`, `npm`, `pnpm`) are .cmd or
+ * .bat shims that only cmd.exe can run: those go through `cmd.exe /d /e:on /v:off /s /c` the way
+ * cross-spawn 7.1.2 runs batch files. The shim path and every argument are double-quoted (a quote
+ * inside an argument is doubled, never caret-escaped), so spaces stay inside one argument and cmd
+ * metacharacters stay literal in both cmd.exe parses (the command line and the shim's `%*`). `%` is
+ * neutralised so `%VAR%` never expands, and a CR or LF, which cmd.exe cannot escape, is refused.
+ */
+import { pathFolders, spawn, spawnSync, type ChildProcess } from "./own-programs.js";
+import { existsSync } from "node:fs";
+import type { Socket } from "node:net";
+import path from "node:path";
+
+export interface McpStdioSpawnPlan {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly windowsVerbatimArguments?: true;
+}
+
+export interface McpStdioSpawnHost {
+  readonly platform: NodeJS.Platform;
+  readonly env: NodeJS.ProcessEnv;
+  readonly isFile: (candidate: string) => boolean;
+  /** The server's working directory; a relative command path is resolved against it, as the spawn does. */
+  readonly cwd?: string;
+}
+
+function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const key = Object.keys(env).find((candidate) => candidate.toUpperCase() === name);
+  return key === undefined ? undefined : env[key];
+}
+
+/** Find the file Windows would run for `command`, trying each PATHEXT extension along PATH. */
+export function resolveWindowsCommand(
+  command: string,
+  host: McpStdioSpawnHost,
+): string | undefined {
+  const extensions = (envValue(host.env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
+    .split(";")
+    .filter((ext) => ext.length > 0);
+  const withExtensions = (base: string): string[] =>
+    path.win32.extname(base).length > 0
+      ? [base, ...extensions.map((ext) => base + ext)]
+      : extensions.map((ext) => base + ext);
+  const hasDirectory = /[\\/]/.test(command) || /^[A-Za-z]:/.test(command);
+  const directories = hasDirectory
+    ? [""]
+    : pathFolders(envValue(host.env, "PATH"));
+  const base =
+    host.cwd !== undefined && !path.win32.isAbsolute(command)
+      ? path.win32.join(host.cwd, command)
+      : command;
+  for (const directory of directories) {
+    for (const candidate of withExtensions(
+      directory === "" ? base : path.win32.join(directory, command),
+    )) {
+      if (host.isFile(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}
+
+function assertNoLineBreaks(value: string): void {
+  // cmd.exe treats CR and LF as command separators and there is no way to escape them.
+  if (/[\r\n]/.test(value)) {
+    throw new TypeError(
+      "An MCP stdio command run through cmd.exe cannot contain line breaks in its path or arguments.",
+    );
+  }
+}
+
+/** `%VAR%` expands even inside double quotes; `%%cd:~,%` is an empty substring that breaks the expansion. */
+function escapePercent(value: string): string {
+  return value.replace(/%/g, "%%cd:~,%");
+}
+
+/**
+ * Quote one batch-file argument so the Microsoft C runtime parses it back verbatim: backslashes are
+ * doubled only before a quote or the closing quote, and a quote is doubled, which keeps cmd.exe's
+ * quote state balanced so no metacharacter is ever outside quotes.
+ */
+function quoteBatchArgument(arg: string): string {
+  assertNoLineBreaks(arg);
+  let quoted = '"';
+  let backslashes = 0;
+  for (const char of arg) {
+    if (char === "\\") {
+      backslashes += 1;
+      continue;
+    }
+    quoted += char === '"' ? "\\".repeat(backslashes * 2) + '""' : "\\".repeat(backslashes) + char;
+    backslashes = 0;
+  }
+  return escapePercent(`${quoted}${"\\".repeat(backslashes * 2)}"`);
+}
+
+/** Quote the resolved shim path, so cmd.exe treats it as one name even with spaces, `,`, `;` or `=`. */
+function quoteBatchCommand(file: string): string {
+  assertNoLineBreaks(file);
+  return `"${escapePercent(file)}"`;
+}
+
+/**
+ * Windows drops trailing dots and spaces from a file name, so `npx.cmd. ` runs `npx.cmd`. A loop, not
+ * `/[.\s]+$/`, whose scan restarts at every dot or space and is quadratic on a long run of them.
+ */
+function withoutTrailingDotsAndSpace(value: string): string {
+  let end = value.length;
+  while (end > 0 && /[.\s]/.test(value.charAt(end - 1))) end -= 1;
+  return value.slice(0, end);
+}
+
+export function mcpStdioSpawnPlan(
+  command: string,
+  args: readonly string[],
+  host: McpStdioSpawnHost,
+): McpStdioSpawnPlan {
+  if (host.platform !== "win32") return { command, args };
+  // Windows file names cannot contain double quotes, and cmd.exe ignores them in command names.
+  const unquoted = command.replace(/"/g, "");
+  const resolved = resolveWindowsCommand(unquoted, host);
+  if (resolved === undefined || !/\.(cmd|bat)$/i.test(withoutTrailingDotsAndSpace(resolved)))
+    return { command: resolved ?? command, args };
+  const line = [
+    quoteBatchCommand(path.win32.normalize(resolved)),
+    ...args.map((arg) => quoteBatchArgument(arg)),
+  ].join(" ");
+  return {
+    command: envValue(host.env, "COMSPEC") ?? "cmd.exe",
+    // /e:on keeps the %cd:~,% trick working when extensions are off in the registry; /v:off stops
+    // !VAR! expansion when delayed expansion is on there.
+    args: ["/d", "/e:on", "/v:off", "/s", "/c", `"${line}"`],
+    windowsVerbatimArguments: true,
+  };
+}
+
+export function defaultMcpStdioSpawnHost(env: NodeJS.ProcessEnv, cwd?: string): McpStdioSpawnHost {
+  return {
+    platform: process.platform,
+    env,
+    isFile: (candidate) => existsSync(candidate),
+    ...(cwd !== undefined ? { cwd } : {}),
+  };
+}
+
+/**
+ * The variables to take from this process: those the server's own `env` does not grant, each once. Windows ignores case in
+ * these names, so there `https_proxy` and `HTTPS_PROXY` are one variable: the first spelling in `names` stands for both.
+ */
+export function ambientMcpStdioNames(
+  names: readonly string[],
+  granted: Readonly<Record<string, string>> | undefined,
+  platform: NodeJS.Platform = process.platform,
+): readonly string[] {
+  const same = (name: string): string => (platform === "win32" ? name.toUpperCase() : name);
+  const taken = new Set(Object.keys(granted ?? {}).map(same));
+  return names.filter((name) => {
+    if (taken.has(same(name))) return false;
+    taken.add(same(name));
+    return true;
+  });
+}
+
+/**
+ * Stop the server. On Windows the whole tree goes, so a cmd.exe shim never leaves node behind; a
+ * child that already exited is never tree-killed, since its pid may belong to another process now.
+ * Elsewhere its input ends and it gets SIGTERM, so it can save what it holds. One that still runs 4 seconds later is
+ * killed: it would keep this process alive, or outlive it when this process ends before that ({@link killLater}).
+ */
+export function terminateMcpStdioChild(
+  child: ChildProcess,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  // A process the server started (npx runs it under a shell) can outlive it and still hold this pipe: read on, but do
+  // not wait for it to close, or this process never ends.
+  (child.stderr as Socket | null)?.unref?.();
+  if (
+    platform === "win32" &&
+    child.pid !== undefined &&
+    child.exitCode === null &&
+    child.signalCode === null
+  ) {
+    const taskkill = spawn("taskkill.exe", ["/pid", String(child.pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    taskkill.once("error", () => child.kill());
+    taskkill.unref();
+    return;
+  }
+  child.stdin?.end();
+  if (!child.kill() || child.pid === undefined) return;
+  if (asked.size === 0) process.once("exit", killLater);
+  asked.set(child, performance.now());
+  child.once("exit", () => {
+    asked.delete(child);
+    if (asked.size === 0) process.removeListener("exit", killLater);
+  });
+  setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }, MCP_STDIO_KILL_GRACE_MS).unref();
+}
+
+const MCP_STDIO_KILL_GRACE_MS = 4_000;
+/** The servers that were asked to end and still run, and when each was asked. */
+const asked = new Map<ChildProcess, number>();
+
+/**
+ * This process ends before those servers did. Whoever leaves omega does not wait for them: a shell waits for the rest of
+ * their time and kills the ones that still run. When each process began tells a server from one that got its number later.
+ */
+function killLater(): void {
+  const wait = Math.max(
+    0,
+    ...[...asked.values()].map((at) => at + MCP_STDIO_KILL_GRACE_MS - performance.now()),
+  );
+  const pids = [...asked.keys()].map(({ pid }) => String(pid));
+  // It is back at once: what waits runs behind it, and this process leaves no child of its own. It has looked at each
+  // server by then: until this process has ended, no other program can get the number of a server that is gone.
+  spawnSync("/bin/sh", ["-c", KILL_LATER, "omega", String(Math.ceil(wait / 1000)), ...pids], {
+    stdio: "ignore",
+    env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+  });
+}
+
+/**
+ * In /proc a process says when it began in field 22, the twentieth behind its name; elsewhere `ps` tells it. Where there
+ * is no `sleep`, nobody is killed: a server would lose its time to save.
+ */
+export const KILL_LATER = String.raw`trap '' HUP INT TERM
+began() {
+  if [ -r "/proc/$1/stat" ]; then
+    read -r stat < "/proc/$1/stat" && set -- ${"$"}{stat##*) } && echo "${"$"}{20}"
+  else ps -o lstart= -p "$1"; fi
+}
+wait=$1
+shift
+for pid; do
+  at=$(began "$pid")
+  (sleep "$wait" && [ -n "$at" ] && [ "$(began "$pid")" = "$at" ] && kill -9 "$pid") &
+done`;

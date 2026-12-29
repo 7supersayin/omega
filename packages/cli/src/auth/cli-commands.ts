@@ -1,10 +1,11 @@
 import { checkManagedLoginPolicy, loadManagedSettings, type ManagedLoginMethod } from "../chat/managed-settings.js";
 import { defaultOpenBrowser } from "../open-browser.js";
 import { loadGatewayAuth } from "../gateway-auth-store.js";
-import { fetchGatewayCredits } from "../gateway-client.js";
+import { fetchGatewayCredits, GatewayLoginForbiddenError } from "../gateway-client.js";
 import { gatewayLoginCommand } from "../gateway-cli-commands.js";
-import { OmegaConnectStore } from "../connect/store.js";
+import { savedKeyStore } from "../chat/key-stores.js";
 import { RedactedSecret } from "../connect/redacted-secret.js";
+import { twoVendorsRefusal, UNKNOWN_VENDOR_EXIT_CODE, unknownVendorMessage } from "../connect/vendor-argument.js";
 import { vendorForBackend } from "../connect/vendor-metadata.js";
 import {
   ALL_AUTH_PROVIDERS,
@@ -170,14 +171,16 @@ export async function subscribeCliCommand(args: readonly string[], io: MultiProv
       const live = await fetchGatewayCredits({
         gatewayUrl: stored.gatewayUrl,
         accessToken: stored.accessToken,
+        env,
         ...(io.fetchImpl !== undefined ? { fetchImpl: io.fetchImpl } : {})
       });
       balanceUsd = live.balanceUsd;
       monthlySpendUsd = live.monthlySpendUsd;
       activePlan = live.plan || activePlan;
       topUpUrl = live.topUpUrl || topUpUrl;
-    } catch {
+    } catch (error) {
       // Keep cached values cleanly when offline or unreachable.
+      if (error instanceof GatewayLoginForbiddenError) writeErr(io, `${error.message}\n`);
     }
   }
 
@@ -264,18 +267,22 @@ export async function multiProviderLoginCommand(args: readonly string[], io: Mul
     const msg = `Missing provider value. Use --provider <${ALL_AUTH_PROVIDERS.join("|")}>.`;
     if (json) writeOut(io, `${JSON.stringify({ ok: false, error: msg })}\n`);
     else writeErr(io, `${msg}\n`);
-    return 1;
+    return UNKNOWN_VENDOR_EXIT_CODE;
   }
 
   const provider = normalizeProviderId(rawProvider);
   if (!provider) {
-    const msg = `Unsupported provider "${rawProvider}". Supported providers: ${ALL_AUTH_PROVIDERS.join(", ")}.`;
+    // The same refusal as `omega login <name>`; a vendor this form has no entry for is pointed there.
+    const vendor = vendorForBackend(rawProvider);
+    const msg = vendor !== undefined
+      ? `omega login --provider does not take ${vendor}. Nothing was written; your stored credentials are unchanged.\nUse: omega login ${vendor}`
+      : unknownVendorMessage(rawProvider, "login", "--provider", ALL_AUTH_PROVIDERS.filter((id) => vendorForBackend(id) === undefined)).trimEnd();
     if (json) writeOut(io, `${JSON.stringify({ ok: false, error: msg })}\n`);
     else writeErr(io, `${msg}\n`);
-    return 1;
+    return UNKNOWN_VENDOR_EXIT_CODE;
   }
 
-  const profile = MULTI_PROVIDER_PROFILES[provider];
+  const profile = MULTI_PROVIDER_PROFILES[provider]; if (refusesTwoNames(args, io, env, json)) return UNKNOWN_VENDOR_EXIT_CODE;
   const apiKeyFlag = valueAfter(args, "--api-key") ?? valueAfter(args, "--key");
   const tokenFlag = valueAfter(args, "--token");
   const useDevice = args.includes("--device");
@@ -352,11 +359,12 @@ export async function multiProviderLoginCommand(args: readonly string[], io: Mul
       env[profile.apiKeyEnvVar]?.trim() ??
       (provider === "future-agi" ? env["AGENTCC_API_KEY"]?.trim() : undefined);
     if (!rawSecret) {
-      const msg = isApiKeyOnlyProvider(provider)
+      const msg = (isApiKeyOnlyProvider(provider)
         ? `No credential provided for ${profile.label}. Pass --api-key <key> or set ${profile.apiKeyEnvVar}. ` +
           `${profile.label} takes an API key only: Omega does not sign in to Claude plans.`
         : `No credential provided for ${profile.label}. Pass --api-key <key>, --token <token>, ` +
-          `set ${profile.apiKeyEnvVar}, or use --oauth / --device with --client-id <id>.`;
+          `set ${profile.apiKeyEnvVar}, or use --oauth / --device with --client-id <id>.`) +
+        (vendorForBackend(provider) !== undefined ? ` To paste a key instead, run: omega login ${provider}` : "");
       if (json) writeOut(io, `${JSON.stringify({ ok: false, error: msg })}\n`);
       else writeErr(io, `${msg}\n`);
       return 1;
@@ -376,7 +384,7 @@ export async function multiProviderLoginCommand(args: readonly string[], io: Mul
       const connectVendor = vendorForBackend(provider);
       if (connectVendor !== undefined) {
         try {
-          const connectStore = new OmegaConnectStore({ env });
+          const connectStore = savedKeyStore(env);
           await connectStore.setCredential({
             vendor: connectVendor,
             authMode: "apiKey",
@@ -602,6 +610,12 @@ export async function multiProviderAuthCommand(args: readonly string[], io: Mult
   }
 
   if (sub === "switch") {
+    const policyRefusal = checkManagedProviderSwitchPolicy(target, env);
+    if (policyRefusal !== undefined) {
+      if (json) writeOut(io, `${JSON.stringify({ ok: false, blockedByManagedSettings: true, error: policyRefusal })}\n`);
+      else writeErr(io, `${policyRefusal}\n`);
+      return 2;
+    }
     const res = switchActiveProvider(target, env);
     if (json) {
       writeOut(io, `${JSON.stringify(res, null, 2)}\n`);
@@ -666,4 +680,17 @@ export async function multiProviderAuthCommand(args: readonly string[], io: Mult
 /** Providers Omega connects with an API key only; `--oauth` / `--pkce` / `--device` are refused for them. */
 function isApiKeyOnlyProvider(raw: string | undefined): boolean {
   return normalizeProviderId(raw) === "anthropic";
+}
+
+// Imported last (imports are hoisted) so cited line numbers above stay put.
+import { checkManagedProviderSwitchPolicy } from "./switch-policy.js";
+export { checkManagedProviderSwitchPolicy };
+
+/** `--vendor` beside `--provider` names somebody else, or nobody: says so, before a key is read, sent or stored. */
+function refusesTwoNames(args: readonly string[], io: MultiProviderCliIo, env: NodeJS.ProcessEnv, json: boolean): boolean {
+  const msg = twoVendorsRefusal(args, env)?.trimEnd();
+  if (msg === undefined) return false;
+  if (json) writeOut(io, `${JSON.stringify({ ok: false, error: msg })}\n`);
+  else writeErr(io, `${msg}\n`);
+  return true;
 }

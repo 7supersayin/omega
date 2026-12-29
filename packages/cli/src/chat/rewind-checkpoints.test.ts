@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -12,11 +13,12 @@ import {
   type ToolApprovalHandler,
   type ToolDefinition
 } from "@omega/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatAgent } from "./agent-runtime.js";
 import { createChatOmegaRuntime } from "./omega-runtime.js";
 import {
   assertWorkspaceConfinedPath,
+  createRewindCheckpointMiddleware,
   createRewindCheckpointStore,
   rewindCheckpointStoreForApp,
   RewindWorkspaceConfinementError
@@ -39,9 +41,155 @@ function initTempGitRepo(): string {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  syncBuiltinESMExports();
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe.skipIf(process.platform === "win32")("a save of files that git tracks", () => {
+  const FILES = { "a.txt": "one\n", "b.txt": "b\n", "line\nbreak.txt": "c\n", "dir/d.bin": "\0\r\n" };
+
+  /** What the file system says of itself. The temporary folder can be a memory disk, where every file is read at each save. */
+  const fileSystem = (type: number): void => {
+    const real = fs.statfsSync;
+    vi.spyOn(fs, "statfsSync").mockImplementation(((folder: string) => Object.assign(real(folder), { type })) as typeof fs.statfsSync);
+    syncBuiltinESMExports();
+  };
+
+  /** A repository, its store, the names git reads at each save, and a clock: a file has to be a minute old to count as unchanged. */
+  function saves() {
+    fileSystem(0xef53);
+    const repo = initTempGitRepo();
+    mkdirSync(path.join(repo, "dir"));
+    for (const [name, text] of Object.entries(FILES)) writeFileSync(path.join(repo, name), text);
+    writeFileSync(path.join(repo, ".gitattributes"), "* text=auto eol=crlf\n");
+    execFileSync("git", ["add", "-A"], { cwd: repo, stdio: "ignore" });
+    execFileSync("git", ["commit", "-q", "-m", "initial"], { cwd: repo });
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const bin = makeTempDir("omega-rewind-bin-");
+    const log = path.join(bin, "log");
+    writeFileSync(path.join(bin, "git"), `#!/bin/sh\ncase "$*" in\n*--stdin-paths*) tee -a '${log}' | '${real}' "$@";;\n*hash-object*) for last; do :; done; printf '%s\\n' "$last" >> '${log}'; exec '${real}' "$@";;\n*) exec '${real}' "$@";;\nesac\n`);
+    chmodSync(path.join(bin, "git"), 0o755);
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const store = createRewindCheckpointStore({ workspaceRoot: repo });
+    const later = (minutes: number): void => { vi.setSystemTime(Date.now() + minutes * 60_000); };
+    const save = async () => {
+      writeFileSync(log, "");
+      const { treeOid } = await store.captureCheckpoint();
+      const all = await createRewindCheckpointStore({ workspaceRoot: repo }).captureCheckpoint();
+      expect(treeOid).toBe(all.treeOid); // a store without a save before it reads every file
+      return treeOid!;
+    };
+    const read = async (): Promise<string[]> => {
+      writeFileSync(log, "");
+      await store.captureCheckpoint();
+      return readFileSync(log, "utf8").split(`${repo}/`).slice(1).map((name) => name.trimEnd()).sort();
+    };
+    return { repo, store, later, save, read };
+  }
+  const ALL = [...Object.keys(FILES), ".gitattributes"].sort();
+
+  it("reads a file again only when it changed", async () => {
+    const { repo, later, save, read } = saves();
+    later(5);
+    expect(await read()).toEqual(ALL);
+    expect(await read()).toEqual([]);
+    writeFileSync(path.join(repo, "a.txt"), "two\n");
+    later(5);
+    expect(await read()).toEqual(["a.txt"]);
+    expect(await read()).toEqual([]);
+    await save();
+  });
+
+  it("reads a file again when its size and its date are as before", async () => {
+    const { repo, store, later, read } = saves();
+    const file = path.join(repo, "a.txt");
+    later(5);
+    await read();
+    const { atime, mtime } = statSync(file);
+    writeFileSync(file, "two\n");
+    utimesSync(file, atime, mtime);
+    later(5);
+    expect(await read()).toEqual(["a.txt"]);
+    // Another file takes the name.
+    writeFileSync(`${file}.new`, "six\n");
+    utimesSync(`${file}.new`, atime, mtime);
+    renameSync(`${file}.new`, file);
+    later(5);
+    expect(await read()).toEqual(["a.txt"]);
+    writeFileSync(file, "end\n");
+    expect(await store.restoreRewind(1)).toMatchObject({ applied: true });
+    expect(readFileSync(file, "utf8")).toBe("six\n");
+  });
+
+  it("reads a file that changed within the last minute at each save", async () => {
+    const { later, read } = saves();
+    expect(await read()).toEqual(ALL);
+    expect(await read()).toEqual(ALL);
+    later(5);
+    expect(await read()).toEqual(ALL);
+    expect(await read()).toEqual([]);
+  });
+
+  it("reads every file at each save where a change can keep its dates", async () => {
+    const { later, read } = saves();
+    fileSystem(0x01021994);
+    later(5);
+    expect(await read()).toEqual(ALL);
+    expect(await read()).toEqual(ALL);
+  });
+
+  it("reads every file at each save where the change time only repeats the date", async () => {
+    const { later, read } = saves();
+    const real = fs.lstatSync;
+    vi.spyOn(fs, "lstatSync").mockImplementation(((file: string, options?: { bigint: true }) => {
+      const stat = real(file, options) as fs.BigIntStats;
+      return Object.assign(stat, { ctimeMs: stat.mtimeMs, ctimeNs: stat.mtimeNs });
+    }) as typeof fs.lstatSync);
+    syncBuiltinESMExports();
+    later(5);
+    expect(await read()).toEqual(ALL);
+    expect(await read()).toEqual(ALL);
+  });
+
+  it("gives up when git says nothing for the time limit, however many files there are", async () => {
+    const repo = initTempGitRepo();
+    for (let at = 0; at < 300; at += 1) writeFileSync(path.join(repo, `f${at}`), `${at}\n`);
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const bin = makeTempDir("omega-rewind-bin-");
+    const hashing = (command: string): void => writeFileSync(path.join(bin, "git"), `#!/bin/sh\ncase "$*" in\n*hash-object*) ${command};;\n*) exec '${real}' "$@";;\nesac\n`, { mode: 0o755 });
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    const store = createRewindCheckpointStore({ workspaceRoot: repo, timeoutMs: 1_000 });
+    hashing(`'${real}' "$@" | { n=0; while read -r id; do echo "$id"; n=$((n+1)); [ $((n % 100)) = 0 ] && sleep 0.7; done; true; }`);
+    expect((await store.captureCheckpoint()).treeOid).toMatch(/^[0-9a-f]{40}$/u);
+    hashing("sleep 30");
+    writeFileSync(path.join(repo, "f1"), "new\n");
+    const before = performance.now();
+    await expect(store.captureCheckpoint()).rejects.toThrow("timed out after 1s");
+    expect(performance.now() - before).toBeLessThan(5_000);
+  });
+
+  it("stores every file again when git has lost one, and once a day", async () => {
+    const { repo, store, later, read } = saves();
+    writeFileSync(path.join(repo, "dir/d.bin"), "in no commit\r\n");
+    later(5);
+    await read();
+    execFileSync("git", ["prune", "--expire=now"], { cwd: repo });
+    expect(await read()).toEqual(ALL);
+    writeFileSync(path.join(repo, "dir/d.bin"), "gone");
+    expect(await store.restoreRewind(1)).toMatchObject({ applied: true });
+    expect(readFileSync(path.join(repo, "dir/d.bin"), "utf8")).toBe("in no commit\r\n");
+    later(5);
+    await read();
+    later(25 * 60);
+    expect(await read()).toEqual(ALL);
+  });
 });
 
 describe("git-backed rewind checkpoints", () => {
@@ -282,5 +430,100 @@ describe("git-backed rewind checkpoints", () => {
     const restored = await boundStore!.restoreRewind(1);
     expect(restored.applied).toBe(true);
     expect(readFileSync(path.join(repo, "target.txt"), "utf8")).toBe("before-agent-edit\n");
+  });
+
+  it("keeps user edits when the agent ran a shell command or wrote a file that was untracked before the session", async () => {
+    for (const call of [
+      { name: "shell", arguments: { command: "make" } },
+      { name: "write_file", arguments: { path: "draft.txt", content: "agent draft\n" } }
+    ]) {
+      const repo = initTempGitRepo();
+      writeFileSync(path.join(repo, "app.txt"), "v0\n");
+      execFileSync("git", ["add", "app.txt"], { cwd: repo });
+      execFileSync("git", ["commit", "-q", "-m", "v0"], { cwd: repo });
+      writeFileSync(path.join(repo, "draft.txt"), "my draft\n");
+
+      const store = createRewindCheckpointStore({ workspaceRoot: repo });
+      const middleware = createRewindCheckpointMiddleware({ store, tools: [] });
+      const context = { agent: { id: "chat" } } as never;
+      await middleware.beforeAgent?.({ agentId: "chat" } as never);
+      await middleware.beforeTool?.({ id: "call-1", ...call }, context);
+      writeFileSync(path.join(repo, "app.txt"), "my edit\n");
+
+      const restored = await store.restoreRewind(1);
+      expect(restored).toMatchObject({ applied: false, reason: "no-file-changes" });
+      expect(restored.diff?.notRestoredByDefault).toEqual(["app.txt"]);
+      expect(readFileSync(path.join(repo, "app.txt"), "utf8")).toBe("my edit\n");
+    }
+  });
+});
+
+describe.each([["in a git repository", true], ["without git", false]])("a restore where a file and a folder took each other's place, %s", (_where, git) => {
+  /** Three files that Omega changed, the middle one in a folder or not, and what is on disk now. */
+  async function changed(middle: string) {
+    const root = git ? initTempGitRepo() : makeTempDir("omega-rewind-place-");
+    const at = (name: string): string => path.join(root, name);
+    mkdirSync(path.dirname(at(middle)), { recursive: true });
+    for (const name of ["a.txt", middle, "z.txt"]) writeFileSync(at(name), "old\n");
+    if (git) {
+      execFileSync("git", ["add", "-A"], { cwd: root });
+      execFileSync("git", ["commit", "-q", "-m", "initial"], { cwd: root });
+    }
+    const store = createRewindCheckpointStore({ workspaceRoot: root });
+    store.beginTurn();
+    await store.ensureCheckpointForActiveTurn();
+    for (const name of ["a.txt", middle, "z.txt"]) store.trackManagedPath(name);
+    for (const name of ["a.txt", "z.txt"]) writeFileSync(at(name), "new\n");
+    const ends = (): string[] => ["a.txt", "z.txt"].map((name) => readFileSync(at(name), "utf8"));
+    return { at, store, ends };
+  }
+
+  it.each([{}, { includeUnscoped: true }])("changes nothing and names the folder where a file was (%o)", async (options) => {
+    const { at, store, ends } = await changed("m.txt");
+    rmSync(at("m.txt"));
+    mkdirSync(at("m.txt"));
+    writeFileSync(at("m.txt/in.txt"), "inner\n");
+    expect(await store.restoreRewind(1, options)).toMatchObject({ applied: false, reason: "error", error: "m.txt is a folder now, so the file of that name cannot be put back. No file was changed. Move the folder away, then try again." });
+    expect(ends()).toEqual(["new\n", "new\n"]);
+    expect(readFileSync(at("m.txt/in.txt"), "utf8")).toBe("inner\n");
+    expect(store.hasRestoreToRedo?.()).toBe(false);
+    renameSync(at("m.txt"), at("aside"));
+    expect(await store.restoreRewind(1)).toMatchObject({ applied: true });
+    expect([...ends(), readFileSync(at("m.txt"), "utf8")]).toEqual(["old\n", "old\n", "old\n"]);
+  });
+
+  it.each([["as Linux and macOS answer", false], ["as Windows answers", true]])("changes nothing and names the file where a folder was, %s", async (_system, windows) => {
+    const { at, store, ends } = await changed("m/f.txt");
+    rmSync(at("m"), { recursive: true });
+    writeFileSync(at("m"), "a file\n");
+    if (windows) {
+      const real = fs.lstatSync;
+      vi.spyOn(fs, "lstatSync").mockImplementation(((file: string, how?: fs.StatSyncOptions) => {
+        try {
+          return real(file, how);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOTDIR") throw error;
+          if (how?.throwIfNoEntry === false) return undefined;
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        }
+      }) as typeof fs.lstatSync);
+      syncBuiltinESMExports();
+    }
+    expect(await store.restoreRewind(1)).toMatchObject({ applied: false, reason: "error", error: "m is a file now, so m/f.txt cannot be in it. Move that file away, then try again." });
+    expect(ends()).toEqual(["new\n", "new\n"]);
+    expect(readFileSync(at("m"), "utf8")).toBe("a file\n");
+  });
+
+  it("/redo changes nothing either when a folder is where it has to put a file", async () => {
+    const { at, store, ends } = await changed("m.txt");
+    store.trackManagedPath("made.txt");
+    writeFileSync(at("made.txt"), "made\n");
+    expect(await store.restoreRewind(1)).toMatchObject({ applied: true });
+    mkdirSync(at("made.txt"));
+    expect(await store.redoLastRestore?.()).toMatchObject({ applied: false, reason: "error", error: expect.stringContaining("made.txt is a folder now") });
+    expect(ends()).toEqual(["old\n", "old\n"]);
+    rmSync(at("made.txt"), { recursive: true });
+    expect(await store.redoLastRestore?.()).toMatchObject({ applied: true });
+    expect([...ends(), readFileSync(at("made.txt"), "utf8")]).toEqual(["new\n", "new\n", "made\n"]);
   });
 });

@@ -7,7 +7,9 @@
  * script: the same script with different args under the same call id is refused script_not_approved, zero lanes.
  * No model or provider is called.
  */
+import { withoutFrame } from "./tui/components/card-frame.test-helper.js";
 import { createHash } from "node:crypto";
+import { keyAlone } from "./tui/prompt-ready.test-helper.js";
 import type { JsonObject, LocalSandbox, ToolApprovalRequest, ToolDefinition, ToolExecutionContext } from "@omega/core";
 import { InMemoryOmegaDurableTaskJournalStore } from "@omega/core";
 import { render } from "ink-testing-library";
@@ -15,6 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import { makeChatApproveTool } from "./approval-gate.js";
 import { buildOrchestrationScriptCard, escapeOrchestrationScriptText } from "./orchestration-script-card.js";
 import { FakeLaneLauncher, RUN_A, TEST_ROSTER } from "./orchestration-script.test-helper.js";
+import { cardWordsWidth } from "./tui/components/surface/card-words.js";
 import { ApprovalOverlay } from "./tui/components/ApprovalOverlay.js";
 import { approvalCellWidth, layoutDetailRows } from "./tui/components/approval-card-text.js";
 import { defaultTuiTheme } from "./tui/theme.js";
@@ -26,7 +29,7 @@ const DOWN = `${ESC}[B`;
 const ENTER = "\r";
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const readable = (text: string): string =>
-  text.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("").replace(/[║╔╗╚╝═]/g, " ").split("\n").map((line) => line.trim()).join("\n");
+  withoutFrame(text.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("")).split("\n").map((line) => line.trim()).join("\n");
 const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
 const SPACES = " ".repeat(200);
@@ -61,7 +64,7 @@ function readBackSection(rows: readonly string[], heading: string): string[] {
 describe("orchestration-script card wraps losslessly", () => {
   it.each([40, 80, 120])("keeps every space of a 200-space string literal at %i columns", (columns) => {
     const card = okCard({ script: SPACE_SCRIPT });
-    const bodyWidth = columns - 7;
+    const bodyWidth = cardWordsWidth(columns);
     const rows = layoutDetailRows(card.text, bodyWidth, false, true).map((row) => row.text);
     for (const row of rows) expect(approvalCellWidth(row)).toBeLessThanOrEqual(bodyWidth);
     const lines = readBackSection(rows, "Script (every byte");
@@ -83,7 +86,7 @@ describe("orchestration-script card wraps losslessly", () => {
       kind: "orchestration-script", detail: card.text, allowedDecisions: ["deny", "once"], allowPermanent: false,
       requestedAt: new Date().toISOString()
     };
-    const raw = layoutDetailRows(card.text, columns - 7, false, true).map((row) => row.text);
+    const raw = layoutDetailRows(card.text, cardWordsWidth(columns), false, true).map((row) => row.text);
     expect(raw.some((row) => row.startsWith("     │ "))).toBe(true);
     const expected = raw.map((row) => row.trim());
     const onDecide = vi.fn();
@@ -91,14 +94,17 @@ describe("orchestration-script card wraps losslessly", () => {
     await sleep(700);
     stdin.write(DOWN);
     await sleep(80);
-    expect(readable(lastFrame() ?? "")).toContain("⏎ deny");
+    expect(readable(lastFrame() ?? "")).toContain("⏎ once");
+    stdin.write(ENTER); // not every row was on the screen yet
+    await keyAlone();
+    expect(onDecide).not.toHaveBeenCalled();
     stdin.write("v");
-    await vi.waitFor(() => expect(readable(lastFrame() ?? "")).toMatch(/lines 1–\d+ of\s+\d+/u), { timeout: 5_000 });
+    await vi.waitFor(() => expect(readable(lastFrame() ?? "")).toMatch(/lines 1–\d+\s+of\s+\d+/u), { timeout: 5_000 });
     const painted = new Set<number>();
     let total = 0;
     for (let page = 0; page < 200; page += 1) {
       const frame = readable(lastFrame() ?? "");
-      const position = /lines (\d+)–(\d+) of\s+(\d+)/u.exec(frame);
+      const position = /lines (\d+)–(\d+)\s+of\s+(\d+)/u.exec(frame);
       expect(position).not.toBeNull();
       const [from, to, all] = [Number(position![1]), Number(position![2]), Number(position![3])];
       total = all;

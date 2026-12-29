@@ -17,11 +17,10 @@ describe("the open run's mark in the list", () => {
     expect(html).toContain('aria-hidden="true"');
     expect(renderToStaticMarkup(<OpenRunMark open={false} />)).toBe("");
   });
-  it("sits in the run's row beside aria-current, and the row is also set apart by weight and an edge, not tint alone", () => {
+  it("sits in the run's row beside aria-current, and the row is also set apart by weight and its ▸, not tint alone", () => {
     expect(row).toMatch(/<OpenRunMark open=\{run\.id === currentRunId\} \/>/);
     expect(row).toMatch(/aria-current=\{run\.id === currentRunId \? "page" : undefined\}/);
     const rule = css.match(/\.thread-run\[aria-current="page"\]\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(rule).toMatch(/font-weight:\s*600/);
-    expect(rule).toMatch(/box-shadow:\s*inset 3px 0/);
   });
 });

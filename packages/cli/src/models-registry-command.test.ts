@@ -372,6 +372,19 @@ describe("omega models validate / compaction / show", () => {
 });
 
 describe("omega providers add --openai-compatible / discover / remove", () => {
+  it("edits a custom provider's URL, without its trailing slashes", async () => {
+    const add = ["--openai-compatible", "https://llm.example.com/v1//", "--id", "acme", "--keyless"];
+    expect((await providers(["add", ...add])).code).toBe(0);
+    const baseUrl = () => loadModelRegistry({ env }).providers[0]?.baseUrl;
+    expect(baseUrl()).toBe("https://llm.example.com/v1");
+    const edit = await providers(["edit", "acme", "--openai-compatible", "https://eu.example.com/v2///"]);
+    expect(edit.err).toBe("");
+    expect(baseUrl()).toBe("https://eu.example.com/v2");
+    const started = performance.now();
+    await providers(["edit", "acme", "--openai-compatible", `https://eu.example.com/${"/".repeat(100_000)}v3`]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it("adds a provider with an env var reference, never a key", async () => {
     const result = await providers([
       "add",
@@ -389,6 +402,19 @@ describe("omega providers add --openai-compatible / discover / remove", () => {
       baseUrl: "https://api.llmhost.example/v1",
       auth: { env: "LLMHOST_KEY_X" },
     });
+  });
+
+  it("takes the whole request address a server's docs show", async () => {
+    const result = await providers([
+      "add",
+      "--openai-compatible",
+      "http://localhost:8000/v1/chat/completions/",
+      "--id",
+      "pasted",
+      "--keyless",
+    ]);
+    expect(result.code).toBe(0);
+    expect(globalFile().providers.pasted.baseUrl).toBe("http://localhost:8000/v1");
   });
 
   it("stores a piped key in the secret store and writes only the account id", async () => {
@@ -467,6 +493,7 @@ describe("omega providers add --openai-compatible / discover / remove", () => {
     expect(result.code).toBe(0);
     expect(calls).toEqual([
       { url: "https://vllm.example.com/v1/models", auth: "Bearer vllm-secret-value" },
+      { url: "https://vllm.example.com/v1/chat/completions", auth: "Bearer vllm-secret-value" }, // empty: whether it has that path
     ]);
     expect(result.out).toContain(
       "Discovered 1 model(s) at https://vllm.example.com/v1/models: 1 added",
@@ -545,5 +572,168 @@ describe("the existing commands show the overlay", () => {
     expect(code).toBe(0);
     expect(out).toContain("  gpt-9  · models.json: 1M ctx · price unknown");
     expect(out.split("\n")).not.toContain("  gpt-4o");
+  });
+});
+
+describe("saved model choices", () => {
+  it("rejects pinning an unknown catalog id and leaves unpin of a missing entry alone", async () => {
+    const typo = await models(["pin", "openai/gpt-typo-9"]);
+    expect(typo.code).toBe(2);
+    expect(existsSync(path.join(home, "models.json"))).toBe(false);
+    const missing = await models(["unpin", "openai/gpt-typo-9"]);
+    expect(missing.code).toBe(0);
+    expect(existsSync(path.join(home, "models.json"))).toBe(false);
+  });
+
+  it("removing a pinned catalog model hides it after deleting the overlay pin", async () => {
+    expect((await models(["pin", "openai/gpt-4o"])).code).toBe(0);
+    expect((await models(["remove", "openai/gpt-4o"])).code).toBe(0);
+    expect(globalFile().models ?? []).toEqual([]);
+    expect(globalFile().hide).toContain("openai/gpt-4o");
+  });
+
+  it("keeps a pin and unrelated settings on edit, then drops only matching defaults on removal", async () => {
+    const file = path.join(home,"config.json");
+    writeFileSync(file, JSON.stringify({chat:{thinking:"minimal"}, theme:"dark"}));
+    expect((await models(["add","openai/alpha","--reasoning","low,high","--default-effort","high"])).code).toBe(0);
+    expect((await models(["pin","openai/alpha"])).code).toBe(0);
+    expect((await models(["edit","openai/alpha","--reasoning","minimal,low"])).code).toBe(0);
+    expect(globalFile().models[0]).toMatchObject({pinned:true,capabilities:{reasoning:["minimal","low"]}});
+    expect(globalFile().models[0]).not.toHaveProperty("defaultEffort");
+    expect((await models(["default","openai/alpha"])).code).toBe(0);
+    expect((await models(["remove","anthropic/alpha"])).code).toBe(0);
+    expect(JSON.parse(readFileSync(file,"utf8")).chat).toMatchObject({backend:"openai", model:"alpha"});
+    expect((await models(["remove","openai/alpha"])).code).toBe(0);
+    expect(JSON.parse(readFileSync(file,"utf8"))).toEqual({chat:{thinking:"minimal"},theme:"dark"});
+    expect(globalFile().models ?? []).toEqual([]);
+  });
+
+  it("rejects invalid defaults without replacing the previous model, and supports unpin and reset", async () => {
+    expect((await models(["add","openai/example","--reasoning","minimal,high","--default-effort","minimal"])).code).toBe(0);
+    expect((await models(["edit","openai/example","--default-effort","max"])).code).toBe(2);
+    expect(globalFile().models[0].defaultEffort).toBe("minimal");
+    expect((await models(["pin","openai/example"])).code).toBe(0);
+    expect((await models(["unpin","openai/example"])).code).toBe(0);
+    expect((await models(["edit","openai/example","--default-effort","reset"])).code).toBe(0);
+    expect(globalFile().models[0].pinned).toBe(false);
+    expect(globalFile().models[0]).not.toHaveProperty("defaultEffort");
+    expect((await models(["default","openai/not-an-existing-model"])).code).toBe(2);
+  });
+
+  it("keeps the last successful list and reports a failed refresh without disclosing the credential", async () => {
+    env.PROXY_KEY = KEY;
+    writeFileSync(path.join(home,"models.json"),JSON.stringify({
+      providers:{proxy:{baseUrl:"http://127.0.0.1:8317/v1",auth:{env:"PROXY_KEY"}}},
+      models:[{provider:"proxy",id:"alpha",pinned:true}],
+    }));
+    const result = await models(["refresh","proxy"], { fetch:async () => new Response(KEY, {status:401}) });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("401");
+    expect(result.err).not.toContain(KEY);
+    expect(globalFile().models).toEqual([{provider:"proxy",id:"alpha",pinned:true}]);
+  });
+
+  it("bounds a hung custom-provider refresh by the model-list timeout", async () => {
+    writeFileSync(path.join(home, "models.json"), JSON.stringify({
+      providers: { proxy: { baseUrl: "https://proxy.example.test/v1" } },
+    }));
+    let aborted = false;
+    const result = await models(["refresh", "proxy"], {
+      timeoutMs: 10,
+      fetch: async (_input: string | URL | Request, init?: RequestInit) => await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => { aborted = true; reject(new Error("aborted")); }, { once: true });
+      }),
+    });
+    expect(result.code).toBe(1);
+    expect(aborted).toBe(true);
+  });
+
+  it("explicit refresh prefers authoritative providers.json over shadowed models.json", async () => {
+    env.AUTH_KEY = KEY;
+    writeFileSync(
+      path.join(home, "providers.json"),
+      JSON.stringify({
+        providers: [
+          {
+            id: "dup-proxy",
+            label: "Dup Proxy",
+            kind: "anthropic",
+            baseUrl: "http://127.0.0.1:9411",
+            apiKeyEnv: "AUTH_KEY",
+            defaultModel: "claude-proxy-opus",
+            models: ["claude-proxy-opus"],
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      path.join(home, "models.json"),
+      JSON.stringify({
+        providers: {
+          "dup-proxy": {
+            baseUrl: "https://shadowed.example.invalid/v1",
+            auth: { env: "AUTH_KEY" },
+          },
+        },
+      }),
+    );
+    const requested: Array<{ url: string; headers: Headers }> = [];
+    const result = await models(["refresh", "dup-proxy"], {
+      fetch: async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        requested.push({ url, headers: new Headers(init?.headers) });
+        return new Response(JSON.stringify({ data: [{ id: "claude-proxy-opus" }, { id: "claude-proxy-sonnet" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("Loaded 2 models from dup-proxy");
+    expect(requested.map((r) => r.url)).toEqual(["http://127.0.0.1:9411/v1/models?limit=1000"]);
+    expect(requested[0]!.headers.get("x-api-key")).toBe(KEY);
+    expect(requested[0]!.headers.get("anthropic-version")).toBe("2023-06-01");
+  });
+
+  it("removes a custom override on a catalog model without hiding it, and clears hidden marks on re-add", async () => {
+    expect((await models(["edit", "claude-sonnet-4-6", "--provider", "anthropic", "--context", "1000000"])).code).toBe(0);
+    const rmOverride = await models(["remove", "claude-sonnet-4-6", "--provider", "anthropic"]);
+    expect(rmOverride.code).toBe(0);
+    expect(rmOverride.out).toContain("Removed anthropic/claude-sonnet-4-6");
+    expect(globalFile().hide ?? []).not.toContain("anthropic/claude-sonnet-4-6");
+    const listAnthropic = async (): Promise<string> => {
+      let out = "";
+      expect(await modelCatalogList(["--provider", "anthropic"], { stdout: { write: (c: string) => { out += c; } }, env })).toBe(0);
+      return out;
+    };
+    expect(await listAnthropic()).toContain("claude-sonnet-4-6");
+
+    // Removing the bare catalog model hides it; re-adding clears the hidden mark so it becomes visible again:
+    const rmCatalog = await models(["remove", "claude-sonnet-4-6", "--provider", "anthropic"]);
+    expect(rmCatalog.code).toBe(0);
+    expect(globalFile().hide).toContain("anthropic/claude-sonnet-4-6");
+    expect(await listAnthropic()).not.toContain("claude-sonnet-4-6");
+    const reAdded = await models(["add", "claude-sonnet-4-6", "--provider", "anthropic"]);
+    expect(reAdded.code).toBe(0);
+    expect(globalFile().hide ?? []).not.toContain("anthropic/claude-sonnet-4-6");
+    expect(await listAnthropic()).toContain("claude-sonnet-4-6");
+  });
+
+  it("allows pinning valid model IDs on empty-catalog and local-server providers while still rejecting catalog typos", async () => {
+    expect((await models(["pin", "ollama/qwen3:8b"])).code).toBe(0);
+    expect((await models(["pin", "bedrock/anthropic.claude-opus-4-6-v1"])).code).toBe(0);
+    expect((await models(["pin", "azure/my-gpt-deploy"])).code).toBe(0);
+    expect((await models(["pin", "vertex/gemini-2.5-pro"])).code).toBe(0);
+    expect((await models(["pin", "lmstudio/my-local-model"])).code).toBe(0);
+    expect(globalFile().models.map((m: { provider: string; id: string; pinned?: boolean }) => `${m.provider}/${m.id}:${m.pinned}`)).toEqual([
+      "ollama/qwen3:8b:true",
+      "bedrock/anthropic.claude-opus-4-6-v1:true",
+      "azure/my-gpt-deploy:true",
+      "vertex/gemini-2.5-pro:true",
+      "lmstudio/my-local-model:true",
+    ]);
+    expect((await models(["unpin", "vertex/gemini-2.5-pro"])).code).toBe(0);
+    expect((await models(["unpin", "azure/my-gpt-deploy"])).code).toBe(0);
+    expect((await models(["pin", "openai/gpt-typo-9"])).code).toBe(2);
   });
 });

@@ -1,6 +1,7 @@
 // The code behind "Protect an agent endpoint": a bearer-token check in the HTTP handler, before any
 // model call, and a run identity taken from the token, so each caller's memory stays their own.
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { agent, InMemoryMemoryStore, runAgent, type MemoryStore } from "@omega/core";
@@ -27,7 +28,7 @@ export function callerFor(authorization: string | undefined, callers: ReadonlyMa
 export const assistant = agent({
   name: "Account assistant",
   instructions: "Answer in one sentence, using what the user told you earlier when it helps.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   memory: {
     enabled: true,
     scopes: ["session"], // (1)
@@ -51,6 +52,9 @@ async function readBody(req: IncomingMessage) {
     return null;
   }
 }
+
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
 
 export function createProtectedServer(callers: ReadonlyMap<string, Caller>, memory: MemoryStore) {
   return createServer(async (req, res) => {

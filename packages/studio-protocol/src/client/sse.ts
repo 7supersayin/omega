@@ -8,6 +8,7 @@
 // Browser-safe: only fetch, TextDecoder and timers.
 
 import { withStudioToken, type StudioFetch } from "./fetch.js";
+import { isRequestPath, REQUEST_PATH_REFUSAL } from "./request-path.js";
 
 /** How often a Studio server sends a heartbeat comment on an open stream (the server's default reads this). */
 export const STUDIO_HEARTBEAT_MS = 15_000;
@@ -24,6 +25,7 @@ export interface StudioSseFrame {
 /** Incremental SSE parser: feed it text chunks as they arrive. */
 export class StudioSseParser {
   private buffer = "";
+  private skipLeadingLF = false;
   private id: string | undefined;
   private event = "";
   private data: string[] = [];
@@ -32,12 +34,14 @@ export class StudioSseParser {
   constructor(private readonly onFrame: (frame: StudioSseFrame) => void, private readonly onComment?: (text: string) => void) {}
 
   push(chunk: string): void {
-    this.buffer += chunk;
+    if (chunk === "") return;
+    // CR ends the line immediately. Only a following LF belongs to the same terminator.
+    this.buffer += this.skipLeadingLF && chunk.startsWith("\n") ? chunk.slice(1) : chunk;
+    this.skipLeadingLF = false;
     for (;;) {
       const match = /\r\n|\r|\n/.exec(this.buffer);
       if (match === null) return;
-      // A lone `\r` at the end may be the first half of `\r\n`: wait for the next chunk.
-      if (match[0] === "\r" && match.index === this.buffer.length - 1) return;
+      this.skipLeadingLF = match[0] === "\r" && match.index === this.buffer.length - 1;
       const line = this.buffer.slice(0, match.index);
       this.buffer = this.buffer.slice(match.index + match[0].length);
       this.line(line);
@@ -125,6 +129,7 @@ export function openStudioEventStream(options: StudioEventStreamOptions): Studio
   const done = (async () => {
     let attempt = 0;
     try {
+      if (!isRequestPath(options.url)) throw new StudioStreamRefused(400, REQUEST_PATH_REFUSAL);
       for (;;) {
         let ended = false;
         delivered = false;

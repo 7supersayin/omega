@@ -14,7 +14,7 @@ import {
 } from "@omega/studio-protocol";
 import { decodePathSegment, parseJsonBody, readBody } from "../http/body.js";
 import { studioLineage } from "../lineage/lineage-store.js";
-import { startStudioExecution } from "../run-execution.js";
+import { keepReplicaIncarnation, startStudioExecution } from "../run-execution.js";
 import type { StudioRoute, StudioRouteContext } from "../routes/route.js";
 import { studioReceiptActor } from "../receipts/receipt-actor.js";
 import { idempotencyFingerprint, idempotencyKeyOf } from "../threads/idempotency.js";
@@ -31,6 +31,7 @@ import { importStudioThread } from "./thread-import.js";
 import { seedStudioThread } from "./thread-seed.js";
 import { replayRequest, updateThreadStateDecided } from "./thread-state-read.js";
 import { studioServerAuthUser, withStudioServerAuthUser } from "../receipts/auth-user.js";
+import { requestForCaller, signedInBy } from "../receipts/run-caller.js";
 
 async function forkRun(context: StudioRouteContext): Promise<void> {
   const { req, reply, state, url } = context;
@@ -64,7 +65,10 @@ async function forkRun(context: StudioRouteContext): Promise<void> {
   let release: (() => void) | undefined;
   try {
     // A fork runs one preset: the one it names, else the one its parent ran with. Either needs the front's decision on it.
-    const planned = await planStudioFork(state, runId, request, undefined, studioThreadScope(context), graphChangeActor(req), studioPresetDecisions(context));
+    const found = await planStudioFork(state, runId, request, undefined, studioThreadScope(context), graphChangeActor(req), studioPresetDecisions(context), true);
+    const isBridge = state.entries.get(found.entryId)?.kind === BRIDGE_ENTRY_KIND;
+    const { caller, request: input } = await requestForCaller(context, found.threadId, found.core.input, { isStored: true, isBridge });
+    const planned = { ...found, core: { ...found.core, input } };
     // A fork or replay does not start ahead of a run that waits to start on its thread: it is refused, as a state-edit
     // fork on that thread is (fork/thread-state.ts), and its dry run (the preview) says so first.
     if (planned.threadId !== null) {
@@ -87,7 +91,8 @@ async function forkRun(context: StudioRouteContext): Promise<void> {
     // With a run store URL the chain's root is read from the run store, before the run starts (the parent's lineage never changes).
     const parentRoot = external ? await state.devStore.lineageRecords.rootOf(runId) : undefined;
     const runtime = external && Object.hasOwn(planned.execution, "runtime") ? planned.execution.runtime : undefined;
-    const execution = withStudioAskHandleBinding(context, planned.execution, planned.threadId);
+    const bound = withStudioAskHandleBinding(context, planned.execution, planned.threadId);
+    const execution = keepReplicaIncarnation({ ...bound, ...signedInBy(caller) }, bound);
     const askPrincipal = execution.askHandles?.userId;
     const started = startStudioExecution(withStudioServerAuthUser(execution, studioServerAuthUser(context)), {
       kind: "fork", input: planned.core.input,

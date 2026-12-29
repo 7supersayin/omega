@@ -117,7 +117,7 @@ export interface ChatSetupSlashCommandInput {
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
 }
 
-export type ChatSetupRequiredGuidanceCause = "startup-auth-failure" | "startup-unknown-model" | "startup-unknown-backend" | "project-config" | "provider" | "auth" | "post-wizard";
+export type ChatSetupRequiredGuidanceCause = "startup-auth-failure" | "startup-unknown-model" | "startup-unknown-backend" | "startup-missing-model" | "project-config" | "provider" | "auth" | "post-wizard";
 export type ChatSetupRequiredActionId = "provider" | "auth" | "sandbox" | "apps" | "connect";
 export type ChatSetupRequiredActionStatus = "done" | "next" | "available" | "optional";
 export type ChatSetupComponentReceiptId = "memory" | "tools" | "mcp" | "realtime" | "permissions" | "tasks";
@@ -233,12 +233,12 @@ export function buildChatSetupRequiredGuidance(input: ChatSetupRequiredGuidanceI
   const credentialRequired = chatProviderCredentialRequired(input.backend);
   const providerConfigured = input.backend.trim().length > 0;
   const credentialReady = input.providerReady ?? !credentialRequired;
-  // A catalog miss (`Unknown model "x"`) or unknown backend blocks startup like an auth failure, but is labelled as what it is.
-  const startupAuthFailure = input.cause === "startup-auth-failure" || input.cause === "startup-unknown-model" || input.cause === "startup-unknown-backend";
-  const providerActionDone = projectConfigured && providerConfigured && input.cause !== "startup-unknown-backend";
+  // A catalog miss (`Unknown model "x"`), an unknown backend or a missing model blocks startup like an auth failure, but is labelled as what it is.
+  const startupAuthFailure = input.cause === "startup-auth-failure" || input.cause === "startup-unknown-model" || input.cause === "startup-unknown-backend" || input.cause === "startup-missing-model";
+  const providerActionDone = projectConfigured && providerConfigured && input.cause !== "startup-unknown-backend" && input.cause !== "startup-missing-model";
   // A catalog or backend miss is not the credential's fault: never tell the operator to /login for a typo.
   const authFailure = input.cause === "startup-auth-failure";
-  const authReady = credentialRequired ? (input.cause === "startup-unknown-model" || input.cause === "startup-unknown-backend" ? true : credentialReady && !authFailure) : !authFailure;
+  const authReady = credentialRequired ? (input.cause === "startup-unknown-model" || input.cause === "startup-unknown-backend" || input.cause === "startup-missing-model" ? true : credentialReady && !authFailure) : !authFailure;
   const needsSetup = !projectConfigured || !providerConfigured || !authReady || startupAuthFailure;
   const setupStatus: ChatSetupNextStatus = !projectConfigured
     ? "needs-project-config"
@@ -426,9 +426,10 @@ export function createSetupSlashCommand<Ctx>(
           const answerSource: AsyncIterator<string> = {
             async next() {
               if (ended || session === undefined) return { done: true, value: undefined };
+              const asked = prompt;
+              prompt = "";
               const answer = await session.readLine((origin) => {
-                writeOut(input.io, `\n  Setup · ${sanitizeExternalTerminalText(origin)}\n${prompt}`);
-                prompt = "";
+                writeOut(input.io, `\n  Setup · ${sanitizeExternalTerminalText(origin)}\n${asked}`);
               });
               if (answer !== undefined && !session.signal.aborted) return { done: false, value: answer };
               ended = true;
@@ -1022,10 +1023,7 @@ function redactSetupFailureDetail(detail: string): string {
 }
 
 function shellQuoteSetupCommandArg(value: string): string {
-  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) {
-    return value;
-  }
-  return `'${value.replace(/'/g, "'\\''")}'`;
+  return value === CHAT_MODEL_PLACEHOLDER ? value : (quotedToCopy(value) ?? "VALUE");
 }
 
 function uniqueSetupActions(values: readonly string[]): readonly string[] {
@@ -1474,3 +1472,5 @@ async function setupStoredCredentials(input: ChatSetupSlashCommandInput): Promis
   }
   return await input.resolveStoredCredentials();
 }
+import { CHAT_MODEL_PLACEHOLDER } from "./provider-catalog-data.js"; // appended so no line above moves
+import { quotedToCopy } from "../copy-line.js";

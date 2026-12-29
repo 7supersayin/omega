@@ -8,9 +8,9 @@ import { describe, expect, it } from "vitest";
 import { StudioClientError, type StudioClient } from "@omega/studio-protocol/client";
 import { ConnectionProvider } from "../connection/ConnectionProvider.js";
 import { StudioConnection } from "../connection/connection.js";
-import { afterFailure, afterKeyCheck, initialSheet, isTyping, keyFieldType, needLine, phaseLine, waysFor, wayTitle } from "./add-model-state.js";
+import { afterFailure, afterKeyCheck, initialSheet, isTyping, keyFieldType, needLine, ownAddress, phaseLine, waysFor, wayTitle } from "./add-model-state.js";
 import { AddModelSheet } from "./AddModelSheet.js";
-import { chooseModel, choicePath, giveSessionKey, KEYS_PATH, needPath, readModelNeed, type StudioModelNeed } from "./model-access.js";
+import { chooseModel, choicePath, giveSessionKey, KEYS_PATH, needPath, readKeyLabels, readModelNeed, type StudioModelNeed } from "./model-access.js";
 
 const NEED: StudioModelNeed = {
   entryId: "support", model: "vertex:gemini-3.5-flash", ready: false, provider: { id: "google", name: "Google", keyLabel: "Gemini API key" },
@@ -27,8 +27,8 @@ function fakeClient(answer: (method: string, path: string, body: unknown) => unk
 
 describe("the sheet's words and ways", () => {
   it("says what the agent is written for and what is missing, by provider name", () => {
-    expect(needLine("Support", NEED)).toBe("Support is written for vertex:gemini-3.5-flash. Studio found no Google credentials on this machine.");
-    expect(needLine("Support", { ...NEED, provider: null })).toBe("Support is written for vertex:gemini-3.5-flash. Studio found no credentials for it on this machine.");
+    expect(needLine("Support", NEED)).toBe("Support is written for vertex:gemini-3.5-flash. Studio found no Google credentials in the environment it runs in.");
+    expect(needLine("Support", { ...NEED, provider: null })).toBe("Support is written for vertex:gemini-3.5-flash. Studio found no credentials for it in the environment it runs in.");
     // Opened from a failure card whose model refused the credentials found: it never says none were found.
     expect(needLine("Support", { ...NEED, ready: true }, true)).toBe("Support is written for vertex:gemini-3.5-flash. Google refused the credentials Studio found on this machine.");
     expect(needLine("Support", { ...NEED, ready: true, provider: null }, true)).toBe("Support is written for vertex:gemini-3.5-flash. The provider refused the credentials Studio found on this machine.");
@@ -44,10 +44,10 @@ describe("the sheet's words and ways", () => {
     const sheet = initialSheet(NEED);
     expect(phaseLine("checking", NEED)).toBe("Checking…");
     expect(phaseLine(afterKeyCheck(sheet, "refused").phase, NEED)).toBe("Google refused this key.");
-    expect(phaseLine(afterKeyCheck(sheet, "unreachable").phase, NEED)).toBe("Couldn't reach Google. Your key is kept for this session; press Continue to try again.");
-    expect(phaseLine("still-missing", NEED)).toBe("Studio still finds no Google credentials on this machine.");
+    expect(phaseLine(afterKeyCheck(sheet, "unreachable").phase, NEED)).toBe("Couldn't check this key with Google just now. It is kept for this session: press Send anyway to use it, or Continue to check it again.");
+    expect(phaseLine("still-missing", NEED)).toBe("Studio still finds no Google credentials in the environment it runs in.");
     expect(phaseLine("still-missing", { ...NEED, setupNeedsRestart: true }))
-      .toBe("Studio still finds no Google credentials on this machine. What the setup sets is read when omega dev starts: start it again, then open the link it prints.");
+      .toBe("Studio still finds no Google credentials in the environment it runs in. What the setup sets is read when omega dev starts: start it again, then open the link it prints.");
     expect(afterKeyCheck(sheet, "kept").phase).toBe("idle");
   });
 
@@ -104,6 +104,16 @@ describe("what the sheet asks omega dev", () => {
       results.push(await giveSessionKey(api, "google", SECRET).catch((error: Error) => `threw ${error.message}`));
     }
     expect(results).toEqual(["refused", "unreachable", "unreachable", "threw bad", "threw no valid token"]);
+  });
+
+  it("names the address of one's own that a key goes to: in the way, a refusal and a check that did not come through", async () => {
+    const moved = { ...NEED, provider: { id: "openai", name: "OpenAI", keyLabel: "API key for http://gateway.example.com:8080" } } as never;
+    expect(wayTitle("paste", moved)).toBe("Paste an API key for http://gateway.example.com:8080 for this session");
+    expect(phaseLine("refused", moved)).toBe("http://gateway.example.com:8080 refused this key.");
+    expect(phaseLine("unreachable", moved)).toBe("Couldn't check this key with http://gateway.example.com:8080 just now. It is kept for this session: press Send anyway to use it, or Continue to check it again.");
+    expect([ownAddress("API key for gateway.example.com"), ownAddress("OpenAI API key"), ownAddress(undefined)]).toEqual(["gateway.example.com", undefined, undefined]);
+    const { api } = fakeClient(() => ({ providers: [{ id: "google", keyLabel: "Gemini API key" }, { id: "openai", keyLabel: "API key for gateway.example.com" }, { id: "old" }] }));
+    expect([...await readKeyLabels(api)]).toEqual([["google", "Gemini API key"], ["openai", "API key for gateway.example.com"]]);
   });
 
   it("never touches browser storage, cookies or URLs anywhere in the add-model module", () => {

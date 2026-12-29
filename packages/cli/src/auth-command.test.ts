@@ -7,7 +7,7 @@ import { OmegaConnectStore } from "./connect/store.js";
 import { DEFAULT_MODELS, resolveConnectBackend } from "./connect/backend.js";
 import { saveProviderCredential } from "./auth/keyring.js";
 import { CLAUDE_CODE_DEFAULT_MODEL } from "./chat/claude-code-backend.js";
-import { authCommand, loginCommand, loginViaOAuth, type AuthCommandIo } from "./auth-command.js";
+import { authCommand, loginCommand, loginViaOAuth, PromptInterruptedError, type AuthCommandIo } from "./auth-command.js";
 import { setupCommand } from "./setup-command.js";
 
 function capture(): { stdout: { write(v: string): boolean }; text: () => string } {
@@ -163,6 +163,8 @@ describe("omega auth (Mode C API-key spine)", () => {
     expect(out.text()).toContain("read-only");
     const cfg = await new OmegaConnectStore({ dir: home }).load();
     expect(cfg.credentials.anthropic?.secret.reveal()).toBe("claude-imported-access");
+    // The mark by which an open window tells this sign-in from the one it started with.
+    expect(cfg.credentials.anthropic?.meta?.signInId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("login --claude-code works as a flag and --key claude-code does not hijack openai login", async () => {
@@ -246,6 +248,7 @@ describe("omega auth (Mode C API-key spine)", () => {
     expect(cfg.credentials.openai?.secret.reveal()).toBe("oai-oauth-access");
     // The account id was parsed from the id_token and stored for the backend header.
     expect(cfg.credentials.openai?.meta?.chatgptAccountId).toBe("acct_test_123");
+    expect(cfg.credentials.openai?.meta?.signInId).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
 
@@ -384,6 +387,25 @@ describe("omega login (smooth entry point)", () => {
     expect((await new OmegaConnectStore({ dir: home }).load()).credentials.openai?.secret.reveal()).toBe(
       "sk-openai-DEFAULTKEY"
     );
+  });
+
+  it.each([
+    ["the picker", [], []],
+    ["the picker's Console choice", [], ["2"]],
+    ["login claude", ["claude"], []],
+    ["login openai", ["openai"], []]
+  ])("Ctrl-C at %s ends with 130 and one line, a closed input with 1, never as an error", async (_label, args, answers) => {
+    for (const [signal, exit] of [["SIGINT", 130], ["EOF", 1]] as const) {
+      const out = capture();
+      const left = [...answers];
+      const prompt = async (): Promise<string> => {
+        const answer = left.shift();
+        if (answer === undefined) throw new PromptInterruptedError(signal);
+        return answer;
+      };
+      expect(await loginCommand(args, { ...io(), stdout: out.stdout, isTty: true, prompt, openBrowser: () => undefined })).toBe(exit);
+      expect(out.text().endsWith("Cancelled; nothing stored.\n")).toBe(true);
+    }
   });
 
   it("`login codex` (no method) also defaults to the API-key path", async () => {
@@ -896,8 +918,8 @@ describe("resolveConnectBackend", () => {
     expect(r.ok).toBe(true);
     if (r.ok) {
       // The provider registers under the model name (the agent's routing key), not a vendor label.
-      expect(r.provider.id).toBe("claude-opus-5-5");
-      expect(r.model).toBe("claude-opus-5-5");
+      expect(r.provider.id).toBe("claude-opus-5-6");
+      expect(r.model).toBe("claude-opus-5-6");
       expect(r.source).toBe("store");
     }
   });
@@ -1013,6 +1035,51 @@ describe("live API key verification on login and setup", () => {
     expect(out.text()).toContain("Backend ready: openrouter");
     expect(out.text()).toContain("API key verified with openrouter.");
     expect(out.text()).not.toContain(goodKey);
+  });
+
+  it("omega login azure says in one line that the key was not checked, and a local server's optional key gets no such line", async () => {
+    for (const [vendor, env, line] of [
+      ["azure", { AZURE_OPENAI_ENDPOINT: "https://res.example.test" }, "Backend ready: azure"],
+      ["azure", {}, "Note: "],
+      ["ollama", {}, "Backend ready: ollama"]
+    ] as const) {
+      const out = capture();
+      const code = await loginCommand([vendor, "--api-key", "--key", "fake-unchecked-key"], {
+        stdout: out.stdout,
+        env: { OMEGA_HOME: home, ...env } as NodeJS.ProcessEnv,
+        store: new OmegaConnectStore({ dir: home }),
+        isTty: false,
+        fetch: async () => { throw new Error("nothing to send"); }
+      });
+      expect(code).toBe(0);
+      expect(out.text()).toContain(line);
+      expect(out.text().split("\n").filter((text) => text.includes("not checked"))).toEqual(
+        vendor === "azure" ? ["The azure API key was not checked: azure has no fixed address its API key can be checked at."] : []
+      );
+    }
+  });
+
+  it("a provider that shows its model list to anybody: a wrong key is refused where it can be asked, and said to be unchecked where it cannot", async () => {
+    const login = async (vendor: string, answer: typeof fetch): Promise<{ code: number; out: string; err: string; saved: string[] }> => {
+      const out = capture();
+      const err = capture();
+      const store = new OmegaConnectStore({ dir: mkdtempSync(path.join(home, "store-")) });
+      const code = await loginCommand([vendor, "--api-key", "--key", "wrong-key-00000000", "--yes"], {
+        stdout: out.stdout, stderr: err.stdout, env: { OMEGA_HOME: home } as NodeJS.ProcessEnv, store, isTty: false, fetch: answer
+      });
+      return { code, out: out.text(), err: err.text(), saved: Object.keys((await store.load()).credentials) };
+    };
+    const listForAnybody = (async (url: string | URL | Request) =>
+      String(url).endsWith("/models") ? Response.json({ data: [] }) : Response.json({ error: "Invalid username or password." }, { status: 401 })) as typeof fetch;
+    const refused = await login("huggingface", listForAnybody);
+    expect(refused).toMatchObject({ code: 1, err: "Rejected huggingface API key (HTTP 401: Invalid username or password); nothing stored.\n", saved: [] });
+    const unchecked = await login("nvidia", listForAnybody);
+    expect(unchecked).toMatchObject({ code: 0, err: "", saved: ["nvidia"] });
+    expect(unchecked.out).toContain("The nvidia API key is saved, not checked: Omega knows no free way to check it. Your first question will show whether it works.\n");
+    expect(unchecked.out).not.toContain("verified");
+    const unreachable = await login("huggingface", (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch);
+    expect(unreachable).toMatchObject({ code: 0, err: "", saved: ["huggingface"] });
+    expect(unreachable.out).toContain("Note: could not verify huggingface API key (offline: network unreachable); key saved unverified. Run `omega doctor --online` once online.\n");
   });
 
   it("omega login openrouter with OMEGA_OFFLINE=1 stores the key as unverified and does not claim Backend ready", async () => {
@@ -1162,6 +1229,45 @@ describe("GitHub Copilot editor login reuse", () => {
       expect((await store.load()).credentials["github-copilot"]?.secret.reveal()).toBe("gho-editor-fixture");
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("begins with the newest model of the account's own list for a person at a terminal, and asks nobody in a script", async () => {
+    const wasTerminal = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+    for (const isTerminal of [true, false]) {
+      const home = mkdtempSync(path.join(tmpdir(), "omega-copilot-auth-"));
+      const asked: string[] = [];
+      Object.defineProperty(process.stdin, "isTTY", { value: isTerminal, configurable: true });
+      try {
+        const env = { HOME: home, OMEGA_HOME: home } as NodeJS.ProcessEnv;
+        const code = await authCommand(["login", "--github-copilot", "--reuse", "--accept-subscription-terms"], {
+          stdout: capture().stdout,
+          stderr: capture().stdout,
+          env,
+          store: new OmegaConnectStore({ dir: home }),
+          isTty: isTerminal,
+          fetch: async (input) => {
+            asked.push(String(input));
+            return Response.json(String(input).endsWith("/models")
+              ? { data: [{ id: "claude-sonnet-5.6" }, { id: "claude-sonnet-9" }] }
+              : { token: "copilot-token", expires_at: 4_000_000_000 });
+          },
+          readCopilot: async () => ({
+            ok: true,
+            credential: { vendor: "github-copilot", authMode: "oauth", secret: new RedactedSecret("gho-made-up", "github-copilot-oauth"), source: "reuse" }
+          })
+        });
+        expect(code).toBe(0);
+        expect(asked).toHaveLength(isTerminal ? 2 : 0);
+        const { startModel } = await import("./chat/start-default-model.js");
+        expect(startModel("github-copilot", "oauth", env)).toBe(isTerminal ? "claude-sonnet-9" : "claude-sonnet-5.6");
+        // It is no choice of the person: a later default can take its place.
+        expect(readFileSync(path.join(home, "config.json"), "utf8")).not.toContain("claude-sonnet-9");
+      } finally {
+        if (wasTerminal === undefined) delete (process.stdin as { isTTY?: boolean }).isTTY;
+        else Object.defineProperty(process.stdin, "isTTY", wasTerminal);
+        rmSync(home, { recursive: true, force: true });
+      }
     }
   });
 });

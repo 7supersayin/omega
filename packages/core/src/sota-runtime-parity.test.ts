@@ -568,6 +568,8 @@ describe("SOTA Runtime Parity Fixes", () => {
     expect(codingPrompt).toContain("independent executed audit");
     expect(codingPrompt).toContain("run a thorough verification command with tools right now");
     expect(codingPrompt).toContain("2 tool calls returned an error");
+    expect(apiPrompt).toContain("against every requirement in the user's request, as their later messages changed it:");
+    expect(codingPrompt).toContain("against EVERY requirement in the user's request, as their later messages changed it:");
   });
 
   it("ContextOverflowGuard proactively Stage-0 strips oldest replayed reasoning before crossing maxRequestBytes while preserving KV-cache prefix stability", () => {
@@ -763,7 +765,7 @@ describe("SOTA Runtime Parity Fixes", () => {
             usage: { inputTokens: 200, outputTokens: 1_000 }
           };
         }
-        return { content: "Recovered cleanly without injected effort." };
+        return { content: ", finished without injected effort." };
       }
     };
     const shellTool: ToolDefinition = {
@@ -781,7 +783,7 @@ describe("SOTA Runtime Parity Fixes", () => {
       simpleAgent("trunc-unconfigured-agent", provider.id, ["shell"]),
       { input: "Run task", sessionId: "trunc-effort-unconfigured" }
     );
-    expect(out.content).toBe("Recovered cleanly without injected effort.");
+    expect(out.content).toBe("partial text, finished without injected effort.");
     expect(requests).toHaveLength(2);
     expect(requests[0]!.reasoningEffort).toBeUndefined();
     expect(requests[1]!.reasoningEffort).toBeUndefined();

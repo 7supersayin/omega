@@ -118,7 +118,16 @@ describe("Studio synchronous before-listen boundary", () => {
     // handleRequest telemetry parameter and its route dispatch, the server started and stopped hooks, and the routes import.
     // Plus bounded HTTP headersTimeout/requestTimeout/connectionsCheckingInterval defaults (and optional headersTimeoutMs/requestTimeoutMs) on createServer. The previous pin was 28ead551.
     // Re-pinned for comment-only wording in server.ts (an internal reference dropped from the projectMemory doc comment); the previous pin was ef59ddef.
-    expect(createHash("sha256").update(absentBytes).digest("hex")).toBe("371dbf681e04ff8ed5f934fd5f209ae70a8aad81f6f76a15fd99c7b67b63b8a7");
+    // Plus the optional `societyApprovers` option (who may control a society; omitted: `local` under omega dev, none otherwise): its field and its state field. The previous pin was 371dbf68.
+    // Plus the visitors' door of dev --tunnel (asked for and answered under two symbols, in no public type): the second listener with its listen and
+    // close, and the fixed list a visitor's request is held to before the gate (auth/visitors.ts). The previous pin was 028eeccf.
+    // Plus the project's own model keys, counted at the start and after each reload (keys/project-keys.ts): the import and two
+    // calls. The previous pin was 96522e80.
+    // Plus the optional `signIn` option (omega serve with the project's own sign-in): its field, its own-field read and the names
+    // opened before the first retention pass. The previous pin was 4cb0ac72.
+    // Plus the wishes other servers on the store wrote about the runs this one executes (runs/carry-out-wishes.ts): two imports, the
+    // call that begins to look for them, and its join on shutdown. The previous pin was 311acb3d.
+    expect(createHash("sha256").update(absentBytes).digest("hex")).toBe("67d6b9d291b3136a76a1b5da0839e3fb7e427fa83421eca1dd7a77c9b53948b4");
   });
 
   it("server-before-listen-absent-preserves-listen-and-handle", async () => {

@@ -12,7 +12,7 @@ import type { AgentSpec, ModelProvider } from "./types.js";
 
 /** Normalise a URL for matching: lower-case host, no `www.`, no fragment, no tracking params, no trailing slash. */
 export function normalizeCitationUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/[)\].,;:*>"'`]+$/u, "");
+  const trimmed = raw.trim().replace(/(?<![)\].,;:*>"'`])[)\].,;:*>"'`]+$/u, "");
   try {
     const u = new URL(trimmed);
     u.hash = "";
@@ -20,11 +20,11 @@ export function normalizeCitationUrl(raw: string): string {
       if (/^(utm_|fbclid$|gclid$|ref$)/iu.test(key)) u.searchParams.delete(key);
     }
     const host = u.hostname.toLowerCase().replace(/^www\./u, "");
-    const path = u.pathname.replace(/\/+$/u, "");
+    const path = u.pathname.replace(/(?<!\/)\/+$/u, "");
     const query = u.searchParams.toString();
     return `${host}${path}${query === "" ? "" : `?${query}`}`;
   } catch {
-    return trimmed.toLowerCase().replace(/^https?:\/\/(www\.)?/u, "").replace(/\/+$/u, "");
+    return trimmed.toLowerCase().replace(/^https?:\/\/(www\.)?/u, "").replace(/(?<!\/)\/+$/u, "");
   }
 }
 
@@ -124,7 +124,7 @@ const URL_RE = /https?:\/\/[^\s)\]>"'`<]+/gu;
 const STOP = new Set("that this with from have were been their there which would about into than then also over such when what will your they them these those only more most some other while where after before between within without through under both each very much many just like".split(" "));
 
 function words(text: string): string[] {
-  return (text.toLowerCase().match(/[a-z0-9][a-z0-9.\-+]*[a-z0-9]|[a-z0-9]/gu) ?? []).map((w) => w.replace(/\.+$/u, ""));
+  return (text.toLowerCase().match(/[a-z0-9][a-z0-9.\-+]*[a-z0-9]|[a-z0-9]/gu) ?? []).map((w) => w.replace(/(?<!\.)\.+$/u, ""));
 }
 
 /** Content words of a claim: numbers and words of 4+ letters that are not filler. */
@@ -247,7 +247,7 @@ export function extractCitations(report: string): Extracted[] {
         const linkOnly = isLinkOnly(stripCell(cell.text.replace(MD_LINK_RE, " ").replace(FOOTNOTE_RE, " ")));
         const cellMatches = [...cell.text.matchAll(URL_RE)];
         for (const m of cellMatches) {
-          const url = m[0].replace(/[.,;:*]+$/u, "");
+          const url = m[0].replace(/(?<![.,;:*])[.,;:*]+$/u, "");
           const at = lineStart + cell.start + (m.index ?? 0);
           const keyText = key === undefined || key === cell ? "" : scored(key.text);
           const claim = linkOnly ? row : [keyText, own].filter((part) => part !== "").join(" ");
@@ -268,7 +268,7 @@ export function extractCitations(report: string): Extracted[] {
     }
     for (const m of matches) {
       const index = m.index ?? 0;
-      const url = m[0].replace(/[.,;:*]+$/u, "");
+      const url = m[0].replace(/(?<![.,;:*])[.,;:*]+$/u, "");
       out.push({ url, claim: claimFor(index), start: lineStart + index, end: lineStart + index + url.length });
     }
   }
@@ -321,6 +321,8 @@ export async function groundCitations(report: string, ledger: FetchLedger, optio
   const maxJudge = options.maxJudgeCalls ?? 40;
   let judgeCalls = 0;
   const grounded: GroundedCitation[] = [];
+  // Judge slots go to the first `maxJudge` eligible citations in document order; each slot is one attempt.
+  const slots: { readonly index: number; readonly claim: string; readonly text: string }[] = [];
   for (const item of extracted) {
     const text = ledger.text(item.url);
     if (text === undefined) {
@@ -336,18 +338,29 @@ export async function groundCitations(report: string, ledger: FetchLedger, optio
     const lexical = item.cell === undefined
       ? lexicalSupport(item.claim, text)
       : bagSupport(contentWords(item.claim), text, LINK_LABELS);
-    let verdict: "supported" | "partial" | "unsupported" = lexical.verdict;
-    let judged = false;
-    if (options.judge !== undefined && verdict !== "supported" && judgeCalls < maxJudge) {
+    if (options.judge !== undefined && lexical.verdict !== "supported" && judgeCalls < maxJudge) {
       judgeCalls += 1;
-      try {
-        verdict = await options.judge(item.claim, windowAround(text, item.claim));
-        judged = true;
-      } catch {
-        // a judge failure keeps the lexical verdict
-      }
+      slots.push({ index: grounded.length, claim: item.claim, text });
     }
-    grounded.push({ url: item.url, claim: item.claim, ...cellOf(item), fetched: true, verdict, overlap: lexical.overlap, ...(judged ? { judged } : {}) });
+    grounded.push({ url: item.url, claim: item.claim, ...cellOf(item), fetched: true, verdict: lexical.verdict, overlap: lexical.overlap });
+  }
+  const judge = options.judge;
+  if (judge !== undefined && slots.length > 0) {
+    // Up to OMEGA_FAN_OUT_DEFAULT_CONCURRENCY judge calls at once; each verdict goes back to its own citation.
+    const verdicts = await mapWithConcurrency(slots, OMEGA_FAN_OUT_DEFAULT_CONCURRENCY, async (slot) => {
+      try {
+        return { verdict: await judge(slot.claim, windowAround(slot.text, slot.claim)) };
+      } catch {
+        return undefined; // a judge failure keeps the lexical verdict
+      }
+    });
+    slots.forEach((slot, k) => {
+      const judgedVerdict = verdicts[k];
+      const citation = grounded[slot.index];
+      if (judgedVerdict !== undefined && citation !== undefined) {
+        grounded[slot.index] = { ...citation, verdict: judgedVerdict.verdict, judged: true };
+      }
+    });
   }
   const count = (v: SupportVerdict) => grounded.filter((c) => c.verdict === v).length;
   const unfetchedSet = [...new Set(grounded.filter((c) => !c.fetched).map((c) => c.url))];
@@ -441,3 +454,5 @@ export function researchSkepticInstructions(today: string): string {
 // Imported last (imports are hoisted) so the cited line numbers above are unchanged.
 import { spendBudgetLedgerForProvider } from "./spend-budget.js";
 import { generateViaStream } from "./streaming.js";
+import { mapWithConcurrency } from "./elastic-society.js";
+import { OMEGA_FAN_OUT_DEFAULT_CONCURRENCY } from "./fan-out-limits.js";

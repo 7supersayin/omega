@@ -6,7 +6,8 @@
 // header's own Deploy, Schedules and Stop or resume leave its row there too, so the list ends with them under a "Deployment" heading: each
 // opens the same panel as the header's button, and one the caller's list refuses is greyed with its reason on its own line under it
 // (out of the item's name: the item is "Deploy", described by its reason). The menu button's accessible name says Deployment too
-// ("Projects, Runs, Review and Deployment") where the group shows, so a screen reader hears it is there.
+// ("Projects, Runs, Review and Deployment") where the group shows, so a screen reader hears it is there. Inside an agent on a phone
+// the list has Monitor too, whose button is not in the row there.
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { Icon } from "../icons/icons.js";
@@ -74,9 +75,16 @@ export function DeploymentItems({ choose, prefix = "header-menu", className = "h
   </span>;
 }
 
-/** `home`: inside an agent, where a phone's header has no Studio mark, the list starts with Home. */
-export function ProjectsLinks({ home = false }: { readonly home?: boolean } = {}): ReactElement {
+/** Monitor inside an agent, where a phone's row does not have its button; none when the server lists no run analytics. */
+function MonitorItem({ choose }: { readonly choose: (action: HeaderAction) => void }): ReactElement | null {
+  if (useOptionalConnection()?.connection.info?.capabilities?.includes("run-analytics") !== true) return null;
+  return <button type="button" data-testid="header-menu-monitor" className="header-nav header-place header-menu-monitor" onClick={() => choose("monitor")}>Monitor</button>;
+}
+
+/** `home`: inside an agent, where a phone's header has no Studio mark, the list starts with Home. `place`: the page shown; its link says so. */
+export function ProjectsLinks({ home = false, place }: { readonly home?: boolean; readonly place?: string | undefined } = {}): ReactElement {
   const [menu, setMenu] = useState(false);
+  const here = (name: string) => (place === name ? { "aria-current": "page" as const } : {});
   useBackCloses(menu, () => setMenu(false));
   const wrap = useRef<HTMLSpanElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -106,10 +114,11 @@ export function ProjectsLinks({ home = false }: { readonly home?: boolean } = {}
       <span className="header-places-list" id="header-places-list" onClick={() => setMenu(false)}>
         {/* Inside an agent on a phone the Studio mark gives its place to the theme (calm rule 14): Home is the menu's first item there. */}
         {home && <a className="link-button header-place header-menu-home" href="#/" data-testid="header-menu-home">Home</a>}
-        <a className="header-nav header-place" href="#/projects" data-testid="projects-link">Projects</a>
-        <a className="header-nav header-place" href="#/runs" data-testid="runs-open">Runs</a>
+        <a className="header-nav header-place" href="#/projects" data-testid="projects-link" {...here("projects")}>Projects</a>
+        <a className="header-nav header-place" href="#/runs" data-testid="runs-open" {...here("runs")}>Runs</a>
         <button ref={reviewOpener} type="button" className="header-nav header-place" data-testid="review-open" onClick={() => setReview(true)}>Review</button>
         {/* The panel's own focus goes back to the menu button when it closes: the item it was opened from is gone. */}
+        {home && menu && <MonitorItem choose={(action) => { menuButton.current?.focus(); openHeaderAction(action); }} />}
         {menu && <DeploymentItems choose={(action) => { menuButton.current?.focus(); openHeaderAction(action); }} />}
       </span>
       {review && <ReviewDrawer close={closeReview} entryId="" runId={undefined} run={undefined} threadId={undefined} focus={undefined} />}

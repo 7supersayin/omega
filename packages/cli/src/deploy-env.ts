@@ -6,7 +6,7 @@
 // an error or JSON. Secret references are names in the workspace's vault (--secret NAME), never values. pull is the one verb that writes
 // values, and only into the local file it is asked for (deploy-env-pull.ts).
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readTextFileSync } from "./json-file.js";
 import { LiveRevisionUnproven, recordedReleaseProvenHere, refuseUnprovenLiveEnvChange, withLocalRecordLocked } from "@omega/agent-server";
 import { changeLocalDockerEnv, deployEnvNameProblem, localDockerEnv, readLocalRecord, recordRelease, ReleaseCommandUnproven, escapeReleaseCommandForDisplay, DeploymentClientError, RESERVED_ENV_NAMES, type DeploymentDetail, type DeploymentEnvChange } from "@omega/agent-server";
 import { isSensitiveSecretFieldName } from "@omega/core";
@@ -16,6 +16,7 @@ import type { DeployArgs, DeployCommandIo } from "./deploy-command.js";
 import { parseEnvFile } from "./deploy-command.js";
 import { DeployConfirmationRequired, requireDeployConfirmation } from "./deploy-confirmation.js";
 import { DeployEnvPullUsageError, pullEnv } from "./deploy-env-pull.js";
+import { refuseMaskedValues } from "./deploy-masked-value.js";
 import { managementFailure, managementName, openManagementSession, type DeploymentClientFactory } from "./deploy-list.js";
 import { ownField, setOwn } from "./own-fields.js";
 import { callWithEnvironmentSecrets, localCommand, location, printUndoRollback, recordedSecretNames, omittableKeptSecrets, withSecretsInvocation, type UndoInverse, notFoundLine } from "./deploy-local-management.js";
@@ -402,6 +403,7 @@ async function rerunNotice(parsed: DeployArgs, secrets: () => Record<string, str
 
 /** `omega deploy env set|unset --local-docker --yes`: a new revision with the change and values for its required secrets. */
 async function localEnvChange(parsed: DeployArgs, io: DeployCommandIo, output: DeployOutputRedactor, verb: "set" | "unset", secrets: () => Record<string, string>): Promise<number> {
+  refuseMaskedValues(ownField(parsed, "env") ?? {});
   // A pasted confirmation whose NAME=<value> placeholder was not filled in would go live with the text "<value>": refused first (exit 2).
   const unfilled = verb === "set" ? Object.entries(ownField(parsed, "env") ?? {}).find(([, value]) => value === VALUE_PLACEHOLDER)?.[0] : undefined;
   if (unfilled !== undefined) {
@@ -657,13 +659,14 @@ function changeOf(parsed: DeployArgs, verb: "set" | "unset"): DeploymentEnvChang
   const file = ownField(parsed, "envFile");
   if (file !== undefined) Object.assign(set, readSettingsFile(file));
   Object.assign(set, ownField(parsed, "env") ?? {});
+  refuseMaskedValues(set);
   return { ...(Object.keys(set).length === 0 ? {} : { set }), ...(secrets.length === 0 ? {} : { secretRefs: { add: secrets } }) };
 }
 
 /** A dotenv file's settings; a refusal names the file and the line number, never a line's text. */
 function readSettingsFile(file: string): Record<string, string> {
   let text: string;
-  try { text = readFileSync(file, "utf8"); } catch (error) {
+  try { text = readTextFileSync(file); } catch (error) {
     const code = error !== null && typeof error === "object" ? ownField(error as { code?: unknown }, "code") : undefined;
     throw new Error(`--env-file ${file}: could not read it (${typeof code === "string" ? code : "unknown error"}).`);
   }

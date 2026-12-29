@@ -16,6 +16,7 @@
 // count the ⋯ menus name on their Subagents item ("Subagents · 1 running", SubagentsRunningReader).
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { keysReach } from "../app/modal-stack.js";
 import type { StudioChatMessage, StudioInterrupt, StudioSubagent } from "@omega/studio-protocol/client";
 import type { OpenDrawer, RunDrawerControl } from "../app/run-drawer.js";
 const SUBAGENTS_DRAWER = "subagents";
@@ -163,7 +164,7 @@ const GROUP = { display: "inline-flex", alignItems: "center", minWidth: 0, maxWi
 
 /** The shortcut beside the chip at rest, quiet and small, styled here so the page's first load carries none of it. */
 const KEY = {
-  alignSelf: "center", flexShrink: 0, whiteSpace: "nowrap", marginInlineStart: 4, padding: "0 4px", font: "inherit", fontSize: 11, lineHeight: "16px",
+  alignSelf: "center", flexShrink: 0, whiteSpace: "nowrap", marginInlineStart: 4, padding: "0 4px", font: "inherit", fontSize: 13, lineHeight: "16px",
   color: "var(--text-3, var(--text-2))", border: "1px solid var(--border)", borderRadius: "var(--radius)", background: "transparent"
 } as const;
 
@@ -341,7 +342,7 @@ export function ChatSubagents({ drawers, shown, messages, ask, statuses, open: o
   const [saying, setSaying] = useState(false);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!isSubagentsShortcut(event)) return;
+      if (!isSubagentsShortcut(event) || !keysReach(document.querySelector(WAITING_CARD))) return;
       // The conversation's panel already open: Alt+S puts focus on its waiting card, as the chip does (after Chat's own
       // handler has kept what had focus, to give back on close).
       if (!nothing.current) {
@@ -426,7 +427,7 @@ function SpawnAskRead({ runId, interruptId, toolName, callId, card }: SubagentSp
     return (
       <div className="spawn-ask" style={{ display: "contents" }}>
         {card}
-        {spawnCallQueued(nodes, callId) && <p className="spawn-queued-hint" data-testid="spawn-queued-hint" style={{ margin: "4px 0 0", fontSize: 12, color: "var(--text-2)" }}>
+        {spawnCallQueued(nodes, callId) && <p className="spawn-queued-hint" data-testid="spawn-queued-hint" style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-2)" }}>
           Another spawn call from this turn is queued behind this one.</p>}
       </div>
     );

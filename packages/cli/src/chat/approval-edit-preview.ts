@@ -2,11 +2,14 @@ import { applyFileEdits, applyFileEditsForReview, structuredUnifiedDiff, unified
   type CoreDiffReview, type CoreReviewSpan, type CoreReviewRow, type FileEditRequest, type JsonObject } from "@omega/core";
 import { isDeepStrictEqual, types as utilTypes } from "node:util";
 import { ownField } from "../own-fields.js";
-import { DecisionProjectionError, layoutDecisionProjection, projectRedactedDecisionField } from "./decision-surface-projection.js";
-import { buildK1Display, isDisplayBudgetExceeded, k1OriginalRedactions, type K1DisplayEnvelope, type K1SemanticIdentity,
+import { partsOfDiff } from "./diff-lines.js";
+import { redactedPreviewText } from "./decision-surface-projection.js";
+import { buildK1Display, k1OriginalRedactions, type K1DisplayEnvelope, type K1SemanticIdentity,
   type K1FieldInput, type K1SourceSpan, type K1Part, type K1ByteDomain, type K1Line,
   type K1Requirement, type K1Problem } from "./decision-surface-envelope.js";
-import { countAddedRedactionSpans, sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
+import { countAddedRedactionSpans } from "./terminal-text-sanitizer.js";
+import { countLines } from "./utils.js";
+import { sanitizeApprovalText } from "./approval-visible-text.js";
 
 /**
  * F4 — what a person approves when Omega wants to change a file: the CHANGE, as a diff.
@@ -30,7 +33,7 @@ const DIFF_HEADER = /^(?:diff --git |new file mode |deleted file mode |index |--
 
 /** One display-safe line: no escape sequences or control bytes from the file, tabs as two spaces. */
 function displayLine(line: string): string {
-  return sanitizeExternalTerminalText(line).replace(/\t/g, "  ");
+  return sanitizeApprovalText(line).replace(/\t/g, "  ");
 }
 
 function capLines(lines: readonly string[], maxLines: number): string {
@@ -41,12 +44,14 @@ function capLines(lines: readonly string[], maxLines: number): string {
   return [...shown, `… +${lines.length - shown.length} more diff lines`].join("\n");
 }
 
-/** Strip the git headers from a unified diff and cap it. `""` in, `""` out. */
+/** Strip the git headers from the unified diff of one file and cap it. `""` in, `""` out. */
 export function compactUnifiedDiff(diff: string, maxLines = APPROVAL_PREVIEW_MAX_LINES): string {
   if (diff.length === 0) {
     return "";
   }
-  const body = diff.split("\n").filter((line) => !DIFF_HEADER.test(line)).map(displayLine);
+  const lines = diff.split("\n");
+  const parts = partsOfDiff(lines);
+  const body = lines.filter((line, at) => parts[at] !== "outside" || !DIFF_HEADER.test(line)).map(displayLine);
   return capLines(body, maxLines);
 }
 
@@ -108,6 +113,54 @@ function literalEditLines(edits: readonly FileEditRequest[]): string[] {
   return lines;
 }
 
+/** Heads the change of a notebook that is laid out for the card. */
+const NOTEBOOK_LAID_OUT = "! notebook laid out for reading: spaces and line breaks between its values are not shown";
+
+/** JSON text without the spaces and line breaks between its values. Every other character stays. */
+function withoutLayout(json: string): string {
+  let kept = "", from = 0, quoted = false;
+  for (let at = 0; at < json.length; at += 1) {
+    const char = json[at];
+    if (quoted) {
+      if (char === "\\") at += 1;
+      else if (char === "\"") quoted = false;
+    } else if (char === "\"") {
+      quoted = true;
+    } else if (char === " " || char === "\n" || char === "\r" || char === "\t") {
+      kept += json.slice(from, at);
+      from = at + 1;
+    }
+  }
+  return kept + json.slice(from);
+}
+
+/**
+ * The text with one value per line, or `undefined` when that would not show all of it: a key that is there twice, an
+ * escaped letter or a number spelled another way is gone once the text is parsed, so such a file keeps its own diff.
+ */
+function laidOut(json: string): string | undefined {
+  try {
+    const value: unknown = JSON.parse(json);
+    return withoutLayout(json) === JSON.stringify(value) ? `${JSON.stringify(value, null, 1)}\n` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The change as compact diff lines. A notebook saved on one line would be one removed and one added line, both cut long
+ * before the changed cell, so it is compared with one value per line.
+ */
+function changeLines(path: string, before: string, after: string, maxLines: number): string {
+  if (/\.ipynb$/iu.test(path) && [before, after].some((text) => !text.trim().includes("\n"))) {
+    const from = laidOut(before);
+    const to = from === undefined ? undefined : laidOut(after);
+    const diff = from === undefined || to === undefined ? "" : compactUnifiedDiff(unifiedDiff(path, from, to), maxLines - 1);
+    if (diff.length > 0) return `${NOTEBOOK_LAID_OUT}\n${diff}`;
+  }
+  return compactUnifiedDiff(unifiedDiff(path, before, after), maxLines);
+}
+
 /**
  * The reviewable body for an `edit_file` approval. With the file in hand the edit is applied IN MEMORY
  * (the same all-or-nothing matcher the tool uses) and shown as a unified diff; an edit that will not
@@ -132,9 +185,48 @@ export function editApprovalPreview(
     const reason = displayLine(outcome.error.split("\n")[0] ?? "");
     return capLines([`! this edit does not match the file as it stands (${reason})`, ...literalEditLines(edits)], maxLines);
   }
-  const diff = compactUnifiedDiff(unifiedDiff(path, current, outcome.updated), maxLines);
+  const diff = changeLines(path, current, outcome.updated, maxLines);
   return diff.length > 0 ? diff : capLines(literalEditLines(edits), maxLines);
 }
+
+/** The longest new text a card can show, in characters: the envelope's own limit, less what names the text there. */
+const LONGEST_SHOWN = 999_900;
+/** Words of the refusal below. The chat's row about the step knows it by them ({@link isTooLongToShow}). */
+const TOO_LONG = "and Omega can show at most";
+export const isTooLongToShow = (text: string): boolean => text.includes(TOO_LONG);
+
+/** What a write puts behind the text that is there, from the start of its last line on; undefined when it changes more than that. */
+function addedAtEnd(current: string, proposed: string): { readonly before: string; readonly after: string } | undefined {
+  if (!proposed.startsWith(current)) return undefined;
+  const from = current.lastIndexOf("\n") + 1;
+  return { before: current.slice(from), after: proposed.slice(from) };
+}
+
+/**
+ * Why the text of a write cannot be put on a card, or undefined when it can. It is said to the model, which can then write
+ * the file in parts: an exception here would end the whole turn, and with it everything the model wrote.
+ */
+export function textTooLongToShow(path: string, current: string | undefined, proposed: string): string | undefined {
+  const text = current === undefined ? proposed : addedAtEnd(current, proposed)?.after;
+  if (text === undefined || text.length <= LONGEST_SHOWN) return undefined;
+  const count = (value: number): string => value.toLocaleString("en-US");
+  return `Not written: the new text for ${displayLine(path) || "the file"} has ${count(text.length)} characters, ${TOO_LONG} ${count(LONGEST_SHOWN)} at once for a yes. Nobody was asked. `
+    + "Write the file in parts: the first with file_write, each other one with file_write and mode \"append\", every part well below that.";
+}
+
+/** New text as it stands on a card, line by line, and how many places in it are masked. */
+function shownLines(text: string): { readonly lines: readonly string[]; readonly count: string; readonly maskedSpanCount: number } {
+  // K1-M1 compatibility display: project the entire original before any split.
+  // This string remains non-authoritative; K1 grants use the mapped builder.
+  const redactions = k1OriginalRedactions(k1Field("f0", text, ["proposed"]));
+  const shown = redactedPreviewText(text, redactions);
+  return {
+    lines: shown.length === 0 ? [] : shown.replace(/\n$/u, "").split("\n"),
+    count: lineCount(countLines(text)), // of the text itself: a masked place can hide a line break
+    maskedSpanCount: redactions.reduce((sum, redaction) => sum + Math.max(1, countAddedRedactionSpans(text, redaction.replacement)), 0)
+  };
+}
+const lineCount = (count: number): string => `${count} line${count === 1 ? "" : "s"}`;
 
 export interface WriteApprovalPreviewResult {
   readonly text: string;
@@ -153,30 +245,11 @@ export function writeApprovalPreviewWithCount(
   maxLines = APPROVAL_PREVIEW_MAX_LINES
 ): WriteApprovalPreviewResult {
   if (current === undefined) {
-    // K1-M1 compatibility display: project the entire original before any split.
-    // This string remains non-authoritative; K1 grants use the mapped builder.
-    const count = proposed.length === 0 ? 0 : proposed.replace(/\n$/u, "").split("\n").length;
-    const lineCount = `${count} line${count === 1 ? "" : "s"}`;
-    let shown: string;
-    let maskedSpanCount: number;
-    try {
-      const redactions = k1OriginalRedactions(k1Field("f0", proposed, ["proposed"]));
-      maskedSpanCount = redactions.reduce(
-        (sum, redaction) => sum + Math.max(1, countAddedRedactionSpans(proposed, redaction.replacement)),
-        0
-      );
-      const projection = projectRedactedDecisionField("f0", proposed, () => redactions);
-      shown = layoutDecisionProjection(projection, "preview").text;
-    } catch (error) {
-      // Past the display budget the content cannot be shown, so the card offers only deny.
-      if (error instanceof DecisionProjectionError || isDisplayBudgetExceeded(error)) {
-        return { text: `@@ new file · ${lineCount} (too large to show here) @@`, maskedSpanCount: 0 };
-      }
-      throw error;
-    }
-    const lines = shown.length === 0 ? [] : shown.replace(/\n$/u, "").split("\n");
+    // Line ends of Windows throughout are nothing to show.
+    const isWindows = !/(?:^|[^\r])\n/u.test(proposed);
+    const { lines, count, maskedSpanCount } = shownLines(isWindows ? proposed.replace(/\r\n/gu, "\n") : proposed);
     return {
-      text: capLines([`@@ new file · ${lineCount} @@`, ...lines.map((line) => `+${line}`)], maxLines),
+      text: capLines([`@@ new file · ${count} @@`, ...lines.map((line) => `+${line}`)], maxLines),
       maskedSpanCount
     };
   }
@@ -186,7 +259,20 @@ export function writeApprovalPreviewWithCount(
       maskedSpanCount: 0
     };
   }
-  const diff = compactUnifiedDiff(unifiedDiff(path, current, proposed), maxLines);
+  const diff = changeLines(path, current, proposed, maxLines);
+  // Text at the end of a long file needs no comparison with it: the card shows exactly what is added, and to which line.
+  const added = diff.length > 0 ? undefined : addedAtEnd(current, proposed);
+  if (added !== undefined) {
+    const { lines, count, maskedSpanCount } = shownLines(added.after);
+    const joined = added.before === "" ? { lines: [], maskedSpanCount: 0 } : shownLines(added.before);
+    return {
+      text: capLines([
+        `@@ at the end of the file, from line ${current.split("\n").length} on · ${count} @@`,
+        ...joined.lines.map((line) => `-${line}`), ...lines.map((line) => `+${line}`)
+      ], maxLines),
+      maskedSpanCount: maskedSpanCount + joined.maskedSpanCount
+    };
+  }
   // Past the diff budget (≈1000×1000 lines) unifiedDiff returns "": say so rather than dump the file. That line is
   // not a review, so the card never unlocks a grant for it (REG2-001), whatever maxLines asked for.
   return {
@@ -210,8 +296,8 @@ export function writeApprovalPreview(
   return writeApprovalPreviewWithCount(path, current, proposed, maxLines).text;
 }
 
-/** The previews above that stand in for a change too large to show. They are not a review, so no card approves on one. */
-const UNREVIEWABLE_PREVIEW = /^@@ (?:rewrites the file · \d+ → \d+ lines \(too large to diff here\)|new file · \d+ lines? \(too large to show here\)) @@$/u;
+/** The preview above that stands in for a change too large to diff. It is not a review, so no card approves on it. */
+const UNREVIEWABLE_PREVIEW = /^@@ rewrites the file · \d+ → \d+ lines \(too large to diff here\) @@$/u;
 export function isUnreviewableApprovalPreview(detail: string | undefined): boolean {
   return detail !== undefined && UNREVIEWABLE_PREVIEW.test(detail);
 }

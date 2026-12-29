@@ -39,7 +39,7 @@ For a run with human review, use the tutorial's [approval example](../../tutoria
 
 <details><summary>Source</summary>
 
-The terminal callback and example policy (`examples/docs/tutorials/computer-use/03-approve-each-action.ts:20-42`); action risks and decisions (`packages/computer-use-provider/src/policy.ts:10-27`, `packages/computer-use-provider/src/policy.ts:109-140`, `packages/computer-use-provider/src/policy.ts:148-158`); the approval handler and pre-action authorizer (`packages/computer-use-provider/src/governance.ts:28-73`).
+The terminal callback and example policy (`examples/docs/tutorials/computer-use/03-approve-each-action.ts:20-42`); action risks and decisions (`packages/computer-use-provider/src/policy.ts:10-27`, `packages/computer-use-provider/src/policy.ts:122-155`, `packages/computer-use-provider/src/policy.ts:163-173`); the approval handler and pre-action authorizer (`packages/computer-use-provider/src/governance.ts:28-73`).
 
 </details>
 
@@ -49,7 +49,7 @@ Call `agent.run` with the task and your provider. The run starts the desktop and
 
 <details><summary>Source</summary>
 
-Run and cleanup wiring (`packages/computer-use-provider/src/agent.ts:116-135`); logging and reading the note (`examples/docs/tutorials/computer-use/02-operate-an-app.ts:15-29`); refused calls (`packages/computer-use-provider/src/governance.ts:29-35`); event numbers, screenshot references and event order (`packages/computer-use-provider/src/session-record.ts:149-175`, `packages/computer-use-provider/src/session-record.ts:178-200`).
+Run and cleanup wiring (`packages/computer-use-provider/src/agent.ts:116-135`); logging and reading the note (`examples/docs/tutorials/computer-use/02-operate-an-app.ts:15-29`); refused calls (`packages/computer-use-provider/src/governance.ts:29-35`); event numbers, screenshot references and event order (`packages/computer-use-provider/src/session-record.ts:154-180`, `packages/computer-use-provider/src/session-record.ts:183-205`).
 
 </details>
 <!-- /steps -->
@@ -74,7 +74,7 @@ The [Browser tools](../../integrations/tools/browser.md) are a separate Playwrig
 
 <details><summary>Source</summary>
 
-Packages in the stock image (`docker/computer-use/Dockerfile:66-81`); browser app configuration and launch (`packages/computer-use-provider/src/sandbox-desktop.ts:44-56`, `packages/computer-use-provider/src/sandbox-desktop.ts:155-173`, `packages/computer-use-provider/src/sandbox-desktop.ts:343-349`, `packages/computer-use-provider/src/sandbox-desktop.ts:597-608`); tool registration and launch policy (`packages/computer-use-provider/src/tools.ts:251-260`, `packages/computer-use-provider/src/policy.ts:125-139`). The visible Chromium helper (`packages/browser-tools-provider/src/sandbox-chromium.ts:23-27`, `packages/browser-tools-provider/src/sandbox-chromium.ts:44-68`); the viewer (`packages/computer-use-provider/src/viewer-bridge.ts:1-14`).
+Packages in the stock image (`docker/computer-use/Dockerfile:66-81`); browser app configuration and launch (`packages/computer-use-provider/src/sandbox-desktop.ts:44-56`, `packages/computer-use-provider/src/sandbox-desktop.ts:155-173`, `packages/computer-use-provider/src/sandbox-desktop.ts:343-349`, `packages/computer-use-provider/src/sandbox-desktop.ts:602-613`); tool registration and launch policy (`packages/computer-use-provider/src/tools.ts:251-260`, `packages/computer-use-provider/src/policy.ts:138-154`). The visible Chromium helper (`packages/browser-tools-provider/src/sandbox-chromium.ts:23-27`, `packages/browser-tools-provider/src/sandbox-chromium.ts:44-68`); the viewer (`packages/computer-use-provider/src/viewer-bridge.ts:1-14`).
 
 </details>
 
@@ -85,7 +85,7 @@ Packages in the stock image (`docker/computer-use/Dockerfile:66-81`); browser ap
 
 <details><summary>Source</summary>
 
-Local-only startup and the missing-image error (`packages/computer-use-provider/src/docker-desktop.ts:88-94`, `packages/computer-use-provider/src/docker-desktop.ts:786-792`); provider validation (`packages/computer-use-provider/src/agent.ts:138-155`).
+Local-only startup and the missing-image error (`packages/computer-use-provider/src/docker-desktop.ts:88-94`, `packages/computer-use-provider/src/docker-desktop.ts:791-797`); provider validation (`packages/computer-use-provider/src/agent.ts:138-155`).
 
 </details>
 

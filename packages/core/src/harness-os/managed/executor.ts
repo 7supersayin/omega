@@ -105,11 +105,10 @@ class CommandPlanExecutor implements AgentExecutor {
       // Per-task budget pre-check: fail closed BEFORE spending what the task cannot afford.
       const delta: TaskSpend = { costUsd: step.costUsd ?? 0, tokens: step.tokens ?? 0 };
       const projected = addSpend(sumSpend(results), delta);
-      if (exceedsBudget(ctx.spec.budget?.perTask, projected)) {
-        return {
-          kind: "failed",
-          result: assemble(results, "failed", "budget_exceeded", `per-task budget exceeded at step ${index}`)
-        };
+      const failureLimit = exceededLimit(ctx.spec.budget?.perTask, projected);
+      if (failureLimit !== undefined) {
+        const result = assemble(results, "failed", "budget_exceeded", `per-task budget exceeded at step ${index}`);
+        return { kind: "failed", result: { ...result, failureLimit } };
       }
 
       // --- real work (OUTSIDE any host lock): sandbox exec + collect + verify ---
@@ -318,15 +317,16 @@ function addSpend(a: TaskSpend, b: TaskSpend): TaskSpend {
 }
 
 /** Strict-`>` budget breach (spend exactly equal to a limit is within budget, matching the kernel). */
-function exceedsBudget(limit: ManagedBudgetLimit | undefined, spend: TaskSpend): boolean {
+function exceededLimit(limit: ManagedBudgetLimit | undefined, spend: TaskSpend): OmegaRunFailureLimit | undefined {
   if (limit === undefined) {
-    return false;
+    return undefined;
   }
   if (limit.maxCostUsd !== undefined && spend.costUsd > limit.maxCostUsd) {
-    return true;
+    return { dimension: "usd", limit: limit.maxCostUsd };
   }
   if (limit.maxTokens !== undefined && spend.tokens > limit.maxTokens) {
-    return true;
+    return { dimension: "tokens", limit: limit.maxTokens };
   }
-  return false;
+  return undefined;
 }
+import type { OmegaRunFailureLimit } from "../../run-failure-limit.js"; // last, so the lines above keep their numbers

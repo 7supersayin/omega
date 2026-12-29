@@ -34,7 +34,7 @@ export async function main(root: string) {
     {
       name: "Note taker",
       instructions: "Save the note the user gives you.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [saveNote],
       sandbox: { mode: "local", root, inheritEnv: false } // (1)
     },
@@ -53,7 +53,7 @@ export async function main(root: string) {
 
 <details><summary>Source</summary>
 
-`NoopSandbox` throws on every call (`packages/core/src/sandbox.ts:509-537`), and it is what `createSandbox` builds for no policy (`packages/core/src/sandbox.ts:6356-6359`), the runtime's default sandbox factory (`packages/core/src/runtime.ts:2391-2395`).
+`NoopSandbox` throws on every call (`packages/core/src/sandbox.ts:647-675`), and it is what `createSandbox` builds for no policy (`packages/core/src/sandbox.ts:6755-6758`), the runtime's default sandbox factory (`packages/core/src/runtime.ts:2395-2399`).
 
 </details>
 
@@ -93,7 +93,7 @@ export async function main(projectDir: string) {
 
 <details><summary>Source</summary>
 
-`resolveInsideRoot` (`packages/core/src/sandbox.ts:1646-1654`).
+`resolveInsideRoot` (`packages/core/src/sandbox.ts:1895-1901`).
 
 </details>
 
@@ -118,7 +118,7 @@ realpath shared/notes.txt
 
 <details><summary>Source</summary>
 
-`assertCanonicalPathInsideRoot` (`packages/core/src/sandbox.ts:1673-1691`).
+`assertCanonicalPathInsideRoot` (`packages/core/src/sandbox.ts:1918-1936`).
 
 </details>
 
@@ -156,7 +156,7 @@ export async function main(root: string, line = "ls && rm notes.txt") {
 
 <details><summary>Source</summary>
 
-The list check (`packages/core/src/sandbox.ts:6560-6582`) and the guard's refusal (`packages/core/src/sandbox.ts:948-952`).
+The list check (`packages/core/src/sandbox.ts:6963-6985`) and the guard's refusal (`packages/core/src/sandbox.ts:1186-1190`).
 
 </details>
 
@@ -197,7 +197,7 @@ export async function main(root: string) {
 
 <details><summary>Source</summary>
 
-`packages/core/src/sandbox.ts:6574-6581`.
+`packages/core/src/sandbox.ts:6977-6984`.
 
 </details>
 
@@ -207,7 +207,7 @@ export async function main(root: string) {
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/help/troubleshooting/hl2/sandbox/what-you-see.ts requires-approval -->
 ```text
-Sandbox command-approval requires_approval (risk high): rm -rf build — risk high exceeds auto-approve max moderate; risk factors: recursive_force_remove, recursive_remove
+Sandbox command-approval requires_approval (risk high): rm -rf build — risk high exceeds auto-approve max moderate; risk factors: recursive_force_remove, recursive_remove. To let it run, set `commandApproval.autoApproveMaxRisk` to "high" or approve it with a `commandApprover`; an `allow` rule does not lift this limit.
 ```
 
 **Why.** `commandApproval` grades each line by risk, and every simple command inside it, and runs only what it grades `allowed`. The default runs up to `moderate`. A line graded `requires_approval` is refused unless the policy has a `commandApprover` that says yes.
@@ -238,7 +238,7 @@ For a line a person should decide, pass a `commandApprover` next to `commandAppr
 
 <details><summary>Source</summary>
 
-`createOmegaWorkerCommandApproval` (`packages/core/src/worker-command-approval.ts:291-336`) and the refusal (`packages/core/src/sandbox.ts:1748-1766`).
+`createOmegaWorkerCommandApproval` (`packages/core/src/worker-command-approval.ts:917-962`) and the refusal (`packages/core/src/sandbox.ts:1998-2017`).
 
 </details>
 
@@ -251,7 +251,7 @@ For a line a person should decide, pass a `commandApprover` next to `commandAppr
 Sandbox anti-leak policy forbids read of protected path: .env
 ```
 
-**Why.** The path is in `antiLeak.forbiddenPaths`, which refuses every operation on it. A path in `readOnlyPaths` gives `… forbids write of read-only path: <path>` instead.
+**Why.** The path is in `antiLeak.forbiddenPaths`, which refuses every operation on it. A `grep` or `find_files` over a folder that holds it still runs, leaves it out and names it in `protectedPathsSkipped`. A path in `readOnlyPaths` gives `… forbids write of read-only path: <path>` instead. When the message ends in `unknown, because the line names more paths or directories than can be checked`, part of the line was never checked: split it into shorter commands. This happens to a line that goes into many packages, from about ten in Docker and twenty in a local sandbox; a project script can do that loop (`sh scripts/test-all.sh`).
 
 **Fix.** Keep the file protected, and pass the one value a command needs through `secretEnv`:
 
@@ -281,7 +281,7 @@ export async function main(root: string) {
 
 <details><summary>Source</summary>
 
-`assertPathAntiLeakAllowed` (`packages/core/src/sandbox.ts:1700-1732`).
+`assertPathAntiLeakAllowed` (`packages/core/src/sandbox.ts:1945-1981`).
 
 </details>
 
@@ -296,7 +296,7 @@ terminal_exec runs one program with an argument list and does not evaluate shell
 
 **Why.** The model sent a whole shell line to `terminal_exec`, which runs one program with an argument list. By default it refuses a line that needs a shell, and tells the model how to recover.
 
-**Fix.** Let `terminal_exec` run such lines with `bash -lc`, as the `shell` tool does:
+**Fix.** Let `terminal_exec` run such lines with `bash -lc`, as the `shell` tool does. The call's `evidence.commandLine` is then `["bash", "-lc", "ls | wc -l"]`. To use zsh, or another bash, set `OMEGA_SHELL` to it, such as `OMEGA_SHELL=/bin/zsh`; your login shell (`SHELL`) is not read:
 
 <!-- include: examples/docs/help/troubleshooting/hl2/sandbox/fix-shell-line.ts#L3-L18 -->
 ```ts
@@ -308,7 +308,7 @@ export async function main(root: string) {
     terminalExecShellLines: "shell" // (1)
   });
   return runAgent(
-    { name: "Workspace helper", instructions: "Answer with the command's output.", model: "openai:gpt-4o-mini", tools },
+    { name: "Workspace helper", instructions: "Answer with the command's output.", model: "openai:gpt-6-luna", tools },
     "How many entries does the workspace have? Use one shell line.",
     {
       sandboxFactory: () => new LocalSandbox({ mode: "local", root }),
@@ -326,7 +326,7 @@ export async function main(root: string) {
 
 <details><summary>Source</summary>
 
-`packages/core/src/personal-tools.ts:1241-1244` and the message (`packages/core/src/terminal-exec-command.ts:193-199`).
+`packages/core/src/personal-tools.ts:475-479` and the message (`packages/core/src/terminal-exec-command.ts:264-270`).
 
 </details>
 
@@ -366,7 +366,7 @@ export async function main(root: string) {
 
 <details><summary>Source</summary>
 
-`effectiveSandboxTimeout` (`packages/core/src/sandbox.ts:6061-6074`), called with the 30-second fallback in `local` mode (`packages/core/src/sandbox.ts:844`).
+`effectiveSandboxTimeout` (`packages/core/src/sandbox.ts:6446-6459`), called with the 30-second fallback in `local` mode (`packages/core/src/sandbox.ts:1022`).
 
 </details>
 
@@ -378,7 +378,7 @@ export async function main(root: string) {
 Sandbox shell confinement is required but unavailable, so the command was refused: No supported OS confinement mechanism on platform "win32". Omega enforces kernel-level shell write confinement on macOS (seatbelt) and Linux (Landlock). Fix: use a Docker sandbox (`--sandbox docker`) or set `OMEGA_SHELL_CONFINEMENT=off` to allow unconfined execution.
 ```
 
-**Why.** `confineShell: "required"` means "confine the command or do not run it", and the host lacks macOS Seatbelt or Linux 5.13+ Landlock. The reason names what is missing.
+**Why.** `confineShell: "required"` means "confine the command or do not run it", and the host lacks macOS Seatbelt or Linux 5.13+ Landlock, or (on Linux) the mount namespace Landlock needs beside it. The reason names what is missing.
 
 **Fix.** Use `"auto"`, and read what is enforced before you rely on it; for isolation elsewhere, use a `docker` sandbox:
 
@@ -395,19 +395,39 @@ export async function main(root: string) {
   });
   const { shell } = sandbox.describeConfinement(); // (2)
   const result = await sandbox.run({ command: "node", args: ["--version"] });
-  return { writeConfinement: shell.writeConfinement, exitCode: result.exitCode };
+  return { writeConfinement: shell.writeConfinement, mountNamespace: shell.mountNamespace?.enforced, exitCode: result.exitCode };
 }
 ```
 
 <!-- annotations -->
-1. Confines where the host can, and runs unconfined elsewhere.
-2. `shell.writeConfinement` says whether writes are enforced on this host.
+1. Confines what the host can hold: on Linux without the mount namespace, Landlock alone, which `"required"` refuses.
+2. `shell.writeConfinement` says whether writes are enforced; on Linux, `shell.mountNamespace.enforced` whether the mount namespace is there too.
 
 **Related:** [`confineShell`](../../components/sandbox-options.md#confineshell-extrawritablepaths-and-kernelreadableprotectedpaths) · [Kernel rules](../../components/sandbox.md#kernel-rules-what-no-spawned-program-can-do)
 
 <details><summary>Source</summary>
 
-`packages/core/src/sandbox-shell-confinement.ts:358-370`, `packages/core/src/sandbox-shell-confinement.ts:487-499`, and the check before spawning (`packages/core/src/sandbox.ts:924-926`).
+`packages/core/src/sandbox-shell-confinement.ts:362-374`, `packages/core/src/sandbox-shell-confinement.ts:491-503`, and the check before spawning (`packages/core/src/sandbox.ts:1153-1156`).
+
+</details>
+
+## `listen EACCES` or `socket: permission denied` from a confined command on Linux
+
+**What you see** in `omega web`, `omega code-worker chat` or a sandbox with `unattended: true`, on Linux where unprivileged user namespaces are restricted (Ubuntu 24.04+ by default), from a command that opens a Unix socket (not re-run by CI):
+
+```text
+Error: listen EACCES: permission denied /tmp/omega-tmp-<id>/tsx-1000/12345.pipe
+```
+
+The tsx CLI prints that. `docker`, `logger`, ssh-agent and tmux clients and `multiprocessing.Manager()` fail too.
+
+**Why.** Nothing hides the host's Unix sockets there, and a service behind one (a container daemon) runs work outside the sandbox. So those three get no Unix socket. `omega chat` asks before every command there, except with full access, and its sockets stay open.
+
+**Fix.** Run tsx as `node --import tsx <file>`. For the rest, start Omega with `OMEGA_SHELL_CONFINEMENT=off`: commands can then also write outside the workspace. Or allow unprivileged user namespaces (`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`), which hides the host's sockets.
+
+<details><summary>Source</summary>
+
+The filter (`packages/core/src/sandbox-linux-landlock.ts:65-99`) and where the sandbox asks for it (`packages/core/src/sandbox.ts:1284`).
 
 </details>
 
@@ -423,9 +443,44 @@ export async function main(root: string) {
 
 <details><summary>Source</summary>
 
-Where npm's cache goes (`packages/core/src/sandbox-npm-cache.ts:55-77`), and the call before spawning (`packages/core/src/sandbox.ts:943-944`).
+Where npm's cache goes (`packages/core/src/sandbox-npm-cache.ts:58-81`), and the call before spawning (`packages/core/src/sandbox.ts:1172-1173`).
 
 </details>
+
+## A build tool in a chat does not use its usual cache
+
+**What you see.** What a tool downloads in a chat is not in its usual folder. Your own terminal does not find a Python environment that Poetry made in a chat.
+
+**Why.** Commands read your own caches where a tool can do that, and never write them, so no project can put anything into another project's builds. Omega tells these tools to use `~/.cache/omega/builds/<project>` (in `$XDG_CACHE_HOME/omega/builds` where that is set):
+
+| For | Tools |
+| --- | --- |
+| JavaScript | pnpm, Yarn 2 and later, Corepack, Deno, Playwright, Puppeteer, Cypress, Electron |
+| Python | uv, pip, Poetry, pre-commit |
+| Java | Maven, Gradle |
+| C and C++ | ccache, sccache |
+| Others | Go, Cargo, Zig, NuGet, Composer, Bundler |
+
+A project in a folder for temporary files, such as `/tmp`, keeps these caches only as long as the chat.
+
+**Fix.** A variable that you set for commands yourself, for example in your shell's start files, stands. `omega doctor` names the folder and its size. Omega does not delete anything there. You can delete it at any time, best while no chat is open.
+
+**Related:** [Build caches](../../chat/sandbox-and-safety.md#build-caches)
+
+## `omega: "<path>" is outside the places this command may write …`
+
+**What you see** at the end of the output of a command that failed in a chat.
+
+**Why.** Commands write in the project, in `$TMPDIR` and in the [project's folder for build caches](../../chat/sandbox-and-safety.md#build-caches).
+
+**Fix.** Run it in a terminal of your own. That is needed for:
+
+- the very first `dotnet` command on a computer, which sets .NET up in your home folder;
+- `pnpm add` in a project whose packages you installed with pnpm yourself: pnpm puts a new package only into the store it began with;
+- a Python version that uv has to download, when uv has downloaded others for you already: run `uv python install` for it;
+- programs for your home folder, as with `cargo install`, `go install` or `npm install -g`.
+
+**Related:** [The sandbox](../../chat/sandbox-and-safety.md#the-sandbox)
 
 ## `Sandbox network 'none' cannot be enforced for a local command on this host, so the command was refused: <reason>`
 
@@ -462,7 +517,7 @@ export async function main(root: string) {
 
 <details><summary>Source</summary>
 
-The plan per host and the Linux probe (`packages/core/src/sandbox-network-confinement.ts:167-282`), the message (`packages/core/src/sandbox-network-confinement.ts:323-326`), the measured settings and the fix (`packages/core/src/sandbox-network-fix.ts:48-225`), and the check before spawning (`packages/core/src/sandbox.ts:928-931`).
+The plan per host and the Linux probe (`packages/core/src/sandbox-network-confinement.ts:168-283`), the message (`packages/core/src/sandbox-network-confinement.ts:327-330`), the measured settings and the fix (`packages/core/src/sandbox-network-fix.ts:48-225`), and the check before spawning (`packages/core/src/sandbox.ts:1157-1160`).
 
 </details>
 
@@ -474,13 +529,31 @@ The plan per host and the Linux probe (`packages/core/src/sandbox-network-confin
 SandboxProtectedPathMutationError: Sandbox anti-leak policy detected command mutation of protected path: tests (the command ran and exited 0; reverted to its contents before the command)
 ```
 
-**Why.** `antiLeak.readOnlyPaths` may be read and run but not written. Without shell confinement the sandbox cannot stop the write, so it copies the paths before each command and puts them back after it, then throws so the change cannot pass unnoticed. The error's `commandResult` holds what the command returned, and `reverted` is `true`.
+**Why.** `antiLeak.readOnlyPaths` may be read and run but not written. Without shell confinement the sandbox cannot stop the write, so it copies the paths before each command and puts them back after it, once everything the command started has ended, then throws so the change cannot pass unnoticed. The error's `commandResult` holds what the command returned, and `reverted` is `true`.
 
 **Fix.** Write somewhere else: the command's output, a file outside the read-only paths, or `$TMPDIR`. If the path must change, take it out of `readOnlyPaths`. To refuse the write before it happens, set `confineShell: "auto"` on macOS or use a `docker` sandbox. [commandMutationExemptPaths and commandMutationMetadataOnlyPaths](../../components/sandbox-options.md#commandmutationexemptpaths-and-commandmutationmetadataonlypaths) runs the case.
 
 <details><summary>Source</summary>
 
-The comparison and the restore (`packages/core/src/sandbox.ts:6900-6945`, `packages/core/src/sandbox-read-only-restore.ts:99-125`).
+The comparison and the restore (`packages/core/src/sandbox.ts:7322-7390`, `packages/core/src/sandbox-read-only-restore.ts:124-232`).
+
+</details>
+
+## `Sandbox anti-leak policy cannot confirm that every process the command started has ended, …`
+
+**What you see** on Linux, from a command whose read-only paths are put back after it:
+
+```text
+SandboxProtectedPathMutationError: Sandbox anti-leak policy cannot confirm that every process the command started has ended, so one may still write protected path tests after its restore (the command ran and exited 0)
+```
+
+**Why.** Before the restore, a supervisor ends everything the command started. A process that kept forking outran it, or something killed the supervisor, so a process the command started may still write the path later. `reverted` is `false`.
+
+**Fix.** Do not leave processes running past the command. Use `confineShell: "auto"` on Linux 6.12 or later (Landlock ABI 6), where the supervisor kills everything the command started at once, or a `docker` sandbox.
+
+<details><summary>Source</summary>
+
+The supervisor (`packages/core/src/sandbox-orphan-reap.ts:642-734`) and the check after the command (`packages/core/src/sandbox.ts:8283-8302`).
 
 </details>
 
@@ -498,7 +571,7 @@ The comparison and the restore (`packages/core/src/sandbox.ts:6900-6945`, `packa
 
 <details><summary>Source</summary>
 
-The capture (`packages/core/src/sandbox-output-capture.ts:76-151`).
+The capture (`packages/core/src/sandbox-output-capture.ts:202-279`).
 
 </details>
 
@@ -535,7 +608,7 @@ export function policies(root: string): Record<"local" | "docker", SandboxPolicy
 
 <details><summary>Source</summary>
 
-`createSandbox` (`packages/core/src/sandbox.ts:6360-6381`).
+`createSandbox` (`packages/core/src/sandbox.ts:6759-6780`).
 
 </details>
 
@@ -560,7 +633,7 @@ docker version
 
 <details><summary>Source</summary>
 
-`packages/core/src/sandbox.ts:6369-6372`.
+`packages/core/src/sandbox.ts:6768-6771`.
 
 </details>
 
@@ -608,7 +681,7 @@ export async function main(stateDir: string) {
 
 <details><summary>Source</summary>
 
-`resolveLocalWorkspaceBase` (`packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:48-66`) and the default base (`packages/core/src/harness-os/sandbox/local-provider.ts:139`).
+`resolveLocalWorkspaceBase` (`packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:48-66`) and the default base (`packages/core/src/harness-os/sandbox/local-provider.ts:142`).
 
 </details>
 

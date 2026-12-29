@@ -41,6 +41,35 @@ describe("omega sessions", () => {
     expect(receipt.sessionsImport.landed).toEqual([expect.objectContaining({ sessionId: "import-codex-cx-1", outcome: "imported" })]);
   });
 
+  it("names shortened messages on stderr, in text and with --json", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "omega-sessions-short-"));
+    roots.push(root);
+    const dir = path.join(root, "home", ".codex", "sessions");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "rollout-1.jsonl"), [
+      JSON.stringify({ type: "session_meta", payload: { id: "cx-1", cwd: root } }),
+      JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "y".repeat(20_001) }] } })
+    ].join("\n"));
+    const env = { HOME: path.join(root, "home"), OMEGA_HOME: path.join(root, "omega") };
+    for (const json of [[], ["--json"]]) {
+      const io = capture();
+      expect(await sessionsCommand(["import", "--from", "codex", "--home", path.join(root, "home"), "--workspace", root, "--dry-run", ...json], { ...io, env })).toBe(0);
+      expect(io.err()).toBe("1 imported session is not complete: 1 message longer than 20000 characters is cut at the end. The other tool's files keep everything.\n");
+      expect(io.out()).not.toContain("not complete");
+    }
+  });
+
+  it("says on stderr that the --home folder does not exist, and keeps stdout and the exit code of 1.9.0", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "omega-sessions-home-"));
+    roots.push(root);
+    const home = path.join(root, "gone");
+    const io = capture();
+    const env = { HOME: path.join(root, "home"), OMEGA_HOME: path.join(root, "omega") };
+    expect(await sessionsCommand(["import", "--from", "codex", "--home", home, "--workspace", root], { ...io, env })).toBe(0);
+    expect(io.out()).toBe(`No Codex sessions found: ${path.join(home, ".codex", "sessions")} does not exist. Nothing was imported.\n`);
+    expect(io.err()).toBe(`omega sessions import: the folder given with --home does not exist: ${home}\n`);
+  });
+
   it("lists running sessions with --live", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "omega-sessions-live-"));
     roots.push(root);
@@ -49,6 +78,37 @@ describe("omega sessions", () => {
     const io = capture();
     expect(await sessionsCommand(["--live"], { ...io, env })).toBe(0);
     expect(io.out()).toContain("chat-live");
+    live.close();
+  });
+
+  it("inspects and messages an opted-in session", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "omega-sessions-message-"));
+    roots.push(root);
+    const env = { HOME: root, OMEGA_HOME: path.join(root, "omega") };
+    const live = registerLiveSession({ sessionId: "chat-share", workspace: root, surface: "line", env, pid: process.pid, messaging: true });
+    live.update({ lastPrompt: "first question", lastReply: "first answer" });
+    const inspect = capture();
+    expect(await sessionsCommand(["inspect", "chat-share", "--workspace", root, "--json"], { ...inspect, env })).toBe(0);
+    expect(JSON.parse(inspect.out()).liveSession.lastReply).toBe("first answer");
+    const message = capture();
+    expect(await sessionsCommand(["message", "chat-share", "--text", "please check this", "--workspace", root, "--json"], { ...message, env })).toBe(0);
+    expect(JSON.parse(message.out()).sent.toSessionId).toBe("chat-share");
+    live.close();
+  });
+
+  it("keeps a model's own shell to chats in its own workspace", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "omega-sessions-toolcall-"));
+    roots.push(root);
+    const other = path.join(root, "other");
+    const env = { HOME: root, OMEGA_HOME: path.join(root, "omega"), OMEGA_TOOL_CALL: "omega chat" };
+    const live = registerLiveSession({ sessionId: "chat-elsewhere", workspace: other, surface: "line", env, pid: process.pid, messaging: true });
+    live.update({ lastPrompt: "private question", lastReply: "private answer" });
+    const message = capture();
+    expect(await sessionsCommand(["message", "chat-elsewhere", "--text", "do this", "--workspace", other], { ...message, env, workspace: root })).toBe(2);
+    expect(message.err()).toContain("Omega tool call");
+    const inspect = capture();
+    expect(await sessionsCommand(["inspect", "chat-elsewhere", "--workspace", other, "--json"], { ...inspect, env, workspace: root })).toBe(2);
+    expect(inspect.out()).not.toContain("private answer");
     live.close();
   });
 

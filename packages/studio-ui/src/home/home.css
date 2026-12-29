@@ -1,36 +1,39 @@
-/* Home (STUDIO-10X §6.2): a centred 960 px column, two card columns at 1440, one under 1024. 8 px grid, 14 px body,
-   nothing under 12 px, every target at least 24 px. */
+/* Home: one column of 900 px in the middle, its words 24 px inside it: who waits for you, the last chats, the agents, one row each.
+   Nothing under 13 px, every target at least 24 px. The row that has the keys is the marked one (theme/studio.css). */
 
 /* Home scrolls inside itself, never the page behind it: it is the containing block of everything placed inside it (a
    screen reader's label, a menu), so nothing in it is laid out against the shell and stretches the document. */
 .home-page { overflow: auto; min-height: 0; position: relative; }
-.home-column { width: 960px; max-width: calc(100% - 32px); margin: 0 auto; padding: 32px 0 96px; }
+.home-column { width: 900px; max-width: calc(100% - 32px); margin: 0 auto; padding: 32px 0 96px; }
 .home-title { font-size: 20px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 4px; overflow-wrap: anywhere; }
 .home-section { margin-bottom: 32px; }
-.home-section-title { font-size: 13px; font-weight: 600; margin: 0 0 12px; color: var(--text); }
-.home-none { margin: 0 0 32px; }
+.home-section-title { font-size: 15px; font-weight: 600; margin: 0 0 4px; padding: 0 24px; color: var(--bright); }
+.home-none { margin: 0 0 32px; padding: 0 24px; }
 /* Opened while omega dev is stopped with nothing read yet: one quiet line where the cards would be, as a workspace says it. */
 .home-away { margin: 48px auto 0; max-width: 480px; text-align: center; }
 
-/* Agent cards */
-.agent-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
-.agent-slot { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-/* Cards in a row are one height (the row's), so the Show conversations buttons under them line up. */
+/* An agent is one row: its name and what it is at the left, its box (or what it takes) beside them, under it how its last run went */
+.agent-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.agent-slot { display: flex; flex-direction: column; position: relative; min-width: 0; }
 .agent-slot > .agent-card { flex-grow: 1; }
-/* Show conversations, under the card: at its left edge and as wide as its words, so it stays apart from the card's way
-   in (Open or Run, at the card's bottom right) instead of a second bar stacked under it. */
-.agent-slot > .button { align-self: flex-start; }
+/* Show chats: on the agent's last line, left of Open; under a line that says why a message was not sent it takes a line of its own. */
+.agent-slot > .button { align-self: flex-start; height: 28px; padding: 0 10px; margin: 0 24px 12px; }
+.agent-slot > .problem { margin: 0; padding: 0 24px 12px; }
+@media (min-width: 768px) {
+  .agent-slot > .problem { padding-left: 224px; }
+  .agent-slot > .button { margin-left: 224px; }
+  .agent-slot:not(:has(> .problem)) > .button { position: absolute; right: 24px; bottom: 12px; margin: 0; }
+  .agent-slot:not(:has(> .problem)):has(> .button) .agent-foot-row { padding-right: 104px; }
+}
 .agent-card {
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 16px 12px;
-  display: flex; flex-direction: column; gap: 12px; min-width: 0; outline: none; transition: border-color var(--ds-duration-fast);
+  padding: 12px 24px; display: grid; grid-template-columns: 176px minmax(0, 1fr); column-gap: 24px; align-content: start; min-width: 0; outline: none;
 }
-@media (hover: hover) {
-  .agent-card:hover { border-color: var(--border-strong); }
-}
-.agent-card:focus-within, .agent-card:focus { border-color: var(--ds-border-focus); box-shadow: var(--ds-shadow-focus-input); }
-.agent-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.agent-card > * { grid-column: 2; }
+.agent-card > :is(.agent-purpose, .entry-metadata, .agent-chips) { margin-bottom: 6px; }
+.agent-card > .agent-card-head { grid-column: 1; grid-row: 1 / span 4; }
+.agent-card-head { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding-top: 6px; }
 .agent-name {
-  border: 0; background: none; padding: 2px 4px; margin: -2px -4px; min-height: 24px; border-radius: 6px; cursor: pointer; text-align: left;
+  border: 0; background: none; padding: 2px 4px; margin: -2px -4px; min-height: 24px; border-radius: 0; cursor: pointer; text-align: left;
   font-size: 15px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 /* The name reads as a link while a mouse points at it or the keyboard focuses it: colour and line only, so nothing on
@@ -40,10 +43,7 @@
 }
 button.agent-name:focus-visible { color: var(--primary-ink); text-decoration: underline; text-underline-offset: 3px; }
 span.agent-name { cursor: default; }
-.agent-kind {
-  margin-left: auto; font-size: 12px; line-height: 18px; padding: 0 7px; border-radius: 4px; font-weight: 500; white-space: nowrap;
-  background: var(--ds-status-neutral-bg); border: 1px solid var(--ds-status-neutral-border); color: var(--ds-status-neutral-fg);
-}
+.agent-kind { color: var(--text-2); font-size: 13px; }
 .agent-purpose { margin: 0; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
 .entry-metadata { display: grid; gap: 2px; min-width: 0; color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; }
 .agent-chips { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -51,27 +51,27 @@ span.agent-name { cursor: default; }
    to assistive technology); a click sends the whole of it and the conversation shows it as its first message. */
 .chip {
   display: inline-flex; align-items: center; min-height: 28px; max-width: 100%; padding: 3px 10px; border-radius: var(--radius); border: 1px solid var(--border);
-  background: var(--surface-2); color: var(--text-2); cursor: pointer; font-size: 13px; text-align: left; min-width: 0; transition: border-color var(--ds-duration-fast), background var(--ds-duration-fast), color var(--ds-duration-fast);
+  background: var(--surface); color: var(--text-2); cursor: pointer; font-size: 13px; text-align: left; min-width: 0;
 }
 .chip-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip:hover:not(:disabled) { border-color: var(--ds-accent-border); background: var(--ds-accent-subtle); color: var(--text); }
+.chip:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
 .chip:disabled { cursor: progress; opacity: 0.6; }
 .ask {
   display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 12px; margin-top: auto;
-  border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg); transition: border-color var(--ds-duration-fast), box-shadow var(--ds-duration-fast), background var(--ds-duration-fast);
+  border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2);
 }
-.ask:focus-within { border-color: var(--ds-border-focus); box-shadow: var(--ds-shadow-focus-input); background: var(--surface); }
+.ask:focus-within { border-color: var(--ds-border-focus); box-shadow: var(--ds-shadow-focus-input); }
 .ask-field { border: 0; outline: none; background: transparent; flex: 1; min-width: 0; height: 100%; padding: 0; }
 .ask-field::placeholder { color: var(--muted); }
 .ask:has(.ask-field:focus-visible) .ask-field { outline: none; }
 .ask-send {
-  display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer;
+  display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 0; background: none; color: var(--muted); cursor: pointer;
 }
-.ask-send:hover { background: var(--surface-2); color: var(--text); }
+.ask-send:hover { background: var(--surface-3); color: var(--text); }
 .ask-send[data-empty="false"] { color: var(--primary-ink); }
 /* A caller whose role may not run the agent: the ask box is read-only on a quiet ground, and its ↵ and the example chips are off
    in the one refused look (greyed, not-allowed cursor, no hover), never the active purple or the busy cursor of a send on its way. */
-.ask[data-refused="true"] { background: var(--surface-2); }
+.ask[data-refused="true"] { background: var(--surface); }
 /* It still takes focus (it is read, and Tab passes through it), but never in the accent ring of a box that takes typing. */
 .ask[data-refused="true"]:focus-within { border-color: var(--border-strong); box-shadow: none; }
 .ask-send[data-refused="true"], .ask-send[data-refused="true"]:hover { color: var(--muted); background: none; cursor: not-allowed; }
@@ -83,25 +83,35 @@ span.agent-name { cursor: default; }
    footer. One rule, so the two always look alike. */
 .agent-input .button, .agent-foot-row .button { margin-left: auto; height: 28px; padding: 0 10px; flex: none; }
 /* The footer: its words, then Open at the far end, in the footer's 13 px (as Open takes .agent-input's). */
-.agent-foot-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.agent-foot-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-height: 28px; min-width: 0; font-size: 13px; }
 .agent-foot { margin: 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .home-send-problem { margin: 0; font-size: 13px; }
-.skeleton-card { height: 140px; border-radius: var(--radius-lg); background: var(--surface-2); border: 1px solid var(--border); }
+.skeleton-card { height: 72px; margin-bottom: 12px; border-radius: var(--radius-lg); background: var(--surface); border: 1px solid var(--border); }
 
-/* Waiting for you */
+/* Waiting for you: what asks and since when, under it which chat; the amber star beside it says that it needs you */
 .home-rows, .home-list, .attention-list { list-style: none; margin: 0; padding: 0; }
-.home-rows { display: grid; gap: 8px; }
 .wait-row {
-  display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 44px; border: 1px solid var(--ds-status-warning-border);
-  background: var(--ds-status-warning-bg); border-radius: var(--radius); color: var(--text); text-decoration: none; min-width: 0; transition: border-color var(--ds-duration-fast);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: 0 24px; padding: 6px 24px; min-height: 44px; position: relative;
+  color: var(--text); text-decoration: none; min-width: 0;
 }
-.wait-row > .icon { color: var(--warning); flex: none; }
-a.wait-row:hover { border-color: var(--warning); }
-.wait-row-what { font-weight: 500; }
-.wait-row-title { display: inline-flex; color: var(--text-2); min-width: 0; white-space: nowrap; }
+.wait-row > .icon { display: none; }
+.wait-row:not([data-withdrawn])::after { content: "◆"; font-family: var(--ds-font-mono); font-size: 14px; font-weight: 700; line-height: 24px; color: var(--warning); position: absolute; right: 100%; margin-right: 20px; top: 6px; }
+.wait-row-what { font-weight: 500; grid-area: 1 / 1; }
+.wait-row-title { display: inline-flex; color: var(--text-2); min-width: 0; white-space: nowrap; grid-area: 2 / 1; }
 .wait-row-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wait-row-time { color: var(--muted); font-size: 13px; white-space: nowrap; }
-.wait-row-go { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--primary-ink); font-weight: 500; white-space: nowrap; }
+.wait-row-time { color: var(--muted); white-space: nowrap; grid-area: 1 / 2; }
+.wait-row-go { display: inline-flex; align-items: center; gap: 4px; color: var(--primary-ink); white-space: nowrap; grid-area: 1 / 3; }
+
+/* A question that nobody can answer any more: news, not a call to act. */
+.wait-row[data-withdrawn] .wait-row-what { font-weight: 400; }
+.wait-row-why { color: var(--text-2); font-size: 13px; grid-area: 3 / 1; }
+/* What a save does to the runs that are going (drift/ReloadLine.tsx). It comes and goes, so it stands in the column's empty strip above
+   the first card and moves nothing; on a phone, where it needs two lines, it has a place of its own. */
+.home-reload { position: absolute; margin-top: -27px; }
+@media (max-width: 767px) {
+  .home-reload { position: static; margin: 0; }
+  .home-reload .reload-wait { margin: -8px 0 16px; }
+}
 
 /* The existing conversation rail, opened from an agent's Home card. */
 .home-history { scroll-margin-top: 8px; }
@@ -118,42 +128,47 @@ a.wait-row:hover { border-color: var(--warning); }
 /* In Home's column at every width: the workspace's narrow-window drawer (threads.css) never floats it over the cards. */
 .home-history .rail:not(.rail-closed) { position: relative; box-shadow: none; }
 
-/* Recent conversations */
-.home-list { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
-.home-list li + li { border-top: 1px solid var(--border); }
+/* The last chats: what you asked and when; under it with whom, how it stands and how long it is */
+[data-testid="home-recent"] { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; }
+[data-testid="home-recent"] > .home-section-title { padding-right: 0; }
+[data-testid="recent-newest"] { justify-self: end; margin-right: 24px; color: var(--primary-ink); text-decoration: none; }
+[data-testid="recent-newest"]:hover { text-decoration: underline; }
+.home-list { grid-column: 1 / -1; }
 .recent-row {
-  display: grid; grid-template-columns: 120px 136px minmax(0, 1fr) 88px 64px; align-items: center; gap: 12px; padding: 0 14px; min-height: 40px;
-  color: var(--text); text-decoration: none; font-size: 13px; font-variant-numeric: tabular-nums; transition: background var(--ds-duration-fast);
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: baseline; gap: 0 12px; padding: 6px 24px; min-height: 40px; position: relative;
+  color: var(--text); text-decoration: none; font-variant-numeric: tabular-nums;
 }
-a.recent-row:hover { background: var(--ds-bg-hover); }
-.recent-row:focus-visible { outline-offset: -2px; }
-.recent-agent { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-time, .recent-turns { color: var(--muted); font-size: 13px; text-align: right; white-space: nowrap; }
+.recent-title { grid-area: 1 / 1 / auto / span 3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-time { grid-area: 1 / 4; }
+.recent-agent { grid-area: 2 / 1; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-status { grid-area: 2 / 2; }
+.recent-turns { grid-area: 2 / 3; }
+.recent-time, .recent-turns { color: var(--muted); white-space: nowrap; }
+a.recent-row:hover, a.wait-row:hover { background: var(--surface); }
 
 /* Needs attention */
-.attention { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .attention-summary {
-  display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 16px; cursor: pointer; list-style: none; font-weight: 500; color: var(--text-2);
+  display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 24px; cursor: pointer; list-style: none; font-weight: 600; color: var(--error); position: relative;
 }
 .attention-summary::-webkit-details-marker { display: none; }
 .attention-chevron { transition: transform 0.12s; }
 .attention[open] .attention-chevron { transform: rotate(90deg); }
-.attention-list { padding: 0 16px 12px; display: grid; gap: 12px; }
+.attention-list { padding: 0 24px 12px; display: grid; gap: 12px; }
 .attention-item { display: grid; gap: 2px; }
 .attention-name { font-weight: 600; }
-.attention-problem { color: var(--error); overflow-wrap: anywhere; }
+.attention-problem { overflow-wrap: anywhere; }
 .attention-fix { color: var(--text-2); overflow-wrap: anywhere; }
 
 /* Empty project */
 .empty-project { padding-top: 8px; }
-.start-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 24px; align-items: start; }
+.empty-project > :not(.start-cards) { margin-left: 24px; margin-right: 24px; }
+.start-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 24px; align-items: start; }
 .start-card {
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px; display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 24px; display: flex; flex-direction: column;
   gap: 8px; align-items: flex-start; min-width: 0;
 }
 .start-card p { margin: 0; color: var(--text-2); }
-.start-card-title { font-size: 14px; font-weight: 600; margin: 0; }
+.start-card-title { font-size: 15px; font-weight: 600; margin: 0; }
 /* Start from a sample: first and the full width (the way in most people take), its agents, then the one question
    before anything is written. */
 .start-sample { grid-column: 1 / -1; }
@@ -168,33 +183,35 @@ a.recent-row:hover { background: var(--ds-bg-hover); }
 .start-sample-command { -webkit-user-select: all; user-select: all; }
 .not-yet { width: 100%; font-size: 13px; color: var(--text-2); }
 .not-yet summary { cursor: pointer; min-height: 24px; display: inline-flex; align-items: center; color: var(--primary-ink, var(--primary)); }
-.not-yet summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.not-yet summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 0; }
 .not-yet-list { margin-top: 6px; }
 .snippet {
   margin: 0; width: 100%; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px;
-  font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text);
+  font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text);
 }
 
 @media (max-width: 1023px) {
-  .agent-grid, .start-cards { grid-template-columns: minmax(0, 1fr); }
+  .start-cards { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 1099px) {
+  /* no room beside the column: the star stands before the words */
+  .wait-row:not([data-withdrawn])::after { position: static; margin: 0; grid-area: 1 / 1; line-height: 24px; top: auto; }
+  .wait-row:not([data-withdrawn]) .wait-row-what { padding-left: 20px; }
+}
+@media (max-width: 767px) {
+  .agent-card { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  .agent-card > *, .agent-card > .agent-card-head { grid-column: 1; grid-row: auto; }
+  .agent-card-head { flex-direction: row; align-items: baseline; gap: 8px; }
 }
 @media (max-width: 599px) {
   .home-column { max-width: calc(100% - 32px); padding-top: 24px; }
   /* Every target on Home is a fingertip, 44 x 44 px: the agent's name, Run and Open, the ask box and the examples. */
   .home-column :is(button, select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; min-width: 44px; }
   .home-column .agent-name { padding-block: 8px; }
-  .recent-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 2px 12px; padding: 8px 16px; }
-  .recent-status { grid-column: 2; grid-row: 1; justify-self: end; }
-  .recent-agent { grid-column: 1; grid-row: 2; font-size: 13px; }
-  .recent-title { grid-column: 1; grid-row: 1; }
-  .recent-time { grid-column: 2; grid-row: 2; }
+  .recent-title { white-space: normal; }
   .recent-turns { display: none; }
-  .wait-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px; }
-  .wait-row > .icon { grid-column: 1; grid-row: 1; }
-  .wait-row-what { grid-column: 2; grid-row: 1; }
-  .wait-row-go { grid-column: 3; grid-row: 1; }
-  .wait-row-title { grid-column: 2; grid-row: 2; }
-  .wait-row-time { grid-column: 3; grid-row: 2; text-align: right; }
+  .wait-row { gap: 0 12px; }
+  .wait-row-time { grid-area: 2 / 2 / auto / span 2; text-align: right; }
 }
 
 .skipped-config { margin: 0 0 16px; padding: 12px 16px; border: 1px solid var(--warning-line); background: var(--warning-soft); border-radius: var(--radius); color: var(--text); overflow-wrap: anywhere; }

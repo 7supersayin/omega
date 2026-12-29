@@ -44,7 +44,7 @@ export async function runOnce(storePath: string) {
       id: "release-bot", // (4)
       name: "Release bot",
       instructions: "Deploy what you are asked to, and report what happened.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [deploy]
     },
     "Deploy 2.4.0 to production.",
@@ -95,7 +95,7 @@ The controller finds a grant by tool name, so one tool's grant also covers a sam
 
 <details><summary>Source</summary>
 
-The controller approves a covered call and queues the rest (`packages/core/src/permissions.ts:755-788`), and `FilePermissionStore` rewrites its file on each change (`packages/core/src/permissions.ts:606-615`). The CLI's default store is `packages/cli/src/permissions-command.ts:63`, and `grants` lists only active grants (`packages/cli/src/permissions-command.ts:83-92`). The controller looks up a call's grants by `toolName` (`activeGrantForToolApproval`, `packages/core/src/permissions.ts:737-749`); no file under `packages/cli/src` calls it or `createPermissionApprovalHandler`.
+The controller approves a covered call and queues the rest (`packages/core/src/permissions.ts:755-788`), and `FilePermissionStore` rewrites its file on each change (`packages/core/src/permissions.ts:606-615`). The CLI's default store is `packages/cli/src/permissions-command.ts:64`, and `grants` lists only active grants (`packages/cli/src/permissions-command.ts:84-93`). The controller looks up a call's grants by `toolName` (`activeGrantForToolApproval`, `packages/core/src/permissions.ts:737-749`); no file under `packages/cli/src` calls it or `createPermissionApprovalHandler`.
 
 </details>
 
@@ -155,7 +155,7 @@ export async function main(preActionAuthorizer: OmegaPreActionAuthorizer = polic
     {
       name: "Refund desk",
       instructions: "Help with orders.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [lookupOrder, issueRefund, deleteOrder]
     },
     "Refund A-1 and A-2, then delete A-3.",
@@ -178,7 +178,7 @@ A refused call's result is `ok: false` with `content: { error: "pre-action autho
 
 <details><summary>Source</summary>
 
-The runtime asks the authorizer after approval and before the syscall table (`packages/core/src/runtime.ts:7025-7066`). The default-deny and composition rules are in `packages/core/src/pre-action-authorization.ts:80-166`.
+The runtime asks the authorizer after approval and before the syscall table (`packages/core/src/runtime.ts:7165-7206`). The default-deny and composition rules are in `packages/core/src/pre-action-authorization.ts:80-166`.
 
 </details>
 
@@ -213,7 +213,7 @@ export async function main(root: string, askPerson: AskPerson) {
     {
       name: "Shell helper",
       instructions: "Run the commands you are asked to.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [runShell]
     },
     "Say hello, fetch the status page, then run the saved command.",
@@ -248,6 +248,6 @@ The guard reads the whole line, so `curl` after `&&` is refused like `curl` alon
 
 <details><summary>Source</summary>
 
-`inspectCommand` runs the same checks as `run` without spawning (`packages/core/src/sandbox.ts:758-782`), and reports what the guard could not resolve (`packages/core/src/types.ts:1893-1904`). It is optional on the interface (`packages/core/src/types.ts:2359-2365`), and of the sandboxes in `@omega/core`, `LocalSandbox`, `DockerSandbox` and `RemoteSandbox` implement it (`packages/core/src/sandbox.ts:549`, `packages/core/src/sandbox.ts:1737`). The runtime's tool loop does not call it.
+`inspectCommand` runs the same checks as `run` without spawning (`packages/core/src/sandbox.ts:932-960`), and reports what the guard could not resolve (`packages/core/src/types.ts:1919-1930`). It is optional on the interface (`packages/core/src/types.ts:2394-2400`), and of the sandboxes in `@omega/core`, `LocalSandbox`, `DockerSandbox` and `RemoteSandbox` implement it (`packages/core/src/sandbox.ts:687`, `packages/core/src/sandbox.ts:1986`). The runtime's tool loop does not call it.
 
 </details>

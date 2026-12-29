@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { Writable } from "node:stream";
+import { describe, expect, it, vi } from "vitest";
 import {
   KEYBOARD_ENHANCE_DISABLE,
   KEYBOARD_ENHANCE_ENABLE,
+  writeTtyControlSequence,
   consumeKeyboardEnhanceRestore,
   createPasteDecoder,
   createTerminalReplyFilter,
@@ -11,6 +13,7 @@ import {
   isKeyboardEnhanceActive,
   isKittyKeyReleaseSequence,
   TERMINAL_REPLY_WINDOW_MS,
+  writeBehindQueue,
   type TerminalInputEvent,
 } from "./terminal-input.js";
 
@@ -210,14 +213,23 @@ describe("submit disambiguation — Enter behaves the same typed or coalesced", 
 
   it("an unbracketed MULTI-line chunk is a paste, not a submit", () => {
     expect(drive(["line one\nline two"])).toEqual([
-      { kind: "paste", text: "line one\nline two" }
+      { kind: "paste", text: "line one\nline two", unmarked: true }
     ]);
+  });
+
+  it("several lines without a mark are never sent, also when this terminal has marked a paste before", () => {
+    const marked = "\x1b[200~a\rb\x1b[201~";
+    const paste = { kind: "paste", text: "a\nb" };
+    // `paste-buffer` of tmux marks nothing, and Cmd+V in the same tmux does.
+    expect(drive([marked, "one\rtwo\rthree"])).toEqual([paste, { kind: "paste", text: "one\ntwo\nthree", unmarked: true }]);
+    // Lines beside a mark belong to that paste.
+    expect(drive([marked, "say hello\rbye\x1b[201~"])).toEqual([paste, { kind: "paste", text: "say hello\nbye" }]);
   });
 
   it("an unbracketed multi-line chunk ending in a break is still a paste", () => {
     const events = drive(["line one\nline two\n"]);
     expect(events.some((e) => e.kind === "submit")).toBe(false);
-    expect(events).toEqual([{ kind: "paste", text: "line one\nline two\n" }]);
+    expect(events).toEqual([{ kind: "paste", text: "line one\nline two\n", unmarked: true }]);
   });
 
   it("control chords are never reinterpreted", () => {
@@ -323,6 +335,19 @@ describe("composer newline sequences — Shift+Enter / Alt+Enter must never subm
 
   it("plain Enter still submits", () => {
     expect(drive(["\r"])).toEqual([{ kind: "submit" }]);
+  });
+});
+
+describe("terminal control writes", () => {
+  it("flushes masked output before writing a control sequence", () => {
+    let flushes = 0;
+    const writes: string[] = [];
+    writeTtyControlSequence({
+      flushPendingOutput: () => { flushes += 1; },
+      write: (value) => { writes.push(value); },
+    }, "\x1b[?2004h");
+    expect(flushes).toBe(1);
+    expect(writes).toEqual(["\x1b[?2004h"]);
   });
 });
 
@@ -448,5 +473,47 @@ describe("X12 — a late answer to the background query never reaches a key hand
     const filter = createTerminalReplyFilter({ now: () => t });
     t = 1_000 + TERMINAL_REPLY_WINDOW_MS - 1;
     expect(filter.filter(`${ESC}]`)).toBeUndefined();
+  });
+});
+
+describe("a sequence for the terminal while a picture is still on its way", () => {
+  it("goes behind the picture, past the wrapper, and only while something is held back", async () => {
+    const written: string[] = [];
+    const go: (() => void)[] = [];
+    const slow = new Writable({
+      decodeStrings: false,
+      write: (chunk: string, _encoding, done) => {
+        go.push(() => { written.push(chunk); done(); });
+      },
+    });
+    const atExit = vi.fn();
+    const before = process.listenerCount("exit");
+    expect(writeBehindQueue(slow, "[mouse on]", atExit)).toBe(false);
+    slow.write("[picture]");
+    const wrapped = vi.fn();
+    slow.write = wrapped as never; // the look for keys
+    expect(writeBehindQueue(slow, "[mouse on]", atExit)).toBe(true);
+    expect(process.listenerCount("exit")).toBe(before + 1); // a program that ends now still writes it
+    go.shift()!();
+    await vi.waitFor(() => expect(go).toHaveLength(1));
+    go.shift()!();
+    await vi.waitFor(() => expect(process.listenerCount("exit")).toBe(before));
+    expect(written).toEqual(["[picture]", "[mouse on]"]);
+    expect(wrapped).not.toHaveBeenCalled();
+    expect(atExit).not.toHaveBeenCalled();
+  });
+
+  it("goes out directly while the program is ending: what waits then never reaches the terminal", () => {
+    const stuck = new Writable({ write: () => {} });
+    stuck.write("[picture]");
+    const ending = process as { _exiting?: boolean };
+    const before = process.listenerCount("exit");
+    ending._exiting = true;
+    try {
+      expect(writeBehindQueue(stuck, "[mouse off]", () => {})).toBe(false);
+    } finally {
+      ending._exiting = false;
+    }
+    expect(process.listenerCount("exit")).toBe(before);
   });
 });

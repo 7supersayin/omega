@@ -17,7 +17,7 @@ export interface VendorProfile {
    */
   readonly authKind?: "adc" | "subscription";
   /** Additional API-key env var aliases checked after `apiKeyEnv` (e.g. `ANTHROPIC_AUTH_TOKEN`). */
-  readonly apiKeyEnvAliases?: readonly string[];
+  readonly apiKeyEnvAliases?: readonly string[]; /** The alias other programs set too: see {@link vendorsByEnvKey}. */ readonly sharedKeyEnv?: string;
   readonly modelEnv: string;
   readonly kind: "anthropic" | "openai-responses" | "openai-compatible" | "vertex";
   /** Base URL for `openai-compatible` vendors (the chat-completions endpoint). */
@@ -31,7 +31,7 @@ export interface VendorProfile {
 export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   anthropic: {
     label: "Anthropic (Claude)",
-    defaultModel: "claude-opus-5-5",
+    defaultModel: "claude-opus-5-6",
     apiKeyEnv: "ANTHROPIC_API_KEY",
     apiKeyEnvAliases: ["ANTHROPIC_AUTH_TOKEN"],
     modelEnv: "OMEGA_ANTHROPIC_MODEL",
@@ -40,7 +40,7 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   },
   openai: {
     label: "OpenAI",
-    defaultModel: "gpt-4o",
+    defaultModel: "gpt-6.2-sol",
     apiKeyEnv: "OPENAI_API_KEY",
     modelEnv: "OMEGA_OPENAI_MODEL",
     kind: "openai-responses",
@@ -48,7 +48,7 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   },
   "openai-chatgpt": {
     label: "ChatGPT subscription (token sharing)",
-    defaultModel: "gpt-5.6-terra",
+    defaultModel: "gpt-6-luna",
     apiKeyEnv: "OPENAI_API_KEY",
     modelEnv: "OMEGA_OPENAI_MODEL",
     kind: "openai-responses",
@@ -58,7 +58,7 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   google: {
     label: "Google (Gemini)",
     defaultModel: "gemini-3.5-flash-lite",
-    apiKeyEnv: "GEMINI_API_KEY",
+    apiKeyEnv: "GEMINI_API_KEY", apiKeyEnvAliases: ["GOOGLE_API_KEY"], sharedKeyEnv: "GOOGLE_API_KEY",
     modelEnv: "OMEGA_GOOGLE_MODEL",
     kind: "openai-compatible",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -74,7 +74,7 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   },
   openrouter: {
     label: "OpenRouter",
-    defaultModel: "openai/gpt-4o-mini",
+    defaultModel: "openai/gpt-6-luna",
     apiKeyEnv: "OPENROUTER_API_KEY",
     modelEnv: "OMEGA_OPENROUTER_MODEL",
     kind: "openai-compatible",
@@ -82,7 +82,7 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   },
   poe: {
     label: "Poe",
-    defaultModel: "Claude-Sonnet-4.5",
+    defaultModel: "claude-sonnet-5.5",
     apiKeyEnv: "POE_API_KEY",
     modelEnv: "OMEGA_POE_MODEL",
     kind: "openai-compatible",
@@ -115,7 +115,7 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   },
   qwen: {
     label: "Qwen (Alibaba)",
-    defaultModel: "qwen-max",
+    defaultModel: "qwen4-max",
     apiKeyEnv: "DASHSCOPE_API_KEY",
     modelEnv: "OMEGA_QWEN_MODEL",
     kind: "openai-compatible",
@@ -133,7 +133,7 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   },
   zai: {
     label: "Z.AI (GLM)",
-    defaultModel: "glm-4.6",
+    defaultModel: "glm-5.3-flashx",
     apiKeyEnv: "ZAI_API_KEY",
     modelEnv: "OMEGA_ZAI_MODEL",
     kind: "openai-compatible",
@@ -292,7 +292,7 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   clova: {
     label: "Naver CLOVA Studio",
     defaultModel: "HCX-005",
-    apiKeyEnv: "CLOVASTUDIO_API_KEY",
+    apiKeyEnv: "CLOVASTUDIO_API_KEY", apiKeyEnvAliases: ["CLOVA_API_KEY"],
     modelEnv: "OMEGA_CLOVA_MODEL",
     kind: "openai-compatible",
     baseUrl: "https://clovastudio.stream.ntruss.com/v1/openai",
@@ -316,7 +316,7 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   },
   apertis: {
     label: "Apertis",
-    defaultModel: "gpt-4o-mini",
+    defaultModel: "gpt-6-luna",
     apiKeyEnv: "APERTIS_API_KEY",
     modelEnv: "OMEGA_APERTIS_MODEL",
     kind: "openai-compatible",
@@ -324,7 +324,7 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   },
   doubleword: {
     label: "Doubleword",
-    defaultModel: "openai/gpt-oss-20b",
+    defaultModel: "deepseek-ai/DeepSeek-V4-Flash-0731",
     apiKeyEnv: "DOUBLEWORD_API_KEY",
     modelEnv: "OMEGA_DOUBLEWORD_MODEL",
     kind: "openai-compatible",
@@ -332,7 +332,10 @@ export const VENDOR_PROFILES: Record<ConnectVendor, VendorProfile> = {
   },
   "github-copilot": {
     label: "GitHub Copilot",
-    defaultModel: "gpt-4o",
+    // For an account whose list can not be read. The newest model that every paid plan has, that is not kept off for companies at first, and
+    // that answers at the address of the chat:
+    // docs.github.com/en/copilot/reference/ai-models/supported-models, read 2026-12-26.
+    defaultModel: "claude-sonnet-5.6",
     apiKeyEnv: "GITHUB_TOKEN",
     modelEnv: "OMEGA_GITHUB_COPILOT_MODEL",
     kind: "openai-compatible",
@@ -442,12 +445,12 @@ export function vendorApiKeyEnvNames(vendor: ConnectVendor): readonly string[] {
 export function vendorEnvApiKey(
   vendor: ConnectVendor,
   env: Readonly<Record<string, string | undefined>>
-): { readonly envVar: string; readonly value: string } | undefined {
+): { readonly envVar: string; readonly value: string; readonly shared?: true } | undefined {
   for (const name of vendorApiKeyEnvNames(vendor)) {
     const raw = Object.hasOwn(env, name) ? env[name] : undefined;
     const trimmed = typeof raw === "string" ? raw.trim() : "";
     if (trimmed.length > 0) {
-      return { envVar: name, value: trimmed };
+      return { envVar: name, value: trimmed, ...(name === VENDOR_PROFILES[vendor].sharedKeyEnv ? { shared: true as const } : {}) };
     }
   }
   return undefined;
@@ -455,7 +458,7 @@ export function vendorEnvApiKey(
 
 /** Normalize an Anthropic base URL so `AnthropicMessagesProvider` appends `/v1/messages` without double `/v1`. */
 export function normalizeAnthropicBaseUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/u, "");
+  const trimmed = withoutTrailingSlashes(raw.trim());
   return trimmed.replace(/\/v1(?:\/messages)?$/iu, "");
 }
 
@@ -468,3 +471,42 @@ export function anthropicBaseUrlFromEnv(
   if (trimmed.length === 0) return undefined;
   return normalizeAnthropicBaseUrl(trimmed);
 }
+
+/**
+ * The vendors in the order a chat that names none looks for a key in the environment. `GOOGLE_API_KEY` may belong to Maps
+ * or another Google service, so a vendor found only through such a shared name comes last: it never takes the place of
+ * another provider. For the same reason every key or sign-in saved for the vendor itself (`saved`) is used before it.
+ */
+export function vendorsByEnvKey(env: Readonly<Record<string, string | undefined>>, saved?: { has(vendor: ConnectVendor): boolean }): readonly ConnectVendor[] {
+  const last = CONNECT_VENDORS.filter((vendor) => saved?.has(vendor) !== true && vendorEnvApiKey(vendor, env)?.shared === true);
+  return last.length === 0 ? CONNECT_VENDORS : [...CONNECT_VENDORS.filter((vendor) => !last.includes(vendor)), ...last];
+}
+
+/**
+ * The host of each vendor's own service, and of the Future AGI gateway. Of an address with a part to fill in
+ * (`https://{resource}.openai.azure.com`) it is what follows that part. A server on the person's own computer is nobody's.
+ */
+const VENDOR_HOSTS: readonly (readonly [host: string, vendor: ConnectVendor | "gateway"])[] = [
+  ["futureagi.com", "gateway"],
+  ["api.openai.com", "openai"],
+  ["api.anthropic.com", "anthropic"],
+  ...(Object.entries(VENDOR_PROFILES) as [ConnectVendor, VendorProfile][]).flatMap(([vendor, { baseUrl, keyless }]) => {
+    const host = keyless === true ? undefined : /^https:\/\/(?:[^/]*\}\.)?([^/:{}]+)/u.exec(baseUrl ?? "")?.[1];
+    return host === undefined ? [] : [[host, vendor] as const];
+  })
+];
+
+/** The vendor whose own service answers at `address`, also at a name under its host (`eu.api.openai.com`); `gateway` is Future AGI. */
+export function vendorAtAddress(address: string | undefined): ConnectVendor | "gateway" | undefined {
+  if (address === undefined) return undefined;
+  // Read as a request reads it: `https:host` and `https:/host` go to that host too. OLLAMA_HOST can be a bare host with a port.
+  const web = URL.canParse(address) && /^https?:$/u.test(new URL(address).protocol);
+  const url = web ? address : `https://${address}`;
+  if (!URL.canParse(url)) return undefined;
+  const host = new URL(url).hostname.toLowerCase().replace(/\.+$/u, "");
+  return VENDOR_HOSTS.find(([own]) => host === own || host.endsWith(`.${own}`))?.[1];
+}
+
+// Imported last (hoisted) so the lines above keep their numbers (docs cite them). edge-runs.ts imports nothing, so the
+// startup paths that reach this file (chat/help-text.ts, chat/tui/fast-boot.tsx) still load no @omega/core.
+import { withoutTrailingSlashes } from "../edge-runs.js";

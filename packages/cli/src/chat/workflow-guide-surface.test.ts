@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ChatSlashRegistry } from "../chat-slash-registry.js";
 import {
@@ -114,6 +117,41 @@ describe("workflow guide surface", () => {
     });
     expect(parsed.workflowGuide.acceptance.join(" ")).toContain("without leaving chat");
     expect(parsed.workflowGuide.acceptance.join(" ")).toContain("omega-chat-diff-review/v0");
+  });
+
+  const firstTaskIn = async (files: readonly string[], folders: readonly string[] = []): Promise<string> => {
+    const workspaceRoot = mkdtempSync(path.join(tmpdir(), "omega-first-task-guide-"));
+    onTestFinished(() => rmSync(workspaceRoot, { recursive: true, force: true }));
+    for (const folder of folders) mkdirSync(path.join(workspaceRoot, folder));
+    for (const file of files) writeFileSync(path.join(workspaceRoot, file), "fixture\n");
+    const out = capture();
+    const registry = new ChatSlashRegistry<undefined>();
+    registry.register(createWorkflowGuideSlashCommand({ io: { stdout: out.stdout }, json: false, workspaceRoot }));
+    await expect(registry.dispatch("/first-task", undefined)).resolves.toBe(true);
+    return out.text();
+  };
+
+  it("/first-task in a folder of documents offers starter tasks for its files", async () => {
+    const text = await firstTaskIn(["brief.pdf", "budget.xlsx", "actuals.csv", "notes.md"]);
+    expect(text).toContain("workflow: first-task");
+    expect(text).toContain("starter tasks:");
+    expect(text).toContain("1 PDF → compare them in one table — shows the plan first");
+    expect(text).toContain("2 spreadsheets → merge + summary sheet — shows the plan first");
+    expect(text).toContain("1 note → turn them into a weekly report — shows the plan first");
+  });
+
+  it.each([
+    ["a git repo of code", ["package.json", "index.ts", "README.md"], [".git", "src"]],
+    ["a git repo of documents", ["README.md", "guide.md"], [".git"]],
+    ["a code folder without git", ["main.py", "util.py", "README.md"], []],
+    ["an empty folder", [], []]
+  ])("/first-task in %s shows the coding guide", async (_name, files, folders) => {
+    const text = await firstTaskIn(files, folders);
+    expect(text).toContain("workflow: context-to-diff");
+    expect(text).toContain("First coding task");
+    expect(text).toContain("write gate     file writes are apply/reject reviewed before landing");
+    expect(text).not.toContain("starter tasks:");
+    expect(text).not.toContain("spreadsheet");
   });
 
   it("supports list and alias forms in human and JSON modes", async () => {
@@ -420,7 +458,7 @@ describe("workflow guide surface", () => {
       "           $OMEGA_HOME/workflows/<name>.workflow.json (default ~/.omega),",
       "           as the JSON that `omega workflow run` accepts; /exit and start",
       "           omega chat again to register /<name>",
-      "  Run      /<name> [input] prints \"Started background workflow bg-1: ...\"",
+      "  Run      /<name> [input] starts it in the background; /tasks has its id",
       "  Follow   /task bg-1 shows steps and errors; /tasks lists every task",
       "  Approve  /workflow-approve bg-1 [--reject --reason <why>] decides one wait;",
       "           with several waits, /task bg-1 lists them: add --approval <id>",

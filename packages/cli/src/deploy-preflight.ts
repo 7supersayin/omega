@@ -14,7 +14,7 @@ import {
   directoryExclusion
 } from "@omega/agent-server";
 import { regionalControlPlane } from "./deploy-region.js";
-import { regExpTest } from "./own-fields.js";
+import { regExpReplace, regExpTest } from "./own-fields.js"; import { ANY_KEY, SURE_KEY } from "./secret-key-starts.js";
 
 export const OMEGA_DEPLOY_PREFLIGHT_SCHEMA = "omega-deploy-preflight/v1" as const;
 
@@ -60,8 +60,33 @@ const CANONICAL_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const SECRET_KEY_NAME_RE =
   /(?:secret|api[_-]?key|access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|signing[_-]?key|client[_-]?secret|jwt[_-]?secret|password|passwd|db[_-]?pass(?:word)?|webhook[_-]?secret|bearer[_-]?token|session[_-]?secret|encryption[_-]?key|master[_-]?key)/i;
 
-const PLACEHOLDER_VALUE_RE =
-  /^(?:\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|<[^>]+>|\{\{[^}]+\}\}|\[?REDACTED\]?|changeme|placeholder|example(?:[_-].*)?|your[_-].*|xxx+|none|null|undefined|true|false)$/i;
+// Code or a template that fills a value in, which is no value itself: `{pw}`, `{os.environ["PW"]}`, `${PW}`, `{{pw}}`,
+// `$PW`, `%s`, `%(pw)s`, `<password>` and `"+pw+"`. `${PW:-text}` is not one of them, since the text is a value.
+const NAME = String.raw`\\?["'][\w.-]{1,64}\\?["']`;
+const CODE = String.raw`(?:[\w$.?!()[\]]|\[${NAME}\]|(?:get|getenv|env)\(${NAME}\)){0,200}`;
+const PLACEHOLDERS = [
+  String.raw`\$?\{(?:\d{0,2}|[A-Za-z_$]${CODE}(?::?-|:\?[\w.-]{0,64})?)\}`,
+  String.raw`\$?\{\{[A-Za-z_$][\w$.]{0,200}\}\}`,
+  String.raw`\$[A-Za-z_]\w{0,200}`,
+  String.raw`%(?:\([\w.-]{1,64}\))?s`,
+  String.raw`<[A-Za-z_][\w.-]{0,64}>`,
+  String.raw`["'\x60]\+[A-Za-z_$]${CODE}\+["'\x60]`,
+].join("|");
+// A setting read from the environment, with an empty default at most: `os.environ["KEY"]`, `os.getenv("KEY", "")`, `process.env.KEY`.
+const ENV_LOOKUP = String.raw`(?:os\.environ(?:\.get)?|os\.getenv|process\.env)(?:\[${NAME}\]|\(${NAME}(?:,[ \t]*(?:""|''|None))?\)|\.\w{1,128})!?(?:[ \t]*(?:\|\||\?\?|or)[ \t]*(?:""|''))?`;
+
+const PLACEHOLDER_VALUE_RE = new RegExp(
+  String.raw`^(?:(?:${PLACEHOLDERS}){1,16}|os\.environ\/\w{1,128}|\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|<[^>]+>|\{\{[^}]+\}\}|\[?REDACTED\]?|changeme|placeholder|example(?:[_-].*)?|your[_-].*|xxx+|none|null|undefined|true|false)$`,
+  "i"
+);
+
+// A connection URI with a password, unless the password is placeholders only. The user name may be a shell variable with a
+// default (`${DB_USER:-app}`), and a second `@` means that the password goes on after the placeholders.
+const URI_USER = String.raw`(?:[^/\s:@]*\$\{\w{1,128}:[-?][^{}\s/:@]*\}){0,8}[^/\s:@]*`;
+const URI_PASSWORD = new RegExp(
+  String.raw`\b(?:https?|postgres(?:ql)?|rediss?|mongodb(?:\+srv)?):\/\/(?!${URI_USER}(?::(?:${PLACEHOLDERS}){1,16})?@(?![^/\s@"'\x60]{0,1000}@))[^/\s:@]+:[^/\s@]+@`,
+  "i",
+);
 
 const SECRET_RULES: readonly { readonly id: string; readonly pattern: RegExp; readonly detail: string }[] = [
   {
@@ -71,8 +96,8 @@ const SECRET_RULES: readonly { readonly id: string; readonly pattern: RegExp; re
   },
   {
     id: "provider_api_key",
-    pattern:
-      /\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]{16,})\b/,
+    pattern: new RegExp(
+      `${/\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]{16,})\b/.source}|${SURE_KEY}`),
     detail: "Raw cloud/model/provider credential token detected"
   },
   {
@@ -83,22 +108,57 @@ const SECRET_RULES: readonly { readonly id: string; readonly pattern: RegExp; re
   },
   {
     id: "basic_auth_connection_uri",
-    pattern: /\b(?:https?|postgres(?:ql)?|rediss?|mongodb(?:\+srv)?):\/\/[^/\s:@]+:[^/\s@]+@/i,
+    pattern: URI_PASSWORD,
     detail: "Connection URI with embedded plaintext password detected"
   },
   {
     id: "hardcoded_secret_assignment",
     pattern:
-      /(?<![A-Za-z0-9_.-])["']?[A-Za-z0-9_.-]{0,48}(?:secret|api[_-]?key|access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|signing[_-]?key|client[_-]?secret|jwt[_-]?secret|password|passwd|db[_-]?pass(?:word)?)[A-Za-z0-9_.-]{0,48}["']?[ \t]*[:=][ \t]*(['"])(?!\$\{)(?!\$[A-Za-z_])(?!<)(?!\{\{)(?!\[?REDACTED\]?)(?!changeme)(?!placeholder)(?!your[_-])[^\r\n'"]{8,}\1/i,
+      new RegExp(
+        String.raw`(?<![A-Za-z0-9_.-])["']?[A-Za-z0-9_.-]{0,48}(?:secret|api[_-]?key|access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|signing[_-]?key|client[_-]?secret|jwt[_-]?secret|password|passwd|db[_-]?pass(?:word)?)[A-Za-z0-9_.-]{0,48}["']?[ \t]*[:=][ \t]*(['"])(?!(?:(?:${PLACEHOLDERS}){1,16}|os\.environ\/\w{1,128})\1)(?!\$\{)(?!\$[A-Za-z_])(?!<)(?!\{\{)(?!\[?REDACTED\]?)(?!changeme)(?!placeholder)(?!your[_-])[^\r\n'"]{8,}\1`,
+        "i"
+      ),
     detail: "Hardcoded secret literal assignment detected"
   },
   {
     id: "unquoted_secret_assignment",
     pattern:
-      /^[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]{0,48}(?:SECRET|API_KEY|ACCESS_KEY|TOKEN|PRIVATE_KEY|PASSWORD|PASSWD)[A-Z0-9_]{0,48}[ \t]*[:=][ \t]*(?!\$\{)(?!\$[A-Za-z_])(?!<)(?!\{\{)(?!\[?REDACTED\]?)(?!changeme\b)(?!placeholder\b)(?!true\b|false\b|null\b|undefined\b|none\b)[^\s'"#;]{8,}/m,
+      new RegExp(
+        String.raw`^[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]{0,48}(?:SECRET|API_KEY|ACCESS_KEY|TOKEN|PRIVATE_KEY|PASSWORD|PASSWD)[A-Z0-9_]{0,48}[ \t]*[:=][ \t]*(?!(?:(?:${PLACEHOLDERS}){1,16}|${ENV_LOOKUP})[ \t]*[,;)]?[ \t]*(?:(?:#|\/\/).*)?$)(?!your[_-])(?!\$\{)(?!\$[A-Za-z_])(?!<)(?!\{\{)(?!\[?REDACTED\]?)(?!changeme\b)(?!placeholder\b)(?!true\b|false\b|null\b|undefined\b|none\b)[^\s'"#;]{8,}`,
+        "m"
+      ),
     detail: "Unquoted secret assignment detected"
   }
 ];
+
+type PreflightTextEncoding = "utf8" | "utf16le" | "utf16be";
+
+/**
+ * How a file is read as text: UTF-8 when its first 8 KiB has no NUL byte, UTF-16 (either byte order) when it starts with
+ * a UTF-16 byte-order mark or has the NUL bytes of UTF-16 text there, and undefined for other binary data.
+ */
+function preflightTextEncoding(content: Buffer): PreflightTextEncoding | undefined {
+  const head = content.subarray(0, 8192);
+  if (!head.includes(0)) return "utf8";
+  if (head[0] === 0xff && head[1] === 0xfe) return "utf16le";
+  if (head[0] === 0xfe && head[1] === 0xff) return "utf16be";
+  // ASCII in UTF-16 puts a NUL in every other byte: the high byte of each unit, after it (LE) or before it (BE).
+  let low = 0, high = 0;
+  for (let at = 0; at + 1 < head.length; at += 2) {
+    if (head[at] === 0) high += 1;
+    if (head[at + 1] === 0) low += 1;
+  }
+  const units = Math.floor(head.length / 2);
+  if (low * 2 > units && high * 8 < units) return "utf16le";
+  if (high * 2 > units && low * 8 < units) return "utf16be";
+  return undefined;
+}
+
+function decodePreflightText(content: Buffer, encoding: PreflightTextEncoding): string {
+  if (encoding === "utf8") return content.toString("utf8");
+  const even = content.subarray(0, content.length - (content.length % 2));
+  return (encoding === "utf16le" ? even : Buffer.from(even).swap16()).toString("utf16le");
+}
 
 function isPlaceholderSecretValue(val: string): boolean {
   const trimmed = val.trim();
@@ -207,7 +267,7 @@ function scanLargeFileChunked(
   const matchedRuleIds = new Set<string>();
   const fd = openSync(filePath, "r");
   let bytesReadTotal = 0;
-  let isBinary = false;
+  let encoding: PreflightTextEncoding | undefined;
   let carry = "";
   try {
     const buf = Buffer.allocUnsafe(STREAM_CHUNK_BYTES);
@@ -220,12 +280,11 @@ function scanLargeFileChunked(
       bytesReadTotal += n;
       if (firstChunk) {
         firstChunk = false;
-        if (slice.subarray(0, Math.min(n, 8192)).includes(0)) {
-          isBinary = true;
-        }
+        encoding = preflightTextEncoding(slice);
       }
-      if (!isBinary) {
-        const chunkText = slice.toString("utf8");
+      if (encoding !== undefined) {
+        // Chunks are an even number of bytes, so each one starts on a UTF-16 unit.
+        const chunkText = decodePreflightText(slice, encoding);
         const windowText = carry + chunkText;
         for (const rule of SECRET_RULES) {
           if (matchedRuleIds.has(rule.id)) continue;
@@ -296,6 +355,7 @@ export function scrubDeployCliText(input: string, extraSecrets: readonly string[
   for (const s of sorted) {
     if (out.includes(s)) out = out.split(s).join("[REDACTED]");
   }
+  out = regExpReplace(out, new RegExp(ANY_KEY, "g"), "[REDACTED]");
   out = out
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/g, "Bearer [REDACTED]")
@@ -452,9 +512,10 @@ export function runDeployPreflight(input: {
     digestHash.update(createHash("sha256").update(raw).digest("hex"), "utf8");
     digestHash.update("\n", "utf8");
 
-    // Skip binary files for text regex scan.
-    if (raw.includes(0)) continue;
-    const text = raw.toString("utf8");
+    // Text is read as UTF-8 or UTF-16; other binary files are not scanned.
+    const encoding = preflightTextEncoding(raw);
+    if (encoding === undefined) continue;
+    const text = decodePreflightText(raw, encoding);
     const matchedRules = new Set<string>();
     for (const rule of SECRET_RULES) {
       if (rule.pattern.test(text)) {

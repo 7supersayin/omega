@@ -33,8 +33,8 @@ const AUTOMATIC_NETWORK_CHECKS = [
   {
     what: "updateCheck",
     label: "Update check",
-    when: "omega chat launch, at most once per 24h (detached; never blocks startup)",
-    contacts: "a source checkout's own git remote (git fetch); for a Homebrew install the tap's formula on raw.githubusercontent.com, for an npm install registry.npmjs.org (a global npm install then updates itself with npm; OMEGA_NO_AUTO_UPDATE=1 stops that); or the release server you set (OMEGA_RELEASE_BASE_URL; none by default)",
+    when: "for a Homebrew or npm install each omega chat launch, and hourly while a chat is open; for the others at most once per 24h (detached; never blocks startup)",
+    contacts: "a source checkout's own git remote (git fetch); for a Homebrew install the tap's formula on raw.githubusercontent.com, for an npm install registry.npmjs.org (a global npm install then updates itself with npm; OMEGA_NO_AUTO_UPDATE=1 stops that); or the release server you set (OMEGA_RELEASE_BASE_URL; none by default); a copy from install-remote.sh asks the place it came from while its daily check is on (omega update --daily-check off stops that)",
     optOut: "OMEGA_NO_UPDATE_CHECK=1"
   },
   {
@@ -117,7 +117,7 @@ function parseArgs(input: PrivacySlashCommandInput, line: string): ParsedPrivacy
 function renderConsentChange(snapshot: LocalDiagnosticsSnapshot, value: "on" | "off"): string {
   if (value === "on") {
     return (
-      `\n  Local diagnostics: ON — crash + slow-turn samples will be recorded to your own machine only.\n` +
+      `\n  Local diagnostics: ON — the timing of each full-screen chat turn will be recorded to your own machine only.\n` +
       `    ledger: ${LOCAL_DIAGNOSTICS_RELATIVE_PATH}  (redacted at the source, HMAC-chained, never uploaded)\n` +
       `    ${snapshot.entries.length} entr${snapshot.entries.length === 1 ? "y" : "ies"} so far · /feedback export to bundle a redacted pack · /privacy diagnostics off to stop.\n`
     );
@@ -138,7 +138,7 @@ function renderPosture(input: PrivacySlashCommandInput, snapshot: LocalDiagnosti
     "",
     ...(resolveTelemetryConfig(input.env ?? process.env, { workspaceRoot: input.workspaceRoot }).enabled
       ? [
-          "  Anonymous CLI/TUI product analytics and scrubbed crash reporting are ON by default (never",
+          "  CLI/TUI product analytics and scrubbed crash reporting are ON by default (never",
           "  prompts, paths, arguments, or keys). Turn off any time: `omega telemetry off`, `OMEGA_TELEMETRY=0`, or `DO_NOT_TRACK=1`.",
           "  Model calls go only to the provider you configured."
         ]
@@ -171,7 +171,8 @@ function renderPosture(input: PrivacySlashCommandInput, snapshot: LocalDiagnosti
     `    · Diagnostics ledger       ${LOCAL_DIAGNOSTICS_RELATIVE_PATH}  — ${diagnosticsStateLabel(snapshot)}`,
     "",
     `  Local diagnostics: ${snapshot.enabled ? "ON" : "OFF"}${diagnosticsDetail(snapshot)}`,
-    "    Opt-in ledger for crash + slow-turn samples, redacted at the source and HMAC-chained on your disk.",
+    "    Opt-in ledger for the timing of each full-screen chat turn (/doctor perf reads it),",
+    "    redacted at the source and HMAC-chained on your disk.",
     "    /privacy diagnostics on     start recording locally",
     "    /privacy diagnostics off    stop",
     "    /feedback export            bundle a redacted, inspectable pack you choose to share by hand"

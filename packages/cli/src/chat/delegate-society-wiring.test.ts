@@ -18,6 +18,7 @@ import {
   DELEGATE_SOCIETY_TOOL_NAME,
   withBuiltInToolIdentity,
   type AgentSpec,
+  type JsonObject,
   type JsonValue,
   type ModelProvider,
   type RunInput,
@@ -28,6 +29,7 @@ import {
 } from "@omega/core";
 import { createMockEmergenceProvider } from "@omega/core/testing";
 import type { SocietyTree } from "../society/contract.js";
+import { helperAsksModel, type TeamWatchEvent } from "../society/member-watch.js";
 import type { SocietyMemberToolEvent, ToolCapableMemberRuntime } from "../society/tool-member-runner.js";
 import {
   createCooperativeDelegateSocietyTool,
@@ -166,6 +168,38 @@ describe("cooperative delegate_to_society wiring", () => {
     expect(turn.snapshot().admitted).toBe(32);
   });
 
+  it("tells the board once how many parts the model has cut the task into, before all of them have begun", async () => {
+    const told = async (input: JsonObject): Promise<readonly TeamWatchEvent[]> => {
+      const wiring = createDelegateSocietyWiring();
+      const events: TeamWatchEvent[] = [];
+      wiring.attachTeamWatchSink((event) => events.push(event));
+      await makeTool(wiring).execute(input, CTX);
+      return events.filter(({ kind }) => kind === "tasks");
+    };
+    const children = ["dell-xps-13", "thinkpad-x1", "hp-spectre"].map((id) => ({
+      id,
+      goal: `Look at ${id} for build auth module`,
+      role: "explore",
+      independent: true,
+      scope: [id],
+      dependsOn: [],
+      successCriterion: `exactly "${id}"`,
+    }));
+    const events = await told({ task: COMPOSITE_TASK, children });
+    expect(events).toEqual([
+      {
+        kind: "tasks",
+        at: expect.any(Number),
+        runId: expect.any(String),
+        tasks: 3,
+        about: COMPOSITE_TASK,
+        names: children.map(({ id, goal }) => ({ id, name: goal })),
+      },
+    ]);
+    // Without parts of the model's own the number is not known before.
+    expect(await told({ task: COMPOSITE_TASK })).toEqual([]);
+  });
+
   it("runs members through the read-only tool-capable runner once a member binding is attached", async () => {
     const wiring = createDelegateSocietyWiring();
     const runs: RecordedMemberRun[] = [];
@@ -256,16 +290,14 @@ describe("cooperative delegate_to_society wiring", () => {
     expect(String(after["mergedArtifact"])).toContain("MEMBER-RAN");
   });
 
-  it("keeps the parallel-wave bound on the shared core fan-out contract: default 4, env-override, fail-closed", () => {
-    // The width is single-sourced from core `fan-out-limits.ts` — the SAME contract the managed
-    // agent loop and os-daemon derive from — so the TUI can never promise a width the product
-    // cannot run. An operator override widens within the shared ceiling; an invalid one is a loud
+  it("starts with the width that was set, up to 32, and fails closed on one that is none", () => {
+    // Before a call names its parts the tool has core's default. A width that was set holds; an invalid one is a loud
     // error naming the knob, never a silent clamp.
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({})).toBe(4);
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "1" })).toBe(1);
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "16" })).toBe(16);
-    expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "32" })).toBe(32);
-    expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "33" }))
+    expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "200" })).toBe(32);
+    expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "0" }))
       .toThrowError(/OMEGA_SOCIETY_FAN_OUT_CONCURRENCY/u);
     expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "wide" }))
       .toThrowError(RangeError);
@@ -468,5 +500,50 @@ describe("cooperative delegate_to_society approval identity", () => {
       id: "a", toolName: tool.name, callId: "c", arguments: { task: "audit" }, reason: "risk",
       ...(tool.annotations !== undefined ? { annotations: tool.annotations } : {}),
     })).toBe(true);
+  });
+});
+
+describe("a large team", () => {
+  /** Ten parts whose helpers read a file and ask their model, with what the screen was given. */
+  async function tenParts(due?: () => boolean) {
+    const trees: SocietyTree[] = [];
+    let gettingReady = 0;
+    let mostAtOnce = 0;
+    const wiring = createDelegateSocietyWiring();
+    wiring.attachSocietyTreeSink((tree) => trees.push(tree), due);
+    wiring.attachTaskTreeHooks(() => createSocietyLaneTreeHooks(createSocietyLaneTree(), () => LANE_ORIGIN));
+    const runtime: ToolCapableMemberRuntime = {
+      ...makeFakeMemberRuntime([]),
+      run: async (agent, input, options) => {
+        gettingReady += 1;
+        mostAtOnce = Math.max(mostAtOnce, gettingReady);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        gettingReady -= 1;
+        helperAsksModel();
+        return makeFakeMemberRuntime([]).run(agent, input, options);
+      },
+    };
+    wiring.attachMemberBinding({ runtime, baseAgent: BASE_AGENT, tools: [READ_ONLY_TOOL], sessionId: "s", workspaceId: "w" });
+    const tool = createCooperativeDelegateSocietyTool({ provider: makeWorker(), wiring });
+    const children = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, goal: `look at place ${i}`, role: "explore", independent: true, scope: [`place-${i}`], successCriterion: 'exactly "artifact"' }));
+    const result = (await tool.execute({ task: "look at ten places", children }, CTX)) as JsonObject;
+    return { trees, mostAtOnce, result };
+  }
+
+  it("lets its helpers get ready two at a time, and all of them do their part", async () => {
+    const { mostAtOnce, result } = await tenParts();
+    expect(result["completedMemberCount"]).toBe(10);
+    expect(mostAtOnce).toBeLessThanOrEqual(2);
+  });
+
+  it("makes a tree of all helpers only when the screen looks at one, and always for the end", async () => {
+    const every = await tenParts();
+    expect(every.trees.length).toBeGreaterThan(20);
+    const never = await tenParts(() => false);
+    expect(never.trees).toHaveLength(1);
+    const [last] = never.trees;
+    expect(last?.final).toBeDefined();
+    expect(last?.totalAgents).toBe(10);
+    expect([...last!.nodes.values()].flatMap((node) => node.agents).every((agent) => agent.status === "ok")).toBe(true);
   });
 });

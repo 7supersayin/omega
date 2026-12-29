@@ -6,6 +6,7 @@ import {
   type OmegaSpeechProvider
 } from "@omega/core";
 import { loadEnvFile } from "./cli-env.js";
+import { realtimePermitted, underSpeechRules } from "./speech-rules.js";
 
 export const OMEGA_SERVE_SPEECH_PROVIDER_PROTOCOL = "omega-serve-speech-provider/v0" as const;
 export const OMEGA_SERVE_SPEECH_PROVIDER_CONFORMANCE_PROTOCOL = "omega-serve-speech-provider-conformance/v0" as const;
@@ -17,7 +18,7 @@ export interface ServeSpeechProviderSetup {
   /** `--speech-min-chunk-bytes`: live audio is joined into blocks of at least this size per request. */
   readonly minChunkBytes?: number; readonly utterance?: ServeSpeechUtteranceSetup;
   readonly credentialRef: string;
-  readonly credentialAvailable: boolean;
+  readonly credentialAvailable: boolean; /** Where and with which model it speaks. */ readonly speaks: { readonly address: string; readonly model: string };
 }
 
 export type ServeSpeechProviderConformanceGateStatus = "passed" | "warning" | "failed" | "skipped";
@@ -55,6 +56,8 @@ export interface ServeSpeechProviderConformanceReport {
     readonly enabled: boolean;
     readonly synthesisAudioBytes?: number;
     readonly synthesisDeltaCount?: number;
+    /** What the voice said, when that is not the text word for word. */
+    readonly synthesisSpokenText?: string;
     readonly transcriptionTextLength?: number;
   };
 }
@@ -136,6 +139,7 @@ export async function checkServeSpeechProviderConformance(
     enabled: options.liveSmoke === true,
     synthesisAudioBytes: undefined as number | undefined,
     synthesisDeltaCount: undefined as number | undefined,
+    synthesisSpokenText: undefined as string | undefined,
     transcriptionTextLength: undefined as number | undefined
   };
 
@@ -158,6 +162,7 @@ export async function checkServeSpeechProviderConformance(
           }
           if (event.kind === "speech.synthesis.completed") {
             bytes = Math.max(bytes, event.result.audio.byteLength);
+            smoke.synthesisSpokenText = event.result.spokenText;
           }
         }
         smoke.synthesisAudioBytes = bytes;
@@ -260,6 +265,7 @@ export async function checkServeSpeechProviderConformance(
       enabled: smoke.enabled,
       ...(smoke.synthesisAudioBytes !== undefined ? { synthesisAudioBytes: smoke.synthesisAudioBytes } : {}),
       ...(smoke.synthesisDeltaCount !== undefined ? { synthesisDeltaCount: smoke.synthesisDeltaCount } : {}),
+      ...(smoke.synthesisSpokenText !== undefined ? { synthesisSpokenText: smoke.synthesisSpokenText } : {}),
       ...(smoke.transcriptionTextLength !== undefined ? { transcriptionTextLength: smoke.transcriptionTextLength } : {})
     }
   };
@@ -326,14 +332,22 @@ export function createServeSpeechProvider(
   }
   const utteranceSetup = serveSpeechUtteranceFromArgs(args, minChunkBytes);
 
-  const batchProvider = createOmegaOpenAISpeechProvider({
+  // With a `fetch` of our own core opens no connection to OpenAI's Realtime API, whose model a rule can forbid.
+  const realtime = deps.fetch === undefined && realtimePermitted(env, baseUrl, speechModel);
+  const ownFetch: typeof fetch = deps.fetch ?? ((input, init) => fetch(input, init));
+  const batchProvider = underSpeechRules(createOmegaOpenAISpeechProvider({
     id: `${id}-batch`,
     baseUrl,
     ...(apiKey !== undefined ? { apiKey } : {}),
     ...(transcribeModel !== undefined ? { transcribeModel } : {}),
     ...(speechModel !== undefined ? { speechModel } : {}),
     ...(voice !== undefined ? { voice } : {}),
-    ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {})
+    ...(realtime ? {} : { fetch: ownFetch })
+  }), env, baseUrl, {
+    transcribe: transcribeModel, speak: speechModel ?? "gpt-4o-mini-tts", realtime,
+    // What to change: an option wins over its variable.
+    transcribeIn: nonEmpty(valueAfter(args, "--speech-transcribe-model")) === undefined ? "OMEGA_SPEECH_TRANSCRIBE_MODEL" : "--speech-transcribe-model",
+    speakIn: nonEmpty(valueAfter(args, "--speech-model")) === undefined ? "OMEGA_SPEECH_MODEL" : "--speech-model"
   });
 
   const chunked = createOmegaBufferedStreamingSpeechProvider(batchProvider, { id, ...(minChunkBytes !== undefined ? { minChunkBytes } : {}) });
@@ -344,7 +358,7 @@ export function createServeSpeechProvider(
     ...(minChunkBytes !== undefined ? { minChunkBytes } : {}),
     ...(utteranceSetup.explicit ? { utterance: utteranceSetup } : {}),
     credentialRef: apiKeyEnv,
-    credentialAvailable: apiKey !== undefined
+    credentialAvailable: apiKey !== undefined, speaks: { address: baseUrl, model: speechModel ?? "gpt-4o-mini-tts" }
   };
 }
 

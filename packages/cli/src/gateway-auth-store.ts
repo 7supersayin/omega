@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { mayClose } from "./chat/omega-dir.js";
 
 export const DEFAULT_GATEWAY_URL = "https://gateway.futureagi.com";
 export const GATEWAY_AUTH_FILENAME = "auth.json";
@@ -18,6 +19,15 @@ export interface GatewayAuthOrgProfile {
   readonly plan: string;
 }
 
+/** Effective monthly credit ceiling returned by the Gateway billing contract. */
+export interface GatewayMonthlyQuota {
+  readonly ceilingUsd: number;
+  readonly spentUsd: number;
+  readonly remainingUsd: number;
+  readonly source: string;
+  readonly warning: boolean;
+}
+
 export interface StoredGatewayAuth {
   readonly version: 1;
   readonly gatewayUrl: string;
@@ -28,7 +38,8 @@ export interface StoredGatewayAuth {
   readonly org: GatewayAuthOrgProfile;
   readonly defaultModel?: string;
   readonly cachedBalanceUsd?: number;
-  readonly cachedMonthlySpendUsd?: number;
+  readonly cachedMonthlySpendUsd?: number | undefined;
+  readonly monthlyQuota?: GatewayMonthlyQuota;
   readonly topUpUrl?: string;
   readonly savedAt: string;
   readonly expiresAt?: string;
@@ -44,6 +55,7 @@ export interface PublicGatewayAuthSummary {
   readonly defaultModel?: string;
   readonly cachedBalanceUsd?: number;
   readonly cachedMonthlySpendUsd?: number;
+  readonly monthlyQuota?: GatewayMonthlyQuota;
   readonly topUpUrl?: string;
   readonly savedAt: string;
   readonly expiresAt?: string;
@@ -82,6 +94,7 @@ export function redactGatewayAuth(auth: StoredGatewayAuth): PublicGatewayAuthSum
     ...(auth.defaultModel !== undefined ? { defaultModel: auth.defaultModel } : {}),
     ...(auth.cachedBalanceUsd !== undefined ? { cachedBalanceUsd: auth.cachedBalanceUsd } : {}),
     ...(auth.cachedMonthlySpendUsd !== undefined ? { cachedMonthlySpendUsd: auth.cachedMonthlySpendUsd } : {}),
+    ...(auth.monthlyQuota !== undefined ? { monthlyQuota: auth.monthlyQuota } : {}),
     ...(auth.topUpUrl !== undefined ? { topUpUrl: auth.topUpUrl } : {}),
     savedAt: auth.savedAt,
     ...(auth.expiresAt !== undefined ? { expiresAt: auth.expiresAt } : {})
@@ -94,7 +107,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Persist Future AGI Gateway credentials atomically to `~/.omega/auth.json` with strict `0600`
- * permissions (and `0700` parent directory). Never prints or logs the token.
+ * permissions (and a `0700` parent directory when that is Omega's own). Never prints or logs the token.
  */
 export function saveGatewayAuth(
   auth: Omit<StoredGatewayAuth, "version" | "savedAt" | "gatewayUrl"> & {
@@ -105,9 +118,9 @@ export function saveGatewayAuth(
 ): string {
   const filePath = resolveGatewayAuthPath(env);
   const dir = path.dirname(filePath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const made = mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
-    chmodSync(dir, 0o700);
+    if (mayClose(dir, made)) chmodSync(dir, 0o700);
   } catch {
     // Best-effort on non-POSIX filesystems.
   }
@@ -136,6 +149,7 @@ export function saveGatewayAuth(
     ...(auth.defaultModel !== undefined ? { defaultModel: auth.defaultModel } : {}),
     ...(auth.cachedBalanceUsd !== undefined ? { cachedBalanceUsd: auth.cachedBalanceUsd } : {}),
     ...(auth.cachedMonthlySpendUsd !== undefined ? { cachedMonthlySpendUsd: auth.cachedMonthlySpendUsd } : {}),
+    ...(auth.monthlyQuota !== undefined ? { monthlyQuota: auth.monthlyQuota } : {}),
     ...(auth.topUpUrl !== undefined ? { topUpUrl: auth.topUpUrl } : {}),
     savedAt: auth.savedAt ?? new Date().toISOString(),
     ...(auth.expiresAt !== undefined ? { expiresAt: auth.expiresAt } : {})
@@ -170,54 +184,83 @@ export function saveGatewayAuth(
     : record;
 
   const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(diskPayload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-  chmodSync(tmpPath, 0o600);
-  renameSync(tmpPath, filePath);
+  try {
+    writeFileSync(tmpPath, `${JSON.stringify(diskPayload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    chmodSync(tmpPath, 0o600); renameSync(tmpPath, filePath);
+  } catch (error) { rmSync(tmpPath, { force: true }); throw error; } // it has keys in it
   chmodSync(filePath, 0o600);
   return filePath;
 }
 
-/** Read `~/.omega/auth.json` if present and well-formed, or `undefined`. Never throws on missing/corrupt files. */
-export function loadGatewayAuth(env: NodeJS.ProcessEnv = process.env): StoredGatewayAuth | undefined {
+/**
+ * Strictly read `~/.omega/auth.json` for gateway credentials.
+ * Returns `undefined` when the file is absent or contains a valid non-gateway document,
+ * and throws when the file exists but cannot be read or parsed.
+ */
+export function loadGatewayAuthStrict(env: NodeJS.ProcessEnv = process.env): StoredGatewayAuth | undefined {
   const filePath = resolveGatewayAuthPath(env);
   if (!existsSync(filePath)) return undefined;
+  const raw = readFileSync(filePath, "utf8");
+  let parsed: unknown;
   try {
-    const raw = readFileSync(filePath, "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || parsed["version"] !== 1) return undefined;
-    const accessToken = typeof parsed["accessToken"] === "string" ? parsed["accessToken"].trim() : "";
-    const gatewayUrl = typeof parsed["gatewayUrl"] === "string" ? normalizeGatewayUrl(parsed["gatewayUrl"]) : "";
-    if (!accessToken || !gatewayUrl) return undefined;
-    const userObj = isRecord(parsed["user"]) ? parsed["user"] : {};
-    const orgObj = isRecord(parsed["org"]) ? parsed["org"] : {};
-    return {
-      version: 1,
-      gatewayUrl,
-      authMode: parsed["authMode"] === "api_key" ? "api_key" : "device",
-      accessToken,
-      user: {
-        id: typeof userObj["id"] === "string" ? userObj["id"] : "usr_unknown",
-        email: typeof userObj["email"] === "string" ? userObj["email"] : "unknown@example.com",
-        name: typeof userObj["name"] === "string" ? userObj["name"] : "Future AGI User"
-      },
-      org: {
-        id: typeof orgObj["id"] === "string" ? orgObj["id"] : "org_default",
-        name: typeof orgObj["name"] === "string" ? orgObj["name"] : "Workspace",
-        plan: typeof orgObj["plan"] === "string" ? orgObj["plan"] : "developer"
-      },
-      ...(typeof parsed["defaultModel"] === "string" && parsed["defaultModel"].trim().length > 0
-        ? { defaultModel: parsed["defaultModel"].trim() }
-        : {}),
-      ...(typeof parsed["cachedBalanceUsd"] === "number" && Number.isFinite(parsed["cachedBalanceUsd"])
-        ? { cachedBalanceUsd: parsed["cachedBalanceUsd"] }
-        : {}),
-      ...(typeof parsed["cachedMonthlySpendUsd"] === "number" && Number.isFinite(parsed["cachedMonthlySpendUsd"])
-        ? { cachedMonthlySpendUsd: parsed["cachedMonthlySpendUsd"] }
-        : {}),
-      ...(typeof parsed["topUpUrl"] === "string" ? { topUpUrl: parsed["topUpUrl"] } : {}),
-      savedAt: typeof parsed["savedAt"] === "string" ? parsed["savedAt"] : new Date().toISOString(),
-      ...(typeof parsed["expiresAt"] === "string" ? { expiresAt: parsed["expiresAt"] } : {})
-    };
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error("not valid JSON");
+    }
+    throw error;
+  }
+  if (!isRecord(parsed)) {
+    throw new Error("Expected a JSON object in auth store.");
+  }
+  if (parsed["version"] !== 1) return undefined;
+  const accessToken = typeof parsed["accessToken"] === "string" ? parsed["accessToken"].trim() : "";
+  const gatewayUrl = typeof parsed["gatewayUrl"] === "string" ? normalizeGatewayUrl(parsed["gatewayUrl"]) : "";
+  if (!accessToken || !gatewayUrl) return undefined;
+  const userObj = isRecord(parsed["user"]) ? parsed["user"] : {};
+  const orgObj = isRecord(parsed["org"]) ? parsed["org"] : {};
+  return {
+    version: 1,
+    gatewayUrl,
+    authMode: parsed["authMode"] === "api_key" ? "api_key" : "device",
+    accessToken,
+    user: {
+      id: typeof userObj["id"] === "string" ? userObj["id"] : "usr_unknown",
+      email: typeof userObj["email"] === "string" ? userObj["email"] : "unknown@example.com",
+      name: typeof userObj["name"] === "string" ? userObj["name"] : "Future AGI User"
+    },
+    org: {
+      id: typeof orgObj["id"] === "string" ? orgObj["id"] : "org_default",
+      name: typeof orgObj["name"] === "string" ? orgObj["name"] : "Workspace",
+      plan: typeof orgObj["plan"] === "string" ? orgObj["plan"] : "developer"
+    },
+    ...(typeof parsed["defaultModel"] === "string" && parsed["defaultModel"].trim().length > 0
+      ? { defaultModel: parsed["defaultModel"].trim() }
+      : {}),
+    ...(typeof parsed["cachedBalanceUsd"] === "number" && Number.isFinite(parsed["cachedBalanceUsd"])
+      ? { cachedBalanceUsd: parsed["cachedBalanceUsd"] }
+      : {}),
+    ...(typeof parsed["cachedMonthlySpendUsd"] === "number" && Number.isFinite(parsed["cachedMonthlySpendUsd"])
+      ? { cachedMonthlySpendUsd: parsed["cachedMonthlySpendUsd"] }
+      : {}),
+    ...(isRecord(parsed["monthlyQuota"]) &&
+    typeof parsed["monthlyQuota"]["ceilingUsd"] === "number" && Number.isFinite(parsed["monthlyQuota"]["ceilingUsd"]) &&
+    typeof parsed["monthlyQuota"]["spentUsd"] === "number" && Number.isFinite(parsed["monthlyQuota"]["spentUsd"]) &&
+    typeof parsed["monthlyQuota"]["remainingUsd"] === "number" && Number.isFinite(parsed["monthlyQuota"]["remainingUsd"]) &&
+    typeof parsed["monthlyQuota"]["source"] === "string" &&
+    typeof parsed["monthlyQuota"]["warning"] === "boolean"
+      ? { monthlyQuota: parsed["monthlyQuota"] as unknown as GatewayMonthlyQuota }
+      : {}),
+    ...(typeof parsed["topUpUrl"] === "string" ? { topUpUrl: parsed["topUpUrl"] } : {}),
+    savedAt: typeof parsed["savedAt"] === "string" ? parsed["savedAt"] : new Date().toISOString(),
+    ...(typeof parsed["expiresAt"] === "string" ? { expiresAt: parsed["expiresAt"] } : {})
+  };
+}
+
+/** Read `~/.omega/auth.json` if present and well-formed, or `undefined`. Never throws on missing/corrupt files. */
+export function loadGatewayAuth(env: NodeJS.ProcessEnv = process.env): StoredGatewayAuth | undefined {
+  try {
+    return loadGatewayAuthStrict(env);
   } catch {
     return undefined;
   }
@@ -225,7 +268,7 @@ export function loadGatewayAuth(env: NodeJS.ProcessEnv = process.env): StoredGat
 
 /** Update cached balance / default model on disk without disturbing `0600` permissions or token. */
 export function updateStoredGatewayBalance(
-  updates: { readonly balanceUsd?: number; readonly monthlySpendUsd?: number; readonly defaultModel?: string },
+  updates: { readonly balanceUsd?: number; readonly monthlySpendUsd?: number | undefined; readonly monthlyQuota?: GatewayMonthlyQuota; readonly defaultModel?: string },
   env: NodeJS.ProcessEnv = process.env
 ): void {
   const existing = loadGatewayAuth(env);
@@ -235,6 +278,7 @@ export function updateStoredGatewayBalance(
       ...existing,
       ...(updates.balanceUsd !== undefined ? { cachedBalanceUsd: updates.balanceUsd } : {}),
       ...(updates.monthlySpendUsd !== undefined ? { cachedMonthlySpendUsd: updates.monthlySpendUsd } : {}),
+      ...(updates.monthlyQuota !== undefined ? { monthlyQuota: updates.monthlyQuota } : {}),
       ...(updates.defaultModel !== undefined ? { defaultModel: updates.defaultModel } : {})
     },
     env

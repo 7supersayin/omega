@@ -12,7 +12,7 @@ import { BridgeChatScreen } from "./BridgeChatScreen.js";
 
 const held = vi.hoisted(() => ({
   project: { runs: {}, threads: {}, interrupts: {} } as StudioProjectState,
-  run: undefined as unknown, fork: vi.fn()
+  run: undefined as unknown, fork: vi.fn(), getRun: vi.fn()
 }));
 
 vi.mock("../app/hooks.js", async (original) => ({
@@ -30,10 +30,10 @@ vi.mock("../changes/ProjectProvider.js", async (original) => ({
   ...await original<typeof import("../changes/ProjectProvider.js")>(),
   useProject: () => ({ project: held.project, version: 0, live: true })
 }));
-vi.mock("../connection/ConnectionProvider.js", async (original) => ({
-  ...await original<typeof import("../connection/ConnectionProvider.js")>(),
-  useConnection: () => ({ connection: { call: <T,>(request: (api: unknown) => T): T => request({ fork: held.fork }) } })
-}));
+vi.mock("../connection/ConnectionProvider.js", async (original) => {
+  const connected = { connection: { call: <T,>(request: (api: unknown) => T): T => request({ fork: held.fork, getRun: held.getRun }) } };
+  return { ...await original<typeof import("../connection/ConnectionProvider.js")>(), useConnection: () => connected, useOptionalConnection: () => connected };
+});
 vi.mock("../app/EntryView.js", async (original) => ({
   ...await original<typeof import("../app/EntryView.js")>(),
   EntryView: () => <div data-testid="entry-view-stub" />
@@ -94,6 +94,46 @@ describe("where Rerun from here is offered", () => {
     mount();
     expect(buttons()).toHaveLength(0);
     expect(host.textContent).not.toContain("Rerun");
+  });
+});
+
+describe("Rerun from here on an earlier turn's message", () => {
+  const human2 = { type: "human", content: "and you?", id: "m3" };
+  const ai2 = { type: "ai", content: "fine", id: "m4" };
+  const saved = (id: string, count: number, newest: string) => ({ ...checkpoint(id, []), state: { input: "hi", bridge: { entryId: "graph", sdkCheckpoint: sdk(`sdk-${id}`), messages: { count, newest } } } });
+  const second = { ...runView([saved("c3", 3, "m3")]), id: "run_2", output: { messages: [human, ai, human2, ai2] } };
+  const first = { ...runView([saved("c1", 1, "m1")]), id: "run_1" };
+  beforeEach(() => {
+    held.run = second; held.getRun.mockReset(); held.getRun.mockResolvedValue(first);
+    held.project = { runs: { run_2: { status: "succeeded", attempt: 1 } }, threads: { thread_1: { lastRunId: "run_2", runs: [{ id: "run_1" }, { id: "run_2" }] } }, interrupts: {} } as unknown as StudioProjectState;
+  });
+  const places = () => [...host.querySelectorAll('[data-testid="chat-message"]')].map((item) => item.querySelector('[data-testid="chat-rerun"]') !== null);
+
+  it("is offered once that turn's run is read, and runs again from that run", async () => {
+    held.fork.mockResolvedValue({ run: { id: "run_3", threadId: "thread_1" } });
+    mount({ runId: "run_2" });
+    expect(places()).toEqual([false, false, true, false]);
+    await flush();
+    expect(places()).toEqual([true, false, true, false]);
+    act(() => { buttons()[0]!.click(); }); await flush();
+    expect(held.fork).toHaveBeenCalledWith("run_1", { checkpointId: "c1" }, { background: true });
+    expect(navigate).toHaveBeenCalledWith({ kind: "thread", threadId: "thread_1", runId: "run_3", xray: 0, view: "transcript" });
+  });
+  it("reads each earlier run once, and none in the Graph", async () => {
+    mount({ runId: "run_2", view: undefined }); await flush();
+    expect(held.getRun).not.toHaveBeenCalled();
+    mount({ runId: "run_2" }); await flush();
+    expect(held.getRun.mock.calls).toEqual([["run_1"]]);
+    // The next turn: the runs before it are one more, and the one read already is not read again.
+    held.run = { ...runView([saved("c5", 5, "m5")]), id: "run_3", output: { messages: [human, ai, human2, ai2, { type: "human", content: "bye", id: "m5" }] } };
+    held.project = { runs: { run_3: { status: "succeeded", attempt: 1 } }, threads: { thread_1: { lastRunId: "run_3", runs: [{ id: "run_1" }, { id: "run_2" }, { id: "run_3" }] } }, interrupts: {} } as unknown as StudioProjectState;
+    mount({ runId: "run_3" }); await flush(); await flush();
+    expect(held.getRun.mock.calls).toEqual([["run_1"], ["run_2"]]);
+  });
+  it("keeps the shown turn's own actions when an earlier run cannot be read", async () => {
+    held.getRun.mockRejectedValue(new Error("gone"));
+    mount({ runId: "run_2" }); await flush();
+    expect(places()).toEqual([false, false, true, false]);
   });
 });
 

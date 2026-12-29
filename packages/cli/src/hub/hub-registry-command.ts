@@ -15,6 +15,7 @@
  * refused anonymous read is asked again with your Hub token, and only ever to the registry this
  * command was pointed at (registry/client.ts, registry/config.ts resolveToken).
  */
+import { goOnAfterStop } from "../after-stop.js";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
@@ -23,7 +24,7 @@ import { mcpCommand } from "../mcp-command.js";
 import { pluginCommand } from "../plugin-command.js";
 import type { HubAddDelegates } from "./hub-add.js";
 import type { HubCommandIo } from "./hub-command.js";
-import { checkoutRequired, findCheckout, type HubCheckout } from "./hub-runner.js";
+import { checkoutRequired, findCheckout, registryRunRefusal, type HubCheckout } from "./hub-runner.js";
 import { refreshQuietly } from "./registry/blocklist.js";
 import { RegistryClient, RegistryError } from "./registry/client.js";
 import { resolveRegistry, resolveToken } from "./registry/config.js";
@@ -33,9 +34,10 @@ import { loginCommand, logoutCommand } from "./registry/login.js";
 import { outdatedCommand } from "./registry/outdated.js";
 import { publishCommand } from "./registry/publish.js";
 import { registryList, registryShow } from "./registry/read.js";
-import { REF_USAGE, isHubRef, parseHubRef, refProblem } from "./registry/refs.js";
+import { REF_USAGE, formatRef, isHubRef, parseHubRef, refProblem } from "./registry/refs.js";
 import { registryRemix } from "./registry/remix.js";
 import { statusCommand } from "./registry/submissions.js";
+import { readStdinBounded } from "../stdin-input.js";
 
 type Parse = (allowed: string[]) => { positional: string[]; values: Map<string, string>; flags: Set<string>; passthrough: string[]; error?: string };
 
@@ -56,15 +58,13 @@ export function usesRegistry(sub: string, rest: readonly string[]): boolean {
 }
 
 async function readAll(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer));
-  return Buffer.concat(chunks).toString("utf8");
+  return readStdinBounded(process.stdin);
 }
 
 async function promptHidden(question: string): Promise<string> {
   process.stdout.write(question);
   const muted = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const rl = createInterface({ input: process.stdin, output: muted, terminal: true });
+  const rl = goOnAfterStop(createInterface({ input: process.stdin, output: muted, terminal: true }));
   try {
     return await rl.question("");
   } finally {
@@ -78,10 +78,10 @@ export async function registryCommand(sub: string, parse: Parse, io: HubCommandI
   const env = io.env ?? process.env;
   const cwd = io.cwd ?? process.cwd();
   const fetchImpl = io.fetch ?? fetch;
-  const needCheckout = (): HubCheckout | null => {
+  const needCheckout = (refusal?: string): HubCheckout | null => {
     const found = findCheckout(env, io.repoRoot);
     if ("error" in found) {
-      out(checkoutRequired(sub, found.error));
+      out(refusal ?? checkoutRequired(sub, found.error));
       return null;
     }
     return found;
@@ -191,7 +191,7 @@ export async function registryCommand(sub: string, parse: Parse, io: HubCommandI
         client: publicClient, checkout, cwd, env, out, now: io.now ?? (() => new Date().toISOString()), delegates
       });
     }
-    const checkout = needCheckout();
+    const checkout = needCheckout(registryRunRefusal(formatRef(ref)));
     if (!checkout) return 2;
     const live = parsed.values.get("--live");
     const envFile = parsed.values.get("--env-file");

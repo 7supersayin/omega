@@ -2,7 +2,7 @@
  * W1-13 — paste collapse: the pure logic behind the composer's atomic paste tokens.
  *
  * A big paste (≥{@link PASTE_COLLAPSE_MIN_LINES} lines or ≥{@link PASTE_COLLAPSE_MIN_CHARS} chars)
- * does not dump into the draft; it renders as ONE token — `[pasted 300 lines — sent in full]` —
+ * does not dump into the draft; it renders as ONE token — `[300 pasted lines]` —
  * that the cursor steps over and backspace removes whole. The real payload rides in a
  * {@link CollapsedPaste} ledger owned by App; at submit {@link expandPastePlaceholders} swaps each
  * token back to its payload, so the copy stays TRUE: the model receives the paste in full — only
@@ -12,6 +12,8 @@
  * every helper here is pattern-based and pure: qualification, span discovery, atomic cursor and
  * backspace steps, render segmentation, and submit-time expansion.
  */
+
+import { regExpExec } from "../../own-fields.js";
 
 /** A collapsed paste: the token shown in the draft and the payload it stands for. */
 export interface CollapsedPaste {
@@ -24,8 +26,8 @@ export const PASTE_COLLAPSE_MIN_LINES = 8;
 /** A paste with at least this many characters collapses (catches huge single-line pastes). */
 export const PASTE_COLLAPSE_MIN_CHARS = 600;
 
-/** The exact token shape (incl. the optional `#n` same-size disambiguator). */
-const TOKEN_RE = /\[pasted \d+ (?:lines|chars)(?: #\d+)? — sent in full\]/g;
+/** The exact token shape (incl. the optional `#n` same-size disambiguator), and the one of earlier versions, which saved drafts still hold. */
+const TOKEN_RE = /\[\d[\d,]* pasted (?:lines|letters)(?: #\d+)?\]|\[pasted \d+ (?:lines|chars)(?: #\d+)? — sent in full\]/g;
 
 /** True when a paste is big enough to collapse instead of inserting verbatim. */
 export function pasteQualifiesForCollapse(text: string): boolean {
@@ -33,7 +35,7 @@ export function pasteQualifiesForCollapse(text: string): boolean {
 }
 
 function tokenFor(label: string, seq: number): string {
-  return seq <= 1 ? `[pasted ${label} — sent in full]` : `[pasted ${label} #${seq} — sent in full]`;
+  return seq <= 1 ? `[${label}]` : `[${label} #${seq}]`;
 }
 
 /**
@@ -46,12 +48,89 @@ export function collapsePaste(payload: string, draft: string): CollapsedPaste | 
     return undefined;
   }
   const lines = payload.split("\n").length;
-  const label = lines >= 2 ? `${lines} lines` : `${payload.length} chars`;
+  const label = lines >= 2 ? `${lines.toLocaleString("en-US")} pasted lines` : `${payload.length.toLocaleString("en-US")} pasted letters`;
   let seq = 1;
   while (draft.includes(tokenFor(label, seq))) {
     seq += 1;
   }
   return { placeholder: tokenFor(label, seq), payload };
+}
+
+/** What a paste puts into the box, and the paste behind the token in it. */
+export interface PasteInsert {
+  readonly text: string;
+  readonly paste?: CollapsedPaste;
+}
+
+/** The first word of a paste when it starts with `/`, with the space or line break after it. */
+const LEADING_COMMAND_RE = /^\s*(\/\S+)\s/;
+
+/**
+ * What `payload` becomes in a box that holds `draft`: a big paste its token, any other paste itself. In an empty box a big
+ * paste that starts with a command keeps that word (`/plan [900 pasted letters]`), so that Enter runs the
+ * command as it does for a short paste. A first word that names no command, such as a path, goes into the token.
+ */
+export function pasteInsert(
+  payload: string,
+  draft: string,
+  isCommand: (name: string) => boolean,
+): PasteInsert {
+  const [head = "", name] = draft.trim() === "" ? regExpExec(LEADING_COMMAND_RE, payload) ?? [] : [];
+  // The full screen answers `/steer` itself, so no list of commands has it.
+  const lead = name !== undefined && (isCommand(name.toLowerCase()) || name.toLowerCase() === "/steer") ? head : "";
+  const paste = collapsePaste(payload.slice(lead.length), draft);
+  return paste === undefined ? { text: payload } : { text: lead + paste.placeholder, paste };
+}
+
+/** The label of a token (`31 pasted lines`), without its number. */
+const TOKEN_LABEL_RE = /^\[(\d[\d,]* pasted (?:lines|letters))/;
+const EARLIER_LABEL_RE = /^\[pasted (\d+) (lines|chars)/;
+function labelOf(token: string): string | undefined {
+  const [, many, what] = regExpExec(EARLIER_LABEL_RE, token) ?? [];
+  return many === undefined ? regExpExec(TOKEN_LABEL_RE, token)?.[1] : `${many} pasted ${what === "lines" ? "lines" : "letters"}`;
+}
+
+/**
+ * The payload behind each token of `text`, once per token. A token string is unique in one draft, but not in a
+ * session: a later line can hold the same words for another paste. So a line that is remembered keeps this list.
+ * The newest entry of a token is the one that the draft shows.
+ */
+export function pastesIn(text: string, ledger: readonly CollapsedPaste[]): readonly CollapsedPaste[] {
+  const tokens = new Set(pastePlaceholderSpans(text).map((span) => span.token));
+  return [...tokens].flatMap((token) => ledger.filter((entry) => entry.placeholder === token).slice(-1));
+}
+
+export function samePastes(a: readonly CollapsedPaste[], b: readonly CollapsedPaste[]): boolean {
+  return a.length === b.length && a.every((entry, index) =>
+    entry.placeholder === b[index]?.placeholder && entry.payload === b[index]?.payload);
+}
+
+/**
+ * Text with tokens that goes back into `draft` (a yank, a vim put): a token that the draft already shows gets the
+ * next free number, as a second paste of that size does, so that each keeps its own payload.
+ */
+export function renumberPastes(
+  text: string,
+  pastes: readonly CollapsedPaste[],
+  draft: string,
+): { readonly text: string; readonly pastes: readonly CollapsedPaste[] } {
+  let out = "";
+  let at = 0;
+  const added: CollapsedPaste[] = [];
+  for (const span of pastePlaceholderSpans(text)) {
+    out += text.slice(at, span.start);
+    at = span.end;
+    const paste = pastes.filter((entry) => entry.placeholder === span.token).at(-1);
+    const label = labelOf(span.token);
+    let placeholder = span.token;
+    if (paste !== undefined && label !== undefined && (draft + out).includes(placeholder)) {
+      let seq = 1;
+      do { placeholder = tokenFor(label, seq); seq += 1; } while ((draft + out + text.slice(at)).includes(placeholder));
+    }
+    out += placeholder;
+    if (paste !== undefined) added.push({ placeholder, payload: paste.payload });
+  }
+  return { text: out + text.slice(at), pastes: added };
 }
 
 /** One token occurrence in a draft: `[start, end)` character span + the exact token text. */
@@ -110,6 +189,69 @@ export interface PasteExpansion {
   readonly expanded: number;
 }
 
+export interface PasteEdit {
+  readonly text: string;
+  readonly cursor: number;
+  /** What the token in `text` stands for, when the edit put one there. */
+  readonly paste?: CollapsedPaste;
+}
+
+/** Expand the paste token adjacent to the cursor into its recorded, editable payload. */
+export function expandPasteAtCursor(
+  text: string,
+  cursor: number,
+  ledger: readonly CollapsedPaste[],
+): PasteEdit | undefined {
+  const clampedCursor = Math.max(0, Math.min(text.length, cursor));
+  const span = placeholderSpanBefore(text, clampedCursor) ?? placeholderSpanAfter(text, clampedCursor);
+  if (span === undefined) {
+    return undefined;
+  }
+  const entry = [...ledger].reverse().find((candidate) => candidate.placeholder === span.token);
+  if (entry === undefined) {
+    return undefined;
+  }
+  const nextText = text.slice(0, span.start) + entry.payload + text.slice(span.end);
+  return {
+    text: nextText,
+    cursor: clampedCursor <= span.start ? span.start : span.start + entry.payload.length,
+  };
+}
+
+/** Collapse an unchanged expanded paste payload when the cursor is inside that payload. */
+export function collapsePasteAtCursor(
+  text: string,
+  cursor: number,
+  ledger: readonly CollapsedPaste[],
+): PasteEdit | undefined {
+  const clampedCursor = Math.max(0, Math.min(text.length, cursor));
+  for (let index = ledger.length - 1; index >= 0; index -= 1) {
+    const entry = ledger[index]!;
+    if (entry.payload.length === 0) {
+      continue;
+    }
+    let from = 0;
+    while (from <= text.length - entry.payload.length) {
+      const start = text.indexOf(entry.payload, from);
+      if (start < 0) {
+        break;
+      }
+      const end = start + entry.payload.length;
+      if (start <= clampedCursor && clampedCursor <= end) {
+        const rest = text.slice(0, start) + text.slice(end);
+        const { text: placeholder } = renumberPastes(entry.placeholder, [entry], rest);
+        return {
+          text: text.slice(0, start) + placeholder + text.slice(end),
+          cursor: clampedCursor <= start ? start : start + placeholder.length,
+          paste: { placeholder, payload: entry.payload },
+        };
+      }
+      from = start + 1;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Swap each token occurrence back to its recorded payload (submit-time). Occurrences match ledger
  * entries carrying the SAME token string; when the draft holds fewer occurrences than the ledger
@@ -148,6 +290,10 @@ export function expandPastePlaceholders(text: string, ledger: readonly Collapsed
     out += text.slice(at, span.start) + (payload ?? span.token);
     if (payload !== undefined) {
       expanded += 1;
+      // What is written right behind it begins a line of its own: it would stick to the last word of the pasted text.
+      if (payload.includes("\n") && !payload.endsWith("\n") && /^[\p{L}\p{N}]/u.test(text.slice(span.end, span.end + 2))) {
+        out += "\n";
+      }
     }
     at = span.end;
   }

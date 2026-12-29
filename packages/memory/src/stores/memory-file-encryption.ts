@@ -16,7 +16,7 @@
  * option, and the next save writes it sealed. `encryption: false` opts out and reads and writes clear text.
  */
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { link, mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { link, mkdir, open, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { refuseLinkedDocument, resolveStoreTarget, syncDirectory, writeSynced } from "../memory-file-durability.js";
 
@@ -154,12 +154,12 @@ export class MemoryFileCipher {
     cipher.setAAD(AAD);
     const data = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
     const documentId = this.ensureDocumentId(), ivText = iv.toString("base64"), tagText = cipher.getAuthTag().toString("base64");
-    const envelope: Envelope = {
-      omegaMemoryEncrypted: 1, alg: ALGORITHM, keyId: keyId(key),
-      iv: ivText, tag: tagText, data: data.toString("base64"),
-      documentId, documentIdTag: documentIdTag(key, documentId, ivText, tagText)
-    };
-    return `${JSON.stringify(envelope)}\n`;
+    const head: Omit<Envelope, "data"> = { omegaMemoryEncrypted: 1, alg: ALGORITHM, keyId: keyId(key), iv: ivText, tag: tagText };
+    const tail: Pick<Envelope, "documentId" | "documentIdTag"> = { documentId, documentIdTag: documentIdTag(key, documentId, ivText, tagText) };
+    // The same line `JSON.stringify` gives for the whole envelope.
+    // Base64 needs no escape, and looking for one took most of
+    // the time of a large file's seal, on every write.
+    return `${JSON.stringify(head).slice(0, -1)},"data":"${data.toString("base64")}",${JSON.stringify(tail).slice(1)}\n`;
   }
 
   /** The identity the document on disk carries, as the last open or confirmed publish of this store object saw it. */
@@ -244,7 +244,7 @@ export class MemoryFileCipher {
       await this.warnIfTruncated();
       return {};
     }
-    return JSON.parse(await this.open(raw));
+    return parseJsonOfFile(await this.open(raw), this.filePath);
   }
 
   /**
@@ -286,8 +286,8 @@ export class MemoryFileCipher {
   }
 
   private key(create: boolean): Promise<Buffer> {
-    // A failure is not cached: a keyfile restored later is picked up by the next call.
-    this.resolved ??= this.resolveKey(create).then((key) => (this.keyBuffer = key), (error: unknown) => { this.resolved = undefined; throw error; }); // the resolved key is kept for the sidecar seal
+    // A failure is not cached: a keyfile restored later is picked up by the next call. Calls share one lookup, but one that may create the key does not take over the "missing" of a running one that may not.
+    if (this.resolved === undefined || (create && !this.resolvedMayCreate)) this.resolved = this.lookUpKey(create, this.resolved); // the resolved key is kept for the sidecar seal
     return this.resolved;
   }
 
@@ -314,8 +314,9 @@ export class MemoryFileCipher {
     await mkdir(path.dirname(keyFile), { recursive: true, mode: 0o700 });
     const fresh = randomBytes(KEY_BYTES);
     try {
-      await this.writeKeyFileDurably(keyFile, fresh);
-      return fresh;
+      const real = file === undefined ? keyFile : await inConfiguredFolder(file);
+      await this.writeKeyFileDurably(real, fresh);
+      return real === keyFile ? fresh : decodeKey(await readKeyFile(keyFile), "the key file", keyFile); // through a link: seal only with the key that the configured name gives
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       // Another process created it between our read and write: use theirs.
@@ -350,24 +351,27 @@ export class MemoryFileCipher {
    * keyfile or a complete one, and a failed write leaves no keyfile behind.
    */
   private async writeKeyFileDurably(keyFile: string, key: Buffer): Promise<void> {
-    const temp = `${keyFile}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    const held = HeldStoreDirectory.openSync(path.dirname(keyFile)), published = held.entry(path.basename(keyFile)); // the key stays in one directory (see `HeldStoreDirectory`)
+    const temp = `${published}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
     holdStoreTemp(temp); // a temp sweep under the store lock leaves a temp this writer holds
     try {
       await writeSynced(temp, `${key.toString("base64")}\n`);
       try {
-        await link(temp, keyFile);
+        await link(temp, published);
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        if (code !== "EPERM" && code !== "ENOSYS" && code !== "ENOTSUP" && code !== "EOPNOTSUPP") throw error;
-        // A filesystem without hard links: rename, after checking the name is still free.
-        if (await exists(keyFile)) throw Object.assign(new Error("EEXIST: key file exists"), { code: "EEXIST" });
-        await rename(temp, keyFile);
+        if (code !== "EACCES" && code !== "EPERM" && code !== "ENOSYS" && code !== "ENOTSUP" && code !== "EOPNOTSUPP") throw error;
+        // A filesystem without hard links (Android answers EACCES): a rename replaces what is there, so only one writer at a time looks whether the name is free and renames.
+        await onceFileIsFree(() => rm(temp, { force: true }));
+        await writeKeyUnderLock(held, keyFile, async () => await keyFileText(published, key));
       }
-    } finally {
-      await rm(temp, { force: true });
+      held.refuseUnlandedSync(path.basename(keyFile), undefined);
+      await onceFileIsFree(() => rm(temp, { force: true }));
+      await syncDirectory(held.entry("."));
+    } catch (error) { await onceFileIsFree(() => rm(temp, { force: true })); throw held.namedByPath(error); } finally {
       releaseStoreTemp(temp);
+      held.closeSync();
     }
-    await syncDirectory(path.dirname(keyFile));
   }
 
   /** The data key once a seal or open resolved it. The tombstone sidecar is sealed and opened with it inside the store's lock. */
@@ -385,6 +389,24 @@ export class MemoryFileCipher {
   async readyKey(create: boolean): Promise<Buffer> {
     return await this.key(create);
   }
+
+  /** Whether {@link resolved} may create the key. */
+  private resolvedMayCreate = false;
+
+  /** One lookup of the key, begun when `running` (one that may not create it) has failed, so there is never more than one that creates. */
+  private lookUpKey(create: boolean, running: Promise<Buffer> | undefined): Promise<Buffer> {
+    this.resolvedMayCreate = create;
+    // A key is on disk before any sealed byte. So when a file is sealed and its key was missing, another writer may have made both in between: look once more.
+    const look = (): Promise<Buffer> => this.resolveKey(create).catch((error: unknown) => {
+      if (create && error instanceof MemoryFileKeyError && error.code === "key_missing") return this.resolveKey(create);
+      throw error;
+    });
+    const lookup: Promise<Buffer> = (running === undefined ? look() : running.catch(look)).then(
+      (key) => (this.keyBuffer = key),
+      (error: unknown) => { if (this.resolved === lookup) this.resolved = undefined; throw error; }
+    );
+    return lookup;
+  }
 }
 
 /**
@@ -395,7 +417,7 @@ async function readKeyFile(keyFile: string, noFollow = false): Promise<string> {
   if (noFollow) return await readKeyFileNoFollow(keyFile);
   const handle = await open(keyFile, CONFIGURED_KEY_READ_FLAGS); // a configured keyFile follows a symlink (a deployment secret mount); see `refuseConfiguredKeyFile`
   try {
-    const stats = await handle.stat(); refuseConfiguredKeyFile(stats); if (typeof process.getuid === "function" && process.platform !== "win32") refuseSharedKeyFile(keyFile, stats);
+    const stats = await configuredKeyStats(keyFile, handle); if (typeof process.getuid === "function" && process.platform !== "win32") await refuseSharedKeyFile(keyFile, stats);
     return await handle.readFile("utf8");
   } finally {
     await handle.close();
@@ -403,8 +425,10 @@ async function readKeyFile(keyFile: string, noFollow = false): Promise<string> {
 }
 
 /** Throw when the keyfile's `stats` show group or other permission bits, or an owner other than the process user. */
-function refuseSharedKeyFile(keyFile: string, info: { readonly mode: number; readonly uid: number }): void {
+async function refuseSharedKeyFile(keyFile: string, info: { readonly mode: number; readonly uid: number }): Promise<void> {
+  if (process.platform === "win32") return;
   if ((info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()) {
+    if (info.uid === process.getuid?.() && await rightsAreFixed(keyFile)) throw new MemoryFileKeyError("key_invalid", KEY_ON_DISK_WITH_FIXED_RIGHTS, keyFile);
     throw new MemoryFileKeyError("key_invalid", "The memory key file is readable by other users or is owned by another user. Run chmod 600 on it (as its owner) before it is used.", keyFile);
   }
 }
@@ -535,7 +559,7 @@ export function openMemoryTombstoneSidecar(key: Buffer, documentPath: string, ra
 }
 
 // ---- R6-F-D: the keyfile temp is held while its writer lives ----
-import { holdStoreTemp, releaseStoreTemp } from "../store-file-write.js";
+import { HeldStoreDirectory, holdStoreTemp, releaseStoreTemp } from "../store-file-write.js"; import { onceFileIsFree } from "../windows-open-file.js";
 
 // ---- R6 R5-P3-a: the default key file is opened without following a link ----
 import { readStoreFileDescriptor } from "../store-file-read.js"; import { readStoreDocumentNoFollow } from "../memory-file-durability.js"; // R6 P1-1: the document read refuses a second hard link
@@ -547,8 +571,8 @@ import { readStoreFileDescriptor } from "../store-file-read.js"; import { readSt
  * `fstat`. A configured `keyFile` is opened as named.
  */
 async function readKeyFileNoFollow(keyFile: string): Promise<string> {
-  const { bytes, stats } = await readStoreFileDescriptor(keyFile, { allowHardlink: false });
-  if (typeof process.getuid === "function" && process.platform !== "win32") refuseSharedKeyFile(keyFile, stats);
+  const { bytes, stats } = await readStoreFileDescriptor(keyFile, { allowHardlink: false }).catch((refusal: unknown) => readKeyFileBeingPublished(keyFile, refusal));
+  if (typeof process.getuid === "function" && process.platform !== "win32") await refuseSharedKeyFile(keyFile, stats);
   return bytes.toString("utf8");
 }
 
@@ -568,3 +592,96 @@ function refuseConfiguredKeyFile(stats: { isFile(): boolean; readonly nlink: num
   if (!stats.isFile()) throw new StoreFileRefusedError("target_is_not_a_file", "read");
   if (stats.nlink > 1) throw new StoreFileRefusedError("target_is_hardlinked", "read");
 }
+
+/**
+ * The configured `keyFile`, named in the real folder when its folder is a link: the deployment's own choice, like a link at the key's name on a read.
+ * The folder is resolved here, once, and the write holds the real one, so a link that takes its place meanwhile gets no key. The name itself is not
+ * resolved. The key file beside a store does not come here: its folder is the store's resolved root.
+ */
+async function inConfiguredFolder(keyFile: string): Promise<string> {
+  const folder = path.dirname(keyFile);
+  return (await lstat(folder)).isSymbolicLink() ? path.join(await realpath(folder), path.basename(keyFile)) : keyFile;
+}
+
+// ---- A key file that another writer is putting in place ----
+import { lstat, readdir, realpath } from "node:fs/promises";
+
+/**
+ * `writeKeyFileDurably` links a whole temp to the key's name and then removes the temp, so for a moment (for good, when the process ends there) the key
+ * has a second name. That one name is accepted: `<key file>.<pid>.<12 hex digits>.tmp`, in the same directory, of the same file. Any other second name, or
+ * a third one, is refused as before.
+ */
+async function readKeyFileBeingPublished(keyFile: string, refusal: unknown): Promise<Awaited<ReturnType<typeof readStoreFileDescriptor>>> {
+  if (!(refusal instanceof StoreFileRefusedError) || refusal.reason !== "target_is_hardlinked") throw refusal;
+  const read = await readStoreFileDescriptor(keyFile, { allowHardlink: true }), { dev, ino, nlink } = read.stats;
+  if (nlink === 1) return read; // the temp is gone
+  if (nlink === 2 && await hasPublishingTemp(keyFile, dev, ino)) return read;
+  return await readStoreFileDescriptor(keyFile, { allowHardlink: false }); // removed while this looked, or refused
+}
+
+/** Whether the temp that `writeKeyFileDurably` links to `keyFile` is there and is the file `dev`/`ino`. */
+async function hasPublishingTemp(keyFile: string, dev: unknown, ino: unknown): Promise<boolean> {
+  const directory = path.dirname(keyFile), name = path.basename(keyFile);
+  for (const entry of await readdir(directory).catch(() => [] as string[])) {
+    if (!entry.startsWith(name) || !/^\.\d+\.[0-9a-f]{12}\.tmp$/.test(entry.slice(name.length))) continue;
+    const temp = await lstat(path.join(directory, entry)).catch(() => undefined);
+    if (temp?.isFile() === true && temp.dev === dev && temp.ino === ino) return true;
+  }
+  return false;
+}
+
+/** The stats of an opened configured keyFile, or the refusal ({@link refuseConfiguredKeyFile}); the temp of a key that is being put in place is accepted. */
+async function configuredKeyStats(keyFile: string, handle: Awaited<ReturnType<typeof open>>) {
+  const stats = await handle.stat();
+  if (stats.isFile() && stats.nlink === 2 && await hasPublishingTemp(await realpath(keyFile), stats.dev, stats.ino)) return stats;
+  const now = await handle.stat(); refuseConfiguredKeyFile(now); // the temp can be removed while this looked
+  return now;
+}
+
+// ---- A filesystem without hard links ----
+import { writeFileExclusively } from "../memory-file-lock.js";
+import { pinnedWriteOptions, StoreDirectoryPin } from "../store-file-write.js";
+
+/** Write the key file under its lock in the directory `held` holds: a directory that took its place gets neither a lock, a temp nor a key. */
+async function writeKeyUnderLock(held: HeldStoreDirectory, keyFile: string, text: () => Promise<string>): Promise<void> {
+  const pin = new StoreDirectoryPin(await realpath(path.dirname(keyFile)));
+  try {
+    held.refuseOtherThan(pin.identitySync());
+    await writeFileExclusively(path.join(pin.directory, path.basename(keyFile)), text, pinnedWriteOptions(() => pin));
+  } finally { pin.release(); }
+}
+
+/** The text of a new key file, or `EEXIST` when another writer made one first. */
+async function keyFileText(published: string, key: Buffer): Promise<string> {
+  if (await exists(published)) throw Object.assign(new Error("EEXIST: key file exists"), { code: "EEXIST" });
+  return `${key.toString("base64")}\n`;
+}
+
+// ---- a disk that gives every file the same rights (FAT, NTFS): chmod changes nothing there ----
+const KEY_ON_DISK_WITH_FIXED_RIGHTS =
+  "The memory key file is on a disk that gives every file the same rights, so other users can read it and chmod does not change that. " +
+  `Nothing is lost. To use this memory, start Omega with ${MEMORY_FILE_KEY_ENV}="$(cat <key file>)", where <key file> is usually the name of the memory file with .key at its end, ` +
+  "or move both files to an ordinary disk and run chmod 600 on the key file there.";
+
+/**
+ * Whether the disk of the key file cannot keep a file private. A new empty file beside it is asked, and removed again;
+ * the key file itself is never changed, because another Omega may be reading it. Without an answer, the usual text is used.
+ */
+async function rightsAreFixed(keyFile: string): Promise<boolean> {
+  let probe: string | undefined;
+  try {
+    const name = path.join(path.dirname(await realpath(keyFile)), `.omega-rights-${randomBytes(12).toString("hex")}`);
+    const handle = await open(name, "wx", 0o600);
+    probe = name;
+    try {
+      return ((await handle.stat()).mode & 0o077) !== 0;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  } finally {
+    if (probe !== undefined) await rm(probe, { force: true }).catch(() => undefined);
+  }
+}
+import { parseJsonOfFile } from "../json-fault.js";

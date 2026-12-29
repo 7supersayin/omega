@@ -1,6 +1,8 @@
-import { regExpReplace } from "../own-fields.js";
+import { regExpReplace, regExpTest } from "../own-fields.js";
 import { credentialAssignmentIsProse } from "./credential-assignment-context.js";
 import { credentialValueMustBeHidden, looksLikeSecretValue } from "./credential-value.js";
+import { ANY_KEY } from "../secret-key-starts.js";
+import { withoutAddressPasswords } from "./address-password.js";
 import { countAddedRedactionSpans } from "./terminal-text-sanitizer.js";
 
 interface RedactionRule {
@@ -19,9 +21,11 @@ const CREDENTIAL_REDACTION_RULES: readonly RedactionRule[] = [
   },
   {
     name: "jwt",
-    pattern: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+    pattern: /\beyJ(?<!\beyJ[A-Za-z0-9_-]*?eyJ)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
     replace: "[redacted-jwt]",
   },
+  // Every whole key that Omega knows, before the shorter forms below could take a piece of it.
+  { name: "known-key", pattern: new RegExp(ANY_KEY, "g"), replace: "[redacted-key]" },
   {
     // OpenAI (incl. dashed sk-proj-/sk-svcacct-/sk-admin-), OpenRouter sk-or-v1-, Anthropic, GitHub, Slack,
     // AWS access-key, Google API/OAuth, Groq, xAI, Hugging Face, Stripe and webhook-secret prefixes.
@@ -29,7 +33,7 @@ const CREDENTIAL_REDACTION_RULES: readonly RedactionRule[] = [
     // `\b` would not fire; a preceding letter or digit otherwise still blocks (`task-…` is not a key).
     name: "known-key-prefix",
     pattern:
-      /(?:(?<![A-Za-z0-9])|(?<=\\[nrtbf])|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))(?:sk-(?:ant|proj|svcacct|or-v1)-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9][A-Za-z0-9_-]{15,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|ya29\.[0-9A-Za-z_-]+|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{24,})\b/g,
+      /(?:(?<![A-Za-z0-9])|(?<=\\[nrtbf])|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))(?:sk-(?:ant|proj|svcacct|or-v1)-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9][A-Za-z0-9_-]{15,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|ya29\.(?:[a-z]\.)?[0-9A-Za-z_-]+|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{24,})(?![A-Za-z0-9])/g,
     replace: "[redacted-key]",
   },
   {
@@ -38,7 +42,7 @@ const CREDENTIAL_REDACTION_RULES: readonly RedactionRule[] = [
     name: "credential-assignment",
     valueGated: true,
     pattern:
-      /\b([\w-]*(?:api[_-]?keys?|secret|tokens?|passwords?|pass[_-]?phrases?|passwd|pwd|authorization|access[_-]?keys?|private[_-]?keys?|client[_-]?secret|credential)[\w-]*)["']?[^\S\r\n]*[:=][^\S\r\n]*["']?[^\s"'`,}{]+/gi,
+      /(?=\w)(?<!\w-*)(?=[\w-]*?(?:api[_-]?keys?|secret|tokens?|passwords?|pass[_-]?phrases?|passwd|pwd|authorization|access[_-]?keys?|private[_-]?keys?|client[_-]?secret|credential))([\w-]*)["']?[^\S\r\n]*[:=][^\S\r\n]*["']?[^\s"'`,}{]+/gi,
     replace: "$1=[redacted]",
   },
   {
@@ -46,7 +50,7 @@ const CREDENTIAL_REDACTION_RULES: readonly RedactionRule[] = [
     name: "escaped-credential-assignment",
     valueGated: true,
     pattern:
-      /\b([\w-]*(?:api[_-]?keys?|secret|tokens?|passwords?|pass[_-]?phrases?|passwd|pwd|authorization|access[_-]?keys?|private[_-]?keys?|client[_-]?secret|credential)[\w-]*)\\?["']?[^\S\r\n]*[:=][^\S\r\n]*\\?["']?[^\s\\"'`,}{]+/gi,
+      /(?=\w)(?<!\w-*)(?=[\w-]*?(?:api[_-]?keys?|secret|tokens?|passwords?|pass[_-]?phrases?|passwd|pwd|authorization|access[_-]?keys?|private[_-]?keys?|client[_-]?secret|credential))([\w-]*)\\?["']?[^\S\r\n]*[:=][^\S\r\n]*\\?["']?[^\s\\"'`,}{]+/gi,
     replace: "$1=[redacted]",
   },
   {
@@ -54,7 +58,7 @@ const CREDENTIAL_REDACTION_RULES: readonly RedactionRule[] = [
     name: "credential-argument",
     valueGated: true,
     pattern:
-      /(?<![\w-])(--?[\w-]*(?:api[_-]?keys?|secret|tokens?|passwords?|pass[_-]?phrases?|passwd|pwd|authorization|access[_-]?keys?|private[_-]?keys?|client[_-]?secret|credential)[\w-]*[^\S\r\n]+)[^\s]+/gi,
+      /(?<![\w-])(?=--?[\w-]*?(?:api[_-]?keys?|secret|tokens?|passwords?|pass[_-]?phrases?|passwd|pwd|authorization|access[_-]?keys?|private[_-]?keys?|client[_-]?secret|credential))(--?[\w-]*[^\S\r\n]+)[^\s]+/gi,
     replace: "$1[redacted]",
   },
 ];
@@ -86,7 +90,7 @@ export const REDACTION_RULE_NAMES: readonly string[] = REDACTION_RULES.map((rule
 
 const SEPARATED_ASSIGNMENT_PREFIX_RE = /^\\?["']?[^\S\r\n]*[:=][^\S\r\n]*\\?["']?/u;
 
-function applyRedactionRules(text: string, rules: readonly RedactionRule[]): string {
+function applyRedactionRules(text: string, rules: readonly RedactionRule[], isStandIn?: (value: string) => boolean): string {
   let out = text;
   for (const rule of rules) {
     out =
@@ -101,7 +105,7 @@ function applyRedactionRules(text: string, rules: readonly RedactionRule[]): str
               if (offset > 0 && whole[offset - 1] === "/" && separatorAndValue.startsWith(":"))
                 return match;
               const value = regExpReplace(separatorAndValue, SEPARATED_ASSIGNMENT_PREFIX_RE, "");
-              if (!credentialValueMustBeHidden(value)) return match;
+              if (!credentialValueMustBeHidden(value) || isStandIn?.(value) === true) return match;
               const prose = credentialAssignmentIsProse({
                 before: whole.slice(0, offset),
                 separatorAndValue,
@@ -123,28 +127,35 @@ function applyRedactionRules(text: string, rules: readonly RedactionRule[]): str
  * one place redaction is defined for the ledger recorder and feedback-pack export.
  */
 export function redactSensitiveText(text: string): string {
-  return applyRedactionRules(text, REDACTION_RULES);
+  return withoutAddressPasswords(applyRedactionRules(text, REDACTION_RULES));
 }
 
-const URL_USERINFO_REDACT_RE = /\b([a-z][a-z0-9+.-]*):\/\/[^\s/@:]+:[^\s/@]+@/gi;
+const URL_USERINFO_REDACT_RE = /\b([a-z](?<!\b[a-z][a-z0-9+.-]*?\b[a-z])[a-z0-9+.-]*):\/\/[^\s/@:]*:[^\s/@]+@/gi;
+/** `~/.omega/kept/` holds the person's own files (kept-files.ts): they have to read where. */
 const SENSITIVE_LOCAL_PATH_REDACT_RE =
-  /(?:~|\/Users\/[^/\s]+|\/home\/[^/\s]+)\/(?:\.?(?:aws|config|credentials)|\.omega\/[^\s:]+|\.config\/[^\s:]+|\.ssh\/[^\s:]+)/g;
+  /(?:~|\/Users\/[^/\s]+|\/home\/[^/\s]+)\/(?:\.?(?:aws|config|credentials)|\.omega\/(?!kept\/)[^\s:]+|\.config\/[^\s:]+|\.ssh\/[^\s:]+)/g;
 
-/** Non-approval screen redaction: credentials, home paths, URL userinfo, and sensitive local paths. */
-export function redactVisibleCredentialAndPathText(value: string): string {
+/** What stands in place of a path such as `~/.ssh/id_rsa`. */
+export const HIDDEN_PATH = "[redacted-local-path]";
+
+/** For what leaves the screen: credentials, home paths, URL userinfo, and sensitive local paths. A value that `isStandIn` accepts stays. */
+export function redactVisibleCredentialAndPathText(value: string, isStandIn?: (value: string) => boolean): string {
   return regExpReplace(
-    regExpReplace(redactSensitiveText(value), URL_USERINFO_REDACT_RE, "$1://[redacted]@"),
+    withoutUserinfo(applyRedactionRules(value, REDACTION_RULES, isStandIn), isStandIn),
     SENSITIVE_LOCAL_PATH_REDACT_RE,
-    "[redacted-local-path]",
+    HIDDEN_PATH,
   );
 }
 
-/** Approval-card redaction: mask credential values and URL userinfo only, never target/home paths. */
-export function redactApprovalVisibleText(value: string): string {
-  return regExpReplace(
-    applyRedactionRules(value, CREDENTIAL_REDACTION_RULES),
-    URL_USERINFO_REDACT_RE,
-    "$1://[redacted]@",
+/** Redaction for the screen and its cards: mask credential values and URL userinfo only, never target/home paths. A value that `isStandIn` accepts stays. */
+export function redactApprovalVisibleText(value: string, isStandIn?: (value: string) => boolean): string {
+  return withoutUserinfo(applyRedactionRules(value, CREDENTIAL_REDACTION_RULES, isStandIn), isStandIn);
+}
+
+/** The user and password of an address, unless the password only stands for one: `://$USER:$PASS@`. */
+function withoutUserinfo(text: string, isStandIn?: (value: string) => boolean): string {
+  return regExpReplace(text, URL_USERINFO_REDACT_RE, (match: string, scheme: string) =>
+    isStandIn?.(match.slice(match.indexOf(":", scheme.length + 3) + 1, -1)) === true ? match : `${scheme}://[redacted]@`,
   );
 }
 

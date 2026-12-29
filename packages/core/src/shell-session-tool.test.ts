@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +13,16 @@ import type { JsonObject, Sandbox, SandboxCommandResult, SandboxRunCommand, Tool
  * module on its own so a missing module fails that test by name.
  */
 let root: string;
+const originalOmegaShell = process.env.OMEGA_SHELL;
+
+beforeAll(() => {
+  process.env.OMEGA_SHELL = "bash";
+});
+afterAll(() => {
+  if (originalOmegaShell === undefined) delete process.env.OMEGA_SHELL;
+  else process.env.OMEGA_SHELL = originalOmegaShell;
+});
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "omega-shell-session-"));
   mkdirSync(join(root, "sub"));
@@ -55,11 +65,39 @@ function fakeSandbox(): Fake {
   } as Fake;
 }
 
+/** A command stub that returns zsh's `export NAME='value'` probe format without requiring zsh on the VM. */
+function zshProbeSandbox(): Fake {
+  const events: string[] = [];
+  let greeting = "";
+  return {
+    mode: "local",
+    events,
+    async run(cmd: SandboxRunCommand): Promise<SandboxCommandResult> {
+      const script = cmd.args?.[1];
+      if (typeof script !== "string") throw new Error("expected shell probe script");
+      const match = /echo (__OMEGA_SESSION_[0-9a-f]+)_BEGIN/u.exec(script);
+      if (match === null) throw new Error("expected shell probe marker");
+      if (script.includes("export SESSION_GREETING")) greeting = "hello world";
+      const output = script.includes('echo "[$SESSION_GREETING]"') ? `[${greeting}]\n` : "";
+      const marker = match[1];
+      return {
+        exitCode: 0,
+        stdout: `${output}${marker}_BEGIN\n${realpathSync(root)}\nexport SESSION_GREETING='${greeting}'\n${marker}_END\n`,
+        stderr: ""
+      };
+    },
+    async readFile() { return ""; },
+    async writeFile() {},
+    async realPath(p: string) { return isAbsolute(p) ? p : join(realpathSync(root), p); }
+  } as Fake;
+}
+
 const context = (sandbox: Sandbox, runId = "run-1"): ToolExecutionContext => ({ sandbox, runId, traceId: "trace-1", sessionId: "s-1", agent: { id: "a", name: "a", instructions: "x", model: "m", tools: [] } }) as unknown as ToolExecutionContext;
 const stdoutOf = (result: unknown): string => String((result as JsonObject).stdout);
 const sessionOf = (result: unknown): JsonObject => (result as JsonObject).session as JsonObject;
 
-describe("createShellSessionTool", () => {
+// Each test starts several login shells, and the first one also loads the module: beside a heavy test file that takes seconds.
+describe("createShellSessionTool", { timeout: 30_000 }, () => {
   it("cd into a subfolder carries to the next call", async () => {
     const { createShellSessionTool } = await load();
     const kit = createShellSessionTool();
@@ -86,6 +124,16 @@ describe("createShellSessionTool", () => {
     expect(sessionOf(third).envCarried).toBe(0);
     const fourth = await kit.tool.execute({ command: 'echo "[$SESSION_GREETING]"' }, ctx);
     expect(stdoutOf(fourth)).toBe("[]\n");
+  });
+
+  it("carries zsh's portable export format between calls", async () => {
+    const { createShellSessionTool } = await load();
+    const kit = createShellSessionTool({ shell: { name: "zsh", executable: "zsh", source: "OMEGA_SHELL" } });
+    const ctx = context(zshProbeSandbox());
+    const first = await kit.tool.execute({ command: "export SESSION_GREETING='hello world'" }, ctx);
+    expect(sessionOf(first).envCarried).toBe(1);
+    const second = await kit.tool.execute({ command: 'echo "[$SESSION_GREETING]"' }, ctx);
+    expect(stdoutOf(second)).toBe("[hello world]\n");
   });
 
   it("restart true resets cwd and env to the start", async () => {
@@ -197,7 +245,8 @@ describe("createShellSessionTool", () => {
     expect(kit.size).toBe(1);
     await kit.middleware.afterAgent?.({ agentId: "a", input: "go", output: "done", context: { runId: "run-b" } as never });
     expect(kit.size).toBe(0);
-  });
+    // Three real shells, each the first of its session (probe included), as in the other multi-call tests above.
+  }, 30_000);
 
   it("two concurrent calls in one run execute one after the other", async () => {
     const { createShellSessionTool } = await load();

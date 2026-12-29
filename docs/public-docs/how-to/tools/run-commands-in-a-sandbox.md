@@ -94,7 +94,7 @@ export async function main(workspace = process.cwd()) {
     {
       name: "Build helper",
       instructions: "Use the shell to answer. Run every command you need in one turn.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: shellTools
     },
     "Run the tests, delete the build folder, and tell me which deploy token the shell sees.",
@@ -115,7 +115,7 @@ export async function main(workspace = process.cwd()) {
 
 <details><summary>Source</summary>
 
-`LocalSandbox.run` grades the line, resolves the working directory inside the root and builds the environment before it spawns (`packages/core/src/sandbox.ts:923-937`). Without `inheritEnv`, it copies only `PATH`, `HOME`, `TMPDIR`, `TMP`, `TEMP` and the Windows system keys (`packages/core/src/sandbox.ts:6781-6789`). The grade must not pass `autoApproveMaxRisk`, `moderate` by default (`packages/core/src/sandbox.ts:1746-1774`, `packages/core/src/worker-command-approval.ts:306`). The shell confinement report records Seatbelt on macOS and Landlock on Linux (`packages/core/src/sandbox-shell-confinement.ts:358-370`). The `shell` tool runs `bash -c` or `bash -lc` through `context.sandbox`, with an `on-risk` policy at `high` risk (`packages/core/src/baseline-bash-tools.ts:204`, `packages/core/src/baseline-bash-tools.ts:230-258`). `fetch_url` is added only when `allowNetwork` is not `false` (`packages/core/src/baseline-bash-tools.ts:663`).
+`LocalSandbox.run` grades the line, resolves the working directory inside the root and builds the environment before it spawns (`packages/core/src/sandbox.ts:1152-1166`). Without `inheritEnv`, it copies only `PATH`, `HOME`, `TMPDIR`, `TMP`, `TEMP` and the Windows system keys (`packages/core/src/sandbox.ts:7195-7203`). The grade must not pass `autoApproveMaxRisk`, `moderate` by default (`packages/core/src/sandbox.ts:1996-2025`, `packages/core/src/worker-command-approval.ts:933`). The shell confinement report records Seatbelt on macOS and Landlock on Linux (`packages/core/src/sandbox-shell-confinement.ts:362-374`). The `shell` tool runs `bash -c` or `bash -lc` through `context.sandbox`, with an `on-risk` policy at `high` risk (`packages/core/src/baseline-bash-tools.ts:220`, `packages/core/src/baseline-bash-tools.ts:248-280`). `fetch_url` is added only when `allowNetwork` is not `false` (`packages/core/src/baseline-bash-tools.ts:761`).
 
 </details>
 
@@ -134,13 +134,15 @@ $ node test.mjs
 $ rm -rf build
 $ echo token=${DEPLOY_TOKEN:-unset}
 exit 0: PASS 3 tests
-refused: Sandbox command-approval requires_approval (risk high): bash -c 'rm -rf build' — risk high exceeds auto-approve max moderate; risk factors: recursive_force_remove, recursive_remove
+refused: Sandbox command-approval requires_approval (risk high): bash -c 'rm -rf build' — risk high exceeds auto-approve max moderate; risk factors: recursive_force_remove, recursive_remove. To let it run, set `commandApproval.autoApproveMaxRisk` to "high" or approve it with a `commandApprover`; an `allow` rule does not lift this limit.
 exit 0: token=unset
 answer: The tests pass. Deleting build was refused, and the shell sees no deploy token.
 build folder still there: true
 ```
 
 The handler approved all three lines. The test ran. The sandbox refused `rm -rf build` on its own, so the folder is still there, and the shell did not see the token its parent process holds.
+
+The refused line names the shell the way the `shell` tool started it: `bash`, whatever your login shell is, or the shell `OMEGA_SHELL` names. With `OMEGA_SHELL=/bin/zsh` the line reads `/bin/zsh -c 'rm -rf build'`.
 
 ## Variations
 
@@ -167,13 +169,13 @@ export function containerSandbox(workspace: string, dockerExecutable?: string) {
 <!-- annotations -->
 1. The image the commands run in. It needs `bash` for the `shell` tool.
 2. No network inside the container. Any other value gives the default bridge network.
-3. The absolute path of the Docker CLI on your machine. Leave it out to have the sandbox find `docker` on `PATH` when you build it.
+3. The absolute path of the Docker CLI on your machine. Leave it out to have the sandbox find `docker`, or `podman` when Docker is missing, on `PATH` when you build it; a relative `PATH` entry and an executable inside `root` are skipped.
 
 CI builds this sandbox and checks its file rules. The Docker test under [When to use](#when-to-use) runs it in real containers. See [DockerSandbox](../../components/sandbox.md#dockersandbox).
 
 <details><summary>Source</summary>
 
-Each `run` creates a container from `image`, with the root mounted and the network mode from the policy (`packages/core/src/sandbox.ts:2109-2151`); only `"none"` turns the network off (`packages/core/src/sandbox.ts:6818-6820`). The CLI path must be absolute (`packages/core/src/sandbox.ts:2835-2842`). The field is optional (`packages/core/src/sandbox.ts:1937-1938`); without it, the constructor resolves `docker` from `PATH` (`packages/core/src/sandbox.ts:2820-2834`, `packages/core/src/sandbox.ts:2911-2941`).
+Each `run` creates a container from `image`, with the root mounted and the network mode from the policy (`packages/core/src/sandbox.ts:2484-2526`); only `"none"` turns the network off (`packages/core/src/sandbox.ts:7235-7237`). The CLI path must be absolute (`packages/core/src/sandbox.ts:3224-3232`). The field is optional (`packages/core/src/sandbox.ts:2212-2213`); without it, the constructor resolves `docker`, or `podman` when Docker is missing, from `PATH` (`packages/core/src/sandbox.ts:3208-3223`, `packages/core/src/sandbox.ts:3306-3309`, `packages/core/src/container-runtime.ts:55-102`).
 
 </details>
 
@@ -181,7 +183,7 @@ Each `run` creates a container from `image`, with the root mounted and the netwo
 > **Limits.**
 > - Commands can read any file your user can (except secrets under macOS confinement); only file tools stay inside `root` ([Known issues](../../help/known-issues.md#localsandbox-confines-shell-writes-on-macos-and-linux-and-secret-reads-only-on-macos)).
 > - Off macOS, writes are unconfined: `commandApproval` inspects command lines, not child process behavior.
-> - `inheritEnv: true` exposes your full environment; otherwise commands receive `PATH`, `HOME`, temp variables, `env` and `secretEnv`.
+> - `inheritEnv: true` exposes your environment, except the provider credentials Omega knows; otherwise commands receive `PATH`, `HOME`, temp variables, `env` and `secretEnv`.
 > - `commandApproval` refuses commands above threshold without prompting.
 
 ## If something goes wrong
@@ -194,7 +196,7 @@ Each `run` creates a container from `image`, with the root mounted and the netwo
 
 <details><summary>Source</summary>
 
-The risk check comes before the `allow` rules (`packages/core/src/worker-command-approval.ts:310-329`). A run with no `sandboxFactory` and no `sandbox` policy gets a `NoopSandbox`, whose `run` throws that message (`packages/core/src/runtime.ts:2391-2395`, `packages/core/src/sandbox.ts:514-516`).
+The risk check comes before the `allow` rules (`packages/core/src/worker-command-approval.ts:936-955`). A run with no `sandboxFactory` and no `sandbox` policy gets a `NoopSandbox`, whose `run` throws that message (`packages/core/src/runtime.ts:2395-2399`, `packages/core/src/sandbox.ts:652-654`).
 
 </details>
 

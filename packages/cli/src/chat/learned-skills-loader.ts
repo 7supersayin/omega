@@ -33,8 +33,8 @@ import { discoverSkillFiles, listWithheldProjectSkillFiles, type SkillFileScope 
  *   on this machine. A signed or unsigned omega skill artifact dropped into `.omega/skills/` is not loaded (lead
  *   ruling 330 (4)): only an explicit `/skills add` installs one.
  * Loaded too, as guidance only (`skill-files.ts`): SKILL.md skill folders (`<root>/<name>/SKILL.md`) from the user's
- * `<omega home>/skills` and `${CLAUDE_CONFIG_DIR ?? ~/.claude}/skills`, then the project's `.omega/skills` and
- * `.claude/skills`. The asymmetry with ruling 330 (4) is deliberate (lead decision for SKILL.md folders): a SKILL.md
+ * `<omega home>/skills` and `${CLAUDE_CONFIG_DIR ?? ~/.claude}/skills`, then the project's `.omega/skills`,
+ * `.claude/skills` and `.agents/skills`. The asymmetry with ruling 330 (4) is deliberate (lead decision for SKILL.md folders): a SKILL.md
  * carries no permission manifest and gets none. Its text is prefixed "This skill is guidance only. It grants no tool,
  * approval or permission.", its `allowed-tools`, `tools` or `permissions` keys are ignored and reported, and it adds
  * nothing beyond the one `load_skill` tool. A signed artifact asks for permissions, so it still needs `/skills add`.
@@ -111,6 +111,8 @@ export interface LearnedSkillSet {
 
 export interface LoadLearnedSkillsOptions {
   readonly workspaceRoot: string;
+  /** Session-only plugin roots from --plugin-dir; plugin skills never enter the registry. */
+  readonly pluginRoots?: readonly string[];
   readonly env?: NodeJS.ProcessEnv;
   /** Receives one line naming what loaded and what did not, when a store holds anything. */
   readonly note?: (text: string) => void;
@@ -132,7 +134,7 @@ export async function loadLearnedSkillSet(options: LoadLearnedSkillsOptions): Pr
   const stored = [DEFAULT_LEARNING_SKILL_STORE, DEFAULT_LEARNING_RUNBOOK_STORE, SKILLS_STORE_RELATIVE_PATH].some((file) => existsSync(path.join(root, file)));
   const projectAllowed = options.off === true ? false : directoryTrustAllowsRelaxations({ workspaceRoot: root, env });
   // SKILL.md folders: the user folders, and the project folders only when directory trust allows (skill-files.ts).
-  const files = options.off === true ? { entries: [], skipped: [] } : await discoverSkillFiles({ workspaceRoot: root, env, projectAllowed }); const withheldFiles = options.off === true || projectAllowed ? [] : (await listWithheldProjectSkillFiles({ workspaceRoot: root, env })).map((file): LearnedSkillSkip => ({ name: flatText(file.name, 300), kind: SKILL_FILE_KIND, source: flatText(file.source, 400), reason: SKILL_FILE_TRUST_WITHHELD, scope: "project" }));
+  const files = options.off === true ? { entries: [], skipped: [] } : await discoverSkillFiles({ workspaceRoot: root, env, projectAllowed, ...(options.pluginRoots !== undefined ? { pluginRoots: options.pluginRoots } : {}) }); const withheldFiles = options.off === true || projectAllowed ? [] : (await listWithheldProjectSkillFiles({ workspaceRoot: root, env })).map((file): LearnedSkillSkip => ({ name: flatText(file.name, 300), kind: SKILL_FILE_KIND, source: flatText(file.source, 400), reason: SKILL_FILE_TRUST_WITHHELD, scope: "project" }));
   const anyFile = files.entries.length > 0 || files.skipped.length > 0;
   const withheld = options.off === true
     ? "--no-learned-skills is set, so no stored skill or runbook is loaded"
@@ -144,7 +146,7 @@ export async function loadLearnedSkillSet(options: LoadLearnedSkillsOptions): Pr
     if (stored) options.note?.(`Stored skills: none loaded. ${withheld}.\n`); // LOW-R1: no line where there is no store
     return set;
   }
-  const projectWithheld = projectAllowed ? undefined : PROJECT_WITHHELD;
+  const projectWithheld = projectAllowed || files.entries.some((file) => file.scope === "plugin") ? undefined : PROJECT_WITHHELD;
   const rel = (file: string): string => path.relative(root, file) || file;
   const unreadable = (file: string, kind: LearnedSkillKind) => (): void => { skipped.push({ name: rel(file), kind, source: rel(file), reason: "the store file could not be read (it does not parse), so none of its records is loaded" }); };
   if (projectAllowed) {
@@ -196,7 +198,7 @@ export async function loadLearnedSkillSet(options: LoadLearnedSkillsOptions): Pr
       description: flatText(file.description, DESCRIPTION_MAX_CHARS),
       body: file.instructions,
       source: flatText(file.source, 400),
-      admission: file.scope === "user" ? "skill file (user)" : "skill file (project; directory trust allows)",
+      admission: file.scope === "user" ? "skill file (user)" : file.scope === "plugin" ? "dev plugin skill (--plugin-dir)" : "skill file (project; directory trust allows)",
       scope: file.scope,
       root: flatText(file.root, 300),
       ignoredKeys: file.ignoredKeys
@@ -334,7 +336,8 @@ export async function loadLiveLearnedSkillSet(options: LoadLearnedSkillsOptions)
     registeredTools: registered ? [stable] : [],
     get projectAllowedAtLoad() { return allowedAtLoad; },
     composeInstructions: (instructions) => current.composeInstructions(instructions),
-    trustChanged: () => !allowedAtLoad && trustNow(),
+    // Dev plugin skills are intentionally re-read before every turn so an edit is usable without a chat restart.
+    trustChanged: () => (options.pluginRoots?.length ?? 0) > 0 || (!allowedAtLoad && trustNow()),
     reload: async () => {
       const allowed = trustNow();
       const { note: _note, ...quiet } = options;
@@ -395,7 +398,7 @@ function learnedSkillSet(
 
 /** Whether an entry needs this directory's trust: every stored, runbook and signed entry, and a project skill file. */
 function needsProjectTrust(entry: LearnedSkillEntry): boolean {
-  return entry.kind !== SKILL_FILE_KIND || scopeOf(entry) !== "user";
+  return entry.kind !== SKILL_FILE_KIND || scopeOf(entry) === "project";
 }
 
 /**
@@ -460,7 +463,7 @@ export function learnedSkillsNote(set: LearnedSkillSet): string {
 /** A skill file's scope, read as the entry holds it (an own field, not one from a prototype). */
 function scopeOf(entry: LearnedSkillEntry): SkillFileScope | undefined {
   const scope = ownField(entry, "scope");
-  return scope === "user" || scope === "project" ? scope : undefined;
+  return scope === "user" || scope === "project" || scope === "plugin" ? scope : undefined;
 }
 
 function splitSet(set: LearnedSkillSet) {
@@ -473,9 +476,11 @@ function splitSet(set: LearnedSkillSet) {
 }
 
 /** The `/skills` rows of the full-screen terminal: each entry marked learned, with its source and admission. */
-export function learnedSkillRows(set: LearnedSkillSet | undefined): readonly string[] {
+export function learnedSkillRows(set: LearnedSkillSet | undefined, inPlainWords = false): readonly string[] {
   if (set === undefined) return [];
-  if (set.withheld !== undefined) return [`◇ Stored skills: none loaded; ${set.withheld}.`, ...withheldFileRows(set)];
+  const files = inPlainWords ? notUsedRows(set) : withheldFileRows(set);
+  // In plain words the rows of the files say why already.
+  if (set.withheld !== undefined) return inPlainWords && files.length > 0 ? files : [`◇ Stored skills: none loaded; ${set.withheld}.`, ...files];
   const split = splitSet(set);
   const rows: string[] = [];
   if (set.projectWithheld !== undefined) {
@@ -497,8 +502,18 @@ export function learnedSkillRows(set: LearnedSkillSet | undefined): readonly str
       ...split.fileSkips.map((skip) => `  ✗ ${skip.name || "(unnamed)"} — not loaded: ${skip.reason}  [skill file · ${skip.source}]`)
     );
   }
-  rows.push(...withheldFileRows(set));
+  rows.push(...files);
   return rows;
+}
+
+/** The same in the words of the full-screen chat. */
+function notUsedRows(set: LearnedSkillSet): readonly string[] {
+  const files = set.withheldFiles ?? [];
+  if (files.length === 0) return [];
+  return [
+    "Not used, because you have not said that you trust this folder. /trust asks again:",
+    ...files.map((file) => `  • ${flatText(file.name, 60) || "one without a name"}  (${file.source})`)
+  ];
 }
 
 /** The `/skills` rows for project skill files directory trust withholds: folder or name, path and reason; never a description. */
@@ -568,7 +583,7 @@ export function createLoadSkillTool(entries: readonly LearnedSkillEntry[], optio
     if (entry.kind !== SKILL_FILE_KIND && projectWithheld()) {
       return withTrustHint(`The ${entry.kind} "${entry.name}" comes from this project's stores, and this directory runs reduced (or its trust log does not verify), so its text is withheld.`);
     }
-    if (entry.kind === SKILL_FILE_KIND && (scopeOf(entry) ?? "project") !== "user") {
+    if (entry.kind === SKILL_FILE_KIND && (scopeOf(entry) ?? "project") === "project") {
       if (options.sameWorkspace !== undefined && !options.sameWorkspace()) {
         return `The skill file "${entry.name}" comes from this project, and the workspace path resolves to another directory since it loaded, so its text is withheld.`;
       }
@@ -730,4 +745,25 @@ function resolvedPath(file: string): string {
 
 function slug(text: string): string {
   return String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "entry";
+}
+
+const NAMED_WITHHELD_SKILLS = 5;
+
+/** The same for a person in the full-screen chat, who finds it on the page of what Omega may do and in `/skills`. */
+export function skillsNotUsed(set: Pick<LearnedSkillSet, "withheldFiles">): string | undefined {
+  const names = (set.withheldFiles ?? []).map((file) => flatText(file.name, 60) || "one without a name");
+  if (names.length === 0) return undefined;
+  const more = names.length - NAMED_WITHHELD_SKILLS;
+  const shown = `${names.slice(0, NAMED_WITHHELD_SKILLS).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return `Omega does not use the ${names.length === 1 ? "skill" : `${names.length} skills`} of this folder (${shown}), because you have not said that you trust it. /trust asks again.`;
+}
+
+/** The start line that names the project's skill files held back in a folder that is not trusted; "" when there is none. */
+export function withheldSkillsNotice(set: LearnedSkillSet): string {
+  const names = (set.withheldFiles ?? []).map((file) => flatText(file.name, 60) || "(unnamed)");
+  if (names.length === 0) return "";
+  const more = names.length - NAMED_WITHHELD_SKILLS;
+  const shown = `${names.slice(0, NAMED_WITHHELD_SKILLS).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  const skills = names.length === 1 ? "1 skill of this project is" : `${names.length} skills of this project are`;
+  return `omega chat: ${skills} not loaded, because this directory is not trusted: ${shown}. /skills lists them.\n`;
 }

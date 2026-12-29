@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createLiveActivityTracker, SETTLE_REPORT_MIN_MS } from "./live-activity-tracker.js";
+import { formatTurnSettle } from "./live-activity.js";
 
 const T0 = 1_700_000_000_000;
 
@@ -49,6 +50,27 @@ describe("live activity tracker", () => {
     });
   });
 
+  it("says how many steps did not run and how many failed, like the row in the chat", () => {
+    const settled = (...outputs: readonly (string | undefined)[]) => {
+      const t = createLiveActivityTracker(T0);
+      t.status({ busy: true, statusLabel: "thinking" }, T0);
+      outputs.forEach((output, at) => {
+        const tool = { id: `t${at}`, name: "shell", detail: `sh ${at}.sh` } as const;
+        t.tool({ ...tool, state: "running", call: `c${at}` }, T0 + 10);
+        for (let times = 0; times < 2; times += 1)
+          t.tool(output === undefined ? { ...tool, state: "ok", output: "ok" } : { ...tool, state: "failed", output }, T0 + 20);
+      });
+      return t.status({ busy: false, statusLabel: "ready" }, T0 + 12_000)!;
+    };
+    const no = "Not run: you said no. [TUI-TOOL-002]";
+    const leftOut = "Not run: because of your no to cart.js. [TUI-TOOL-005]";
+    expect(settled(no, leftOut, "Error: no", undefined, leftOut).leftOpen).toBe("3 not run, 1 failed");
+    expect(formatTurnSettle(settled(no, leftOut, undefined))).toBe("✓ done in 12s · 3 tools · 2 not run");
+    // The controls: every step ran.
+    expect(settled("Error: no", undefined)).not.toHaveProperty("leftOpen");
+    expect(settled(undefined)).not.toHaveProperty("leftOpen");
+  });
+
   it("settles as interrupted on the interrupted label", () => {
     const t = createLiveActivityTracker(T0);
     t.status({ busy: true, statusLabel: "thinking" }, T0);
@@ -78,6 +100,19 @@ describe("live activity tracker", () => {
     t.delta("ok", T0 + 5_100);
     expect(t.status({ busy: false, statusLabel: "ready" }, T0 + 8_000)).toMatchObject({
       outcome: "done",
+    });
+  });
+
+  it("names what the last message says failed, not the technical cause behind it", () => {
+    const t = createLiveActivityTracker(T0);
+    t.status({ busy: true, statusLabel: "thinking" }, T0);
+    const cause =
+      "Message failed: the AI provider rejected the current credential.\n[TUI-TURN-001]";
+    t.message("system", cause, T0 + 1_000);
+    t.message("system", "Your Claude sign-in has ended.", T0 + 1_001, "Claude sign-in ended");
+    expect(t.status({ busy: false, statusLabel: "ready" }, T0 + 2_000)).toMatchObject({
+      outcome: "failed",
+      reason: "Claude sign-in ended",
     });
   });
 
@@ -134,6 +169,35 @@ describe("live activity tracker", () => {
     quick.status({ busy: true, statusLabel: "running /plan" }, T0 + 10_000);
     expect(
       quick.status({ busy: false, statusLabel: "ready" }, T0 + 10_000 + SETTLE_REPORT_MIN_MS),
+    ).toMatchObject({ outcome: "done" });
+  });
+
+  it("a shell line that ran and failed says so, however quick it was", () => {
+    const t = createLiveActivityTracker(T0);
+    const line = (commandEnd: string | undefined, took: number) => {
+      t.status({ busy: true, statusLabel: "shell: make" }, T0);
+      const settle = t.status(
+        { busy: false, statusLabel: "ready", ...(commandEnd === undefined ? {} : { commandEnd }) },
+        T0 + took,
+      );
+      return settle === undefined ? undefined : formatTurnSettle(settle);
+    };
+    expect(line(undefined, 100)).toBeUndefined();
+    expect(line(undefined, 3_000)).toBe("✓ done in 3s");
+    expect(line("exit 7", 3_000)).toBe("✗ failed after 3s — exit 7");
+    // The failure on the screen would look like the end of the next one.
+    expect(line(undefined, 100)).toBe("✓ done in 0s");
+    expect(line(undefined, 100)).toBeUndefined();
+    expect(line("timed out", 100)).toBe("✗ failed after 0s — timed out");
+    expect(line("stopped", 3_000)).toBe("■ interrupted after 3s");
+  });
+
+  it("a turn in the same busy period keeps its own end", () => {
+    const t = createLiveActivityTracker(T0);
+    t.status({ busy: true, statusLabel: "thinking" }, T0);
+    t.delta("All of it.", T0 + 5);
+    expect(
+      t.status({ busy: false, statusLabel: "ready", commandEnd: "exit 1" }, T0 + 3_000),
     ).toMatchObject({ outcome: "done" });
   });
 

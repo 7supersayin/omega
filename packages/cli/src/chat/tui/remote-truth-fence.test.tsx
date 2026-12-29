@@ -1,3 +1,4 @@
+import { messageBoxText } from "./message-box.test-helper.js";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import { ChatApp } from "./App.js";
@@ -26,18 +27,18 @@ async function submitSlashLine(
   waitForComposer = true
 ): Promise<void> {
   stdin.write(line);
-  await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`› ${line}`));
+  await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe(line));
   // Esc closes the slash panel the line opened (every panel's footer ends "· esc" / "· esc dismiss").
   // With no panel on screen — a remote session's catalog does not list backend commands — nothing owns
   // the key, and an idle Esc clears the draft like any other, so it is only pressed when a panel is up.
   await new Promise((resolve) => setTimeout(resolve, 60)); // the panel paints a frame after the text
-  if (/· esc(?: dismiss)?\s*$/mu.test(lastFrame() ?? "")) {
+  if (/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu.test(lastFrame() ?? "")) {
     stdin.write(String.fromCharCode(27));
   }
   const token = line.split(/\s+/, 1)[0]!;
   await vi.waitFor(() => {
     const frame = lastFrame() ?? "";
-    expect(frame.includes("⏎ send") || frame.includes(`No command ${token}`)).toBe(true);
+    expect(!/esc dismiss|Enter chooses|Enter sends/iu.test(frame) || frame.includes(`There is no ${token}`)).toBe(true);
   });
   // ESC-then-CR inside COMPOSER_ALT_ENTER_MS is ⌥⏎ (a newline) to the product, because that is how a
   // live PTY delivers Option+Enter. Back-to-back writes therefore typed a newline and the line stayed
@@ -45,7 +46,7 @@ async function submitSlashLine(
   await new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 10));
   stdin.write("\r");
   if (waitForComposer) {
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task, or /help"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
   }
 }
 
@@ -100,7 +101,7 @@ describe("ChatApp remote truth fence", () => {
       />
     );
 
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("remote origin: https://managed.omega.test"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("On the server https://managed.omega.test"));
     expect(lastFrame() ?? "").not.toContain("local-only-branch");
     expect(lastFrame() ?? "").not.toContain("! npm test");
     expect(lastFrame() ?? "").not.toContain("@ files");
@@ -122,6 +123,62 @@ describe("ChatApp remote truth fence", () => {
     expect(listConnectors).not.toHaveBeenCalled();
     expect(dispatchBackend).not.toHaveBeenCalled();
   });
+
+  it("runs a server command typed in full while the open menu shows a longer name", async () => {
+    const remote = remoteController();
+    const { stdin, lastFrame } = render(
+      <ChatApp controller={remote.controller} initialStatus={STATUS} columns={110} />
+    );
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("On the server https://managed.omega.test"));
+
+    stdin.write("/connect");
+    // The menu shows `/connectors`, the only listed name that starts like this, and does not mark it. No Esc: Enter meets the menu.
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("  /connectors"), { timeout: 20_000 });
+    expect(lastFrame() ?? "").not.toMatch(/^ {2}❯ /mu);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(remote.dispatchSlash).toHaveBeenCalled());
+    expect(remote.dispatchSlash.mock.calls.map(([line]) => line)).toEqual(["/connect"]);
+
+    // An unfinished name still runs the row that the menu shows.
+    stdin.write("/connecto");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ /connectors"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(remote.dispatchSlash).toHaveBeenCalledTimes(2));
+    expect(remote.dispatchSlash).toHaveBeenLastCalledWith("/connectors");
+  }, 60_000);
+
+  it("a name typed in full goes to the server with the menu open, never the listed command it begins", async () => {
+    const remote = remoteController();
+    const { stdin, lastFrame } = render(
+      <ChatApp controller={remote.controller} initialStatus={STATUS} columns={110} />
+    );
+    const frame = (): string => lastFrame() ?? "";
+    await vi.waitFor(() => expect(frame()).toContain("On the server https://managed.omega.test"));
+    const sent = (): readonly string[] => remote.dispatchSlash.mock.calls.map(([line]) => line);
+    // Half a name shows that the lists are here: Enter runs the listed command it begins.
+    stdin.write("/connecto");
+    await vi.waitFor(() => expect(frame()).toContain("❯ /connectors"), { timeout: 20_000 });
+    stdin.write("\r");
+    await vi.waitFor(() => expect(sent()).toEqual(["/connectors"]));
+    for (const name of ["/connect", "/cd", "/start", "/state", "/init"]) {
+      stdin.write(name);
+      await vi.waitFor(() => expect(frame()).toContain("Enter sends · Esc back"));
+      expect(frame()).not.toMatch(/^ *│ ❯ \/\S+ {2,}[^\s│]/mu);
+      stdin.write("\r");
+      await vi.waitFor(() => expect(sent().at(-1)).toBe(name));
+    }
+    stdin.write("/connect\r"); // and in one read, before any menu is drawn
+    await vi.waitFor(() => expect(sent()).toEqual(["/connectors", "/connect", "/cd", "/start", "/state", "/init", "/connect"]));
+
+    // The arrows and Tab still choose the listed one.
+    stdin.write("/connect");
+    await vi.waitFor(() => expect(frame()).toContain("  /connectors"));
+    stdin.write("\t");
+    await vi.waitFor(() => expect(frame()).toMatch(/^ *\/connectors/mu));
+    expect(sent()).toHaveLength(7);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(sent().at(-1)).toBe("/connectors"));
+  }, 60_000);
 
   it("refuses the fresh local backend fallback when remote slash dispatch is absent", async () => {
     const remote = remoteController({ dispatch: false });
@@ -161,8 +218,8 @@ describe("ChatApp remote truth fence", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("remote workspace"));
     const frame = lastFrame() ?? "";
     expect(frame).toContain("origin: https://managed.omega.test");
-    expect(frame).toContain("Local setup is disabled");
-    expect(frame).toContain("/connectors tools <id>");
+    expect(frame.replace(/\s+/gu, " ")).toContain("Local setup is disabled");
+    expect(frame.replace(/\s+/gu, " ")).toContain("/connectors tools <id>");
     expect(frame).not.toContain("Local Secret Connector");
     expect(listConnectors).not.toHaveBeenCalled();
   });

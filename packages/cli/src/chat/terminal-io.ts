@@ -1,5 +1,7 @@
+import type { QuestionLine } from "./answer-words.js";
 import { lineSource } from "./input-source.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
+import { writeOut } from "./utils.js";
 
 export interface ControlPromptOptions {
   readonly origin?: string | undefined;
@@ -10,6 +12,8 @@ export interface ControlPromptOptions {
 export interface ControlPromptSession {
   readonly origin: string;
   readonly signal: AbortSignal;
+  /** The chat's message line under the question, where there is one. */
+  readonly line?: QuestionLine;
   readLine(render: (origin: string) => void): Promise<string | undefined>;
 }
 
@@ -23,14 +27,18 @@ export interface ControlPromptSerializer {
   close(): void;
 }
 
-/** Admit entire prompt sessions, including multi-question interviews and addressed overlays. */
-export function createControlPromptSerializer(): ControlPromptSerializer {
+/**
+ * Admit entire prompt sessions, including multi-question interviews and addressed overlays. After a session that its own
+ * signal closed, the next one waits `restMs`: what ended the first may be about to end the next as well.
+ */
+export function createControlPromptSerializer(restMs = 0): ControlPromptSerializer {
   type Entry = { admit(): void; cancel(): void };
   const queue: Entry[] = [];
   let live: Entry | undefined;
   let closed = false;
+  let resting = false;
   const advance = (): void => {
-    if (closed || live !== undefined) return;
+    if (closed || resting || live !== undefined) return;
     live = queue.shift();
     live?.admit();
   };
@@ -46,8 +54,13 @@ export function createControlPromptSerializer(): ControlPromptSerializer {
           signal?.removeEventListener("abort", entry.cancel);
           // Revoke the scoped handle even on success, before admitting the next session.
           controller.abort();
-          if (live === entry) live = undefined;
-          else {
+          if (live === entry) {
+            live = undefined;
+            if (restMs > 0 && signal?.aborted === true) {
+              resting = true;
+              setTimeout(() => { resting = false; advance(); }, restMs);
+            }
+          } else {
             const index = queue.indexOf(entry);
             if (index !== -1) queue.splice(index, 1);
           }
@@ -64,7 +77,7 @@ export function createControlPromptSerializer(): ControlPromptSerializer {
           }
         };
         let unblock: (() => void) | undefined;
-        if (live !== undefined || queue.length > 0) {
+        if (resting || live !== undefined || queue.length > 0) {
           // Register in the submitter's context, not the previous session's.
           void new Promise<void>((ready) => { unblock = ready; }).then(start);
         }
@@ -92,13 +105,14 @@ export function createWithControlPrompt(serializer: ControlPromptSerializer, rea
   return (options, run) => serializer.run(options.signal, (signal) => run(controlPromptSession(options, signal, read)));
 }
 
-function controlPromptSession(options: ControlPromptOptions, signal: AbortSignal, read: ControlLineTransport): ControlPromptSession {
+function controlPromptSession(options: ControlPromptOptions, signal: AbortSignal, read: ControlLineTransport, line?: QuestionLine): ControlPromptSession {
   const origin = options.origin ?? "foreground";
   let reading = false;
   let ended = false;
   return {
     origin,
     signal,
+    ...(line !== undefined ? { line } : {}),
     async readLine(render) {
       if (signal.aborted || reading || ended) return undefined;
       reading = true;
@@ -184,8 +198,9 @@ export function withControlPrompt<T>(
     // An older scripted read may be impossible to cancel. Drain it before opening a new reader.
     await pendingFallbackReads.get(key)?.catch(() => undefined);
     if (liveSignal.aborted) return undefined;
-    const iterator = lineSource(io, undefined, { multiline: false, deferBufferedLines: true })[Symbol.asyncIterator]();
+    const iterator = lineSource(io, undefined, { multiline: false, deferBufferedLines: true, answersOnly: true })[Symbol.asyncIterator]();
     const read: ControlLineTransport = async (render) => {
+      (iterator as ChatPhysicalIterator).drawsAgain?.(render);
       render();
       if (liveSignal.aborted) return undefined;
       let pending: Promise<IteratorResult<string>> | undefined;
@@ -241,14 +256,23 @@ export async function confirmAddressed(io: ChatCommandIo, request: ChatConfirmRe
 type ChatPhysicalIterator = AsyncIterator<string> & {
   /** Clear the question editor, returning a function that restores the composer at session end. */
   beginControlLine?(): () => void;
+  /** What stood in the composer when the question came, and a way to put text behind it. */
+  begunLine?(): string;
+  addToParkedLine?(text: string): void;
   cancelPendingRead?(): void;
+  /** What writes the open question once more when the process goes on after a stop. */
+  drawsAgain?(draw: () => void): void;
 };
 
 export interface ChatInputCoordinator {
   readonly promptIo: ChatCommandIo;
   stampPhysicalSubmission(result: IteratorYieldResult<string>): void;
   setActiveIterator(iterator: ChatPhysicalIterator, dequeueComposerLine?: () => string | undefined): void;
+  /** Add a trusted local-session message as the next model input without touching stdin. */
+  inject(line: string): void;
   activeLineIterable(): AsyncIterable<string>;
+  /** Why the input ended, when reading it failed; undefined after an ordinary end of input. */
+  inputError(): unknown;
   close(): void;
 }
 
@@ -272,6 +296,7 @@ export function createChatInputCoordinator(io: ChatCommandIo): ChatInputCoordina
   let activeIterator: ChatPhysicalIterator | undefined;
   let dequeueComposerLine: (() => string | undefined) | undefined;
   let inputEnded = false;
+  let inputError: unknown;
   let stopped = false;
   let sessionLive = false;
   let restoreDraft: (() => void) | undefined;
@@ -315,10 +340,14 @@ export function createChatInputCoordinator(io: ChatCommandIo): ChatInputCoordina
       }
       pump();
     };
-    try {
-      void Promise.resolve(activeIterator.next()).then(finish, () => finish(eof));
-    } catch {
+    const failed = (error: unknown): void => {
+      if (physical === read && !stopped) inputError = error;
       finish(eof);
+    };
+    try {
+      void Promise.resolve(activeIterator.next()).then(finish, failed);
+    } catch (error) {
+      failed(error);
     }
   };
 
@@ -357,6 +386,7 @@ export function createChatInputCoordinator(io: ChatCommandIo): ChatInputCoordina
       ticket = current;
       try {
         restoreDraft = activeIterator?.beginControlLine?.() ?? restoreDraft;
+        activeIterator?.drawsAgain?.(render);
         render();
       } catch (error) {
         current.resolve();
@@ -379,7 +409,11 @@ export function createChatInputCoordinator(io: ChatCommandIo): ChatInputCoordina
     return run(liveSignal);
   });
   const withPrompt: WithControlPrompt = (options, run) => occupy(options.signal ?? io.getControlPromptSignal?.(),
-    (signal) => run(controlPromptSession(options, signal, read)));
+    (signal) => run(controlPromptSession(options, signal, read, {
+      begun: () => activeIterator?.begunLine?.() ?? "",
+      giveBack: (text) => activeIterator?.addToParkedLine?.(text),
+      send: (line) => { heldComposerLines.push(line); }
+    })));
   const confirm = io.confirm;
 
   return {
@@ -397,6 +431,12 @@ export function createChatInputCoordinator(io: ChatCommandIo): ChatInputCoordina
     setActiveIterator(iterator, dequeue) {
       activeIterator = iterator;
       dequeueComposerLine = dequeue;
+      pump();
+    },
+    inject(line) {
+      if (stopped || inputEnded) return;
+      heldComposerLines.push(line);
+      pump();
     },
     activeLineIterable() {
       return {
@@ -406,6 +446,7 @@ export function createChatInputCoordinator(io: ChatCommandIo): ChatInputCoordina
         })
       };
     },
+    inputError: () => inputError,
     close
   };
   function close(): void {
@@ -426,6 +467,22 @@ export function isChatOutputTty(io: ChatCommandIo): boolean {
 
 export function isInteractiveChatIo(io: ChatCommandIo): boolean {
   return io.isTty ?? isChatOutputTty(io);
+}
+
+/**
+ * True when the line chat writes for a person who did not ask for details: plain words, no notes for the model. A script's
+ * output (a pipe, `-p`, `--json`) and `/verbose` keep every row 1.x prints.
+ */
+export function speaksToPerson(io: ChatCommandIo, verbose = false): boolean {
+  return !verbose && io.oneShot !== true && isInteractiveChatIo(io);
+}
+
+/**
+ * For one question from the shell (`-p`), asked before anything wraps the output: true where the person reads the answer in the terminal.
+ * They get the answer, as other command lines print it, without the rows about the run. A pipe, a file and `--json` keep every row.
+ */
+export function showsAnswerOnly(io: ChatCommandIo): boolean {
+  return (io.stdout === undefined || io.stdout === process.stdout) && io.isTty !== false && process.stdout.isTTY === true;
 }
 
 export function chatOutputColumns(io: ChatCommandIo): number | undefined {
@@ -466,4 +523,35 @@ export function isRichChatMode(io: ChatCommandIo, json: boolean): boolean {
 
 export function indentSubsequentLines(text: string, prefix: string): string {
   return text.split("\n").join(`\n${prefix}`);
+}
+
+/** Says that reading the piped input failed, on stderr and, with `--json`, in a record on stdout. */
+export function reportUnreadableInput(io: ChatCommandIo, json: boolean, failure: unknown): void {
+  const reason = failure instanceof Error ? failure.message : String(failure);
+  const message = `omega chat stopped reading its input: ${reason}\nThat line and everything after it were not run.`;
+  (io.stderr ?? process.stderr).write(`${message}\n`);
+  if (json) writeOut(io, `${JSON.stringify({ ok: false, code: "OMEGA_INPUT_UNREADABLE", error: message })}\n`);
+}
+
+/**
+ * True when a person types the chat's input at a terminal and sees its output there, false for a pipe, a script, a prompt
+ * argument or a captured stdout: what 1.x did there must not change. An injected `stdin` that does not say what it is
+ * counts as typed only under a terminal the caller declares.
+ */
+export function isTypedAtTerminal(
+  io: Pick<ChatCommandIo, "isTty" | "oneShot" | "stdin" | "stdinIsTty" | "stdout">,
+): boolean {
+  if (io.oneShot === true || !isInteractiveChatIo(io as ChatCommandIo)) return false;
+  return (
+    io.stdinIsTty ?? (io.stdin !== undefined ? io.isTty === true : process.stdin.isTTY === true)
+  );
+}
+
+/**
+ * A line about the turn that is not part of the answer. A person's line chat shows it on screen; for `-p` and every other
+ * script it goes to stderr, because what 1.x prints on stdout for the same answer must not change.
+ */
+export function writeBesideAnswer(io: ChatCommandIo, text: string): void {
+  if (io.oneShot !== true && isInteractiveChatIo(io)) writeOut(io, text);
+  else (io.stderr ?? process.stderr).write(text);
 }

@@ -46,7 +46,10 @@ test("a JSON turn and a streamed turn in one session each make one model call, a
     assert.match(body.messages[0].content, /^You are Omega, a helpful general-purpose assistant\./);
   }
   const conversation = r.modelRequests[1].messages.filter((message) => message.role === "user" || message.role === "assistant");
-  assert.deepEqual(conversation.map((message) => [message.role, message.content]), [
+  // An endpoint that is not known to take a system message anywhere gets Omega's notes for the turn behind the words of the
+  // person, in a block that says whose they are.
+  const typed = (content) => content.replace(/\n\n<system-reminder>\nFrom Omega, [\s\S]*<\/system-reminder>$/u, "");
+  assert.deepEqual(conversation.map((message) => [message.role, typed(message.content)]), [
     ["user", "Hi! What can you help me with?"],
     ["assistant", r.turn1.reply],
     ["user", "What was my first message?"]
@@ -110,7 +113,7 @@ test("with no --backend it serves the offline echo model, and writes nothing to 
   assert.deepEqual(readdirSync(env.HOME), []);
 });
 
-test("a task whose tools only read gets one model call; a task that writes gets the adversarial verifier", async () => {
+test("a task whose tools only read gets one model call; a task that writes gets the adversarial verifier when it asks for a check", async () => {
   const readerModel = scriptedModel({
     id: "scripted-reader-demo",
     turns: [{ content: "The README says: build with pnpm, then run the cookbook." }]
@@ -143,7 +146,7 @@ test("a task whose tools only read gets one model call; a task that writes gets 
   assert.equal(trusted.status, 0, trusted.stderr);
   const { writer, writerEndpoint } = await startWriter(writerWorkspace, writerEnv);
   try {
-    const reply = await chat(writer, "Write the build steps to NOTES.md");
+    const reply = await chat(writer, "Write the build steps to NOTES.md and double-check them");
     assert.equal(reply.status, 200);
     assert.equal(reply.json.reply, "Wrote the build steps to NOTES.md.");
     assert.equal(readFileSync(join(writer.workspace, "NOTES.md"), "utf8"), "Build with pnpm.\n");
@@ -155,6 +158,16 @@ test("a task whose tools only read gets one model call; a task that writes gets 
   } finally {
     await writer.stop();
     await writerEndpoint.close();
+  }
+
+  const plain = await startWriter(writerWorkspace, writerEnv);
+  try {
+    const reply = await chat(plain.writer, "Write the build steps to NOTES.md");
+    assert.equal(reply.json.reply, "Wrote the build steps to NOTES.md.");
+    assert.equal(plain.writerEndpoint.requests.length, 2, "nobody asked for a check: one call writes, one answers");
+  } finally {
+    await plain.writer.stop();
+    await plain.writerEndpoint.close();
   }
 });
 
@@ -264,7 +277,7 @@ const BOUND = await new Promise((resolveProbe) => {
 });
 test("omega web --allow-remote on an address this host cannot bind prints the one boot warning, then exits 1 without listening", { skip: BOUND === "refused" ? false : BOUND === "bindable" ? "192.0.2.1 is bindable on this host (the test needs it to refuse the bind)" : `192.0.2.1 ${BOUND} on this host` }, () => {
   const exposed = runWeb(["--host", "192.0.2.1", "--allow-remote", "--port", "0"]);
-  assert.match(ownStderr(exposed), /^warning: --allow-remote exposes the unauthenticated web GUI \(authenticates no one\) over plain HTTP, with no TLS here: put an authenticating, TLS-terminating proxy in front of it on any network you do not fully control\.\n/);
+  assert.match(ownStderr(exposed), /^warning: --allow-remote opens omega web to the network over plain HTTP, with no TLS: whoever can read the traffic can take over the login\. Use --tls-cert and --tls-key, or put a TLS-terminating proxy in front of it\.\n/);
   assert.doesNotMatch(ownStderr(exposed).split("\n")[0], /192\.0\.2\.1/, "the warning names no address");
   assert.equal(ownStderr(exposed).split("\n").filter((line) => line.startsWith("warning:")).length, 1);
   assert.equal(exposed.status, 1);
@@ -274,7 +287,7 @@ test("omega web --allow-remote on an address this host cannot bind prints the on
 test("web --help lists every flag and says when OMEGA_CHAT_LIVE applies (W-058)", () => {
   const help = runWeb(["--help"]);
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /^omega web \[--backend echo\|gateway\|vertex\|<vendor> \[--model <id>\]\] \[--spec <file>\] \[--tools all\|core\|none\|<names>\] \[--port <n>\] \[--host <h> \[--allow-remote\]\]\n {4}\[--workspace <dir>\] \[--confine-shell auto\|required\|off\] \[--mind-dir <dir>\]$/m);
+  assert.match(help.stdout, /^omega web \[--backend echo\|gateway\|vertex\|<vendor> \[--model <id>\]\] \[--spec <file>\] \[--tools all\|core\|none\|<names>\] \[--port <n>\] \[--host <h> \[--allow-remote\]\]\n {4}\[--tls-cert <file> --tls-key <file>\] \[--workspace <dir>\] \[--confine-shell auto\|required\|off\] \[--mind-dir <dir>\]$/m);
   // Every help line fits 160 characters: the bin folds a longer usage line onto an indented continuation.
   assert.ok(help.stdout.split("\n").every((line) => line.length <= 160), "no help line is longer than 160 characters");
   assert.match(help.stdout, /^OMEGA_CHAT_LIVE selects the gateway backend only when --backend is not given\.$/m);

@@ -115,7 +115,7 @@ Workflow completion does not trigger the agent-run flush, so the example waits f
 
 <details><summary>Source</summary>
 
-The runtime selects the default sink when no trace is supplied: `packages/core/src/runtime.ts:2428-2430`. Server environment wiring: `packages/agent-server/src/serve/agent-server.ts:116-120`, `packages/agent-server/src/serve/agent-server.ts:354-357`. Tool span name and run identity: `packages/core/src/otel-genai-spans.ts:487-505`. Workflow completion records `workflow.finished`: `packages/core/src/workflow.ts:1998-2004`; trace terminal kinds: `packages/core/src/otel-egress.ts:297-301`. Idle delivery: `packages/core/src/otel-egress.ts:729-759`. Explicit flush and close: `packages/core/src/otel-egress.ts:597-619`, `packages/core/src/otel-egress.ts:694-710`; default close helper: `packages/core/src/default-trace-sink.ts:317-337`. Worker shutdown does not call that helper: `packages/studio/src/worker/worker-runtime.ts:80-84`, `packages/studio/src/worker/worker-runtime.ts:304-320`. Final metrics delivery: `packages/agent-server/src/serve/front-server.ts:334-347`.
+The runtime selects the default sink when no trace is supplied: `packages/core/src/runtime.ts:2432-2434`. Server environment wiring: `packages/agent-server/src/serve/agent-server.ts:117-121`, `packages/agent-server/src/serve/agent-server.ts:362-365`. Tool span name and run identity: `packages/core/src/otel-genai-spans.ts:487-505`. Workflow completion records `workflow.finished`: `packages/core/src/workflow.ts:1998-2004`; trace terminal kinds: `packages/core/src/otel-egress.ts:299-303`. Idle delivery: `packages/core/src/otel-egress.ts:701-731`. Explicit flush and close: `packages/core/src/otel-egress.ts:569-591`, `packages/core/src/otel-egress.ts:666-682`; default close helper: `packages/core/src/default-trace-sink.ts:317-337`. Worker shutdown does not call that helper: `packages/studio/src/worker/worker-runtime.ts:82-86`, `packages/studio/src/worker/worker-runtime.ts:311-332`. Final metrics delivery: `packages/agent-server/src/serve/front-server.ts:335-348`.
 
 </details>
 
@@ -133,7 +133,7 @@ Trace settings, read by the default OTLP trace exporter in the project worker:
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL when no trace-specific URL is set. Trailing slashes are removed and an existing `/v1/traces` suffix is not duplicated. No endpoint means no OTLP trace export. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Comma-separated `key=value` pairs, percent-decoded (`%20` is a space). Pairs without `=` or with an empty key are skipped; invalid percent encoding is kept literally. |
 | `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` | `http/json` (default) or `http/protobuf`; when set, even to an empty value, it takes precedence over `OTEL_EXPORTER_OTLP_PROTOCOL`. Any other value uses JSON with a warning naming only the variable. |
-| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | Exactly `true` adds message content to the OTLP exporter's chat and tool spans (`gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`), redacted and capped. Off by default. |
+| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | Exactly `true` adds message content to the OTLP exporter's chat and tool spans (`gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`) and the error text of a failed workflow to its top span, redacted and capped. Off by default. |
 | `OTEL_SERVICE_NAME` | Trace resource `service.name`; defaults to `omega`. |
 | `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT` | Per-POST-attempt timeout in milliseconds; takes precedence over the common timeout. |
 | `OTEL_EXPORTER_OTLP_TIMEOUT` | Common timeout; traces default to **10000 ms**. |
@@ -171,7 +171,7 @@ The project worker's GenAI client metrics read the same metrics variables: endpo
 
 <details><summary>Source</summary>
 
-Default transport selection and the off policy: `packages/core/src/default-trace-sink.ts:270-302`, `packages/core/src/default-trace-sink.ts:418-437`. Trace environment resolution: `packages/core/src/otel-egress.ts:1095-1134`; header decoding: `packages/core/src/otel-egress.ts:1004-1015`. Metrics configuration and delivery: `packages/agent-server/src/serve/runtime-metrics-export.ts:31-84`. Instance identity: `packages/agent-server/src/serve/runtime-metrics.ts:59-60`.
+Default transport selection and the off policy: `packages/core/src/default-trace-sink.ts:270-302`, `packages/core/src/default-trace-sink.ts:418-437`. Trace environment resolution: `packages/core/src/otel-egress.ts:1067-1106`; header decoding: `packages/core/src/otel-egress.ts:976-987`. Metrics configuration and delivery: `packages/agent-server/src/serve/runtime-metrics-export.ts:31-84`. Instance identity: `packages/agent-server/src/serve/runtime-metrics.ts:59-60`.
 
 </details>
 
@@ -207,7 +207,7 @@ With `OTEL_METRICS_EXPORTER=otlp`, the project worker also exports two GenAI cli
 
 <details><summary>Source</summary>
 
-Runtime metric names and meanings: `packages/agent-server/README.md:472-504`. OTLP metrics encoding: `packages/agent-server/src/serve/runtime-metrics-export.ts:11-28`. GenAI client metrics: `packages/core/src/otel-genai-metrics.ts:26-44`, `packages/core/src/otel-genai-metrics.ts:66-73`; recorded before sampling: `packages/core/src/otel-egress.ts:538`. Trace resource encoding: `packages/core/src/otel-egress.ts:974-986`.
+Runtime metric names and meanings: `packages/agent-server/README.md:472-504`. OTLP metrics encoding: `packages/agent-server/src/serve/runtime-metrics-export.ts:11-28`. GenAI client metrics: `packages/core/src/otel-genai-metrics.ts:26-44`, `packages/core/src/otel-genai-metrics.ts:66-73`; recorded before sampling: `packages/core/src/otel-egress.ts:510`. Trace resource encoding: `packages/core/src/otel-egress.ts:946-958`.
 
 </details>
 
@@ -236,7 +236,7 @@ Header parsing: `packages/core/src/trace-context/carrier.ts`, `packages/core/src
 
 <details><summary>Source</summary>
 
-The closed attribute list: `packages/core/src/otel-attribute-allowlist.ts:34-117`; filtering: `packages/core/src/otel-egress.ts:953-970`. Metrics scope and response accounting: `packages/agent-server/README.md:488`. Delivery limits: `packages/core/src/otel-egress.ts:202-215`, `packages/core/src/otel-egress.ts:274-279`, `packages/agent-server/README.md:546`.
+The closed attribute list: `packages/core/src/otel-attribute-allowlist.ts:34-117`; filtering: `packages/core/src/otel-egress.ts:925-942`. Metrics scope and response accounting: `packages/agent-server/README.md:488`. Delivery limits: `packages/core/src/otel-egress.ts:204-217`, `packages/core/src/otel-egress.ts:276-281`, `packages/agent-server/README.md:546`.
 
 </details>
 

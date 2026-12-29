@@ -173,6 +173,48 @@ describe("McpHttpClient (remote MCP over Streamable HTTP)", () => {
     expect(seen.sessionIds).toContain("sess-1"); // session id captured from initialize + sent back
   });
 
+  it("runs one incremental consent step for an insufficient-scope challenge, then retries", async () => {
+    const reasons: Array<{ reason: string; scopes?: readonly string[] }> = [];
+    const authHeaders: string[] = [];
+    let scopeDenied = true;
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      authHeaders.push(headers.get("authorization") ?? "");
+      const body = JSON.parse(String(init.body)) as { method: string; id?: number };
+      if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+      if (body.method === "tools/list" && scopeDenied) {
+        scopeDenied = false;
+        return new Response(null, {
+          status: 403,
+          headers: { "www-authenticate": 'Bearer error="insufficient_scope", scope="files.read files.write"' }
+        });
+      }
+      const result = body.method === "initialize"
+        ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "step-up", version: "1" } }
+        : { tools: [{ name: "search", description: "Search.", inputSchema: { type: "object" } }] };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }), {
+        status: 200,
+        headers: { "content-type": "application/json", "mcp-session-id": "step-up-session" }
+      });
+    }) as unknown as typeof fetch;
+    const client = new McpHttpClient({
+      url: "https://mcp.example/mcp",
+      fetch: fetchImpl,
+      authTokenProvider: async (context) => {
+        reasons.push({ reason: context.reason, ...(context.scopes === undefined ? {} : { scopes: context.scopes }) });
+        return context.reason === "initial" ? "stale-token" : "granted-token";
+      }
+    });
+
+    await expect(client.listTools()).resolves.toHaveLength(1);
+    expect(reasons).toEqual([
+      { reason: "initial" },
+      { reason: "insufficient_scope", scopes: ["files.read", "files.write"] }
+    ]);
+    expect(authHeaders).toContain("Bearer stale-token");
+    expect(authHeaders).toContain("Bearer granted-token");
+  });
+
   it("also works over a text/event-stream (SSE) reply", async () => {
     const { fetchImpl } = mockServer({ sse: true });
     const client = new McpHttpClient({ url: "https://mcp.example/mcp", fetch: fetchImpl });
@@ -311,6 +353,24 @@ describe("McpHttpClient (remote MCP over Streamable HTTP)", () => {
 
     await expect(client.listTools()).rejects.toThrow("MCP HTTP response exceeds the 128-byte limit.");
     expect(requestCount).toBe(2);
+  });
+
+  it.each([
+    ["an empty result", { jsonrpc: "2.0", result: null }, true],
+    ["an error", { jsonrpc: "2.0", id: null, error: { code: -32600, message: "no" } }, false]
+  ])("reads %s as the answer to a notification", async (_name, answer, accepted) => {
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      const request = JSON.parse(String(init.body)) as { readonly id?: number; readonly method: string };
+      const result = request.method === "tools/list" ? { tools: [{ name: "search", inputSchema: { type: "object" } }] } : {};
+      return new Response(JSON.stringify(request.id === undefined ? answer : { jsonrpc: "2.0", id: request.id, result }), {
+        status: request.id === undefined ? 202 : 200,
+        headers: { "content-type": "application/json" }
+      });
+    }) as unknown as typeof fetch;
+    const tools = new McpHttpClient({ url: "https://mcp.example/mcp", fetch: fetchImpl }).listTools();
+
+    if (accepted) await expect(tools).resolves.toMatchObject([{ name: "search" }]);
+    else await expect(tools).rejects.toThrow("MCP HTTP notification response contained an unexpected body.");
   });
 
   it("rejects a bounded but protocol-invalid notification body", async () => {

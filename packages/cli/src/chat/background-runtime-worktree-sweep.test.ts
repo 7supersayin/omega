@@ -40,6 +40,7 @@ function capture(): { readonly stdout: { write(value: string): boolean }; readon
 interface Fixture {
   readonly runtime: Awaited<ReturnType<typeof createChatBackgroundRuntime>>;
   readonly out: ReturnType<typeof capture>;
+  readonly err: ReturnType<typeof capture>;
   readonly removed: string[];
   readonly listCalls: () => number;
 }
@@ -49,6 +50,7 @@ async function buildFixture(options: {
   readonly heldWorktreePath?: string;
   readonly listCandidatesThrows?: boolean;
   readonly json?: boolean;
+  readonly isTty?: boolean;
 }): Promise<Fixture> {
   const provider = new FixtureProvider("provider-a");
   const memory = new InMemoryMemoryStore();
@@ -92,6 +94,7 @@ async function buildFixture(options: {
     metadata: { chatSessionId: "sweep-session", projectId: "sweep-project" }
   });
   const out = capture();
+  const err = capture();
   const removed: string[] = [];
   let listCalls = 0;
   const worktreeSweepFs: WorktreeSweepFsIo = {
@@ -113,8 +116,8 @@ async function buildFixture(options: {
     provider,
     memory,
     tools: [],
-    io: { stdout: out.stdout },
-    isTty: false,
+    io: { stdout: out.stdout, stderr: err.stdout },
+    isTty: options.isTty === true,
     json: options.json === true,
     sessionStore,
     sessionRecord,
@@ -134,11 +137,11 @@ async function buildFixture(options: {
     worktreeSweepFs
   };
   const runtime = await createChatBackgroundRuntime(input);
-  return { runtime, out, removed, listCalls: () => listCalls };
+  return { runtime, out, err, removed, listCalls: () => listCalls };
 }
 
 describe("background runtime — orphaned worktree sweep wiring (W2-00)", () => {
-  it("startup sweep deletes only unreferenced old checkouts and prints the receipt line", async () => {
+  it("startup sweep deletes only unreferenced old checkouts and prints the receipt line on stderr", async () => {
     const held = "/tmp/omega-chat-worktrees/bucket/other-session/bg-77";
     const orphan = "/tmp/omega-chat-worktrees/bucket/dead-session/bg-1";
     const fresh = "/tmp/omega-chat-worktrees/bucket/live-session/bg-2";
@@ -154,7 +157,20 @@ describe("background runtime — orphaned worktree sweep wiring (W2-00)", () => 
     // Only the old, unreferenced checkout goes; the other session's running lane and the fresh
     // checkout are both untouched.
     expect(fixture.removed).toEqual([orphan]);
-    expect(fixture.out.text()).toContain("swept 1 orphaned worktree (0.7 GB)");
+    // A script reads stdout: it holds the answer alone.
+    expect(fixture.err.text()).toContain("Removed 1 old folder of helpers (0.7 GB).");
+    expect(fixture.out.text()).toBe("");
+  });
+
+  it("a person at a terminal finds the same receipt under /tasks, not at the start", async () => {
+    const orphan = "/tmp/omega-chat-worktrees/bucket/dead-session/bg-1";
+    const fixture = await buildFixture({
+      isTty: true,
+      candidates: () => [{ path: orphan, mtimeMs: Date.now() - 60 * HOUR }]
+    });
+    expect(fixture.removed).toEqual([orphan]);
+    expect(`${fixture.out.text()}${fixture.err.text()}`).not.toContain("Removed");
+    expect(fixture.runtime.housekeepingNotes().join("")).toContain("Removed 1 old folder of helpers (0.7 GB).");
   });
 
   it("stays silent when the sweep finds nothing to reclaim", async () => {
@@ -163,7 +179,7 @@ describe("background runtime — orphaned worktree sweep wiring (W2-00)", () => 
       candidates: () => [{ path: "/tmp/omega-chat-worktrees/b/s/bg-9", mtimeMs: now - 1 * HOUR }]
     });
     expect(fixture.removed).toEqual([]);
-    expect(fixture.out.text()).not.toContain("swept");
+    expect(fixture.out.text() + fixture.err.text()).not.toContain("swept");
   });
 
   it("sweeps again when a background lane settles", async () => {
@@ -197,6 +213,7 @@ describe("background runtime — orphaned worktree sweep wiring (W2-00)", () => 
   it("a failing sweep is non-fatal: startup completes and a dim note is written", async () => {
     const fixture = await buildFixture({ candidates: () => [], listCandidatesThrows: true });
     expect(fixture.runtime.tasks).toEqual([]);
-    expect(fixture.out.text()).toContain("worktree sweep skipped: sweep boom");
+    expect(fixture.err.text()).toContain("worktree sweep skipped: sweep boom");
+    expect(fixture.out.text()).toBe("");
   });
 });

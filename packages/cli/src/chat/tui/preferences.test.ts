@@ -43,6 +43,13 @@ describe("sanitizeTuiPreferences (W1-06)", () => {
     expect(sanitizeTuiPreferences("nope")).toEqual({});
   });
 
+  it("keeps how often the list under the message was opened, up to the number after which it is known", () => {
+    expect(sanitizeTuiPreferences({ listOpened: 2 })).toEqual({ listOpened: 2 });
+    expect(sanitizeTuiPreferences({ listOpened: 400 })).toEqual({ listOpened: 3 });
+    for (const value of [0, -1, 1.5, "2", true, null])
+      expect(sanitizeTuiPreferences({ listOpened: value })).toEqual({});
+  });
+
   it("W2-12 — keeps a valid motion level (lowercased) and drops an unknown one", () => {
     expect(sanitizeTuiPreferences({ motion: "OFF" })).toEqual({ motion: "off" });
     expect(sanitizeTuiPreferences({ motion: "reduced" })).toEqual({ motion: "reduced" });
@@ -99,6 +106,31 @@ describe("fileTuiPreferencesStore (W1-06)", () => {
       vim: true,
       verbose: true,
     });
+  });
+
+  it("uses OMEGA_THEME per launch without rewriting the saved theme", () => {
+    const file = path.join(dir, "tui-preferences.json");
+    const config = path.join(dir, "config.json");
+    writeFileSync(file, JSON.stringify({ theme: "tokyo-night", skin: "neon" }));
+    writeFileSync(config, JSON.stringify({ theme: "tokyo-night", defaultModel: "keep-me" }));
+    const baseEnv = { ...process.env, OMEGA_HOME: dir };
+    const firstLaunch = fileTuiPreferencesStore(file, { ...baseEnv, OMEGA_THEME: "paper-light" });
+    const secondLaunch = fileTuiPreferencesStore(file, { ...baseEnv, OMEGA_THEME: "tokyo-night" });
+
+    const first = firstLaunch.load();
+    const second = secondLaunch.load();
+    expect(first.theme).toBe("paper-light");
+    expect(second.theme).toBe("tokyo-night");
+    const firstSeeded = seedTuiAppearance(first, { noColor: false, fallbackTheme: defaultTuiTheme });
+    const secondSeeded = seedTuiAppearance(second, { noColor: false, fallbackTheme: defaultTuiTheme });
+    expect(firstSeeded.themeName).toBe("paper-light");
+    expect(secondSeeded.themeName).toBe("tokyo-night");
+    expect(firstSeeded.theme).not.toBe(secondSeeded.theme);
+
+    // Saving another preference from either launch must not persist its ephemeral theme override.
+    expect(firstLaunch.save({ ...first, vim: true })).toBe(true);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "tokyo-night", skin: "neon", vim: true });
+    expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({ theme: "tokyo-night", defaultModel: "keep-me" });
   });
 
   it("creates the file owner-only (0600)", () => {
@@ -204,10 +236,11 @@ describe("seedTuiAppearance (W1-06 mount seeding)", () => {
       vimEnabled: false,
       verbose: false,
       motionLevel: "full",
-      hardwareCursor: false,
+      hardwareCursor: true,
       progressGrouping: true,
-      tips: true,
+      tips: false,
     });
+    expect(seedTuiAppearance({ tips: true }, { noColor: false, fallbackTheme: defaultTuiTheme }).tips).toBe(true);
   });
 
   it("the hardware cursor option is kept only as a boolean, and a saved choice seeds the next launch", () => {
@@ -222,7 +255,7 @@ describe("seedTuiAppearance (W1-06 mount seeding)", () => {
   it("saved theme/skin/indicator/vim/verbose all seed the next launch", () => {
     setAutoThemeBackground("dark"); // nebula is drawn for a dark terminal: its panel is painted there
     const seeded = seedTuiAppearance(
-      { theme: "nebula", skin: "neon", indicator: "line", vim: true, verbose: true },
+      { theme: "nebula", skin: "neon", indicator: "line", vim: true, stepsOpen: true },
       opts,
     );
     setAutoThemeBackground(undefined);
@@ -232,6 +265,13 @@ describe("seedTuiAppearance (W1-06 mount seeding)", () => {
     expect(seeded.spinnerFrames).toEqual(SPINNER_STYLES.line);
     expect(seeded.vimEnabled).toBe(true);
     expect(seeded.verbose).toBe(true);
+  });
+
+  it("the verbose value that Ctrl+O of an earlier version saved opens nothing, and stays in the file for that version", () => {
+    expect(seedTuiAppearance({ verbose: true }, opts).verbose).toBe(false);
+    const store = memoryTuiPreferencesStore({ verbose: true });
+    expect(store.save({ stepsOpen: false, stepsClosedSaid: true })).toBe(true);
+    expect(store.load()).toEqual({ verbose: true, stepsOpen: false, stepsClosedSaid: true });
   });
 
   it("NO_COLOR always opens plain — a saved color theme/skin never re-introduces hex", () => {

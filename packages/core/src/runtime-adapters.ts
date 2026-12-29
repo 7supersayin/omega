@@ -950,7 +950,7 @@ export async function dispatchOmegaRuntimeAdapterBridge(
   if (endpoint === undefined) {
     throw new Error(`Runtime adapter ${manifest.id} does not declare an invocation endpoint.`);
   }
-  const fetcher = options.fetch ?? globalThis.fetch;
+  const fetcher = sameHostFetch(options.fetch ?? globalThis.fetch);
   if (typeof fetcher !== "function") {
     throw new Error("No fetch implementation is available for runtime adapter invocation.");
   }
@@ -1155,7 +1155,7 @@ export async function pollOmegaRuntimeAdapterInvocationStatus(
   if (endpoint === undefined) {
     throw new Error(`Runtime adapter ${manifest.id} does not declare a status endpoint.`);
   }
-  const fetcher = options.fetch ?? globalThis.fetch;
+  const fetcher = sameHostFetch(options.fetch ?? globalThis.fetch);
   if (typeof fetcher !== "function") {
     throw new Error("No fetch implementation is available for runtime adapter status polling.");
   }
@@ -1585,7 +1585,7 @@ export class FileOmegaRuntimeAdapterRegistry implements OmegaRuntimeAdapterRegis
    */
   private async readDisk(merge: boolean): Promise<void> {
     try {
-      const raw = JSON.parse(await readFile(this.filePath, "utf8")) as unknown;
+      const raw = parseJsonOfFile(await readFile(this.filePath, "utf8"), this.filePath);
       const section = (name: string): unknown[] => (isJsonObject(raw) && Array.isArray(raw[name]) ? raw[name] as unknown[] : []);
       const fold = <T extends { readonly id: string; readonly fingerprint: string }>(
         kind: string,
@@ -2606,10 +2606,10 @@ function runtimeAdapterStatusEndpoint(
     return undefined;
   }
   return template
-    .replaceAll("{adapterId}", encodeURIComponent(manifest.id))
-    .replaceAll("{invocationId}", encodeURIComponent(invocation.id))
-    .replaceAll(":adapterId", encodeURIComponent(manifest.id))
-    .replaceAll(":invocationId", encodeURIComponent(invocation.id));
+    .replaceAll("{adapterId}", () => pathSegment(manifest.id, "Runtime adapter id"))
+    .replaceAll("{invocationId}", () => pathSegment(invocation.id, "Runtime adapter invocation id"))
+    .replaceAll(":adapterId", () => pathSegment(manifest.id, "Runtime adapter id"))
+    .replaceAll(":invocationId", () => pathSegment(invocation.id, "Runtime adapter invocation id"));
 }
 
 function runtimeAdapterInvocationOutputFromResponseBody(value: JsonValue | undefined): OmegaRuntimeAdapterInvocation["output"] | undefined {
@@ -3121,3 +3121,8 @@ function runtimeAdapterRegistryPayload(
     lifecycle: sortedRuntimeAdapterLifecycleRecords(Array.from(lifecycle.values())).map(omegaRuntimeAdapterLifecycleRecordToJson)
   };
 }
+
+// At the end so that no line above it moves (the docs cite this file by line number).
+import { pathSegment } from "./path-segment.js";
+import { sameHostFetch } from "./same-host-fetch.js";
+import { parseJsonOfFile } from "@omega/memory/json-fault";

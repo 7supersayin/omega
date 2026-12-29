@@ -1,3 +1,4 @@
+import { nameInWords } from "./chats-in-words.js";
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import {
   chatRichEnabled,
@@ -15,6 +16,8 @@ import {
   type ChatWorkflowCockpitSummary
 } from "./workflow-cockpit-summary.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
+import { isTypedAtTerminal } from "./terminal-io.js";
+import { BUILT_IN_THEME_NAMES } from "./tui/theme-catalog.js";
 
 export const TERMINAL_PREFERENCE_PROTOCOL = "omega-chat-terminal-preference/v0";
 
@@ -22,8 +25,12 @@ export interface TerminalPreferenceSlashCommandInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
   readonly rich: boolean;
+  /** Whether a person reads the answer; a script and `/verbose` get every row. */
+  readonly person?: () => boolean;
   readonly state: ChatOperatorState;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
+  /** The chat that fills the terminal: its rows below the message box are not the line that the line chat prints after each answer. */
+  readonly hasRows?: boolean;
   /**
    * Persist the `/title` value onto the session's durable record (QA #9) — wire this to
    * `persistSessionTitle(sessionStore, sessionRecordId, title)` so titles survive a restart and show
@@ -92,15 +99,20 @@ export function createTerminalPreferenceSlashCommands<Ctx>(
 async function runTitleCommand(input: TerminalPreferenceSlashCommandInput, line: string): Promise<void> {
   const parsed = parseFreeFormTerminalPreferenceArgs(input, line);
   if (parsed.value.length === 0) {
-    writeOut(input.io, formatTerminalPreferenceReceipt(input, "title", { title: input.state.title ?? "untitled" }, parsed.json));
+    writeOut(input.io, titleReceipt(input, parsed.json, false));
     return;
   }
-  input.state.title = /^(clear|reset|none)$/i.test(parsed.value) ? undefined : truncateText(parsed.value, 120);
-  writeOut(input.io, formatTerminalPreferenceReceipt(input, "title", { title: input.state.title ?? "untitled" }, parsed.json));
+  input.state.title = /^(clear|reset|none)$/i.test(parsed.value) ? undefined : truncateText(parsed.value.length > 120 ? withoutShownSecrets(parsed.value) : parsed.value, 120);
+  writeOut(input.io, titleReceipt(input, parsed.json, true));
   // QA #9: titles used to live only in memory and were lost on resume; persist onto the durable
   // session record (best-effort — the receipt above reflects the live state either way).
   await input.persistTitle?.(input.state.title);
 }
+
+const titleReceipt = (input: TerminalPreferenceSlashCommandInput, json: boolean, isNew: boolean): string =>
+  !json && input.person?.() === true
+    ? nameInWords(input.state.title, isNew)
+    : formatTerminalPreferenceReceipt(input, "title", { title: input.state.title ?? "untitled" }, json);
 
 function runThemeCommand(input: TerminalPreferenceSlashCommandInput, line: string): void {
   const parsed = parseTerminalPreferenceArgs(input, line);
@@ -124,6 +136,7 @@ function runThemeCommand(input: TerminalPreferenceSlashCommandInput, line: strin
       examples: ["/theme auto", "/theme plain", "/theme color --json"],
       allowEmpty: true
     }));
+    tellAboutPalette(input.io, parsed.value.toLowerCase());
     return;
   }
   input.state.theme = parsed.value;
@@ -132,6 +145,18 @@ function runThemeCommand(input: TerminalPreferenceSlashCommandInput, line: strin
     richRendering: chatRichEnabled(input.rich, input.state)
   }, parsed.json));
 }
+
+/** A palette name is not a mode of this chat. A script gets the line on stderr: its stdout holds what it held in 1.9.0. */
+function tellAboutPalette(io: ChatCommandIo, name: string): void {
+  if (!(BUILT_IN_THEME_NAMES as readonly string[]).includes(name)) return;
+  const line = `${name} is a palette of the full-screen chat. Choose it with: omega theme set ${name}`;
+  if (isTypedAtTerminal(io)) writeOut(io, `  ${line}\n`);
+  else (io.stderr ?? process.stderr).write(`${line}\n`);
+}
+
+const ROWS_ARE_SHORT =
+  "The last row says less now: the folder, the branch and the model. /statusline brings the rest back. What Omega may do, what runs and how much context is left always stay.";
+const ROWS_ARE_WHOLE = "The last row says everything again, also the effort and the cost.";
 
 function runStatuslineCommand(input: TerminalPreferenceSlashCommandInput, line: string): void {
   const parsedArgs = parseTerminalPreferenceArgs(input, line);
@@ -157,6 +182,10 @@ function runStatuslineCommand(input: TerminalPreferenceSlashCommandInput, line: 
     return;
   }
   input.state.statusline = parsed;
+  if (input.hasRows === true && !parsedArgs.json) {
+    writeOut(input.io, `${parsed ? ROWS_ARE_WHOLE : ROWS_ARE_SHORT}\n`);
+    return;
+  }
   writeOut(input.io, formatTerminalPreferenceReceipt(input, "statusline", { statusline: input.state.statusline }, parsedArgs.json));
 }
 
@@ -329,3 +358,6 @@ function formatTerminalPreferenceArgumentError(
     ""
   ].join("\n");
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { withoutShownSecrets } from "./shown-secrets.js";

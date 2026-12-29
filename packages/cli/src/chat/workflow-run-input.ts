@@ -1,6 +1,7 @@
 import type { Message, RunInput } from "@omega/core";
 import {
   decideOrganismWorkflowChoice,
+  operatorRouteOptsIntoSignalRouting,
   type OrganismWorkflowChoice,
 } from "./organism-workflow-choice.js";
 import type { ChatWorkflowRouteOverride } from "./workflow-route-override.js";
@@ -20,9 +21,14 @@ import {
   chatWorkflowStatusInspectionControlMessage,
   type ChatWorkflowStatusInspectionControlMessage,
 } from "./workflow-status-inspection-control.js";
+import { turnOriginRunFields, withTurnOrigin } from "./transcript-turns.js";
 
 export interface ChatWorkflowRunInputOptions {
   readonly input: RunInput["input"];
+  /** The text the chat stores as this turn's user row; says whether the user wrote it (`withTurnOrigin`). */
+  readonly rowText?: string;
+  /** What wrote that row when the user did not. */
+  readonly rowTag?: string | undefined;
   readonly routeText: string;
   readonly history: readonly Message[];
   readonly sessionId?: string;
@@ -40,6 +46,8 @@ export interface ChatWorkflowRunInputOptions {
   readonly preferredOrganismTaskTreeRoute?: ChatWorkflowTaskTreeRoute;
   /** Opt-in signal auto-routing (`OMEGA_CHAT_ORGANISM_AUTO=1`); off means only explicit asks route organism. */
   readonly organismAutoRoute?: boolean;
+  /** A person types this chat: without the opt-in above, words alone start no agents (`modelDecides`). */
+  readonly personAtTerminal?: boolean;
 }
 
 export interface ChatWorkflowRunInput {
@@ -55,6 +63,7 @@ export function buildChatWorkflowRunInput(options: ChatWorkflowRunInputOptions):
   const choice = decideOrganismWorkflowChoice({
     text: options.routeText,
     autoRoute: options.organismAutoRoute === true,
+    modelDecides: options.personAtTerminal === true && options.organismAutoRoute !== true,
   });
   const route = resolveChatWorkflowTurnRoute({
     override: options.override ?? "auto",
@@ -87,7 +96,10 @@ export function buildChatWorkflowRunInput(options: ChatWorkflowRunInputOptions):
     }
     return chatWorkflowTurnRouteControlMessage(route, choice, { text: options.routeText, workspaceRoot: options.workspaceRoot });
   })();
-  const statusControl = routeControl === undefined
+  // Words such as "running", "current" or "failed" stand in ordinary requests ("run the tests and tell me which failed"): they
+  // start this note only where the words may choose the way, as in the full screen.
+  const wordsMayRoute = options.organismAutoRoute === true || operatorRouteOptsIntoSignalRouting(options.override ?? "auto");
+  const statusControl = routeControl === undefined && wordsMayRoute
     ? chatWorkflowStatusInspectionControlMessage(options.routeText)
     : undefined;
   const history: Message[] = routeControl !== undefined
@@ -101,6 +113,7 @@ export function buildChatWorkflowRunInput(options: ChatWorkflowRunInputOptions):
     ...(options.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
     ...(options.userId !== undefined ? { userId: options.userId } : {}),
     ...(history.length > 0 ? { history } : {}),
+    ...(options.rowText !== undefined ? turnOriginRunFields(withTurnOrigin({ role: "user", content: options.rowText }, options.rowTag), options.input) : {}),
   };
   return {
     runInput,

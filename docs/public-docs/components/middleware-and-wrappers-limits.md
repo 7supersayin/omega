@@ -25,7 +25,7 @@ export async function main(limits: { maxModelCalls?: number; toolCallLimits?: Re
       {
         name: "Travel desk",
         instructions: "Search until you find a flight.",
-        model: "openai:gpt-4o-mini",
+        model: "openai:gpt-6-luna",
         tools: [searchFlights]
       },
       "Any flight from LIS to PDL this week?",
@@ -65,7 +65,7 @@ These limits end the run. To end the tool loop and still get an answer, use `max
 
 <details><summary>Source</summary>
 
-- **`toolCallLimits`** checks the normal tool-bearing turn's complete plan before `onToolPlan`, approval or execution. Declined turns and tool calls returned on a final-response turn are handled earlier without this plan check; their `onToolPlan` callback can still run. The normal plan is admitted through the limiter before dispatch (`packages/core/src/runtime.ts:4262-4263`, `packages/core/src/runtime.ts:5983-5985`, `packages/core/src/runtime.ts:5987-5988`).
+- **`toolCallLimits`** checks the normal tool-bearing turn's complete plan before `onToolPlan`, approval or execution. Declined turns and tool calls returned on a final-response turn are handled earlier without this plan check; their `onToolPlan` callback can still run. The normal plan is admitted through the limiter before dispatch (`packages/core/src/runtime.ts:4275-4276`, `packages/core/src/runtime.ts:6069-6071`, `packages/core/src/runtime.ts:6073-6074`).
 
 </details>
 

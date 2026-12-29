@@ -33,9 +33,13 @@ import type {
 /** Default OpenRouter multimodal model. */
 export const DEFAULT_OPENROUTER_MULTIMODAL_MODEL = "google/gemini-3-flash-preview";
 /** Default native Gemini multimodal model. */
-export const DEFAULT_GEMINI_MULTIMODAL_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MULTIMODAL_MODEL = "gemini-3.5-flash-lite";
 /** Default Gemini embedding model. */
 export const DEFAULT_GEMINI_EMBEDDING_MODEL = "gemini-embedding-001";
+/** OpenAI's replacement for `whisper-1` on its own transcription API. */
+const DEFAULT_OPENAI_TRANSCRIBE_MODEL = "gpt-transcribe";
+/** The legacy default retained for OpenAI-compatible transcription servers. */
+const DEFAULT_WHISPER_MODEL = "whisper-1";
 
 /** Shared HTTP fetch signature compatible with Node 22+ global `fetch`. */
 export type MultimodalFetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -140,9 +144,19 @@ function toBase64(bytes: Uint8Array): string {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
+/** Whether `baseUrl` is OpenAI's own API, including regional hosts such as `eu.api.openai.com`. */
+function isOpenAiHost(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname;
+    return host === "api.openai.com" || host.endsWith(".api.openai.com");
+  } catch {
+    return false;
+  }
+}
+
 function parseJsonResponse(rawText: string): Record<string, unknown> {
   const trimmed = rawText.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  const fenced = /```(?:json)?\s*(?!\s)([\s\S]*?)```/i.exec(trimmed);
   const candidate = fenced?.[1]?.trim() ?? trimmed;
   try {
     const parsed = JSON.parse(candidate) as unknown;
@@ -295,7 +309,7 @@ export function createGeminiMultimodalAdapters(options: GeminiAdapterOptions): M
   const model = options.model ?? DEFAULT_GEMINI_MULTIMODAL_MODEL;
   const baseUrl = (options.baseUrl ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
   const timeoutMs = options.timeoutMs ?? 90_000;
-  const fetchImpl: MultimodalFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const fetchImpl: MultimodalFetch = sameHostFetch<MultimodalFetch>(options.fetch ?? sendsAsIs<MultimodalFetch>((input, init) => globalThis.fetch(input, init), globalThis.fetch));
 
   async function callGemini(prompt: string, bytes: Uint8Array, mediaType: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
@@ -404,7 +418,12 @@ export function createOpenRouterMultimodalAdapters(options: OpenRouterAdapterOpt
   const model = options.model ?? DEFAULT_OPENROUTER_MULTIMODAL_MODEL;
   const baseUrl = (options.baseUrl ?? "https://openrouter.ai/api/v1").replace(/\/+$/, "");
   const timeoutMs = options.timeoutMs ?? 90_000;
-  const fetchImpl: MultimodalFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const fetchImpl: MultimodalFetch = sameHostFetch<MultimodalFetch>(options.fetch ?? sendsAsIs<MultimodalFetch>((input, init) => globalThis.fetch(input, init), globalThis.fetch));
+  const dedicatedAudioModel =
+    options.whisperModel ??
+    (options.whisperEndpoint !== undefined && isOpenAiHost(options.whisperEndpoint)
+      ? DEFAULT_OPENAI_TRANSCRIBE_MODEL
+      : DEFAULT_WHISPER_MODEL);
 
   async function callOpenRouter(contentParts: readonly Record<string, unknown>[], signal?: AbortSignal): Promise<Record<string, unknown>> {
     const headers: Record<string, string> = {
@@ -495,13 +514,13 @@ export function createOpenRouterMultimodalAdapters(options: OpenRouterAdapterOpt
   };
 
   const audioTranscriber: MultimodalAudioTranscriber = {
-    id: options.whisperEndpoint !== undefined ? `whisper-audio:${options.whisperModel ?? "whisper-1"}` : `openrouter-audio:${model}`,
+    id: options.whisperEndpoint !== undefined ? `whisper-audio:${dedicatedAudioModel}` : `openrouter-audio:${model}`,
     async transcribeAudio(input: AudioTranscribeInput): Promise<AudioTranscribeResult> {
       if (options.whisperEndpoint !== undefined) {
         const form = new FormData();
         const blobBytes = new Uint8Array(input.bytes);
         form.append("file", new Blob([blobBytes], { type: input.mediaType }), input.filename ?? "audio.wav");
-        form.append("model", options.whisperModel ?? "whisper-1");
+        form.append("model", dedicatedAudioModel);
         form.append("response_format", "verbose_json");
         if (input.languageHint !== undefined) form.append("language", input.languageHint);
 
@@ -587,7 +606,7 @@ export function createGeminiMultimodalEmbedder(options: GeminiMultimodalEmbedder
   const model = options.model ?? DEFAULT_GEMINI_EMBEDDING_MODEL;
   const baseUrl = (options.baseUrl ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
   const timeoutMs = options.timeoutMs ?? 60_000;
-  const fetchImpl: MultimodalFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const fetchImpl: MultimodalFetch = sameHostFetch<MultimodalFetch>(options.fetch ?? sendsAsIs<MultimodalFetch>((input, init) => globalThis.fetch(input, init), globalThis.fetch));
 
   function taskTypeOf(kind: MemoryEmbeddingKind | undefined): string | undefined {
     if (kind === "document") return "RETRIEVAL_DOCUMENT";
@@ -674,3 +693,4 @@ export function createGeminiMultimodalEmbedder(options: GeminiMultimodalEmbedder
     }
   };
 }
+import { sameHostFetch, sendsAsIs } from "../same-host-fetch.js";

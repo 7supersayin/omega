@@ -9,7 +9,7 @@
  * runtime is how the same {@link SandboxProvider} contract carries a stronger or
  * remote isolation tier later (see DOCKER-ARCHITECTURE.md).
  */
-import { spawn } from "node:child_process";
+import { spawn } from "../../own-programs.js";
 import type { BigIntStats } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
@@ -615,16 +615,23 @@ export async function removeLaunchContainerIdAndVerifyAbsent(
  * The runtime's user mapping, from `<binary> info --format '{{json .SecurityOptions}}'` (5 s at most) with the CLI's
  * minimal environment. A runtime that does not answer with that list, such as one that is not Docker, is `default`.
  */
-export async function readContainerDaemonUserMode(binaryPath: string): Promise<DockerDaemonUserMode> {
-  const result = await runContainerCli(binaryPath, DOCKER_DAEMON_SECURITY_OPTIONS_ARGS, buildCliEnv([]), 5_000);
-  return result.exitCode === 0 && !result.timedOut ? dockerDaemonUserModeFromSecurityOptions(result.stdout) : "default";
+export async function readContainerDaemonUserMode(
+  binaryPath: string,
+  runtime: ContainerRuntime = containerRuntimeFromExecutable(binaryPath)
+): Promise<DockerDaemonUserMode> {
+  const args = runtime === "podman" ? ["info", "--format", "{{.Host.Security.Rootless}}"] : DOCKER_DAEMON_SECURITY_OPTIONS_ARGS;
+  const result = await runContainerCli(binaryPath, args, buildCliEnv([]), 5_000);
+  return result.exitCode === 0 && !result.timedOut
+    ? runtime === "podman" ? podmanUserModeFromInfo(result.stdout) : dockerDaemonUserModeFromSecurityOptions(result.stdout)
+    : "default";
 }
 
 function runContainerCli(
   binaryPath: string,
   args: readonly string[],
   cliEnv: NodeJS.ProcessEnv,
-  timeoutMs = CONTAINER_LIFECYCLE_OBSERVATION_TIMEOUT_MS
+  timeoutMs = CONTAINER_LIFECYCLE_OBSERVATION_TIMEOUT_MS,
+  signal?: AbortSignal
 ): Promise<ContainerCliResult> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
@@ -644,11 +651,14 @@ function runContainerCli(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
       resolve({ exitCode, stdout: stdout.text(), stderr: stderr.text(), timedOut, spawnFailed });
     };
+    const stop = (): void => terminateChild(child.pid, detached, "SIGKILL");
+    signal?.addEventListener("abort", stop, { once: true });
     const timer = setTimeout(() => {
       timedOut = true;
-      terminateChild(child.pid, detached, "SIGKILL");
+      stop();
     }, timeoutMs);
     child.on("spawn", () => {
       spawned = true;
@@ -872,7 +882,7 @@ export async function removeWorkspaceContainers(
   if (listed.exitCode !== 0 || listed.timedOut || listed.spawnFailed) {
     throw new Error("Unable to enumerate containers for workspace cleanup.");
   }
-  const ids = parseFullContainerIdList(listed.stdout);
+  const ids = parseFullContainerIdList(listed.stdout); if (ids.length === 0) return; // the query is empty: that is the proof
   for (const id of ids) {
     const inspection = await inspectWorkspaceContainer(binaryPath, cliEnv, id);
     if (inspection === "absent") continue;
@@ -1178,8 +1188,10 @@ import { ownOptionCopy, type EveryField } from "../../sandbox-request.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { ownField, regExpTest } from "../../own-fields.js";
 import { isDaemonNeverReached } from "./daemon-reach.js";
-import { DOCKER_DAEMON_SECURITY_OPTIONS_ARGS, dockerDaemonUserModeFromSecurityOptions, type DockerDaemonUserMode } from "../../docker-daemon-user-mode.js";
-import { buildCliEnv } from "./run-args.js";
+import { DOCKER_DAEMON_SECURITY_OPTIONS_ARGS, dockerDaemonUserModeFromSecurityOptions, podmanUserModeFromInfo, type DockerDaemonUserMode } from "../../docker-daemon-user-mode.js";
+import { containerRuntimeFromExecutable, type ContainerRuntime } from "../../container-runtime.js";
+import { buildCliEnv, ownContainerPolicy, type ResolvedContainerPolicy } from "./run-args.js";
+import { BUILD_FOLDER_ENV_NAMES } from "./build-folder.js";
 
 /**
  * Read-only counterpart of the exact-label absence proof in removeWorkspaceContainers.
@@ -1207,5 +1219,30 @@ export async function assertWorkspaceAllocationRuntimeAbsent(
   // nonempty output all refuse. In particular, a capped whitespace prefix cannot hide an ID.
   if (result.exitCode !== 0 || result.timedOut || result.spawnFailed || result.stdout !== "") {
     throw new Error("Allocation runtime absence is unproved.");
+  }
+}
+
+/**
+ * What the image `policy` starts sets of {@link BUILD_FOLDER_ENV_NAMES}, for {@link buildFolderEnvArgs}: `--env` would
+ * replace a value of the image, so the image is asked first. `undefined` when it does not answer, as before its first
+ * pull, and when the root filesystem is writable: that container starts without the variables.
+ */
+export async function imageBuildFolderEnv(
+  binaryPath: string,
+  policy: ResolvedContainerPolicy,
+  timeoutMs = CONTAINER_LIFECYCLE_OBSERVATION_TIMEOUT_MS,
+  signal?: AbortSignal
+): Promise<string[] | undefined> {
+  const { image, readOnlyRootfs } = ownContainerPolicy(policy);
+  if (!readOnlyRootfs || signal?.aborted === true) return undefined;
+  const args = ["image", "inspect", "--format", "{{json .Config.Env}}", image];
+  const result = await runContainerCli(binaryPath, args, buildCliEnv([]), Math.min(timeoutMs, CONTAINER_LIFECYCLE_OBSERVATION_TIMEOUT_MS), signal);
+  if (result.exitCode !== 0 || result.timedOut || result.spawnFailed) return undefined;
+  try {
+    const entries: unknown = JSON.parse(result.stdout) ?? [];
+    if (!Array.isArray(entries)) return undefined;
+    return entries.map(String).filter((entry) => BUILD_FOLDER_ENV_NAMES.has(entry.split("=", 1)[0]!));
+  } catch {
+    return undefined;
   }
 }

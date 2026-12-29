@@ -7,13 +7,16 @@ import { cleanup, render } from "ink-testing-library";
 import { makeChatApproveTool } from "./approval-gate.js";
 import { directoryTrustAutoApprovalGate, recordDirectoryTrustDecision } from "./directory-trust.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
-import { cp, fixtureSandbox, producerInput, WARNING, type Producer } from "./approval-sanitize-test-support.js";
+import { cp, fixtureSandbox, producerInput, warnsOfHidden, type Producer } from "./approval-sanitize-test-support.js";
 import { ApprovalOverlay } from "./tui/components/ApprovalOverlay.js";
+import { keyAlone, ownPromptTime } from "./tui/prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "./tui/theme.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
 import type { TuiApprovalDecision, TuiApprovalRequest } from "./tui/types.js";
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 40));
+/** An Enter in the opened text waits a moment for another one: a held key is no yes. */
+const enterCounts = () => new Promise((resolve) => setTimeout(resolve, 280));
 let directory = "";
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "approval-sanitize-r3-paint-"));
@@ -21,7 +24,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", async () => { throw new Error("AS3: network forbidden"); });
 });
 afterEach(async () => {
-  cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
+  cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
   await rm(directory, { recursive: true, force: true });
 });
 
@@ -34,7 +37,7 @@ async function produce(id: string, input: ReturnType<typeof producerInput>): Pro
     stdout: { write(value) { lineCard += String(value); return true; } },
     ...io
   }, true, fixtureSandbox({ ...input, workspace: directory }), false, () => [],
-    undefined, () => {}, undefined, undefined,
+    undefined, undefined, undefined, undefined,
     directoryTrustAutoApprovalGate({ workspaceRoot: directory, env: { OMEGA_HOME: directory } }));
   const result = await gate({ confirm: async (request) => { captured = request; return false; } })(input.request);
   expect(!result.approved && captured !== undefined, `${id}: real producer reached explicit confirmation`).toBe(true);
@@ -55,12 +58,14 @@ async function writeRequest(id: string, content: string, current?: string): Prom
 }
 function mount(request: TuiApprovalRequest, columns: number, rows: number) {
   const decisions: TuiApprovalDecision[] = [];
+  ownPromptTime();
   const element = (width: number, height: number) => <ApprovalOverlay theme={defaultTuiTheme}
     request={request} columns={width} rows={height} onDecide={(decision) => { decisions.push(decision); }} />;
   const view = render(element(columns, rows));
   return { ...view, decisions, resize: (width: number, height: number) => view.rerender(element(width, height)) };
 }
-function arm() { vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2_000); }
+/** Longer than the choices have to stand below a text that was read to its end: three seconds. */
+function arm() { vi.advanceTimersByTime(3_100); }
 
 // Feed the actual Ink frame to a terminal at the card's available viewport size.
 // Count only terminal cells still on screen, never scrollback or raw string.length.
@@ -79,8 +84,7 @@ async function painted(frame: string, columns: number, rows: number) {
     }
     const text = lines.join("\n");
     // Word wrapping may consume spaces. Border cells cannot contribute warning letters.
-    const warning = text.replace(/[^A-Za-z]/gu, "").includes(WARNING.replace(/[^A-Za-z]/gu, ""));
-    return { text, warning };
+    return { text, warning: warnsOfHidden(text) };
   } finally { terminal.dispose(); }
 }
 function measure(id: string, data: Record<string, string | number | boolean>) {
@@ -121,25 +125,39 @@ for (const family of families) for (const columns of [120, 40]) {
         await pause();
         const screen = await painted(view.lastFrame() ?? "", columns, rows);
         const allPainted = fixture.glyphs.every((glyph) => glyphCount(screen.text, glyph) === fixture.repeats);
-        arm(); view.stdin.write(cp(13)); await pause();
+        // The content has a hidden character, so the first yes only opens the whole text.
+        arm(); view.stdin.write("1"); await keyAlone(); await pause();
+        expect.soft(view.decisions, `${id}: the first yes alone approves nothing, seen or unseen`).toEqual([]);
+        if (rows === 80) {
+          const opened = await painted(view.lastFrame() ?? "", columns, rows);
+          expect(opened.warning && fixture.glyphs.every((glyph) => glyphCount(opened.text, glyph) === fixture.repeats),
+            `${id}: the second yes comes with the warning and every wide change on the screen`).toBe(true);
+          // "No" is marked below it, so the yes is a key of its own again.
+          arm(); view.stdin.write("1"); await keyAlone(); await pause();
+        }
         const once = view.decisions.includes("once");
         measure(id, { columns, rows, count, allPainted, warning: screen.warning, once });
-        expect.soft(allPainted || !once, `${id}: unseen terminal cells cannot receive opening Enter approval`).toBe(true);
         if (rows === 80) expect(allPainted && once && screen.warning,
           `${id}: fully painted wide changes remain approvable`).toBe(true);
       } finally { view.unmount(); }
+      const other = mount(request, columns, rows);
+      try {
+        await pause(); arm(); other.stdin.write(cp(13)); await enterCounts();
+        // "No" is marked for what holds characters that nobody sees.
+        expect.soft(other.decisions, `${id}: the opening Enter is a no, seen or unseen`).toEqual(["deny"]);
+      } finally { other.unmount(); }
     });
   }
 }
 
 // Retain the exact ASCII boundary counts as wide-input controls, without replacing r2 tests.
-for (const [count, rows] of [[6, 18], [7, 19]] as const) {
+for (const [count, rows] of [[6, 11], [7, 12]] as const) {
   const id = `AS3-C004-BOUNDARY-N${count}-R${rows}`;
   it(id, async () => {
     const fixture = wideLines("CJK", 120, count);
     const view = mount(await writeRequest(id, fixture.content), 120, rows);
     try {
-      await pause(); arm(); view.stdin.write("1"); await pause();
+      await pause(); arm(); view.stdin.write("1"); await keyAlone(); await pause();
       expect(!view.decisions.includes("once"), `${id}: explicit once stays disarmed at the warning boundary`).toBe(true);
     } finally { view.unmount(); }
   });
@@ -151,23 +169,32 @@ for (const family of families) for (const columns of [120, 40]) {
   it(id, async () => {
     const fixture = wideLines(family, columns, 20);
     const view = mount(await writeRequest(id, fixture.content), columns, 18);
-    const seen = new Set<string>();
+    /** The painted rows of each glyph: a change can end on the page behind the one where it begins. */
+    const seen = new Map(fixture.glyphs.map((glyph) => [glyph, new Set<string>()]));
+    const look = async () => {
+      const screen = await painted(view.lastFrame() ?? "", columns, 18);
+      for (const row of screen.text.split("\n")) for (const glyph of fixture.glyphs) if (row.includes(glyph)) seen.get(glyph)!.add(row.trim());
+    };
+    const allSeen = () => fixture.glyphs.every((glyph) =>
+      [...seen.get(glyph)!].reduce((sum, row) => sum + glyphCount(row, glyph), 0) === fixture.repeats);
+    const says = () => (view.lastFrame() ?? "").replace(/[\s║]+/gu, " ");
+    const saysUnseen = () => /\d+ (?:is|are) left/u.test(says());
     try {
-      await pause(); arm(); view.stdin.write("v"); await pause();
-      expect((view.lastFrame() ?? "").includes("the whole change"), `${id}: real full view opened`).toBe(true);
+      await pause(); arm(); view.stdin.write("v"); await keyAlone(); await pause();
+      expect(says().includes("Nothing has run yet"), `${id}: real full view opened`).toBe(true);
+      await look();
+      expect(!allSeen() && saysUnseen(), `${id}: the first page says that there is more`).toBe(true);
       for (let page = 0; page < 4; page += 1) {
-        const screen = await painted(view.lastFrame() ?? "", columns, 18);
-        for (const glyph of fixture.glyphs) if (glyphCount(screen.text, glyph) === fixture.repeats) seen.add(glyph);
         view.stdin.write(" "); await pause();
+        await look();
       }
-      // Include the final painted page before leaving it.
-      const last = await painted(view.lastFrame() ?? "", columns, 18);
-      for (const glyph of fixture.glyphs) if (glyphCount(last.text, glyph) === fixture.repeats) seen.add(glyph);
-      view.stdin.write("q"); await pause(); view.stdin.write("1"); await pause();
-      const once = view.decisions.includes("once");
-      measure(id, { columns, rows: 18, allPainted: seen.size === fixture.glyphs.length, once });
-      expect(seen.size === fixture.glyphs.length || !once,
+      // What was never painted is not counted as seen: the line below the text says how much is left.
+      expect(allSeen() || saysUnseen(),
         `${id}: paged review cannot credit offscreen wide continuations`).toBe(true);
+      view.stdin.write("q"); await pause(); view.stdin.write("1"); await keyAlone(); await pause();
+      const once = view.decisions.includes("once");
+      measure(id, { columns, rows: 18, allPainted: allSeen(), once });
+      expect(!once, `${id}: hidden characters always take a second key`).toBe(true);
     } finally { view.unmount(); }
   });
 }
@@ -177,16 +204,15 @@ type Card = typeof cardTypes[number];
 async function cardRequest(id: string, card: Card) {
   const producer: Producer = card === "EDIT" ? "EDITNEW" : card === "NEW" ? "WRITENEW"
     : card === "COMMAND" ? "TERMEXEC" : "MCPARGS";
-  // A command or tool card offers session and always only in a trusted folder (a reduced one honours neither).
-  if (card === "COMMAND" || card === "MCP") recordDirectoryTrustDecision({ workspaceRoot: directory, decision: "trusted", sessionId: id, env: { OMEGA_HOME: directory } });
+  // Only a trusted folder offers to remember an answer for a tool (tool-answers-need-trust.test.tsx).
+  if (card === "MCP") recordDirectoryTrustDecision({ workspaceRoot: directory, decision: "trusted", sessionId: id, env: { OMEGA_HOME: directory } });
   return produce(id, producerInput(producer, "fixture" + cp(0xfeff)));
 }
 // COVERAGE-005. Every grant the real producer offers is tested; edit cards deliberately
 // do not offer a durable always grant. Once, session and always all have generous-size controls.
 for (const card of cardTypes) {
-  // A command whose line carries hidden text never matches a remembered grant, so its card offers once only.
   const grants: readonly TuiApprovalDecision[] = card === "EDIT" || card === "NEW"
-    ? ["once", "session"] : card === "COMMAND" ? ["once"] : ["once", "session", "always"];
+    ? ["once", "session"] : ["once", "session", "always"];
   for (const grant of grants) for (const [columns, rows] of [[10, 8], [20, 6], [120, 3],
     [10, 9], [10, 10], [10, 11], [10, 12], [120, 40]] as const) {
     const id = `AS3-C005-${card}-${grant}-C${columns}-R${rows}`;
@@ -198,11 +224,20 @@ for (const card of cardTypes) {
       try {
         await pause();
         const screen = await painted(view.lastFrame() ?? "", columns, rows);
-        arm(); view.stdin.write(grant === "once" ? "1" : grant === "session" ? "2" : "3"); await pause();
-        if (grant !== "once") { view.stdin.write(cp(13)); await pause(); }
-        const granted = view.decisions.some((decision) => decision !== "deny");
+        const digit = grant === "once" ? "1" : grant === "session" ? "2" : "3";
+        const grantedNow = () => view.decisions.some((decision) => decision !== "deny");
+        arm(); view.stdin.write(digit); await keyAlone(); await pause();
+        expect(!grantedNow(), `${id}: hidden characters always take a second key`).toBe(true);
+        const opened = await painted(view.lastFrame() ?? "", columns, rows);
+        arm(); view.stdin.write(digit); await keyAlone(); await pause();
+        // 2 and 3 only mark the yes that covers more, and an Enter takes it. Enter again saves a choice that is kept for good.
+        if (grant !== "once" && rows === 40) expect(!grantedNow(), `${id}: the digit of a yes that covers more is no answer`).toBe(true);
+        for (let enter = 0; enter < (grant === "once" ? 0 : grant === "session" ? 1 : 2); enter += 1) {
+          arm(); view.stdin.write(cp(13)); await enterCounts();
+        }
+        const granted = grantedNow();
         measure(id, { columns, rows, warning: screen.warning, granted });
-        expect.soft(screen.warning || !granted, `${id}: an incompletely painted warning disarms every grant`).toBe(true);
+        expect.soft((screen.warning && opened.warning) || !granted, `${id}: an incompletely painted warning disarms every grant`).toBe(true);
         if (rows === 40) expect(screen.warning && view.decisions.includes(grant),
           `${id}: fully visible warning permits the explicit grant`).toBe(true);
       } finally { view.unmount(); }
@@ -212,7 +247,7 @@ for (const card of cardTypes) {
   it(id, async () => {
     const view = mount(await cardRequest(id, card), 10, 8);
     try {
-      await pause(); view.stdin.write(cp(27)); await pause();
+      await pause(); arm(); view.stdin.write(cp(27)); await pause();
       expect(view.decisions.length === 1 && view.decisions[0] === "deny",
         `${id}: decline remains available when warning cannot fit`).toBe(true);
     } finally { view.unmount(); }
@@ -223,7 +258,9 @@ for (const card of cardTypes) {
     try {
       await pause(); view.resize(120, 40); await pause();
       const screen = await painted(view.lastFrame() ?? "", 120, 40);
-      arm(); view.stdin.write("1"); await pause();
+      arm(); view.stdin.write("1"); await keyAlone(); await pause();
+      expect(view.decisions.length === 0, `${resizedId}: hidden characters always take a second key`).toBe(true);
+      arm(); view.stdin.write("1"); await keyAlone(); await pause();
       expect(screen.warning && view.decisions.includes("once"),
         `${resizedId}: expanding to a fully reviewed card permits explicit once`).toBe(true);
     } finally { view.unmount(); }
@@ -245,8 +282,8 @@ for (const hidden of [false, true]) for (const key of ["ENTER", "ONCE", "SESSION
     try {
       await pause();
       const screen = await painted(view.lastFrame() ?? "", 120, 40);
-      arm(); view.stdin.write(key === "ENTER" ? cp(13) : key === "ONCE" ? "1" : "2"); await pause();
-      if (key === "SESSION") { view.stdin.write(cp(13)); await pause(); }
+      arm(); view.stdin.write(key === "ENTER" ? cp(13) : key === "ONCE" ? "1" : "2"); await keyAlone(); await pause();
+      if (key === "SESSION") { arm(); view.stdin.write(cp(13)); await enterCounts(); }
       const granted = view.decisions.some((decision) => decision !== "deny");
       measure(id, { noChangedContent, warning: screen.warning, granted });
       expect.soft(screen.warning === hidden, `${id}: warning provenance survives the diff budget fallback`).toBe(true);

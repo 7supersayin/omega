@@ -5,9 +5,9 @@
 // valid JSON is never overwritten: the table says why, uses the built-in rows only, and a write is refused until the
 // file is fixed or removed. A dev store in memory keeps your rows in memory.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { knownModelPrice, OMEGA_KNOWN_MODEL_PRICES, OMEGA_MODEL_LIST_PRICES } from "@omega/core";
+import { knownModelPrice, modelCallPrice, OMEGA_KNOWN_MODEL_PRICES, OMEGA_MODEL_LIST_PRICES, withFileLock, type OmegaModelPricedCall } from "@omega/core";
 import {
   parseStudioPriceModel, parseStudioPriceRates, StudioProtocolError, type StudioModelPrice, type StudioPriceRates, type StudioPriceTable
 } from "@omega/studio-protocol";
@@ -41,6 +41,20 @@ export interface StudioPriceLookup {
   priceOf(model: string): StudioPriceRates | undefined;
 }
 
+/** The built-in price behind the rates that `priceOf` answered with; none for a price you set. */
+const BUILT_IN_BEHIND = new WeakMap<StudioPriceRates, NonNullable<ReturnType<typeof knownModelPrice>>>();
+
+/**
+ * The rates for one call, from those of its model: a built-in price is the one its vendor charges for the call (OpenAI's
+ * priority tier and a long prompt cost more), and a price you set stays as it is.
+ */
+export function ratesForCall(rates: StudioPriceRates | undefined, call: OmegaModelPricedCall): StudioPriceRates | undefined {
+  const built = rates === undefined ? undefined : BUILT_IN_BEHIND.get(rates);
+  if (built === undefined) return rates;
+  const { inputPerMillionUsd, outputPerMillionUsd } = modelCallPrice(built, call);
+  return { inputPerMillionUsd, outputPerMillionUsd };
+}
+
 interface YourRow extends StudioPriceRates { readonly setAt: string }
 interface Loaded { readonly rows: ReadonlyMap<string, YourRow>; readonly problem: string | null; readonly stamp: string }
 
@@ -62,7 +76,10 @@ export class StudioPriceBook implements StudioPriceLookup {
     const yours = this.rows().rows.get(model);
     if (yours !== undefined) return { inputPerMillionUsd: yours.inputPerMillionUsd, outputPerMillionUsd: yours.outputPerMillionUsd };
     const built = knownModelPrice(model);
-    return built === undefined ? undefined : { inputPerMillionUsd: built.inputPerMillionUsd, outputPerMillionUsd: built.outputPerMillionUsd };
+    if (built === undefined) return undefined;
+    const rates = { inputPerMillionUsd: built.inputPerMillionUsd, outputPerMillionUsd: built.outputPerMillionUsd };
+    BUILT_IN_BEHIND.set(rates, built);
+    return rates;
   }
 
   /** Every row, yours first where you set one, then by model id. */
@@ -83,7 +100,7 @@ export class StudioPriceBook implements StudioPriceLookup {
     return { prices, file: this.shownFile(), problem };
   }
 
-  /** Sets your price for a model and writes the file. */
+  /** Sets your price for a model and writes the file. Call it through changeStudioPrices, which keeps other processes out. */
   set(model: string, given: unknown, at: Date = new Date()): StudioPriceTable {
     const id = parseStudioPriceModel(model);
     const rates = parseStudioPriceRates(given);
@@ -93,15 +110,17 @@ export class StudioPriceBook implements StudioPriceLookup {
     return this.table();
   }
 
-  /** Removes your price for a model (404 when you set none) and writes the file. */
+  /** Removes your price for a model (404 when you set none) and writes the file. Call it through changeStudioPrices. */
   remove(model: string): StudioPriceTable {
     const rows = this.writable();
-    if (!rows.delete(model)) throw new StudioProtocolError("not_found", `You set no price for ${model}.`, 404, { model });
+    if (!rows.delete(model)) throw neverSet(model);
     this.save(rows);
     return this.table();
   }
 
   private writable(): Map<string, YourRow> {
+    // Read the file even when its stamp is unchanged: a save within the same clock tick can keep both size and time.
+    if (this.file !== undefined) this.loaded = { ...this.loaded, stamp: "unread" };
     const { rows, problem } = this.rows();
     if (problem !== null) {
       throw new StudioProtocolError("prices_file_invalid", `${problem} Fix it or remove it, then set the price again.`, 409, { file: this.shownFile() });
@@ -115,8 +134,10 @@ export class StudioPriceBook implements StudioPriceLookup {
     mkdirSync(path.dirname(this.file), { recursive: true });
     const temporary = `${this.file}.${process.pid}.tmp`;
     writeFileSync(temporary, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
+    // Stamped before the rename, which keeps size and time: a file another process saves right after it reads as changed.
+    const stamp = stampOf(temporary);
     renameSync(temporary, this.file);
-    this.loaded = { rows: new Map(rows), problem: null, stamp: stampOf(this.file) };
+    this.loaded = { rows: new Map(rows), problem: null, stamp };
   }
 
   /** Your rows as the file holds them now (read again when it changed). */
@@ -136,6 +157,39 @@ export class StudioPriceBook implements StudioPriceLookup {
   }
 }
 
+/**
+ * Runs one change to your prices (`set` or `remove`) while no other Omega process makes one. A change reads the file and
+ * then writes all of it, so of two changes at the same moment the later write dropped the other's price. Reading a price
+ * takes no lock. A lock left by a process that stopped is taken over.
+ */
+export async function changeStudioPrices(book: StudioPriceBook, change: () => StudioPriceTable, timeoutMs = 10_000): Promise<StudioPriceTable> {
+  if (book.file === undefined) return change();
+  mkdirSync(path.dirname(book.file), { recursive: true });
+  let locked = false;
+  try {
+    return await withFileLock(`${book.file}.lock`, async () => { locked = true; return change(); }, { timeoutMs });
+  } catch (error) {
+    // Only the wait itself ends in an error without a code; a folder that cannot be written keeps its own error.
+    if (locked || (error as NodeJS.ErrnoException).code !== undefined) throw error;
+    throw new StudioProtocolError("storage_unavailable", `Another process is changing ${FILE}, so nothing was changed. Try again.`, 503);
+  }
+}
+
+/**
+ * Refuses (404) a model you set no price for, from the file as it is now and without the lock, so that the answer does not
+ * wait for another process and creates nothing on disk. `remove` looks again under the lock.
+ */
+export function requireYourPrice(book: StudioPriceBook, model: string): void {
+  if (book.file === undefined) return; // in memory there is no lock to wait for: `remove` answers at once
+  if (!existsSync(book.file)) throw neverSet(model);
+  const { rows, problem } = readRows(book.file, FILE);
+  if (problem === null && !rows.has(model)) throw neverSet(model);
+}
+
+function neverSet(model: string): StudioProtocolError {
+  return new StudioProtocolError("not_found", `You set no price for ${model}.`, 404, { model });
+}
+
 /** The file's identity for change detection (size and modification time), or "" when it does not exist. */
 function stampOf(file: string): string {
   if (!existsSync(file)) return "";
@@ -144,7 +198,7 @@ function stampOf(file: string): string {
 
 function readRows(file: string, shown: string): Omit<Loaded, "stamp"> {
   let parsed: unknown;
-  try { parsed = JSON.parse(readFileSync(file, "utf8")); }
+  try { parsed = readProjectJson(file); }
   catch { return { rows: new Map(), problem: `${shown} is not valid JSON.` }; }
   const prices = (parsed as { prices?: unknown } | null)?.prices;
   if (typeof prices !== "object" || prices === null || Array.isArray(prices)) {
@@ -161,3 +215,6 @@ function readRows(file: string, shown: string): Omit<Loaded, "stamp"> {
   }
   return { rows, problem: null };
 }
+
+// Imported last (imports are hoisted) so the cited line numbers above are unchanged.
+import { readProjectJson } from "../project/project-text.js";

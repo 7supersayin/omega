@@ -140,7 +140,7 @@ describe("omega web", () => {
     await expect(createWebChatServer({ backend: "cohere", model: "command-a", env: env() })).rejects.toThrow("COHERE_API_KEY");
     await expect(createWebChatServer({ backend: "cohere", env: env({ COHERE_API_KEY: "k" }) })).rejects.toThrow("--model");
     await expect(createWebChatServer({ backend: "nonsense", model: "m", env: env() })).rejects.toThrow("Unsupported omega web backend");
-    await expect(createWebChatServer({ backend: "bedrock", env: env() })).rejects.toThrow(/Unsupported omega web backend[\s\S]*--model/);
+    await expect(createWebChatServer({ backend: "bedrock", env: env() })).rejects.toThrow("--backend bedrock needs a model: pass --model <id>");
     const bedrock = await createWebChatServer({ backend: "bedrock", model: "amazon.nova-lite-v1:0", env: env({ AWS_REGION: "us-east-1", AWS_BEARER_TOKEN_BEDROCK: "k" }) });
     try {
       expect((await fetch(`${bedrock.url}/`)).status).toBe(200);
@@ -187,10 +187,10 @@ describe("omega web", () => {
 });
 
 describe("auth refusals go to standard error, never standard output", () => {
-  async function refusal(args: string[], extra: Partial<Parameters<typeof authCommand>[1]> = {}) {
+  async function refusal(args: string[], extra: Partial<Parameters<typeof authCommand>[1]> = {}, command = authCommand) {
     const stdout: string[] = [];
     const stderr: string[] = [];
-    const code = await authCommand(args, {
+    const code = await command(args, {
       stdout: { write: (v: string) => (stdout.push(v), true) },
       stderr: { write: (v: string) => (stderr.push(v), true) },
       env: env(),
@@ -206,12 +206,19 @@ describe("auth refusals go to standard error, never standard output", () => {
     expect(run.stdout).not.toMatch(message);
   };
 
-  it("the subscription-terms refusal without an acknowledgment", async () => {
-    expectErrOnly(await refusal(["login", "--openai", "--oauth"]), /Refusing without acknowledgment/);
+  /** Seams that let a sign-in start without a browser or the network; every request is answered 403. */
+  const deniedSignIn = {
+    fetch: (async () => new Response("denied", { status: 403 })) as unknown as typeof fetch,
+    openBrowser: () => undefined,
+    autoCallback: (url: string) => ({ code: "c", state: new URL(url).searchParams.get("state") ?? "" })
+  };
+
+  it.each(["--openai", "--anthropic"])("the subscription-terms refusal without an acknowledgment (%s)", async (vendor) => {
+    expectErrOnly(await refusal(["login", vendor, "--oauth"], deniedSignIn), /Refusing without acknowledgment/);
   });
 
   it("the Anthropic Console sign-in without a terminal", async () => {
-    expectErrOnly(await refusal(["login", "--anthropic", "--oauth"]), /Signing in to the Anthropic Console needs a terminal/);
+    expectErrOnly(await refusal(["claude"], {}, loginCommand), /Signing in to the Anthropic Console needs a terminal/);
   });
 
   it("a reuse that finds no credential", async () => {
@@ -228,11 +235,7 @@ describe("auth refusals go to standard error, never standard output", () => {
 
   it("a failed OAuth login", async () => {
     await new OmegaConnectStore({ dir: path.join(home, "store") }).acknowledgeTos("2026-06-10T00:00:00Z");
-    const failing = (async () => new Response("denied", { status: 403 })) as unknown as typeof fetch;
-    expectErrOnly(
-      await refusal(["login", "--openai", "--oauth"], { fetch: failing, openBrowser: () => undefined, autoCallback: (url: string) => ({ code: "c", state: new URL(url).searchParams.get("state") ?? "" }) }),
-      /OAuth login failed/
-    );
+    expectErrOnly(await refusal(["login", "--openai", "--oauth"], deniedSignIn), /OAuth login failed/);
   });
 
   it("logout of a vendor nobody knows (exit 2, a usage error: lead ruling 309)", async () => {
@@ -322,20 +325,20 @@ describe("omega login and omega doctor", () => {
   });
 
   it("doctor refuses an unknown flag or a stray word with exit 2 on standard error, and still takes --json and --fix", async () => {
-    for (const bad of [["--jsno"], ["--verbose"], ["fix"]]) {
+    for (const bad of [["--jsno"], ["--quiet"], ["fix"]]) {
       const stdout: string[] = [];
       const stderr: string[] = [];
       const code = await runDoctorCommand(bad, { env: env(), workspace: home, stdout: { write: (v: string | Uint8Array) => (stdout.push(String(v)), true) }, stderr: { write: (v: string | Uint8Array) => (stderr.push(String(v)), true) } });
       expect(code, bad.join(" ")).toBe(2);
       expect(stdout.join("")).toBe("");
-      expect(stderr.join("")).toMatch(/^omega doctor: (unknown flag|unexpected argument) .*\nusage: omega doctor \[--fix\] \[--online\] \[--json\]\n       omega doctor sandbox \[--json\]\n       omega doctor --server <url> \[--token-file <path>\] \[--timeout <seconds>\] \[--json\]\n$/);
+      expect(stderr.join("")).toMatch(/^omega doctor: (unknown flag|unexpected argument) .*\nusage: omega doctor \[--fix\] \[--online\] \[--verbose\] \[--json\]\n       omega doctor sandbox \[--json\]\n       omega doctor --server <url> \[--token-file <path>\] \[--timeout <seconds>\] \[--json\]\n       omega doctor --store <path> \[--json\]\n$/);
     }
     const out: string[] = [];
     await runDoctorCommand(["--json"], { env: env(), workspace: home, stdout: { write: (v: string | Uint8Array) => (out.push(String(v)), true) } });
     expect(JSON.parse(out.join("")).protocol).toBe("omega-doctor-report/v1");
     const help: string[] = [];
     expect(await runDoctorCommand(["--help"], { env: env(), workspace: home, stdout: { write: (v: string | Uint8Array) => (help.push(String(v)), true) } })).toBe(0);
-    expect(help.join("")).toBe("usage: omega doctor [--fix] [--online] [--json]\n       omega doctor sandbox [--json]\n       omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]\n");
+    expect(help.join("")).toBe("usage: omega doctor [--fix] [--online] [--verbose] [--json]\n       omega doctor sandbox [--json]\n       omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]\n       omega doctor --store <path> [--json]\n");
   });
 });
 
@@ -419,7 +422,9 @@ describe("--backend ollama, the server's address", () => {
     ["http://192.168.1.5:11434", "http://192.168.1.5:11434/v1/chat/completions"],
     ["https://ollama.internal.example/", "https://ollama.internal.example/v1/chat/completions"],
     ["http://gpu-box:8080/v1", "http://gpu-box:8080/v1/chat/completions"],
-    ["  gpu-box  ", "http://gpu-box/v1/chat/completions"]
+    ["http://gpu-box", "http://gpu-box/v1/chat/completions"],
+    // Ollama itself reads a name without a port and without http:// as its own port.
+    ["  gpu-box  ", "http://gpu-box:11434/v1/chat/completions"]
   ])("OLLAMA_HOST=%j is called at %s", async (host, url) => {
     expect(await calledUrl(host)).toBe(url);
   });

@@ -14,8 +14,9 @@
  * snapshot merged with whatever the last async {@link loadModelsDevCatalog} refreshed into memory. So a
  * fresh install shows real lists immediately; a live refresh only widens/updates them.
  */
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { ModelLimits } from "@omega/core";
 import type { ConnectVendor } from "./store.js";
 import { connectHomeDir } from "./store.js";
 import { MODELS_DEV_SNAPSHOT, type BundledVendorCatalog } from "./models-dev-snapshot.js";
@@ -54,7 +55,7 @@ export const MODELS_DEV_VENDOR_MAP: Partial<Record<ConnectVendor, string>> = {
   mistral: "mistral",
   qwen: "alibaba",
   moonshot: "moonshotai",
-  zai: "zhipuai",
+  zai: "zai",
   nvidia: "nvidia",
   together: "togetherai",
   fireworks: "fireworks-ai",
@@ -71,7 +72,7 @@ interface ModelsDevApi {
   readonly [providerId: string]: {
     readonly models?: {
       readonly [modelId: string]: {
-        readonly cost?: { readonly input?: number; readonly output?: number };
+        readonly cost?: { readonly input?: number; readonly output?: number }; readonly status?: string;
       };
     };
   };
@@ -101,7 +102,7 @@ export function foldModelsDevApi(api: ModelsDevApi): Partial<Record<ConnectVendo
         rates[id] = [cost.input, cost.output];
       }
     }
-    out[vendor as ConnectVendor] = { models: ids, rates };
+    const deprecated = ids.filter((id) => ownStatus(models[id]) === "deprecated"); out[vendor as ConnectVendor] = { models: ids, rates, ...(deprecated.length > 0 ? { deprecated } : {}) };
   }
   return out;
 }
@@ -246,7 +247,7 @@ function bundledAsCatalog(): Partial<Record<ConnectVendor, VendorCatalog>> {
 
 async function readDiskCache(cachePath: string): Promise<DiskCache | undefined> {
   try {
-    const parsed = JSON.parse(await readFile(cachePath, "utf8")) as Partial<DiskCache>;
+    const parsed = (await readModelsDevFile(cachePath)) as Partial<DiskCache>;
     if (typeof parsed.fetchedAt === "number" && parsed.api !== undefined && typeof parsed.api === "object") {
       return { fetchedAt: parsed.fetchedAt, api: parsed.api };
     }
@@ -285,17 +286,24 @@ export const NEW_MODEL_MARK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Model ids each provider's own endpoint listed at the last refresh, per Omega vendor. */
 let providerListedModels: Partial<Record<ConnectVendor, readonly string[]>> = {};
+/** Context/output limits reported by the active provider account or local server, per model. */
+export type ProviderListedModelLimits = Partial<Record<ConnectVendor, Readonly<Record<string, ModelLimits>>>>;
+let providerListedModelLimits: ProviderListedModelLimits = {};
 /** When a refresh first added each model id (ms epoch), per Omega vendor. */
 let newModelFirstSeen: Partial<Record<ConnectVendor, Readonly<Record<string, number>>>> = {};
 /** False until a refresh or the disk cache has filled the two maps above in this process. */
 let providerListsLoaded = false;
+/** Providers whose authenticated model list is an entitlement signal, rather than a public catalog. */
+const ACCOUNT_ENTITLEMENT_VENDORS = new Set<ConnectVendor>(["openai", "google", "anthropic"]);
 
 /** Replace the provider-listed ids and new-model marks the sync accessors read. */
 export function setProviderListedModels(
   lists: Partial<Record<ConnectVendor, readonly string[]>>,
-  firstSeen: Partial<Record<ConnectVendor, Readonly<Record<string, number>>>>
+  firstSeen: Partial<Record<ConnectVendor, Readonly<Record<string, number>>>>,
+  limits: ProviderListedModelLimits = {}
 ): void {
   providerListedModels = lists;
+  providerListedModelLimits = limits;
   newModelFirstSeen = firstSeen;
   providerListsLoaded = true;
 }
@@ -307,10 +315,51 @@ export function setProviderListedModels(
  * disk is left alone (tests load it explicitly), as the network tier is.
  */
 export function providerListedModelIds(vendor: string): readonly string[] {
+  ensureProviderListsLoaded();
+  return isConnectVendorKey(vendor) ? (providerListedModels[vendor] ?? []) : [];
+}
+
+/** A listed id that is the row's id or a dated or versioned release of it (`claude-sonnet-4-5-20250929`). */
+export function listedAs(listed: string, modelId: string): boolean {
+  return listed === modelId ||
+    (listed.startsWith(`${modelId}-`) && /^(?:\d{8}|\d{3}|latest)$/u.test(listed.slice(modelId.length + 1)));
+}
+
+/**
+ * Whether the provider's authenticated listing says this model is callable. `false` is a hint for the
+ * picker's label, never a block: `undefined` whenever the cached list may not describe the credential
+ * and route in use now — no entitlement-aware listing for this vendor, a sign-in (OAuth) route, a
+ * custom `<VENDOR>_BASE_URL`, or a list cut at {@link VENDOR_MODEL_CAP}. An alias row counts as listed
+ * when a dated release of it is.
+ */
+export function providerModelAvailability(
+  vendor: string,
+  modelId: string,
+  authMode?: "oauth" | "apiKey",
+  env: NodeJS.ProcessEnv = process.env,
+): boolean | undefined {
+  ensureProviderListsLoaded();
+  // A sign-in route has its own entitlements (ChatGPT's Codex allowlist, Claude's subscription), and
+  // the list may have been fetched with an API key: it must not annotate those rows.
+  if (authMode === "oauth") return undefined;
+  if (!isConnectVendorKey(vendor) || !ACCOUNT_ENTITLEMENT_VENDORS.has(vendor)) return undefined;
+  if ((env[`${vendor.toUpperCase()}_BASE_URL`] ?? "").trim() !== "") return undefined;
+  if (!Object.hasOwn(providerListedModels, vendor)) return undefined;
+  const listed = providerListedModels[vendor] ?? [];
+  if (listed.length >= VENDOR_MODEL_CAP) return undefined;
+  return listed.some((id) => listedAs(id, modelId));
+}
+
+function ensureProviderListsLoaded(): void {
   if (!providerListsLoaded && process.env.VITEST === undefined) {
     loadProviderListsFromDisk();
   }
-  return isConnectVendorKey(vendor) ? (providerListedModels[vendor] ?? []) : [];
+}
+
+/** Context/output limits from the active provider account or server, or undefined when it shared no metadata. */
+export function providerListedLimits(vendor: string, modelId: string): ModelLimits | undefined {
+  if (!providerListsLoaded && process.env.VITEST === undefined) loadProviderListsFromDisk();
+  return isConnectVendorKey(vendor) ? providerListedModelLimits[vendor]?.[modelId] : undefined;
 }
 
 /** True when a refresh added `modelId` to `vendor`'s list less than {@link NEW_MODEL_MARK_MS} ago. */
@@ -325,6 +374,7 @@ export function isNewCatalogModel(vendor: string, modelId: string, now: number =
 /** Forget the provider-listed ids and marks (tests). */
 export function resetProviderListedModels(): void {
   providerListedModels = {};
+  providerListedModelLimits = {};
   newModelFirstSeen = {};
   providerListsLoaded = false;
 }
@@ -346,9 +396,11 @@ function loadProviderListsFromDisk(): void {
   try {
     const parsed = JSON.parse(readFileSync(path.join(connectHomeDir(), MODEL_LIST_CACHE_FILE), "utf8")) as {
       providers?: unknown;
+      limits?: unknown;
       firstSeen?: unknown;
     };
     providerListedModels = sanitizeVendorLists(parsed.providers);
+    providerListedModelLimits = sanitizeProviderListedLimits(parsed.limits);
     newModelFirstSeen = sanitizeFirstSeen(parsed.firstSeen);
   } catch {
     // no cache yet, or unreadable: the catalog alone stands
@@ -367,6 +419,38 @@ export function sanitizeVendorLists(value: unknown): Partial<Record<ConnectVendo
     }
     const clean = [...new Set(ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((id) => id.trim()))];
     out[vendor] = clean.slice(0, VENDOR_MODEL_CAP);
+  }
+  return out;
+}
+
+/** Keep only provider-reported positive token limits, stamping their provenance as `provider`. */
+export function sanitizeProviderListedLimits(value: unknown): ProviderListedModelLimits {
+  const out: ProviderListedModelLimits = {};
+  if (value === null || typeof value !== "object") return out;
+  for (const [vendor, entries] of Object.entries(value as Record<string, unknown>)) {
+    if (!isConnectVendorKey(vendor) || entries === null || typeof entries !== "object") continue;
+    const clean: Record<string, ModelLimits> = {};
+    for (const [id, raw] of Object.entries(entries as Record<string, unknown>)) {
+      if (id.trim().length === 0 || raw === null || typeof raw !== "object") continue;
+      const record = raw as Record<string, unknown>;
+      const positive = (key: string): number | undefined => {
+        const candidate = record[key];
+        const value = candidate !== null && typeof candidate === "object"
+          ? (candidate as { value?: unknown }).value
+          : candidate;
+        return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+      };
+      const context = positive("contextTokens");
+      const input = positive("inputTokens");
+      const output = positive("outputTokens");
+      if (context === undefined && input === undefined && output === undefined) continue;
+      clean[id] = {
+        ...(context !== undefined ? { contextTokens: { value: context, source: "provider" } } : {}),
+        ...(input !== undefined ? { inputTokens: { value: input, source: "provider" } } : {}),
+        ...(output !== undefined ? { outputTokens: { value: output, source: "provider" } } : {})
+      };
+    }
+    if (Object.keys(clean).length > 0) out[vendor] = clean;
   }
   return out;
 }
@@ -394,3 +478,42 @@ export function sanitizeFirstSeen(value: unknown): Partial<Record<ConnectVendor,
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
 import { readFileSync } from "node:fs";
+
+/** The model's own `status` at models.dev ("deprecated", "beta"), never an inherited one. */
+const ownStatus = (model: object | undefined): unknown =>
+  model === undefined ? undefined : Object.getOwnPropertyDescriptor(model, "status")?.value;
+
+/** Whether models.dev marks the model as deprecated: by the freshest list of this process, else by the bundled one. */
+export function isDeprecatedModel(vendor: string, modelId: string): boolean {
+  if (!isConnectVendorKey(vendor)) return false;
+  const list = refreshedCatalog[vendor]?.deprecated ?? MODELS_DEV_SNAPSHOT[vendor]?.deprecated ?? [];
+  return list.includes(modelId);
+}
+
+/** After this time without a question the saved list leaves the memory. */
+const SAVED_LIST_HELD_MS = 10_000;
+let savedList: { readonly file: string; readonly version: string; readonly content: Promise<unknown> } | undefined;
+
+/**
+ * The saved list of models as JSON. It is about 7 MB, and one start of the chat asks for it in two places at nearly the same
+ * time (here and in providers/catalog-registry.ts). Reading it holds the event loop for about 50 ms, so both get what one
+ * reading brought. What it holds is only read, never changed. A file that was written since is read again. Fails as reading
+ * the file or its JSON does.
+ */
+export async function readModelsDevFile(file: string): Promise<unknown> {
+  const { mtimeMs, size, ino } = await stat(file);
+  const version = `${mtimeMs} ${size} ${ino}`;
+  if (savedList?.file === file && savedList.version === version) return await savedList.content;
+  const mine = { file, version, content: readFile(file, "utf8").then((text) => JSON.parse(text) as unknown) };
+  savedList = mine;
+  const forget = (): void => {
+    if (savedList === mine) savedList = undefined;
+  };
+  setTimeout(forget, SAVED_LIST_HELD_MS).unref();
+  try {
+    return await mine.content;
+  } catch (error) {
+    forget();
+    throw error;
+  }
+}

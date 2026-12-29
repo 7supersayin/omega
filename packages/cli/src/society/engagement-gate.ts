@@ -143,7 +143,7 @@ const FORCE_FANOUT_MARKERS = [
   "spin up agents", "multiple agents", "in parallel", "split this up", "swarm",
 ];
 /** Anything that names a concrete artifact to act on — a conversational question has none. */
-const ARTIFACT_TOKEN = /(https?:\/\/|@[\w./-]+|\/[\w.-]+\/|\b[\w-]+\.(?:ts|tsx|js|jsx|py|md|json|ya?ml|txt|csv|html|css|rs|go|java|sh|sql)\b)/i;
+const ARTIFACT_TOKEN = /(https?:\/\/|@[\w./-]+|\/[\w.-]+\/|\w-*\.(?:ts|tsx|js|jsx|py|md|json|ya?ml|txt|csv|html|css|rs|go|java|sh|sql)\b)/i;
 /** Imperative work verbs beyond the decomposition list — an order, not a question. */
 const WORK_VERBS = [
   "fix", "write", "add", "remove", "delete", "run", "test", "deploy", "install", "port", "rename", "ship",
@@ -217,8 +217,9 @@ function expandContractions(lower: string): string {
     .replace(/\bcan['’]t\b/g, "can not")
     .replace(/\bwon['’]t\b/g, "will not")
     .replace(/\bshan['’]t\b/g, "shall not")
-    .replace(/(\w+)n['’]t\b/g, "$1 not")
-    .replace(/(\w+)['’](?:s|re|ve|ll|d|m)\b/g, "$1");
+    // Whole words, so that a very long one is read once.
+    .replace(/\w+['’]t\b|\w+/g, (word) => (/^\w+n['’]t$/.test(word) ? `${word.slice(0, -3)} not` : word))
+    .replace(/(\w+)(?:['’](?:s|re|ve|ll|d|m)\b)?/g, "$1");
 }
 
 /**

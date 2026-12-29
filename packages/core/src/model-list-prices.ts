@@ -4,8 +4,8 @@
  *
  * Every entry is the vendor's own list price for a standard, on-demand request (not batch, flex, priority, provisioned
  * throughput or a negotiated rate), in US dollars per million tokens, read signed out from `source.url` on `source.accessed`
- * (a UTC date), except the cache-write rate of an `openrouter:anthropic/*` entry, which that page does not print: it is
- * derived from the input rate (`openRouterAnthropicCacheWrite`, at the end). `model-list-prices.test.ts` compares every entry
+ * (a UTC date), except the cache-write rate of an `openrouter:anthropic/*` or `openrouter:google/gemini*` entry: it is derived
+ * (`openRouterAnthropicCacheWrite` and `openRouterGeminiPrice`, at the end). `model-list-prices.test.ts` compares every entry
  * with `model-list-prices.fixture.ts`, a pinned snapshot of those pages' values, so a read price changes only with a new reading.
  *
  * Two surfaces use the list:
@@ -16,8 +16,8 @@
  *
  * Left out on purpose:
  * - models whose rate depends on the prompt's length (GPT-5.5 above 272,000 input tokens, Claude Haiku 5.5 above
- *   100,000): one rate per token class would misprice a long prompt, and a turn's summed usage cannot tell the tier.
- *   The Gemini API's Pro models and GPT-6.3 Astra are listed at the short-context rate their `source.row` names;
+ *   100,000). The Gemini API's Pro models, GPT-5.4 and the GPT-6 models below are listed at their short-prompt rate;
+ *   {@link modelCallPrice} gives one call its long-prompt or Fast rate, and a Claude call its fast mode rate. A budget of `spend-budget.ts` does not use it;
  * - models no price page lists: `gemini-3.5-flash` on the Gemini API (`google:`), whose price page
  *   does not list it, and Gemini 3.5 Pro, which no Google price page lists.
  *
@@ -69,7 +69,9 @@ const VERTEX_AI = Object.freeze({
 const OPENROUTER = Object.freeze({ vendor: "OpenRouter", url: "https://openrouter.ai/google/gemini-3.5-flash", accessed: ACCESSED });
 const OPENROUTER_CATALOG = Object.freeze({ vendor: "OpenRouter", url: "https://openrouter.ai/models", accessed: ACCESSED });
 const ANTHROPIC = Object.freeze({ vendor: "Anthropic", url: "https://platform.claude.com/docs/en/about-claude/pricing", accessed: ACCESSED });
+const ANTHROPIC_5_2 = Object.freeze({ vendor: "Anthropic", url: "https://platform.claude.com/docs/en/about-claude/pricing.md", accessed: "2026-12-23" });
 const OPENAI = Object.freeze({ vendor: "OpenAI", url: "https://developers.openai.com/api/docs/pricing", accessed: ACCESSED });
+const OPENAI_GPT6 = Object.freeze({ vendor: "OpenAI", url: "https://developers.openai.com/api/docs/pricing.md", accessed: "2026-12-23" });
 const GEMINI_API = Object.freeze({ vendor: "Google AI for Developers", url: "https://ai.google.dev/gemini-api/docs/pricing", accessed: ACCESSED });
 const DEEPSEEK = Object.freeze({ vendor: "DeepSeek", url: "https://api-docs.deepseek.com/quick_start/pricing", accessed: ACCESSED });
 
@@ -97,13 +99,19 @@ function openaiPrice(input: number, output: number, cachedInput: number): OmegaM
   return { inputPerMillionUsd: input, outputPerMillionUsd: output, cacheReadPerMillionUsd: cachedInput };
 }
 
+/** GPT-6 short-context rates. A cache write is OpenAI's default, 30-minute one: Omega never requests the 12-hour lifetime. */
+function gpt6Price(input: number, output: number, cachedInput: number, cacheWrite: number): OmegaModelPrice {
+  return { ...openaiPrice(input, output, cachedInput), cacheWritePerMillionUsd: cacheWrite };
+}
+
 const ANTHROPIC_ROW = "Model pricing: Base input tokens, 5m cache writes, Cache hits and refreshes, Output tokens";
 const OPENAI_ROW = "Standard: Input, Output, Cached input";
+const OPENAI_GPT6_ROW = "Standard pricing data, up to 272,000 input tokens: Short context input, output, cached input, 30m write";
 const DEEPSEEK_ROW = "Standard: Input (Cache Miss), Output, Input (Cache Hit)";
 const OPENROUTER_ROW = "OpenRouter Models: Input, Output, Cached input";
 
 /**
- * Every list price Omega carries, read from the vendors' public price pages on 2026-10-24 (UTC; GPT-6.3 Astra: 2026-12-15; Gemini 3.5 Flash-Lite: 2026-12-18).
+ * Every list price Omega carries, read from the vendors' public price pages on 2026-10-24 (UTC; GPT-6.3 Astra: 2026-12-15; the other GPT-6 models, Claude Opus 5.6, Claude Fable 5.2 and Claude Mythos 5.2: 2026-12-23; Gemini 3.5 Flash-Lite, Gemini 3.8 Flash, Claude Opus 5.6 on OpenRouter: 2026-12-24).
  * All mainstream entries are marked `builtIn: true` so both `OMEGA_KNOWN_MODEL_PRICES` / `knownModelPrice`
  * (SDK spend budgets) and `modelListPrice` (`omega chat` `/cost`, `omega society run --cost-budget-usd`,
  * and OTel run cost readouts) work out of the box across Vertex, OpenAI, Anthropic, Google Gemini,
@@ -125,17 +133,21 @@ export const OMEGA_MODEL_LIST_PRICES: readonly OmegaModelListPrice[] = Object.fr
   entry(["vertex-maas:zai-org/glm-5-maas", "vertex-maas:zai-org/glm-5-maas@global"],
     { inputPerMillionUsd: 1, outputPerMillionUsd: 3.2, cacheReadPerMillionUsd: 0.1 }, VERTEX_AI, "GLM's models: GLM-5 (Input, Output, Cache Hit)", true),
   entry(["openrouter:google/gemini-3.5-flash"],
-    { inputPerMillionUsd: 1.5, outputPerMillionUsd: 9, cacheReadPerMillionUsd: 0.15, cacheWritePerMillionUsd: 0.08333 },
+    openRouterGeminiPrice(1.5, 9, 0.15, 0.08333),
     OPENROUTER, "How much does Gemini 3.5 Flash cost? (input, output, Cache Read, Cache Write)"),
   // Anthropic
+  entry(claude("claude-fable-5-2"), anthropicPrice(8, 40, 10, 0.2), ANTHROPIC_5_2, `${ANTHROPIC_ROW}: Claude Fable 5.2`),
+  entry(claude("claude-mythos-5-2"), anthropicPrice(8, 40, 10, 0.2), ANTHROPIC_5_2, `${ANTHROPIC_ROW}: Claude Mythos 5.2`),
   entry(claude("claude-fable-5-1"), anthropicPrice(10, 50, 12.5, 0.25), ANTHROPIC, `${ANTHROPIC_ROW}: Claude Fable 5.1`),
   entry(claude("claude-fable-5"), anthropicPrice(10, 50, 12.5, 1), ANTHROPIC, `${ANTHROPIC_ROW}: Claude Fable 5`),
+  entry(claude("claude-opus-5-6"), anthropicPrice(4, 20, 5, 0.2), { ...ANTHROPIC, url: `${ANTHROPIC.url}.md`, accessed: "2026-12-23" }, `${ANTHROPIC_ROW}: Claude Opus 5.6`),
   entry(claude("claude-opus-5-5"), anthropicPrice(4, 20, 5, 0.2), ANTHROPIC, `${ANTHROPIC_ROW}: Claude Opus 5.5`),
   entry(claude("claude-opus-5"), anthropicPrice(5, 25, 6.25, 0.5), ANTHROPIC, `${ANTHROPIC_ROW}: Claude Opus 5`),
   entry(claude("claude-opus-4-8"), anthropicPrice(5, 25, 6.25, 0.5), ANTHROPIC, `${ANTHROPIC_ROW}: Claude Opus 4.8`),
   entry(claude("claude-opus-4-6"), anthropicPrice(5, 25, 6.25, 0.5), ANTHROPIC, `${ANTHROPIC_ROW}: Claude Opus 4.6`),
   entry([...claude("claude-opus-4-5"), ...claude("claude-opus-4-5-20251101")], anthropicPrice(5, 25, 6.25, 0.5), ANTHROPIC,
     `${ANTHROPIC_ROW}: Claude Opus 4.5`),
+  entry(claude("claude-sonnet-5-6"), anthropicPrice(2, 10, 2.5, 0.1), { ...ANTHROPIC, url: `${ANTHROPIC.url}.md`, accessed: "2026-12-23" }, `${ANTHROPIC_ROW}: Claude Sonnet 5.6`),
   entry(claude("claude-sonnet-5-5"), anthropicPrice(2, 10, 2.5, 0.1), ANTHROPIC, `${ANTHROPIC_ROW}: Claude Sonnet 5.5`),
   entry(claude("claude-sonnet-5"), anthropicPrice(2, 10, 2.5, 0.2), ANTHROPIC, `${ANTHROPIC_ROW}: Claude Sonnet 5`),
   entry(claude("claude-sonnet-4-6"), anthropicPrice(3, 15, 3.75, 0.3), ANTHROPIC, `${ANTHROPIC_ROW}: Claude Sonnet 4.6`),
@@ -146,11 +158,17 @@ export const OMEGA_MODEL_LIST_PRICES: readonly OmegaModelListPrice[] = Object.fr
   entry([...claude("claude-haiku-4-5"), ...claude("claude-haiku-4-5-20251001")], anthropicPrice(1, 5, 1.25, 0.1), ANTHROPIC,
     `${ANTHROPIC_ROW}: Claude Haiku 4.5`),
   // OpenAI
+  entry(["openai:gpt-6.2-sol"],
+    { inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 2.5 },
+    { vendor: "OpenAI", url: "https://developers.openai.com/api/docs/models/gpt-6.2-sol", accessed: "2026-12-23" },
+    "Text tokens, up to 272,000 input tokens: Input, Cached input, Cache writes (30 minutes), Output"),
   entry(["openai:gpt-6.3-astra"],
     { inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10 },
     { vendor: "OpenAI", url: "https://developers.openai.com/api/docs/models/gpt-6.3-astra", accessed: "2026-12-15" },
     "Text tokens, up to 272,000 input tokens: Input, Cached input, Cache writes (30 minutes), Output"),
-  entry(["openai:gpt-6.2", "openai:gpt-6.2-astra"], openaiPrice(3, 18, 0.3), OPENAI, `${OPENAI_ROW}: gpt-6.2`),
+  entry(["openai:gpt-6.2-astra", "openai:gpt-6.2"], gpt6Price(8, 40, 0.4, 10), OPENAI_GPT6, `${OPENAI_GPT6_ROW}: gpt-6.2-astra`), // no page lists the short name; a gateway may serve it
+  entry(["openai:gpt-6.1-terra"], gpt6Price(1, 5, 0.05, 1.25), OPENAI_GPT6, `${OPENAI_GPT6_ROW}: gpt-6.1-terra`),
+  entry(["openai:gpt-6-luna"], gpt6Price(0.1, 0.5, 0.01, 0.125), OPENAI_GPT6, `${OPENAI_GPT6_ROW}: gpt-6-luna`),
   entry(["openai:gpt-5.4"], openaiPrice(2.5, 15, 0.25), OPENAI, `${OPENAI_ROW}: gpt-5.4`),
   entry(["openai:gpt-5.4-mini"], openaiPrice(0.75, 4.5, 0.075), OPENAI, `${OPENAI_ROW}: gpt-5.4-mini`),
   entry(["openai:gpt-5.4-nano"], openaiPrice(0.2, 1.25, 0.02), OPENAI, `${OPENAI_ROW}: gpt-5.4-nano`),
@@ -194,8 +212,13 @@ export const OMEGA_MODEL_LIST_PRICES: readonly OmegaModelListPrice[] = Object.fr
     GEMINI_API, "Gemini 4, Standard, Paid Tier (<= 200K input tokens; output)"),
   entry(["google:gemini-3.5-flash-lite", "gemini:gemini-3.5-flash-lite"],
     { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5, cacheReadPerMillionUsd: 0.03 },
-    { vendor: "Google AI for Developers", url: "https://aistudio.google.com/docs/pricing.md", accessed: "2026-12-18" },
+    { vendor: "Google AI for Developers", url: "https://aistudio.google.com/docs/pricing.md", accessed: "2026-12-24" },
     "Gemini 3.5 Flash-Lite, Standard, Paid Tier (input: text / image / video / audio; output; context caching)"),
+  // Google bills half these rates through 31 December 2026; the list carries the ones after it, the higher of the two.
+  entry(["google:gemini-3.8-flash", "gemini:gemini-3.8-flash"],
+    { inputPerMillionUsd: 1.5, outputPerMillionUsd: 7.5, cacheReadPerMillionUsd: 0.15 },
+    { vendor: "Google AI for Developers", url: "https://aistudio.google.com/docs/pricing.md", accessed: "2026-12-24" },
+    "Gemini 3.8 Flash, Standard, Paid Tier, starting January 1, 2027 (input; output; context caching)"),
   // DeepSeek
   // deepseek-flash bills half these rates off-peak; the list carries the peak (weekday) rates, the higher of the two.
   entry(["deepseek:deepseek-flash"], openaiPrice(0.3, 1.2, 0.006),
@@ -208,7 +231,15 @@ export const OMEGA_MODEL_LIST_PRICES: readonly OmegaModelListPrice[] = Object.fr
     { inputPerMillionUsd: 8, outputPerMillionUsd: 40, cacheReadPerMillionUsd: 0.4, cacheWritePerMillionUsd: 10 },
     { vendor: "OpenRouter", url: "https://openrouter.ai/openai/gpt-6.3-astra", accessed: "2026-12-15" },
     "How much does GPT-6.3 Astra cost? (input, output, Cache Read, Cache Write; below 272,000 prompt tokens)"),
-  entry(["openrouter:openai/gpt-6.2", "openrouter:openai/gpt-6.2-astra"], openaiPrice(3, 18, 0.3), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: openai/gpt-6.2`),
+  entry(["openrouter:openai/gpt-6.2-astra", "openrouter:openai/gpt-6.2"], gpt6Price(8, 40, 0.4, 10),
+    { vendor: "OpenRouter", url: "https://openrouter.ai/openai/gpt-6.2-astra", accessed: "2026-12-23" },
+    "How much does GPT-6.2 Astra cost? (input, output, Cache Read, Cache Write; below 272,000 prompt tokens)"),
+  entry(["openrouter:openai/gpt-6.1-terra"], gpt6Price(1, 5, 0.05, 1.25),
+    { vendor: "OpenRouter", url: "https://openrouter.ai/openai/gpt-6.1-terra", accessed: "2026-12-23" },
+    "How much does GPT-6.1 Terra cost? (input, output, Cache Read, Cache Write; below 272,000 prompt tokens)"),
+  entry(["openrouter:openai/gpt-6-luna"], gpt6Price(0.1, 0.5, 0.01, 0.125),
+    { vendor: "OpenRouter", url: "https://openrouter.ai/openai/gpt-6-luna", accessed: "2026-12-23" },
+    "How much does GPT-6 Luna cost? (input, output, Cache Read, Cache Write; below 272,000 prompt tokens)"),
   entry(["openrouter:openai/gpt-5.4"], openaiPrice(2.5, 15, 0.25), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: openai/gpt-5.4`),
   entry(["openrouter:openai/gpt-5.4-mini"], openaiPrice(0.75, 4.5, 0.075), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: openai/gpt-5.4-mini`),
   entry(["openrouter:openai/gpt-5.4-nano"], openaiPrice(0.2, 1.25, 0.02), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: openai/gpt-5.4-nano`),
@@ -225,6 +256,9 @@ export const OMEGA_MODEL_LIST_PRICES: readonly OmegaModelListPrice[] = Object.fr
   entry(["openrouter:openai/o3"], openaiPrice(2, 8, 0.5), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: openai/o3`),
   entry(["openrouter:openai/o3-mini"], openaiPrice(1.1, 4.4, 0.55), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: openai/o3-mini`),
   entry(["openrouter:openai/o4-mini"], openaiPrice(1.1, 4.4, 0.275), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: openai/o4-mini`),
+  entry(["openrouter:anthropic/claude-opus-5.6", "openrouter:anthropic/claude-opus-5-6"], openaiPrice(4, 20, 0.2),
+    { vendor: "OpenRouter", url: "https://openrouter.ai/anthropic/claude-opus-5.6", accessed: "2026-12-24" },
+    "How much does Claude Opus 5.6 cost? (input, output, Cache Read, Cache Write)"),
   entry(["openrouter:anthropic/claude-opus-5.5", "openrouter:anthropic/claude-opus-5-5"],
     openaiPrice(4, 20, 0.2), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: anthropic/claude-opus-5.5`),
   entry(["openrouter:anthropic/claude-sonnet-5.5", "openrouter:anthropic/claude-sonnet-5-5"],
@@ -242,17 +276,17 @@ export const OMEGA_MODEL_LIST_PRICES: readonly OmegaModelListPrice[] = Object.fr
   entry(["openrouter:anthropic/claude-haiku-4.5", "openrouter:anthropic/claude-haiku-4-5"],
     openaiPrice(1, 5, 0.1), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: anthropic/claude-haiku-4.5`),
   entry(["openrouter:google/gemini-2.5-flash"],
-    openaiPrice(0.3, 2.5, 0.03), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-2.5-flash`),
+    openRouterGeminiPrice(0.3, 2.5, 0.03, 0.08333), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-2.5-flash`), // cache write: an estimate, OpenRouter's model list has no such id
   entry(["openrouter:google/gemini-2.5-flash-lite"],
-    openaiPrice(0.1, 0.4, 0.01), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-2.5-flash-lite`),
+    openRouterGeminiPrice(0.1, 0.4, 0.01, 0.08333), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-2.5-flash-lite`),
   entry(["openrouter:google/gemini-2.5-pro"],
-    openaiPrice(1.25, 10, 0.125), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-2.5-pro`),
+    openRouterGeminiPrice(1.25, 10, 0.125, 0.375), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-2.5-pro`), // cache write: an estimate, OpenRouter's model list has no such id
   entry(["openrouter:google/gemini-3-flash", "openrouter:google/gemini-3-flash-preview"],
-    openaiPrice(0.5, 3, 0.05), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-3-flash`),
+    openRouterGeminiPrice(0.5, 3, 0.05, 0.08333), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-3-flash`),
   entry(["openrouter:google/gemini-3-pro", "openrouter:google/gemini-3-pro-preview"],
-    openaiPrice(2, 12, 0.2), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-3-pro`),
+    openRouterGeminiPrice(2, 12, 0.2, 0.375), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-3-pro`), // cache write: an estimate, OpenRouter's model list has no such id
   entry(["openrouter:google/gemini-4", "openrouter:google/gemini-4-pro"],
-    openaiPrice(2, 12, 0.2), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-4`),
+    openRouterGeminiPrice(2, 12, 0.2, 0.375), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: google/gemini-4`), // cache write: an estimate, OpenRouter's model list has no such id
   entry(["openrouter:deepseek/deepseek-chat"],
     openaiPrice(0.28, 0.42, 0.028), OPENROUTER_CATALOG, `${OPENROUTER_ROW}: deepseek/deepseek-chat`),
   entry(["openrouter:deepseek/deepseek-reasoner"],
@@ -295,4 +329,107 @@ export function modelListPrice(providerId: string): OmegaModelPrice | undefined 
 function openRouterAnthropicCacheWrite(ids: readonly string[], price: OmegaModelPrice): Pick<OmegaModelPrice, "cacheWritePerMillionUsd"> {
   if (price.cacheWritePerMillionUsd !== undefined || !ids.every((id) => id.startsWith("openrouter:anthropic/"))) return {};
   return { cacheWritePerMillionUsd: price.inputPerMillionUsd * 1.25 };
+}
+
+/**
+ * The price of an `openrouter:google/gemini*` entry. `cacheStorage` is what five minutes of cache storage costs per
+ * million tokens, which OpenRouter's model list prints as the model's cache-write price. A write also costs the input
+ * price: OpenRouter's prompt-caching guide (https://openrouter.ai/docs/guides/best-practices/prompt-caching) gives
+ * "Cache write cost = Input token price + (Cache storage price × (5 minutes / 60 minutes))". For an id that
+ * list does not have, the write rate is an estimate: it takes the highest storage price listed for that kind of model (Flash or Pro).
+ * `OPENROUTER_GEMINI_CACHE_STORAGE` in model-list-prices.fixture.ts records which is which, and the test derives every rate.
+ */
+function openRouterGeminiPrice(input: number, output: number, cachedInput: number, cacheStorage: number): OmegaModelPrice {
+  return { ...openaiPrice(input, output, cachedInput), cacheWritePerMillionUsd: Number((input + cacheStorage).toFixed(5)) };
+}
+
+/** What decides the rate of one call, beside its model. */
+export interface OmegaModelPricedCall {
+  /**
+   * The service tier that served the call, else the one it asked for. Only OpenAI's own models (`openai:`) are priced by it,
+   * and Anthropic's (`anthropic:`), where `fast` is its fast mode and any other tier has the standard rate.
+   */
+  readonly serviceTier?: string | undefined;
+  /** The input tokens of this one call, cached ones included. Never the sum of several calls. */
+  readonly inputTokens?: number | undefined;
+}
+
+/** The other rates a vendor's page prints for a model: above 272,000 input tokens, on the Fast tier, and both. */
+interface CallRates {
+  readonly long?: OmegaModelPrice;
+  readonly fast?: OmegaModelPrice;
+  readonly fastLong?: OmegaModelPrice;
+}
+
+/** Above this many input tokens OpenAI charges the long-context rates for the whole request, output included. */
+const LONG_PROMPT_TOKENS = 272_000;
+
+/**
+ * Read on 2026-12-23 (UTC) from OpenAI's "Standard pricing data" (long context) and "Fast pricing data" tables, and from
+ * the price OpenRouter's model pages print from 272,000 prompt tokens. OpenAI calls the `priority` tier Fast since
+ * 2026-07-30. The `anthropic:` rows are Anthropic's "Fast mode pricing" table, read the same day; its cache multipliers "apply
+ * on top of fast mode prices", for a prompt of any length. `model-list-prices.test.ts` compares every rate with the tables quoted in `model-list-prices.fixture.ts`.
+ */
+export const OMEGA_MODEL_CALL_RATES: Readonly<Record<string, CallRates>> = Object.freeze({
+  "openai:gpt-6.3-astra": { long: gpt6Price(16, 60, 0.8, 20), fast: gpt6Price(16, 80, 0.8, 20), fastLong: gpt6Price(32, 120, 1.6, 40) },
+  "openai:gpt-6.2-astra": { long: gpt6Price(16, 60, 0.8, 20), fast: gpt6Price(16, 80, 0.8, 20), fastLong: gpt6Price(32, 120, 1.6, 40) },
+  "openai:gpt-6.2-sol": { long: gpt6Price(4, 15, 0.2, 5), fast: gpt6Price(4, 20, 0.2, 5), fastLong: gpt6Price(8, 30, 0.4, 10) },
+  "openai:gpt-6.1-terra": { long: gpt6Price(2, 7.5, 0.1, 2.5), fast: gpt6Price(2, 10, 0.1, 2.5), fastLong: gpt6Price(4, 15, 0.2, 5) },
+  "openai:gpt-6-luna": { long: gpt6Price(0.2, 0.75, 0.02, 0.25), fast: gpt6Price(0.2, 1, 0.02, 0.25), fastLong: gpt6Price(0.4, 1.5, 0.04, 0.5) },
+  "openai:gpt-5.4": { long: openaiPrice(5, 22.5, 0.5), fast: openaiPrice(5, 30, 0.5) },
+  "openai:gpt-5.4-mini": { fast: openaiPrice(1.5, 9, 0.15) },
+  "openai:gpt-5.2": { fast: openaiPrice(3.5, 28, 0.35) },
+  "openai:gpt-5.1": { fast: openaiPrice(2.5, 20, 0.25) },
+  "openai:gpt-4.1": { fast: openaiPrice(3.5, 14, 0.875) },
+  "openai:gpt-4.1-mini": { fast: openaiPrice(0.7, 2.8, 0.175) },
+  "openai:gpt-4o": { fast: openaiPrice(4.25, 17, 2.125) },
+  "openai:gpt-4o-mini": { fast: openaiPrice(0.25, 1, 0.125) },
+  "anthropic:claude-fable-5-2": { fast: anthropicPrice(16, 80, 20, 0.4) },
+  "anthropic:claude-mythos-5-2": { fast: anthropicPrice(16, 80, 20, 0.4) },
+  "anthropic:claude-opus-5-6": { fast: anthropicPrice(8, 40, 10, 0.4) },
+  "anthropic:claude-opus-5-5": { fast: anthropicPrice(8, 40, 10, 0.4) },
+  "anthropic:claude-opus-5": { fast: anthropicPrice(10, 50, 12.5, 1) },
+  "openrouter:openai/gpt-6.3-astra": { long: gpt6Price(16, 60, 0.8, 20) },
+  "openrouter:openai/gpt-6.2-astra": { long: gpt6Price(16, 60, 0.8, 20) },
+  "openrouter:openai/gpt-6.1-terra": { long: gpt6Price(2, 7.5, 0.1, 2.5) },
+  "openrouter:openai/gpt-6-luna": { long: gpt6Price(0.2, 0.75, 0.02, 0.25) },
+  "openrouter:openai/gpt-5.4": { long: openaiPrice(5, 22.5, 0.5) }
+});
+
+/** Every rate of `price` doubled. */
+function twice(price: OmegaModelPrice): OmegaModelPrice {
+  return Object.freeze(Object.fromEntries(Object.entries(price).map(([field, rate]) => [field, 2 * (rate as number)]))) as unknown as OmegaModelPrice;
+}
+
+/** Every rate of a listed OpenAI or Claude model, by its list price. Where the page prints no Fast rate, it is twice the standard one, as it is for the GPT-6 and Claude models. */
+const callRatesByPrice: ReadonlyMap<OmegaModelPrice, Required<CallRates>> = new Map(
+  OMEGA_MODEL_LIST_PRICES.filter((listed) => /^(?:openai:|anthropic:|openrouter:openai\/)/.test(listed.ids[0]!)).map((listed) => {
+    const rates: CallRates = OMEGA_MODEL_CALL_RATES[listed.ids[0]!] ?? {};
+    const long = rates.long ?? listed.price;
+    // OpenRouter's pages print no Fast rate.
+    if (listed.ids[0]!.startsWith("openrouter:")) return [listed.price, { long, fast: listed.price, fastLong: long }] as const;
+    const fast = rates.fast ?? twice(listed.price);
+    return [listed.price, { long, fast, fastLong: rates.fastLong ?? (rates.long === undefined ? fast : twice(rates.long)) }] as const;
+  })
+);
+
+/** The prices of Anthropic's own models. Its Priority Tier is capacity paid for in advance: only fast mode costs more. */
+const claudePrices: ReadonlySet<OmegaModelPrice> = new Set(OMEGA_MODEL_LIST_PRICES.filter((listed) => listed.ids[0]!.startsWith("anthropic:")).map((listed) => listed.price));
+
+/** Tiers billed at the standard rate or below it. `scale` is capacity paid for in advance; `auto` leaves the choice to the server. */
+const STANDARD_TIERS: ReadonlySet<string | undefined> = new Set([undefined, "auto", "default", "standard", "flex", "batch", "scale"]);
+
+/**
+ * The price of ONE call of the model whose list price is `price` (the object {@link modelListPrice} gives): the Fast rate
+ * when its service tier is `priority` or `fast`, the long-prompt rate above 272,000 input tokens, or both. A tier with an
+ * unknown name counts as Fast. A model with no published Fast rate counts twice its standard one. A Claude model (`anthropic:`)
+ * has the fast mode rate for the tier `fast` alone. Any other vendor's price, and a price that is not from the list, comes back
+ * unchanged.
+ */
+export function modelCallPrice(price: OmegaModelPrice, call: OmegaModelPricedCall): OmegaModelPrice {
+  const rates = callRatesByPrice.get(price);
+  if (rates === undefined) return price;
+  const long = (call.inputTokens ?? 0) > LONG_PROMPT_TOKENS;
+  if (STANDARD_TIERS.has(call.serviceTier) || (claudePrices.has(price) && call.serviceTier !== "fast")) return long ? rates.long : price;
+  return long ? rates.fastLong : rates.fast;
 }

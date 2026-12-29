@@ -44,6 +44,7 @@ import { OmegaModelPrice } from '@omega/core';
 import { OmegaPreActionAuthorizer } from '@omega/core';
 import { OmegaPrincipal } from '@omega/core';
 import { OmegaRunDeadline } from '@omega/core';
+import { OmegaRunFailureLimit } from '@omega/core';
 import { OmegaRuntimeRunOptions } from '@omega/core';
 import type { OmegaSpend } from '@omega/core';
 import { OmegaSpendBudgetLedger } from '@omega/core';
@@ -290,6 +291,7 @@ export interface AgentTaskResult {
     readonly error?: string;
     readonly executionCompositionAttestation?: OmegaExecutionCompositionAttestation;
     readonly failureCode?: string;
+    readonly failureLimit?: OmegaRunFailureLimit;
     readonly output: string;
     readonly preflight?: AgentTaskPreflightResult;
     readonly societyMemberExecutionCompositionAttestations?: readonly OmegaExecutionCompositionAttestation[];
@@ -4450,6 +4452,7 @@ export interface VerifyGateOptions {
     readonly extendedTestRunners?: boolean;
     readonly fs?: VerifyGateFs;
     readonly graderPaths?: readonly string[];
+    readonly ignoreReadOnlyCommands?: boolean;
     readonly strictFallbackCommands?: boolean;
 }
 
@@ -4487,6 +4490,7 @@ export function withCriticReview(runTask: AgentRunner, input?: CriticReviewOptio
     endedAtMs: number;
     error?: string;
     failureCode?: string;
+    failureLimit?: OmegaRunFailureLimit;
     preflight?: AgentTaskPreflightResult;
     verification?: Readonly<Record<string, unknown>>;
     verificationVerdict?: RunVerificationVerdict;

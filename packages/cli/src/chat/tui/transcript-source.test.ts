@@ -1,6 +1,11 @@
+import wrapAnsi from "wrap-ansi";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildTranscriptEntries,
+  sideBySideRows,
   centerOn,
   clampTop,
   clipboardWriteCommands,
@@ -11,6 +16,7 @@ import {
   OSC52_MAX_TEXT_BYTES,
   pagerFooterHint,
   pagerHeaderLine,
+  pagerLineSlice,
   pagerLines,
   pagerPositionLine,
   parsePagerCommand,
@@ -20,8 +26,11 @@ import {
   resolveCopyTarget,
   searchMatches,
   stepMatch,
-  type TranscriptEntry
+  type TranscriptEntry,
+  wrapPagerLines,
+  type PagerLine,
 } from "./transcript-source.js";
+import { cellWidth, widthMayVary } from "../cell-width.js";
 import type { TuiMessage } from "./types.js";
 import { previewToolResult } from "./tool-output-preview.js";
 import type { ToolResult } from "@omega/core";
@@ -38,7 +47,7 @@ describe("buildTranscriptEntries — durable record + live view merge", () => {
     const live = [
       msg("user", "run the suite"),
       msg("tool", "", { name: "bash", state: "ok", detail: "pnpm test", output, elapsedMs: 2100 }),
-      msg("assistant", "done — all green")
+      msg("assistant", "done — all green"),
     ];
     const source = buildTranscriptEntries(live, undefined);
     expect(source.durableBacked).toBe(false);
@@ -50,6 +59,33 @@ describe("buildTranscriptEntries — durable record + live view merge", () => {
     expect(source.entries[2]!.source).toBe("live");
   });
 
+  it("re-expands a saved long tool body instead of copying the card preview", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "omega-tool-output-"));
+    try {
+      // The shape the TUI writes: <store>/tool-output/<session>/<artifact>.txt.
+      mkdirSync(path.join(directory, "tool-output", "session"), { recursive: true });
+      const outputPath = path.join(directory, "tool-output", "session", "tool.txt");
+      const fullOutput = `${"first line\n".repeat(2_000)}last line`;
+      writeFileSync(outputPath, fullOutput, "utf8");
+      expect(readFileSync(outputPath, "utf8")).toBe(fullOutput);
+      const source = buildTranscriptEntries(
+        [
+          msg("tool", "", {
+            name: "bash",
+            state: "ok",
+            output: "first line\n…(truncated)",
+            outputPath,
+          }),
+        ],
+        undefined,
+      );
+      expect(source.entries[0]!.rawText).toBe(fullOutput);
+      expect(source.entries[0]!.rawText).toContain("last line");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("exports a grouped exploration run as one titled entry with one line per tool", () => {
     const grouped: TuiMessage = {
       id: "tool-group",
@@ -58,8 +94,8 @@ describe("buildTranscriptEntries — durable record + live view merge", () => {
       toolGroup: [
         { name: "file_read", state: "ok", detail: "src/a.ts", summary: "12 lines" },
         { name: "web_search", state: "ok", summary: "3 results" },
-        { name: "file_read", state: "ok", detail: "src/b.ts" }
-      ]
+        { name: "file_read", state: "ok", detail: "src/b.ts" },
+      ],
     };
 
     const source = buildTranscriptEntries([grouped], undefined);
@@ -68,8 +104,21 @@ describe("buildTranscriptEntries — durable record + live view merge", () => {
       role: "tool",
       title: "tool ✓ Explored · 3 tools",
       rawText: "file_read src/a.ts · 12 lines\nweb_search · 3 results\nfile_read src/b.ts",
-      source: "live"
+      source: "live",
     });
+  });
+
+  it("numbers editable user turns while leaving slash commands unnumbered", () => {
+    const source = buildTranscriptEntries(
+      [
+        msg("user", "first question"),
+        msg("assistant", "first answer"),
+        msg("user", "/status"),
+        msg("user", "second question"),
+      ],
+      undefined,
+    );
+    expect(source.entries.map((entry) => entry.turn)).toEqual([1, undefined, undefined, 2]);
   });
 
   it("overlays the durable record's EXPANDED payload onto a collapsed paste echo", () => {
@@ -80,6 +129,37 @@ describe("buildTranscriptEntries — durable record + live view merge", () => {
     expect(source.entries[0]!.rawText).toBe("line1\nline2\nline3"); // exact saved source
     expect(source.entries[0]!.source).toBe("record");
     expect(source.entries[1]!.source).toBe("record");
+  });
+
+  it("keeps settled reasoning on the assistant entry and exposes it to pager search", () => {
+    const assistant: TuiMessage = {
+      ...msg("assistant", "answer"),
+      reasoning: "I checked the config before answering.",
+      reasoningDurationMs: 1800,
+    };
+    const source = buildTranscriptEntries([assistant], undefined);
+    expect(source.entries[0]).toMatchObject({
+      rawText: "answer",
+      reasoning: "I checked the config before answering.",
+      reasoningDurationMs: 1800,
+    });
+    const lines = pagerLines(source.entries, false);
+    expect(lines.map((line) => line.text)).toContain("Thought for 1.8s");
+    expect(searchMatches(lines, "checked the config")).toHaveLength(1);
+  });
+
+  it("preserves live reasoning when the answer source is overlaid from the durable record", () => {
+    const liveAssistant: TuiMessage = {
+      ...msg("assistant", "answer"),
+      reasoning: "live reasoning survives the record overlay",
+      reasoningDurationMs: 2300,
+    };
+    const source = buildTranscriptEntries([liveAssistant], [msg("assistant", "answer")]);
+    expect(source.entries[0]).toMatchObject({
+      rawText: "answer",
+      source: "record",
+      reasoning: "live reasoning survives the record overlay",
+    });
   });
 
   it("slash/! echoes never consume a durable turn (they are not persisted turns)", () => {
@@ -93,7 +173,12 @@ describe("buildTranscriptEntries — durable record + live view merge", () => {
   });
 
   it("prepends saved turns that are no longer on screen (the record outlives a cleared screen)", () => {
-    const durable = [msg("user", "old q"), msg("assistant", "old a"), msg("user", "new q"), msg("assistant", "new a")];
+    const durable = [
+      msg("user", "old q"),
+      msg("assistant", "old a"),
+      msg("user", "new q"),
+      msg("assistant", "new a"),
+    ];
     const live = [msg("user", "new q"), msg("assistant", "new a")];
     const source = buildTranscriptEntries(live, durable);
     expect(source.entries.map((e) => e.rawText)).toEqual(["old q", "old a", "new q", "new a"]);
@@ -115,7 +200,7 @@ describe("buildTranscriptEntries — durable record + live view merge", () => {
     // the assistant entry keeps its live text; the unmatched saved turn is still shown (prepended)
     expect(source.entries.map((e) => [e.rawText, e.source])).toEqual([
       ["orphaned", "record"],
-      ["reply with no saved user turn", "live"]
+      ["reply with no saved user turn", "live"],
     ]);
   });
 
@@ -128,11 +213,14 @@ describe("buildTranscriptEntries — durable record + live view merge", () => {
 describe("pagerLines — display lines, raw vs formatted", () => {
   const entries = buildTranscriptEntries(
     [msg("assistant", "# Title\n```js\nconst x = 1;\n```\n- item\n> quote\nplain")],
-    undefined
+    undefined,
   ).entries;
 
   it("numbers entry headers and separates entries with a blank line", () => {
-    const two = buildTranscriptEntries([msg("user", "q"), msg("assistant", "a")], undefined).entries;
+    const two = buildTranscriptEntries(
+      [msg("user", "q"), msg("assistant", "a")],
+      undefined,
+    ).entries;
     const lines = pagerLines(two, false);
     expect(lines[0]!.kind).toBe("header");
     expect(lines[0]!.text).toContain("1 · user");
@@ -162,17 +250,54 @@ describe("pagerLines — display lines, raw vs formatted", () => {
     expect(lines.map((l) => l.text)).toContain("const x = 1;");
   });
 
+  it("pretty-prints JSON-lines tool output by default while `/raw` keeps the source", () => {
+    const raw = Array.from({ length: 50 }, (_, index) => JSON.stringify({ index, ok: true })).join(
+      "\n",
+    );
+    const entry: TranscriptEntry = {
+      n: 1,
+      role: "tool",
+      title: "tool ✓ Shell",
+      rawText: raw,
+      source: "live",
+    };
+
+    const formatted = pagerLines([entry], false)
+      .map((line) => line.text)
+      .join("\n");
+    expect(formatted).toContain('"index": 0');
+    expect(formatted).toContain('"index": 49');
+    expect(formatted).not.toContain('{"index":0,"ok":true}');
+
+    const rawLines = pagerLines([entry], true)
+      .slice(1)
+      .map((line) => line.text)
+      .join("\n");
+    expect(rawLines).toBe(raw);
+  });
+
   it("marks record-sourced entries as saved in the header", () => {
     const src = buildTranscriptEntries([msg("user", "hi")], [msg("user", "hi")]);
     const lines = pagerLines(src.entries, false);
     expect(lines[0]!.text).toContain("· saved");
+  });
+
+  it("wraps long lines into scrollable physical rows without losing any text", () => {
+    const text = "abcdefghijKLMNOPQRSTtail";
+    const wrapped = wrapPagerLines([{ text, kind: "body" }], 10);
+    expect(wrapped.map((line) => line.text).join("")).toBe(text);
+    expect(wrapped.every((line) => line.text.length <= 10)).toBe(true);
+  });
+
+  it("slices no-wrap lines by terminal cells for horizontal scrolling", () => {
+    expect(pagerLineSlice("0123456789tail", 10, 4)).toBe("tail");
   });
 });
 
 describe("search + scroll helpers", () => {
   const lines = pagerLines(
     buildTranscriptEntries([msg("assistant", "alpha\nbeta\nGAMMA\nbeta again")], undefined).entries,
-    true
+    true,
   );
 
   it("searchMatches is case-insensitive and ordered", () => {
@@ -224,7 +349,10 @@ describe("parsePagerCommand — /copy [n] + /raw", () => {
     expect(parsePagerCommand("/copy --json")).toEqual({ kind: "copy", json: true });
     expect(parsePagerCommand("/copy 2 --json")).toEqual({ kind: "copy", ordinal: 2, json: true });
     expect(parsePagerCommand("/copy --json 2")).toEqual({ kind: "copy", ordinal: 2, json: true });
-    expect(parsePagerCommand("/copy --json abc")).toEqual({ kind: "copy-invalid", args: "--json abc" });
+    expect(parsePagerCommand("/copy --json abc")).toEqual({
+      kind: "copy-invalid",
+      args: "--json abc",
+    });
   });
 
   it("parses /raw variants", () => {
@@ -245,12 +373,20 @@ describe("parsePagerCommand — /copy [n] + /raw", () => {
 
   it("renders /raw and /copy JSON receipts that describe the pager state, never a flip", () => {
     expect(JSON.parse(rawModeJson(false, false))).toEqual({
-      raw: { on: false, changed: false, surface: "transcript-pager", command: "/raw --json" }
+      raw: { on: false, changed: false, surface: "transcript-pager", command: "/raw --json" },
     });
     expect(JSON.parse(rawModeJson(true, true))).toMatchObject({ raw: { on: true, changed: true } });
     expect(rawModeStatusLine(false)).toContain("raw mode is off");
-    expect(rawModeStatusLine(false)).not.toMatch(/raw\s+mode\s+(ON|off)\s+—\s+the\s+transcript\s+pager/);
-    const entry: TranscriptEntry = { n: 4, role: "assistant", title: "assistant", rawText: "hello", source: "record" };
+    expect(rawModeStatusLine(false)).not.toMatch(
+      /raw\s+mode\s+(ON|off)\s+—\s+the\s+transcript\s+pager/,
+    );
+    const entry: TranscriptEntry = {
+      n: 4,
+      role: "assistant",
+      title: "assistant",
+      rawText: "hello",
+      source: "record",
+    };
     expect(JSON.parse(copyReceiptJson({ ok: true, entry }, "clipboard", 4))).toEqual({
       copy: {
         protocol: "omega-chat-copy/v0",
@@ -264,17 +400,38 @@ describe("parsePagerCommand — /copy [n] + /raw", () => {
         delivery: "clipboard",
         copiedToClipboard: true,
         fallbackReady: false,
-        modelTurn: false
-      }
+        modelTurn: false,
+      },
     });
     expect(JSON.parse(copyReceiptJson({ ok: true, entry }, "osc52", undefined))).toMatchObject({
-      copy: { command: "/copy --json", target: "assistant_reply", ok: true, delivery: "osc52", copiedToClipboard: false }
+      copy: {
+        command: "/copy --json",
+        target: "assistant_reply",
+        ok: true,
+        delivery: "osc52",
+        copiedToClipboard: false,
+      },
     });
     expect(JSON.parse(copyReceiptJson({ ok: true, entry }, "none", undefined))).toMatchObject({
-      copy: { ok: false, status: "failed", reason: "clipboard_unavailable", copiedToClipboard: false }
+      copy: {
+        ok: false,
+        status: "failed",
+        reason: "clipboard_unavailable",
+        copiedToClipboard: false,
+      },
     });
-    expect(JSON.parse(copyReceiptJson({ ok: false, reason: "nothing to copy yet" }, undefined, undefined))).toMatchObject({
-      copy: { ok: false, status: "empty", reason: "nothing to copy yet", copiedToClipboard: false, modelTurn: false }
+    expect(
+      JSON.parse(
+        copyReceiptJson({ ok: false, reason: "nothing to copy yet" }, undefined, undefined),
+      ),
+    ).toMatchObject({
+      copy: {
+        ok: false,
+        status: "empty",
+        reason: "nothing to copy yet",
+        copiedToClipboard: false,
+        modelTurn: false,
+      },
     });
   });
 
@@ -290,7 +447,11 @@ describe("parsePagerCommand — /config raw=on|off is /raw on|off (OT-FIX-TUI-2)
   it("reads one raw= assignment with an on/off word as the /raw switch", () => {
     expect(parsePagerCommand("/config raw=on")).toEqual({ kind: "raw", mode: "on" });
     expect(parsePagerCommand("/settings raw=off")).toEqual({ kind: "raw", mode: "off" });
-    expect(parsePagerCommand("/config RAW=true --json")).toEqual({ kind: "raw", mode: "on", json: true });
+    expect(parsePagerCommand("/config RAW=true --json")).toEqual({
+      kind: "raw",
+      mode: "on",
+      json: true,
+    });
   });
   it("leaves every other /config line to the slash router", () => {
     expect(parsePagerCommand("/config raw=maybe")).toBeUndefined();
@@ -307,9 +468,9 @@ describe("resolveCopyTarget", () => {
       msg("assistant", "first answer"),
       msg("tool", "", { name: "bash", state: "ok", output: "tool out" }),
       msg("assistant", "final answer"),
-      msg("system", "receipt line")
+      msg("system", "receipt line"),
     ],
-    undefined
+    undefined,
   ).entries;
 
   it("bare /copy takes the newest non-empty assistant reply (skipping trailing cards)", () => {
@@ -332,11 +493,11 @@ describe("resolveCopyTarget", () => {
   it("an empty transcript and an empty entry both fail honestly", () => {
     expect(resolveCopyTarget([])).toEqual({
       ok: false,
-      reason: "nothing to copy yet — no assistant reply in this transcript"
+      reason: "nothing to copy yet — no assistant reply in this transcript",
     });
     const empty = resolveCopyTarget(
       buildTranscriptEntries([msg("tool", "", { name: "x", state: "ok" })], undefined).entries,
-      1
+      1,
     );
     expect(empty.ok).toBe(false);
     expect(!empty.ok && empty.reason).toContain("empty");
@@ -353,22 +514,35 @@ describe("copy delivery — OSC-52, bridges, TRUE receipts", () => {
 
   it("clipboardWriteCommands per platform", () => {
     expect(clipboardWriteCommands("darwin")).toEqual([{ cmd: "pbcopy", args: [] }]);
-    expect(clipboardWriteCommands("win32")).toEqual([{ cmd: "clip", args: [] }]);
+    expect(clipboardWriteCommands("win32")).toEqual([{ cmd: "cmd", args: ["/d", "/c", "chcp 65001>nul&clip"] }]);
     expect(clipboardWriteCommands("linux").map((c) => c.cmd)).toEqual(["wl-copy", "xclip", "xsel"]);
   });
 
+  it("wraps OSC-52 for tmux and honors a configured payload cap", () => {
+    const plain = osc52Sequence("hello");
+    const tmux = osc52Sequence("hello", { env: { TMUX: "/tmp/tmux" } });
+    expect(tmux).toBe(`\u001bPtmux;\u001b${plain}\u001b\\`);
+    expect(osc52Sequence("hello", { env: { OMEGA_OSC52_MAX_TEXT_BYTES: "4" } })).toBeUndefined();
+  });
+
   it("receipts claim exactly what landed", () => {
-    const entry: TranscriptEntry = { n: 4, role: "assistant", title: "assistant", rawText: "abc", source: "record" };
-    expect(copyReceiptLine(entry, "clipboard")).toContain("✓ copied entry 4");
-    expect(copyReceiptLine(entry, "clipboard")).toContain("to the clipboard");
-    expect(copyReceiptLine(entry, "clipboard")).toContain("exact saved source");
-    const liveEntry: TranscriptEntry = { ...entry, source: "live" };
-    expect(copyReceiptLine(liveEntry, "clipboard")).not.toContain("exact saved source");
+    const entry: TranscriptEntry = {
+      n: 4,
+      role: "assistant",
+      title: "assistant",
+      rawText: "abc",
+      source: "record",
+    };
+    expect(copyReceiptLine(entry, "clipboard")).toBe(
+      "✓ Copied the answer (entry 4, 3 characters) to the clipboard.",
+    );
+    const withCode: TranscriptEntry = { ...entry, rawText: "Run this:\n\n```sh\nls\n```" };
+    expect(copyReceiptLine(withCode, "clipboard")).toContain("/copy code copies only its code.");
     const osc = copyReceiptLine(entry, "osc52");
-    expect(osc).toContain("OSC-52");
-    expect(osc).not.toContain("✓ copied"); // never claims the clipboard landed
+    expect(osc).toContain("If it is not there, this terminal does not allow it; /export writes the chat to a file.");
+    expect(osc).not.toContain("✓ Copied"); // never claims the clipboard landed
     const none = copyReceiptLine(entry, "none");
-    expect(none).toContain("couldn't copy");
+    expect(none).toContain("Could not copy");
   });
 
   it("rawModeReceipt names the surface it changes", () => {
@@ -397,26 +571,156 @@ describe("pager chrome copy", () => {
   });
 });
 
+describe("sideBySideRows", () => {
+  it("keeps context aligned and pairs removed/added lines", () => {
+    const lines = pagerLines(
+      [
+        {
+          n: 1,
+          role: "assistant",
+          title: "assistant",
+          source: "live",
+          rawText: ["@@ -1,4 +1,4 @@", " keep", "-old", "+new", " tail"].join("\n"),
+        },
+      ],
+      true,
+    );
+    const rows = sideBySideRows(lines);
+    expect(rows.map((row) => [row.left, row.right])).toContainEqual(["old", "new"]);
+    expect(rows.map((row) => [row.left, row.right])).toContainEqual(["keep", "keep"]);
+    expect(rows.map((row) => [row.left, row.right])).toContainEqual(["tail", "tail"]);
+  });
+
+  it("returns no split rows for ordinary transcript text", () => {
+    expect(
+      sideBySideRows(
+        pagerLines(
+          [{ n: 1, role: "assistant", title: "assistant", source: "live", rawText: "hello" }],
+          true,
+        ),
+      ),
+    ).toEqual([]);
+  });
+});
 
 describe("DX8-CORE-05 group inspection", () => {
   it("includes each member body in the pager and numbered copy target", () => {
-    const group: TuiMessage = { id: "group-full", role: "tool", text: "", toolGroup: ["ALPHA", "BETA", "GAMMA"].map((id) => ({ name: "file_read", state: "ok", detail: `${id}.txt`, summary: "1 line", output: `BODY_${id}` })) };
+    const group: TuiMessage = {
+      id: "group-full",
+      role: "tool",
+      text: "",
+      toolGroup: ["ALPHA", "BETA", "GAMMA"].map((id) => ({
+        name: "file_read",
+        state: "ok",
+        detail: `${id}.txt`,
+        summary: "1 line",
+        output: `BODY_${id}`,
+      })),
+    };
     const { entries } = buildTranscriptEntries([group], undefined);
     expect(entries).toHaveLength(1);
-    for (const id of ["ALPHA", "BETA", "GAMMA"]) expect.soft(entries[0]!.rawText).toContain(`BODY_${id}`);
+    for (const id of ["ALPHA", "BETA", "GAMMA"])
+      expect.soft(entries[0]!.rawText).toContain(`BODY_${id}`);
     const copy = resolveCopyTarget(entries, 1);
     expect(copy.ok && copy.entry.rawText).toBe(entries[0]!.rawText);
   });
 });
 
 describe("DX8-CORE-04 pager source", () => {
-  it.each(["plain", "object", "envelope"])("retains the %s tail through preview and numbered copy", (shape) => {
-    const text = "body line\n".repeat(600) + "TAIL_DX8_COPY";
-    const receipt = { exitCode: 0, timedOut: false, stdout: text, stderr: "" };
-    const content = shape === "plain" ? text : shape === "object" ? receipt : JSON.stringify(receipt);
-    const preview = previewToolResult({ name: "shell", callId: "long", ok: true, content } as unknown as ToolResult);
-    const { entries } = buildTranscriptEntries([msg("tool", "", { name: "shell", state: "ok", ...preview })], undefined);
+  it.each(["plain", "object", "envelope"])(
+    "retains the %s tail through preview and numbered copy",
+    (shape) => {
+      const text = "body line\n".repeat(600) + "TAIL_DX8_COPY";
+      const receipt = { exitCode: 0, timedOut: false, stdout: text, stderr: "" };
+      const content =
+        shape === "plain" ? text : shape === "object" ? receipt : JSON.stringify(receipt);
+      const preview = previewToolResult({
+        name: "shell",
+        callId: "long",
+        ok: true,
+        content,
+      } as unknown as ToolResult);
+      const { entries } = buildTranscriptEntries(
+        [msg("tool", "", { name: "shell", state: "ok", ...preview })],
+        undefined,
+      );
+      const copy = resolveCopyTarget(entries, 1);
+      expect(copy.ok && copy.entry.rawText).toContain("TAIL_DX8_COPY");
+    },
+  );
+});
+
+describe("notices that the chat does not draw", () => {
+  const notice = (id: string, text: string): TuiMessage => ({ id, role: "system", text });
+  const { entries } = buildTranscriptEntries(
+    [
+      notice("full-access-1", "FULL-ACCESS mode: every tool call is auto-approved"),
+      msg("user", "hello"),
+      notice("note-1", "Trusted from now on."),
+    ],
+    undefined,
+  );
+  const source = { entries, durableBacked: false };
+
+  it("stand in the pager with r only, and every entry keeps its number for /copy", () => {
+    const text = (raw: boolean): string =>
+      pagerLines(entries, raw)
+        .map((line) => line.text)
+        .join("\n");
+    expect(text(false)).not.toContain("FULL-ACCESS");
+    expect(text(false)).toContain("── 2 · user");
+    expect(text(false)).toContain("Trusted from now on.");
+    expect(text(true)).toContain("FULL-ACCESS");
     const copy = resolveCopyTarget(entries, 1);
-    expect(copy.ok && copy.entry.rawText).toContain("TAIL_DX8_COPY");
+    expect(copy.ok && copy.entry.rawText).toContain("FULL-ACCESS");
+  });
+
+  it("are counted in the first row", () => {
+    expect(pagerHeaderLine(source, false)).toContain("2 entries, 1 more with r · live view");
+    expect(pagerHeaderLine(source, true)).toContain("3 entries · live view");
+  });
+});
+
+describe("the rows of the wrapping pager", () => {
+  it("break between words; code and the exact source break at the edge", () => {
+    const text = "The decision is now on record for this folder.";
+    const rows = (kind: PagerLine["kind"], raw = false): readonly string[] =>
+      wrapPagerLines([{ text, kind }], 18, raw).map((row) => row.text);
+    const words = ["The decision is", "now on record for", "this folder."];
+    expect(rows("body")).toEqual(words);
+    expect(rows("bullet")).toEqual(words);
+    expect(rows("code").join("")).toBe(text);
+    expect(rows("code")[0]).toHaveLength(18);
+    expect(rows("body", true)).toEqual(rows("code"));
+    // A script without spaces, and one whose letters have several parts.
+    expect(wrapPagerLines([{ text: "世界世界世界", kind: "body" }], 6)).toHaveLength(2);
+    const hindi = wrapPagerLines([{ text: "यह फ़ोल्डर अब भरोसेमंद है", kind: "body" }], 12);
+    expect(hindi.map((row) => row.text).join(" ")).toBe("यह फ़ोल्डर अब भरोसेमंद है");
+  });
+
+  it("are the ones of wrap-ansi, and by our own measure where terminals differ about the width", () => {
+    const pieces = ["a", "word ", " ", "    ", "{};", "x".repeat(17), "世界", "—", "👩‍👩‍👧", "e\u0301"];
+    let state = 3;
+    const next = (below: number): number => (state = (state * 48_271) % 2_147_483_647) % below;
+    for (let round = 0; round < 2_000; round += 1) {
+      const text = Array.from({ length: next(25) }, () => pieces[next(next(3) > 0 ? 6 : pieces.length)]!).join("");
+      const width = [1, 2, 9, 40, 110][next(5)]!;
+      const rows = wrapPagerLines([{ text, kind: "body" }], width, true).map((row) => row.text);
+      const shown = JSON.stringify([text, width]);
+      if (!widthMayVary(text)) {
+        expect(rows, shown).toEqual(wrapAnsi(text, width, { hard: true, trim: false, wordWrap: false }).split("\n"));
+        continue;
+      }
+      expect(rows.join(""), shown).toBe(text); // nothing is left out
+      if (width >= 9) for (const row of rows) expect(cellWidth(row), shown).toBeLessThanOrEqual(width);
+    }
+  });
+
+  it("are made at once for an answer of 5,000 lines and for one line of 200 KB", () => {
+    const answer = Array.from({ length: 5_000 }, (_, i) => ({ text: `${i}. The quick brown fox jumps over the lazy dog, again and again.`, kind: "body" as const }));
+    const from = performance.now();
+    expect(wrapPagerLines(answer, 110)).toHaveLength(5_000);
+    expect(wrapPagerLines([{ text: "word ".repeat(40_000), kind: "body" }], 100)).toHaveLength(2_000);
+    expect(performance.now() - from).toBeLessThan(250); // more than two seconds before
   });
 });

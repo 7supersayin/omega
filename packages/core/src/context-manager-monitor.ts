@@ -84,7 +84,7 @@ export interface MonitorState {
    * or undefined when no repetition has been detected.
    */
   readonly repeatedToolKey?: string | undefined;
-  /** How many consecutive times the same tool+args pair has been called in a row. */
+  /** How many times in a row the same tool+args pair has been called and brought nothing new. */
   readonly repeatCount: number;
   /**
    * Number of turns since CoreMemory was last updated (i.e. the agent made visible progress
@@ -147,8 +147,8 @@ export interface MonitorThresholds {
    */
   readonly consolidateAtEpisodicPressure: number;
   /**
-   * How many identical tool calls in a row (same tool, same arguments) count as stuck (for example 3);
-   * the monitor then asks for a fresh start.
+   * How many identical tool calls in a row (same tool, same arguments, same outcome) count as stuck (for
+   * example 3); the monitor then asks for a fresh start.
    */
   readonly stuckRepeatCount: number;
   /**
@@ -157,8 +157,8 @@ export interface MonitorThresholds {
    */
   readonly stallTurns: number;
   /**
-   * How many fresh starts a run may make before the monitor escalates instead (for example 3), so
-   * recovery cannot loop forever.
+   * How many fresh starts a run may make, since its last new result, before the monitor escalates instead
+   * (for example 3), so recovery cannot loop forever.
    */
   readonly maxFreshStarts: number;
   /**
@@ -182,7 +182,7 @@ export interface MonitorThresholds {
  */
 export interface ContextDecision {
   readonly action: ContextAction;
-  readonly reason: string;
+  /** On "escalate": the stuck or the stall rule fired (3), so the run made no progress. Absent when rot or low confidence ends it. */ readonly noProgress?: true; readonly reason: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -456,7 +456,7 @@ export function decideContextAction(
         ? `Tool '${repeatedToolKey}' repeated ${repeatCount} times`
         : `No CoreMemory progress for ${turnsSinceCoreProgress} turns`;
       return {
-        action: "escalate",
+        action: "escalate", noProgress: true,
         reason: `${stuckReason}; fresh-start cap exhausted (${freshStartsUsed}/${maxFreshStarts}) — escalating to human/parent to avoid infinite loop.`
       };
     }

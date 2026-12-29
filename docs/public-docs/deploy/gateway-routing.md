@@ -12,10 +12,50 @@ Execution of the gateway-routing fixtures is pending. The source and examples be
 | Claude Agent SDK for Python | `ANTHROPIC_BASE_URL` | `ANTHROPIC_API_KEY` | Key is required; base URL is optional. |
 | Pydantic AI using an Anthropic model | `ANTHROPIC_BASE_URL` | `ANTHROPIC_API_KEY` | Both are optional environment declarations; the selected model checks its credential when used. |
 | Pydantic AI using an OpenAI model | `OPENAI_BASE_URL` | `OPENAI_API_KEY` | Both are optional environment declarations; the selected model checks its credential when used. |
+| OpenAI Agents SDK | `OPENAI_BASE_URL` | `OPENAI_API_KEY` | Key is required for an OpenAI model; base URL is optional. The SDK's traces do not follow the base URL: see [OpenAI Agents](frameworks/openai-agents.md#traces). |
+| CrewAI | For example `OPENAI_BASE_URL` | For example `OPENAI_API_KEY` | All are optional environment declarations; the model checks its credential when used. |
 
 These are the adapter declarations, not a promise that every model or every gateway implements the same API.[^p4][^pydantic] Use the gateway's documented provider-compatible URL, including any required path prefix. The proof fixtures use an Anthropic Messages endpoint and an OpenAI Chat Completions endpoint. They do not cover OpenAI Responses, arbitrary authentication headers, gateway policy enforcement or billing.
 
 A Future AGI gateway can be the target **when its endpoint and credential contract are compatible with the chosen SDK**. Supplying a URL is URL compatibility, not evidence that a particular gateway service was contacted or accepted the request. No actual Future AGI gateway endpoint is exercised by these fixtures.
+
+## What goes along with a provider's key
+
+An agent that gets a provider's key without the address set for it sends that key to the provider's own host. So whatever hands a key to an agent process hands on, with it, the names below that are set in the same environment. A name that is not set changes nothing.
+
+| Key | Address | Other settings |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `OPENAI_WEBSOCKET_BASE_URL` | `OPENAI_ORG_ID`, `OPENAI_ORGANIZATION`, `OPENAI_PROJECT_ID`, `OPENAI_PROJECT`, `OPENAI_API_TYPE`, `OPENAI_API_VERSION`, `OPENAI_PROXY`, `OPENAI_CUSTOM_HEADERS`, `OPENAI_AGENTS_DISABLE_TRACING` |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_URL`, `ANTHROPIC_API_BASE` | `ANTHROPIC_PROXY`, `ANTHROPIC_CUSTOM_HEADERS` |
+| `GOOGLE_API_KEY`, `GEMINI_API_KEY` | `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`, `GEMINI_API_BASE` | `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_GENAI_USE_ENTERPRISE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_GENAI_DEFAULT_HEADERS` |
+| `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_AD_TOKEN` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_BASE_PATH`, `AZURE_OPENAI_API_INSTANCE_NAME` | `AZURE_OPENAI_API_VERSION`, `OPENAI_API_VERSION`, `OPENAI_API_TYPE`, `AZURE_OPENAI_DEPLOYMENT`, `AZURE_OPENAI_API_DEPLOYMENT_NAME` |
+| `AZURE_API_KEY` | `AZURE_API_BASE`, `AZURE_ENDPOINT`, `AZURE_OPENAI_ENDPOINT`, `AZURE_RESOURCE_NAME` | `AZURE_API_VERSION` |
+| `LANGSMITH_API_KEY`, `LANGCHAIN_API_KEY` | `LANGSMITH_ENDPOINT`, `LANGCHAIN_ENDPOINT`, `LANGCHAIN_BASE_URL`, `LANGSMITH_BASE_URL` | `LANGSMITH_PROJECT`, `LANGCHAIN_PROJECT`, `LANGSMITH_WORKSPACE_ID`, `LANGSMITH_TENANT_ID`, `LANGCHAIN_CUSTOM_HEADERS` |
+| `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `CEREBRAS_API_KEY`, `DASHSCOPE_API_KEY`, `DEEPINFRA_API_KEY`, `SAMBANOVA_API_KEY` | The same name with `_BASE_URL` or `_API_BASE` in place of `_API_KEY` | |
+| `XAI_API_KEY` | `XAI_API_BASE` | |
+| `CO_API_KEY`, `COHERE_API_KEY` | `CO_API_URL`, `CO_BASE_URL`, `COHERE_API_BASE` | |
+| `MOONSHOTAI_API_KEY`, `MOONSHOT_API_KEY` | `MOONSHOTAI_BASE_URL`, `MOONSHOT_API_BASE` | |
+| `HEROKU_INFERENCE_KEY`, `HEROKU_API_KEY` | `HEROKU_INFERENCE_URL`, `HEROKU_API_BASE` | |
+| `OLLAMA_API_KEY` | `OLLAMA_BASE_URL`, `OLLAMA_HOST`, `OLLAMA_API_BASE` | |
+
+Agents that Omega finds by itself get their keys this way: those of the OpenAI Agents SDK get `OPENAI_API_KEY`, those of the Claude Agent SDK `ANTHROPIC_API_KEY`, and those of a framework that runs models of any provider (LangGraph, Pydantic AI, CrewAI, Google ADK, AutoGen, Strands, Mastra, the Vercel AI SDK) every key of the table that is set. A provider for which the project loads a key itself, for example from a `.env` file, is left out. Another variable that your code reads, such as a search service's key, is not handed on by itself: name it in `env` of `langgraph.json`, in `bridge.env`, or load it in the project.
+
+When an agent's model needs a key that is missing, one line at the start says which one and where to set it. The agent can still be run: a project may load its key only when a run starts.
+
+`HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` reach an agent process by a rule of their own and need no entry.
+
+What goes along comes from the same place as the key. A key from your shell goes with the address from your shell. A project that loads its own key, for example from a `.env` file, gets nothing from your shell beside it: its calls go to the provider's own address, and when another one is set in your shell, one line at the start says so. A project that has an address of its own keeps it, also for a key from your shell; one line at the start then says both, for example `OPENAI_API_KEY from your shell goes to proxy.example.com, the OPENAI_BASE_URL of this project.` This also holds for an address in the `env` of `langgraph.json`, a map or a file such as `.env`: only the project's own processes get it, never Omega's, and its `auth` code does not. A key typed into Studio does not go to such an address: put it beside the address, or set it in the shell where you start Omega. A key saved with `omega login` never goes to a project's agent. On a server with `OMEGA_BRIDGE_ENV_PASSTHROUGH` its operator decides where an agent's calls go: the server's own address stands when that list names it, and without one the server does not start.
+
+Four frameworks have always asked for the address themselves and go on getting it from your shell, whoever has the key: LangGraph and Pydantic AI (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`), Google ADK (`GOOGLE_GEMINI_BASE_URL`) and the Claude Agent SDK (`ANTHROPIC_BASE_URL`).
+
+When an address that is not the provider's own goes along and `bridge.env` does not name it, one line at the start says so, for example `OPENAI_BASE_URL from your shell is used: calls go to gateway.example.com.`
+
+Two lists are exact as they are written: `bridge.env` in `omega.studio.json`, and the operator's `OMEGA_BRIDGE_ENV_PASSTHROUGH` on a server. When one of them names a key and not the address that is set for it:
+
+- **`omega dev`** hands the address on with the key, and says it in that line.
+- **`omega serve`**, in a deployment as well, starts the agent with exactly the names of the list, so the key and the prompts go to the provider's own address. Its log says so at the start, before the agent has the key, and `omega doctor`, run in the project with the server's environment, says it before you start the server. To use your address, add it to the list, for example `"env": ["OPENAI_API_KEY", "OPENAI_BASE_URL"]`. If you mean the provider's own address, start `omega serve` with the variable empty (`OPENAI_BASE_URL=`), and the line goes away.
+
+One address is enough: a second one that names the same host is not asked for. Any other setting of the table that such a list leaves out is named in one line on standard error, and the agent starts. `omega deploy` names the ones that are set in your shell and that the deployment does not get.
 
 ## Automatic Python activation
 
@@ -45,7 +85,7 @@ In a **deployment**, the available values come from the configured `--env`/`--se
 
 ## An explicitly configured bridge uses `bridge.env`
 
-An explicit `omega.studio.json` keeps precedence over automatic activation. List the **names** that your configured bridge should receive in `bridge.env`; automatic adapter declarations do not add names to that explicit allowlist.[^activation-doc][^environment]
+An explicit `omega.studio.json` keeps precedence over automatic activation. List the **names** that your configured bridge should receive in `bridge.env`; automatic adapter declarations do not add names to that explicit allowlist. List a key's address beside the key: without it `omega serve` lets the key go to the provider's own address ([above](#what-goes-along-with-a-providers-key)).[^activation-doc][^environment]
 
 The configured proof fixture's `bridge.command` runs the packaged Python launcher at its location in the ordinary deployment runtime image, `node /srv/omega/node_modules/@omega/studio-adapter-bridge/dist/runtimes.js`, and its `bridge.env` lists `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL`.[^configured]
 
@@ -107,7 +147,7 @@ Stand-in and its tests: `sdks/python/omega_bridge/fixtures/claude-agent-sdk-pyth
 [^environment]: `packages/studio-adapter-bridge/src/process.ts:67–117`.
 [^p4]: `sdks/python/omega_bridge/adapters/claude_agent_sdk.py:33–34`.
 [^pydantic]: `sdks/python/omega_bridge/adapters/pydantic_ai.py:21–22`.
-[^activation]: `packages/studio/src/boundary/protected-project-loader.ts:325–368`.
+[^activation]: `packages/studio/src/boundary/protected-project-loader.ts:331–374`.
 [^activation-doc]: [Python discovery and requested environment names](python-discovery.md), especially “Selection and precedence,” “Configuration authority” and “Probe, select, mask, restart.”
 [^launcher]: `packages/studio-adapter-bridge/src/runtimes.ts:7–13`.
 [^configured]: `sdks/python/omega_bridge/fixtures/gateway-routing/configured-bridge/omega.studio.json:1–8`.

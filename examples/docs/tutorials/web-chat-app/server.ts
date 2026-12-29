@@ -1,5 +1,6 @@
 // The HTTP plumbing every step of "Build a web chat app" shares, on node:http alone: a route table,
 // JSON bodies, files from public/, and the server-sent event stream the page reads.
+import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,12 +13,20 @@ export type Handler = (req: IncomingMessage, res: ServerResponse, params: string
 /** `"METHOD /path"` to its handler. A `:name` segment matches one segment, passed in `params`. */
 export type Routes = Readonly<Record<string, Handler>>;
 
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
+
 export function createAppServer(routes: Routes): Server {
   const table = Object.entries(routes).map(([key, handler]) => {
     const [method, path] = key.split(" ") as [string, string];
     return { method, pattern: new RegExp(`^${path.replace(/:\w+/g, "([\\w-]+)")}$`), handler };
   });
   return createServer(async (req, res) => {
+    // A browser sends the calling page's Origin, so another site can neither chat nor approve.
+    const { origin } = req.headers;
+    const { localAddress, localPort } = req.socket;
+    const own = ["127.0.0.1", "localhost", localAddress].map((host) => `http://${host}:${localPort}`);
+    if (origin !== undefined && ![...own, process.env.PAGE_ORIGIN].includes(origin)) return json(res, 403, { error: "Wrong origin." });
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
     const route = table.find((entry) => entry.method === req.method && entry.pattern.test(path));
     if (route === undefined) return json(res, 404, { error: "No route." });

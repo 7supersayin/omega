@@ -4,7 +4,7 @@
  * A replace writes a random temp name beside the target, opened `O_CREAT | O_EXCL | O_NOFOLLOW` with mode 0600, fsyncs the file, renames it over the
  * target, then fsyncs the directory. It refuses (and writes nothing) when the target name or its parent directory is a symlink: a rename does not follow
  * a symlink at the target, and the exclusive no-follow open does not follow one at the temp name, so no write reaches a file outside the directory
- * through a link someone planted. An append (a log that grows in place) opens the target `O_APPEND | O_NOFOLLOW` under the same refusal; it cannot
+ * through a link someone planted. The temp create, the rename and the directory fsync all go through one held directory ({@link HeldStoreDirectory}). An append (a log that grows in place) opens the target `O_APPEND | O_NOFOLLOW` under the same refusal; it cannot
  * use a temp name, because the bytes it adds belong to the file that is already there.
  *
  * Callers pass the path they resolved (a document's real path, a sidecar named from it): the parent check looks at the directory's own last component.
@@ -12,13 +12,14 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, openSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeSync, type Stats } from "node:fs";
 import { lstat, open, readdir, rename, rmdir, unlink } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 
-/** Thrown when a write (or, with `operation: "read"`, a read) is refused because the target or its parent directory is a symlink (or the target is not a regular file). The message holds no file name. */
+/** Thrown when a write (or, with `operation: "read"`, a read) is refused because the target or its parent directory is a symlink (or the target is not a regular file). The message holds no file name; `directory` is set when a directory was moved away and nothing is in its place. */
 export class StoreFileRefusedError extends Error {
   readonly code = "MEM_STORE_FILE_REFUSED";
-  constructor(readonly reason: "target_is_symlink" | "parent_is_symlink" | "target_is_not_a_file" | "target_is_hardlinked" | "outside_store_root", readonly operation: "write" | "read" = "write") {
-    super(operation === "read" ? `A read in the memory store directory was refused: ${reason.replaceAll("_", " ")}. Nothing was read.` : `A write into the memory store directory was refused: ${reason.replaceAll("_", " ")}. Nothing was written.`);
+  constructor(readonly reason: "target_is_symlink" | "parent_is_symlink" | "target_is_not_a_file" | "target_is_hardlinked" | "outside_store_root", readonly operation: "write" | "read" | "replace" | "confirm" | "erase" = "write", readonly directory?: string) {
+    super(directory !== undefined ? DIRECTORY_MOVED_AWAY : reason === "outside_store_root" && (operation === "write" || operation === "read") ? DIRECTORY_REPLACED : operation === "replace" ? REPLACE_ELSEWHERE : operation === "confirm" ? REPLACE_NOT_CONFIRMED : operation === "erase" ? ERASE_ELSEWHERE : operation === "read" ? `A read in the memory store directory was refused: ${reason.replaceAll("_", " ")}. Nothing was read.` : `A write into the memory store directory was refused: ${reason.replaceAll("_", " ")}. Nothing was written.`);
     this.name = "StoreFileRefusedError";
   }
 }
@@ -39,6 +40,10 @@ export interface StoreFileWriteOptions {
    * published name with the temp's identity; it does not prevent it.
    */
   readonly afterCommit?: (temp: Stats) => void | Promise<void>;
+  /** Async form only. The directory to write in, known from an earlier look: any other one at the path is refused before a byte is written. */
+  readonly directory?: StoreEntryIdentity | undefined;
+  /** Sync form only. The pin a caller took of the directory when it opened its store: any other directory at the path is refused before a byte is written. Default: the pin of a store root. */
+  readonly pin?: StoreDirectoryPin | undefined;
 }
 
 /** The bytes of a write, or a producer that hands the bytes over in chunks (a large file that is not built in memory). */
@@ -46,6 +51,41 @@ export type StoreFileData = string | Uint8Array | ((write: (chunk: string | Uint
 
 const WRITE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
 const APPEND_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW;
+const RENAME_RETRY_TOTAL_MS = 1_500;
+const RENAME_RETRY_DELAY_MS = 50;
+const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+function retryableRename(error: unknown): boolean {
+  return error instanceof Error && RETRYABLE_RENAME_CODES.has((error as NodeJS.ErrnoException).code ?? "");
+}
+
+function renameSyncWithRetry(oldPath: string, newPath: string): void {
+  // The clock is read only after a failed rename, so the common path does no extra work.
+  let deadline: number | undefined;
+  for (;;) {
+    try { renameSync(oldPath, newPath); return; }
+    catch (error) {
+      if (process.platform !== "win32" || !retryableRename(error)) throw error;
+      deadline ??= Date.now() + RENAME_RETRY_TOTAL_MS;
+      if (Date.now() >= deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_RETRY_DELAY_MS);
+    }
+  }
+}
+
+async function renameWithRetry(oldPath: string, newPath: string): Promise<void> {
+  // The clock is read only after a failed rename, so the common path does no extra work.
+  let deadline: number | undefined;
+  for (;;) {
+    try { await rename(oldPath, newPath); return; }
+    catch (error) {
+      if (process.platform !== "win32" || !retryableRename(error)) throw error;
+      deadline ??= Date.now() + RENAME_RETRY_TOTAL_MS;
+      if (Date.now() >= deadline) throw error;
+      await sleep(RENAME_RETRY_DELAY_MS);
+    }
+  }
+}
 
 function suffixOf(options: StoreFileWriteOptions | undefined): string {
   return options?.tempSuffix?.() ?? randomBytes(8).toString("hex");
@@ -62,12 +102,12 @@ function refusalOf(target: string, replace: boolean): StoreFileRefusedError | un
   return undefined;
 }
 
-/** Sync the directory entry of a rename or an unlink to disk. A platform that cannot open a directory for reading keeps the rename's own durability. */
+/** Sync the directory entry of a rename or an unlink to disk. Where a directory cannot be opened for reading (the platform, or a folder that may be written but not listed) the rename keeps its own durability. */
 export function fsyncStoreDirectorySync(directory: string): void {
   let fd: number | undefined;
   try { fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY); fsyncSync(fd); } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "EINVAL" && code !== "EPERM" && code !== "EISDIR" && code !== "ENOTSUP") throw error;
+    if (code !== "EINVAL" && code !== "EPERM" && code !== "EACCES" && code !== "EISDIR" && code !== "ENOTSUP") throw error;
   } finally { if (fd !== undefined) closeSync(fd); }
 }
 
@@ -75,7 +115,14 @@ export function fsyncStoreDirectorySync(directory: string): void {
 export function writeStoreFileSync(target: string, data: StoreFileData, options?: StoreFileWriteOptions): void {
   const refused = refusalOf(target, true);
   if (refused !== undefined) throw refused;
-  const temp = `${target}.${suffixOf(options)}`;
+  const held = HeldStoreDirectory.openSync(path.dirname(target), options?.pin); // the temp, the rename and the directory fsync go through it
+  try { replaceInHeldDirectorySync(held, target, data, options); } catch (error) { throw held.namedByPath(error); } finally { held.closeSync(); }
+}
+
+/** The replace of `writeStoreFileSync` in a directory the caller holds. */
+export function replaceInHeldDirectorySync(held: HeldStoreDirectory, target: string, data: StoreFileData, options?: StoreFileWriteOptions): void {
+  const name = path.basename(target);
+  const temp = held.entry(`${name}.${suffixOf(options)}`);
   holdStoreTemp(temp);
   let fd: number;
   try { fd = openSync(temp, WRITE_FLAGS, options?.mode ?? 0o600); } catch (error) { releaseStoreTemp(temp); throw error; }
@@ -85,6 +132,7 @@ export function writeStoreFileSync(target: string, data: StoreFileData, options?
     while (written < bytes.length) written += writeSync(fd, bytes, written, bytes.length - written);
   };
   try {
+    held.verifyOpenedSync(fd, path.basename(temp)); // before a byte is written: where the open goes by path, a directory swapped in gets no data
     if (typeof data === "function") data(put); else put(data);
     if (options?.sync !== false) fsyncSync(fd);
   } catch (error) {
@@ -95,7 +143,8 @@ export function writeStoreFileSync(target: string, data: StoreFileData, options?
   }
   closeSync(fd);
   const replaced = holdReplacedStoreFile(target); // R6 F-B2: the inode the rename takes away, when an erase in progress follows this file
-  try { options?.beforeCommit?.(); renameSync(temp, target); } catch (error) {
+  let before: StoreEntryIdentity | undefined;
+  try { options?.beforeCommit?.(); before = held.identityOfSync(name); renameSyncWithRetry(temp, held.entry(name)); } catch (error) {
     settleReplacedStoreFile(target, replaced, false);
     try { unlinkSync(temp); } catch { /* the temp file may be gone */ }
     releaseStoreTemp(temp);
@@ -103,17 +152,25 @@ export function writeStoreFileSync(target: string, data: StoreFileData, options?
   }
   settleReplacedStoreFile(target, replaced, true);
   releaseStoreTemp(temp);
-  if (options?.sync !== false) fsyncStoreDirectorySync(path.dirname(target));
+  held.refuseUnlandedSync(name, before);
+  if (options?.sync !== false) fsyncStoreDirectorySync(held.entry("."));
 }
 
 /** The async form of `writeStoreFileSync`. */
 export async function writeStoreFile(target: string, data: StoreFileData, options?: StoreFileWriteOptions): Promise<void> {
   const refused = refusalOf(target, true);
   if (refused !== undefined) throw refused;
-  const temp = `${target}.${suffixOf(options)}`;
+  const held = HeldStoreDirectory.openSync(path.dirname(target)); // call-owned: open until this write settles
+  try { held.refuseOtherThan(options?.directory); await replaceInHeldDirectory(held, target, data, options); } catch (error) { throw held.namedByPath(error); } finally { held.closeSync(); }
+}
+
+async function replaceInHeldDirectory(held: HeldStoreDirectory, target: string, data: StoreFileData, options?: StoreFileWriteOptions): Promise<void> {
+  const name = path.basename(target);
+  const temp = held.entry(`${name}.${suffixOf(options)}`);
   holdStoreTemp(temp);
   const handle = await open(temp, WRITE_FLAGS, options?.mode ?? 0o600).catch((error: unknown) => { releaseStoreTemp(temp); throw error; });
   try {
+    held.verifyOpenedSync(handle.fd, path.basename(temp)); // before a byte is written, as in the sync form
     if (typeof data === "function") { const chunks: Array<string | Uint8Array> = []; data((chunk) => { chunks.push(chunk); }); for (const chunk of chunks) await handle.writeFile(chunk); } else await handle.writeFile(data);
     if (options?.sync !== false) await handle.sync();
   } catch (error) {
@@ -125,7 +182,8 @@ export async function writeStoreFile(target: string, data: StoreFileData, option
   const tempStats = options?.afterCommit === undefined ? undefined : await handle.stat().catch(async (error: unknown) => { await handle.close().catch(() => undefined); await unlink(temp).catch(() => undefined); releaseStoreTemp(temp); throw error; });
   await handle.close();
   const replaced = holdReplacedStoreFile(target); // R6 F-B2: the inode the rename takes away, when an erase in progress follows this file
-  try { options?.beforeCommit?.(); await rename(temp, target); } catch (error) {
+  let before: StoreEntryIdentity | undefined;
+  try { options?.beforeCommit?.(); before = held.identityOfSync(name); await renameWithRetry(temp, held.entry(name)); } catch (error) {
     settleReplacedStoreFile(target, replaced, false);
     await unlink(temp).catch(() => undefined);
     releaseStoreTemp(temp);
@@ -133,33 +191,34 @@ export async function writeStoreFile(target: string, data: StoreFileData, option
   }
   settleReplacedStoreFile(target, replaced, true);
   releaseStoreTemp(temp);
-  if (options?.sync !== false) fsyncStoreDirectorySync(path.dirname(target));
+  held.refuseUnlandedSync(name, before);
+  if (options?.sync !== false) fsyncStoreDirectorySync(held.entry("."));
   if (tempStats !== undefined) await options?.afterCommit?.(tempStats);
 }
 
-/** Append `data` to `target` (created 0600 when absent): no-follow open, refuses a symlinked target or parent; the bytes are synced when `sync` is not false. */
-export function appendStoreFileSync(target: string, data: string | Uint8Array, options?: { readonly mode?: number; readonly sync?: boolean }): void {
+/** Append `data` to `target` (created 0600 when absent): no-follow open, refuses a symlinked target or parent; the bytes are synced when `sync` is not false. `pin` is the directory the caller opened its store in. */
+export function appendStoreFileSync(target: string, data: string | Uint8Array, options?: { readonly mode?: number; readonly sync?: boolean; readonly pin?: StoreDirectoryPin | undefined }): void {
   const refused = refusalOf(target, false);
   if (refused !== undefined) throw refused;
   const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : data;
-  const fd = openPinnedStoreFileSync(target, APPEND_FLAGS, options?.mode ?? 0o600); // inside the parent directory pinned at first use (r6 P1-2)
+  const mode = options?.mode ?? 0o600, fd = options?.pin?.openSync(path.basename(target), APPEND_FLAGS, mode) ?? openPinnedStoreFileSync(target, APPEND_FLAGS, mode); // inside the caller's pinned directory, else the parent pinned at first use (r6 P1-2)
   try {
-    fchmodSync(fd, options?.mode ?? 0o600);
+    fchmodSync(fd, mode);
     let written = 0;
     while (written < bytes.length) written += writeSync(fd, bytes, written, bytes.length - written);
     if (options?.sync !== false) fsyncSync(fd);
   } finally { closeSync(fd); }
 }
 
-/** The async form of `appendStoreFileSync`. */
-export async function appendStoreFile(target: string, data: string | Uint8Array, options?: { readonly mode?: number; readonly sync?: boolean }): Promise<void> {
+/** The async form of `appendStoreFileSync`: the open and the write are in the directory held for the call, which must be the one `pin` names when the caller has a pin. */
+export async function appendStoreFile(target: string, data: string | Uint8Array, options?: { readonly mode?: number; readonly sync?: boolean; readonly pin?: StoreDirectoryPin | undefined }): Promise<void> {
   const refused = refusalOf(target, false);
   if (refused !== undefined) throw refused;
-  const handle = await open(target, APPEND_FLAGS, options?.mode ?? 0o600);
+  const held = HeldStoreDirectory.openSync(path.dirname(target), options?.pin), name = path.basename(target);
   try {
-    await handle.writeFile(data);
-    if (options?.sync !== false) await handle.sync();
-  } finally { await handle.close(); }
+    const handle = await open(held.entry(name), APPEND_FLAGS, options?.mode ?? 0o600);
+    try { held.verifyOpenedSync(handle.fd, name); await handle.writeFile(data); if (options?.sync !== false) await handle.sync(); } finally { await handle.close(); }
+  } catch (error) { throw held.namedByPath(error); } finally { held.closeSync(); }
 }
 
 /** Remove one directory entry without following a link: a file, a symlink, a FIFO or a socket is unlinked; a directory is emptied entry by entry (without entering a link) and removed. */
@@ -244,9 +303,18 @@ function wantedByWatch(target: string): boolean {
   return false;
 }
 
+/** The old inode of a change: a descriptor on it, or on Windows whether it had a second name. Windows refuses a rename over an open file, so the link count is read right before the change there. */
+export type ReplacedStoreFile = number | { readonly linked: boolean };
+
+/** Whether `file` has more than one name. A link count that cannot be read counts as one; a file that is not there has none. */
+export function hasSecondName(file: string): boolean {
+  try { return lstatSync(file).nlink > 1; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
+}
+
 /** Before a rename over `target` or an unlink of it: a read-only, no-follow, non-blocking descriptor on the inode it names, when a follower wants `target` (none otherwise). */
-export function holdReplacedStoreFile(target: string): number | undefined {
+export function holdReplacedStoreFile(target: string): ReplacedStoreFile | undefined {
   if (replacedStoreFileWatches.size === 0 || !wantedByWatch(target)) return undefined;
+  if (process.platform === "win32") { return { linked: hasSecondName(target) }; }
   try { return openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0)); } catch { return undefined; } // no file yet: nothing to take away
 }
 
@@ -254,20 +322,26 @@ export function holdReplacedStoreFile(target: string): number | undefined {
  * After the rename or unlink: close the held descriptor. When the change `landed`, the held descriptor names the old inode only, so a link count above
  * zero means another name still holds the old bytes, and the followers of `target` are told (a descriptor that cannot be read counts as linked).
  */
-export function settleReplacedStoreFile(target: string, fd: number | undefined, landed: boolean): void {
-  if (fd === undefined) return;
+export function settleReplacedStoreFile(target: string, held: ReplacedStoreFile | undefined, landed: boolean): void {
+  if (held === undefined) return;
   let linked: boolean;
-  try { linked = fstatSync(fd).nlink > 0; } catch { linked = true; }
-  try { closeSync(fd); } catch { /* closed already */ }
+  if (typeof held === "object") linked = held.linked;
+  else {
+    try { linked = fstatSync(held).nlink > 0; } catch { linked = true; }
+    try { closeSync(held); } catch { /* closed already */ }
+  }
   if (!landed || !linked) return;
   for (const watch of replacedStoreFileWatches) { try { if (watch.wants(target)) watch.linked(target); } catch { /* the change landed */ } }
 }
 
 /** `unlinkSync(target)` with the old inode followed as `settleReplacedStoreFile` does: an unlink of a file another name links keeps its bytes there. */
 export function unlinkStoreFileSync(target: string): void {
-  const held = holdReplacedStoreFile(target);
-  try { unlinkSync(target); } catch (error) { settleReplacedStoreFile(target, held, false); throw error; }
-  settleReplacedStoreFile(target, held, true);
+  const directory = HeldStoreDirectory.openSync(path.dirname(target));
+  try {
+    const held = holdReplacedStoreFile(target);
+    try { unlinkSync(directory.entry(path.basename(target))); } catch (error) { settleReplacedStoreFile(target, held, false); throw directory.namedByPath(error); }
+    settleReplacedStoreFile(target, held, true);
+  } finally { directory.closeSync(); }
 }
 
 // ---- r6 P1-2: a store file opens only inside its pinned directory ----
@@ -275,22 +349,25 @@ export function unlinkStoreFileSync(target: string): void {
 /**
  * The identity (dev, ino) of a store directory and of each ancestor up to the store root, captured at construction (the service store) or at first use
  * (`FIRST_USE_PINS`). O_NOFOLLOW guards the last component of a path only: a parent directory exchanged with a link, or with another directory, redirects
- * a path open to a directory outside the store. Node has no openat, so the file is opened by path and verified after the open, before the caller
+ * a path open to a directory outside the store. Node has no openat, so the file is opened through the held directory's descriptor on Linux (by path elsewhere) and verified after the open, before the caller
  * writes, reads or cuts a byte: the directory is opened O_RDONLY | O_DIRECTORY | O_NOFOLLOW and its fstat must match the pin, the opened file must sit
  * on the pinned device, the chain up to the root re-read by path must match the pins, and the opened file must be an entry of the pinned directory. On
  * Linux that last check looks the entry up relative to the directory descriptor (`/proc/self/fd/<dir>/<name>`, and on a mismatch every entry of that
  * directory, so a file renamed inside the directory after the open still counts): no swap of a parent defeats it. A mismatch closes the descriptor and
  * refuses (value-free `StoreFileRefusedError`), and nothing is written, read or cut.
  *
- * Residual windows. (1) Between the open and the verification a swap redirects the open itself: the descriptor is refused before any byte moves, but an
- * O_CREAT open can leave an empty file of that name in the other directory. (2) Where `/proc/self/fd` is missing (macOS, Windows, a container without
- * /proc) the entry check goes by path, and a flipper that swaps back between the path reads defeats it (measured on Linux with the /proc route off:
- * about 3% of 5000 appends under a renameat2 RENAME_EXCHANGE loop). (3) The ancestors above the directory are checked by path only.
+ * Residual windows. (1) Where `/proc/self/fd` is missing (macOS, Windows, a container without /proc) the open goes by path: a swap between the check and
+ * the open redirects it, and an O_CREAT open can leave an empty file of that name in the other directory before the descriptor is refused. On Linux the
+ * open goes through the held directory. (2) On those platforms the entry check goes by path too, and a flipper that swaps back between the path reads
+ * defeats it (measured on Linux with the /proc route off: about 3% of 5000 appends under a renameat2 RENAME_EXCHANGE loop). (3) The ancestors above the
+ * directory are checked by path only.
  */
 export class StoreDirectoryPin {
   private identities: ReadonlyArray<{ readonly dev: number; readonly ino: number }> | undefined;
   private readonly chain: readonly string[];
+  private readonly linked: boolean;
   private dirFd: number | undefined;
+  private birth: bigint | undefined;
 
   /** `root` is the store root (default: the directory itself); the chain runs from the directory up to it. The root itself may be a symlink. */
   constructor(readonly directory: string, root: string = directory) {
@@ -299,6 +376,7 @@ export class StoreDirectoryPin {
     const inside = top === chain[0] || chain[0]!.startsWith(`${top}${path.sep}`);
     while (inside && chain[chain.length - 1] !== top) chain.push(path.dirname(chain[chain.length - 1]!));
     this.chain = chain;
+    this.linked = isLink(chain[0]!);
     this.identities = this.read();
   }
 
@@ -307,7 +385,9 @@ export class StoreDirectoryPin {
     const pinned = this.identities ?? (this.identities = this.read());
     if (pinned === undefined) throw missingDirectory();
     const relative = procDirectory(this.handle(pinned));
-    const fd = openSync(path.join(this.directory, name), flags, mode);
+    const entry = this.entryPathSync(name); // in the held directory: a swap neither redirects the open nor makes it create a file elsewhere
+    let fd: number;
+    try { fd = openSync(entry, flags, mode); } catch (error) { throw namedByDirectory(error, relative, this.directory); }
     try { this.verifyOpened(fd, relative, name, pinned); } catch (error) { closeSync(fd); throw error; }
     return fd;
   }
@@ -345,10 +425,39 @@ export class StoreDirectoryPin {
     return relative === undefined ? path.join(this.chain[0]!, name) : `${relative}/${name}`;
   }
 
-  /** Close the held directory descriptor (the next open reopens it and checks it against the pin). */
-  release(): void {
+  /**
+   * The pinned directory's own identity, with the directory held open: the file system gives the inode number of a removed directory to a new one, but
+   * not while a descriptor keeps it, so an equal number then means the same directory. A directory this process may not open for reading is known by
+   * its number only.
+   */
+  identitySync(): StoreEntryIdentity {
+    const pinned = this.identities ?? (this.identities = this.read());
+    if (pinned === undefined) throw missingDirectory();
+    try { this.handle(pinned); } catch (error) { if (!cannotOpenDirectory(error)) throw error; }
+    return pinned[0]!;
+  }
+  /** The identity of the directory the path led to when it was pinned, when the path was a link then; undefined for any other directory. */
+  linkedIdentitySync(): StoreEntryIdentity | undefined { return this.linked ? this.identities?.[0] : undefined; }
+  /** Hold the directory open from now on, when it is there and can be opened; the next use reports what is wrong otherwise. */
+  holdSync(): void {
+    try { this.identitySync(); } catch { /* the next use refuses it, or pins it once it exists */ }
+  }
+  /** Whether the path still names the pinned directory (true while there was none to pin). */
+  isCurrentSync(): boolean {
+    if (this.identities === undefined) return true;
+    try { return sameIdentity(pinStatSync(this.directory), this.identitySync()); } catch { return false; }
+  }
+
+  /** Whether the pinned directory still exists, as far as the descriptor held for it tells; false when none is held. */
+  existsSync(): boolean {
+    return this.dirFd !== undefined && heldDirectoryExistsSync(this.dirFd);
+  }
+  /** Close the held directory descriptor (the next open reopens it and checks it against the pin). A new directory with the same inode number is told apart from then on only by a creation time noted by now (`directoryBirth`). With `forgetPassing`, a number the file system may change once nothing holds the directory is forgotten: the next use pins the directory that is there then. */
+  release(forgetPassing = false): void {
     if (this.dirFd === undefined) return;
     const fd = this.dirFd;
+    this.birth ??= directoryBirth(fd);
+    if (forgetPassing && numberIsPassing(fd, this.directory)) this.identities = undefined;
     this.dirFd = undefined;
     try { closeSync(fd); } catch { /* the descriptor is gone either way */ }
   }
@@ -364,12 +473,18 @@ export class StoreDirectoryPin {
       throw error;
     }
     let same = false;
-    try { same = sameIdentity(fstatSync(fd), pinned[0]!); } finally { if (!same) closeSync(fd); }
+    try { same = sameIdentity(fstatSync(fd), pinned[0]!) && this.bornAsPinned(fd); } finally { if (!same) closeSync(fd); }
     if (!same) throw new StoreFileRefusedError("outside_store_root");
     this.dirFd = fd;
     return fd;
   }
 
+  /** Whether the directory `fd` holds has the creation time the pin noted, where the file system keeps one: a released pin has only that to tell its own directory from a new one that was given the same inode number. */
+  private bornAsPinned(fd: number): boolean {
+    if (this.birth !== undefined) return fstatSync(fd, { bigint: true }).birthtimeNs === this.birth;
+    this.birth = directoryBirth(fd);
+    return true;
+  }
   private verifyOpened(fd: number, relative: string | undefined, name: string, pinned: ReadonlyArray<{ readonly dev: number; readonly ino: number }>): void {
     const opened = relative === undefined ? fstatSync(fd) : pinStatSync(`/proc/self/fd/${fd}`); // the descriptor's own identity
     if (opened.dev !== pinned[0]!.dev) throw new StoreFileRefusedError("outside_store_root");
@@ -401,12 +516,24 @@ export class StoreDirectoryPin {
   }
 }
 
+/**
+ * Whether the directory `fd` holds still exists, wherever it is now. A removed one has no links left. On macOS it still counts two, and so does an empty
+ * one (a directory there counts its entries besides), so an empty one passes for removed there: it holds no file that could be missed.
+ */
+export function heldDirectoryExistsSync(fd: number): boolean {
+  try { return fstatSync(fd).nlink > (process.platform === "darwin" ? 2 : 0); } catch { return false; }
+}
 function missingDirectory(): Error {
   return Object.assign(new Error("The memory store directory is missing."), { code: "ENOENT" });
 }
 
 function entryIs(entry: string, opened: { readonly dev: number; readonly ino: number }): boolean {
   try { return sameIdentity(lstatSync(entry), opened); } catch { return false; }
+}
+
+/** What a look at a file says about its identity, with the file number unrounded. */
+function exactIdentity(stats: { readonly dev: bigint; readonly ino: bigint }): StoreEntryIdentity {
+  return { dev: Number(stats.dev), ino: Number(stats.ino), exactIno: stats.ino };
 }
 
 function sameIdentity(a: { readonly dev: number; readonly ino: number }, b: { readonly dev: number; readonly ino: number }): boolean {
@@ -416,7 +543,7 @@ function sameIdentity(a: { readonly dev: number; readonly ino: number }, b: { re
 let procFdUsable: boolean | undefined;
 /** `/proc/self/fd/<fd>` on Linux (a lookup relative to the descriptor's directory), else undefined. */
 function procDirectory(dirFd: number): string | undefined {
-  procFdUsable ??= process.platform === "linux" && pinExistsSync("/proc/self/fd");
+  procFdUsable ??= procFdResolves(dirFd);
   return procFdUsable ? `/proc/self/fd/${dirFd}` : undefined;
 }
 
@@ -433,7 +560,7 @@ export function openPinnedStoreFileSync(target: string, flags: number, mode?: nu
   const pin = known ?? new StoreDirectoryPin(directory);
   let fd: number;
   try { fd = pin.openSync(path.basename(target), flags, mode); } catch (error) {
-    if (known === undefined) pin.release(); // a pin that opened nothing is not kept
+    if (!HELD_PINS.has(directory)) pin.release(); // the directory a failed open opened is closed again, unless the bounded set holds it
     throw error;
   }
   if (known === undefined) FIRST_USE_PINS.set(directory, pin);
@@ -451,9 +578,10 @@ const ROOT_PINS = new Map<string, StoreDirectoryPin>();
 
 /** Pin the (dev, ino) of the directory that holds `resolved` (a store's document path, resolved once at construction); returns `resolved`. */
 export function registerStoreRootPin(resolved: string): string {
-  const directory = path.dirname(resolved);
-  ROOT_PINS.get(directory)?.release();
-  ROOT_PINS.set(directory, new StoreDirectoryPin(directory));
+  const directory = path.dirname(resolved), last = ROOT_PINS.get(directory); // stores of one directory share its pin: `refuseReplacedRootSync` tells the others apart by it
+  const shared = last?.isCurrentSync() === true;
+  if (!shared) { last?.release(); ROOT_PINS.set(directory, new StoreDirectoryPin(directory)); }
+  storeRootPin(directory)?.holdSync(); // from the construction on, not from the first use
   return resolved;
 }
 
@@ -461,7 +589,7 @@ export function registerStoreRootPin(resolved: string): string {
 export function storeRootPin(directory: string): StoreDirectoryPin | undefined {
   return heldRootPin(directory, ROOT_PINS.get(directory)); // the held root descriptors are bounded (r8 N1)
 }
-import { existsSync as pinExistsSync, statSync as pinStatSync } from "node:fs"; // at the end of the file so that no line above it moves
+import { statSync as pinStatSync } from "node:fs"; // at the end of the file so that no line above it moves
 
 // ---- r8 N1: the store root pins hold a bounded number of directory descriptors ----
 /** The root pins that may hold a directory descriptor, least recently used first; past `HELD_ROOT_PIN_DESCRIPTORS` the oldest releases it. */
@@ -470,7 +598,7 @@ const HELD_ROOT_PIN_DESCRIPTORS = 64;
 
 /**
  * Mark the root pin of `directory` as most recently used and release the descriptor of the oldest past the bound. A released pin keeps its (dev, ino):
- * its next use reopens the directory and checks it against the pin. The pin's methods use its descriptor only within one synchronous call, and a
+ * and, where `directoryBirth` could tell it, the creation time: its next use reopens the directory and checks it against both. The pin's methods use its descriptor only within one synchronous call, and a
  * release runs only here, between calls.
  */
 function heldRootPin(directory: string, pin: StoreDirectoryPin | undefined): StoreDirectoryPin | undefined {
@@ -485,3 +613,302 @@ function heldRootPin(directory: string, pin: StoreDirectoryPin | undefined): Sto
   return pin;
 }
 
+// ---- every replace runs inside one held directory ----
+
+/** A read or a write refused because the directory at the store's path is not the one that was opened. */
+const DIRECTORY_REPLACED = "The memory store directory was moved or replaced after it was opened, so this read or write was refused: the directory at that path now is another one. Open the store or event log again to use the directory that is there now, or move the original directory back.";
+/** A replace that did not land in the store directory (possible only where a rename has to go by path). */
+const REPLACE_ELSEWHERE = "The memory store directory moved while a file in it was replaced, and the new file did not land in it, so the write is not reported as saved. Check the directory that took its place: a file with the same name there may have been replaced.";
+/** A replace that landed in the store directory, whose path names another directory now. */
+const REPLACE_NOT_CONFIRMED = "The memory store directory moved while a file in it was replaced. The new file stayed in the store's own directory, but the store's path names another directory now, so the write is not reported as saved.";
+/** A write or an erase that finds nothing at the path of a directory that still exists elsewhere. */
+const DIRECTORY_MOVED_AWAY = "The directory this store used was moved away, not removed, so this call was refused: its files still exist where the directory is now. Move it back to the path in this error's `directory`. When it is to stay away, open the store again: the new one starts without it.";
+/** An unlink that may have run in another directory (possible only where it has to go by path). */
+const ERASE_ELSEWHERE = "The memory store directory moved while a file in it was erased, so the erase is not reported as done. Erase again once the directory is back at its path, and check the directory that took its place: a file with the same name there may have been removed.";
+
+/** The device and inode of a file or a directory. */
+export interface StoreEntryIdentity { readonly dev: number; readonly ino: number; /** The file number unrounded: on NTFS it is often above 2^53, where two neighbours read as one `ino`. */ readonly exactIno?: bigint }
+
+/**
+ * Whether lookups through `/proc/self/fd/<fd>` reach the directory `dirFd` holds: decided once per process, by walking into it and comparing the device
+ * and inode with the descriptor's own. False where `/proc` is missing, hidden or a stand-in, and under a Node permission set that grants no write there.
+ * The decision never changes afterwards, so a write that the held directory refuses is refused, never retried by path.
+ */
+function procFdResolves(dirFd: number): boolean {
+  if (process.platform !== "linux") return false;
+  try {
+    const permission = (process as { readonly permission?: { has(scope: string, reference?: string): boolean } }).permission;
+    if (permission !== undefined && !(permission.has("fs.write", "/proc/self/fd") && permission.has("fs.read", "/proc/self/fd"))) return false;
+    return sameIdentity(pinStatSync(`/proc/self/fd/${dirFd}/.`), fstatSync(dirFd));
+  } catch { return false; }
+}
+
+/** `error` with the descriptor route `route` in its message and paths replaced by the directory's own path. */
+function namedByDirectory(error: unknown, route: string | undefined, directory: string): unknown {
+  if (route === undefined || !(error instanceof Error)) return error;
+  const named = error as NodeJS.ErrnoException & { dest?: string };
+  const byPath = (text: string): string => text.replaceAll(`${route}/`, path.join(directory, path.sep));
+  try {
+    named.message = byPath(named.message);
+    if (typeof named.path === "string") named.path = byPath(named.path);
+    if (typeof named.dest === "string") named.dest = byPath(named.dest);
+  } catch { /* a frozen error keeps its words */ }
+  return named;
+}
+
+/**
+ * One store directory, held open by a descriptor this object owns for the length of one write. Node has no `openat` or `renameat`, and a rename by path
+ * looks up the parent of each of its two names separately: a directory exchanged between those lookups sends the file into the directory that took its
+ * place, over a file of the same name. On Linux {@link entry} names a file as `/proc/self/fd/<fd>/<name>`, which the kernel looks up in the held
+ * directory whatever its path names now, so the temp, both names of the rename, the directory fsync and the cleanup stay in one directory.
+ *
+ * Where that route does not work (macOS, Windows, a Linux host without a usable `/proc/self/fd`) the names are plain paths and the window inside the
+ * rename call remains: {@link refuseUnlandedSync} then finds that the file did not land here and the write is refused, not reported as saved, but the
+ * file it replaced in the other directory is gone (the rename took its inode away, and nothing in this process holds it).
+ */
+export class HeldStoreDirectory {
+  private constructor(private readonly directory: string, readonly identity: StoreEntryIdentity, private fd: number | undefined, private readonly route: string | undefined) {}
+
+  /**
+   * Hold `directory`. With a pin (`pin`, by default the one registered for a store root; `null` for none) the directory held must be the pinned one,
+   * else this throws `StoreFileRefusedError`. A directory this process may write but not list cannot be opened: its names stay plain paths.
+   */
+  static openSync(directory: string, pin: StoreDirectoryPin | null | undefined = storeRootPin(directory)): HeldStoreDirectory {
+    let fd: number | undefined;
+    try { fd = openSync(directory, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0)); } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ELOOP" || (code === "ENOTDIR" && isLink(directory))) throw new StoreFileRefusedError("parent_is_symlink");
+      if (!cannotOpenDirectory(error)) throw error;
+    }
+    try {
+      const stats = fd === undefined ? pinStatSync(directory) : fstatSync(fd);
+      const identity = { dev: stats.dev, ino: stats.ino };
+      if (pin != null && !sameIdentity(identity, pin.identitySync())) throw new StoreFileRefusedError("outside_store_root");
+      return new HeldStoreDirectory(path.normalize(directory), identity, fd, fd === undefined ? undefined : procDirectory(fd));
+    } catch (error) {
+      if (fd !== undefined) closeSync(fd);
+      throw error;
+    }
+  }
+
+  /** Throw `StoreFileRefusedError` unless this is the directory `known` names, when the caller knows it. */
+  refuseOtherThan(known: StoreEntryIdentity | undefined): void {
+    if (known !== undefined && !sameIdentity(known, this.identity)) throw new StoreFileRefusedError("outside_store_root");
+  }
+
+  /** The path of `name` in this directory for a call made while it is held. */
+  entry(name: string): string {
+    return this.route === undefined ? path.join(this.directory, name) : `${this.route}/${name}`;
+  }
+
+  /** The descriptor, for an fsync of the directory; undefined when the directory could not be opened. */
+  get descriptor(): number | undefined { return this.fd; }
+
+  /** What `name` holds before a rename onto it (a link is not followed), for {@link refuseUnlandedSync}; undefined when there is no such entry. */
+  identityOfSync(name: string): StoreEntryIdentity | undefined {
+    const kept = this.keepNumber(name);
+    try { const stats = kept === undefined ? lstatSync(this.entry(name), { bigint: true }) : fstatSync(kept, { bigint: true }); return exactIdentity(stats); } catch { return undefined; }
+  }
+
+  /** Whether `name` is there for an open to find: a link whose target is gone is not. */
+  hasSync(name: string): boolean { return !this.isFileSync(name, undefined); }
+
+  /** The file {@link keepNumber} holds open. */
+  private kept: number | undefined;
+  /**
+   * By path on Linux: hold the file `name` open until the next call (without a name: hold none) or `closeSync`. A look by path knows a file by its number, and Linux file systems give the
+   * number of a file that is gone to the next new one, so another process that saves the same name would seem to have put the old file back. A number in
+   * use is not given away. Not on Windows, where an open file can stop the rename over it, and not on macOS; whether a number comes back at once there was
+   * not looked at.
+   */
+  keepNumber(name?: string): number | undefined {
+    const last = this.kept;
+    this.kept = undefined;
+    if (last !== undefined) try { closeSync(last); } catch { /* the descriptor is gone either way */ }
+    if (name !== undefined && this.route === undefined && process.platform === "linux") {
+      try { this.kept = openSync(this.entry(name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { /* not there, a link, or not readable: known by its number only */ }
+    }
+    return this.kept;
+  }
+
+  /** Throw `StoreFileRefusedError` unless the directory's path still names the directory held. */
+  refuseMovedSync(operation: StoreFileRefusedError["operation"] = "write"): void {
+    let current: StoreEntryIdentity | undefined;
+    try { current = pinStatSync(this.directory); } catch { current = undefined; }
+    if (current === undefined || !sameIdentity(current, this.identity)) throw new StoreFileRefusedError("outside_store_root", operation);
+  }
+
+  /** Throw `StoreFileRefusedError` unless `fd`, just opened as `name`, is a file of this directory: called before a byte is written. Returns its identity. */
+  verifyOpenedSync(fd: number, name: string): StoreEntryIdentity {
+    const opened = fstatSync(fd);
+    if (!this.holdsSync(name, opened)) throw new StoreFileRefusedError("outside_store_root");
+    return { dev: opened.dev, ino: opened.ino };
+  }
+
+  /** Whether `name` in this directory is the file `written`. By path, the path must name this directory before and after the lookup. */
+  holdsSync(name: string, written: StoreEntryIdentity): boolean {
+    try {
+      if (this.route === undefined) this.refuseMovedSync();
+      const found = entryIs(this.entry(name), written);
+      if (this.route === undefined) this.refuseMovedSync();
+      return found;
+    } catch { return false; }
+  }
+
+  /**
+   * After a rename onto `name`, which held `before`: by path, throw unless the name changed hands here. A writer that replaced the same name again since
+   * then is fine; a name that still holds the old file, or nothing at all, or another directory at the path means the rename landed in a directory
+   * swapped in. Through the descriptor a rename cannot leave this directory, whatever the name holds since.
+   */
+  refuseUnlandedSync(name: string, before: StoreEntryIdentity | undefined): void {
+    if (this.route !== undefined) return;
+    this.refuseMovedSync("replace");
+    let now: StoreEntryIdentity | undefined;
+    try { now = exactIdentity(lstatSync(this.entry(name), { bigint: true })); } catch { now = undefined; }
+    if (now === undefined || (before !== undefined && sameIdentity(now, before) && now.exactIno === before.exactIno)) throw new StoreFileRefusedError("outside_store_root", "replace");
+  }
+
+  /** After an open for reading, before a byte is read: by path, throw unless the path still names this directory (through the descriptor the open cannot leave it). */
+  refuseMovedReadSync(): void { if (this.route === undefined) this.refuseMovedSync("read"); }
+
+  /**
+   * Remove `name`, a file of this directory the caller found to be `known`. By path, a swap inside the unlink call can still take the other directory's
+   * file: the look after it finds the directory moved, or the file still here, and throws, so that such an erase is not reported as done.
+   */
+  unlinkSync(name: string, known: StoreEntryIdentity): void {
+    this.keepNumber(name);
+    this.refuseOpenedElsewhereSync(name, known);
+    unlinkSync(this.entry(name));
+    if (this.route !== undefined) return;
+    this.refuseMovedSync("erase");
+    const stillHere = this.isFileSync(name, known);
+    this.refuseMovedSync("erase");
+    if (stillHere) throw new StoreFileRefusedError("outside_store_root", "erase");
+  }
+
+  /**
+   * After an open of `name` that gave the file `opened`, or found none (undefined): by path, throw unless the name says the same here now. Through the
+   * descriptor an open cannot leave this directory, and a name that was replaced since is fine.
+   */
+  refuseOpenedElsewhereSync(name: string, opened: StoreEntryIdentity | undefined): void {
+    if (this.route !== undefined) return;
+    this.refuseMovedSync();
+    const same = this.isFileSync(name, opened);
+    this.refuseMovedSync();
+    if (!same) throw new StoreFileRefusedError("outside_store_root");
+  }
+
+  /** Whether `name` (a link is followed, as an open follows it) is the file `known`, or is not there when `known` is undefined. */
+  private isFileSync(name: string, known: StoreEntryIdentity | undefined): boolean {
+    let now: StoreEntryIdentity | undefined;
+    try { now = pinStatSync(this.entry(name)); } catch { now = undefined; }
+    return now === undefined || known === undefined ? now === known : sameIdentity(now, known);
+  }
+
+  /** `error` with this directory's path in place of the descriptor route. */
+  namedByPath(error: unknown): unknown { return namedByDirectory(error, this.route, this.directory); }
+
+  /** Close the descriptor. No call that used {@link entry} may still be running. */
+  closeSync(): void {
+    this.keepNumber();
+    const fd = this.fd;
+    this.fd = undefined;
+    if (fd !== undefined) try { closeSync(fd); } catch { /* the descriptor is gone either way */ }
+  }
+}
+
+/** Whether an open of a directory failed because this process or platform may not open it (its files may still be reachable by path). */
+function cannotOpenDirectory(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "EACCES" || code === "EPERM" || code === "EISDIR";
+}
+/** `statfs` types whose directories keep one creation time for life: ext2/3/4, XFS, Btrfs. An overlay is not one: it reports another time once the directory is copied up. */
+const FIXED_BIRTH_FILE_SYSTEMS: ReadonlySet<number> = new Set([0xef53, 0x58465342, 0x9123683e]);
+/**
+ * The creation time of the directory `fd` holds; undefined where it is not known to be fixed. Where Node cannot read creation times it reports the change
+ * time, which moves with every change: a time equal to the change time counts only once this process has read one that differs.
+ */
+let birthTimesRead = false;
+function directoryBirth(fd: number): bigint | undefined {
+  const route = procDirectory(fd);
+  if (route === undefined) return undefined;
+  try {
+    if (!FIXED_BIRTH_FILE_SYSTEMS.has(pinStatfsSync(`${route}/.`).type)) return undefined;
+    const { birthtimeNs, ctimeNs } = fstatSync(fd, { bigint: true });
+    if (birthtimeNs !== 0n && birthtimeNs !== ctimeNs) birthTimesRead = true;
+    return birthTimesRead && birthtimeNs !== 0n ? birthtimeNs : undefined;
+  } catch { return undefined; }
+}
+import { statfsSync as pinStatfsSync } from "node:fs";
+/** The `statfs` type of FUSE. Such a mount (sshfs and others) may give a directory another number once nothing holds it. */
+const FUSE_FILE_SYSTEM = 0x65735546;
+function numberIsPassing(fd: number, directory: string): boolean {
+  const route = procDirectory(fd);
+  try { return pinStatfsSync(route === undefined ? directory : `${route}/.`).type === FUSE_FILE_SYSTEM; } catch { return false; }
+}
+function isLink(entry: string): boolean {
+  try { return lstatSync(entry).isSymbolicLink(); } catch { return false; }
+}
+
+/** The directory of `target` with links resolved once, then held (a move or a removal beside a legacy name may sit in a linked directory). */
+function holdDirectoryOf(target: string): HeldStoreDirectory {
+  return HeldStoreDirectory.openSync(pinRealpathSync.native(path.dirname(target)));
+}
+
+/** Rename one store entry (a file moved aside, a rebuilt database): both names' directories are held first, so an exchange of a directory redirects neither. */
+export function renameStoreEntrySync(from: string, to: string): void {
+  const source = holdDirectoryOf(from);
+  try {
+    const target = holdDirectoryOf(to);
+    try {
+      const name = path.basename(to), before = target.identityOfSync(name);
+      renameSync(source.entry(path.basename(from)), target.entry(name));
+      target.refuseUnlandedSync(name, before);
+    } catch (error) { throw source.namedByPath(target.namedByPath(error)); } finally { target.closeSync(); }
+  } finally { source.closeSync(); }
+}
+
+/** `unlinkSync(target)` in its held directory: a link at the name is removed, not followed. */
+export function unlinkStoreEntrySync(target: string): void {
+  const held = holdDirectoryOf(target);
+  try { unlinkSync(held.entry(path.basename(target))); } catch (error) { throw held.namedByPath(error); } finally { held.closeSync(); }
+}
+import { realpathSync as pinRealpathSync } from "node:fs";
+
+/**
+ * The directory of `target`, held for one read, when the caller (`own`) or a store root pinned it; undefined for any other directory (the read goes by path). Throws a
+ * read refusal when the path names another directory now: the file there is another store's, and serving it, or merging it into the next save, would
+ * hand one store's records to the other. The caller opens `entry(name)`, calls `refuseMovedReadSync`, and closes the hold once the file is open.
+ */
+export function holdStoreRootForReadSync(target: string, own?: StoreDirectoryPin): HeldStoreDirectory | undefined {
+  const directory = path.dirname(target), pin = own ?? storeRootPin(directory);
+  if (pin === undefined) return undefined;
+  try { return HeldStoreDirectory.openSync(directory, pin); } catch (error) { throw error instanceof StoreFileRefusedError ? new StoreFileRefusedError(error.reason, "read") : error; }
+}
+
+// ---- a write in the directory an object other than a record store pinned (`pinned-store-file.ts`) ----
+/** What gives the pin for an options object of `writeFileExclusively`. Kept beside the object, so the public options stay as they are. */
+const WRITE_PINS = new WeakMap<object, () => StoreDirectoryPin>();
+/**
+ * Options that make `writeFileExclusively` write only in the directory the pin names, as `pinnedRoot` does for a record store's root. `take` returns the
+ * pin and marks it as used. It runs when the write starts, not here: a write waits for its turn, and a pin released meanwhile opens its directory again.
+ */
+export function pinnedWriteOptions(take: () => StoreDirectoryPin): { readonly pinnedRoot: true } {
+  const options = Object.freeze({ pinnedRoot: true as const });
+  WRITE_PINS.set(options, take);
+  return options;
+}
+/** Take the pin {@link pinnedWriteOptions} put with `options`, if any. */
+export function writePinOf(options: object): StoreDirectoryPin | undefined { return WRITE_PINS.get(options)?.(); }
+
+/**
+ * Throw `StoreFileRefusedError` when `own`, the root pin a store took when it was opened, is of another directory than the one at the path now. The pin
+ * registered for the path is the one of the store opened last, so without this a store opened over a new directory would lead the older ones there too.
+ */
+export function refuseReplacedRootSync(directory: string, own: StoreDirectoryPin | undefined, operation: StoreFileRefusedError["operation"]): void {
+  const last = ROOT_PINS.get(directory);
+  if (own === undefined || last === own) return;
+  const current = own.isCurrentSync();
+  own.release(); // outside the bounded set of held roots
+  if (!current) throw new StoreFileRefusedError("outside_store_root", operation);
+}

@@ -3856,7 +3856,7 @@ function readChatSetupAnswers(
       return { ok: false, reason: "answers_path_outside_workspace" };
     }
     const text = inline ? trimmed : readFileSync(source!, "utf8");
-    const parsed = JSON.parse(text) as unknown;
+    const parsed = parseJsonText(text);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { ok: false, reason: "answers JSON must be an object" };
     }
@@ -4083,7 +4083,7 @@ function compactChatConfig(input: {
     setup?: ChatSetupConfig;
   } = {
     backend: input.backend,
-    model: input.model,
+    ...(input.model !== CHAT_MODEL_PLACEHOLDER ? { model: input.model } : {}),
     maxRetries: input.maxRetries,
     plain: input.plain,
     learning: input.learning,
@@ -4218,3 +4218,5 @@ function indentSubsequentLines(value: string, indent: string): string {
     .map((line, index) => (index === 0 ? line : `${indent}${line}`))
     .join("\n");
 }
+import { CHAT_MODEL_PLACEHOLDER } from "./provider-catalog-data.js"; // appended so no line above moves
+import { parseJsonText } from "../json-file.js";

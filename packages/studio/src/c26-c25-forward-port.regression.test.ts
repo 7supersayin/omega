@@ -337,7 +337,7 @@ function launchCensus(rows: ReturnType<typeof productionSources>) {
   const builtinOwners = new Set<string>();
   const callers: string[] = [];
   const filtered: boolean[] = [];
-  const wrappers = new Set(["forkOwnScript", "execOwnShellScript", "spawnUserShellCommand", "spawnInCheckout", "runInCheckoutSync", "startInlineWorker"]);
+  const wrappers = new Set(["forkOwnScript", "execOwnShellScript", "spawnUserShellCommand", "spawnInCheckout", "runInCheckoutSync", "startInlineWorker", "startInlineProcess"]);
   for (const { name, parsed } of rows) {
     const aliases = new Map<string, string>();
     const variables = new Map<string, ts.Expression>();
@@ -368,7 +368,8 @@ function launchCensus(rows: ReturnType<typeof productionSources>) {
           callers.push(`${name}:${spelling}`);
           const options = node.arguments?.[3];
           const env = options === undefined ? undefined : property(options, "env");
-          filtered.push(env !== undefined && filteredEnv(env, variables));
+          // startInlineProcess takes no environment: it starts its process with none of this one's variables.
+          filtered.push(spelling === "startInlineProcess" || (env !== undefined && filteredEnv(env, variables)));
         }
       }
       ts.forEachChild(node, visit);
@@ -396,7 +397,11 @@ describe("C26 c25 Studio security forward-port", () => {
     const rows = productionSources();
     expect(rows.length).toBeGreaterThan(100);
     expect(rows.some((row) => row.name === "worker/spawn.ts")).toBe(true);
-    expect(launchCensus(rows)).toEqual({ builtinOwners: ["module-scope.ts"], callers: ["worker/spawn.ts:forkOwnScript"], filtered: [true] });
+    // runs/git-tracked-links.ts starts git, never JavaScript, and is pinned below. It is not in module-scope.ts, whose exports are public.
+    expect(launchCensus(rows)).toEqual({ builtinOwners: ["module-scope.ts", "runs/git-tracked-links.ts"], callers: ["experiments/pattern-check.ts:startInlineProcess", "worker/spawn.ts:forkOwnScript"], filtered: [true, true] });
+    const git = rows.find((row) => row.name === "runs/git-tracked-links.ts")!.parsed.text;
+    expect(git.match(/import .* from "node:child_process";/gu)).toEqual(['import { execFile } from "node:child_process";']);
+    expect([...git.matchAll(/\bexecFile\b(?!\s*\})(\s*\(\s*[^,]+,)?/gu)].map((start) => start[1]?.replace(/\s/gu, ""))).toEqual(['("git",']);
     // Populated negative controls: aliases and an unfiltered env must fail, not disappear from the census.
     const unfiltered = ts.createSourceFile("alternate.ts", 'import { forkOwnScript as launch } from "./module-scope.js"; launch(import.meta.url, "x", [], { env: process.env });', ts.ScriptTarget.Latest, true);
     expect(launchCensus([{ name: "alternate.ts", parsed: unfiltered }])).toEqual({ builtinOwners: [], callers: ["alternate.ts:forkOwnScript"], filtered: [false] });
@@ -406,9 +411,9 @@ describe("C26 c25 Studio security forward-port", () => {
 
   it("002 RED: manifest and retained session history feed core masking before replacement import", async () => {
     const { report, values } = await probe("history");
-    const manifestValues = [values.manifest, values.shadow, values.entry, values.removed, values.manifestSession];
+    // The shell's value of a variable that the project names is in use, and as secret as the project's own.
+    const manifestValues = [values.manifest, values.shadow, values.shell, values.entry, values.removed, values.manifestSession];
     expect(report.initial.atImport.registered).toEqual(expect.arrayContaining(manifestValues));
-    expect(report.initial.atImport.registered).not.toContain(values.shell);
     expect(report.initial.atImport.masked).toBe("import [redacted] end");
     expect(report.rotated?.control).toBe(true);
     expect(report.rotated?.atRun.env.C26_SESSION).toBeUndefined();
@@ -416,7 +421,8 @@ describe("C26 c25 Studio security forward-port", () => {
     expect(report.rotated?.atRun.masked).toBe("history [redacted] | [redacted] end");
     const next = replacement(report);
     expect(next.atImport.env.C26_MANIFEST).toBe(values.replacement);
-    expect(next.atImport.env.C26_SESSION).toBeUndefined();
+    // The session's value was taken back, so the project's own one counts again. It is masked like every other.
+    expect(next.atImport.env.C26_SESSION).toBe(values.manifestSession);
     expect(next.atImport.registered).toEqual(expect.arrayContaining([...manifestValues, values.first, values.second, values.replacement]));
     expect(next.atImport.masked).toBe("import [redacted] end");
     expect(next.atRun.masked).toBe("history [redacted] | [redacted] end");
@@ -436,7 +442,8 @@ describe("C26 c25 Studio security forward-port", () => {
     const next = replacement(report);
     expect(report.handshakeEntered).toBe(true);
     expect(next.atImport.env.C26_SESSION).toBe(values.last);
-    expect(next.atImport.env.C26_REMOVED).toBeUndefined();
+    // Taken back in the session: the project's own value.
+    expect(next.atImport.env.C26_REMOVED).toBe(values.removed);
     expect(report.handshakeEnvs).toBeGreaterThanOrEqual(2);
     expect(next.atImport.env.C26_POSTLOAD).toBeUndefined();
     expect(next.atRun.env.C26_POSTLOAD).toBe(values.postload);
@@ -449,7 +456,7 @@ describe("C26 c25 Studio security forward-port", () => {
     expect(report.rotated?.atRun.env.C26_SESSION).toBe(values.last);
     expect(report.synchronousNotification).toBe(true);
     expect(report.notifications).toHaveLength(2);
-    const manifestValues = [values.manifest, values.shadow, values.entry, values.removed, values.manifestSession];
+    const manifestValues = [values.manifest, values.shadow, values.shell, values.entry, values.removed, values.manifestSession];
     expect(new Set(report.notifications?.[0])).toEqual(new Set([...manifestValues, values.first]));
     expect(new Set(report.notifications?.[1])).toEqual(new Set([...manifestValues, values.first, values.second]));
   }, 60_000);

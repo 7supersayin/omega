@@ -1,5 +1,8 @@
 // A Studio boundary refusal reaches the bin as an error with a fixed message and its local paths in `details`. The
 // terminal shows the paths; crash telemetry, which reads name, message and stack only, carries none of them.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { boundaryRefusalDetailLines } from "./boundary-refusal-details.js";
 import { buildScrubbedCrashReport } from "./telemetry/crash-scrub.js";
@@ -72,6 +75,36 @@ describe("Studio boundary refusal: paths on the terminal, none in crash telemetr
     });
   }
 
+  it("names the folder that holds the project and its packages, as in a workspace, as the place to start", () => {
+    const next = (refusedFile: string, projectRoot: string) =>
+      boundaryRefusalDetailLines(remoteRefusal({ refusedFile, projectRoot, installedRuntimeDir: "/opt/omega" })).split("\n").at(-2);
+    expect(next("C:\\work\\shop\\node_modules\\zod\\index.js", "C:\\work\\shop\\agents")).toContain(
+      "Next: run omega dev in the folder that holds both (C:\\work\\shop) and name your module with --workflow",
+    );
+    expect(next("/srv/shop/node_modules/zod/index.js", "/srv/shop/agents")).toContain("(/srv/shop)");
+    const elsewhere = "  Next: copy the file, or install its package, into the project folder.";
+    expect(next("D:\\libs\\far.mjs", "C:\\work\\shop")).toBe(elsewhere);
+    expect(next("/libs/far.mjs", "/srv/shop")).toBe(elsewhere);
+  });
+
+  it("names the root folder of a repository as the place for the omega.studio.json", () => {
+    const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), "omega-refusal-advice-")));
+    try {
+      const project = path.join(root, "packages", "agent");
+      mkdirSync(project, { recursive: true });
+      const next = (refusedFile: string) =>
+        boundaryRefusalDetailLines(remoteRefusal({ refusedFile, projectRoot: project, installedRuntimeDir: "/opt/omega" })).split("\n").at(-2);
+      const neighbour = path.join(root, "packages", "shared", "index.ts");
+      expect(next(neighbour)).toContain(`in the folder that holds both (${path.join(root, "packages")})`);
+      writeFileSync(path.join(root, "package.json"), JSON.stringify({ workspaces: ["apps/*"] }));
+      const advice = `Next: put the omega.studio.json in the repository's root folder (${root}), name your module there by its path from that folder, and run omega dev there; or`;
+      expect(next(neighbour)).toContain(advice);
+      expect(next(path.join(root, "node_modules", "ms", "index.js"))).toContain(advice);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("says no project root was admitted yet for a refusal before the project loaded", () => {
     const lines = boundaryRefusalDetailLines(
       remoteRefusal({ refusedFile: "/srv/p/workflow.mjs", installedRuntimeDir: "/opt/omega" }),
@@ -89,4 +122,16 @@ describe("Studio boundary refusal: paths on the terminal, none in crash telemetr
     expect(boundaryRefusalDetailLines("text")).toBe("");
     expect(boundaryRefusalDetailLines(null)).toBe("");
   });
+
+it("names a locked Studio database on the terminal, and its path never reaches a crash report", () => {
+  const lockedFile = "/home/alice/clients/acme-payroll/.omega/studio/studio.sqlite";
+  const error = Object.assign(new Error("Another Omega process has this database open."), {
+    errcode: 5,
+    details: { lockedFile },
+  });
+  expect(boundaryRefusalDetailLines(error)).toBe(`  Locked file: ${lockedFile}\n`);
+  const report = JSON.stringify(buildScrubbedCrashReport(error, { homeDir: "/home/alice" }));
+  expect(report).not.toContain("acme-payroll");
+  expect(report).not.toContain("alice");
+});
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatReplyForFailedTurn, gatewayControllerArgs, gatewaySenderArgs, gatewaySessionId } from "./gateway-turn-policy.js";
+import { chatReplyForFailedTurn, gatewayControllerArgs, gatewayFreshSessionId, gatewaySenderArgs, gatewaySessionId } from "./gateway-turn-policy.js";
 
 describe("gateway session continuity", () => {
   it("names one stable session per platform and operator", () => {
@@ -13,6 +13,13 @@ describe("gateway session continuity", () => {
     expect(gatewayControllerArgs([...base, "--session", "mine"], "gateway-telegram-42")).toEqual([...base, "--session", "mine"]);
     expect(gatewayControllerArgs([...base, "--new-session"], "gateway-telegram-42")).toEqual(base);
   });
+
+  it("keeps a fresh run's session id when a runner is rebuilt", () => {
+    const base = ["--platform", "telegram", "--allow", "42"];
+    const fresh = gatewayFreshSessionId("gateway-telegram-42", "run-1");
+    expect(gatewayControllerArgs([...base, "--new-session"], "gateway-telegram-42", fresh))
+      .toEqual([...base, "--session", fresh]);
+  });
 });
 
 describe("what a failed turn sends to the chat", () => {
@@ -23,7 +30,7 @@ describe("what a failed turn sends to the chat", () => {
   it("keeps a classified failure's headline and leaves the raw details to the terminal", () => {
     const decorated = [
       "Message failed: couldn't reach the AI provider.",
-      "Fix: check your internet connection and resend.",
+      "Fix: check your internet connection, or start your local model server, and resend.",
       "details: fetch failed: connect ECONNREFUSED http://10.0.0.5:8080/v1/chat/completions"
     ].join("\n");
     const reply = chatReplyForFailedTurn(decorated);
@@ -49,7 +56,7 @@ describe("what a failed turn sends to the chat", () => {
 
 describe("withheld details and exact classified headlines", () => {
   it.each(["", "Details withheld.", "details: ", "details:    "])("never promises terminal details for %j", (tail) => {
-    const reply = `Message failed: couldn't reach the AI provider.\nFix: check your internet connection and resend.\n${tail}`;
+    const reply = `Message failed: couldn't reach the AI provider.\nFix: check your internet connection, or start your local model server, and resend.\n${tail}`;
     expect(chatReplyForFailedTurn(reply)).toEqual({ chat: "Message failed: couldn't reach the AI provider.", log: reply });
   });
 
@@ -76,10 +83,12 @@ const sharedFailureHeadlines = [
   { name: "network", headline: "Message failed: couldn't reach the AI provider." },
   { name: "interrupted", headline: "Message failed: the connection to the AI provider dropped before the answer finished." },
   { name: "server", headline: "Message failed: the AI provider had a server error." },
-  { name: "forbidden", headline: "Message failed: the AI provider refused access to this model." },
+  { name: "denied", headline: "Message failed: the AI provider refused access to this model." },
   { name: "unreadable", headline: "Message failed: the AI provider sent a response Omega could not read." },
   { name: "claude code", headline: "Message failed: Claude Code exited without an answer." },
   { name: "tool loop", headline: "Message stopped: the model kept calling tools and gave no answer." },
+  { name: "copilot", headline: "Message failed: GitHub gives this account no access to Copilot." },
+  { name: "forbidden", headline: "Message failed: the AI provider refused the key or the model, without a reason." },
   { name: "host refusal", headline: "Message failed: omega did not accept the draft answer, so it was withheld." },
   { name: "script declined", headline: "Message stopped: you declined the script, so it did not run and no computed answer was given." },
   { name: "unknown model", headline: "Message failed: that model isn't available." },

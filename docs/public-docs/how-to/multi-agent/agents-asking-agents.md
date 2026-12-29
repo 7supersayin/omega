@@ -47,7 +47,7 @@ An app made with `createOmega` is one workspace. Each agent that has another age
     name: "Travel Desk",
     description: "Knows each traveller's seat and train preferences.",
     instructions: "Answer from your notes.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     memory: { enabled: true, scopes: ["agent"] }, // (1)
     askPolicy: { from: ["trip-planner"] } // (2)
   });
@@ -162,7 +162,7 @@ In Studio, use [Ask limit: Send as new message](../../reference/ask-agent-tools.
 
 The asked agent's model calls count to the asking run's `spendBudget`, and each must fit the caller's budget left.
 
-When the asked agent stops at an approval a person must give, the approval reaches the app's `approveTool` with the asked agent as the running agent and `metadata.askedBy` naming the caller. A caller run with a durable `journal` stops at the ask call; resume it with its `pendingToolTurn` once the approval is given, and the asked agent continues its own pending turn. A caller run without a journal gets `ask_needs_approval`.
+When the asked agent needs a person's approval, it reaches the app's `approveTool` with the asked agent as the running agent and `metadata.askedBy` naming the caller. A caller run with a durable `journal` stops at the ask call; resume it with its `pendingToolTurn` once approved, and the asked agent continues its own pending turn without repeating calls that finished before the wait. A caller that cannot wait gets `ask_needs_approval`.
 
 ## If something goes wrong
 

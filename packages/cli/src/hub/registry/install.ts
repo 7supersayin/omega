@@ -98,7 +98,7 @@ export async function fetchIntoCache(ref: HubRef, io: RegistryFetchIo, options: 
   }
   const blocklist = refreshed.list;
   if (!options.gate.pass(blocklist, { refs: [refKey(ref)] }, formatRef({ publisher: ref.publisher, name: ref.name }))) return 1;
-  const resolved = await resolveVersion(io.client, ref, io.out, { env: io.env, action: options.action });
+  const resolved = await resolveVersion(io.client, ref, (text) => io.out(wrapOutside(text, terminalColumns())), { env: io.env, action: options.action });
   if (isRefused(resolved)) {
     io.out(`${resolved.message}\n`);
     return resolved.code;
@@ -137,7 +137,7 @@ export async function registryAdd(ref: HubRef, options: Omit<HubAddOptions, "loc
   const entry = catalogEntry(copy.root, copy.entryDir, copy.manifest);
   const source = { root: copy.root, hubDir: "hub", label, commit: resolved.meta.sourceCommit ?? "" };
   const lockFields = { commit: resolved.meta.sourceCommit ?? null, registry: io.client.registry, version: resolved.ref.version, digest: resolved.meta.digest, bundleSha256: resolved.meta.bundleSha256, tier: resolved.tier };
-  const run = `omega hub run ${formatRef({ publisher: resolved.ref.publisher, name: resolved.ref.name })}`;
+  const run = `omega hub run ${wordToCopy(formatRef({ publisher: resolved.ref.publisher, name: resolved.ref.name }), "REF")}`;
   const runHint = io.checkout ? run : `${run}, from an Omega checkout's CLI (running an entry needs the checkout's runner; this CLI has none)`;
   return addCommand(entry, source, io.checkout, { ...addOptions, lockFields, runHint }, io);
 }
@@ -181,16 +181,18 @@ export async function registryRun(ref: HubRef, options: HubRunOptions, io: Regis
   const { record, copy } = hit;
   const label = `hub:${record.ref}@${record.version}`;
   if (redigest(copy) !== record.digest) {
-    io.out(`The cached copy of ${label} changed since it was verified, so it was not run. Run omega hub add ${label} again to fetch a fresh copy.\n`);
+    io.out(`The cached copy of ${label} changed since it was verified, so it was not run. Run omega hub add ${wordToCopy(label, "REF")} again to fetch a fresh copy.\n`);
     return 1;
   }
   const blocklist = runBlocklist(io, action);
   if (!blocklist) return 1;
   if (!gate.pass(blocklist, { refs: [refKey(ref), record.ref], digest: record.digest, bundleSha256: record.bundleSha256 }, label)) return 1;
-  const question = record.tier === "official" ? undefined : `This runs ${label} by ${record.publisherName ?? record.ref.split("/")[0]} (${describeTier(record.tier)}: approved by a Future AGI maintainer, which is not a code audit) on your machine.${record.summary ? ` It says: ${record.summary}` : ""} Continue?`;
+  const question = record.tier === "official" ? undefined : `This runs ${label} by ${consentText(record.publisherName ?? record.ref.split("/")[0]!, CONSENT_NAME_MAX)} (${describeTier(record.tier)}: approved by a Future AGI maintainer, which is not a code audit) on your machine.${record.summary ? ` It says: ${consentText(record.summary)}` : ""} Continue?`;
   const checkout: HubCheckout = { ...io.checkout, repoRoot: copy.root, hubDir: path.join(copy.root, "hub") };
   return runEntry({ dir: copy.entryDir, label: `${label} (verified copy)` }, checkout, options, io, question);
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { maskCaughtErrorText, maskEchoedValue } from "../../environment-variable-name.js";
+import { CONSENT_NAME_MAX, consentText, terminalColumns, wrapOutside } from "../../consent-text.js";
+import { wordToCopy } from "../../copy-line.js";

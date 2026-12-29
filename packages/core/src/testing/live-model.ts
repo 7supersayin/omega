@@ -136,7 +136,7 @@ function buildLiveModel(spec: string, options: CreateLiveModelOptions): ModelPro
   const vendor = colon > 0 ? spec.slice(0, colon).toLowerCase() : "";
   const model = colon > 0 ? spec.slice(colon + 1).trim() : "";
   if (vendor === "" || model === "") {
-    throw new Error(`${asked}: name the model as <vendor>:<model>, such as openai:gpt-4o-mini.`);
+    throw new Error(`${asked}: name the model as <vendor>:<model>, such as openai:gpt-6-luna.`);
   }
   const bridge = options.toolResultImageBridge !== undefined ? { toolResultImageBridge: options.toolResultImageBridge } : {};
   // The Vertex provider is wrapped by createLiveModel's retry like any other: a refused token exchange or call is sent again.
@@ -233,7 +233,7 @@ function createVertexGeminiModel(
   }
   let serviceAccount: Partial<ServiceAccount> & { readonly project_id?: string };
   try {
-    serviceAccount = JSON.parse(readFileSync(env[source]!.trim(), "utf8")) as typeof serviceAccount;
+    serviceAccount = parseJsonOfFile(readFileSync(env[source]!.trim(), "utf8"), env[source]!.trim()) as typeof serviceAccount;
   } catch (error) {
     throw new Error(`${source} could not be read as a service-account key (${(error as Error).message}).`);
   }
@@ -254,3 +254,6 @@ function createVertexGeminiModel(
     ...bridge
   });
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { parseJsonOfFile } from "@omega/memory/json-fault";

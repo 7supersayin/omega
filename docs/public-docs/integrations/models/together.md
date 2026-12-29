@@ -150,7 +150,7 @@ OMEGA_LIVE_MATRIX=1 TOGETHER_API_KEY=<value> node --import tsx --test examples/d
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `providerDefaults` | `ProviderDefaultsOptOut` \| `false` | No | — | Opts out of the defaults a provider built from a model string turns on: `{ serverTools: false, serviceTier: false, promptCacheTtl: false, contextManagement: false, reasoningSummary: false }`. Each field is the provider option of the same name. Only `false` is accepted. `providerDefaults: false` turns every one of them off. `OMEGA_ANTHROPIC_SERVER_TOOLS=off` in the `env` (or the process environment) has the effect of `serverTools: false` for Anthropic models. |
+| `providerDefaults` | `ProviderDefaultsOptOut` \| `false` | No | — | Opts out of the defaults a provider built from a model string turns on: `{ serverTools: false, promptCacheTtl: false, contextManagement: false, reasoningSummary: false }`. Each field is the provider option of the same name and takes only `false`, and `serviceTier` also `"priority"`, which asks for OpenAI's faster, higher-priced tier; no tier is sent by default. `providerDefaults: false` turns every default off. `OMEGA_ANTHROPIC_SERVER_TOOLS=off` in the `env` (or the process environment) has the effect of `serverTools: false` for Anthropic models. |
 | `reasoningEffort` | `string` | No | — | The reasoning effort of every request this provider sends (for example `"low"`, `"medium"` or `"high"`), passed to the provider this builds: `reasoning: { effort }` for `openai:` models, `reasoning_effort` for `google:`, `gemini:`, `groq:`, `openrouter:`, `xai:`, `grok:`, `deepseek:` and `mistral:`. Every other prefix ignores it, as does a model the one-key gateway routes. An agent's `reasoningEffort` and a run's `modelSettings.reasoningEffort` win over it. On OpenAI's own API the reasoning summary (`reasoning.summary: "auto"`) follows it; `providerDefaults: { reasoningSummary: false }` leaves the summary out. A value that is not a non-empty string throws `TypeError`. |
 | `reasoningModel` | `boolean` | No | — | `true` when the `openai:` model reasons with no effort set: the request then asks for the reasoning summary on OpenAI's own API, and, with `store: false`, for the encrypted reasoning. See `StructuredResponsesOptions.reasoningModel`. Other prefixes ignore it. A value that is not `true` or `false` throws `TypeError`. |
 | `openRouter` | `ChatCompletionsCompatibleOptions["openRouter"]` | No | — | Native openrouter: controls require the direct route; gateway selection throws. Other vendors ignore them. |
@@ -172,13 +172,15 @@ OMEGA_LIVE_MATRIX=1 TOGETHER_API_KEY=<value> node --import tsx --test examples/d
 
 <!-- /fields -->
 
+`firstByteTimeoutMs` limits the wait for the first streamed answer byte and `streamIdleTimeoutMs` the silence between streamed answer bytes, both in milliseconds. A hosted endpoint gets 540 seconds to the first byte and 180 seconds of silence in the middle of an answer, and a local endpoint defaults each to 300 seconds; `0` turns a limit off. A run sends a stalled call once more before it fails. Set the limits higher for a slow model, or lower to give up sooner.
+
 `CreateProviderFromModelOptions.openRouter` is unset by default and configures provider selection and native model fallbacks only for direct `openrouter:` calls; leave it unset here, because this vendor ignores it rather than validating or applying it.
 
 `CreateProviderFromModelOptions.reasoningEffort` sets a default effort on `openai:` and supported built-in Chat Completions prefixes. `CreateProviderFromModelOptions.reasoningModel` marks an `openai:` model as a reasoning model even without an effort setting. Neither option configures this vendor. To request an effort from a model that supports it, set `reasoningEffort` on the agent or `modelSettings.reasoningEffort` on the run. If provider creation throws `TypeError` for either option, omit it for this vendor; a supplied effort must be a non-empty string and a supplied model flag must be a boolean.
 
 <details><summary>Source</summary>
 
-`packages/core/src/models.ts:6960-6977`, `packages/core/src/models.ts:7171-7173`, `packages/core/src/models.ts:7202-7214`.
+`packages/core/src/models.ts:6987-7004`, `packages/core/src/models.ts:7203-7205`, `packages/core/src/models.ts:7244-7256`.
 
 </details>
 
@@ -196,7 +198,7 @@ Reasoning effort, extra headers and fields Omega has no option for need `chatCom
 
 <details><summary>Source</summary>
 
-`providerDefaults` and catalog route construction: `packages/core/src/models.ts:6902-6923`, `packages/core/src/models.ts:7109-7157`, `packages/core/src/models.ts:9971-9975`, `packages/core/src/models.ts:10095-10117`. Responses-only option refusal: `packages/core/src/models.ts:7013-7033`, `packages/core/src/models.ts:7047-7049`, `packages/core/src/models.ts:7102-7104`.
+`providerDefaults` and catalog route construction: `packages/core/src/models.ts:6929-6950`, `packages/core/src/models.ts:7141-7189`, `packages/core/src/models.ts:10097-10101`, `packages/core/src/models.ts:10212-10234`. Responses-only option refusal: `packages/core/src/models.ts:7040-7060`, `packages/core/src/models.ts:7078-7080`, `packages/core/src/models.ts:7134-7136`.
 
 </details>
 

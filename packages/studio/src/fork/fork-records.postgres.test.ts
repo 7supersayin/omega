@@ -94,6 +94,20 @@ describe.skipIf(url === undefined || url === "")("run graphs, lineage and fork r
     expect(await other.policies.get("ordinary-copy")).toBeUndefined();
   });
 
+  it("a copied run goes on with the input it is given, and with its own otherwise", async () => {
+    const { store, other } = await open("input_copy");
+    for (const id of ["open", "ended"]) await store.index.start(started(id), undefined);
+    const input = { input: "hello", userId: "ada" };
+    await store.forks.copyThread({
+      thread: { id: "copied", entryId: "greet", name: "Copy", metadata: {}, createdAt: AT, updatedAt: AT },
+      originalThreadId: "thread-1", runs: [{ from: "open", to: "open-copy", input }, { from: "ended", to: "ended-copy" }],
+      rewrite: json => json, rewriteMetadata: metadata => metadata, lineageOf: from => ({ ...lineage(from), relation: "copy" }), entryId: "greet", at: AT
+    });
+    expect((await other.index.get("open-copy"))?.input).toEqual(input);
+    expect((await other.index.get("ended-copy"))?.input).toEqual((await other.index.get("ended"))?.input);
+    expect(store.forks.copiesTakeInput).toBe(true);
+  });
+
   it("a fork names its Idempotency-Key's run in the transaction that links it", async () => {
     const { store, other, pool } = await open("keyed");
     expect(await store.idempotency.begin("fork-key", "fingerprint")).toEqual({ kind: "new" });

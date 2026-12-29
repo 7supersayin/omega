@@ -87,10 +87,10 @@ describe("answerEvidence", () => {
   it("counts bridged MCP results for a generic MCP request", () => {
     const add = { name: "adder_add", ok: true, content: "SUM=5" };
     const mcpTools = (name: string) => name === "adder_add";
-    expect(answerEvidence("Use an MCP tool to add 2 and 3", "5", [add], [], mcpTools)).toBe(
+    expect(answerEvidence("Use an MCP tool to add 2 and 3", "5", [add], [], false, mcpTools)).toBe(
       "Tool ran · result received",
     );
-    expect(answerEvidence("Use the MCP server to add 2 and 3", "5", [add], [], mcpTools)).toBe(
+    expect(answerEvidence("Use the MCP server to add 2 and 3", "5", [add], [], false, mcpTools)).toBe(
       "Tool ran · result received",
     );
     expect(
@@ -99,6 +99,7 @@ describe("answerEvidence", () => {
         "5",
         [{ ...add, name: "file_read" }],
         [],
+        false,
         mcpTools,
       ),
     ).toContain("not run");
@@ -119,5 +120,38 @@ describe("answerEvidence", () => {
     expect(
       answerEvidence("fix it", `${answer}\n\n\`\`\`ts\nconst x = 2;\n\`\`\``, [shell], []),
     ).toContain("suggestion");
+  });
+});
+
+const NOTE = "Displayed code is a suggestion. No applied edits recorded.";
+const evidence = (answer: string): string => answerEvidence("show it", answer, [], []);
+
+describe("the note about code in an answer", () => {
+  it.each(["text", "txt", "plaintext", "markdown", "md", "Text"])(
+    "does not stand under a quotation fenced as %s",
+    (label) => {
+      expect(evidence(`The file says:\n\`\`\`${label}\nhello\n\`\`\`\nThat is all.`)).toBe("");
+      expect(evidence(`The file says:\n~~~${label}\nhello\n~~~`)).toBe("");
+    },
+  );
+
+  it.each([
+    ["a labelled block", "```ts\nconst answer = 42;\n```"],
+    ["a block without a label", "```\nconst answer = 42;\n```"],
+    ["an indented block", "1. Run:\n   ```sh\n   ls\n   ```"],
+    ["a diff without a fence", "diff --git a/a.ts b/a.ts\n-old\n+new"],
+    ["code after a quotation", "```text\nhello\n```\nChange it:\n```ts\nconst answer = 42;\n```"],
+  ])("stands under %s", (_name, answer) => {
+    expect(evidence(answer)).toBe(NOTE);
+  });
+
+  it("does not stand after a command: nobody knows whether the code is in a file already", () => {
+    const answer = "Fixed:\n```js\nexports.line = 1;\n```";
+    expect(answerEvidence("fix it", answer, [], [], true)).toBe("");
+    expect(answerEvidence("fix it", answer, [], ["src/price.js"], true)).toContain("Applied changes recorded in 1 file(s).");
+  });
+
+  it("reads a longer fence around quoted Markdown as one quotation", () => {
+    expect(evidence("````markdown\n# Title\n```ts\nconst quoted = 1;\n```\n````")).toBe("");
   });
 });

@@ -15,21 +15,30 @@
  * Silence is never shown as progress: when a model-bound phase has received nothing for
  * {@link QUIET_NOTICE_MS} the line says so ("no data for 18s"), and past {@link STALL_NOTICE_MS} it
  * turns to a warning with the action to take. A model call that has sent nothing to show for that
- * long is no longer called "thinking": the line says it is {@link WAITING_PHASE}. A running tool is not silence (a test suite is quiet
+ * long is no longer called "thinking": the line says it is {@link WAITING_PHASE}. Before the first word of an answer it
+ * says after {@link LATE_ANSWER_MS} who has not answered yet, or what Omega does itself before it asks. A running tool is not silence (a test suite is quiet
  * while it works), so tools get a "still running" note instead, after {@link SLOW_TOOL_NOTICE_MS}.
  */
+import type { QuickShellNoResult } from "./quick-shell-cancel.js";
 import type { TuiToolState } from "./types.js";
 import { reasoningStatusPhrase } from "./reasoning-status.js";
-import { salientToolDetail, toolDisplayName } from "./tool-format.js";
+import { screenToolName } from "./plain-screen.js";
+import { salientToolDetail } from "./tool-format.js";
+import type { ToolWait } from "../tool-wait.js";
+import type { AnswerWait } from "../own-wait.js";
 
 /** Spinner cadence for the activity line: 10 frames a second, the ceiling for TUI animation. */
 export const ACTIVITY_SPINNER_MS = 100;
+/** A message that has waited this long for the first word of its answer is told what it waits for. */
+export const LATE_ANSWER_MS = 5_000;
 /** A model-bound phase silent this long gets a calm "no data for N s" note. */
 export const QUIET_NOTICE_MS = 15_000;
 /** A model-bound phase silent this long turns into a warning that names the way out. */
 export const STALL_NOTICE_MS = 30_000;
 /** A tool running this long gets a "still running" note (tools are allowed to be quiet). */
 export const SLOW_TOOL_NOTICE_MS = 60_000;
+/** A tool whose own work has not started, or has ended without a result yet, says what it waits for after this long. */
+export const TOOL_WAIT_NOTICE_MS = 3_000;
 /** How long a provider failover stays named on the line after it happened. */
 export const FAILOVER_NOTICE_MS = 15_000;
 /** How long a one-off status notice (see {@link isStatusNotice}) rides along on the line. */
@@ -50,6 +59,10 @@ export interface ActivityTool {
 
 /** Everything {@link describeLiveActivity} needs; times are epoch milliseconds. */
 export interface LiveActivityInput {
+  /** What the model does, in the words of the running rows (run-block.ts): they stand in place of the phase and of "no data for". */
+  readonly aboutModel?: string;
+  /** The model has begun and nothing of its answer has come: a long silence is usual then, and no fault. */
+  readonly awaitsFirstWord?: boolean;
   readonly now: number;
   /** When this busy period started. */
   readonly busySince: number;
@@ -82,6 +95,12 @@ export interface LiveActivityInput {
   /** Override the quiet / stall thresholds (tests, and `OMEGA_TUI_STALL_NOTICE_MS`). */
   readonly quietAfterMs?: number;
   readonly stallAfterMs?: number;
+  /** What a running tool waits for while its own work does not run (`tool-wait.ts`). */
+  readonly toolWait?: ToolWait;
+  /** What stands between the message and the first word of its answer (own-wait.ts, held-request.ts). */
+  readonly answerWait?: AnswerWait;
+  /** What a silent local server does meanwhile ("the server is loading the model"): work to wait for, not a stall. */
+  readonly waitingFor?: string;
 }
 
 /** What the line renders; {@link fitLiveActivity} turns it into width-bounded segments. */
@@ -89,25 +108,28 @@ export interface LiveActivityView {
   readonly tone: ActivityTone;
   /** What it is doing: "thinking", "reading 3 files", "retrying in 4s". */
   readonly phase: string;
+  /** Thoughts of the model come right now: without them nobody can say that it thinks. */
+  readonly thinks?: true;
   /** A secondary detail: the reasoning summary, a retry's reason, the failover target. */
   readonly summary?: string;
   /** Silence or slowness, stated as a fact: "no data for 34s", "still running after 1m 02s". */
   readonly notice?: string;
   /** Elapsed time of the busy period: "12s", "1m 04s". */
   readonly elapsed: string;
+  /** {@link phase} says a time of its own: no second one stands beside it. */
+  readonly hasOwnTime?: true;
+  /** It thinks and has given no sign for a minute: the sign in front stands still, and nothing is called wrong. */
+  readonly rests?: true;
   /** Streamed output so far: "~1.2k tokens". */
   readonly counter?: string;
   /** The action available now. */
   readonly hint: string;
+  /** What {@link phase} waits for, when the answer is late, and since when. */
+  readonly answerWait?: AnswerWait;
 }
 
-/** `12s` · `1m 04s` · `1h 02m`. Negative and non-finite inputs read as `0s`. */
-export function formatActivityElapsed(ms: number): string {
-  const total = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
-  if (total < 60) return `${total}s`;
-  if (total < 3600) return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, "0")}s`;
-  return `${Math.floor(total / 3600)}h ${String(Math.floor((total % 3600) / 60)).padStart(2, "0")}m`;
-}
+import { formatActivityElapsed, hasOwnTime } from "./elapsed-words.js";
+export { formatActivityElapsed };
 
 /** Streamed characters as a token estimate (chars / 4): `~840 tokens` · `~1.2k tokens` · `~12k tokens`. */
 export function formatTokenEstimate(chars: number): string | undefined {
@@ -167,7 +189,7 @@ function toolPhrase(tool: ActivityTool): {
   readonly key: string;
   readonly phrase: (count: number) => string;
 } {
-  const display = toolDisplayName(tool.name);
+  const display = screenToolName(tool.name);
   const detail = salientToolDetail(tool.detail ?? "", 48);
   switch (display) {
     case "Read":
@@ -209,13 +231,18 @@ function toolPhrase(tool: ActivityTool): {
     case "Check plan":
       return { key: "plan", phrase: () => "planning tasks" };
     case "Run agents":
-    case "Agent status":
-      return { key: "agents", phrase: () => "running helper agents" };
+      return { key: "agents", phrase: () => "running agents" };
+    case "Run a script with agents":
+      return { key: "agents", phrase: () => "running a script with agents" };
     case "Remember":
     case "Recall":
     case "Forget":
       return { key: "memory", phrase: () => "checking memory" };
+    case "Tool search":
+      return { key: "tool-search", phrase: () => "looking for a tool" };
     default:
+      if (display.endsWith(" status")) return { key: "status", phrase: () => "checking its own state" };
+      if (/ background /u.test(display)) return { key: "background", phrase: () => "handling background work" };
       if (display.startsWith("Browser"))
         return { key: "browser", phrase: () => "using the browser" };
       if (display.startsWith("Team "))
@@ -268,6 +295,9 @@ export function parseRetryLabel(label: string): RetryWait | undefined {
   };
 }
 
+/** A wait for the provider's own limit (turn-retry.ts): `↻ The provider asks for a pause; trying again in 11.4s`. */
+const PAUSE_LABEL = /^↻ The (provider [^;]+); trying again in (\d+(?:\.\d+)?)s$/u;
+
 /** Core's stream-idle guard label (model-stream-stall.ts): a stalled stream sent once more. */
 const STREAM_STALL_LABEL = /^Model stream stalled; retrying/u;
 
@@ -278,7 +308,7 @@ export interface FailoverNotice {
   readonly reason: string;
 }
 
-const FAILOVER_RECEIPT = /^⇄ failover — (.+?) was (.+?); switched to (.+?), re-running this turn$/u;
+const FAILOVER_RECEIPT = /^⇄ failover — (.+?) was (.+?); switched to (.+?), re-running this turn(?: · .+)?$/u;
 
 /** Parse a failover receipt; undefined for any other message. */
 export function parseFailoverNotice(text: string): FailoverNotice | undefined {
@@ -300,8 +330,55 @@ export function turnFailureReason(text: string): string | undefined {
       .split("\n")
       .map((line) => line.trim())
       .find((line) => line.length > 0 && !TURN_FAILURE_CODE.test(line)) ?? "";
-  const reason = first.replace(/^(?:✗\s*)?Message failed:\s*/iu, "").replace(/[.:]\s*$/u, "");
+  const reason = first.replace(/^(?:✗\s*)?(?:Message failed|Not finished):\s*/iu, "").replace(/[.:]\s*$/u, "");
   return reason.length > 0 ? clip(reason, 72) : "the turn could not finish";
+}
+
+/**
+ * What a command that asks a model prints when it has no result, as text and as `--json`: the first
+ * sentence of the reason in the card, or the words the line says instead.
+ */
+const NO_RESULT: readonly (readonly [command: string, card: RegExp, reason?: string])[] = [
+  ["/btw", /^\s*Side question failed: (.+?)(?:\. .*|\.)?(?:\n|$)/u],
+  ["/btw", /^\{"sideAnswer":\{.*"ok":false/u, "no answer"],
+  ["/plan", /^ *⚠ could not draft a plan: (?:Not finished: )?(.+?)(?:\. .*|\.)?$/mu],
+  [
+    "/plan",
+    /^ *⚠ I couldn't turn that into a runnable plan|^\{"plan":"(?:error|unparseable)"/mu,
+    "no runnable plan",
+  ],
+  [
+    "/plan",
+    /^ *plan \w+ ·.* [1-9]\d* failed|^\{"planExecution":\{.*"status":"failed"/mu,
+    "a step of the plan failed",
+  ],
+  // A step that went round in a circle after a call in it was not approved is `denied`, and says that it is not finished.
+  [
+    "/plan",
+    /^(?: *✗ step \d+ denied — |\{"planExecution":\{.*"status":"denied","detail":")Not finished: the last steps brought nothing new/mu,
+    "a step of the plan is not finished",
+  ],
+];
+
+/** The command a status label names: `running /delegate`, also with its last output line behind it. */
+export function commandOfLabel(label: string): string | undefined {
+  return /^running (\/\S+)/u.exec(label.trim())?.[1];
+}
+
+/** The one-line reason when `text` is the message in which `command` says that it failed, else undefined. */
+export function commandFailureReason(text: string, command: string): string | undefined {
+  const [heading = "", cause = "", ...rest] = text.split("\n");
+  // The card of slash-failure-copy.ts: the command and the code, the cause, the next step. Not every card has a cause.
+  if (heading.startsWith(`${command} `) && heading.endsWith("[TUI-COMMAND-001]")) {
+    const said = rest.length === 0 ? "" : cause.replace(/^Message failed(?::\s*|\.$)/u, "");
+    const reason = said || (/^Provider: (.+)$/mu.exec(text)?.[1] ?? "");
+    return clip(reason.replace(/[.:]\s*$/u, ""), 72) || "the command could not finish";
+  }
+  for (const [name, card, reason] of NO_RESULT) {
+    const found = name === command.toLowerCase() ? card.exec(text) : null;
+    if (found !== null) return reason ?? clip(found[1]!, 72);
+  }
+  return undefined;
 }
 
 /**
@@ -313,6 +390,9 @@ export function turnFailureReason(text: string): string | undefined {
 export function isStatusNotice(label: string): boolean {
   return /^sleep-inhibitor: /u.test(label.trim());
 }
+
+/** What the line shows for that note: what it means for the person, short enough to stay whole at 80 columns. */
+export const SLEEP_NOTICE = "this machine may go to sleep";
 
 /** Labels that only say "busy" — the line replaces them with what the stream shows. */
 const GENERIC_BUSY_LABELS = new Set([
@@ -344,8 +424,11 @@ export const WAITING_PHASE = "waiting for provider";
 
 /** The hint shown on a normal busy line. Kept verbatim: tests and docs name it. */
 export const INTERRUPT_HINT = "esc to interrupt";
-/** The hint over a stalled stream: stop, then ↑ recalls the message to send it again. */
-export const STALLED_HINT = "esc to stop · ↑ to resend";
+/** The hint over a stalled stream. Both keys in order: a message sent again without Esc is a second question. */
+export const STALLED_HINT = "esc to stop, then ↑ to resend";
+/** Quiet waiting sentence shown after 3 minutes of pre-answer silence. */
+const LONG_THOUGHT_ADVICE_MS = 180_000;
+const LONG_THOUGHT_ADVICE = "A long thought can take minutes. Esc stops.";
 
 /** Decide what the activity line says right now. Pure; call it on every tick with the current time. */
 export function describeLiveActivity(input: LiveActivityInput): LiveActivityView {
@@ -360,10 +443,29 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
     input.failover !== undefined && now - input.failover.at < FAILOVER_NOTICE_MS
       ? `switched to ${clip(input.failover.to, 32)} (${input.failover.from} ${input.failover.reason})`
       : input.statusNotice !== undefined && now - input.statusNotice.at < STATUS_NOTICE_MS
-        ? input.statusNotice.text
+        ? SLEEP_NOTICE
         : undefined;
 
-  // 1. A retry or reconnect wait: count it down from when the label appeared.
+  // The next try is under way: how that one goes says more than how the last one ended.
+  if (input.aboutModel !== undefined && input.waitingFor === undefined && /, try \d+\b/u.test(input.aboutModel) && !GENERIC_BUSY_LABELS.has(label.toLowerCase()) && isAboutTries(label)) {
+    const quietTry = Math.max(0, now - input.lastDataAt);
+    const isDead = input.awaitsFirstWord !== true && hasOwnTime(input.aboutModel) && quietTry >= stallAfter;
+    const isLongWait = !isDead && !input.answerStreaming && !hasOwnTime(input.aboutModel) && quietTry >= LONG_THOUGHT_ADVICE_MS;
+    return {
+      ...base,
+      tone: isDead ? "stalled" : "quiet",
+      phase: input.aboutModel,
+      ...ownTime(input.aboutModel),
+      ...(resting(input.aboutModel).rests === true || (!isDead && quietTry >= 60_000) ? { rests: true as const } : {}),
+      hint: isDead ? STALLED_HINT : isLongWait ? LONG_THOUGHT_ADVICE : INTERRUPT_HINT,
+    };
+  }
+
+  // 1. A service that cannot be reached is named, while the next try is waited for and while it runs.
+  if (input.answerWait?.kind === "failed" && input.waitingFor === undefined)
+    return { ...base, answerWait: input.answerWait, tone: "retry", phase: input.answerWait.text, hint: "esc to cancel" };
+
+  // A retry or reconnect wait: count it down from when the label appeared.
   const retry = parseRetryLabel(label);
   if (retry !== undefined) {
     const remaining = retry.delayMs - Math.max(0, now - input.labelSince);
@@ -377,12 +479,33 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
       hint: "esc to cancel",
     };
   }
+  const pause = PAUSE_LABEL.exec(label);
+  if (pause !== null) {
+    const remaining = Number(pause[2]) * 1000 - Math.max(0, now - input.labelSince);
+    return {
+      ...base,
+      tone: "retry",
+      // The time comes first: a narrow screen drops the rest.
+      phase: `trying again ${remaining > 0 ? `in ${Math.max(1, Math.ceil(remaining / 1000))} s` : "now"}`,
+      summary: `the ${pause[1]}`,
+      hint: "esc to stop",
+    };
+  }
   if (STREAM_STALL_LABEL.test(label)) {
     return {
       ...base,
       tone: "retry",
       phase: "stream stalled · sending again",
       summary: "the provider went quiet",
+      hint: INTERRUPT_HINT,
+    };
+  }
+  if (label.endsWith("replacing the cut-off reply")) {
+    return {
+      ...base,
+      tone: "retry",
+      phase: "reconnecting now",
+      summary: "the line dropped",
       hint: INTERRUPT_HINT,
     };
   }
@@ -399,20 +522,22 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
   const toolPhraseNow = runningToolsPhrase(input.tools);
   if (toolPhraseNow !== undefined) {
     const runFor = input.oldestToolSince !== undefined ? now - input.oldestToolSince : 0;
-    const slow = runFor >= SLOW_TOOL_NOTICE_MS;
+    const wait = runFor >= TOOL_WAIT_NOTICE_MS && input.toolWait !== undefined && now - input.toolWait.since >= 1_000 ? input.toolWait.what : undefined;
+    const slow = runFor >= SLOW_TOOL_NOTICE_MS || wait !== undefined;
     return {
       ...base,
       tone: slow ? "slow" : "working",
       phase: toolPhraseNow,
       ...(failoverSummary !== undefined ? { summary: failoverSummary } : {}),
-      ...(slow ? { notice: `still running after ${formatActivityElapsed(runFor)}` } : {}),
+      ...(slow ? { notice: wait ?? `still running after ${formatActivityElapsed(runFor)}` } : {}),
       hint: INTERRUPT_HINT,
     };
   }
 
   // 3. Not waiting on a model: a command, a `!` shell, start-up. Its label is the phase, and silence
-  //    is expected (a command prints when it prints).
-  if (isNonModelLabel(label)) {
+  //    is expected (a command prints when it prints). At start-up it can be said what takes so long.
+  const late = lateAnswer(input, Math.min(LATE_ANSWER_MS, quietAfter));
+  if (isNonModelLabel(label) && !(late?.kind === "own" && /^starting$/iu.test(label))) {
     return {
       ...base,
       tone: "working",
@@ -446,18 +571,52 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
     (reasoningNow && !input.answerStreaming && (generic || labelIsReasoning)
       ? thinkingPhrase
       : undefined);
+  const thinks = !input.answerStreaming && (reasoningNow || input.thinkingStreaming === true);
   const quiet = Math.max(0, now - input.lastDataAt);
   // Silence under a label that only says "busy", with no reasoning or answer to show, is a wait on
   // the provider, not thinking anyone can see. A specific pass label keeps its name.
-  const shownPhase =
-    quiet >= quietAfter && (generic || labelIsReasoning) && !reasoningNow && !input.answerStreaming
-      ? WAITING_PHASE
+  const shownPhase = late !== undefined && (generic || labelIsReasoning || late.kind === "own") ? late.text :
+    (quiet >= quietAfter || input.waitingFor !== undefined) && (generic || labelIsReasoning) && !reasoningNow && !input.answerStreaming
+      ? input.waitingFor ?? WAITING_PHASE
       : phase;
-  if (quiet >= stallAfter) {
+  // Omega's own work and a provider that shows it is there are something to wait for, not a stall.
+  const isSilent = input.waitingFor === undefined && input.awaitsFirstWord !== true && (late === undefined || late.kind === "silent");
+  const wait = late !== undefined ? { answerWait: late } : {};
+  if (input.aboutModel !== undefined && input.waitingFor === undefined && (generic || labelIsReasoning) && late?.kind !== "own") {
+    const hasEmbeddedTime = hasOwnTime(input.aboutModel);
+    if (!input.answerStreaming && !hasEmbeddedTime) {
+      const isLongWait = quiet >= LONG_THOUGHT_ADVICE_MS;
+      const rests = resting(input.aboutModel).rests === true || quiet >= 60_000;
+      return {
+        ...base,
+        ...wait,
+        tone: failoverSummary !== undefined ? "retry" : rests ? "quiet" : "working",
+        phase: input.aboutModel,
+        ...(rests ? { rests: true as const } : {}),
+        ...(thinks ? { thinks } : {}),
+        ...(summary !== undefined ? { summary } : {}),
+        hint: isLongWait ? LONG_THOUGHT_ADVICE : INTERRUPT_HINT,
+      };
+    }
     return {
       ...base,
+      ...wait,
+      tone: quiet >= stallAfter && isSilent ? "stalled" : quiet >= quietAfter && isSilent ? "quiet" : failoverSummary !== undefined ? "retry" : "working",
+      phase: input.aboutModel,
+      ...ownTime(input.aboutModel),
+      ...resting(input.aboutModel),
+      ...(thinks ? { thinks } : {}),
+      ...(summary !== undefined ? { summary } : {}),
+      hint: quiet >= stallAfter && isSilent ? STALLED_HINT : INTERRUPT_HINT,
+    };
+  }
+  if (quiet >= stallAfter && isSilent) {
+    return {
+      ...base,
+      ...wait,
       tone: "stalled",
       phase: shownPhase,
+      ...(thinks ? { thinks } : {}),
       ...(summary !== undefined ? { summary } : {}),
       notice: `no data for ${formatActivityElapsed(quiet)}`,
       hint: STALLED_HINT,
@@ -465,12 +624,34 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
   }
   return {
     ...base,
+    ...wait,
     tone: quiet >= quietAfter ? "quiet" : failoverSummary !== undefined ? "retry" : "working",
     phase: shownPhase,
+    ...(thinks ? { thinks } : {}),
     ...(summary !== undefined ? { summary } : {}),
-    ...(quiet >= quietAfter ? { notice: `no data for ${formatActivityElapsed(quiet)}` } : {}),
+    ...(quiet >= quietAfter && isSilent ? { notice: `no data for ${formatActivityElapsed(quiet)}` } : {}),
     hint: INTERRUPT_HINT,
   };
+}
+
+/** A label that says nothing but "busy", or that a try failed. Omega's own work under another label is told as before. */
+const isAboutTries = (label: string): boolean =>
+  GENERIC_BUSY_LABELS.has(label.toLowerCase()) ||
+  parseRetryLabel(label) !== undefined ||
+  PAUSE_LABEL.test(label) ||
+  STREAM_STALL_LABEL.test(label) ||
+  label.endsWith("replacing the cut-off reply") ||
+  label === "recovering after provider error";
+
+const resting = (words: string): Pick<LiveActivityView, "rests"> => (/, no sign for \d/u.test(words) ? { rests: true } : {});
+const ownTime = (words: string): Pick<LiveActivityView, "hasOwnTime"> => (hasOwnTime(words) ? { hasOwnTime: true } : {});
+
+/** What the first word waits for, once that is long. Omega's own work counts from the message on, a request from when it went out. */
+function lateAnswer(input: LiveActivityInput, after: number): AnswerWait | undefined {
+  const wait = input.waitingFor === undefined ? input.answerWait : undefined;
+  if (wait === undefined) return undefined;
+  const from = wait.kind === "own" ? Math.min(wait.since, input.lastDataAt) : wait.since;
+  return input.now - from >= after ? wait : undefined;
 }
 
 /** One painted piece of the line, with the role that picks its colour. */
@@ -482,8 +663,8 @@ export interface ActivitySegment {
 /**
  * Lay the view out in at most `columns - 3` cells (the glyph and its space take two, and one is spare
  * so a terminal never wraps). Pieces give way in order of importance: the token counter first, then
- * the summary (clipped while 12 cells of it still fit, else dropped), then the hint (a calm line drops
- * it; a stall keeps a short "esc to stop"), then the phase is clipped, and a stall gives up its elapsed
+ * the summary (clipped while 12 cells of it still fit, else dropped), then the hint (it becomes a short
+ * "esc to stop"; a calm line drops that too, a stall keeps it), then the phase is clipped, and a stall gives up its elapsed
  * time before its "no data for N s" notice is clipped. A stall keeps its notice and its way out longest.
  */
 export function fitLiveActivity(
@@ -496,7 +677,7 @@ export function fitLiveActivity(
   let phase = plainLine(view.phase);
   let summary = view.summary !== undefined ? plainLine(view.summary) : undefined;
   let notice = view.notice !== undefined ? plainLine(view.notice) : undefined;
-  let elapsed: string | undefined = view.elapsed;
+  let elapsed: string | undefined = view.hasOwnTime === true ? undefined : view.elapsed;
   let counter = view.counter;
   let hint: string | undefined = view.hint;
   const build = (): ActivitySegment[] => {
@@ -514,7 +695,8 @@ export function fitLiveActivity(
     const keep = cells(summary) - over();
     summary = keep >= 12 ? clip(summary, keep) : undefined;
   }
-  if (over() > 0 && hint !== undefined) hint = urgent ? "esc to stop" : undefined;
+  if (over() > 0 && hint !== undefined) hint = "esc to stop";
+  if (over() > 0 && !urgent && view.hasOwnTime !== true) hint = undefined;
   if (over() > 0 && urgent) elapsed = undefined;
   if (over() > 0) phase = clip(phase, Math.max(4, cells(phase) - over()));
   if (over() > 0 && notice !== undefined)
@@ -529,21 +711,29 @@ export interface TurnSettle {
   readonly elapsedMs: number;
   readonly tools: number;
   readonly outputChars: number;
+  /** `3 not run, 1 failed`. */
+  readonly leftOpen?: string;
   readonly reason?: string;
+  /** The period was one `!` line that did not run, and how it ended. */
+  readonly noResult?: QuickShellNoResult;
 }
 
 /**
  * The status-bar line a settled busy period leaves behind until the next one starts:
  * `✓ done in 12s · 3 tools · ~1.2k tokens` · `✗ failed after 4s — rate limited` · `■ interrupted after 9s`.
+ * Without `counts` it says no number of tokens.
  */
-export function formatTurnSettle(settle: TurnSettle): string {
+export function formatTurnSettle(settle: TurnSettle, counts = true): string {
   const took = formatActivityElapsed(settle.elapsedMs);
   if (settle.outcome === "interrupted") return `■ interrupted after ${took}`;
+  if (settle.noResult !== undefined)
+    return `✗ ${settle.noResult}${settle.noResult === "command failed" ? "" : ": the command did not run"}`;
   if (settle.outcome === "failed")
     return `✗ failed after ${took}${settle.reason !== undefined ? ` — ${settle.reason}` : ""}`;
   const parts = [`✓ done in ${took}`];
   if (settle.tools > 0) parts.push(plural(settle.tools, "tool"));
-  const tokens = formatTokenEstimate(settle.outputChars);
+  if (settle.leftOpen !== undefined) parts.push(settle.leftOpen);
+  const tokens = counts ? formatTokenEstimate(settle.outputChars) : undefined;
   if (tokens !== undefined) parts.push(tokens);
   return parts.join(" · ");
 }

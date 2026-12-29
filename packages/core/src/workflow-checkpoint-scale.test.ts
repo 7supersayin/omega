@@ -13,7 +13,7 @@ import {
   decodeWorkflowCheckpoints
 } from "./workflow-checkpoint-delta.js";
 import { EchoModelProvider, ToolRegistry, createOmega, defineTool } from "./index.js";
-import type { AgentWorkflow } from "./workflow.js";
+import type { AgentWorkflow, AgentWorkflowCheckpoint } from "./workflow.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -121,6 +121,38 @@ describe("workflow thread checkpointer — incremental delta checkpointing, rete
     const latest = history[0]!;
     expect(Array.isArray(latest.state.steps)).toBe(true);
     expect((latest.state.steps as unknown[]).length).toBeGreaterThanOrEqual(20);
+  });
+
+  it("gives no checkpoint the input of an earlier one", () => {
+    const saved = [{ input: "first" }, { input: "first" }, {}, {}, { input: null }, {}].map((input, superstep) => ({
+      id: `c${superstep}`,
+      phase: "after_superstep" as const,
+      superstep,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      completedNodeIds: [],
+      scheduledNodeIds: [],
+      matchedEdgeIds: [],
+      nextNodeIds: [],
+      state: { ...input, nodes: { a: superstep }, steps: [] }
+    }));
+    expect(decodeWorkflowCheckpoints(JSON.parse(JSON.stringify(compressWorkflowCheckpoints(saved))))).toEqual(saved);
+  });
+
+  it("does not restore a removed input on later checkpoints", () => {
+    const checkpoint = (superstep: number, state: AgentWorkflowCheckpoint["state"]): AgentWorkflowCheckpoint => ({
+      id: String(superstep), phase: "after_superstep", superstep, createdAt: "2026-01-01T00:00:00Z",
+      completedNodeIds: [], scheduledNodeIds: [], matchedEdgeIds: [], nextNodeIds: [],
+      state: { nodes: {}, steps: [], ...state }
+    });
+    const history = [
+      checkpoint(0, { input: "first" }),
+      checkpoint(1, {}),
+      checkpoint(2, {}),
+      checkpoint(3, { input: null }),
+      checkpoint(4, { input: null })
+    ];
+    const stored = JSON.stringify(compressWorkflowCheckpoints(history));
+    expect(decodeWorkflowCheckpoints(JSON.parse(stored))).toStrictEqual(history);
   });
 
   it("round-trips delta compression and transparently reads legacy uncompressed checkpoint files", async () => {

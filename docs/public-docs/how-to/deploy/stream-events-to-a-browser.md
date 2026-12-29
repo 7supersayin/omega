@@ -31,8 +31,9 @@ The live test serves the page's SSE writer and runs its `ask()` and `readEvents(
 <!-- steps -->
 ### Open an event stream
 
-<!-- include: examples/docs/how-to/deploy/hd/stream-events-to-a-browser.ts#L3-L27 -->
+<!-- include: examples/docs/how-to/deploy/hd/stream-events-to-a-browser.ts#L3-L28 -->
 ```ts
+import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
@@ -66,7 +67,7 @@ export function openEventStream(res: ServerResponse): Send {
 
 ### Run the agent and forward what it does
 
-<!-- include: examples/docs/how-to/deploy/hd/stream-events-to-a-browser.ts#L29-L58 -->
+<!-- include: examples/docs/how-to/deploy/hd/stream-events-to-a-browser.ts#L30-L59 -->
 ```ts
 // Step 2: run the agent and forward what it does.
 const getWeather = tool({
@@ -79,7 +80,7 @@ const getWeather = tool({
 export const weatherHelper = agent({
   name: "Weather helper",
   instructions: "Call get_weather, then answer in one sentence.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: [getWeather]
 });
 
@@ -108,7 +109,7 @@ export async function streamAnswer(message: string, send: Send, signal: AbortSig
 
 ### Serve it
 
-<!-- include: examples/docs/how-to/deploy/hd/stream-events-to-a-browser.ts#L60-L101 -->
+<!-- include: examples/docs/how-to/deploy/hd/stream-events-to-a-browser.ts#L61-L109 -->
 ```ts
 // Step 3: serve it.
 async function readMessage(req: IncomingMessage): Promise<string | undefined> {
@@ -128,19 +129,26 @@ async function readMessage(req: IncomingMessage): Promise<string | undefined> {
   }
 }
 
+export const PAGE_ORIGINS = ["http://127.0.0.1:3000", "http://localhost:3000"]; // where your page is served from
+
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
+
 export function createStreamingServer(): Server {
   return createServer(async (req, res) => {
+    const { origin } = req.headers;
+    if (origin !== undefined && !PAGE_ORIGINS.includes(origin)) return void res.writeHead(403).end(); // (1)
     if (req.method !== "POST" || req.url !== "/chat") return void res.writeHead(404).end();
     const message = await readMessage(req);
-    if (message === undefined) return void res.writeHead(400).end(); // (1)
+    if (message === undefined) return void res.writeHead(400).end(); // (2)
     const send = openEventStream(res);
     const caller = new AbortController();
-    res.on("close", () => caller.abort()); // (2)
+    res.on("close", () => caller.abort()); // (3)
     try {
       await streamAnswer(message, send, caller.signal);
     } catch (error) {
       console.error(error);
-      if (!caller.signal.aborted) send("error", { message: "The agent could not answer." }); // (3)
+      if (!caller.signal.aborted) send("error", { message: "The agent could not answer." }); // (4)
     }
     res.end();
   });
@@ -155,13 +163,14 @@ export async function main(port = 3000) {
 ```
 
 <!-- annotations -->
-1. A bad request is refused with 400 before the stream opens: once the 200 is sent, the status cannot change.
-2. When the page closes the connection, the run is aborted.
-3. After the stream has opened, an error can only arrive as an event. The page gets a fixed message; the cause stays in the server's log.
+1. Browsers send the calling page's `Origin`, so another site cannot start a run.
+2. A bad request is refused with 400 before the stream opens: once the 200 is sent, the status cannot change.
+3. When the page closes the connection, the run is aborted.
+4. After the stream has opened, an error can only arrive as an event. The page gets a fixed message; the cause stays in the server's log.
 
 ### Read the stream in the page
 
-<!-- include: examples/docs/how-to/deploy/hd/stream-events-to-a-browser.ts#L103-L129 -->
+<!-- include: examples/docs/how-to/deploy/hd/stream-events-to-a-browser.ts#L111-L137 -->
 ```ts
 // Step 4: read the stream in the browser. This runs in a browser and in Node alike.
 export async function* readEvents(response: Response) {
@@ -200,7 +209,7 @@ export async function ask(url: string, message: string, onEvent: Send) {
 
 <details><summary>Source</summary>
 
-Live provider events: `packages/core/src/runtime.ts:9636-9668`. Hold selection and terminal publication: `packages/core/src/runtime.ts:5603-5606`, `packages/core/src/runtime.ts:9753-9755`. Request cancellation: `packages/core/src/runtime.ts:1438`, `packages/core/src/runtime.ts:2762-2763`. Stream summaries retain argument keys and content summaries (`packages/core/src/streaming.ts:394-445`, `packages/core/src/streaming.ts:488-501`). See [Publication after checks](../../components/streaming.md#publication-after-checks).
+Live provider events: `packages/core/src/runtime.ts:9813-9845`. Hold selection and terminal publication: `packages/core/src/runtime.ts:5670-5673`, `packages/core/src/runtime.ts:9931-9933`. Request cancellation: `packages/core/src/runtime.ts:1440`, `packages/core/src/runtime.ts:2769-2770`. Stream summaries retain argument keys and content summaries (`packages/core/src/streaming.ts:399-450`, `packages/core/src/streaming.ts:493-506`). See [Publication after checks](../../components/streaming.md#publication-after-checks).
 
 </details>
 
@@ -229,14 +238,14 @@ The `tool` event comes from the first model call; the second call streams the an
 <!-- tab: Stream a workflow -->
 A workflow run reports steps, not text. Pass `onEvent` to `app.runWorkflow`, and send each event as JSON:
 
-<!-- include: examples/docs/how-to/deploy/hd/stream-events-to-a-browser.ts#L131-L158 -->
+<!-- include: examples/docs/how-to/deploy/hd/stream-events-to-a-browser.ts#L139-L166 -->
 ```ts
 // Variation: stream a workflow run instead of one agent.
 const writer = {
   id: "writer",
   name: "Writer",
   instructions: "Reply to the customer in one sentence.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: []
 };
 
@@ -250,7 +259,7 @@ export const orderReply = defineWorkflow({
 });
 
 export async function streamWorkflow(orderId: string, send: Send) {
-  const app = createOmega({ providers: [createProviderFromModel("openai:gpt-4o-mini")] });
+  const app = createOmega({ providers: [createProviderFromModel("openai:gpt-6-luna")] });
   const run = await app.runWorkflow(orderReply, { orderId }, {
     onEvent: (event) => {
       if (event.kind === "workflow.model.stream") return; // (1)
@@ -270,7 +279,7 @@ The page receives `workflow.started` first and `workflow.finished` last, then yo
 
 <details><summary>Source</summary>
 
-`onEvent` is awaited: `packages/core/src/framework.ts:769-773`. Agent steps emit their model events as `workflow.model.stream` with a summary: `packages/core/src/workflow.ts:2610-2644`. `agentWorkflowStreamEventToJson`: `packages/core/src/workflow.ts:3391-3428`.
+`onEvent` is awaited: `packages/core/src/framework.ts:769-773`. Agent steps emit their model events as `workflow.model.stream` with a summary: `packages/core/src/workflow.ts:2610-2644`. `agentWorkflowStreamEventToJson`: `packages/core/src/workflow.ts:3394-3431`.
 
 </details>
 
@@ -284,13 +293,14 @@ The page receives `workflow.started` first and `workflow.finished` last, then yo
 
 <details><summary>Source</summary>
 
-The providers emit each tool call after the vendor's stream ends: `packages/core/src/models.ts:1447-1477`, `packages/core/src/models.ts:2920-2957`, `packages/core/src/models.ts:4814-4829`. The model stream event kinds, none of which carries a tool result: `packages/core/src/types.ts:729-753`. `modelStreamEventToJson` keeps a delta's length only: `packages/core/src/streaming.ts:412-422`.
+The providers emit each tool call after the vendor's stream ends: `packages/core/src/models.ts:1468-1498`, `packages/core/src/models.ts:2939-2979`, `packages/core/src/models.ts:4770-4785`. The model stream event kinds, none of which carries a tool result: `packages/core/src/types.ts:735-759`. `modelStreamEventToJson` keeps a delta's length only: `packages/core/src/streaming.ts:417-427`.
 
 </details>
 
 ## If something goes wrong
 
 - **The page receives everything at once, at the end.** The model's provider does not stream (see Limits), or a proxy between the page and the server holds the response back; check that it passes this route through unbuffered.
+- **`The server answered 403.`** The page's address is not in `PAGE_ORIGINS`: add it.
 - **`The server answered 400.`** The request body is not JSON with a non-empty `message` string, or is over 16 KiB.
 - **An `error` event with `The agent could not answer.`** The model call failed and the cause is in the server's log: see [Model provider errors](../../help/troubleshooting/model-provider-errors.md).
 

@@ -1,16 +1,27 @@
-// ci.yml's workspace-tests job runs every workspace package's tests, in the shards scripts/workspace-tests.mjs names, as an
-// independent blocking job (no `needs`, no `if`, so a red check earlier in verify cannot hide a failing test) and
+// ci.yml's workspace-tests job runs every workspace package's tests, in the shards scripts/workspace-tests.mjs names, as a
+// blocking job that waits only for the workspace build (so a red check in verify cannot hide a failing test) and
 // enforces the quarantine list in CI by running --quarantined --shard "$SHARD" --fail-on-pass.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runsInPart } from "./lib/test-cases.mjs";
+import { readQuarantine } from "./lib/test-quarantine.mjs";
 import {
+  NEEDS,
+  QUARANTINE_NEEDS,
   SHARDS,
+  TEST_NEEDS,
+  commandArgs,
+  commandEnv,
   findUnexpectedPasses,
   parseArgs,
   partitionEnforcedEntries,
+  quarantineChecks,
+  quarantineShard,
+  shardNeeds,
   testArgs,
   testedPackages,
 } from "./workspace-tests.mjs";
@@ -28,14 +39,212 @@ function job(name) {
   return lines.slice(start, end === -1 ? undefined : end).join("\n");
 }
 
-test("every package with a test script is in exactly one shard", () => {
-  const sharded = Object.values(SHARDS).flat();
+const readScripts = (path) =>
+  JSON.parse(readFileSync(join(ROOT, path, "package.json"), "utf8")).scripts;
+
+/** How a test names a browser it starts, or looks for before it decides to skip. */
+const BROWSER_USE =
+  /\bfrom "playwright"|\bchromiumExecutableAvailable\(\)\)?[;(]|\bchromium\.(?:launch|executablePath)\(/;
+
+/** Why the commands named `name` do not together run each of its tests once; empty when they do. */
+function gaps(name, commands) {
+  const problems = [];
+  const groups = new Map();
+  for (const { script = "test", args = [], cases } of commands) {
+    const files = args.find((arg) => arg.startsWith("--shard="))?.slice("--shard=".length);
+    if (files !== undefined && cases !== undefined)
+      problems.push(`${name}: ${script} splits its files and their tests at once`);
+    const shard = files ?? cases ?? "1/1";
+    // How many files run at once changes no part's files.
+    const rest = args.filter((arg) => !/^--(?:shard|maxWorkers)=/.test(arg)).join(" ");
+    const key = `${script} ${rest}`.trim();
+    groups.set(key, [...(groups.get(key) ?? []), shard]);
+  }
+  for (const [key, shards] of groups) {
+    const count = Number(shards[0].split("/")[1]);
+    const every = Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
+    if ([...shards].sort().join() !== every.sort().join())
+      problems.push(`${name}: ${key} runs ${shards}`);
+  }
+  // The groups a package may be cut into; anything else is its whole test script, once.
+  const whole = {
+    cli: [
+      "test:browser",
+      "test:cases",
+      "test:help",
+      "test:hub-serial",
+      "test:launcher-proxy",
+      "test:long",
+      "test:parallel:built",
+      "test:tui-serial",
+    ],
+    studio: ["test --project studio", "test --project studio-serial"],
+  };
+  if ([...groups.keys()].sort().join() !== (whole[name] ?? ["test"]).join()) {
+    problems.push(`${name}: runs ${[...groups.keys()].sort()}`);
+  }
+  return problems;
+}
+
+test("the shards together run every test of every package once", () => {
+  const byName = new Map();
+  for (const command of Object.values(SHARDS).flat())
+    byName.set(command.name, [...(byName.get(command.name) ?? []), command]);
   assert.deepEqual(
-    [...sharded].sort(),
+    [...byName.keys()].sort(),
     testedPackages(),
-    "the shards list each tested package, and only those",
+    "each tested package, and only those",
   );
-  assert.equal(new Set(sharded).size, sharded.length, "no package is in two shards");
+  assert.deepEqual(
+    [...byName].flatMap(([name, commands]) => gaps(name, commands)),
+    [],
+  );
+  // The check itself sees a missing part, a part that runs twice and a missing group.
+  assert.equal(gaps("core", [{ args: ["--shard=1/2"] }]).length, 1);
+  assert.equal(gaps("core", [{ args: ["--shard=1/2"] }, { args: ["--shard=1/2"] }]).length, 1);
+  assert.equal(gaps("studio", [{ args: ["--project", "studio"] }]).length, 1);
+  assert.equal(gaps("core", [{ args: ["--shard=1/2"] }, { args: ["--shard=2/3"] }]).length, 1);
+  assert.equal(gaps("core", [{ cases: "1/2" }]).length, 1);
+  assert.deepEqual(gaps("core", [{ cases: "1/2" }, { cases: "2/2" }]), []);
+});
+
+test("the CLI's groups are its whole test script, and each file is in one of them", () => {
+  const scripts = readScripts("packages/cli");
+  assert.equal(
+    scripts.test,
+    "pnpm test:launcher-proxy && pnpm --filter @omega/core build && pnpm test:parallel && pnpm test:tui-serial && pnpm test:hub-serial && pnpm test:browser && pnpm test:long && pnpm test:cases && pnpm test:help",
+  );
+  // The shards run test:parallel without the build it starts with, which build-workspace has made.
+  assert.equal(scripts["test:parallel"], "pnpm build && pnpm test:parallel:built");
+  // Vitest applies --exclude to no project, so the scripts pick their files by project, and the config keeps each file in one.
+  assert.doesNotMatch(Object.values(scripts).join("\n"), /vitest run[^\n]*--exclude/);
+  const config = readFileSync(join(ROOT, "packages/cli/vitest.config.ts"), "utf8");
+  const listed = (name) =>
+    [
+      ...new RegExp(`^const ${name} = \\[([^\\]]*)\\];$`, "m")
+        .exec(config)[1]
+        .matchAll(/"(src\/[^"]+)"/g),
+    ].map((match) => match[1]);
+  const groups = {
+    SERIAL: "cli-serial",
+    LONG: "cli-long",
+    CASES: "cli-cases",
+    HELP: "cli-help",
+    BROWSER: "cli-browser",
+  };
+  assert.deepEqual(
+    [...config.matchAll(/test: \{ name: "([\w-]+)"/g)].map((match) => match[1]).sort(),
+    ["cli", ...Object.values(groups)].sort(),
+  );
+  const parallel = /name: "cli", exclude: \[(.+)\] \} \},$/m.exec(config)[1];
+  for (const [list, project] of Object.entries(groups)) {
+    assert.ok(parallel.includes(`...${list}`), `the project cli leaves out ${list}`);
+    assert.ok(config.includes(`name: "${project}", include: ${list}`), `${project} runs ${list}`);
+    for (const file of listed(list)) assert.ok(existsSync(join(ROOT, "packages/cli", file)), file);
+  }
+  const separate = Object.keys(groups).flatMap(listed);
+  assert.equal(new Set(separate).size, separate.length, "no file is in two groups");
+  assert.equal(scripts["test:parallel:built"], "vitest run --passWithNoTests --project cli");
+  assert.equal(scripts["test:long"], "vitest run --project cli-long");
+  assert.equal(scripts["test:cases"], "vitest run --project cli-cases");
+  assert.equal(scripts["test:help"], "vitest run --project cli-help");
+  assert.equal(scripts["test:browser"], "vitest run --project cli-browser");
+  assert.deepEqual(
+    `${scripts["test:tui-serial"]} ${scripts["test:hub-serial"]}`.match(/src\/\S+/g).sort(),
+    listed("SERIAL").sort(),
+  );
+  assert.match(scripts["test:tui-serial"], /--maxWorkers=1 /);
+  for (const command of Object.values(SHARDS).flat())
+    if (command.script === "test:tui-serial")
+      assert.ok(!command.args.some((arg) => arg.startsWith("--maxWorkers")));
+});
+
+test("studio has the two vitest projects its commands name, and no third", () => {
+  const config = readFileSync(join(ROOT, "packages/studio/vitest.config.ts"), "utf8");
+  const names = [...config.matchAll(/\bname: "([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(names.sort(), ["studio", "studio-serial"]);
+});
+
+test("the parts of a file's tests together run each of them once", () => {
+  const file = { type: "suite", name: "a.test.ts" };
+  const cases = (...names) => names.map((name) => ({ type: "test", name, file }));
+  // Tests of the file and of nested suites, as vitest builds them; two of them share a name.
+  file.tasks = [
+    ...cases("a", "b"),
+    { type: "suite", tasks: [...cases("c", "a"), { type: "suite", tasks: cases("d") }] },
+    ...cases("e", "f"),
+  ];
+  const tests = [
+    ...file.tasks.slice(0, 2),
+    ...file.tasks[2].tasks.slice(0, 2),
+    ...file.tasks[2].tasks[2].tasks,
+    ...file.tasks.slice(3),
+  ];
+  for (const count of [1, 2, 3, 9])
+    for (const task of tests) {
+      const parts = Array.from({ length: count }, (_, index) => ({ index: index + 1, count }));
+      assert.equal(
+        parts.filter((part) => runsInPart(task, part)).length,
+        1,
+        `${task.name} of ${count}`,
+      );
+    }
+  assert.deepEqual(
+    tests.filter((task) => runsInPart(task, { index: 1, count: 3 })).map((task) => task.name),
+    ["a", "a", "f"],
+  );
+  assert.throws(() => runsInPart({ name: "stray", file }, { index: 1, count: 3 }), /stray/);
+  // The setup file is loaded only when the variable is set, and it is what the shards set.
+  assert.deepEqual(commandEnv(SHARDS["cli-cases-2"][0]), { OMEGA_TEST_CASES: "2/3" });
+  assert.deepEqual(commandEnv(SHARDS["core-1"][0]), {});
+  const config = readFileSync(join(ROOT, "packages/cli/vitest.config.ts"), "utf8");
+  const setup =
+    'setupFiles: process.env.OMEGA_TEST_CASES ? ["../../scripts/lib/vitest-test-cases-setup.mjs"] : []';
+  assert.ok(config.includes(`name: "cli-cases", include: CASES, ${setup}`));
+  for (const [shard, commands] of Object.entries(SHARDS))
+    for (const { name, script, cases: split } of commands)
+      assert.ok(split === undefined || `${name} ${script}` === "cli test:cases", shard);
+});
+
+test("each quarantine entry is checked by one shard, the last that runs its package or the one for isolated files", () => {
+  const checked = Object.keys(SHARDS).flatMap((shard) => quarantineChecks(shard));
+  assert.deepEqual([...new Set(checked)].sort(), testedPackages());
+  assert.deepEqual(quarantineChecks("cli-1"), []);
+  assert.deepEqual(quarantineChecks("cli-serial-4"), []);
+  for (const entry of readQuarantine()) {
+    const shard = quarantineShard(entry);
+    assert.ok(Object.hasOwn(SHARDS, shard), `${entry.package}/${entry.file}`);
+    assert.ok(quarantineChecks(shard).includes(entry.package.replace("packages/", "")), shard);
+  }
+  const cli = (file) => quarantineShard({ package: "packages/cli", file });
+  assert.equal(cli("src/hub/hub-check.test.ts"), "cli-hub");
+  assert.equal(cli("src/any-other.test.ts"), "cli-browser");
+  assert.equal(
+    quarantineShard({ package: "packages/studio", file: "e2e/a.test.ts" }),
+    "studio-serial",
+  );
+  assert.deepEqual(
+    Object.keys(SHARDS).filter((shard) => quarantineChecks(shard).includes("cli")),
+    ["cli-hub", "cli-browser"],
+  );
+});
+
+test("a part passes its script and its share of the files to pnpm", () => {
+  assert.deepEqual(commandArgs(SHARDS["core-2"][0]), [
+    "--filter",
+    "./packages/core",
+    "test",
+    "--exclude",
+    "**/*.live.test.ts",
+    "--shard=2/14",
+  ]);
+  assert.deepEqual(commandArgs(SHARDS["cli-32"][0]), [
+    "--filter",
+    "./packages/cli",
+    "test:parallel:built",
+    "--maxWorkers=2",
+    "--shard=32/32",
+  ]);
 });
 
 test("the shards pass the same arguments as the root pnpm test", () => {
@@ -52,19 +261,35 @@ test("the shards pass the same arguments as the root pnpm test", () => {
 test("ci.yml runs each shard and enforces quarantine --fail-on-pass in workspace-tests", () => {
   const source = job("workspace-tests");
   assert.ok(source, "ci.yml has a workspace-tests job");
-  assert.doesNotMatch(source, /^ {4}(?:needs|if|continue-on-error):/m);
+  assert.doesNotMatch(source, /^ {4}continue-on-error:/m);
+  // It waits for the build and for no check; check-ci-workflows.test.mjs covers how it refuses a failed build.
+  assert.match(source, /^ {4}needs: \[build-workspace\]\n {4}if: \$\{\{ always\(\) \}\}$/m);
   assert.match(source, /^ {4}runs-on: ubuntu-24.04$/m);
   assert.match(source, /^ {6}fail-fast: false$/m);
-  const matrix = /^ {8}shard: \[(.+)\]$/m.exec(source);
+  const matrix = /^ {8}shard:\n((?: {10}- .+\n)+)/m.exec(source);
   assert.ok(matrix, "the job has a shard matrix");
   assert.deepEqual(
-    matrix[1].split(",").map((name) => name.trim()),
+    matrix[1]
+      .trim()
+      .split("\n")
+      .map((line) => line.trim().slice(2)),
     Object.keys(SHARDS),
   );
   assert.match(source, /^ {8}run: pnpm install --frozen-lockfile$/m);
-  assert.match(source, /^ {8}run: pnpm build$/m);
-  assert.match(source, /playwright install --with-deps chromium/);
-  assert.match(source, /setup-venvs\.sh "\$RUNNER_TEMP\/python-fixtures" asgi asgi-nouvicorn/);
+  assert.doesNotMatch(source, /^ {8}run: pnpm build$/m);
+  assert.match(
+    source,
+    /^ {8}id: needs\n {8}env:\n {10}SHARD: \$\{\{ matrix\.shard \}\}\n {8}run: node scripts\/workspace-tests\.mjs --needs --shard "\$SHARD" >> "\$GITHUB_OUTPUT"$/m,
+  );
+  // != 'false', not == 'true': a needs step that printed nothing still sets the machine up.
+  assert.match(
+    source,
+    /^ {8}if: steps\.needs\.outputs\.browser != 'false'\n {8}run: .* playwright install --with-deps chromium$/m,
+  );
+  assert.match(
+    source,
+    /^ {8}if: steps\.needs\.outputs\.asgi != 'false'\n {8}run: .*setup-venvs\.sh "\$RUNNER_TEMP\/python-fixtures" asgi asgi-nouvicorn$/m,
+  );
   assert.match(
     source,
     /^ {10}SHARD: \$\{\{ matrix\.shard \}\}\n {8}run: node scripts\/workspace-tests\.mjs --shard "\$SHARD"$/m,
@@ -74,16 +299,87 @@ test("ci.yml runs each shard and enforces quarantine --fail-on-pass in workspace
     /^ {10}SHARD: \$\{\{ matrix\.shard \}\}\n {8}run: node scripts\/workspace-tests\.mjs --quarantined --shard "\$SHARD" --fail-on-pass$/m,
   );
   assert.ok(
-    source.indexOf("run: pnpm build") < source.indexOf("run: node scripts/workspace-tests.mjs"),
+    source.indexOf("name: Restore the workspace build") <
+      source.indexOf("run: node scripts/workspace-tests.mjs"),
   );
   assert.ok(
-    source.indexOf('--shard "$SHARD"') <
+    source.indexOf('run: node scripts/workspace-tests.mjs --shard "$SHARD"') <
       source.indexOf('--quarantined --shard "$SHARD" --fail-on-pass'),
   );
   assert.ok(
     POLICY.requiredChecks["ci.yml"].includes("workspace-tests"),
     "workspace-tests is a required check",
   );
+});
+
+/** The tracked tests and test helpers under packages/ whose text matches `pattern`. */
+function testsWith(pattern) {
+  const files = execFileSync("git", ["ls-files", "-z", "packages"], {
+    cwd: ROOT,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  }).split("\0");
+  return files.filter(
+    (file) =>
+      /\.test(?:-helper)?\.(?:ts|tsx|mjs)$/.test(file) &&
+      pattern.test(readFileSync(join(ROOT, file), "utf8")),
+  );
+}
+const packageOf = (file) => file.split("/")[1];
+
+test("a shard sets its machine up for what its packages' tests need", () => {
+  const needing = (needs, need) =>
+    Object.keys(needs)
+      .filter((name) => needs[name].includes(need))
+      .sort();
+  const unique = (names) => [...new Set(names)].sort();
+  // A test without its venv or browser skips, so a package missing here would lose tests without a red check.
+  assert.deepEqual(
+    needing(TEST_NEEDS, "asgi"),
+    unique(testsWith(/\bASGI_(?:TEST|NOUVICORN)_VENV\b/).map(packageOf)),
+  );
+  const quarantined = new Set(readQuarantine().map((entry) => `${entry.package}/${entry.file}`));
+  // `*.live.test.ts` and Studio UI's e2e folder are not in the workspace tests.
+  const browser = testsWith(BROWSER_USE).filter(
+    (file) => !file.endsWith(".live.test.ts") && !file.startsWith("packages/studio-ui/e2e/"),
+  );
+  const whole = needing(TEST_NEEDS, "browser").filter((name) => !name.includes(" "));
+  const others = browser.filter((file) => !whole.includes(packageOf(file)));
+  assert.deepEqual(unique(browser.map(packageOf).filter((name) => whole.includes(name))), whole);
+  assert.deepEqual(
+    others.filter((file) => !quarantined.has(file)),
+    [
+      "packages/cli/src/chat/browser-profile-clear.e2e.test.ts",
+      // It only asks where Playwright's browsers would be.
+      "packages/cli/src/hub/hub-test-support.test.ts",
+    ],
+    "a test that starts a browser is in a package or a group whose shard installs one",
+  );
+  assert.deepEqual(
+    unique(others.filter((file) => quarantined.has(file)).map(packageOf)).filter(
+      (name) => !QUARANTINE_NEEDS[name]?.includes("browser"),
+    ),
+    [],
+  );
+  for (const [shard, commands] of Object.entries(SHARDS)) {
+    const needs = shardNeeds(shard);
+    assert.deepEqual(Object.keys(needs), NEEDS);
+    for (const { name } of commands)
+      for (const need of TEST_NEEDS[name] ?? []) assert.equal(needs[need], true, shard);
+    for (const name of quarantineChecks(shard))
+      for (const need of QUARANTINE_NEEDS[name] ?? []) assert.equal(needs[need], true, shard);
+  }
+  assert.deepEqual(shardNeeds("cli-1"), { browser: false, asgi: false });
+  assert.ok(SHARDS["cli-browser"].some((command) => command.script === "test:browser"));
+  assert.equal(shardNeeds("cli-browser").browser, true);
+  assert.equal(shardNeeds("cli-hub").browser, true);
+  assert.equal(shardNeeds("cli-serial-4").browser, false);
+  const printed = spawnSync(
+    process.execPath,
+    [join(ROOT, "scripts/workspace-tests.mjs"), "--needs", "--shard", "servers-1"],
+    { encoding: "utf8" },
+  );
+  assert.equal(printed.stdout, "browser=false\nasgi=true\n");
 });
 
 test("pnpm test:quarantined runs the quarantined files", () => {
@@ -103,6 +399,11 @@ test("parseArgs parses shard, quarantined, fail-on-pass, list, and invalid argum
     failOnPass: true,
   });
   assert.deepEqual(parseArgs(["--list"]), { mode: "list", shard: null, failOnPass: false });
+  assert.deepEqual(parseArgs(["--needs", "--shard", "cli-1"]), {
+    mode: "needs",
+    shard: "cli-1",
+    failOnPass: false,
+  });
   assert.equal(parseArgs(["--bogus"]).mode, "invalid");
 });
 

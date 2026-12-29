@@ -4,14 +4,16 @@ import { loadSkillPacks } from "./skills-registry.js";
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import type { SentinelStatus } from "../chat-sentinel.js";
 import type { ChatConfig, ChatMcpServerConfig } from "./config.js";
-import { setMcpServerEnabled } from "../mcp-command.js";
+import { addMcpServer, configuredServerNames, removeMcpServers, setMcpServerEnabled } from "../mcp-command.js";
+import { inspectWorkspaceLifecycleHooks, latestLifecycleHookAudit } from "./lifecycle-hooks.js";
+import { isSameMcpLine, mcpNameTakenNote, parseMcpAddArgs, unfinishedMcpServer } from "./mcp-add.js";
 import { discoverSkillFileInventory, type ChatSkillFileInventory } from "./file-backed-inventory.js";
-import { mcpBridgeToolOutages, mcpServerToolPrefix, type ChatMcpBridgeDiagnostic } from "./mcp-bridge.js";
+import { isToolOfMcpServer, mcpBridgeToolOutages, mcpServerToolPrefix, type ChatMcpBridgeDiagnostic } from "./mcp-bridge.js";
 import type { McpSmartRoutingPlan } from "./mcp-tool-selection.js";
 import { offeredChatCommands } from "./command-retirement.js";
-import { mcpServerAuthState, mcpAuthStateTag, type McpAuthStateResult } from "./mcp-auth-state.js";
+import { mcpAuthStateAfterConnect, mcpServerAuthState, mcpAuthStateTag, type McpAuthStateResult } from "./mcp-auth-state.js";
 import { connectorByConfiguredName } from "./connectors.js";
-import { mcpSecretNames } from "./mcp-secrets.js";
+import { mcpSecretNames } from "./mcp-secrets.js"; import { mcpStoreNotes } from "./mcp-token-store.js";
 import type { ChatKeymapMode } from "./operator-state.js";
 import { buildWorkflowCockpitSummary } from "./workflow-cockpit-summary.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
@@ -41,6 +43,8 @@ import {
   type ChatToolInventoryFilter,
   type ChatSubAgentStatusDescriptor
 } from "./status-formatters.js";
+import { maskForDisplay } from "../environment-variable-name.js";
+import { acceptMcpSurface } from "./mcp-surface.js";
 import { chatOutputColumns } from "./terminal-io.js";
 import { chatStyle, resolveChatColor, sectionRule, type ChatStyle } from "./theme.js";
 import type { ChatCommandIo } from "./types.js";
@@ -337,16 +341,55 @@ export function createCapabilitySlashCommands<Ctx>(
         acceptsArgs: true,
         source: "builtin",
         run: (line) => {
-          // `/mcp add …` is a config WRITE. This capability surface is receipt-only (writes:false), and the
-          // interactive TUI intercepts `/mcp add` before it reaches here to do the real write. Outside the TUI
-          // (REPL/non-interactive) there is no intercept, so guide the user honestly rather than erroring.
-          if (line.trim().split(/\s+/)[1]?.toLowerCase() === "add") {
-            writeOut(input.io, formatMcpAddGuidance(input.json));
+          // `/mcp add …` is a real user-scope config write in line mode. The TUI still handles its
+          // probe-and-bridge flow, while this path uses the shared config writer and reports the result.
+          const parts = line.trim().split(/\s+/);
+          if (parts[1]?.toLowerCase() === "add") {
+            const parsed = parseMcpAddArgs(parts.slice(2));
+            if (!parsed.ok) {
+              writeOut(input.io, input.json
+                ? `${JSON.stringify({ protocol: "omega-chat-mcp-add/v1", status: "invalid", error: parsed.error })}\n`
+                : `Could not add MCP server: ${parsed.error}\n`);
+              return;
+            }
+            try {
+              const cmdIo = { cwd: input.workspaceRoot, env: input.io.env ?? process.env };
+              const taken = configuredServerNames("user", cmdIo).find((name) => name.toLowerCase() === parsed.entry.name.toLowerCase());
+              const isThere = taken !== undefined && isSameMcpLine(taken, parsed.entry, cmdIo); // a script may add the same line at each start
+              if (taken !== undefined && !isThere && unfinishedMcpServer(taken, new Map(), cmdIo) === undefined) throw new Error(mcpNameTakenNote(taken, cmdIo, "line"));
+              if (taken !== undefined && !isThere) removeMcpServers((old) => old.name === taken, "user", cmdIo);
+              addMcpServer(parsed.entry, "user", cmdIo);
+              const receipt = {
+                protocol: "omega-chat-mcp-add/v1",
+                status: "added",
+                server: parsed.entry.name,
+                scope: "user",
+                trusted: false,
+                toolsLoad: "next-start"
+              };
+              writeOut(input.io, input.json
+                ? `${JSON.stringify(receipt)}\n`
+                : `Added MCP server '${parsed.entry.name}' (user scope, gated). Run 'omega chat' to use its tools.\n${parsed.note !== undefined ? `${parsed.note}\n` : ""}`);
+            } catch (error) {
+              writeOut(input.io, input.json
+                ? `${JSON.stringify({ protocol: "omega-chat-mcp-add/v1", status: "error", error: error instanceof Error ? error.message : String(error) })}\n`
+                : `Could not add MCP server: ${error instanceof Error ? error.message : String(error)}\n`);
+            }
+            return;
+          }
+          if (parts[1]?.toLowerCase() === "trust") {
+            const words = parts.slice(2).filter((word) => word !== "--json");
+            const result = words.length === 1 && (words[0] === "--reset" || !words[0]!.startsWith("--"))
+              ? acceptMcpSurface(words[0]!, input.io.env ?? process.env)
+              : { ok: false, accepted: 0, note: "usage: /mcp trust <name>|--reset" };
+            writeOut(input.io, input.json || parts.includes("--json")
+              ? `${JSON.stringify({ protocol: "omega-chat-mcp-trust/v1", ...result, note: maskForDisplay(result.note) })}\n`
+              : `/mcp trust: ${maskForDisplay(result.note)}\n`);
             return;
           }
           const parsed = parseMcpInventoryArgs(line, input.json);
           if (!parsed.ok) {
-            writeOut(input.io, formatCapabilityArgumentError(parsed.token, parsed.args, parsed.json));
+            writeOut(input.io, formatMcpArgumentError(parsed.args, parsed.json));
             return;
           }
           writeOut(input.io, formatMcpInventoryAction(input, parsed.json, parsed.action));
@@ -424,14 +467,14 @@ export function createCapabilitySlashCommands<Ctx>(
         summary: "show plugin/tool extension surfaces",
         acceptsArgs: true,
         source: "builtin",
-        run: (line) => {
-          const parsed = parseJsonOnlyCapabilityArgs(line, input.json, "/plugins");
+        run: (line) => { // `list`, the word `omega plugins` takes, is accepted: the bare command already lists them
+          const parsed = parseJsonOnlyCapabilityArgs(line.replace(/^\s*(\S+)\s+list(?=\s|$)/iu, "$1"), input.json, "/plugins");
           if (!parsed.ok) {
             writeOut(input.io, formatCapabilityArgumentError(parsed.token, parsed.args, parsed.json));
             return;
           }
           writeOut(input.io, formatIntegrationStatus("plugins", {
-            json: parsed.json,
+            json: parsed.json, installed: installedPluginStatus(input.io.env ?? process.env),
             workspaceRoot: input.workspaceRoot,
             mcpServerCount: configuredMcpServers(input).length,
             mcpToolCount: input.mcpToolNames.size,
@@ -453,12 +496,28 @@ export function createCapabilitySlashCommands<Ctx>(
             return;
           }
           const hookState = input.getHookState();
+          const inspected = inspectWorkspaceLifecycleHooks({
+            workspaceRoot: input.workspaceRoot,
+            env: input.io.env ?? process.env
+          });
+          const hooks = [...(inspected.hooksByEvent?.entries() ?? [])].flatMap(([event, entries]) => entries.map((hook, index) => ({
+            event,
+            name: hook.name ?? `${event} hook #${index + 1}`,
+            matcher: hook.matchers.join(", "),
+            enabled: hook.enabled,
+            ...(inspected.skipped !== undefined ? { skipReason: inspected.skipped === "untrusted_workspace" ? "folder not trusted" : inspected.skipped } : {})
+          })));
+          const lastAudit = latestLifecycleHookAudit(input.workspaceRoot);
           writeOut(input.io, formatHooksStatus({
             json: parsed.json,
             preactionDeny: input.preactionDeny,
             approvals: hookState.approvals,
             extraReadDirs: hookState.extraReadDirs,
             statusline: hookState.statusline,
+            workspaceRoot: input.workspaceRoot,
+            hooks,
+            ...(inspected.skipped !== undefined ? { skipped: inspected.skipped === "untrusted_workspace" ? "folder not trusted" : inspected.skipped } : {}),
+            ...(lastAudit !== undefined ? { lastAudit } : {}),
             ...themeOpts(input.io)
           }));
         }
@@ -635,32 +694,6 @@ function parseMcpInventoryArgs(line: string, globalJson: boolean): McpInventoryA
   return invalidMcpInventoryArgs(line, args, json);
 }
 
-/**
- * Honest guidance for `/mcp add` from a non-TUI surface (REPL / `omega chat` one-shot). The interactive TUI
- * does the real write; everywhere else we point at the two real entry points and state the honest scope: the
- * server is added gated (its tools require approval) and its tools load on the NEXT start.
- */
-function formatMcpAddGuidance(json: boolean): string {
-  const interactive = "/mcp add <name> <command> [args…] [--env K=V]  ·  --url <url> [--header K=V] for http";
-  const cli = "omega mcp add <name> <command> [args…]";
-  if (json) {
-    return `${JSON.stringify({
-      protocol: "omega-chat-mcp-add-guidance/v0",
-      status: "guidance",
-      note: "adding an MCP server writes config and will spawn its command",
-      interactive,
-      cli,
-      gated: true,
-      toolsLoad: "next-start"
-    })}\n`;
-  }
-  return (
-    "Add an MCP server (writes config + spawns its command on next start; added gated — its tools need approval):\n" +
-    `  • in chat (interactive):  ${interactive}\n` +
-    `  • CLI:                    ${cli}\n`
-  );
-}
-
 function invalidMcpInventoryArgs(
   line: string,
   args: readonly string[],
@@ -701,7 +734,7 @@ function formatMcpInventoryAction(
     tools: input.tools,
     mcpToolNames: input.mcpToolNames,
     mcpServers: configuredMcpServers(input),
-    mcpNotes: input.mcpNotes,
+    mcpNotes: [...input.mcpNotes, ...mcpStoreNotes(input.io.env)],
     ...diagnostics,
     mcpOutages: liveMcpOutages(input, diagnostics.mcpDiagnostics),
     ...(smartRouting !== undefined ? { mcpSmartRouting: smartRouting } : {}),
@@ -719,15 +752,15 @@ function formatMcpInventoryAction(
     const stored = new Set(mcpSecretNames(env));
     const authByServer = new Map<string, McpAuthStateResult>(
       inventory.servers.map((server) => {
-        const catalog = connectorByConfiguredName(server.name);
+        const catalog = inventoryRecipe(server); const failure = diagnostics.mcpDiagnostics?.find((entry) => entry.name === server.name)?.failure;
         return [
           server.name,
-          mcpServerAuthState(
-            { name: server.name, envKeys: server.config.envKeys, ...(server.config.authTokenEnv !== undefined ? { authTokenEnv: server.config.authTokenEnv } : {}) },
+          mcpAuthStateAfterConnect(mcpServerAuthState(
+            { name: server.name, envKeys: server.config.envKeys, ownEnvKeys: mcpOwnEnvKeys(inventoryInput.mcpServers.find(({ name }) => name === server.name)?.env), ...(server.config.authTokenEnv !== undefined ? { authTokenEnv: server.config.authTokenEnv } : {}) },
             env,
             catalog !== undefined ? { auth: catalog.auth, ...(catalog.requiresEnv !== undefined ? { requiresEnv: catalog.requiresEnv } : {}) } : undefined,
             stored
-          )
+          ), failure, mcpSignInCommand(server.name))
         ];
       })
     );
@@ -792,7 +825,7 @@ function formatMcpInventoryAction(
       "",
       `  ${sectionRule(`mcp servers · ${inventory.servers.length}`, width, s)}`,
       ...(rows.length > 0 ? rows : [`   ${s.muted("none configured")}`]),
-      ...inventory.servers.flatMap(({ outage }) => outage ? [`    ${s.warn(formatMcpToolOutage(outage))}`] : []),
+      ...inventory.servers.flatMap(({ outage }) => outage ? [`    ${s.warn(formatMcpToolOutage(outage))}`] : []), ...mcpStoreNotes(input.io.env).map((note) => `    ${s.warn(note)}`),
       "",
       `  ${s.muted(`safety: ${MCP_VIEW_SAFETY} · no model turn`)}`,
       `  ${s.muted(`receipt ${receipt.protocol}  ·  release ${formatMcpReleaseLink(receipt.releaseLink)}`)}`,
@@ -978,8 +1011,8 @@ function formatMcpToggleReceipt(
   const next = !result.found
     ? ["/mcp list --json"]
     : enable
-      ? ["/mcp list --json", `omega mcp get ${result.name}`]
-      : [`/mcp enable ${result.name}`, "/mcp list --json", `omega mcp enable ${result.name}`];
+      ? ["/mcp list --json", `omega mcp get ${wordToCopy(result.name, "NAME")}`]
+      : [`/mcp enable ${result.name}`, "/mcp list --json", `omega mcp enable ${wordToCopy(result.name, "NAME")}`];
   const releaseLink = mcpReleaseLink(`/mcp ${verb} ${target} --json`);
   const receipt = cleanObject({
     protocol: MCP_CONTROL_PROTOCOL,
@@ -1137,11 +1170,11 @@ function formatMcpReleaseLink(link: ChatMcpReleaseLink): string {
 // that just refused: the real remedies here are inspecting config and restarting chat (tools
 // re-bridge at start); the live re-bridge belongs to the interactive TUI and is named as such.
 function mcpControlTopLevelGuidance(target: string): string {
-  return `omega mcp get ${target} --json # inspect; restart chat to re-bridge here (the interactive TUI reconnects live)`;
+  return `omega mcp get ${wordToCopy(target, "NAME")} --json # inspect; restart chat to re-bridge here (the interactive TUI reconnects live)`;
 }
 
 function mcpControlNext(target: string): readonly string[] {
-  return [`omega mcp get ${target} --json`, "/mcp list --json"];
+  return [`omega mcp get ${wordToCopy(target, "NAME")} --json`, "/mcp list --json"];
 }
 
 function parseJsonOnlyCapabilityArgs(line: string, globalJson: boolean, fallbackToken: string): { readonly ok: true; readonly json: boolean } | { readonly ok: false; readonly token: string; readonly args: string; readonly json: boolean } {
@@ -1347,14 +1380,14 @@ function promptRegistryActivationPlan(
 
 function promptRegistryInspectCommand(action: PromptRegistryAction): string {
   if (action.type === "get") {
-    return `omega prompt get latest --prompt-id ${shellQuoteArg(action.name)} --json`;
+    return `omega prompt get latest --prompt-id ${wordToCopy(action.name, "ID")} --json`;
   }
   return "omega prompt list --store .omega/prompts.json --json";
 }
 
 function promptRegistryCommands(action: PromptRegistryAction): readonly string[] {
   if (action.type === "get") {
-    const target = shellQuoteArg(action.name);
+    const target = wordToCopy(action.name, "ID");
     return [
       `omega prompt get ${target} --json`,
       `omega prompt get latest --prompt-id ${target} --json`,
@@ -1372,7 +1405,7 @@ function promptRegistryCommands(action: PromptRegistryAction): readonly string[]
 
 function promptRegistryNext(action: PromptRegistryAction): readonly string[] {
   if (action.type === "get") {
-    const target = shellQuoteArg(action.name);
+    const target = wordToCopy(action.name, "ID");
     return [
       `omega prompt get ${target} --json`,
       `omega prompt get latest --prompt-id ${target} --json`,
@@ -1384,13 +1417,6 @@ function promptRegistryNext(action: PromptRegistryAction): readonly string[] {
     "/prompts --json",
     "/prompts --live --json"
   ];
-}
-
-function shellQuoteArg(value: string): string {
-  if (/^[A-Za-z0-9._:/@+-]+$/.test(value)) {
-    return value;
-  }
-  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 function parseMcpReviewArgs(
@@ -1568,7 +1594,7 @@ function mcpLiveTransport(server: { readonly url?: string; readonly transport?: 
 
 function mcpLiveBridgedTools(server: { readonly name: string }, toolNames: readonly string[]): string[] {
   // REVIEW-23 — live names carry core's NORMALIZED prefix (server "café" bridges `caf__*`).
-  return toolNames.filter((tool) => tool.startsWith(mcpServerToolPrefix(server.name)));
+  return toolNames.filter((tool) => isToolOfMcpServer(tool, server.name, () => tool.startsWith(mcpServerToolPrefix(server.name))));
 }
 
 /**
@@ -1878,3 +1904,53 @@ function formatCapabilityArgumentError(token: string, args: string, json: boolea
     ""
   ].join("\n");
 }
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { mcpOwnEnvKeys, mcpSignInCommand } from "./mcp-failure-hints.js";
+
+/** The recipe a server's name stands for. A URL entry that names no key states its own sign-in, so no recipe applies. */
+function inventoryRecipe(server: ReturnType<typeof buildMcpInventory>["servers"][number]): ReturnType<typeof connectorByConfiguredName> {
+  return server.config.urlConfigured && server.config.authTokenEnv === undefined ? undefined : connectorByConfiguredName(server.name);
+}
+
+/** The `omega mcp` verbs that only the shell has, with what the running chat needs afterwards. */
+const MCP_SHELL_VERBS: ReadonlyMap<string, { readonly verb: string; readonly after?: (name: string) => string }> = new Map([
+  ...["remove", "rm", "delete"].map((typed) =>
+    [typed, { verb: "remove", after: (name: string) => `This chat keeps its tools until you leave it. To switch it off and keep it saved: /mcp disable ${name}` }] as const),
+  ["login", { verb: "login", after: (name: string) => `Then type here: /mcp reconnect ${name}` }],
+  ["logout", { verb: "logout" }],
+  ["test", { verb: "test" }]
+]);
+
+/** `/mcp` with words it does not take: name the shell command for a verb only `omega mcp` has, else what `/mcp` takes. */
+function formatMcpArgumentError(args: string, json: boolean): string {
+  const [typed = "", ...words] = args.split(/\s+/).filter((word) => !word.startsWith("--"));
+  const given = words.join(" ");
+  const typedName = given.replace(/^(["'])(.+)\1$/u, "$2");
+  const name = typedName === "" ? "<name>" : quotedToCopy(typedName) ?? "NAME";
+  const shell = MCP_SHELL_VERBS.get(typed.toLowerCase());
+  if (json) {
+    const receipt = JSON.parse(formatCapabilityArgumentError("/mcp", args, true)) as { commandError: { next: Record<string, string> } };
+    if (shell !== undefined) receipt.commandError.next.shell = `omega mcp ${shell.verb} ${name}`;
+    return `${JSON.stringify(receipt)}\n`;
+  }
+  return [
+    "",
+    ...(shell !== undefined
+      ? [
+          `  Command not run: /mcp has no ${typed}. Run this in your shell, outside the chat:`,
+          `    omega mcp ${shell.verb} ${name}`,
+          ...(shell.after !== undefined ? [`  ${shell.after(name)}`] : [])
+        ]
+      : [
+          `  Command not run: /mcp ${args}`,
+          "  /mcp takes: list · get <name> · add <name> <command…> · reconnect <name> · enable <name> · disable <name> · trust <name>",
+          "  Search: /help mcp"
+        ]),
+    ""
+  ].join("\n");
+}
+import { quotedToCopy, wordToCopy } from "../copy-line.js";
+
+// Imported last (imports are hoisted) so the lines above keep their numbers.
+import { installedPluginStatus } from "../installed-plugin-rows.js";

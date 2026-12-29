@@ -8,12 +8,12 @@ import {
   createForkedSession,
   formatSessionList,
   loadSessionTranscript,
-  persistPinnedContexts,
+  persistBackgroundTaskRecords, persistPinnedContexts,
   persistSessionTitle,
   persistTaskTreeReceiptsForOrigin,
   persistTaskTreeReceipts,
   persistWorkflowReceipt,
-  restoreBackgroundArtifacts,
+  restoreBackgroundArtifacts, restoreBackgroundTaskRecords,
   restoreChatUsageAccounting,
   restorePinnedContexts,
   restoreSessionTitle,
@@ -677,6 +677,20 @@ describe("chat session project isolation", () => {
     expect(longSecond.sessionId).not.toBe(longFirst.sessionId);
   });
 
+  it("names a fork asked for with a long run of separators in linear time, trimmed as before", async () => {
+    const store = new InMemoryDurableRunStore();
+    // The old `/^-+|-+$/g` restarted its scan at every one of these hyphens: quadratic, seconds at this length.
+    const requested = `--a${"-".repeat(200_000)}b!!`;
+    const started = performance.now();
+    const fork = await createForkedSession(store, agent, "base", "project", [], requested);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(fork.ok).toBe(true);
+    expect(fork.sessionId.startsWith("a---")).toBe(true);
+    expect(fork.sessionId.length).toBe(80);
+    const short = await createForkedSession(store, agent, "base", "project", [], " --my fork!! ");
+    expect(short.sessionId).toBe("my-fork");
+  });
+
   it("rejects fractional token totals as malformed accounting", () => {
     const record = recordWithMetadata({
       chatUsageAccounting: {
@@ -920,5 +934,19 @@ describe("session list cap (QA #18)", () => {
     };
     expect(parsed.sessions).toHaveLength(25);
     expect(parsed.picker.count).toBe(25);
+  });
+
+  it("keeps of a lane only end reasons and waiting messages that it knows", async () => {
+    const store = new InMemoryDurableRunStore();
+    const made = await store.create({ agent: { id: "a", name: "A", instructions: "", model: "m" }, input: { input: "" } });
+    const lane = { target: "researcher", task: "t", status: "failed" as const, startedAt: "2026-11-26T00:00:00.000Z", carriedTurns: 0 };
+    await persistBackgroundTaskRecords(store, made.id, [
+      { ...lane, id: "bg-1", endReason: "timed_out", pendingSteers: [{ text: "also the footer", source: "operator" }] },
+      { ...lane, id: "bg-2", endReason: "something else" as never, pendingSteers: [] },
+    ]);
+    const [first, second] = restoreBackgroundTaskRecords((await store.get(made.id))!);
+    expect(first).toMatchObject({ endReason: "timed_out", pendingSteers: [{ text: "also the footer", source: "operator" }] });
+    expect(second).not.toHaveProperty("endReason");
+    expect(second).not.toHaveProperty("pendingSteers");
   });
 });

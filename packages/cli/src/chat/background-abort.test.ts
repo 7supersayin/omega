@@ -62,13 +62,13 @@ describe("background lane abort registry", () => {
 describe("interrupt salvage note", () => {
   it("reports kept results and discarded in-flight calls from tool state", () => {
     expect(formatInterruptSalvageNote({ keptToolResults: 2, discardedInFlightCalls: 1 })).toBe(
-      "⊘ interrupted — kept 2 finished tool results · discarded 1 in-flight call · your next message steers from here."
+      "⊘ interrupted — kept 2 finished tool results · stopped 1 running tool call · your next message steers from here."
     );
   });
 
   it("uses singular/plural forms that match the counts", () => {
     expect(formatInterruptSalvageNote({ keptToolResults: 1, discardedInFlightCalls: 2 })).toBe(
-      "⊘ interrupted — kept 1 finished tool result · discarded 2 in-flight calls · your next message steers from here."
+      "⊘ interrupted — kept 1 finished tool result · stopped 2 running tool calls · your next message steers from here."
     );
   });
 
@@ -77,7 +77,7 @@ describe("interrupt salvage note", () => {
       "⊘ interrupted — kept 3 finished tool results · your next message steers from here."
     );
     expect(formatInterruptSalvageNote({ keptToolResults: 0, discardedInFlightCalls: 1 })).toBe(
-      "⊘ interrupted — discarded 1 in-flight call · your next message steers from here."
+      "⊘ interrupted — stopped 1 running tool call · your next message steers from here."
     );
     expect(formatInterruptSalvageNote({ keptToolResults: 0, discardedInFlightCalls: 0 })).toBe(
       "⊘ interrupted — your next message steers from here."
@@ -87,7 +87,7 @@ describe("interrupt salvage note", () => {
       discardedInFlightCalls: 1,
       discardedCompletedCalls: 2,
     })).toBe(
-      "⊘ interrupted — discarded 1 in-flight call · discarded 2 completed-but-uncommitted results · your next message steers from here."
+      "⊘ interrupted — stopped 1 running tool call · dropped 2 results that came too late · your next message steers from here."
     );
   });
 });
@@ -123,6 +123,23 @@ describe("cancel receipts", () => {
       abortedInFlight: true,
       worktreeReleased: true,
     });
+  });
+
+  it("reports a bounded cancel that is still settling instead of claiming it stopped", () => {
+    const text = formatBackgroundCancelled(cancelledTask(), "running", false, {
+      abortedInFlight: true,
+      settled: false,
+      waitedMs: 1_500,
+      worktreeReleased: false,
+    });
+    expect(text).toContain("still stopping after 2 s");
+    const json = JSON.parse(formatBackgroundCancelled(cancelledTask(), "running", true, {
+      abortedInFlight: true,
+      settled: false,
+      waitedMs: 1_500,
+      worktreeReleased: false,
+    })) as { cancelTask: Record<string, unknown> };
+    expect(json.cancelTask).toMatchObject({ settled: false, waitedMs: 1_500 });
   });
 
   it("never claims an abort for a lane with no run in flight (stale cancel)", () => {
@@ -161,6 +178,9 @@ describe("cancel receipts", () => {
     });
     expect(text).toContain("worktree not released — checkout still on disk; the startup sweep retries.");
     expect(text).not.toContain("worktree released.");
+    const recoveryPatch = { path: "/repo/.omega/background-recovery/bg-2.patch", createdAt: "2026-07-04T00:00:00.000Z", files: 1, bytes: 9 };
+    expect(formatBackgroundCancelled({ ...task, recoveryPatch }, "running", false, { abortedInFlight: true, worktreeReleased: false }))
+      .toContain(`saved    : ${recoveryPatch.path} (to take it: git apply <patch>)`);
 
     const json = JSON.parse(formatBackgroundCancelled(task, "running", true, {
       abortedInFlight: true,
@@ -335,6 +355,7 @@ describe("cancelBackgroundTask aborts the in-flight lane run", () => {
       status: "cancelled",
       runtimeAbortSupported: true,
       abortedInFlight: true,
+      settled: true,
       worktreeReleased: false,
     });
   });

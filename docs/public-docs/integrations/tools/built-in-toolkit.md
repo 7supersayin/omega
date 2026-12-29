@@ -39,7 +39,7 @@ Give an agent tools to read, write and search files, run commands and fetch URLs
 
 <details><summary>Source</summary>
 
-The file tools call the sandbox's file operations, the extraction tools parse in-process, and `terminal_exec` calls `sandbox.run` (`packages/core/src/personal-tools.ts:451-1274`). `shell`, `grep`, `find_files` and `fetch_url` run `bash` in the sandbox, with `rg`, `grep`, `find` or `curl` (`packages/core/src/baseline-bash-tools.ts:199-582`, and `fetch_url` with its destination checks at `packages/core/src/fetch-url-tool.ts:170-337`). The default profile sets the approvals to `never` (`packages/core/src/agent-toolkit.ts:216-227`).
+The file tools call the sandbox's file operations, the extraction tools parse in-process, and `terminal_exec` calls `sandbox.run` (`packages/core/src/personal-tools.ts:465-1448`). `shell`, `grep`, `find_files` and `fetch_url` run `bash` in the sandbox, with `rg`, `grep`, `find` or `curl` (`packages/core/src/baseline-bash-tools.ts:221-772`, and `fetch_url` with its destination checks at `packages/core/src/fetch-url-tool.ts:170-338`). The default profile sets the approvals to `never` (`packages/core/src/agent-toolkit.ts:216-227`).
 
 **Run the live tests.** The examples use recorded model replies. Two live tests add a real network fetch and a real model; CI runs neither:
 
@@ -88,7 +88,7 @@ export async function main(workspace: string) {
     {
       name: "Workspace helper",
       instructions: "Use the file tools. Answer in one sentence.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools
     },
     "Create TODO.md with the line '- ship the docs', then read it back.",
@@ -123,7 +123,7 @@ The model is offered every tool in the table under [The tools](#the-tools). It w
 
 <details><summary>Source</summary>
 
-`createFullAccessAgentToolkit` sets the approval overrides, merges the file tools with the shell tools, and adds `forge_tool`, `compose_tool`, `sync_tools` and `tool_search` (`packages/core/src/agent-toolkit.ts:215-285`). Without a policy or factory the run's sandbox is a `NoopSandbox`, which refuses every operation (`packages/core/src/sandbox.ts:505-537`, `packages/core/src/sandbox.ts:6360-6363`).
+`createFullAccessAgentToolkit` sets the approval overrides, merges the file tools with the shell tools, and adds `forge_tool`, `compose_tool`, `sync_tools` and `tool_search` (`packages/core/src/agent-toolkit.ts:215-285`). Without a policy or factory the run's sandbox is a `NoopSandbox`, which refuses every operation (`packages/core/src/sandbox.ts:643-675`, `packages/core/src/sandbox.ts:6759-6762`).
 
 </details>
 
@@ -154,7 +154,7 @@ tool_search          low     yes        never        never
 
 - **Files.** `file_list`, `file_read` (a window of lines; also `.docx`, `.pptx`, `.xlsx`, `.pdf` text), `file_write`, `file_move` (or copy) and `file_delete` use the sandbox. `extract_pdf` and `extract_spreadsheet` page through PDF and `.xlsx` files. `enableViewImage` adds `view_image`, which sends the model an image.
 - **Commands.** The `terminal_exec` tool runs one program with an argument list and refuses shell syntax such as pipes. The `shell` tool runs a bash command line. Both go through `sandbox.run`, with a timeout and capped output.
-- **Search and edit.** The `grep` tool searches file contents and `find_files` finds files by glob, with `rg` when the host has it and `grep` or `find` otherwise. The `edit_file` tool replaces exact text in a file and returns a diff.
+- **Search and edit.** The `grep` tool searches file contents and `find_files` finds files by glob, with `rg` when it runs on the host and `grep` or `find` otherwise. The `edit_file` tool replaces exact text in a file and returns a diff.
 - **Network.** `fetch_url` runs `curl` in the sandbox to read a [public URL](#fetchurlallow-and-fetchurlresolve).
 - **Tools.** `tool_search` ranks the current tools by a query, weighting rare words and names. `forge_tool` compiles a JavaScript function the model writes into a tool, and `compose_tool` chains existing tools into a new one. `sync_tools` appears with `forgedToolStore`.
 
@@ -162,7 +162,7 @@ Read-only file tools carry `risk: "high"` with an approval mode of `never`. Thei
 
 <details><summary>Source</summary>
 
-The file and terminal tools are `packages/core/src/personal-tools.ts:451-1274`, with their risk and permissions from `OMEGA_BUILTIN_PERSONAL_TOOLS` (`packages/core/src/personal-tools.ts:146-183`, `packages/core/src/personal-tools.ts:1322-1357`). The shell-backed tools are `packages/core/src/baseline-bash-tools.ts:199-582`, and `fetch_url` is `packages/core/src/fetch-url-tool.ts:170-337`. `tool_search` is `packages/core/src/agent-toolkit.ts:177-202`, ranked by `packages/core/src/tool-search.ts:37-39` and `packages/core/src/tool-search.ts:89-121`; `forge_tool` is `packages/core/src/agent-toolkit.ts:113-175`, and `compose_tool` and its composites are `packages/core/src/agent-toolkit-compose.ts:41-182`, with their annotations from `packages/core/src/attached-tool-annotations.ts:52-101`.
+The file and terminal tools are `packages/core/src/personal-tools.ts:465-1448`, with their risk and permissions from `OMEGA_BUILTIN_PERSONAL_TOOLS` (`packages/core/src/personal-tools.ts:158-195`, `packages/core/src/personal-tools.ts:1455-1492`). The shell-backed tools are `packages/core/src/baseline-bash-tools.ts:221-772`, and `fetch_url` is `packages/core/src/fetch-url-tool.ts:170-338`. `tool_search` is `packages/core/src/agent-toolkit.ts:177-202`, ranked by `packages/core/src/tool-search.ts:37-39` and `packages/core/src/tool-search.ts:89-121`; `forge_tool` is `packages/core/src/agent-toolkit.ts:113-175`, and `compose_tool` and its composites are `packages/core/src/agent-toolkit-compose.ts:41-182`, with their annotations from `packages/core/src/attached-tool-annotations.ts:52-100`.
 
 </details>
 
@@ -178,7 +178,7 @@ file_read            path*, offset, charOffset, limit, maxChars, lineNumbers
 extract_pdf          path*, page, pageOffset, maxPages, maxChars
 extract_spreadsheet  path*, sheet, sheetIndex, row, rowOffset, maxRows, maxChars
 view_image           path*, detail
-file_write           path*, content*, encoding
+file_write           path*, content*, encoding, overwrite, mode
 file_delete          path*, recursive
 file_move            from*, to*, copy, overwrite
 terminal_exec        command*, args, cwd, timeoutMs, stdin
@@ -193,17 +193,17 @@ compose_tool         name*, description, steps*
 tool_search          query*, limit
 ```
 
-- `file_read` returns a window of lines: `offset` is the first line (1-based) and `limit` the number of lines, 2,000 by default. A cut result gives the `nextOffset` to continue from, and `lineNumbers: true` prefixes each line with its number.
-- `file_write` writes [binary files](#binary-writes-maxbinarywritebytes).
-- `terminal_exec` takes the program in `command` and its arguments in `args`. `shell` takes a bash command line in `command`. Both accept a `cwd`, a `timeoutMs` for this call and text to send on `stdin`.
-- `grep` returns matching lines by default; `mode: "files"` returns only the paths and `mode: "count"` the matches per file. `context` adds up to 20 lines around each match, and `literal: true` searches for the pattern as plain text.
-- `edit_file` replaces `oldString` with `newString`, which must match exactly once unless `replaceAll` is set. To change several places in one call, pass `edits`: all of them apply, or none does.
-- `fetch_url` takes a `url` and a `timeoutSec`, 30 by default.
-- `tool_search` returns the 10 best matches unless the call sets `limit`.
+- `file_read` returns `limit` lines (2,000 by default) from `offset` (1-based); a cut result gives `nextOffset`; `lineNumbers: true` numbers lines. Without `offset`, `limit` or `charOffset`, a too-large source file returns its outline (`outline: true`).
+- `file_write` replaces the whole file, [binary files](#binary-writes-maxbinarywritebytes) too; `overwrite: true` allows a much smaller one, `mode: "append"` adds to the end.
+- `terminal_exec` takes a program in `command` and arguments in `args`. `shell` takes a bash command line in `command`. Both accept `cwd`, `timeoutMs` for this call and text for `stdin`.
+- `grep` returns matching lines by default; `mode: "files"` returns the paths and `mode: "count"` matches per file. `context` adds up to 20 lines around each match, and `literal: true` searches plain text. Searches skip paths `file_read` refuses.
+- `edit_file` replaces `oldString` with `newString`, which must match exactly once unless `replaceAll` is set. To change several places at once, pass `edits`: all apply, or none does.
+- `fetch_url` takes a `url` and `timeoutSec`, 30 by default.
+- `tool_search` returns the 10 best matches unless `limit` is set.
 
 <details><summary>Source</summary>
 
-The schemas are declared with the tools: `file_read` at `packages/core/src/personal-tools.ts:552-583`, `terminal_exec` at `packages/core/src/personal-tools.ts:1211-1229`, `grep` at `packages/core/src/baseline-bash-tools.ts:297-316`, `edit_file` at `packages/core/src/baseline-bash-tools.ts:501-525` and `fetch_url` at `packages/core/src/fetch-url-tool.ts:225-235`. The search's default limit is `packages/core/src/tool-search.ts:37`.
+The schemas are declared with the tools: `file_read` at `packages/core/src/personal-tools.ts:573-604`, `terminal_exec` at `packages/core/src/personal-tools.ts:1329-1347`, `grep` at `packages/core/src/baseline-bash-tools.ts:328-347`, `edit_file` at `packages/core/src/baseline-bash-tools.ts:607-650` and `fetch_url` at `packages/core/src/fetch-url-tool.ts:225-235`. The search's default limit is `packages/core/src/tool-search.ts:37`.
 
 </details>
 
@@ -275,7 +275,7 @@ Use `createCoreAgentToolkit` when the agent should not add tools while it runs. 
 
 <details><summary>Source</summary>
 
-`createCoreAgentToolkit` joins the two sets at `packages/core/src/baseline-bash-tools.ts:675-688`, as `createFullAccessAgentToolkit` does before it adds its own tools (`packages/core/src/agent-toolkit.ts:229-274`), and the register functions are `packages/core/src/baseline-bash-tools.ts:669-673` and `packages/core/src/personal-tools.ts:1315-1320`. Neither factory reads `fullAccess`: each approval option replaces one tool's `on-risk` default directly (`packages/core/src/personal-tools.ts:1020`, `packages/core/src/personal-tools.ts:1112`, `packages/core/src/personal-tools.ts:1175`, `packages/core/src/personal-tools.ts:1235`, `packages/core/src/baseline-bash-tools.ts:243`, `packages/core/src/baseline-bash-tools.ts:542`, `packages/core/src/fetch-url-tool.ts:247`).
+`createCoreAgentToolkit` joins the two sets at `packages/core/src/baseline-bash-tools.ts:773-786`, as `createFullAccessAgentToolkit` does before it adds its own tools (`packages/core/src/agent-toolkit.ts:229-274`), and the register functions are `packages/core/src/baseline-bash-tools.ts:767-771` and `packages/core/src/personal-tools.ts:1448-1453`. Neither factory reads `fullAccess`: each approval option replaces one tool's `on-risk` default directly (`packages/core/src/personal-tools.ts:1120`, `packages/core/src/personal-tools.ts:1230`, `packages/core/src/personal-tools.ts:1293`, `packages/core/src/personal-tools.ts:1353`, `packages/core/src/baseline-bash-tools.ts:261`, `packages/core/src/baseline-bash-tools.ts:642`, `packages/core/src/fetch-url-tool.ts:247`).
 
 </details>
 
@@ -302,12 +302,14 @@ Use `createCoreAgentToolkit` when the agent should not add tools while it runs. 
 | `maxContentChars` | `number` | No | `40000` | — |
 | `maxListEntries` | `number` | No | — | — |
 | `defaultTimeoutMs` | `number` | No | `60000` | — |
+| `shell` | `ResolvedShell` | No | — | Internal seam for callers that already resolved the POSIX shell. |
 | `terminalApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | — |
 | `fileWriteApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | — |
 | `fileDeleteApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | — |
 | `permissionController` | `PermissionController` | No | — | — |
 | `permissionEnforcement` | [`ToolPermissionEnforcementOptions`](../../components/approvals-and-hitl-options.md#toolpermissionenforcementoptions) \| `false` | No | — | — |
 | `enableViewImage` | `boolean` | No | — | Register `view_image` only when the active model transport preserves image-bearing tool results. |
+| `pdfVisionModel` | [`ModelProvider`](../../components/models-and-providers-options.md#modelprovider) | No | — | Vision model used to OCR image-only PDF pages. It must accept `file` input. |
 | `terminalExecShellLines` | `"refuse"` \| `"shell"` | No | `"refuse"` | What `terminal_exec` does when `command` is a whole shell line with no `args` (`npm test 2>&1 \| tail`, `a && b`). A plain word list such as `npm test` is always split into its argv and spawned directly, on every surface. |
 | `maxBinaryWriteBytes` | `number` | No | — | Largest decoded file `file_write` takes as base64 (`encoding: "base64"`). Default 16 MiB; at most 32 MiB, the managed exec-workspace transport's per-file bound. Larger binaries come from a script. |
 | `fileMutationGuard` | `FileMutationGuard` | No | — | Checked under the file's lock before `file_write` writes; a returned reason refuses the write. |
@@ -317,7 +319,7 @@ Use `createCoreAgentToolkit` when the agent should not add tools while it runs. 
 | `backgroundJobs` | `boolean` | No | `false` | Offer background shell jobs: `shell` takes `background` and `wallClockMs`, and `shell_output` and `shell_kill` join the tools. A job runs in a `LocalSandbox` or a `DockerSandbox` and ends with its run. |
 | `maxBackgroundJobs` | `number` | No | `4` | With `backgroundJobs`: the jobs one run may have running at once, 1 to 16. |
 | `cwd` | `string` | No | — | Default working directory for shell/grep/find (default "."). |
-| `loginShell` | `boolean` | No | — | Run bash as a login shell (`-lc`). Default true; disable to preserve an injected PATH with `-c`. |
+| `loginShell` | `boolean` | No | — | Run bash (or the shell `OMEGA_SHELL` names) as a login shell (`-lc`). Default true; disable to preserve an injected PATH with `-c`. |
 | `shellApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | Approval policy for `shell`. `editApproval` covers `edit_file`, and `networkApproval` covers `fetch_url`. |
 | `editApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | — |
 | `multiFilePatch` | `boolean` | No | — | — |
@@ -336,11 +338,13 @@ Use `createCoreAgentToolkit` when the agent should not add tools while it runs. 
 
 `salienceCompression` (default `false`): Enables salience-preserving structured compression on shell output streams—collapsing progress bars and repetitive template lines while keeping mid-log diagnostic hunks inline and saving the full raw stream for later inspection.
 
-`FullAccessToolkitOptions.multiFilePatch` defaults to disabled; set literal `true` to enable `edit_file.operations` for 1–32 UTF-8 create/update operations, even under full access. Disabled calls fail; preflight checks all contents before writing. Apply failures report the committed prefix and potentially changed failed target, without rollback.
+`pdfVisionModel` (default none): A vision model that accepts `file` input, which `extract_pdf` uses to read pages that have no text layer. Text pages never trigger it; a PDF with image-only pages costs one extra model call. Without one, or when the call fails, those pages are marked as needing OCR and the text pages are still returned.
+
+`FullAccessToolkitOptions.multiFilePatch` defaults to disabled; set literal `true` to enable `edit_file.operations` for 1–32 UTF-8 create/update operations, even under full access. Disabled calls fail; preflight checks all contents before writing. An apply failure rolls back every file already written and reports `rolledBack: true`; when a rollback write itself fails, the result says so and lists the files left changed.
 
 <details><summary>Source</summary>
 
-Inherited from `packages/core/src/baseline-bash-tools.ts:59-60` by `packages/core/src/agent-toolkit.ts:43-47` and forwarded at `packages/core/src/agent-toolkit.ts:215-230`. The schema and execution checks are `packages/core/src/baseline-bash-tools.ts:507-545`; preflight and partial-write reporting are `packages/core/src/baseline-bash-tools.ts:695-724`.
+Inherited from `packages/core/src/baseline-bash-tools.ts:64-65` by `packages/core/src/agent-toolkit.ts:43-47` and forwarded at `packages/core/src/agent-toolkit.ts:215-230`. The schema and execution checks are `packages/core/src/baseline-bash-tools.ts:607-645`; preflight, writes and rollback are `packages/core/src/baseline-bash-tools.ts:794-831`.
 
 </details>
 
@@ -348,7 +352,7 @@ Inherited from `packages/core/src/baseline-bash-tools.ts:59-60` by `packages/cor
 
 <details><summary>Source</summary>
 
-Inherited from `packages/core/src/baseline-bash-tools.ts:86-91` by `packages/core/src/agent-toolkit.ts:43-47` and forwarded at `packages/core/src/agent-toolkit.ts:215-230`. The multi-file branch is `packages/core/src/baseline-bash-tools.ts:544-546`; snapshot creation, bounds and failure handling are `packages/core/src/baseline-bash-tools.ts:591-619`.
+Inherited from `packages/core/src/baseline-bash-tools.ts:91-96` by `packages/core/src/agent-toolkit.ts:43-47` and forwarded at `packages/core/src/agent-toolkit.ts:215-230`. The multi-file branch is `packages/core/src/baseline-bash-tools.ts:644-646`; snapshot creation, bounds and failure handling are `packages/core/src/baseline-bash-tools.ts:689-717`.
 
 </details>
 
@@ -356,7 +360,7 @@ Inherited from `packages/core/src/baseline-bash-tools.ts:86-91` by `packages/cor
 
 <details><summary>Source</summary>
 
-Inherited from `packages/core/src/baseline-bash-tools.ts:92-99` by `packages/core/src/agent-toolkit.ts:43-47` and forwarded at `packages/core/src/agent-toolkit.ts:215-230`. The multi-file branch is `packages/core/src/baseline-bash-tools.ts:544-546`; authorization, execution, readback and result construction are `packages/core/src/baseline-bash-tools.ts:618-655`.
+Inherited from `packages/core/src/baseline-bash-tools.ts:97-104` by `packages/core/src/agent-toolkit.ts:43-47` and forwarded at `packages/core/src/agent-toolkit.ts:215-230`. The multi-file branch is `packages/core/src/baseline-bash-tools.ts:644-646`; authorization, execution, readback and result construction are `packages/core/src/baseline-bash-tools.ts:716-753`.
 
 </details>
 
@@ -512,7 +516,7 @@ export async function main(root: string) {
 ### `cwd`, `loginShell`, `allowNetwork` and `terminalExecShellLines`
 
 - `cwd` (default `.`) is where `shell`, `grep` and `find_files` run when the call gives no directory, relative to the sandbox root.
-- `loginShell` (default `true`) runs `shell` as `bash -lc`, which reads your login profile. Set `false` for `bash -c`, preserving a `PATH` you set in the sandbox instead of the profile's.
+- `loginShell` (default `true`) runs `shell` as `bash -lc`, which reads your login profile. Set `false` for `bash -c`, preserving a `PATH` you set in the sandbox instead of the profile's. bash runs the line whatever your login shell (`SHELL`) is; set `OMEGA_SHELL` to use zsh or another bash, such as `OMEGA_SHELL=/bin/zsh`.
 - `allowNetwork: false` leaves `fetch_url` out. It does not stop `shell` from reaching the network; the sandbox decides that.
 - `terminalExecShellLines` decides what `terminal_exec` does with a whole shell line and no `args`: `refuse` (the default) fails the call and tells the model to split it; `shell` runs the line with `bash -lc`, like `shell`.
 
@@ -616,7 +620,7 @@ default:         FetchUrlRefusedError (loopback)
 
 <details><summary>Source</summary>
 
-The checks run in `admit` (`packages/core/src/fetch-url-tool.ts:177-222`), which `execute` calls for the first URL and for every redirect target, up to `FETCH_URL_MAX_REDIRECTS` (`packages/core/src/fetch-url-tool.ts:249-294`, `packages/core/src/fetch-url-tool.ts:100`). The host is resolved with `dns.lookup` in the agent's process (`packages/core/src/fetch-url-tool.ts:130-133`). The `curl` line is `packages/core/src/fetch-url-tool.ts:108-110`, and the connected-address check is `packages/core/src/fetch-url-tool.ts:330-333`. Which addresses are public is `packages/core/src/ip-address-policy.ts:25-68`, the rule `web_fetch` uses too.
+The checks run in `admit` (`packages/core/src/fetch-url-tool.ts:177-222`), which `execute` calls for the first URL and for every redirect target, up to `FETCH_URL_MAX_REDIRECTS` (`packages/core/src/fetch-url-tool.ts:249-295`, `packages/core/src/fetch-url-tool.ts:100`). The host is resolved with `dns.lookup` in the agent's process (`packages/core/src/fetch-url-tool.ts:130-133`). The `curl` line is `packages/core/src/fetch-url-tool.ts:108-110`, and the connected-address check is `packages/core/src/fetch-url-tool.ts:331-334`. Which addresses are public is `packages/core/src/ip-address-policy.ts:25-68`, the rule `web_fetch` uses too.
 
 The tests cover every refused kind:
 
@@ -674,7 +678,7 @@ A reviewer approves the request with `controller.approve` on the same controller
 
 <details><summary>Source</summary>
 
-The options are `packages/core/src/agent-toolkit.ts:43-88`, `packages/core/src/personal-tools.ts:71-114` and `packages/core/src/baseline-bash-tools.ts:36-85`. Full access overrides the approval options at `packages/core/src/agent-toolkit.ts:216-227`. The shared grant decision is `packages/core/src/permissions.ts:1323-1363`; the wrapper checks it before executing the tool (`packages/core/src/permissions.ts:879-932`). `fetch_url` declares its network permission, per-call duration and default approval policy at `packages/core/src/fetch-url-tool.ts:236-247`. Grant coverage checks the arguments, run and call id (`packages/core/src/permissions.ts:1166-1196`); a direct call without a call id derives one from its run, tool name and arguments (`packages/core/src/permissions.ts:1365-1376`). The runtime handler uses the controller at `packages/core/src/permissions.ts:826-831`. The fetch regression asserts refusal before the resolver, approval and retry of the same arguments, denial of changed arguments, and unchanged no-controller and explicit opt-out paths (`packages/core/src/dx6-fetch-grant.test.ts:14-43`). The defaults are `packages/core/src/personal-tools.ts:129-131`, `packages/core/src/personal-tools.ts:452-457` and `packages/core/src/baseline-bash-tools.ts:102-103`, `packages/core/src/baseline-bash-tools.ts:199-204`; `fetch_url` is added only when `allowNetwork` is not `false` (`packages/core/src/baseline-bash-tools.ts:662-663`). `find_files` caps its paths with the call's `maxResults`, not `maxOutputChars` (`packages/core/src/baseline-bash-tools.ts:407-429`). The permission wrapping and `view_image` filter are `packages/core/src/personal-tools.ts:1301-1313`. The bash tools are wrapped at `packages/core/src/baseline-bash-tools.ts:666`, `edit_file`, `shell` and `fetch_url` (`packages/core/src/baseline-bash-permission-guard.ts:34-45`). In the default mode `shell` skips the check for a line without `<` that provably writes nothing (`packages/core/src/baseline-bash-permission-guard.ts:47-85`), which `shellWriteEffectsAreKnown` and `shellCommandWriteTargets` decide (`packages/core/src/shell-file-writes.ts:166-177`, `packages/core/src/shell-file-writes.ts:57-67`). `packages/core/src/baseline-bash-permission-guard.test.ts` runs, with an approve-all `approveTool`, `file_write`, a `shell` redirect and `edit_file`: each queues a request and the file is unchanged. It also checks that a granted call runs, a write-free line runs, `mkdir` and `<` need a grant, `all-permissions` checks every line, full access asks nothing and `false` turns the check off. A composite takes the strictest approval policy of its tools, the highest risk among those that ask (at least `medium`), their permissions, and `openWorld` and `destructive` when one of them has it (`packages/core/src/attached-tool-annotations.ts:78-101`), and puts each step through the run's checks (`packages/core/src/agent-toolkit-compose.ts:41-75`); the runtime's checks of a step are `packages/core/src/runtime.ts:8221` and `packages/core/src/nested-tool-call.ts:168-293`, and with no run the tool's own policy decides (`packages/core/src/nested-tool-call.ts:76-97`). The run budget, which keeps the provider's call ids, and the tool allowlist apply to the model's own calls (`packages/core/src/runtime.ts:6743-6751`, `packages/core/src/runtime.ts:7137-7167`). An MCP tool server's step id is its run id and the step's number (`packages/core/src/mcp-server.ts:566-569`, `packages/core/src/mcp-server.ts:542-546`). A saved composite is built again from its steps (`packages/core/src/agent-toolkit-compose.ts:92-105`). The names a composite may not take are `packages/core/src/built-in-tool-identity.ts:56-76`, refused by `packages/core/src/attached-tool-annotations.ts:145-154` in `compose_tool`, which reads only the input's own fields (`packages/core/src/agent-toolkit-compose.ts:150-172`, `packages/core/src/own-fields.ts:76-85`), and in the rebuild. The governed profile's policy for forged tools is `packages/core/src/agent-toolkit.ts:239-248`, set on each tool by `packages/core/src/agent-toolkit-forge.ts:35-37` from `packages/core/src/attached-tool-annotations.ts:52-63`, and a stored tool is compiled at its first call by `packages/core/src/forged-tool-restore.ts:29-55`. The registry refuses a tool with no annotations from `packages/core/src/agent-toolkit.ts:250` on (`packages/core/src/attached-tool-annotations.ts:108-138`), and a sync with no policy takes the registry's (`packages/core/src/agent-toolkit-forge.ts:213`). `sync_tools` asks in the governed profile (`packages/core/src/agent-toolkit.ts:265-270`).
+The options are `packages/core/src/agent-toolkit.ts:43-88`, `packages/core/src/personal-tools.ts:81-126` and `packages/core/src/baseline-bash-tools.ts:41-90`. Full access overrides the approval options at `packages/core/src/agent-toolkit.ts:216-227`. The shared grant decision is `packages/core/src/permissions.ts:1323-1363`; the wrapper checks it before executing the tool (`packages/core/src/permissions.ts:879-932`). `fetch_url` declares its network permission, per-call duration and default approval policy at `packages/core/src/fetch-url-tool.ts:236-247`. Grant coverage checks the arguments, run and call id (`packages/core/src/permissions.ts:1166-1196`); a direct call without a call id derives one from its run, tool name and arguments (`packages/core/src/permissions.ts:1365-1376`). The runtime handler uses the controller at `packages/core/src/permissions.ts:826-831`. The fetch regression asserts refusal before the resolver, approval and retry of the same arguments, denial of changed arguments, and unchanged no-controller and explicit opt-out paths (`packages/core/src/dx6-fetch-grant.test.ts:14-43`). The defaults are `packages/core/src/personal-tools.ts:141-143`, `packages/core/src/personal-tools.ts:464-469` and `packages/core/src/baseline-bash-tools.ts:107-108`, `packages/core/src/baseline-bash-tools.ts:215-220`; `fetch_url` is added only when `allowNetwork` is not `false` (`packages/core/src/baseline-bash-tools.ts:760-761`). `find_files` caps its paths with the call's `maxResults`, not `maxOutputChars` (`packages/core/src/baseline-bash-tools.ts:478-522`). The permission wrapping and `view_image` filter are `packages/core/src/personal-tools.ts:1432-1446`. The bash tools are wrapped at `packages/core/src/baseline-bash-tools.ts:764`, `edit_file`, `shell` and `fetch_url` (`packages/core/src/baseline-bash-permission-guard.ts:34-45`). In the default mode `shell` skips the check for a line without `<` that provably writes nothing (`packages/core/src/baseline-bash-permission-guard.ts:47-85`), which `shellWriteEffectsAreKnown` and `shellCommandWriteTargets` decide (`packages/core/src/shell-file-writes.ts:240-251`, `packages/core/src/shell-file-writes.ts:63-73`). `packages/core/src/baseline-bash-permission-guard.test.ts` runs, with an approve-all `approveTool`, `file_write`, a `shell` redirect and `edit_file`: each queues a request and the file is unchanged. It also checks that a granted call runs, a write-free line runs, `mkdir` and `<` need a grant, `all-permissions` checks every line, full access asks nothing and `false` turns the check off. A composite takes the strictest approval policy of its tools, the highest risk among those that ask (at least `medium`), their permissions, and `openWorld` and `destructive` when one of them has it (`packages/core/src/attached-tool-annotations.ts:77-100`), and puts each step through the run's checks (`packages/core/src/agent-toolkit-compose.ts:41-75`); the runtime's checks of a step are `packages/core/src/runtime.ts:8373` and `packages/core/src/nested-tool-call.ts:171-300`, and with no run the tool's own policy decides (`packages/core/src/nested-tool-call.ts:77-100`). The run budget, which keeps the provider's call ids, and the tool allowlist apply to the model's own calls (`packages/core/src/runtime.ts:6883-6891`, `packages/core/src/runtime.ts:7277-7307`). An MCP tool server's step id is its run id and the step's number (`packages/core/src/mcp-server.ts:566-569`, `packages/core/src/mcp-server.ts:542-546`). A saved composite is built again from its steps (`packages/core/src/agent-toolkit-compose.ts:92-105`). The names a composite may not take are `packages/core/src/built-in-tool-identity.ts:56-76`, refused by `packages/core/src/attached-tool-annotations.ts:144-153` in `compose_tool`, which reads only the input's own fields (`packages/core/src/agent-toolkit-compose.ts:150-172`, `packages/core/src/own-fields.ts:76-85`), and in the rebuild. The governed profile's policy for forged tools is `packages/core/src/agent-toolkit.ts:239-248`, set on each tool by `packages/core/src/agent-toolkit-forge.ts:35-37` from `packages/core/src/attached-tool-annotations.ts:52-63`, and a stored tool is compiled at its first call by `packages/core/src/forged-tool-restore.ts:29-55`. The registry refuses a tool with no annotations from `packages/core/src/agent-toolkit.ts:250` on (`packages/core/src/attached-tool-annotations.ts:107-137`), and a sync with no policy takes the registry's (`packages/core/src/agent-toolkit-forge.ts:213`). `sync_tools` asks in the governed profile (`packages/core/src/agent-toolkit.ts:265-270`).
 
 </details>
 
@@ -692,12 +696,14 @@ The options are `packages/core/src/agent-toolkit.ts:43-88`, `packages/core/src/p
 | `maxContentChars` | `number` | No | `40000` | — |
 | `maxListEntries` | `number` | No | — | — |
 | `defaultTimeoutMs` | `number` | No | `60000` | — |
+| `shell` | `ResolvedShell` | No | — | Internal seam for callers that already resolved the POSIX shell. |
 | `terminalApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | — |
 | `fileWriteApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | — |
 | `fileDeleteApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | — |
 | `permissionController` | `PermissionController` | No | — | — |
 | `permissionEnforcement` | [`ToolPermissionEnforcementOptions`](../../components/approvals-and-hitl-options.md#toolpermissionenforcementoptions) \| `false` | No | — | — |
 | `enableViewImage` | `boolean` | No | — | Register `view_image` only when the active model transport preserves image-bearing tool results. |
+| `pdfVisionModel` | [`ModelProvider`](../../components/models-and-providers-options.md#modelprovider) | No | — | Vision model used to OCR image-only PDF pages. It must accept `file` input. |
 | `terminalExecShellLines` | `"refuse"` \| `"shell"` | No | `"refuse"` | What `terminal_exec` does when `command` is a whole shell line with no `args` (`npm test 2>&1 \| tail`, `a && b`). A plain word list such as `npm test` is always split into its argv and spawned directly, on every surface. |
 | `maxBinaryWriteBytes` | `number` | No | — | Largest decoded file `file_write` takes as base64 (`encoding: "base64"`). Default 16 MiB; at most 32 MiB, the managed exec-workspace transport's per-file bound. Larger binaries come from a script. |
 | `fileMutationGuard` | `FileMutationGuard` | No | — | Checked under the file's lock before `file_write` writes; a returned reason refuses the write. |
@@ -720,7 +726,8 @@ The options are `packages/core/src/agent-toolkit.ts:43-88`, `packages/core/src/p
 | `backgroundJobs` | `boolean` | No | `false` | Offer background shell jobs: `shell` takes `background` and `wallClockMs`, and `shell_output` and `shell_kill` join the tools. A job runs in a `LocalSandbox` or a `DockerSandbox` and ends with its run. |
 | `maxBackgroundJobs` | `number` | No | `4` | With `backgroundJobs`: the jobs one run may have running at once, 1 to 16. |
 | `cwd` | `string` | No | — | Default working directory for shell/grep/find (default "."). |
-| `loginShell` | `boolean` | No | — | Run bash as a login shell (`-lc`). Default true; disable to preserve an injected PATH with `-c`. |
+| `loginShell` | `boolean` | No | — | Run bash (or the shell `OMEGA_SHELL` names) as a login shell (`-lc`). Default true; disable to preserve an injected PATH with `-c`. |
+| `shell` | `ResolvedShell` | No | — | Internal seam for callers that already resolved the shell; omitted callers get `OMEGA_SHELL`, else bash. |
 | `shellApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | Approval policy for `shell`. `editApproval` covers `edit_file`, and `networkApproval` covers `fetch_url`. |
 | `editApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | — |
 | `fileMutationGuard` | `FileMutationGuard` | No | — | Checked under the file's lock before `edit_file` reads it; a returned reason refuses the edit. |
@@ -744,15 +751,15 @@ The options are `packages/core/src/agent-toolkit.ts:43-88`, `packages/core/src/p
 
 <details><summary>Source</summary>
 
-The two option types are `packages/core/src/personal-tools.ts:71-114` and `packages/core/src/baseline-bash-tools.ts:36-85`, and `createCoreAgentToolkit` passes one options object to both factories (`packages/core/src/baseline-bash-tools.ts:681-688`).
+The two option types are `packages/core/src/personal-tools.ts:81-126` and `packages/core/src/baseline-bash-tools.ts:41-90`, and `createCoreAgentToolkit` passes one options object to both factories (`packages/core/src/baseline-bash-tools.ts:779-786`).
 
 </details>
 
-`BaselineBashToolOptions.multiFilePatch` uses the full toolkit behavior above: disabled unless literal `true` enables multi-file operations, with preflight validation and no rollback after apply failures.
+`BaselineBashToolOptions.multiFilePatch` uses the full toolkit behavior above: disabled unless literal `true` enables multi-file operations, with preflight validation and rollback after an apply failure.
 
 <details><summary>Source</summary>
 
-The declaration is `packages/core/src/baseline-bash-tools.ts:59-60`; schema and execution checks are `packages/core/src/baseline-bash-tools.ts:507-545`, and preflight, writes and failures are `packages/core/src/baseline-bash-tools.ts:695-724`.
+The declaration is `packages/core/src/baseline-bash-tools.ts:64-65`; schema and execution checks are `packages/core/src/baseline-bash-tools.ts:607-645`, and preflight, writes and failures are `packages/core/src/baseline-bash-tools.ts:794-831`.
 
 </details>
 
@@ -760,7 +767,7 @@ The declaration is `packages/core/src/baseline-bash-tools.ts:59-60`; schema and 
 
 <details><summary>Source</summary>
 
-The declaration is `packages/core/src/baseline-bash-tools.ts:86-91`; the multi-file branch is `packages/core/src/baseline-bash-tools.ts:544-546`, and snapshot handling, limits and failures are `packages/core/src/baseline-bash-tools.ts:591-619`.
+The declaration is `packages/core/src/baseline-bash-tools.ts:91-96`; the multi-file branch is `packages/core/src/baseline-bash-tools.ts:644-646`, and snapshot handling, limits and failures are `packages/core/src/baseline-bash-tools.ts:689-717`.
 
 </details>
 
@@ -768,7 +775,7 @@ The declaration is `packages/core/src/baseline-bash-tools.ts:86-91`; the multi-f
 
 <details><summary>Source</summary>
 
-The declaration and host obligations are `packages/core/src/baseline-bash-tools.ts:92-99`; the multi-file branch is `packages/core/src/baseline-bash-tools.ts:544-546`, and authorization, execution, readback and result construction are `packages/core/src/baseline-bash-tools.ts:618-655`.
+The declaration and host obligations are `packages/core/src/baseline-bash-tools.ts:97-104`; the multi-file branch is `packages/core/src/baseline-bash-tools.ts:644-646`, and authorization, execution, readback and result construction are `packages/core/src/baseline-bash-tools.ts:716-753`.
 
 </details>
 
@@ -849,7 +856,7 @@ The store is write-once: no method deletes or replaces content. You manage reten
 
 <details><summary>Source</summary>
 
-The config is `packages/core/src/harness-os/artifact/types.ts:13-19`. `createArtifactFs` trims and resolves `root`, applies the 512 MiB default, refuses a bad cap and creates the directory (`packages/core/src/harness-os/artifact/store.ts:26-41`, `packages/core/src/harness-os/artifact/store.ts:320-326`). A `put` checks the cap, then writes a temporary file and renames it (`packages/core/src/harness-os/artifact/store.ts:49-78`). A read checks the file's size against the cap, then re-hashes it (`packages/core/src/harness-os/artifact/store.ts:94-134`); `verify` returns `corrupt` (`packages/core/src/harness-os/artifact/store.ts:141-176`). The store's methods are `packages/core/src/harness-os/artifact/types.ts:91-118`, the module states the write-once rule (`packages/core/src/harness-os/artifact/index.ts:17-19`), and a read of a file that is gone throws `not_found` (`packages/core/src/harness-os/artifact/store.ts:94-108`); the S3 store implements the same interface (`packages/core/src/harness-os/artifact/s3-store.ts:1-8`, `packages/core/src/harness-os/artifact/s3-store.ts:41-71`). The test also checks the trimmed and relative roots, a tampered file, each refused cap, and a file removed from `root`.
+The config is `packages/core/src/harness-os/artifact/types.ts:13-19`. `createArtifactFs` trims and resolves `root`, applies the 512 MiB default, refuses a bad cap and creates the directory (`packages/core/src/harness-os/artifact/store.ts:27-42`, `packages/core/src/harness-os/artifact/store.ts:322-328`). A `put` checks the cap, then writes a temporary file and renames it (`packages/core/src/harness-os/artifact/store.ts:50-80`). A read checks the file's size against the cap, then re-hashes it (`packages/core/src/harness-os/artifact/store.ts:96-136`); `verify` returns `corrupt` (`packages/core/src/harness-os/artifact/store.ts:143-178`). The store's methods are `packages/core/src/harness-os/artifact/types.ts:91-118`, the module states the write-once rule (`packages/core/src/harness-os/artifact/index.ts:17-19`), and a read of a file that is gone throws `not_found` (`packages/core/src/harness-os/artifact/store.ts:96-110`); the S3 store implements the same interface (`packages/core/src/harness-os/artifact/s3-store.ts:1-8`, `packages/core/src/harness-os/artifact/s3-store.ts:41-71`). The test also checks the trimmed and relative roots, a tampered file, each refused cap, and a file removed from `root`.
 
 </details>
 
@@ -867,7 +874,7 @@ The `put` options are in [ArtifactPutOptions](built-in-toolkit-options.md#artifa
 
 <details><summary>Source</summary>
 
-In the default profile `forge_tool` has the approval mode `never` (`packages/core/src/agent-toolkit.ts:144-160`), and it compiles the model's code in the calling process, in a `node:vm` context where code generation from strings is off (`packages/core/src/forge-compile.ts:28-58`, `packages/core/src/forged-context.ts:190-208`). The permission guard wraps the file tools and `terminal_exec` (`packages/core/src/personal-tools.ts:1305-1312`), `edit_file`, `shell` and `fetch_url` (`packages/core/src/baseline-bash-permission-guard.ts:34-45`). A `LocalSandbox` root confines the file tools and a command's working directory, not the command (`packages/core/src/sandbox.ts:548-561`).
+In the default profile `forge_tool` has the approval mode `never` (`packages/core/src/agent-toolkit.ts:144-160`), and it compiles the model's code in the calling process, in a `node:vm` context where code generation from strings is off (`packages/core/src/forge-compile.ts:28-58`, `packages/core/src/forged-context.ts:190-208`). The permission guard wraps the file tools and `terminal_exec` (`packages/core/src/personal-tools.ts:1438-1445`), `edit_file`, `shell` and `fetch_url` (`packages/core/src/baseline-bash-permission-guard.ts:34-45`). A `LocalSandbox` root confines the file tools and a command's working directory, not the command (`packages/core/src/sandbox.ts:686-699`).
 
 </details>
 

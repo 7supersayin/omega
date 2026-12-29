@@ -25,6 +25,10 @@ export const MOUSE_ENABLE = "\x1b[?1000h\x1b[?1006h";
  */
 export const MOUSE_DISABLE = "\x1b[?1006l\x1b[?1000l";
 
+/** The full-screen chat also wants the moves of a held button (`1002`), for marking text. Lists and pages do not. */
+export const MARKING_ENABLE = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+export const MARKING_DISABLE = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
+
 export type MouseButton = "left" | "middle" | "right";
 
 export type MouseEvent =
@@ -47,7 +51,7 @@ export type MouseEvent =
 const SGR_MOUSE_RE = /^\x1b?\[<(\d+);(\d+);(\d+)([Mm])$/;
 
 const WHEEL_BIT = 0x40; // button-code bit 6 set → this is a wheel event, not a button
-const MOTION_BIT = 0x20; // bit 5 set → drag-motion report (we never request 1002/1003, but stay defensive)
+const MOTION_BIT = 0x20; // bit 5 set → a move while a button is held
 const BUTTON_MASK = 0x03; // low two bits → which button / wheel direction
 
 /**
@@ -96,3 +100,70 @@ export function parseMouseEvent(seq: string | undefined): MouseEvent | undefined
  * they don't need a constant.
  */
 export const WHEEL_LINE_STEP = 3;
+
+/** The begin of a report whose end is still to come. */
+const BEGUN_REPORT = /^\x1b\[(?:<[\d;]{0,14})?$/;
+/** So much is also a key somebody pressed (Alt+[): it waits only where the mouse has just reported. */
+const BEGINS_ANYTHING = "\x1b[";
+const MOUSE_IS_AT_WORK_MS = 5_000;
+/** A whole one, also where its first signs went ahead alone. Nobody types that in one read. */
+const WHOLE_REPORT = /^(?:\x1b\[|\[)?(<\d{1,3};\d{1,5};\d{1,5}[Mm])/;
+/** The end of a report comes right behind its begin (ms). */
+const REPORT_IS_LOST_MS = 1_000;
+
+/** Puts a report together that came in two reads: a wheel turned fast fills a read to its end. No piece of it is text for anybody. */
+export class ReportPieces {
+  /** What waits, read by read, so that it can be given on as it came. */
+  private begun: { readonly reads: readonly string[]; readonly at: number } | undefined;
+  private lastReportAt = Number.NEGATIVE_INFINITY;
+
+  constructor(private readonly now: () => number = () => performance.now()) {}
+
+  /** What was really sent: the read itself, a report and what came behind it, or nothing yet. */
+  take(read: string): readonly string[] {
+    const at = this.now();
+    // Esc was pressed while the wheel runs, and both came in one read: Ink gives them as one key that nobody knows.
+    if (read.startsWith("\x1b\x1b[<") || (read === "\x1b\x1b[" && at - this.lastReportAt < MOUSE_IS_AT_WORK_MS)) return ["\x1b", ...this.take(read.slice(1))];
+    const waiting = this.begun?.reads ?? [];
+    const isInTime = this.begun !== undefined && at - this.begun.at < REPORT_IS_LOST_MS;
+    this.begun = undefined;
+    const reads = isInTime ? [...waiting, read] : [read];
+    const text = reads.join("");
+    // Waiting reads that turn out to be no report: typed ones go on, the torso of a report does not.
+    const typed = waiting[0] === BEGINS_ANYTHING ? waiting : [];
+    const isMouseAtWork = at - this.lastReportAt < MOUSE_IS_AT_WORK_MS;
+    if (BEGUN_REPORT.test(text) && (text !== BEGINS_ANYTHING || isMouseAtWork)) {
+      this.begun = { reads, at };
+      return isInTime ? [] : typed;
+    }
+    const whole = WHOLE_REPORT.exec(text);
+    if (whole === null) return [...typed, read];
+    this.lastReportAt = at;
+    const behind = text.slice(whole[0].length);
+    return [...(isInTime ? [] : typed), `\x1b[${whole[1]!}`, ...(behind === "" ? [] : [behind])];
+  }
+}
+
+/** A button that goes down, moves while held, or comes up. */
+export interface MouseButtonEvent {
+  readonly kind: "press" | "drag" | "release";
+  readonly button: MouseButton;
+  /** Counted from 1, as the terminal reports it. */
+  readonly col: number;
+  readonly row: number;
+}
+
+/** The same reports for marking text, which needs the whole way of a button. The wheel is none. */
+export function parseMouseButton(seq: string | undefined): MouseButtonEvent | undefined {
+  const match = SGR_MOUSE_RE.exec(seq ?? "");
+  if (match === null) return undefined;
+  const code = Number(match[1]);
+  const which = code & BUTTON_MASK;
+  if ((code & WHEEL_BIT) !== 0 || which === 3) return undefined;
+  return {
+    kind: match[4] === "m" ? "release" : (code & MOTION_BIT) !== 0 ? "drag" : "press",
+    button: which === 0 ? "left" : which === 1 ? "middle" : "right",
+    col: Number(match[2]),
+    row: Number(match[3]),
+  };
+}

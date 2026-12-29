@@ -1,31 +1,67 @@
-import { existsSync, readFileSync } from "node:fs";
-import os from "node:os";
+import { messageBoxAtBottom } from "./message-box.js";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"; import { constants } from "node:os";
 import path from "node:path";
-import { createElement, useEffect, useRef, useState } from "react";
-import { Box, render, Text, useInput, useStdout } from "ink";
+import { createElement, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Box, render, Text, useInput, useStdin, useStdout } from "ink";
 import { markBinOwnsProcess } from "../../bin-process.js";
-import { stopStartupProgress } from "../../startup-progress.js";
-import { chatLaunchError, shouldRouteToChatTui } from "../../chat-command/tui-routing.js";
-import { chatPromptArgument, expandBackendModelArgument } from "../../chat-command/launch-args.js";
+import { stopStartupProgress } from "../../startup-progress.js"; import { showTypingBehindScreen } from "../../typing-held.js";
 import { maybeShowChatUpdateNotice } from "../../chat-command/update-notice.js";
-import { chatProviderCatalogEntryForBackend } from "../provider-catalog-data.js";
-import { CONNECT_VENDORS, DEFAULT_MODELS } from "../../connect/vendor-metadata.js";
+import { connectHomeDir } from "../../connect/store.js"; import { CONNECT_VENDORS, DEFAULT_MODELS } from "../../connect/vendor-metadata.js";
+import { type ChatStart, type CheckedStart, chatStart, hasManagedSettingsPresent, ownFlagValue, readJsonSafe, resolveOmegaDir } from "./fast-boot-start.js"; import { longLoadWords } from "./bottom-rows.js";
 import { useComposerDraft } from "./composer-draft.js";
-import { Branding } from "./components/Branding.js";
+import { ASKS_WHAT_TO_DO, Branding, cardFitsBeside, chatsAtStart, CardGap, FIRST_ON_PAGE, HOW_TO_LEAVE, StartGap } from "./components/Branding.js";
+import { keptMessages } from "./box-words.js";
 import { Composer, type ComposerSubmitOptions } from "./components/Composer.js";
-import { StatusBar } from "./components/StatusBar.js";
 import { TipsBar } from "./components/TipsBar.js";
+import { modelOnScreen, StatusBar } from "./components/StatusBar.js"; import { cardPlace, mayHaveChats } from "./last-chats-card.js";
 import { DEFAULT_MOTION_LEVEL, type MotionLevel } from "./motion.js";
 import {
   DEFAULT_TUI_THEME_NAME,
   detectColorCapability,
   resolveSpinnerFrames,
-  resolveTuiTheme,
+  rolesOf,
+  resolveTuiTheme, setAutoThemeBackground, setTuiColourDepth, withGround,
   type TuiTheme,
 } from "./theme.js";
-import { resolveDesignerTheme } from "./themes.js";
+import { writeTtyControlSequence } from "./terminal-input.js";
+import { pageHasFrames, wordMargins } from "./page.js";
+import { enterScreen, groundBackAfterCrash, leaveScreen, lookIsOn, wearGround } from "./own-ground.js";
+import { guardScreen, setTerminalGuard, TERMINAL_RESTORE } from "./terminal-guard.js";
+import { configureInstalledThemes } from "./themes.js"; import { drawnColourDepth, hearWindow } from "./drawn-colour-depth.js"; import { hearOutTerminal, LAST_ANSWERS_MS } from "./late-answers.js"; import { backgroundWithoutAsking, nodeTerminalBackgroundIo, queryTerminalBackground } from "./terminal-background.js"; import { askedBackground } from "./background-question.js"; import { inkCountsWideSigns, useSignWidths } from "./ink-widths.js"; import { askingWidthsToo, startAsksWidths } from "./sign-widths.js";
+import { cliVersion, versionIn } from "../../cli-version.js";
+import { installCrashHook } from "../../telemetry/crash-hook.js";
 import type { PreparedChatTuiLaunch } from "./entry.js";
-import { formatTuiStartupException } from "./turn-error-copy.js";
+import { useTerminalInputGuard } from "./use-terminal-input-guard.js";
+import { crashReporter, inputTurn, loadChatApp } from "./load-app.js";
+import { openChatWorkspace } from "../workspace-root.js";
+
+/**
+ * Text for a failed start. The wording lives in turn-error-copy.ts, which loads `@omega/core`, so it is loaded
+ * here only when a start fails. If omega's own files cannot be loaded, that import fails too: then this says so,
+ * with the error's code and nothing else from it.
+ */
+export async function startupFailureText(
+  error: unknown,
+  load: () => Promise<Pick<typeof import("./turn-error-copy.js"), "formatTuiStartupException">> = () =>
+    import("./turn-error-copy.js"),
+): Promise<string> {
+  try {
+    return (await load()).formatTuiStartupException(error);
+  } catch {
+    const code =
+      typeof error === "object" && error !== null && Object.hasOwn(error, "code")
+        ? (error as { readonly code?: unknown }).code
+        : undefined;
+    return [
+      "Startup failed: omega could not load its own files.",
+      "Fix: start omega again; if it repeats, reinstall omega.",
+      ...(typeof code === "string" && /^[A-Z0-9_]{1,64}$/u.test(code) ? [`details: ${code}`] : []),
+      "[TUI-STARTUP-002]",
+    ].join("\n");
+  }
+}
+
+export { FAST_BOOT_ALLOWED_BOOL_FLAGS, FAST_BOOT_ALLOWED_VALUE_FLAGS, hasOnlyFastBootAllowedArgs } from "./fast-boot-start.js";
 
 interface QueuedBootSubmit {
   readonly text: string;
@@ -34,81 +70,93 @@ interface QueuedBootSubmit {
 
 interface FastBootSeed {
   readonly theme: TuiTheme;
+  /** Its name, to draw it again when the terminal says its background after the first picture. */
+  readonly themeName: string;
   readonly model: string;
   readonly backend?: string;
   readonly tipsEnabled: boolean;
+  /** Nobody has sent a message from this home yet: the chat says what to type then, so this picture does too. */
+  readonly firstStart: boolean;
+  /** The level of the person's last chat here, when this one starts with it. */
+  readonly level: string | undefined;
+  /** This version starts for the first time, on Windows: its virus scanner looks at each new file once, for a quarter of a minute and more. */
+  readonly checksNewFiles: boolean;
+  /** What is new since the last start, for the header. */
+  readonly news: readonly string[];
+  readonly show: StartShow;
+  readonly moves: boolean;
+  /** What the star is drawn with; nothing where the words stand alone. */
+  readonly look: () => StartLook | undefined;
   readonly motionLevel: MotionLevel;
   readonly spinnerFrames: readonly string[];
   readonly workspaceRoot: string;
+  /** Chats were kept in this folder before. */
+  readonly hadChats: boolean;
+  readonly branch?: string;
   readonly fullscreen: boolean;
   readonly demo: boolean;
   readonly statusLabel: string;
   readonly hasCachedBackground: boolean;
 }
 
-function ownFlagValue(args: readonly string[], flag: string): string | undefined {
-  for (let i = 0; i < args.length; i += 1) {
-    const tok = args[i]!;
-    if (tok === flag && i + 1 < args.length && !args[i + 1]!.startsWith("-")) {
-      return args[i + 1];
-    }
-    if (tok.startsWith(`${flag}=`)) {
-      const val = tok.slice(flag.length + 1);
-      return val.length > 0 ? val : undefined;
-    }
-  }
-  return undefined;
-}
-
-function readJsonSafe(file: string): Record<string, unknown> | undefined {
-  if (!existsSync(file)) return undefined;
+/**
+ * The branch by the `.git/HEAD` of the open folder itself, so that the header does not change when the chat takes over. For the first
+ * picture no git is started, and nothing leads out of the folder: anywhere else the chat says the branch a moment later.
+ */
+function branchAtOnce(root: string): string | undefined {
+  if (process.platform === "win32") return undefined;
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
+    if (!lstatSync(path.join(root, ".git")).isDirectory()) return undefined;
+    const head = path.join(root, ".git", "HEAD"), file = lstatSync(head);
+    // A pipe or a link there would hold the first picture.
+    if (!file.isFile() || file.size > 1_000) return undefined;
+    return /^ref: refs\/heads\/([\w./@+#-]{1,200})\n?$/u.exec(readFileSync(head, "utf8"))?.[1];
   } catch {
     return undefined;
   }
 }
 
-function hasManagedSettingsPresent(env: NodeJS.ProcessEnv): boolean {
-  if (
-    Object.hasOwn(env, "OMEGA_MANAGED_SETTINGS_PATH") &&
-    (env["OMEGA_MANAGED_SETTINGS_PATH"]?.trim().length ?? 0) > 0
-  ) {
-    return true;
-  }
-  if (
-    Object.hasOwn(env, "OMEGA_MANAGED_POLICY_CACHE_PATH") &&
-    (env["OMEGA_MANAGED_POLICY_CACHE_PATH"]?.trim().length ?? 0) > 0
-  ) {
-    return true;
-  }
-  const sysPath =
-    process.platform === "darwin"
-      ? "/Library/Application Support/Omega/managed-settings.json"
-      : process.platform === "win32"
-        ? path.join(env["ProgramData"] ?? "C:\\ProgramData", "Omega", "managed-settings.json")
-        : "/etc/omega/managed-settings.json";
-  return existsSync(sysPath);
+/** The endpoint `addedEndpointChoice` picks when one was added and nothing is saved, for the first frame; with several it waits. */
+function addedEndpointSeed(
+  registry: Record<string, unknown> | undefined,
+  env: NodeJS.ProcessEnv,
+): { readonly backend: string; readonly model: string } | undefined {
+  const providers = Object.entries((registry?.["providers"] ?? {}) as Record<string, unknown>);
+  const [id, entry] = providers.length === 1 ? providers[0]! : [undefined, undefined];
+  const { defaultModel, auth } = (entry ?? {}) as Record<string, unknown>;
+  const keyName = (auth as { readonly env?: unknown } | undefined)?.env;
+  if (id === undefined || typeof defaultModel !== "string") return undefined;
+  if (typeof keyName === "string" && !env[keyName]?.trim()) return undefined;
+  return { backend: id, model: defaultModel };
 }
 
-function resolveOmegaDir(env: NodeJS.ProcessEnv): string {
-  const override = env["OMEGA_HOME"]?.trim();
-  if (override && override.length > 0) return path.resolve(override);
-  const home = env["HOME"]?.trim();
-  return path.join(home && home.length > 0 ? home : os.homedir(), ".omega");
+/** After a hard end while the rest of the chat still loads, the shell has its window as it was. The chat takes this guard over. */
+const guardFirstScreen = (): void => guardScreen(groundBackAfterCrash() + TERMINAL_RESTORE);
+
+/** The palette for the background that the terminal said, and the ground of the look where the terminal has shown that it takes it. */
+function themeForAnswer({ themeName, fullscreen }: Pick<FastBootSeed, "themeName" | "fullscreen">): TuiTheme {
+  hearWindow(themeName);
+  const theme = withGround(resolveTuiTheme(themeName), themeName, fullscreen);
+  pageHasFrames(!rolesOf(theme).hasSurfaces);
+  const change = lookIsOn(themeName) + wearGround(theme.ground);
+  if (change !== "") writeTtyControlSequence(process.stdout, change);
+  return theme;
 }
 
-function readFastBootSeed(args: readonly string[], env: NodeJS.ProcessEnv): FastBootSeed {
+/** `permissionMode` as the chat reads it: the project's own before the person's, under `chat` or at the top of the file. */
+function levelOfSettings(workspaceRoot: string, own: Record<string, unknown> | undefined): unknown {
+  const [project, person] = [readJsonSafe(path.join(workspaceRoot, ".omega", "chat.config.json")), own].map((file) => ((file?.["chat"] ?? file) as Record<string, unknown> | undefined)?.["permissionMode"]);
+  return project ?? person;
+}
+
+async function readFastBootSeed(args: readonly string[], env: NodeJS.ProcessEnv): Promise<FastBootSeed> {
   const demo = args.includes("--demo");
-  const fullscreen = args.includes("--fullscreen");
   const plain = args.includes("--plain");
   const workspaceRoot = path.resolve(ownFlagValue(args, "--workspace") ?? process.cwd());
   const omegaDir = resolveOmegaDir(env);
 
   const prefs = readJsonSafe(path.join(omegaDir, "tui-preferences.json"));
+  const fullscreen = messageBoxAtBottom(args, demo ? undefined : prefs, process.stdout, env);
   const globalCfg = demo ? undefined : readJsonSafe(path.join(omegaDir, "config.json"));
   const connectCfg = demo ? undefined : readJsonSafe(path.join(omegaDir, "connect.json"));
 
@@ -119,10 +167,12 @@ function readFastBootSeed(args: readonly string[], env: NodeJS.ProcessEnv): Fast
       : typeof globalCfg?.["theme"] === "string"
         ? globalCfg["theme"]
         : undefined;
-  const theme = noColor
-    ? resolveTuiTheme("plain")
-    : (resolveDesignerTheme(savedThemeName) ??
-      resolveTuiTheme(savedThemeName ?? DEFAULT_TUI_THEME_NAME));
+  // The first picture is drawn for the same terminal as the chat that takes its place (entry.tsx), so no colour jumps.
+  if (!demo) setAutoThemeBackground(backgroundWithoutAsking(env, prefs?.["backgrounds"]), undefined, backgroundWithoutAsking(env, undefined) === undefined);
+  setTuiColourDepth(drawnColourDepth());
+  const themeName = noColor ? "plain" : (savedThemeName ?? DEFAULT_TUI_THEME_NAME);
+  const theme = resolveTuiTheme(themeName);
+  pageHasFrames(!rolesOf(theme).hasSurfaces);
 
   const motionRaw = prefs?.["motion"];
   const motionLevel: MotionLevel =
@@ -142,15 +192,16 @@ function readFastBootSeed(args: readonly string[], env: NodeJS.ProcessEnv): Fast
       ? prefs["tips"]
       : typeof cfgFeatures?.["tips"] === "boolean"
         ? cfgFeatures["tips"]
-        : true;
+        : false;
 
+  const saved = plainConfigChoice(globalCfg ?? {}); // empty for the demo, which reads no settings
   let backend = demo
     ? undefined
     : (ownFlagValue(args, "--backend") ??
-      (typeof globalCfg?.["backend"] === "string" ? globalCfg["backend"] : undefined));
+      saved.backend);
   let model =
     ownFlagValue(args, "--model") ??
-    (!demo && typeof globalCfg?.["model"] === "string" ? globalCfg["model"] : undefined) ??
+    saved.model ??
     "echo";
 
   if (!demo && backend === undefined && model === "echo" && connectCfg !== undefined) {
@@ -168,6 +219,10 @@ function readFastBootSeed(args: readonly string[], env: NodeJS.ProcessEnv): Fast
       }
     }
   }
+  if (!demo && backend === undefined && model === "echo") {
+    const endpoint = addedEndpointSeed(readJsonSafe(path.join(omegaDir, "models.json")), env);
+    if (endpoint !== undefined) ({ backend, model } = endpoint);
+  }
 
   const backgrounds =
     typeof prefs?.["backgrounds"] === "object" && prefs["backgrounds"] !== null
@@ -180,14 +235,31 @@ function readFastBootSeed(args: readonly string[], env: NodeJS.ProcessEnv): Fast
     (savedThemeName !== undefined && savedThemeName !== "auto") ||
     (backgrounds !== undefined && Object.keys(backgrounds).length > 0);
 
+  const branch = branchAtOnce(workspaceRoot);
+  const firstStart = noMessageSentYet(omegaDir);
+  const startedVersion = versionIn(prefs?.["startedVersion"]);
   return {
     theme,
+    themeName,
     model,
+    ...(branch === undefined ? {} : { branch }),
     ...(backend !== undefined ? { backend } : {}),
     tipsEnabled,
+    firstStart,
+    // What reads it brings the rules about folders along, so it is loaded only where a level was kept.
+    level: demo || !existsSync(path.join(connectHomeDir(env), "kept-levels.json")) ? undefined : (await import("../kept-level.js")).keptLevelAtOnce({ workspaceRoot, env }, { args, inSettings: levelOfSettings(workspaceRoot, globalCfg), hasCompanyRules: hasManagedSettingsPresent(env) }),
+    news: demo || firstStart ? [] : newLines(startedVersion, cliVersion()),
+    show: showFor(startedVersion, cliVersion()),
+    checksNewFiles: !demo && process.platform === "win32" && showFor(startedVersion, cliVersion()) === "arrives",
+    moves: startMoves(env, motionLevel, process.stdout.isTTY === true),
+    look: () => startLook({
+      env, depth: tuiColourDepth(), skin: typeof prefs?.["skin"] === "string" ? prefs["skin"] : undefined, isTTY: process.stdout.isTTY === true,
+      isPlain: plain || demo || (motionRaw === "off" && savedThemeName === "plain" && prefs?.["skin"] === "mono"),
+    }),
     motionLevel,
     spinnerFrames,
     workspaceRoot,
+    hadChats: !demo && !firstStart && mayHaveChats(workspaceRoot),
     fullscreen,
     demo,
     statusLabel: demo ? "demo · ready" : "ready",
@@ -195,127 +267,43 @@ function readFastBootSeed(args: readonly string[], env: NodeJS.ProcessEnv): Fast
   };
 }
 
-/** Value flags that fast-boot handles directly; every other value flag steps aside to `chatCommand`. */
-export const FAST_BOOT_ALLOWED_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  "--backend",
-  "--model",
-  "--workspace",
-]);
-
-/** Boolean flags that fast-boot handles directly; every other flag steps aside to `chatCommand`. */
-export const FAST_BOOT_ALLOWED_BOOL_FLAGS: ReadonlySet<string> = new Set([
-  "--tui",
-  "--demo",
-  "--fullscreen",
-  "--plain",
-  "--onboarding",
-  "--getstarted",
-  "--no-onboarding",
-]);
-
 /**
- * Strict flag allowlist for fast-boot: returns `true` only when every argv token is a flag
- * fast-boot explicitly supports (with a non-empty, non-flag value for value flags). Any other
- * flag (such as `--worktree`, `--max-budget-usd`, `--spend-*`, `--verify-*`, `--continue`,
- * `--permission-profile`, unknown typos, positional prompts, or future `chatCommand` flags)
- * returns `false` so `chatCommand` runs its full pre-launch validation and setup before any UI.
+ * The question about the folder, where the chat behind this screen will ask it. A folder with an answer costs one look into the file of the
+ * answers, and nothing is loaded for it.
  */
-export function hasOnlyFastBootAllowedArgs(args: readonly string[]): boolean {
-  for (let i = 0; i < args.length; i += 1) {
-    const tok = args[i]!;
-    if (!tok.startsWith("--") || tok === "--") {
-      return false;
-    }
-    const eq = tok.indexOf("=");
-    if (eq >= 0) {
-      const flag = tok.slice(0, eq);
-      const val = tok.slice(eq + 1);
-      if (!FAST_BOOT_ALLOWED_VALUE_FLAGS.has(flag) || val.length === 0) {
-        return false;
-      }
-      continue;
-    }
-    if (FAST_BOOT_ALLOWED_BOOL_FLAGS.has(tok)) {
-      continue;
-    }
-    if (FAST_BOOT_ALLOWED_VALUE_FLAGS.has(tok)) {
-      const next = args[i + 1];
-      if (next === undefined || next.length === 0 || next.startsWith("-")) {
-        return false;
-      }
-      i += 1;
-      continue;
-    }
-    return false;
+async function folderQuestion(seed: FastBootSeed, env: NodeJS.ProcessEnv): Promise<FolderQuestion | undefined> {
+  if (seed.demo) return undefined;
+  try {
+    const answers = readFileSync(path.join(resolveOmegaDir(env), "directory-trust", "decisions.json"), "utf8");
+    if (answers.includes(JSON.stringify(realpathSync(seed.workspaceRoot)))) return undefined;
+  } catch {
+    // no answer was ever saved
   }
-  return true;
+  const { columns = 80, rows = 24 } = process.stdout;
+  if (process.stdout.isTTY !== true || process.stdin.isTTY !== true) return undefined; // nobody is asked, and nothing is loaded for it
+  const { FolderQuestionFirst, folderToAskAbout, isAnswerKept } = await import("./folder-question-first.js");
+  const directory = folderToAskAbout(seed.workspaceRoot, env, { isTTY: true, columns, rows, isOwnScreen: seed.fullscreen });
+  return directory === undefined ? undefined : { directory, isKept: isAnswerKept(seed.workspaceRoot, env), Question: FolderQuestionFirst };
 }
 
-function readConfiguredBackend(raw: Record<string, unknown> | undefined): string | undefined {
-  if (raw === undefined) return undefined;
-  const chatSection =
-    Object.hasOwn(raw, "chat") &&
-    typeof raw["chat"] === "object" &&
-    raw["chat"] !== null &&
-    !Array.isArray(raw["chat"])
-      ? (raw["chat"] as Record<string, unknown>)
-      : undefined;
-  const candidate =
-    chatSection !== undefined &&
-    Object.hasOwn(chatSection, "backend") &&
-    typeof chatSection["backend"] === "string"
-      ? chatSection["backend"]
-      : Object.hasOwn(raw, "backend") && typeof raw["backend"] === "string"
-        ? raw["backend"]
-        : undefined;
-  const trimmed = candidate?.trim();
-  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+interface FolderQuestion {
+  readonly directory: string;
+  /** False where the earlier answers cannot be read: then this one counts for this chat only. */
+  readonly isKept: boolean;
+  readonly Question: typeof import("./folder-question-first.js").FolderQuestionFirst;
 }
 
-/**
- * Verify that any explicit `--backend` (or saved chat-config backend) is a built-in catalog
- * backend without loading `@omega/core`. Unknown names (e.g. `--backend nosuchvendor`), custom
- * providers from `OMEGA_PROVIDERS_FILE`, and canonical `<backend>/<model>` forms return `false`
- * so `chatCommand` runs `refuseUnknownChatBackend` before painting any UI.
- */
-function hasFastBootKnownBackend(args: readonly string[], env: NodeJS.ProcessEnv): boolean {
-  if (args.includes("--demo")) return true;
-  let explicitBackend: string | undefined;
-  for (let i = 0; i < args.length; i += 1) {
-    const tok = args[i]!;
-    if (tok === "--backend") {
-      const val = args[i + 1];
-      if (val === undefined || val.trim().length === 0 || val.startsWith("-")) return false;
-      if (chatProviderCatalogEntryForBackend(val) === undefined) return false;
-      explicitBackend = val;
-      i += 1;
-      continue;
-    }
-    if (tok.startsWith("--backend=")) {
-      const val = tok.slice("--backend=".length);
-      if (val.trim().length === 0 || chatProviderCatalogEntryForBackend(val) === undefined)
-        return false;
-      explicitBackend = val;
-    }
-  }
-  if (explicitBackend !== undefined) return true;
-  const workspaceRoot = path.resolve(ownFlagValue(args, "--workspace") ?? process.cwd());
-  const projectCfg = readJsonSafe(path.join(workspaceRoot, ".omega", "chat.config.json"));
-  const globalCfg = readJsonSafe(path.join(resolveOmegaDir(env), "config.json"));
-  const savedBackend = readConfiguredBackend(projectCfg) ?? readConfiguredBackend(globalCfg);
-  if (
-    savedBackend !== undefined &&
-    chatProviderCatalogEntryForBackend(savedBackend) === undefined
-  ) {
-    return false;
-  }
-  return true;
-}
+/** Leaving waits this long at the most for the terminal's answers. */
+const ANSWER_WAIT_MS = LAST_ANSWERS_MS;
+/** And this long for the code that knows what a key is, when one could stand in the words that are kept. */
+const KEYS_WAIT_MS = 3_000;
 
 /** Optional runtime seams for deterministic unit tests of {@link tryRunFastChatTui}. */
 export interface FastBootRuntimeHooks {
   readonly env?: NodeJS.ProcessEnv;
   readonly stdinIsTty?: boolean;
+  /** What the arguments come to, when the caller has it already (cli-fast-dispatch.ts). */
+  readonly start?: ChatStart;
   readonly markOwnsProcess?: () => void;
   readonly startUpdateNotice?: (
     args: readonly string[],
@@ -323,35 +311,180 @@ export interface FastBootRuntimeHooks {
     env: NodeJS.ProcessEnv,
   ) => void;
   readonly renderBoot?: (args: readonly string[], seed: FastBootSeed) => Promise<number>;
+  /** Ends the process, when somebody leaves the first screen. */
+  readonly exit?: (code: number) => void;
+}
+
+/** What `chatCommand` can do with the first screen while it runs behind it. */
+interface ChecksBehind {
+  readonly say: (text: string) => void;
+  readonly opens: (chat: { readonly title?: string } | undefined) => void;
+  /** Settles when no answer of the terminal is on its way any more. */
+  readonly settled: () => Promise<void>;
+  /** Whether words stand in the box or wait to be sent. */
+  readonly holdsWords: () => boolean;
+}
+
+/** From this time on the row above the box says how long the saved chat has been opening. */
+const OPENING_TIMED_AFTER_S = 5;
+
+/** `Opening your last chat: fix the login · 6s`, with the time since the start of the program. */
+function OpeningRow({ words, theme }: { readonly words: string; readonly theme: TuiTheme }) {
+  const { stdout } = useStdout();
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds(Math.floor(performance.now() / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <Box {...wordMargins(stdout?.columns ?? 80)}>
+      <Text color={theme.muted} wrap="truncate-end">
+        {`${words}${seconds >= OPENING_TIMED_AFTER_S ? ` · ${seconds}s` : ""}`}
+      </Text>
+    </Box>
+  );
 }
 
 function BootableChatRoot({
   args,
+  checked,
+  runChecks,
   seed,
+  asked,
   env,
   altScreen,
+  onAppLoaded,
   onReadyBind,
   onAbortEarly,
+  queuedRef,
+  kept,
 }: {
   readonly args: readonly string[];
+  readonly checked: CheckedStart | undefined;
+  /** Runs `chatCommand` with all its checks. Settles with the chat, or with nothing when the start ended without one. */
+  readonly runChecks: (screen: ChecksBehind) => Promise<PreparedChatTuiLaunch | undefined>;
   readonly seed: FastBootSeed;
+  /** The question about the folder stands here in place of the box until it has an answer or the chat takes it over. */
+  readonly asked: FolderQuestion | undefined;
   readonly env: NodeJS.ProcessEnv;
   readonly altScreen: boolean;
+  /** The app's code is loaded; the first screen is still up. Runs again when a failed start is retried. */
+  readonly onAppLoaded: (writeAboveScreen: (text: string) => void, isFailed?: boolean) => void;
   readonly onReadyBind: (prepared: PreparedChatTuiLaunch) => void;
-  readonly onAbortEarly: () => void;
+  readonly onAbortEarly: (code?: number) => void;
+  /** What was sent on this screen and waits for the app. */
+  readonly queuedRef: { current: readonly QueuedBootSubmit[] };
+  /** What was typed at the last start in this folder and not sent: it stands in the box. */
+  readonly kept: string | undefined;
 }) {
+  useSignWidths();
   const [prepared, setPrepared] = useState<PreparedChatTuiLaunch | undefined>(undefined);
   const [hydrationFailure, setHydrationFailure] = useState<string | undefined>(undefined);
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const [queued, setQueued] = useState<readonly QueuedBootSubmit[]>([]);
   const [ctrlCHint, setCtrlCHint] = useState(false);
+  // The star comes with the second picture: the box does not wait for it, and the place beside the words is not empty while the chat loads.
+  const [hasStar, setHasStar] = useState(false);
   const lastCtrlCRef = useRef(0);
-  const queuedRef = useRef<readonly QueuedBootSubmit[]>([]);
-  const composerDraft = useComposerDraft({ subscribeToPaint: false });
-  const { stdout } = useStdout();
+  const composerDraft = useComposerDraft({ subscribeToPaint: false, ...(kept === undefined ? {} : { initialText: kept }) });
+  /** What was pasted into this first box: the chat must not take it for typed. */
+  const pastedRef = useRef<readonly string[]>([]);
+  // While the chat loads, keys can wait so long that a message, its Enter and the next words come in one piece.
+  const enterAgain = useEnterAgain(kept !== undefined);
+  const [keptWords] = useState(() => (kept === undefined ? undefined : keptInBox(kept)));
+  // The palette of this screen; an answer about the background that comes while it is up draws it again.
+  const [theme, setTheme] = useState(seed.theme);
+  useEffect(() => {
+    if (prepared !== undefined) return;
+    return askedBackground()?.onAnswer(() => {
+      setTheme(themeForAnswer(seed));
+      if (altScreen) guardFirstScreen();
+    });
+  }, [altScreen, prepared, seed]);
+  const { stdout, write: writeAboveScreen, whenAnswered } = useStdout();
   const cols = stdout?.columns ?? 80;
   const rows = stdout?.rows ?? 24;
+  // Loading holds the event loop: the words have to stand there before, and the seconds go on between the parts of the app (load-app.ts).
+  const [loadsFor, setLoadsFor] = useState(0);
+  useEffect(() => {
+    if (prepared !== undefined || hydrationFailure !== undefined || seed.motionLevel === "off") return;
+    const began = performance.now();
+    const seconds = setInterval(() => setLoadsFor(Math.floor((performance.now() - began) / 1000)), 1000);
+    return () => clearInterval(seconds);
+  }, [prepared, hydrationFailure, hydrationAttempt, seed.motionLevel]);
   const cancelledRef = useRef(false);
+  const typedInBox = (): string => expandPastePlaceholders(composerDraft.read(), composerDraft.pastes()).text;
+  // Until the chat has the box, an end of the program takes the words from here.
+  useEffect(() => {
+    if (seed.demo) return;
+    wordsAreIn(() => ({
+      folder: seed.workspaceRoot,
+      texts: [
+        ...queuedRef.current.filter((item) => !isCommand(item)).map(({ text }) => text),
+        ...[clearedJustNow(), typedInBox()].filter((text) => !isCommand({ text })),
+      ],
+    }));
+  }, []);
+  /** Nobody waits for the rest of the chat: it is not needed any more. */
+  const leaveNow = (): void => {
+    cancelledRef.current = true;
+    onAbortEarly(hydrationFailure === undefined ? 0 : 1);
+  };
+  /** Whether something that was sent on this screen, or with the command, still waits for the chat. */
+  const isSomethingWaiting = (): boolean => queuedRef.current.length > 0 || checked?.prompt !== undefined;
+  // `/exit`: one more picture is drawn before the end, without the box, as in the chat that comes. It stays in the terminal.
+  const [isLastPicture, setIsLastPicture] = useState(false);
+  useLayoutEffect(() => {
+    if (isLastPicture) queueMicrotask(leaveNow);
+  }, [isLastPicture]);
+  // The row above the box while a saved chat is opened, and whether a new chat begins because there is no such chat.
+  const [isAsking, setAsking] = useState(asked !== undefined);
+  /** The question needs the rows of the star, as in the chat behind this screen: its place is dark meanwhile. */
+  const starIsAway = asked !== undefined && isAsking && seed.fullscreen && !hasRoomForQuestion(starSize(seed.show, cols, rows, true), cols, rows);
+  const folderBegun = useRef<FolderBegun>({ since: Date.now(), keys: NO_KEY_YET });
+  const answerFolder = (choice: TrustPromptChoice): void => {
+    folderBegun.current = { ...folderBegun.current, choice };
+    setAsking(false);
+  };
+  const [, setFolderRead] = useState(false);
+  /** What a yes means stands on the first screen as soon as it is known: the chat behind it needs no time of its own for that. */
+  const readFolderSoon = async (): Promise<void> => {
+    if (asked === undefined || folderBegun.current.choice !== undefined || cancelledRef.current) return;
+    try {
+      const { readFolder } = await import("./use-directory-trust-inventory.js");
+      await inputTurn();
+      const reading = readFolder(asked.directory, env).then((read) => {
+        folderBegun.current = { ...folderBegun.current, read };
+        setFolderRead(true);
+        return pause(PICTURE_MS);
+      });
+      await Promise.race([reading, pause(LONGEST_READ_MS)]);
+    } catch {
+      // then the chat reads it, and says what is wrong
+    }
+  };
+  /**
+   * Keys wait while the app is drawn, and nobody knows then when they were pressed. So the first screen stays for a moment longer where the
+   * words about a yes have been read by then: what is pressed after that counts, also while the app is drawn.
+   */
+  const yesCounts = async (): Promise<void> => {
+    const { stood, choice } = folderBegun.current;
+    if (stood === undefined || stood.isRead || choice !== undefined) return;
+    const left = START_READABLE_MS + KEYS_TAKEN_MS - (Date.now() - stood.since);
+    if (left <= LONGEST_STAY_MS) await pause(Math.max(left, KEYS_TAKEN_MS));
+  };
+  const [opening, setOpening] = useState(checked?.opening);
+  const [beginsNew, setBeginsNew] = useState(false);
+  const checks = useRef<ChecksBehind>({
+    say: writeAboveScreen,
+    opens: (chat) => {
+      if (chat === undefined) setBeginsNew(true);
+      const title = plainNameText(chat?.title ?? "").trim();
+      setOpening((words) => (chat === undefined ? undefined : title.length > 0 ? `${words}: ${title}` : words));
+    },
+    settled: () => new Promise(whenAnswered),
+    holdsWords: () => queuedRef.current.length > 0 || composerDraft.hasNonWhitespace(),
+  });
 
   useEffect(() => {
     let active = true;
@@ -359,16 +492,29 @@ function BootableChatRoot({
     const handle = setImmediate(() => {
       void (async () => {
         try {
-          const { prepareChatTuiLaunch } = await import("./entry.js");
-          const result = await prepareChatTuiLaunch(
-            args,
-            {},
-            {
-              alreadyInAltScreen: altScreen,
-              framePainted: true,
-              skipOsc11Probe: true,
-            },
-          );
+          setHasStar(true);
+          await starGoesOut(starIsAway); // the code that loads next holds the event loop
+          const { prepareChatTuiLaunch } = await loadChatApp(asked === undefined ? undefined : readFolderSoon).catch((error: unknown) => cannotLoad(error, () => onAppLoaded(writeAboveScreen, true)));
+          if (active && !cancelledRef.current) onAppLoaded(writeAboveScreen);
+          await inputTurn();
+          const result =
+            checked !== undefined
+              ? await runChecks(checks.current)
+              : await prepareChatTuiLaunch(
+                  args,
+                  {},
+                  {
+                    alreadyInAltScreen: altScreen,
+                    framePainted: true,
+                    leftAltScreen: () => cancelledRef.current,
+                    skipOsc11Probe: true,
+                    typedArgs: args,
+                  },
+                );
+          if (result === undefined) return; // it ended without a chat, and has said why
+          // Starting the session and drawing the app each hold the event loop; what was typed meanwhile is shown between them.
+          await inputTurn();
+          await yesCounts();
           if (!active || cancelledRef.current) {
             result.disposeRejectionHandler();
             result.lifecycle.exitProcess(0);
@@ -378,8 +524,9 @@ function BootableChatRoot({
           setHydrationFailure(undefined);
           setPrepared(result);
         } catch (error) {
+          const text = await startupFailureText(error);
           if (!active || cancelledRef.current) return;
-          setHydrationFailure(formatTuiStartupException(error));
+          setHydrationFailure(text);
         }
       })();
     });
@@ -387,29 +534,74 @@ function BootableChatRoot({
       active = false;
       clearImmediate(handle);
     };
-  }, [args, altScreen, env, hydrationAttempt, onReadyBind, onAbortEarly, seed]);
+  }, [
+    args,
+    checked,
+    runChecks,
+    altScreen,
+    env,
+    hydrationAttempt,
+    onAppLoaded,
+    onReadyBind,
+    onAbortEarly,
+    seed,
+    writeAboveScreen,
+  ]);
+
+  // The app's key handlers turn raw mode on before this screen lets go of it. In line mode, one Ctrl-C ends the process.
+  const { setRawMode, internal_eventEmitter: emitter } = useStdin();
+  const releaseRawMode = useRef<() => void>(undefined);
+  useEffect(() => {
+    let held = true;
+    setRawMode(true);
+    releaseRawMode.current = () => {
+      if (held) setRawMode(false);
+      held = false;
+    };
+    return releaseRawMode.current;
+  }, [setRawMode]);
+  useEffect(() => {
+    if (prepared !== undefined) releaseRawMode.current?.();
+  }, [prepared]);
+
+  /** Ctrl-C on a draft clears the draft, and does not count as a first press. */
+  const clearDraftOnCtrlC = (): boolean => {
+    if (!composerDraft.hasNonWhitespace()) return false;
+    wasCleared(typedInBox());
+    composerDraft.clear();
+    setCtrlCHint(false);
+    lastCtrlCRef.current = 0;
+    inputGuard.disarmCtrlCExit();
+    return true;
+  };
+  const inputGuard = useTerminalInputGuard({
+    isActive: prepared === undefined,
+    exitWindowMs: 1500,
+    takesText: () => hydrationFailure === undefined,
+    isAsked: () => isAsking,
+    // While the chat loads, Esc and what is typed behind it wait for the same read. In this box Alt moves by words and does nothing else,
+    // and at the question an Esc with a digit is no answer, as in the chat.
+    metaChordIsLive: (ch) => (isAsking ? /\d/u.test(ch) : /[bf]/u.test(ch) && composerDraft.read() !== ""),
+    onExit: () => {
+      if (clearDraftOnCtrlC()) return;
+      leaveNow();
+    },
+  });
 
   useInput(
     (_input, key) => {
       if (key.ctrl && _input === "d" && !composerDraft.hasNonWhitespace()) {
-        cancelledRef.current = true;
-        onAbortEarly();
+        leaveNow();
         return;
       }
       if (key.ctrl && _input === "c") {
-        if (composerDraft.hasNonWhitespace()) {
-          composerDraft.clear();
-          setCtrlCHint(false);
-          lastCtrlCRef.current = 0;
+        if (clearDraftOnCtrlC()) return;
+        // Nothing is typed and nothing waits to be sent, so nothing can be lost: one press leaves.
+        if (!isSomethingWaiting()) {
+          leaveNow();
           return;
         }
-        const now = Date.now();
-        if (now - lastCtrlCRef.current < 1500) {
-          cancelledRef.current = true;
-          onAbortEarly();
-          return;
-        }
-        lastCtrlCRef.current = now;
+        lastCtrlCRef.current = Date.now();
         setCtrlCHint(true);
         return;
       }
@@ -427,49 +619,108 @@ function BootableChatRoot({
   if (prepared !== undefined) {
     const ChatAppComp = prepared.ChatAppComponent;
     const CrashBoundary = prepared.CrashBoundaryComponent;
-    const draftAtSwap = composerDraft.read();
-    const submitsAtSwap = queuedRef.current;
+    const inBox = composerDraft.read();
+    // The chat that was asked for is not there. What was written for it goes to nobody else: it stands in the box again.
+    const draftAtSwap = beginsNew
+      ? [...queuedRef.current.map(({ text }) => text), inBox].filter((text) => text.length > 0).join("\n")
+      : inBox;
+    const cursorAtSwap = beginsNew ? undefined : composerDraft.cursorIn(draftAtSwap);
+    const submitsAtSwap = [
+      ...(prepared.appProps.initialSubmits ?? []),
+      ...(beginsNew ? [] : queuedRef.current),
+    ];
     return (
       <CrashBoundary onCrash={prepared.exitOnCrash}>
         <ChatAppComp
           {...prepared.appProps}
+          {...(askedBackground()?.answer() !== undefined ? { theme: resolveTuiTheme(DEFAULT_TUI_THEME_NAME) } : {})}
+          {...(checked?.opening === undefined && checked?.prompt === undefined ? {} : { show: undefined })}
+          keysWereTaken
+          {...(asked === undefined ? {} : { folderBegun: folderBegun.current })}
+          linesKept={enterAgain.said !== undefined || (beginsNew && queuedRef.current.length > 0)}
           {...(draftAtSwap.length > 0 ? { initialDraft: draftAtSwap } : {})}
+          {...(keptWords !== undefined && hasKeptWords(keptWords, draftAtSwap) ? { keptDraft: keptWords } : {})}
+          {...(cursorAtSwap !== undefined ? { initialCursor: cursorAtSwap } : {})}
           {...(submitsAtSwap.length > 0 ? { initialSubmits: submitsAtSwap } : {})}
+          {...(pastedRef.current.length > 0 ? { initialPasted: pastedRef.current } : {})}
+          {...(lastCtrlCRef.current > 0 ? { firstCtrlCAt: lastCtrlCRef.current } : {})}
         />
       </CrashBoundary>
     );
   }
 
+  const sendWords = (text: string, options?: ComposerSubmitOptions): void => {
+    const trimmed = text.trim();
+    if (trimmed.length === 0) return;
+    const nextList = [
+      ...queuedRef.current,
+      { text: trimmed, ...(options !== undefined ? { options } : {}) },
+    ];
+    queuedRef.current = nextList;
+    setQueued(nextList);
+    composerDraft.clear();
+  };
+  const holdsKeptWords = (draft: string): boolean => {
+    const isHeld = isTooEarly(keptWords, draft, emitter === undefined ? undefined : keyRuns(emitter).sinceSame);
+    if (isHeld) enterAgain.say("wait");
+    return isHeld;
+  };
+  const question = isAsking && asked !== undefined && hydrationFailure === undefined ? (
+    <asked.Question theme={theme} columns={cols} rows={rows} directory={asked.directory} isKept={asked.isKept} draft={composerDraft} begun={folderBegun} loads={{ loadsFor, checksNewFiles: seed.checksNewFiles }}
+      onSend={() => {
+        sendWords(composerDraft.read());
+        answerFolder({ kind: "later", wrote: true });
+      }}
+      onChoice={answerFolder}
+      onLeave={() => {
+        cancelledRef.current = true;
+        onAbortEarly();
+      }}
+    />
+  ) : undefined;
+  if (question !== undefined && !seed.fullscreen) return question;
+
+  const look = seed.look();
+  // The last chats of the folder are known a moment later: their rows are kept, where the chat will put them.
+  const hasCard = seed.hadChats && checked?.opening === undefined && checked?.prompt === undefined;
+  const size = look === undefined || checked?.opening !== undefined || checked?.prompt !== undefined ? undefined : starSize(seed.show, cols, rows, seed.fullscreen);
+  const place = seed.fullscreen
+    ? chatsAtStart({ size, columns: cols, rows, news: seed.news }).place
+    : cardPlace({ size, columns: cols, rows, fitsBeside: cardFitsBeside(size, cols, seed.news) });
+  const isCardInStart = hasCard && (place === "beside" || place === "below");
+  const isStartPage = seed.fullscreen && size !== undefined && hasStartPage(cols, rows);
+  const waiting = [...(checked?.prompt !== undefined ? [{ text: plainNameText(checked.prompt) }] : []), ...queued];
   return (
     <Box flexDirection="column" {...(seed.fullscreen ? { height: Math.max(8, rows) } : {})}>
-      <Box marginBottom={1} flexDirection="column">
-        <Branding
-          theme={seed.theme}
-          model={seed.model}
-          sandbox
-          cwd={seed.workspaceRoot}
-          columns={cols}
-          tips
-          quickStart
-        />
+      {/* As in the chat that takes its place: the start stands in its rows of the window, and the message box at the bottom. */}
+      <Box flexDirection="column" {...(seed.fullscreen ? { flexGrow: 1, flexShrink: 1, flexBasis: 0, overflow: "hidden" as const } : { flexShrink: 0 })}>
+      <Box flexDirection="column" flexShrink={0} marginTop={seed.fullscreen ? rowsAboveStart(size, cols, rows) : 0}>
+      <Branding
+        theme={theme}
+        safetyComes
+        cwd={seed.workspaceRoot}
+        news={seed.news}
+        {...(isCardInStart ? { card: true as const } : {})}
+        {...(look === undefined || seed.model === "echo" || checked?.opening !== undefined || checked?.prompt !== undefined ? {} : { model: modelOnScreen(seed) })}
+        {...(look === undefined || checked?.opening !== undefined || checked?.prompt !== undefined ? {} : {
+          picture: { look, show: seed.show, phase: starIsAway ? "away" : !hasStar ? "comes" : seed.show === "arrives" && seed.moves ? "waits" : "rests", version: cliVersion(), rows, isOwnScreen: seed.fullscreen },
+        })}
+        {...(seed.branch === undefined ? {} : { branch: seed.branch })}
+        columns={cols}
+      />
       </Box>
-      <Box flexDirection="column" flexShrink={0}>
-        {hydrationFailure !== undefined ? (
+      </Box>
+      {isLastPicture ? null : <Box flexDirection="column" flexShrink={0}>
+        {question !== undefined ? question : hydrationFailure !== undefined ? (
           <Box flexDirection="column" paddingLeft={1}>
             <Text>{hydrationFailure}</Text>
-            <Text color={seed.theme.warn}>Press R to retry startup hydration, or Ctrl-C twice to exit.</Text>
+            <Text color={theme.warn}>Press R to try again, or Ctrl-C to exit.</Text>
           </Box>
         ) : (
           <>
-            {queued.length > 0 ? (
-              <Box flexDirection="column" paddingLeft={1}>
-                {queued.slice(0, 4).map((q, i) => (
-                  <Text key={i} color={seed.theme.muted}>{`⏳ ${i + 1}. ${q.text}`}</Text>
-                ))}
-              </Box>
-            ) : null}
+            {opening !== undefined ? <OpeningRow words={opening} theme={theme} /> : queued.length === 0 && rows >= 16 && !isCardInStart && !isStartPage ? hasCard && place === "above" ? <CardGap /> : <StartGap theme={theme} columns={cols} isFirst={seed.firstStart} mayHaveLastChat={!seed.demo && checked?.prompt === undefined && place === "row"} /> : null}
             <Composer
-          theme={seed.theme}
+          theme={theme}
           draftStore={composerDraft}
           uncontrolledDraft
           value=""
@@ -477,34 +728,44 @@ function BootableChatRoot({
             composerDraft.edit(next);
           }}
           onSubmit={(text, options) => {
-            const trimmed = text.trim();
-            if (trimmed.length === 0) return;
-            const nextList = [
-              ...queuedRef.current,
-              { text: trimmed, ...(options !== undefined ? { options } : {}) },
-            ];
-            queuedRef.current = nextList;
-            setQueued(nextList);
-            composerDraft.clear();
+            // Behind a message that waits it stays in its place: the chat sends that one first.
+            if (options?.asMessage !== true && asksToLeave(text.trim()) && !isSomethingWaiting()) {
+              composerDraft.clear();
+              setIsLastPicture(true);
+              return;
+            }
+            sendWords(text, options);
+          }}
+          holdsEnter={holdsKeptWords}
+          onLinesKept={enterAgain.stay}
+          onPasted={(text) => {
+            pastedRef.current = [...pastedRef.current, text];
           }}
           busy={false}
           columns={cols}
-          placeholder="type a task, or /help"
+          rows={rows}
+          kept={keptMessages(waiting.map(({ text }) => ({ line: text, isHeld: false })), rows)}
+          said={ctrlCHint ? "Ctrl+C again leaves" : enterAgain.said === undefined ? undefined : NOT_SENT[enterAgain.said]}
+          isSaidStrongly
+          placeholder={!seed.firstStart || seed.demo ? ASKS_WHAT_TO_DO : isStartPage ? FIRST_ON_PAGE : ASKS_WHAT_TO_DO + HOW_TO_LEAVE}
         />
-        {ctrlCHint ? <Text color={seed.theme.warn}>{"press Ctrl-C again to exit"}</Text> : null}
+        <EnterAgainEnds enterAgain={enterAgain} draftStore={composerDraft} />
         {/* Same place and rule as the App's tip: above the status bar, hidden while the draft holds text. */}
         <TipsBar
-          theme={seed.theme}
+          theme={theme}
           visible={seed.tipsEnabled && rows > 12}
           draftStore={composerDraft}
           turnCount={0}
           motion={seed.motionLevel}
           columns={cols}
         />
-        <StatusBar
-          theme={seed.theme}
+        {/* A saved chat goes on with its own model, which is not known yet. */}
+        {opening !== undefined ? <Text> </Text> : <StatusBar
+          theme={theme}
           status={{
             model: seed.model,
+            workspacePath: seed.workspaceRoot,
+            ...(seed.branch === undefined ? {} : { branch: seed.branch }),
             ...(seed.backend !== undefined
               ? { backend: seed.backend }
               : { keylessFallback: !seed.demo }),
@@ -517,16 +778,47 @@ function BootableChatRoot({
             bgTasks: 0,
             busy: false,
             statusLabel: seed.statusLabel,
+            // While something says why it takes long, that stands there.
+            ...(seed.level === undefined || longLoadWords({ loadsFor, checksNewFiles: seed.checksNewFiles }) !== undefined ? {} : { mode: seed.level }),
+            ...(seed.demo ? {} : { start: { loadsFor, checksNewFiles: seed.checksNewFiles } }),
           }}
           columns={cols}
+          rows={rows}
           frames={seed.spinnerFrames}
           motion={seed.motionLevel}
-        />
+        />}
           </>
         )}
-      </Box>
+      </Box>}
     </Box>
   );
+}
+
+const hasRoomForQuestion = (size: ReturnType<typeof starSize>, columns: number, rows: number): boolean =>
+  size === undefined || cardFitsBelow(size, columns, rows);
+
+/** What a key is in the words that are kept, is known with the core. */
+const learnKeys = (): Promise<void> =>
+  import("./kept-words.js").then(({ asItIsKept }) => knowKeys(asItIsKept), () => undefined);
+
+/** A line that runs something, and is no message. */
+const isCommand = ({ text, options }: QueuedBootSubmit): boolean => options?.asMessage !== true && /^[/!]/u.test(text.trim());
+
+/** Until the star stands on the terminal: at once where there is none, and never longer than this on a machine that has no time. */
+const LONGEST_WAIT_FOR_STAR_MS = 400;
+/** Ink holds a picture back for a thirtieth of a second. */
+const PICTURE_MS = 40;
+/** The chat is not loaded later than this for a folder that takes long to read: its code goes on, and the reading beside it. */
+const LONGEST_READ_MS = 300;
+/** Within this time the first question notes twice that no key waits (LOOK_MS in folder-question-first.tsx). */
+const KEYS_TAKEN_MS = 50;
+/** The app is not drawn later than this for that: about as long as its first picture takes. */
+const LONGEST_STAY_MS = 150;
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+async function starGoesOut(isAway: boolean): Promise<void> {
+  const until = performance.now() + LONGEST_WAIT_FOR_STAR_MS;
+  while (!isAway && starOnScreen() === "comes" && performance.now() < until) await pause(5);
+  if (starOnScreen() !== "none") await pause(PICTURE_MS);
 }
 
 /**
@@ -535,103 +827,216 @@ function BootableChatRoot({
  * Returns `true` when handled (setting `process.exitCode`), or `false` to fall back to `cli-main.js`.
  */
 export async function tryRunFastChatTui(
-  rawArgs: readonly string[],
+  typedArgs: readonly string[],
   hooks?: FastBootRuntimeHooks,
 ): Promise<boolean> {
   const env = hooks?.env ?? process.env;
-  const stdinIsTty = hooks?.stdinIsTty ?? process.stdin.isTTY === true;
-  if (rawArgs.includes("--help") || rawArgs.includes("-h")) return false;
-  if (!shouldRouteToChatTui(rawArgs, {}, stdinIsTty)) return false;
-  if (!hasOnlyFastBootAllowedArgs(rawArgs)) return false;
+  const start = hooks?.start ?? await chatStart(typedArgs, env, hooks?.stdinIsTty);
+  if (start.kind !== "screen") return start.kind === "refused";
+  const expandedArgs = start.args;
+  const { checked } = start;
+  keepBeforeChat();
+  const launchEnv = { ...env }; // before a chat writes some of its options into it
 
-  // Step aside when managed settings apply so the full managed launch preflight can refuse
-  // blocked `--model` or `--full-access` before Ink mounts (zero-core fast check).
-  if (hasManagedSettingsPresent(env)) {
-    return false;
-  }
-
-  const refusal = chatLaunchError(rawArgs, env);
-  if (refusal !== undefined) {
-    if (refusal.exitCode === 2 && refusal.stdout !== true) process.stderr.write(refusal.message);
-    else process.stdout.write(refusal.message);
-    process.exitCode = refusal.exitCode;
-    return true;
-  }
-
-  const expandedArgs = expandBackendModelArgument(rawArgs);
-  if (chatPromptArgument(expandedArgs) !== undefined) {
-    return false;
-  }
-  if (!hasFastBootKnownBackend(expandedArgs, env)) {
-    return false;
+  const workspaceNote = checked === undefined ? openChatWorkspace(expandedArgs) : undefined; // else `chatCommand` does it
+  if (workspaceNote !== undefined) {
+    stopStartupProgress(); // or the note lands on the end of its line
+    process.stderr.write(workspaceNote);
   }
 
   // The fast path IS the bin: claim process ownership so `/cd` relaunch and `omega sessions --live`
   // behave identically to `chatCommand`, and kick off the non-blocking update check.
   (hooks?.markOwnsProcess ?? markBinOwnsProcess)();
 
-  const seed = readFastBootSeed(expandedArgs, env);
+  await configureInstalledThemes(env);
+  inkCountsWideSigns();
+  if (process.platform === "win32") {
+    const terminal = nodeTerminalBackgroundIo();
+    const isPlain = expandedArgs.includes("--demo") || expandedArgs.includes("--plain");
+    if (startAsksWidths({ env, isTTY: terminal.isTTY, isPlain })) await queryTerminalBackground(askingWidthsToo(terminal, true));
+  }
+  let seed = await readFastBootSeed(expandedArgs, env);
+  const question = askedBackground(); // cli-fast-dispatch.ts asked before it loaded this file
+  if (question !== undefined) {
+    await inputTurn(); // reads what has come by now; the start waits for nothing else
+    seed = { ...seed, theme: themeForAnswer(seed) };
+    question.handOver(); // Ink reads the keyboard from here on
+  }
   if (hooks?.startUpdateNotice !== undefined) {
     hooks.startUpdateNotice(expandedArgs, seed.workspaceRoot, env);
   }
-  // The default notice starts after render() below: on newer Node an un-awaited import() reads and
-  // compiles update-command's module graph before returning, which would otherwise delay Frame 0.
+  // The default notice starts once the app's code is loaded (onAppLoaded below): its import() loads most of
+  // `@omega/core` in one go, which would keep the first screen from showing what is typed.
   if (hooks?.renderBoot !== undefined) {
     process.exitCode = await hooks.renderBoot(expandedArgs, seed);
     return true;
   }
+  const asked = checked === undefined ? await folderQuestion(seed, env) : undefined;
   const out = process.stdout;
   const altScreen = seed.fullscreen && out.isTTY === true;
   if (altScreen) {
-    out.write("\x1b[?1049h\x1b[H");
+    out.write(`${enterScreen()}\x1b[H`);
+    guardFirstScreen();
   }
 
   stopStartupProgress();
+  showTypingBehindScreen();
+  // From the first picture on the box tells a paste from typing. The app keeps the marks on, and they end with the process.
+  holdPasteMarks(out);
   let preparedRef: PreparedChatTuiLaunch | undefined;
   let unmountInstance: (() => void) | undefined;
   let abortedEarly = false;
+  let noticeStarted = hooks?.startUpdateNotice !== undefined; // with `checked`, `chatCommand` has its own
 
-  const abortEarly = (): void => {
+  const queuedRef: { current: readonly QueuedBootSubmit[] } = { current: [] };
+  // At the question about the folder an Enter would send them. The chat puts them into its box when that has an answer.
+  const kept = seed.demo || asked !== undefined ? undefined : takeUnsentWords(seed.workspaceRoot, env);
+  // Everything is kept and written here, at once: after a crash nothing else runs. The words first, for the terminal can be gone.
+  const abortEarly = (isCrash = false): void => {
+    if (abortedEarly) return;
     abortedEarly = true;
+    const notSent = leaveUnsentWords(env, { isCrash });
+    hearOutTerminal(); // after a signal nobody has waited yet, and the keyboard is still ours
     unmountInstance?.();
-    if (altScreen) {
-      try {
-        out.write("\x1b[?1049l");
-      } catch {
-        /* ignore */
-      }
+    try {
+      if (altScreen) out.write(leaveScreen());
+      out.write(neverSaid());
+      out.write(notSent + waitingInputNotSent(queuedRef.current.filter(isCommand).map((item) => item.text)).join(""));
+    } catch {
+      /* ignore */
     }
+    setTerminalGuard(); // the terminal is given back already
   };
 
-  const onSig = (): void => {
+  // The rest of the chat still loads. Nobody waits for that: the shell is back at once.
+  let isLeaving = false;
+  const leave = (code = 0): void => {
+    if (isLeaving) return; // a second press changes nothing: it ends in a moment
+    isLeaving = true;
+    const until = performance.now() + ANSWER_WAIT_MS, keysUntil = performance.now() + KEYS_WAIT_MS;
+    if (waitsForKeys()) void learnKeys();
+    const go = (): void => {
+      askedBackground()?.forget();
+      abortEarly();
+      (hooks?.exit ?? ((status: number) => process.exit(status)))(code);
+    };
+    // Over a slow line the terminal's answer about its background can still be on its way. The shell would get it as typed text.
+    const wait = (): void => {
+      if ((askedBackground()?.isOut() === true && performance.now() < until) || (waitsForKeys() && performance.now() < keysUntil)) setTimeout(wait, 10);
+      else go();
+    };
+    wait();
+  };
+
+  let endChat: (code: number) => void = () => {};
+  const chatEnded = new Promise<number>((resolve) => {
+    endChat = resolve;
+  });
+  const runChecks = async (screen: ChecksBehind): Promise<PreparedChatTuiLaunch | undefined> => {
+    // The last picture stays when words stand in it, so that they can be copied. An empty box goes.
+    const takeAway = (): void => {
+      clearFirstScreen();
+      if (!abortedEarly && !screen.holdsWords()) clear();
+    };
+    const { chatCommand } = await import("../../chat-command.js");
+    return await new Promise((resolve, reject) => {
+      let isShown = false;
+      standFirstScreen({
+        // There is no room above a box at the bottom, and the next picture would cover the words: the chat says them.
+        say: (text) => (altScreen ? sayInChat(text) : screen.say(text.endsWith("\n") ? text : `${text}\n`)),
+        opens: screen.opens,
+        leave: async () => {
+          await screen.settled();
+          if (waitsForKeys()) await Promise.race([learnKeys(), new Promise((resolve) => setTimeout(resolve, KEYS_WAIT_MS).unref())]);
+          takeAway();
+          abortEarly();
+        },
+        hooks: {
+          alreadyInAltScreen: altScreen,
+          framePainted: true,
+          leftAltScreen: () => abortedEarly,
+          skipOsc11Probe: true,
+        },
+        show: (prepared) => {
+          isShown = true;
+          clearFirstScreen();
+          resolve(prepared);
+          return chatEnded;
+        },
+      });
+      chatCommand(expandedArgs).then(
+        async (code) => {
+          if (isShown) return;
+          await screen.settled(); // or the shell would get the answers that are still on their way
+          takeAway();
+          leave(code);
+          resolve(undefined);
+        },
+        (error: unknown) => {
+          clearFirstScreen();
+          reject(error);
+        },
+      );
+    });
+  };
+
+  // These stay until the program ends: with no listener left Ink's own would end it before the words are kept.
+  const onSig = (signal: NodeJS.Signals): void => {
     if (preparedRef !== undefined) {
-      preparedRef.lifecycle.exitProcess(0);
+      if (signal !== "SIGHUP") void inputTurn().then(inputTurn).then(() => preparedRef?.lifecycle.exitProcess(0)); // the chat hears that one itself
       return;
     }
-    abortEarly();
+    // What was typed while the code loaded has not been read yet, here and while the chat takes its place.
+    void inputTurn().then(inputTurn).then(() => (preparedRef === undefined ? leave(128 + constants.signals[signal]) : preparedRef.lifecycle.exitProcess(0)));
   };
-  process.once("SIGINT", onSig);
-  process.once("SIGTERM", onSig);
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const signal of signals) process.on(signal, onSig);
+  // After a crash too. When the chat stands, it does this itself.
+  const onEnd = (): void => {
+    if (preparedRef === undefined) abortEarly(true);
+  };
+  process.once("exit", onEnd);
 
-  const { waitUntilExit, unmount } = render(
+  const { waitUntilExit, unmount, clear } = render(
     createElement(BootableChatRoot, {
       args: expandedArgs,
+      checked,
+      runChecks,
       seed,
+      asked,
       env,
       altScreen,
+      onAppLoaded: (writeAboveScreen, isFailed = false) => {
+        // The command that goes on with this chat repeats the options of this start (`chatCommand` does it for its own).
+        if (checked === undefined && !isFailed) void import("../go-on-command.js").then(({ rememberLaunch }) => rememberLaunch(expandedArgs, launchEnv));
+        if (noticeStarted || (checked !== undefined && !isFailed)) return;
+        noticeStarted = true;
+        void maybeShowChatUpdateNotice(
+          expandedArgs,
+          { workspace: seed.workspaceRoot, env },
+          altScreen ? sayInChat : writeAboveScreen, ...(isFailed ? [0] : []),
+        );
+      },
       onReadyBind: (prep) => {
         preparedRef = prep;
         prep.bindUnmount(unmount);
         prep.openTerminalTitle();
       },
-      onAbortEarly: abortEarly,
+      onAbortEarly: leave,
+      queuedRef,
+      kept,
     }),
     { exitOnCtrlC: false },
   );
   unmountInstance = unmount;
-  if (hooks?.startUpdateNotice === undefined) {
-    void maybeShowChatUpdateNotice(expandedArgs, { workspace: seed.workspaceRoot, env });
-  }
+  // This start never passes through cli-main, which reports an uncaught error for every other command. The sender
+  // comes with the chat's own code, which needs it anyway, as soon as the core is there (load-app.ts): on its own it would bring the core
+  // in one piece, and no letter that is typed meanwhile would be shown until it is there.
+  let crashSender: typeof import("../../telemetry/index.js") | undefined;
+  installCrashHook({ subcommand: "chat", surface: "cli", start: "fast", version: cliVersion(), workspaceRoot: seed.workspaceRoot, sender: () => crashSender });
+  void crashReporter.then((loaded) => {
+    crashSender = loaded;
+  });
 
   let exitCode = 0;
   try {
@@ -639,19 +1044,40 @@ export async function tryRunFastChatTui(
   } catch {
     exitCode = 1;
   } finally {
-    process.removeListener("SIGINT", onSig);
-    process.removeListener("SIGTERM", onSig);
+    for (const signal of signals) process.removeListener(signal, onSig);
+    process.removeListener("exit", onEnd);
+    if (preparedRef === undefined) setTerminalGuard();
     if (preparedRef !== undefined) {
       preparedRef.disposeRejectionHandler();
-      preparedRef.lifecycle.exitProcess(exitCode);
-    } else if (abortedEarly && altScreen) {
-      try {
-        out.write("\x1b[?1049l");
-      } catch {
-        /* ignore */
-      }
+      exitCode = preparedRef.lifecycle.exitProcess(exitCode);
+      endChat(exitCode);
     }
   }
   process.exitCode = exitCode;
   return true;
 }
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { asksToLeave, waitingInputNotSent } from "./exit-epilogue.js";
+import { keyRuns } from "./held-key.js";
+import { expandPastePlaceholders } from "./paste-collapse.js";
+import { clearedJustNow, hasKeptWords, isTooEarly, keptInBox, knowKeys, leaveUnsentWords, takeUnsentWords, waitsForKeys, wasCleared, wordsAreIn } from "./unsent-words.js";
+import { plainConfigChoice } from "../config-model-choice.js";
+import { holdPasteMarks } from "../../terminal-paste-marks.js";
+import { EnterAgainEnds, NOT_SENT, useEnterAgain } from "./components/enter-again.js";
+import { plainNameText } from "../terminal-text-sanitizer.js";
+import { clearFirstScreen, standFirstScreen } from "../first-screen.js";
+import { keepBeforeChat, neverSaid, sayInChat } from "../before-chat.js";
+import { newLines, noMessageSentYet } from "./whats-new.js";
+import { cardFitsBelow, hasStartPage, rowsAboveStart, showFor, starSize, type StartLook, startLook, startMoves, type StartShow } from "./start-picture.js";
+import { starOnScreen } from "./components/StartStar.js"; import { tuiColourDepth } from "./theme.js";
+import { startFailed } from "../start-is-good.js";
+
+/** The chat's own files cannot be loaded. After two such starts the launcher goes back, and a repaired version may be out. */
+function cannotLoad(error: unknown, look: () => void): never {
+  startFailed(error);
+  look();
+  throw error;
+}
+import { NO_KEY_YET, START_READABLE_MS } from "./folder-question-start.js";
+import type { FolderBegun, TrustPromptChoice } from "./folder-question-words.js";

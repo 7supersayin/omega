@@ -5,7 +5,7 @@
  *
  * WHY TOKENS MATTER
  *
- * A big paste collapses into one atomic token (`[pasted 300 lines — sent in full]`) whose payload
+ * A big paste collapses into one atomic token (`[300 pasted lines]`) whose payload
  * lives in App's ledger and is swapped back in at submit. The swap matches the token text EXACTLY.
  * A whitespace word boundary cuts that token in half — ⌃W right after it used to delete only
  * `full]` — and the broken remainder no longer matches, so the literal fragment was sent and the
@@ -48,6 +48,7 @@ export function wordRight(value: string, cursor: number): number {
 export interface WordMotionKey {
   readonly ctrl: boolean;
   readonly meta: boolean;
+  readonly super?: boolean;
   readonly leftArrow: boolean;
   readonly rightArrow: boolean;
   readonly upArrow: boolean;
@@ -57,6 +58,27 @@ export interface WordMotionKey {
   readonly escape: boolean;
   readonly backspace: boolean;
   readonly delete: boolean;
+}
+
+/**
+ * Whether a legacy arrow code with the number 9 (`ESC[1;9D`) is Option here. It is Cmd in most terminals, but iTerm2 sends it for
+ * Option where that key is set to be Meta, and never for Cmd. tmux and ssh hand on the second of the two names.
+ */
+const optionIsNine = (): boolean =>
+  process.env["TERM_PROGRAM"] === "iTerm.app" || process.env["LC_TERMINAL"] === "iTerm2";
+
+/** Cmd held with an arrow. The legacy code sets `meta` as well, the one with the kind of event does not. */
+const isCmd = (key: WordMotionKey): boolean =>
+  key.super === true && !key.ctrl && !(key.meta && optionIsNine());
+
+/** Cmd+←: the start of the row. */
+export function isRowStartChord(key: WordMotionKey): boolean {
+  return key.leftArrow && isCmd(key);
+}
+
+/** Cmd+→: the end of the row. */
+export function isRowEndChord(key: WordMotionKey): boolean {
+  return key.rightArrow && isCmd(key);
 }
 
 /**

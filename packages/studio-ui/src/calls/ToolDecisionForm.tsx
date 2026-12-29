@@ -19,6 +19,7 @@ import { useInputEditor } from "./useInputEditor.js";
 import { approvalBlockedWords, approveEditWords, type ApprovalBlock } from "./approval-blocked.js";
 import { EDITED_VALUE_WITHHELD } from "../receipts/withheld-labels.js";
 import { useRefusedProps } from "../interrupts/decision-refused.js";
+import { useKept, VIEW } from "../interrupts/kept-drafts.js";
 import "./calls.css";
 
 export interface ToolDecisionFormProps {
@@ -119,20 +120,49 @@ export function ArgumentList({ args, schema, was, withheld, testId }: {
   );
 }
 
+/** So many characters of arguments stand in a brief: one line of a phone. */
+const BRIEF_CHARACTERS = 40;
+
+/** The first short arguments in words ("Amount 98000", "To Harbour Works Ltd"), as many as one line takes, and how many are left out. */
+export function briefArguments(args: JsonRecord, schema: unknown): { readonly said: readonly string[]; readonly more: number } {
+  const words = Object.keys(args).map((key) => `${argumentTitle(schema, key)} ${argumentText(args[key])}`.replace(/\s+/g, " ").trim());
+  const said: string[] = [];
+  let left = BRIEF_CHARACTERS;
+  for (const text of words) if (text.length <= left) { said.push(text); left -= text.length; }
+  if (said.length === 0 && words[0] !== undefined) said.push(`${words[0].slice(0, BRIEF_CHARACTERS)}…`);
+  return { said, more: words.length - said.length };
+}
+
+/**
+ * What Approve approves, in one line right above it, where the card scrolls as one (interrupts.css, chat.css): there the
+ * arguments can be out of view when the button is in it. `args`: as they would be sent now; undefined while an edit does not check.
+ */
+function ToolBrief({ name, args, schema }: { readonly name: string; readonly args: JsonRecord | undefined; readonly schema: unknown }): ReactElement {
+  const { said, more } = briefArguments(args ?? {}, schema);
+  return (
+    <p className="tool-brief" data-testid="tool-brief">
+      <span className="tool-brief-said"><code>{name}</code>{said.map((text, index) => <span key={index}> · <bdi>{text}</bdi></span>)}</span>
+      {more > 0 && <span className="tool-brief-more">&nbsp;· {more} more</span>}
+    </p>
+  );
+}
+
 export function ToolDecisionForm({ interrupt, busy, problems, decide }: ToolDecisionFormProps): ReactElement {
   const original: JsonRecord = isJsonRecord(interrupt.input) ? interrupt.input as JsonRecord : {};
   const tool = interrupt.tool;
-  const [reason, setReason] = useState("");
+  // Kept by the question, as the other forms keep theirs: the card goes when the person looks at another page.
+  const [reason, setReason] = useKept(interrupt.id, "reason", () => "");
   const [needsReason, setNeedsReason] = useState(false);
   const reasonBox = useRef<HTMLTextAreaElement>(null);
   const foot = useRef<HTMLDivElement>(null);
   // The form's own suffix on its ids keeps each label on this card's box.
   const [scope] = useState(() => `-${(formScopes += 1)}`);
-  const input = useInputEditor({ noun: "arguments", testId: "tool", id: `${interrupt.id}${scope}`, scope, schema: tool?.inputSchema, original, busy, problems });
+  const input = useInputEditor({ noun: "arguments", testId: "tool", id: `${interrupt.id}${scope}`, kept: interrupt.id, scope, schema: tool?.inputSchema, original, busy, problems });
   const canEdit = allowedTakes(interrupt, "edit");
-  // The editor opens on Edit arguments, or by itself when the server refused the edited arguments sent (its problems show there).
-  const [editing, setEditing] = useState(false);
-  const open = canEdit && (editing || problems.size > 0);
+  // The editor opens on Edit arguments, or by itself when the server refused the edited arguments sent (its problems show there)
+  // and when arguments changed before are still here: Approve never means the first ones again without a word.
+  const [editing, setEditing] = useKept(interrupt.id, `${VIEW}editing`, () => false);
+  const open = canEdit && (editing || input.edited || problems.size > 0);
   const withEdits = open && input.edited;
   // An edit names the value it approves when it can: "Approve EUR 25 (was EUR 80)"; else "Approve with edits".
   const approveWords = withEdits ? approveEditWords(tool?.inputSchema, original, input.value, input.changed) : "Approve";
@@ -185,6 +215,7 @@ export function ToolDecisionForm({ interrupt, busy, problems, decide }: ToolDeci
         onChange={(event) => { setReason(event.target.value); if (event.target.value.trim() !== "") setNeedsReason(false); }} />
       {needsReason && <p id={`${reasonId}-problem`} className="form-problem" role="alert" data-testid="decision-problem">Add a reason to reject.</p>}
       {blocked !== undefined && <BlockedLine id={`${reasonId}-blocked`} block={blocked} approve={approveWords} />}
+      <ToolBrief name={tool?.toolName ?? interrupt.label ?? "tool"} args={open ? input.value : original} schema={tool?.inputSchema} />
       <div className="decision-actions">
         <button type="button" className="button" data-variant="primary" data-testid="decision-approve" aria-busy={busy} onClick={approve}
           {...(refused["aria-disabled"] === "true" ? refused : blockedProps(blocked, `${reasonId}-blocked`))}>{approveWords}</button>

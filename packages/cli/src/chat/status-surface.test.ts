@@ -5,6 +5,7 @@ import {
 } from "./status-surface.js";
 import { emptyChatActiveTurnQueueSnapshot, type ChatActiveTurnQueueSnapshot } from "./active-turn-command-queue.js";
 import type { ChatSessionStatus } from "./status-formatters.js";
+import type { SandboxConfinementReport } from "@omega/core";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 
 function capture(): { readonly stdout: { write(value: string): boolean }; readonly text: () => string } {
@@ -135,6 +136,23 @@ function workflowReceipt(overrides: Partial<ChatWorkflowTurnReceipt> = {}): Chat
 }
 
 describe("status chat surface", () => {
+  it("reports the bound profile and its source in both status forms", () => {
+    const status = statusFixture({ profile: { name: "work", source: "project" } });
+    const json = JSON.parse(formatStatusSurface(status, true)) as { status: { profile: { name: string; source: string } } };
+    expect(json.status.profile).toEqual({ name: "work", source: "project" });
+    expect(formatStatusSurface(status, false)).toContain("profile: work · source: project");
+  });
+
+  it("names unavailable shell confinement in human and JSON status", () => {
+    const sandbox = {
+      shell: { writeConfinement: "unenforced", mechanism: "none", readConfinement: "unenforced" }
+    } as unknown as SandboxConfinementReport;
+    const human = formatStatusSurface(statusFixture({ sandbox }), false);
+    expect(human).toContain("shell confinement unavailable");
+    const json = JSON.parse(formatStatusSurface(statusFixture({ sandbox }), true)) as { status: { sandbox: SandboxConfinementReport } };
+    expect(json.status.sandbox.shell.writeConfinement).toBe("unenforced");
+  });
+
   it("adds a command-only cockpit receipt to /status --json without dropping the base status", () => {
     const out = capture();
     const command = createStatusSlashCommand<void>({
@@ -378,6 +396,23 @@ describe("status chat surface", () => {
     expect(parsed.status.cockpit.workflow.last.summary).toEqual(expect.arrayContaining([
       "lanes: background 2; society 1; direct 1; nodes 4; full mix yes",
     ]));
+  });
+
+  it("names all turns of a resumed chat above what this window sent, and keeps every other line", () => {
+    const lines = (turns: number, submitted: number): string[] => formatStatusSurface(statusFixture({
+      turns, cost: { ...statusFixture().cost, outcomes: { submitted, completed: submitted, interrupted: 0, failed: 0 } }
+    }), false, "/status", undefined, undefined, { compact: true }).split("\n");
+    const chat = (turns: number): string => `  turns this session: ${turns} · all turns of this chat; the next line counts only what this window sent`;
+    const resumed = lines(4, 0);
+    expect(resumed[resumed.indexOf(chat(4)) + 1]).toBe("  Turns: 0 submitted · 0 completed · 0 interrupted · 0 failed");
+    expect(lines(5, 1)).toContain(chat(5));
+    // A chat this window sent whole says its count once, and the added line changes no other.
+    expect(lines(0, 0).filter((line) => line.includes("turns this session"))).toEqual([]);
+    expect(resumed.filter((line) => line !== chat(4))).toEqual(lines(0, 0));
+    // Line mode counts no outcomes: its one line stays.
+    const lineMode = formatStatusSurface(statusFixture({ turns: 4 }), false).split("\n").filter((line) => /turns this session|Turns:/u.test(line));
+    expect(lineMode).toHaveLength(1);
+    expect(lineMode[0]).toMatch(/^ {2}turns this session: 4 · \d+ tok in · /u);
   });
 
   it("adds a compact human cockpit with live terminal, setup/auth, queue, and recovery commands", () => {

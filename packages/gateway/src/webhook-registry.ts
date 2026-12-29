@@ -22,6 +22,7 @@ import { ECHO_PLATFORM } from "./adapters/echo.js";
 import type { GatewayRunner } from "./runner.js";
 import type { SendRetryOptions } from "./send-retry.js";
 import type { MessageEvent, PlatformAdapter } from "./types.js";
+import { SEND_RETRY_MAX_ATTEMPTS } from "./send-retry.js";
 import { webhookDeliveryReplayKey, type WebhookDeadLetterQueue, type WebhookReplayGuard } from "./webhook-dlq.js";
 
 export { chunkMessage };
@@ -165,7 +166,7 @@ export interface GatewayWebhookRegistryOptions {
   readonly maxInFlight?: number;
   /** Clock for `replayWindowSec`, in epoch milliseconds (default `Date.now`). */
   readonly now?: () => number;
-  /** Optional bounded retry policy applied to background (`ackFirst`) outbound sends. */
+  /** How a background (`ackFirst`) send that fails is tried again. Default: three attempts in all. */
   readonly retry?: SendRetryOptions;
   /** Optional Dead-Letter Queue capturing background (`ackFirst`) deliveries that fail after retries. */
   readonly dlq?: WebhookDeadLetterQueue;
@@ -198,6 +199,10 @@ export function createGatewayWebhookRegistry(options: GatewayWebhookRegistryOpti
     throw new TypeError("maxInFlight must be a positive integer");
   }
   const overloaded = (): GatewayWebhookResult => ({ status: 503, body: { ok: false, reason: "overloaded" } });
+  /** Another process is answering this message. A 200 would end the platform's retries, also when that process has crashed. */
+  const running = (): GatewayWebhookResult => ({ status: 503, body: { ok: false, reason: "running" } });
+  /** For a request held open: a crash before the answer makes the platform send the message again, so it is not on record as answered before that. */
+  const held: GatewayRunner = runner.finish === undefined ? runner : { handle: (event, opts) => runner.handle(event, { ...opts, confirms: true }) };
   const reportError = (error: unknown, platform: string, event: MessageEvent): void => {
     try {
       if (options.onDeliveryError !== undefined) {
@@ -228,7 +233,7 @@ export function createGatewayWebhookRegistry(options: GatewayWebhookRegistryOpti
             options.dlq?.enqueue({
               platform: entry.platform,
               event,
-              attempts: options.retry?.maxAttempts ?? 1,
+              attempts: options.retry?.maxAttempts ?? SEND_RETRY_MAX_ATTEMPTS,
               error: err
             });
             reportError(err, entry.platform, event);
@@ -264,7 +269,14 @@ export function createGatewayWebhookRegistry(options: GatewayWebhookRegistryOpti
       return { status: 202, body: { ok: true, status: "accepted" } };
     }
     if (adapter !== undefined) {
-      const result = await deliverStreaming({ adapter, runner, event });
+      const result = await deliverStreaming({ adapter, runner: held, event }).then((delivery) => {
+        runner.finish?.(event, delivery.delivered === false ? delivery.deliveryError : undefined);
+        return delivery;
+      }, (error: unknown) => {
+        runner.finish?.(event, error instanceof Error ? error.message : String(error));
+        throw error;
+      });
+      if (result.running === true) { return running(); }
       if (result.status === "duplicate") {
         return { status: 200, body: { ok: true, status: "duplicate", sessionKey: result.sessionKey } };
       }
@@ -278,7 +290,8 @@ export function createGatewayWebhookRegistry(options: GatewayWebhookRegistryOpti
       return { status: 202, body: { ok: result.status !== "denied", status, sessionKey: result.sessionKey } };
     }
 
-    const result = await runner.handle(event);
+    const result = await held.handle(event).finally(() => runner.finish?.(event));
+    if (result.running === true) { return running(); }
     if (result.status === "duplicate") {
       return { status: 200, body: { ok: true, status: "duplicate", sessionKey: result.sessionKey } };
     }
@@ -371,7 +384,7 @@ export function createGatewayWebhookRegistry(options: GatewayWebhookRegistryOpti
       }
       const bodies = results.map((result) => result.body as { readonly ok?: boolean });
       return {
-        status: entry.adapter !== undefined ? 202 : 200,
+        status: results.find((result) => result.status === 503)?.status ?? (entry.adapter !== undefined ? 202 : 200),
         body: { ok: bodies.every((body) => body.ok !== false), messages: bodies }
       };
     },

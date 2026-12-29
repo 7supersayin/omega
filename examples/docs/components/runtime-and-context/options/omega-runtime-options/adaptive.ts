@@ -35,7 +35,7 @@ export const HELPERS = {
       thresholds: {
         compactAtTokenFraction: 0.8,
         consolidateAtEpisodicPressure: 0.9,
-        stuckRepeatCount: 3,
+        stuckRepeatCount: 2,
         stallTurns: 4,
         maxFreshStarts: 1
       }
@@ -60,7 +60,7 @@ export async function main(helper: keyof typeof HELPERS = "curiosity") {
     {
       name: "Ops",
       instructions: "Check the status.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [fetchStatus]
     },
     "Is the status service up?",

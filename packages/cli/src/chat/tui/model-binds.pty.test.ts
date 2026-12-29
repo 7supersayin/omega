@@ -8,6 +8,9 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Terminal } from "@xterm/headless";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { RedactedSecret } from "../../connect/redacted-secret.js";
+import { OmegaConnectStore } from "../../connect/store.js";
+import { loopbackOnlyNodeOptions } from "./loopback-only.test-helper.js";
 
 /**
  * TUI-B06 "the model you pick binds" (plan X09, X10, X11, X14; audit FR-03, PWR-19, FR-02, FR-04, FR-05), in a
@@ -112,8 +115,8 @@ function freshMachine(extra: Record<string, string> = {}): Machine {
     LANG: "en_US.UTF-8",
     TSX_TSCONFIG_PATH: path.join(CLI_ROOT, "tsconfig.json"),
     OLLAMA_HOST: ollamaHost,
-    // Loopback only: no catalog refresh, no update check, no license server; any other request goes to a
-    // proxy address nothing listens on (127.0.0.1:9), so it fails on this machine.
+    // Loopback only: no catalog refresh, no update check, no license server; any other request is refused in the
+    // process (NODE_OPTIONS), and where Node reads the proxy variables it goes to an address nothing listens on.
     OMEGA_MODELS_DEV_REFRESH: "0",
     OMEGA_NO_UPDATE_CHECK: "1",
     FUTURE_AGI_LICENSE_URL: "http://127.0.0.1:9",
@@ -121,6 +124,7 @@ function freshMachine(extra: Record<string, string> = {}): Machine {
     HTTP_PROXY: "http://127.0.0.1:9",
     HTTPS_PROXY: "http://127.0.0.1:9",
     NO_PROXY: "127.0.0.1",
+    NODE_OPTIONS: loopbackOnlyNodeOptions(base),
     ...extra,
   };
   return { env, work, omegaHome: env.OMEGA_HOME! };
@@ -212,10 +216,10 @@ class TerminalSession {
   }
 }
 
-/** Opens `omega chat` with no setup chooser and the trust question answered; returns at the composer. */
+/** Opens `omega chat` with no first questions and the trust question answered; returns at the composer. */
 async function chatAtComposer(machine: Machine, cols = 80, rows = 24): Promise<TerminalSession> {
   const session = new TerminalSession(machine, ["chat", "--no-onboarding", "--trust-directory", "reduced"], cols, rows);
-  await session.until("type a task", 240_000);
+  await session.until(/What should we do\?|First connect a model/u, 240_000);
   await new Promise((resolve) => setTimeout(resolve, 1500));
   return session;
 }
@@ -227,40 +231,29 @@ async function submitSlash(session: TerminalSession, line: string): Promise<void
   await session.send(ENTER);
 }
 
-/** The picker's highlighted row: `▸`, the row's status dot when it has one, and its number. */
-const HIGHLIGHTED = /▸ +(?:[●○] +)?(\d+)\. /u;
-
-/** The highlighted row's number when the picker is drawn whole on `screen` (header, login row, key line, one `▸`). */
-function highlightedRow(screen: string): number | undefined {
-  const pointers = screen.split("\n").filter((line) => HIGHLIGHTED.test(line));
-  const whole = ["select model", "＋ connect", "esc cancel"].every((part) => screen.includes(part));
-  return whole && pointers.length === 1 ? Number(HIGHLIGHTED.exec(pointers[0]!)![1]) : undefined;
+/** The marked line of the open list, without the side of its frame, when the list is drawn whole on `screen`: its title, its hint and one `❯`. */
+function markedLine(screen: string): string | undefined {
+  const lines = screen.split("\n").filter((line) => /^ *│?❯ /u.test(line));
+  const whole = screen.includes("Choose a model") && /Enter chooses · .*Esc back/u.test(screen);
+  return whole && lines.length === 1 ? lines[0]!.replace(/^ *│?❯ *| *│? *$/gu, "") : undefined;
 }
 
 /**
- * Sends `key` to the open picker and waits until the key is drawn: the picker whole on screen with its highlight off
- * row `from` (compared by number, since a probe can rewrite a row's text). Returns that screen.
+ * Sends `key` to the open list and waits until the key is drawn: the list whole on screen with its mark off the line
+ * `from`. Returns that screen, so nothing is read after a fixed pause, which under load can end too soon.
  */
-async function movePicker(session: TerminalSession, key: string, from: number | undefined): Promise<string> {
+async function moveInList(session: TerminalSession, key: string, from: string): Promise<string> {
   await session.send(key, 0);
-  return session.untilScreen((screen) => { const row = highlightedRow(screen); return row !== undefined && row !== from; },
-    `the picker drawn whole with its highlight off row ${String(from)}`);
+  return session.untilScreen((screen) => { const line = markedLine(screen); return line !== undefined && line !== from; },
+    `the list drawn whole with its mark off "${from}"`);
 }
 
-/**
- * `/model` → the picker, then ↓ until the highlighted row (the one with `▸`) is `label`'s. It waits for each key to
- * be drawn, so it does not depend on the order the picker lists providers in, nor on how fast the terminal answers.
- * The last highlighted row drawn is the current one.
- */
-async function openPickerOn(session: TerminalSession, label: string): Promise<string> {
+/** `/model`, then the name typed: the first line that is found is marked. */
+async function findInList(session: TerminalSession, name: string): Promise<string> {
   await submitSlash(session, "/model");
-  await session.untilScreen((screen) => highlightedRow(screen) !== undefined, "the picker drawn whole");
-  for (let step = 0; step <= 60; step += 1) {
-    const row = [...(await session.rowsWithHistory())].reverse().find((line) => HIGHLIGHTED.test(line));
-    if (row?.includes(label)) return row;
-    await movePicker(session, DOWN, row === undefined ? undefined : Number(HIGHLIGHTED.exec(row)![1]));
-  }
-  throw new Error(`the picker never highlighted ${label}; the screen:\n${await session.viewport()}`);
+  await session.untilScreen((screen) => markedLine(screen) !== undefined, "the list of models drawn whole");
+  await session.type(name);
+  return session.untilScreen((screen) => screen.includes(`Search: ${name}`) && markedLine(screen)?.toLowerCase().includes(name.toLowerCase()) === true, `${name} found`);
 }
 
 describe.skipIf(process.platform === "win32")("the model you pick binds, in a real terminal (TUI-B06)", () => {
@@ -268,13 +261,10 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
     const machine = freshMachine();
     const session = await chatAtComposer(machine);
     try {
-      await openPickerOn(session, "Together AI");
+      const found = await findInList(session, "Together AI");
+      expect(markedLine(found)).toMatch(/^Together AI +needs a key/u);
       await session.send(ENTER);
-      await session.until("Together AI — pick a model");
-      await session.send(ENTER);
-      const asked = await session.until("Together AI needs an API key");
-      const model = /paste it to switch to (\S+)/.exec(asked)?.[1];
-      expect(model).toBeDefined();
+      const asked = await session.until("A key of Together AI");
       expect(asked).not.toContain("not configured");
       expect(asked).not.toContain("TUI-PROVIDER-001");
 
@@ -282,8 +272,10 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
       const key = ["tg", "pty", "0000", "test"].join("");
       await session.type(key);
       await session.send(ENTER);
-      const switched = await session.until(`✓ model → ${model!}`, 60_000);
-      expect(switched).toContain(`✓ together API key saved. Switching to ${model!}…`);
+      // No model was in use, so the marked one of Together AI is taken without another list.
+      const switched = await session.until(" answers. ", 60_000);
+      expect(switched).toContain("✓ Together AI API key saved.");
+      expect(switched).not.toContain("is connected. Choose a model");
       expect(switched).not.toContain(key);
       expect(switched).not.toContain("Echo:");
       const stored = JSON.parse(readFileSync(path.join(machine.omegaHome, "connect.json"), "utf8")) as Record<string, unknown>;
@@ -291,8 +283,7 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
 
       // p21: the typed form for another provider with no key asks for that provider's key; Esc changes nothing.
       await submitSlash(session, "/model openai gpt-4o");
-      const openai = await session.until("OpenAI needs an API key");
-      expect(openai).toContain("paste it to switch to gpt-4o");
+      await session.until("A key of OpenAI, for gpt-4o");
       await session.send(ESC);
       await session.until("no key saved — the model is unchanged.");
     } finally {
@@ -305,17 +296,15 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
     const machine = freshMachine();
     const session = await chatAtComposer(machine);
     try {
-      await openPickerOn(session, "Ollama (local)");
-      // The row says what the server answered once the probe the picker started has come back.
-      await session.until(`Ollama (local) ${LOCAL_MODEL} · running · 1 model`);
-      const row = (await session.viewport()).split("\n").find((line) => line.includes("Ollama (local)")) ?? "";
-      expect(row).toMatch(/▸ ● \d+\. Ollama \(local\)/);
+      await submitSlash(session, "/model");
+      // Its models are lines of the list once the probe that the list started has come back.
+      const screen = await session.untilScreen((shown) => markedLine(shown) !== undefined && shown.includes(LOCAL_MODEL), "the model of the local server");
+      expect(screen).toContain("Connect another account or service");
       expect(seen).toContain("GET /api/tags");
+      await session.type(LOCAL_MODEL);
+      await session.untilScreen((shown) => markedLine(shown)?.startsWith(LOCAL_MODEL) === true, "that model marked");
       await session.send(ENTER);
-      await session.until("Ollama (local) — pick a model");
-      expect(await session.viewport()).toContain(`1. ${LOCAL_MODEL}`);
-      await session.send(ENTER);
-      const bound = await session.until(`✓ model → ${LOCAL_MODEL}`, 60_000);
+      const bound = await session.until(`✓ ${LOCAL_MODEL} answers`, 60_000);
       expect(bound).not.toContain("is not configured");
 
       await session.type("hello there");
@@ -328,53 +317,33 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
     }
   }, 600_000);
 
-  it("s31: `omega setup` → ollama → Enter saves backend and model; the next `omega chat` runs on it", async () => {
+  it("s31: `omega setup` → the model on this computer saves backend and model; the next `omega chat` runs on it", async () => {
     seen.length = 0;
     const machine = freshMachine();
     const setup = new TerminalSession(machine, ["setup"], 100, 30);
     try {
-      await setup.until("Configure which?", 240_000);
-      await setup.type("ollama");
-      await setup.send(ENTER);
-      await setup.until("needs no key");
-      await setup.send(ENTER);
-      const saved = await setup.until(`Saved: \`omega chat\` now uses ollama/${LOCAL_MODEL}`, 60_000);
+      const ways = await setup.until("Ollama", 240_000);
+      expect(ways).not.toContain("connect.json");
+      expect(ways).not.toContain("Configure which?");
+      await setup.send("", 1_500); // an Enter in the first moment of a list chooses nothing
+      await setup.send(ENTER); // what runs on this computer stands first
+      const saved = await setup.until(`Saved: \`omega chat\` now uses ollama/${LOCAL_MODEL}.`, 60_000);
       expect(saved).toContain(`ollama is running at http://${ollamaHost} (1 model installed).`);
       expect(saved).not.toContain("Nothing stored");
     } finally {
       expect(await setup.close(true)).toBe(0);
     }
-    expect(JSON.parse(readFileSync(path.join(machine.omegaHome, "config.json"), "utf8"))).toEqual({ backend: "ollama", model: LOCAL_MODEL });
+    expect(JSON.parse(readFileSync(path.join(machine.omegaHome, "config.json"), "utf8"))).toEqual({ _configVersion: 1, backend: "ollama", model: LOCAL_MODEL });
     expect(existsSync(path.join(machine.omegaHome, "connect.json"))).toBe(false);
 
-    // The next plain `omega chat` (the first-run chooser still opens): the status line already names the model,
-    // and closing the chooser says it is ready.
-    const tagsBeforeChat = seen.filter((entry) => entry === "GET /api/tags").length;
+    // The next plain `omega chat` asks nothing any more: the row below names the model before anything is typed.
     const chat = new TerminalSession(machine, ["chat", "--trust-directory", "reduced"], 100, 30);
     try {
-      await chat.until("how do you want to start?", 240_000);
-      // The status line (the last row on screen) names the model before anything is typed.
-      const deadline = Date.now() + 30_000;
-      let statusLine = "";
-      while (Date.now() < deadline) {
-        statusLine = (await chat.viewport()).split("\n").filter((row) => row.trim().length > 0).at(-1) ?? "";
-        if (statusLine.includes(LOCAL_MODEL)) break;
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
-      expect(statusLine).toContain(LOCAL_MODEL);
-      expect(statusLine).not.toContain("no model");
-      // Lead ruling 366 (port fold, test-only): the chooser probes the local server (GET /api/tags) as it opens, and
-      // an Esc that lands before that probe has answered races the recap ("no AI model connected yet"; owed-cloud
-      // runner B: 3/3 fail on Linux, 3/3 pass with the probe settled). Wait for this chat's own probe, then let it settle.
-      const probeDeadline = Date.now() + 30_000;
-      while (seen.filter((entry) => entry === "GET /api/tags").length <= tagsBeforeChat && Date.now() < probeDeadline) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      expect(seen.filter((entry) => entry === "GET /api/tags").length).toBeGreaterThan(tagsBeforeChat);
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      await chat.send(ESC, 1000);
-      await chat.until("Ollama (local) is ready.");
-      await chat.until("type a task");
+      const opened = await chat.until("What should we do?", 240_000);
+      expect(opened).not.toMatch(/Connect a model|step 1\/6/u);
+      const lastRow = (screen: string): string => screen.split("\n").filter((row) => row.trim().length > 0).at(-1) ?? "";
+      const named = await chat.untilScreen((screen) => lastRow(screen).includes(LOCAL_MODEL), "the model in the lowest row");
+      expect(lastRow(named)).not.toContain("no model");
       await chat.type("hello there");
       await chat.send(ENTER);
       await chat.until(LOCAL_REPLY, 120_000);
@@ -390,14 +359,14 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
     const session = await chatAtComposer(machine, cols, rows);
     try {
       await submitSlash(session, "/model ollama");
-      await session.until(`✓ model → ${LOCAL_MODEL}`, 60_000);
+      await session.until(`✓ ${LOCAL_MODEL} answers`, 60_000);
       expect(seen).toContain("GET /api/tags");
       await submitSlash(session, "/model together");
-      await session.until("Together AI needs an API key");
-      // The screen once the field is drawn whole (its key line is its last row), not after a fixed pause.
-      const field = await session.untilScreen((screen) => screen.includes("Together AI needs an API key") && flat(screen).includes("esc or ctrl-c cancel"), "the whole key field on screen");
-      expect(field).toContain("Together AI needs an API key");
-      expect(flat(field)).toContain("esc or ctrl-c cancel");
+      await session.until("A key of Together AI");
+      // The screen once the field is drawn whole (the hint is its last row), not after a fixed pause.
+      const field = await session.untilScreen((screen) => screen.includes("A key of Together AI") && flat(screen).includes("Esc back"), "the whole key field on screen");
+      expect(field).toContain("It stays hidden");
+      expect(flat(field)).toContain("Enter saves · Esc back");
       await session.send(ESC);
       await session.until("no key saved — the model is unchanged.");
     } finally {
@@ -405,22 +374,25 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
     }
   }, 600_000);
 
-  it("s47: with OPENAI_API_KEY set and no model bound, closing setup says the key is found and not in use, and the reply names it", async () => {
+  it("s47: with OPENAI_API_KEY set and not taken, nothing calls the key ready, and a message waits for a model", async () => {
     // Not secret-shaped: a test value, built from parts.
     const value = ["sk", "dummy", "not", "a", "real", "key", "0000"].join("-");
     const machine = freshMachine({ OPENAI_API_KEY: value });
     const session = new TerminalSession(machine, ["chat", "--trust-directory", "reduced"], 80, 24);
     try {
-      await session.until("how do you want to start?", 240_000);
+      await session.until(/Esc no|❯ Use it/u, 240_000);
       await new Promise((resolve) => setTimeout(resolve, 1500));
       await session.send(ESC, 1000);
-      const recap = await session.until("not in use — /model openai to use it.");
-      expect(recap).toContain("OpenAI key found (OPENAI_API_KEY), not in use — /model openai to use it.");
-      expect(recap).not.toContain("OpenAI is ready.");
+      await session.until("Connect a model", 60_000);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await session.send(ESC, 1000);
+      const box = await session.until("First connect a model");
+      expect(box).not.toMatch(/OpenAI is (?:ready|connected)/u);
+      expect(box).toContain("no model yet");
       await session.type("hi");
       await session.send(ENTER);
-      const reply = await session.until("Found OPENAI_API_KEY in the environment", 60_000);
-      expect(reply).toContain("omega chat --backend openai");
+      const reply = await session.until("Your message is kept", 60_000);
+      expect(reply).not.toContain("Echo:");
       expect(reply).not.toContain(value);
     } finally {
       await session.close();
@@ -436,7 +408,7 @@ describe.skipIf(process.platform === "win32")("/model refresh in a real terminal
     try {
       await submitSlash(session, "/model refresh");
       const screen = await session.until("model list not refreshed: offline mode", 60_000);
-      expect(screen).not.toContain("select model");
+      expect(screen).not.toContain("Choose a model");
       expect(screen).not.toContain("Unknown model");
     } finally {
       await session.close();
@@ -444,41 +416,30 @@ describe.skipIf(process.platform === "win32")("/model refresh in a real terminal
   }, 600_000);
 });
 
-describe.skipIf(process.platform === "win32")("ModelPicker fits the terminal", () => {
-  it.each([24, 20, 60])("80x%i: the header and highlight stay visible from first vendor to login and back", async (rows) => {
-    const session = await chatAtComposer(freshMachine(), 80, rows);
+describe.skipIf(process.platform === "win32")("the list of models fits the terminal", () => {
+  it.each([24, 20, 60])("80x%i: title, mark and hint stay visible from the first line to the last one and back", async (rows) => {
+    const machine = freshMachine();
+    await new OmegaConnectStore({ dir: machine.omegaHome }).setCredential({ vendor: "openai", authMode: "apiKey", secret: new RedactedSecret("placeholder-value") });
+    const session = await chatAtComposer(machine, 80, rows);
     try {
       await submitSlash(session, "/model");
-      await session.until("select model");
-      // Each screen read here is one the terminal has drawn whole after the last key (movePicker), never one read
-      // after a fixed pause: under load a pause can end before the key is drawn.
-      const selected = (screen: string): number => {
-        expect(screen).toContain("select model");
-        expect(screen).toMatch(/＋ connect (?:a|another) provider/u);
-        expect(screen).toContain("esc cancel");
-        const pointers = screen.split("\n").filter((line) => HIGHLIGHTED.test(line));
-        expect(pointers, screen).toHaveLength(1);
-        return Number(HIGHLIGHTED.exec(pointers[0]!)![1]);
-      };
-      const initial = await session.untilScreen((screen) => highlightedRow(screen) !== undefined, "the picker drawn whole");
-      const login = Number(/(\d+)\. ＋ connect/.exec(initial)![1]);
-      expect(login).toBeGreaterThan(30);
-      expect(selected(initial)).toBe(1);
-      if (rows === 60) {
-        // The original tall rendering carries every row; no window markers or omissions at this size.
-        expect(initial).not.toMatch(/select model · \d+/u);
-        // Every vendor row, then the "↻ refresh model list" row, then the login row.
-        for (let i = 1; i < login - 1; i += 1) expect(initial).toMatch(new RegExp(`[●○] ${i}\\. `, "u"));
-        expect(initial).toContain(`${login - 1}. ↻ refresh model list`);
+      let screen = await session.untilScreen((shown) => markedLine(shown) !== undefined, "the list of models drawn whole");
+      const last = "Connect another account or service"; // the last one of these; the line for the speed below it is reached with Down only
+      const lines = [markedLine(screen)!];
+      expect(lines[0]).toMatch(/ now$/u);
+      while (lines.at(-1) !== last && lines.length < 300) {
+        expect(screen).toContain(last);
+        screen = await moveInList(session, DOWN, lines.at(-1)!);
+        lines.push(markedLine(screen)!);
       }
-      for (let i = 2; i <= login; i += 1) {
-        const screen = await movePicker(session, DOWN, i - 1);
-        expect(selected(screen)).toBe(i);
+      expect(lines.at(-1)).toBe(last);
+      expect(lines.length).toBeGreaterThan(20);
+      expect(new Set(lines).size).toBe(lines.length);
+      for (let i = lines.length - 2; i >= 0; i -= 1) {
+        expect(markedLine(await moveInList(session, "\u001b[A", lines[i + 1]!))).toBe(lines[i]);
       }
-      for (let i = login - 1; i >= 1; i -= 1) {
-        const screen = await movePicker(session, "\u001b[A", i + 1);
-        expect(selected(screen)).toBe(i);
-      }
+      // Up on the first line goes to the last one, so nothing is far away.
+      expect(markedLine(await moveInList(session, "\u001b[A", lines[0]!))).toBe(last);
       await session.send(ESC);
     } finally {
       await session.close();

@@ -7,9 +7,9 @@ The captures below come from `omega serve` on loopback, with a bearer token read
 
 <details><summary>Source</summary>
 
-- Route table: `packages/studio/src/routes/runs.ts:472` (`POST /studio/v1/runs`) and `packages/studio/src/routes/runs.ts:491` (`POST /studio/v1/runs/{runId}/cancel`).
-- Request parser: `packages/studio-protocol/src/thread.ts:504-552`; run request type: `packages/studio-protocol/src/thread.ts:378-440`; parser allowlist and policy keys: `packages/studio-protocol/src/thread.ts:516-521` and `packages/studio-protocol/src/stream-modes.ts:149`.
-- Run record type: `packages/studio-protocol/src/thread.ts:305-337`.
+- Route table: `packages/studio/src/routes/runs.ts:474` (`POST /studio/v1/runs`) and `packages/studio/src/routes/runs.ts:493` (`POST /studio/v1/runs/{runId}/cancel`).
+- Request parser: `packages/studio-protocol/src/thread.ts:507-555`; run request type: `packages/studio-protocol/src/thread.ts:381-443`; parser allowlist and policy keys: `packages/studio-protocol/src/thread.ts:519-524` and `packages/studio-protocol/src/stream-modes.ts:149`.
+- Run record type: `packages/studio-protocol/src/thread.ts:308-340`.
 
 </details>
 
@@ -21,7 +21,8 @@ Send `Authorization: Bearer $TOKEN` and `Content-Type: application/json`. The bo
 | --- | --- |
 | `input` | Required. Any JSON value, or a list of content parts. |
 | `entry` | The entry id. Without it the project's default runnable entry runs; a project with none answers 400. |
-| `metadata`, `sessionId`, `userId`, `workspaceId` | Passed to the run. |
+| `metadata` | Passed to the run. |
+| `sessionId`, `userId`, `workspaceId` | Whom the run is for. With the deployment token they are passed to the run; for a signed-in caller see [Whom a run is for](#whom-a-run-is-for). |
 | `model`, `reasoningEffort` | Override the entry's model and reasoning effort for this run. |
 | `subagentModelPolicy`, `subagentModelId` | Choose the model used by agents exposed with `createAgentTool`. `{ "mode": "inherit" }` uses the parent's model and takes no id. `{ "mode": "fixed" }` requires an id; sending only the id also means `fixed`. `{ "mode": "allowed-list", "modelIds": [...] }` requires the chosen model to be listed; omit the id only if one changeable agent has an effective model on the list. `modelIds` takes 1 to 100 ids; both list entries and `subagentModelId` take 1 to 200 characters with no whitespace. See [Subagent model request refusals](#subagent-model-request-refusals). |
 | `breakpoints` | `{ "before": [...], "after": [...] }` node ids to pause at. |
@@ -34,6 +35,78 @@ Send `Authorization: Bearer $TOKEN` and `Content-Type: application/json`. The bo
 Any other key is refused with 400 `invalid_run` and the key in `details.field`.
 
 See the [keyless HTTP example](../components/subagent-model.md#http-subagent-servets) for the request body or use the [Studio Graph walkthrough](../components/subagent-model.md#start-studio-and-post-a-fixed-choice) for copyable `omega dev` and `omega serve` commands. For variants, see [Allowed list over HTTP](../components/subagent-model.md#allowed-list-over-http) and [Inherit over HTTP](../components/subagent-model.md#inherit-over-http). Register the chosen model on the child app as well, including the parent's effective model when you send `inherit`. Use the [shared allow-list helper](../components/subagent-model.md#team-allow-list-subagent-team-policyts) to apply the same policy across HTTP, SDK and managed task inputs.
+
+## Whom a run is for
+
+With the deployment token, `userId`, `workspaceId` and `sessionId` reach the run as you send them. For a caller who signs in through the [project's own authentication](custom-auth.md), a name counts when the sign-in returns it, or when this store shows that the caller used it before. This holds on every route that starts a run, in chat, and on the LangGraph, A2A and MCP mounts:
+
+| Field | Left out | Sent |
+| --- | --- | --- |
+| `userId` | The run names no user. It keeps its thread's memory for everybody who may use the thread. | The caller's own id, and every name that the sign-in returns for the caller, is taken as sent. Any other name is refused. |
+| `workspaceId` | The run names no workspace. | A workspace that the sign-in returns, or in which this caller already worked, is taken as sent. Any other is refused. |
+| `sessionId` | The run is in its thread's session, or in a new one. | The thread's own session, and a session this caller already had, is taken as sent. Any other name stands for a session of this caller: two callers who send the same name have two sessions. The run's record shows the session's full name, which the caller can send as well, and by which [its memory is erased](../how-to/memory/erase-a-users-data.md). |
+
+A refusal is 403 `forbidden`. The field is in `details.field`, the message says what to change, and nothing starts; in a batch, none of its runs does. To share a conversation, use a [thread](studio-thread.md).
+
+### Names that your sign-in returns
+
+Let `authenticate` return every name your app sends, in `attributes` or in `attributes.claims` or `attributes.user`:
+
+- For `userId`: `id`, `sub`, `oid`, `uid`, `uuid`, `userId`, `email`, `emails`, `phone_number`, and similar ids. An address that is marked as not verified, beside it or in a copy of the claims, does not count. `username`, `login` and `identities` count unless this store shows the name as somebody else's.
+- For `workspaceId`: `workspace`, `org`, `organization`, `tenant` or `team`, also with `Id`, `_id` or a plural `s`; a string, a list, or objects with an `id`.
+
+`name` and `preferred_username` never count, because people choose them. Example: `{ kind: "user", id: "u-17", attributes: { email: "ada@example.com", workspaceId: "north" } }`.
+
+### Start runs for your own users
+
+A program of yours can sign in as one user and start runs for the people it serves. Return `actsForUsers: true` for it from the project's `auth` handlers for `runs` and `threads`; the three fields then reach the run as sent. Give it only to a program that you run yourself, never to a key that a browser holds. In both examples `my-back-end` is the id under which it signs in:
+
+- **JavaScript** (`auth.mjs`): write `const forUsers = ({ principal }) => (principal.id === "my-back-end" ? { allow: true, actsForUsers: true } : { allow: true });` and give the exported object `auth: { runs: forUsers, threads: forUsers }`.
+- **Python** (`auth.py`): decorate `def for_users(request):` with `@auth.on("runs")` and `@auth.on("threads")`, and let it `return {"allow": True, "actsForUsers": True} if request["principal"].get("id") == "my-back-end" else True`.
+
+The `runs` handler decides runs without a thread, reruns, forks and run memory; the `threads` handler decides runs on a thread and chat. An `auth` table with any handler also gates [run analytics](metrics.md#run-analytics). `actsForUsers: false` from a handler says that this caller runs only for itself. The issuer of a [dispatch credential](custom-auth-policies.md#the-authenticated-user-in-python-langgraph-runs) signs the request, so its names are taken as sent.
+
+### A project that already runs
+
+The first start that checks names reads this store once: its runs, the receipts of their starts, and the project's memory. It keeps what they show in a small table of the same store, with the names as hashes. Runs from then on add nothing to it.
+
+- A person who used another name than the sign-in returns, such as an e-mail address, goes on with it. Where several callers used one name, it counts for the one who used it most. When the runs are deleted already, the memory of a thread can still show it, but not with a run store URL, whose servers each keep their own receipts.
+- A program that ran for others goes on for everybody. A caller counts as a program when it ran for at least three other people, none of them in more than four of five of these runs, with at most one run in ten for itself or nobody; or when it ran for ten or more. Every other caller counts as one person and keeps the names that are mostly its own. `omega serve` names each program, and each caller that may be one, at every start until a handler says `actsForUsers` for it; `omega doctor` names every caller with two or more other names. From 2.0 a program needs `actsForUsers: true`.
+- A store that does not outlast the server, such as a file in a container without a volume, shows nothing. If the project has not said anything, names are taken as sent, as before, and every start says so. From 2.0 they are checked.
+
+A caller's id that is longer than 200 characters or not plain ASCII is not in the receipts, so nothing earlier counts for it; what the sign-in returns does.
+
+`omega serve` writes at each start what its owner should know: how many people were named in a way that the sign-in does not return, and which callers ran for others. `omega doctor` of this version says the same before you start its server on a store of an earlier one, from `.omega/serve/studio.sqlite` or `--store <path>`, and changes nothing.
+
+To settle it for the project, write `"auth": { "path": "./auth.mjs:auth", "actsForUsers": false }` in `omega.studio.json`: then only names that the sign-in returns count, whatever the store shows, except for callers to whom a handler gives the right. The file takes no other value: the right is for one caller, by name, in the `auth` handlers. In code it is `startAgentServer({ actsForUsers: false })`. Write `false` into every new project. In a project that already runs, look at the lines of `omega doctor` first.
+
+### Stored runs, copies and tools
+
+A signed-in caller who reruns or forks a run that is for another user, or edits the state of such a thread, starts the new run for itself. In a copy of a thread, a run that waits or is paused goes on for the one who made the copy. The memory of a stored run that is for another user, workspace or session is refused. Approvals, answers and Continue carry a run on for whom it was started.
+
+A tool reads who signed in to start its run from `context.metadata["omega:caller"]`, `{ kind, id }`, beside `context.userId`. The server writes this key; one that a request sends is dropped.
+
+## Rate limits and quotas
+
+`omega serve` bounds concurrent run-starting requests per replica. The default cap is twice the available CPU count, bounded to 4–32. Set `OMEGA_SERVE_MAX_CONCURRENT_RUNS` to a positive integer to choose a cap, or `0`, `off` or `false` to disable overload shedding. Set `OMEGA_SERVE_OVERLOAD_RETRY_AFTER_SECONDS` to the whole-second retry interval (1–3600; the default is 1).
+
+When the cap is full, run-starting requests are rejected before the request body is read with HTTP `429 Too Many Requests`:
+
+<!-- verified-by: packages/agent-server/src/serve/overload-gate.test.ts -->
+```http
+HTTP/1.1 429 Too Many Requests
+retry-after: 1
+ratelimit-limit: 8
+ratelimit-remaining: 0
+ratelimit-reset: 1
+content-type: application/json; charset=utf-8
+
+{"error":{"code":"server_overloaded","message":"This agent server is at maximum concurrent run capacity; retry after the Retry-After interval."}}
+```
+
+`Retry-After` and `RateLimit-Reset` are whole seconds. `RateLimit-Limit` is the configured concurrent-run cap, and `RateLimit-Remaining: 0` means that no additional run can be admitted at that instant. The server does not queue a rejected request. Retry after the advertised interval, preferably with exponential backoff and jitter. Read endpoints and `/health` are not subject to this run-start limit.
+
+The limit is an overload guard, not a billing or usage quota. It is per server replica; it does not report provider-token usage or remaining subscription credits.
 
 ## Wait for the result: 200
 
@@ -78,10 +151,10 @@ The `Location` header names the run's URL. `studio-receipt-id` names the receipt
 
 <details><summary>Source</summary>
 
-- Wait or not: `packages/studio/src/threads/run-start.ts:54-66` (`Prefer` is matched case-insensitively as one comma-separated token).
-- 200 or 202 with `Location`: `packages/studio/src/threads/run-start.ts:551-562`.
+- Wait or not: `packages/studio/src/threads/run-start.ts:57-69` (`Prefer` is matched case-insensitively as one comma-separated token).
+- 200 or 202 with `Location`: `packages/studio/src/threads/run-start.ts:562-573`.
 - Receipt header: `packages/studio/src/receipts/write-receipts.ts:204` and `packages/studio/src/receipts/write-receipts.ts:274`; header name `packages/studio-protocol/src/receipt.ts:21`.
-- Record fields: `packages/studio-protocol/src/run.ts:122-151` and `packages/studio-protocol/src/thread.ts:305-337`.
+- Record fields: `packages/studio-protocol/src/run.ts:127-156` and `packages/studio-protocol/src/thread.ts:308-340`.
 
 </details>
 
@@ -116,8 +189,8 @@ Each error body is `{"error":{"code","message","details"?}}`. The captures were 
 | --- | --- | --- | --- |
 | 400 | `invalid_request` | The body is not JSON. | `{"error":{"code":"invalid_request","message":"request body must be valid JSON"}}` |
 | 400 | `invalid_run` | The body is not an object, has no valid `input`, or has an unknown key. | `{"error":{"code":"invalid_run","message":"run request input must be JSON-safe or a valid ContentPart[]"}}` for a body with no `input`; `{"error":{"code":"invalid_run","message":"run request has no field bogus","details":{"field":"bogus"}}}` for an unknown key |
-| 401 | `invalid_token` | The bearer token is wrong, or it is the token's `sha256:` digest. The response carries `www-authenticate: Bearer error="invalid_token"`. | `{"error":{"code":"invalid_token","message":"This request's bearer token is not accepted by this agent server. Pass the bearer token itself, not its sha256 digest: the contents of the token file that omega serve token wrote or omega deploy printed."}}` |
-| 401 | `unauthorized` | The request carries no bearer token. The response carries `www-authenticate: Bearer realm="omega-studio"`. | `{"error":{"code":"unauthorized","message":"This request carries no valid bearer token for this agent server."}}` |
+| 401 | `invalid_token` | The bearer token is wrong, or it is the token's `sha256:` digest. The response carries `www-authenticate: Bearer error="invalid_token"`. | `{"error":{"code":"invalid_token","message":"This request's bearer token is not accepted by this agent server. Pass the bearer token itself, not its sha256 digest: the contents of the token file that omega serve token wrote or omega deploy printed.","details":{"expects":"serve_token"}}}` |
+| 401 | `unauthorized` | The request carries no bearer token. `details.expects` names the credential this server takes: `serve_token`, or `project_identity` with [project authentication](project-auth.md), where every 401 is `unauthorized`. The response carries `www-authenticate: Bearer realm="omega-studio"`. | `{"error":{"code":"unauthorized","message":"This request carries no valid bearer token for this agent server.","details":{"expects":"serve_token"}}}` |
 | 403 | `origin_forbidden` | The request has an `Origin` header that is neither this server nor an allowed origin. | `{"error":{"code":"origin_forbidden","message":"Origin \"http://evil.example\" is not this server or an allowed origin"}}` |
 | 404 | `entry_not_found` | No entry has the id. | `{"error":{"code":"entry_not_found","message":"No entry has the id \"nope\"","details":{"entryId":"nope"}}}` |
 
@@ -128,11 +201,11 @@ If a deployment stop blocks a run start, see the [`503 deployment_stopped` respo
 <details><summary>Source</summary>
 
 - Invalid JSON: `packages/studio/src/http/body.ts:95`.
-- `invalid_run` for the body shape, input and unknown keys: `packages/studio-protocol/src/thread.ts:511` and `packages/studio-protocol/src/thread.ts:516-521`; `packages/studio-protocol/src/run.ts:233`.
-- 401 with the challenge: `packages/agent-server/src/serve/front-server.ts:513-517`.
-- 403 origin: `packages/agent-server/src/serve/front-server.ts:494-496`.
-- `entry_not_found` and `entry_unavailable`: `packages/studio/src/threads/run-start.ts:599-610`; no default entry: `packages/studio/src/threads/run-start.ts:226`.
-- `project_not_found`: `packages/studio/src/threads/run-start.ts:226`; `webhook_unavailable`: `packages/studio/src/threads/run-start.ts:525-536`.
+- `invalid_run` for the body shape, input and unknown keys: `packages/studio-protocol/src/thread.ts:514` and `packages/studio-protocol/src/thread.ts:519-524`; `packages/studio-protocol/src/run.ts:238`.
+- 401 with the challenge: `packages/agent-server/src/serve/front-server.ts:520-524`.
+- 403 origin: `packages/agent-server/src/serve/front-server.ts:501-503`.
+- `entry_not_found` and `entry_unavailable`: `packages/studio/src/runs/entry-execution.ts:8-45`; no default entry: `packages/studio/src/threads/run-start.ts:234`.
+- `project_not_found`: `packages/studio/src/threads/run-start.ts:234`; `webhook_unavailable`: `packages/studio/src/threads/run-start.ts:536-547`.
 
 </details>
 
@@ -212,6 +285,14 @@ The cancel path does not branch on `workflow` against `agent`. The code treats t
 
 With `?wait=false` the server answers 202 with the run as it was when it was signalled, still `running`, plus a `studio-receipt-id` header. The run reaches `cancelled` afterwards; read it with `GET /studio/v1/runs/{runId}`.
 
+### A run another server executes
+
+Servers on one store (two `omega dev` in one folder, or several `omega serve` with the same `--run-store-url`) stop each other's runs. The server you ask writes the stop into the store, and the server that executes the run takes it within about a second and stops the run. You get the same answer as for a run of the server you asked, and the run names you as the one who stopped it.
+
+If that server is gone, the run ends as `cancelled` too: at once when both run on one machine, and with a run store URL when its lease ends, at most 30 seconds later. A server of an earlier release does not look for stops. The run then goes on, and you get 409 `run_not_cancellable` after 25 seconds (31 with a run store URL): `Run {id} is executing in another omega dev process (pid {pid}); cancel it there.` `omega runs cancel` waits 45 seconds for this response; earlier CLI releases time out at 30 seconds against a server on a run store URL. `action=rollback` is always refused this way, at once.
+
+`POST /studio/v1/runs/cancel` with several runs goes on when it cannot stop one of them. It then answers with that run's error, whose `details` lists the `cancelled`, `skipped` and `failed` runs. A rollback of several runs ends at the first run it cannot roll back.
+
 ### Cancel errors
 
 | Status | `code` | When | Captured body |
@@ -225,12 +306,12 @@ Cancelling a run that is already `cancelled` answers 200 with its record again a
 
 <details><summary>Source</summary>
 
-- Handler, query parsing, body drained, `wait=false` 202: `packages/studio/src/routes/runs.ts:242-272`.
+- Handler, query parsing, body drained, `wait=false` 202: `packages/studio/src/routes/runs.ts:243-274`.
 - `action` and `wait` parsing and defaults: `packages/studio-protocol/src/stream-modes.ts:265-289`.
-- Abort and wait for the step: `packages/studio/src/runs/cancel.ts:103-136`; the 30 second deadline and 503: `packages/studio/src/runs/cancel.ts:89` and `packages/studio/src/runs/cancel.ts:183-189`.
-- A run already `cancelled` returns without error: `packages/studio/src/runs/cancel.ts:143`; an ended run is 409: `packages/studio/src/runs/cancel.ts:148`; the end-before-cancel 409: `packages/studio/src/runs/cancel.ts:232`.
-- Rollback and entry-kind refusals: `packages/studio/src/runs/cancel.ts:204-210`; the rollback delete and tombstone: `packages/studio/src/runs/cancel.ts:313-321`.
-- Unknown run: 404 `not_found` from reading the run first, `packages/studio/src/runs/cancel.ts:218`.
+- Abort and wait for the step: `packages/studio/src/runs/cancel.ts:107-140`; the 30 second deadline and 503: `packages/studio/src/runs/cancel.ts:91` and `packages/studio/src/runs/cancel.ts:195-200`.
+- A run already `cancelled` returns without error: `packages/studio/src/runs/cancel.ts:152`; an ended run is 409: `packages/studio/src/runs/cancel.ts:157`; the end-before-cancel 409: `packages/studio/src/runs/cancel.ts:245`.
+- Rollback and entry-kind refusals: `packages/studio/src/runs/cancel.ts:216-222`; the rollback delete and tombstone: `packages/studio/src/runs/cancel.ts:326-334`.
+- Unknown run: 404 `not_found` from reading the run first, `packages/studio/src/runs/cancel.ts:230`.
 
 </details>
 
@@ -362,7 +443,7 @@ The document had 119 paths and 284 schemas on the server of this capture. The ch
 <details><summary>Source</summary>
 
 - Route and document: `packages/studio/src/routes/docs.ts:9-12`.
-- Token-free path: `packages/studio-protocol/src/auth.ts:31`; the origin check: `packages/agent-server/src/serve/front-server.ts:493-498`.
+- Token-free path: `packages/studio-protocol/src/auth.ts:31`; the origin check: `packages/agent-server/src/serve/front-server.ts:500-505`.
 
 </details>
 
@@ -411,6 +492,6 @@ A `runId` is `osr-` and 16 lowercase base32 characters; any other value gets 400
 - Operations and responses: `packages/studio-protocol/src/conformance/openapi-script-runs.ts:26-81`.
 - Event shapes: `packages/studio-protocol/src/script-run.ts:75-113`.
 - Routes, the `runId` check, 404 and 409: `packages/studio/src/script-runs/routes.ts:14-82`; `seq` and the 64-event limit: `packages/studio/src/script-runs/store.ts:80-88`.
-- Policy actions: `packages/agent-server/src/serve/auth/actions.ts:125-129`.
+- Policy actions: `packages/agent-server/src/serve/auth/actions.ts:126-130`.
 
 </details>

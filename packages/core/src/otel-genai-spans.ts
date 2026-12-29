@@ -12,7 +12,7 @@ import { genAiToken, genAiTokens } from "./runtime-model-response-telemetry.js";
 import { ownField, regExpTest } from "./own-fields.js";
 import { customSpanData } from "./trace-context/custom-span-data.js";
 import { modelCostAttributes, runCostAttributes } from "./otel-genai-cost.js";
-import { findModelCallEnd, closesToolCall } from "./trace-call-lifecycle.js";
+import { indexCallEnds, otherRunState } from "./trace-call-lifecycle.js";
 import type { OTelGenAISpan, OTelGenAISpanOptions } from "./tracing.js";
 import type { JsonObject, JsonValue, TraceEvent, TraceEventKind } from "./types.js";
 
@@ -21,9 +21,9 @@ export { jsonNestsTooDeep } from "./json-nesting-depth.js";
 /**
  * Maps trace events to spans. Pure: no I/O.
  *
- * Events are sorted by timestamp. Each run with a `run.started` event gets a root `invoke_agent` span,
- * and each eval suite (a run with `eval.suite.started` and no `run.started`) a root `eval_suite` span,
- * so the suite's point spans have their parent in the output.
+ * Events are sorted by timestamp. Each run with a `run.started` event gets a root `invoke_agent` span, each eval suite
+ * (a run with `eval.suite.started` and no `run.started`) a root `eval_suite` span, and each workflow, simulation,
+ * optimization, dispatched durable run, traced society and stand-alone subagent a root span of its own, so a run's spans have their parent in the output.
  * Each `model.requested` pairs with the next `model.responded` or unretracted `model.stream.failed`
  * of the same run and turn; each
  * `tool.started` pairs with the next `tool.finished` of the same run and call id (by tool name only
@@ -47,21 +47,21 @@ export function toOpenTelemetryGenAISpans(events: readonly TraceEvent[], options
   const sorted = [...events].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   const rootSpans = rootRunSpans(sorted, keep);
   const spans: OTelGenAISpan[] = [...rootSpans];
-
+  const callEnds = indexCallEnds(sorted), retrieverEnd = indexRetrieverStepEnds(sorted);
   for (const event of sorted) {
     if (event.kind === "eval.case.finished") spans.push(evaluationSpan(event));
     if (event.kind === "model.requested") {
-      const response = findModelCallEnd(event, sorted);
+      const response = callEnds.modelCallEnd(event);
       spans.push(modelSpan(event, response, rootSpanId(event.runId)));
     } else if (event.kind === "span.custom") {
       spans.push(customSpan(event, keep));
     } else if (event.kind === "model.embedded") {
       spans.push(embeddingSpan(event, rootSpanId(event.runId)));
     } else if (event.kind === "tool.started") {
-      const finished = sorted.find((candidate) => closesToolCall(event, candidate));
+      const finished = callEnds.toolCallEnd(event);
       spans.push(toolSpan(event, finished, rootSpanId(event.runId), keep));
     } else if (event.kind === "retriever.started") {
-      const ended = sorted.find((candidate) => closesRetrieverStep(event, candidate));
+      const ended = retrieverEnd(event);
       spans.push(retrieverSpan(event, ended));
     } else if (isMeasuredRecall(event)) {
       spans.push(retrievalSpan(event, rootSpanId(event.runId)));
@@ -91,13 +91,13 @@ export function toOpenTelemetryGenAISpans(events: readonly TraceEvent[], options
 
   const parents = new Map(sorted.filter((event) => event.kind === "run.started" || event.kind === "workflow.started")
     .map((event) => [event.runId, Object.hasOwn(event.data, "traceParent") ? objectAttr(event.data.traceParent) : undefined] as const));
-  const localIds = new Set(spans.map((span) => span.spanId));
+  const localIds = new Set(spans.map((span) => span.spanId)), localRoots = rootsByWireId(rootSpans);
   const sessions = new Map(rootSpans.map((span) => [span.attributes["omega.run.id"], stringAttr(span.attributes["session.id"])]));
   return spans.map((original) => {
     const sessionId = sessions.get(original.attributes["omega.run.id"]);
     const span = sessionId ? { ...original, attributes: { ...original.attributes, "gen_ai.conversation.id": sessionId } } : original;
     const parent = parents.get(stringAttr(span.attributes["omega.run.id"]) ?? "");
-    const parentSpanId = stringAttr(parent?.spanId);
+    const callerSpanId = stringAttr(parent?.spanId), parentSpanId = localRoots.get(callerSpanId ?? "") ?? callerSpanId;
     if (parentSpanId === undefined) return span;
     const traceState = stringAttr(parent?.traceState);
     return {
@@ -140,14 +140,14 @@ function eventDataFilter(allowlist: ReadonlySet<string> | "all"): EventDataFilte
 function rootRunSpans(events: readonly TraceEvent[], keep: EventDataFilter): OTelGenAISpan[] {
   const byRun = new Map<string, TraceEvent[]>();
   for (const event of events) {
-    byRun.set(event.runId, [...(byRun.get(event.runId) ?? []), event]);
+    const list = byRun.get(event.runId); if (list) list.push(event); else byRun.set(event.runId, [event]);
   }
 
   return Array.from(byRun.entries()).flatMap(([runId, runEvents]) => {
     const started = runEvents.find((event) => event.kind === "run.started");
     if (!started) {
-      const suite = evalSuiteRootSpan(runId, runEvents, keep);
-      return suite ? [suite] : [];
+      const root = evalSuiteRootSpan(runId, runEvents, keep) ?? otherRunRootSpan(runId, runEvents, keep);
+      return root ? [root] : [];
     }
 
     const failed = [...runEvents].reverse().find((event) => event.kind === "run.failed");
@@ -174,7 +174,7 @@ function rootRunSpans(events: readonly TraceEvent[], keep: EventDataFilter): OTe
         endTime: end.timestamp,
         status,
         attributes: compactAttributes({
-          ...runCostAttributes(runEvents),
+          ...runCostAttributes(runEvents, indexCallEnds(runEvents).modelCallEnd),
           "gen_ai.operation.name": "invoke_agent",
           "gen_ai.provider.name": "omega",
           "gen_ai.agent.id": agentId,
@@ -513,7 +513,7 @@ function toolSpan(started: TraceEvent, finished: TraceEvent | undefined, parentS
       "omega.tool.provenance.source": genAiTextAttr(ownAttr(provenance, "source")),
       "omega.tool.provenance.operation_id": genAiToken(ownAttr(provenance, "operationId")),
       "omega.tool.provenance.method": genAiToken(ownAttr(provenance, "method")),
-      "omega.tool.provenance.path": genAiTextAttr(ownAttr(provenance, "path"))
+      "omega.tool.provenance.path": genAiTextAttr(ownAttr(provenance, "path")), "omega.tool.batch_id": genAiToken(ownAttr(started.data, "batchId") ?? ownAttr(finished?.data, "batchId")), "omega.tool.lane": numberAttr(ownAttr(started.data, "lane") ?? ownAttr(finished?.data, "lane")) // a parallel batch's id and the call's position in it
     }),
     events: [
       {
@@ -661,3 +661,96 @@ function stringArrayAttr(value: JsonValue | undefined): string[] | undefined {
 function objectAttr(value: JsonValue | undefined): JsonObject | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
+
+// Declared last so the lines above keep their numbers (docs cite them).
+
+/**
+ * Same result as `events.find((event) => closesRetrieverStep(started, event))`. The first lookup groups the
+ * `retriever.finished` and `retriever.failed` events by run, in list order; a run's first lookup reads their
+ * `startedEventId` once and keeps the first end naming each id, so a trace without retriever steps, or a run
+ * never looked up, reads no event data. A run with such an end whose `data` is not an object keeps the scan,
+ * which reads that `data` (and throws on a missing one) exactly where it always did.
+ */
+function indexRetrieverStepEnds(events: readonly TraceEvent[]): (started: TraceEvent) => TraceEvent | undefined {
+  let endsByRun: Map<string, TraceEvent[]> | undefined;
+  const byStartedId = new Map<string, ReadonlyMap<string, TraceEvent> | "scan">();
+  const scan = (started: TraceEvent) => events.find((event) => closesRetrieverStep(started, event));
+  return (started) => {
+    if (typeof started.id !== "string") return scan(started);
+    if (endsByRun === undefined) {
+      endsByRun = new Map();
+      for (const event of events) {
+        if (event.kind !== "retriever.finished" && event.kind !== "retriever.failed") continue;
+        const list = endsByRun.get(event.runId);
+        if (list) list.push(event);
+        else endsByRun.set(event.runId, [event]);
+      }
+    }
+    let ends = byStartedId.get(started.runId);
+    if (ends === undefined) {
+      const runEnds = endsByRun.get(started.runId) ?? [];
+      ends = runEnds.some((event) => typeof event.data !== "object" || event.data === null) ? "scan" : firstEndByStartedId(runEnds);
+      byStartedId.set(started.runId, ends);
+    }
+    return ends === "scan" ? scan(started) : ends.get(started.id);
+  };
+}
+
+function firstEndByStartedId(ends: readonly TraceEvent[]): ReadonlyMap<string, TraceEvent> {
+  const first = new Map<string, TraceEvent>();
+  for (const event of ends) {
+    const startedId = ownField(event.data, "startedEventId");
+    if (typeof startedId === "string" && !first.has(startedId)) first.set(startedId, event);
+  }
+  return first;
+}
+/** A failed run's status message while content is not captured: its error text may quote content. */
+export const FAILED_RUN_LABEL = "run failed";
+
+/** What a run with no `run.started` is a run of: the event field its root span is named after. */
+const OTHER_RUN_NAME_FIELDS: Readonly<Record<string, string>> = {
+  invoke_workflow: "workflowId", simulation: "scenarioId", durable_run: "agentId",
+  society: "societyId", subagent: "profileId"
+};
+
+/**
+ * The root of a run with no `run.started`: a workflow, a simulation, an optimization, a durable run, a society that
+ * records its phases or a command subagent with no parent run. It carries no
+ * cost or token totals: the agent runs inside carry their own, and a backend that adds up spans would count them twice.
+ * A failed one says only that it failed. The recorded error can quote a tool's output or a prompt, so just an exporter
+ * that captures content adds it (`otherRunErrors`).
+ */
+function otherRunRootSpan(runId: string, runEvents: readonly TraceEvent[], keep: EventDataFilter): OTelGenAISpan | undefined {
+  const state = otherRunState(runEvents);
+  if (state === undefined) return undefined;
+  const { start, operation, end } = state;
+  const field = OTHER_RUN_NAME_FIELDS[operation];
+  const id = field === undefined ? undefined : stringAttr(ownAttr(start.data, field));
+  const ended = end?.status === "paused" ? undefined : end;
+  return {
+    traceId: start.traceId,
+    spanId: rootSpanId(runId),
+    name: field === undefined ? operation : `${operation} ${id ?? "unknown"}`,
+    kind: "INTERNAL",
+    startTime: start.timestamp,
+    // Not ended yet, or paused: the span's end time is only the last event seen.
+    endTime: (ended?.event ?? runEvents[runEvents.length - 1] ?? start).timestamp,
+    status: ended?.status === "ERROR" ? { code: "ERROR", message: FAILED_RUN_LABEL } : { code: ended?.status ?? "UNSET" },
+    attributes: compactAttributes({
+      "gen_ai.operation.name": operation,
+      "gen_ai.provider.name": "omega",
+      "gen_ai.agent.id": stringAttr(ownAttr(start.data, "agentId")),
+      "omega.run.id": runId,
+      "omega.trace.id": start.traceId,
+      "omega.trace.partial": ended === undefined ? true : undefined
+    }),
+    events: timelineEvents(runEvents, keep)
+  };
+}
+
+/** Root span ids by the id an exporter sends: a workflow step's run records that one as its `traceParent`. */
+function rootsByWireId(roots: readonly OTelGenAISpan[]): ReadonlyMap<string, string> {
+  return new Map(roots.length < 2 ? [] : roots.map((root) => [toOtlpWireId(root.spanId, 16), root.spanId]));
+}
+
+import { toOtlpWireId } from "./otlp-wire-id.js";

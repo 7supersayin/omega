@@ -54,7 +54,7 @@ The recipe exits 0 when every command exits with the expected code, and 1 otherw
 > [!CAUTION]
 > This calls a real model and bills the account behind the key: your vendor account, or with Vertex AI your Google Cloud project.
 
-This recipe's live step runs on the model `OMEGA_LIVE_MODEL` names (for example `OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/03-cli-spec-agent/index.mjs`): it passes `--backend <vendor> --model <vendor>/<model>` to `omega run`, and the CLI reads the vendor's usual key variable. Without `OMEGA_LIVE_MODEL` it runs on Vertex AI (Gemini) and hands your service-account key to `omega run --backend vertex`. [Run the cookbook on your provider](../../../docs/public-docs/how-to/models/run-the-cookbook-on-your-provider.md) covers the recipes that take any vendor.
+This recipe's live step runs on the model `OMEGA_LIVE_MODEL` names (for example `OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/03-cli-spec-agent/index.mjs`): it passes `--backend <vendor> --model <vendor>/<model>` to `omega run`, and the CLI reads the vendor's usual key variable. Without `OMEGA_LIVE_MODEL` it runs on Vertex AI (Gemini) and hands your service-account key to `omega run --backend vertex`. [Run the cookbook on your provider](../../../docs/public-docs/how-to/models/run-the-cookbook-on-your-provider.md) covers the recipes that take any vendor.
 
 The Vertex AI command below is not run by CI:
 
@@ -92,7 +92,7 @@ The `sandbox` block is there for the release policy, which accepts only `local` 
 
 <details><summary>Source</summary>
 
-The built-in policies and their sandbox modes: `packages/core/src/agent-contract.ts:282` (release) and `packages/core/src/agent-contract.ts:286-296` (enterprise). The sandbox check: `packages/core/src/agent-contract.ts:545-552`. The empty-tools warning: `packages/core/src/agent-contract.ts:423`.
+The built-in policies and their sandbox modes: `packages/core/src/agent-contract.ts:283` (release) and `packages/core/src/agent-contract.ts:287-297` (enterprise). The sandbox check: `packages/core/src/agent-contract.ts:546-553`. The empty-tools warning: `packages/core/src/agent-contract.ts:424`.
 
 </details>
 
@@ -170,7 +170,7 @@ omega contract --spec omega.agent.json --policy release --version-out .omega/con
 
 <details><summary>Source</summary>
 
-Every CLI process except `omega agents` installs a memory embedder source at start-up; it embeds only when `OMEGA_SEMANTIC_RECALL=1` is set, and with Vertex AI only when a Vertex credential variable is set as well (`packages/cli/src/cli-main.ts:830-844`, `packages/cli/src/model-resolver.ts:170-187`). The tool forge of `omega code-worker` (on by default) and of `omega chat --forge-tools` embeds under the same opt-in, and without it sends nothing (`packages/cli/src/forge-embedder-consent.ts:53-66`). `omega chat` with no backend and a Vertex credential set runs on Vertex AI and says so on stderr (`packages/cli/src/chat/backend-resolution.ts:175-188`).
+Every CLI process except `omega agents` installs a memory embedder source at start-up; it embeds only when `OMEGA_SEMANTIC_RECALL=1` is set, and with Vertex AI only when a Vertex credential variable is set as well (`packages/cli/src/cli-main.ts:839-853`, `packages/cli/src/model-resolver.ts:173-190`). The tool forge of `omega code-worker` (on by default) and of `omega chat --forge-tools` embeds under the same opt-in, and without it sends nothing (`packages/cli/src/forge-embedder-consent.ts:54-69`). `omega chat` with no backend and a Vertex credential set runs on Vertex AI and says so on stderr (`packages/cli/src/chat/backend-resolution.ts:169-182`).
 
 </details>
 
@@ -226,7 +226,7 @@ The exit codes are the CLI's contract with CI:
 
 <details><summary>Source</summary>
 
-`omega run` registers `echo` and, with `--backend`, the resolved backend's provider (`packages/cli/src/cli-main.ts:1469-1486`). `validate` starts at `packages/cli/src/cli-main.ts:1688`. `contract` returns 1 when the agent is not runnable (`packages/cli/src/cli-main.ts:1910`), and `eval` when the result did not pass (`packages/cli/src/cli-main.ts:6121`). [Exit codes](../../../docs/public-docs/reference/exit-codes.md#build-run-and-evaluate-an-agent-spec) lists every command's.
+`omega run` registers `echo` and, with `--backend`, the resolved backend's provider (`packages/cli/src/cli-main.ts:1518-1535`). `validate` starts at `packages/cli/src/cli-main.ts:1738`. `contract` returns 1 when the agent is not runnable (`packages/cli/src/cli-main.ts:1960`), and `eval` when the result did not pass (`packages/cli/src/cli-main.ts:6158`). [Exit codes](../../../docs/public-docs/reference/exit-codes.md#build-run-and-evaluate-an-agent-spec) lists every command's.
 
 </details>
 
@@ -260,7 +260,7 @@ export function scaffoldProject({ name = "support-desk" } = {}) {
 
 <details><summary>Source</summary>
 
-Declared tools become stubs marked `preview: true` (`packages/core/src/project-capabilities.ts:117-138`) whose result is `status: "stubbed"` with `replaceBeforeProduction: true` (`packages/core/src/project-capabilities.ts:140-149`). The policy refuses a preview tool (`packages/core/src/agent-contract.ts:516-517`) and an unresolved handoff (`packages/core/src/agent-contract.ts:531`).
+Declared tools become stubs marked `preview: true` (`packages/core/src/project-capabilities.ts:117-138`) whose result is `status: "stubbed"` with `replaceBeforeProduction: true` (`packages/core/src/project-capabilities.ts:140-149`). The policy refuses a preview tool (`packages/core/src/agent-contract.ts:517-518`) and an unresolved handoff (`packages/core/src/agent-contract.ts:532`).
 
 </details>
 
@@ -268,8 +268,8 @@ Declared tools become stubs marked `preview: true` (`packages/core/src/project-c
 
 <!-- include: examples/cookbook/03-cli-spec-agent/index.mjs#L95-L127 -->
 ```js
-// 4. Live: when OMEGA_LIVE_MODEL names a model (`openai:gpt-4o-mini`), `omega run --backend openai
-//    --model openai/gpt-4o-mini` runs on it with the vendor's own key variable. Otherwise the step runs on
+// 4. Live: when OMEGA_LIVE_MODEL names a model (`openai:gpt-6-luna`), `omega run --backend openai
+//    --model openai/gpt-6-luna` runs on it with the vendor's own key variable. Otherwise the step runs on
 //    Vertex AI: `--backend vertex` reads the key from GOOGLE_APPLICATION_CREDENTIALS and the project from
 //    GOOGLE_CLOUD_PROJECT (else the key's project_id), so the OMEGA_VERTEX_* settings are mapped onto those.
 //    The spec has no tools and no memory: one model call.

@@ -1,10 +1,11 @@
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { InMemoryDurableRunStore, InMemoryMemoryStore } from "@omega/core";
 import { describe, expect, it } from "vitest";
 import { chatCommand } from "../chat-command.js";
-import { chatWelcome } from "./welcome-surface.js";
+import { chatWelcome, shortWorkspace } from "./welcome-surface.js";
+import { lineColours } from "./line-colours.js";
 
 describe("chat welcome surface (restrained premium launcher)", () => {
   it.each([
@@ -18,7 +19,9 @@ describe("chat welcome surface (restrained premium launcher)", () => {
       mkdirSync(home);
       mkdirSync(workspace);
       const chunks: string[] = [];
+      const warnings: string[] = [];
       const code = await chatCommand(["--backend", "echo", "--no-tui", ...args], {
+        stderr: { write: (chunk: string) => (warnings.push(String(chunk)), true) },
         isTty: false,
         workspace,
         env: { OMEGA_HOME: home, HOME: home, PATH: process.env.PATH ?? "", OMEGA_MODELS_DEV_REFRESH: "0", OMEGA_NO_UPDATE_CHECK: "1" } as NodeJS.ProcessEnv,
@@ -31,7 +34,8 @@ describe("chat welcome surface (restrained premium launcher)", () => {
       const text = chunks.join("");
       expect(code).toBe(0);
       expect(text).toContain("▌ omega    echo");
-      expect(text.includes("FULL-ACCESS mode:")).toBe(posture === "full-access");
+      expect(warnings.join("").includes("FULL-ACCESS mode:")).toBe(posture === "full-access"); // a script reads it on stderr
+      expect(text).not.toContain("FULL-ACCESS mode:");
       expect(text).not.toContain("sandbox on");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -65,6 +69,25 @@ describe("chat welcome surface (restrained premium launcher)", () => {
     expect(text.split("\n").length).toBeLessThan(20);
   });
 
+  it("offers document starters in a mostly-document folder without a git marker", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "omega-welcome-documents-"));
+    try {
+      writeFileSync(path.join(root, "one.pdf"), "fixture");
+      writeFileSync(path.join(root, "two.pdf"), "fixture");
+      writeFileSync(path.join(root, "sheet.xlsx"), "fixture");
+      writeFileSync(path.join(root, "notes.md"), "fixture");
+      const text = chatWelcome("omega-chat", "fixture", root, "project", "session-docs");
+      expect(text).toContain("What do you want done?");
+      expect(text).toContain("2 PDFs → compare them in one table — shows the plan first");
+      expect(text).toContain("1 spreadsheet → merge + summary sheet — shows the plan first");
+      expect(text).toContain("1 note → turn them into a weekly report — shows the plan first");
+      expect(text).not.toContain("What do you want to build?");
+      expect(text).not.toContain("/init");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("drops the first-run nudge once setup is configured", () => {
     const text = chatWelcome("omega-chat", "fixture", "/work/project", "project", "session-2", {
       setupConfigured: true
@@ -90,11 +113,21 @@ describe("chat welcome surface (restrained premium launcher)", () => {
     expect(explicit).not.toContain("no model yet — /getstarted");
   });
 
+  it("shows a person what one can ask for at the very first start, and only the folder at every later one", () => {
+    const welcome = (person?: "first-start" | "returning"): string =>
+      chatWelcome("omega-chat", "fixture", "/work/project", "project", "session-9", { ...(person !== undefined ? { person } : {}) });
+    expect(welcome("returning")).toBe("\n◆ Omega · fixture · /work/project\n  /help shows what you can do here · /exit leaves\n");
+    expect(welcome("first-start")).toContain("Write what you want done, for example:");
+    expect(welcome("first-start")).toContain("/getstarted chooses a model and sets up");
+    expect(welcome("first-start")).not.toContain("session-9");
+    expect(welcome()).toContain("session session-9 · resume later with /resume");
+  });
+
   it("emits no ANSI when color is off and wraps content when color is on", () => {
     const plain = chatWelcome("omega-chat", "fixture", "/work/project", "project", "s", { color: false });
     const colored = chatWelcome("omega-chat", "fixture", "/work/project", "project", "s", { color: true });
     expect(plain).not.toContain("\x1b[");
-    expect(colored).toContain("\x1b[38;2;212;160;106m"); // copper accent present when color is on
+    expect(colored).toContain(lineColours().line.accent); // copper accent present when color is on
   });
 
   it("can surface latest workflow cockpit evidence without expanding into the old command dump", () => {
@@ -130,5 +163,15 @@ describe("chat welcome surface (restrained premium launcher)", () => {
     expect(text).toContain("control=/route elastic|auto|direct|organism|society");
     expect(text).not.toContain("Ready path:");
     expect(text.split("\n").length).toBeLessThan(20);
+  });
+});
+
+describe("shortWorkspace boundary safety", () => {
+  it("replaces HOME with ~ only at a path boundary and never mangles sibling home names", () => {
+    expect(shortWorkspace("/home/alice/proj", "/home/alice")).toBe("~/proj");
+    expect(shortWorkspace("/home/alice/proj", "/home/alice/")).toBe("~/proj");
+    expect(shortWorkspace("/home/alice", "/home/alice")).toBe("~");
+    expect(shortWorkspace("/home/user/proj", "/home/u")).toBe("/home/user/proj");
+    expect(shortWorkspace("/home/alice", "/")).toBe("/home/alice");
   });
 });

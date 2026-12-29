@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { InMemoryMemoryStore, type MemoryStore } from "@omega/core";
+import { distillProceduralPlaybook, InMemoryMemoryStore, recordActionEpisode, saveProceduralPlaybook, type MemoryStore } from "@omega/core";
 import { checkResponse, studioAuthorization, studioOpenApiDocument } from "@omega/studio-protocol";
 import { startStudioServer } from "../server.js";
 import { StudioDevStore } from "../store/dev-store.js";
@@ -57,6 +57,31 @@ describe("project memory routes", () => {
     expect(erased.status).toBe(200);
     expect(erased.body).toMatchObject({ erased: 1, verified: 1 });
     expect(await store.list()).toHaveLength(1);
+  });
+
+  it("a set erase takes the playbook that names no user and is made of a selected task, before the task", async () => {
+    const asked: string[] = [];
+    class Watched extends InMemoryMemoryStore {
+      override async delete(...args: Parameters<InMemoryMemoryStore["delete"]>): ReturnType<InMemoryMemoryStore["delete"]> {
+        asked.push(args[0]);
+        return super.delete(...args);
+      }
+    }
+    const store = new Watched();
+    const place = (ownerId?: string) => ({ scope: "workspace", workspaceId: "shop", agentId: "omega-chat", strict: false, ...(ownerId === undefined ? {} : { ownerId }) }) as Parameters<typeof recordActionEpisode>[1];
+    const tasks: Record<string, string> = {};
+    for (const [owner, door] of [["owner-a", "red"], ["owner-b", "green"], [undefined, "blue"]] as const) {
+      const { episode } = await recordActionEpisode(store, place(owner), { goal: `Paint the ${door} door`, actions: [{ tool: "shell", status: "ok" }], outcome: "success" });
+      await saveProceduralPlaybook(store, place(), distillProceduralPlaybook([episode])!);
+      tasks[door] = episode.recordId!;
+    }
+    const call = await serve(store);
+    const erased = await call("POST", "/studio/v1/memory/erase", { ownerId: "owner-a" });
+    expect(erased.status).toBe(200);
+    expect(erased.body).toMatchObject({ erased: 2, verified: 2 });
+    expect(asked.indexOf(tasks.red!)).toBe(1);
+    const left = (await store.list()).map(({ content }) => /Paint the (\w+) door/u.exec(content)?.[1]);
+    expect(left.sort()).toEqual(["blue", "blue", "green", "green"]);
   });
 
   it("a set erase that fails part way answers 503 with counts only, and erasing again finishes it", async () => {

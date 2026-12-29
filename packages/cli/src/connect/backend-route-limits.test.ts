@@ -64,6 +64,11 @@ describe("Connect: an OpenRouter route declares its model's catalog limits", () 
     expect(reservation.maxOutputTokens).toBe(8_192);
   });
 
+  it("a model newer than the catalog has the limit that ships with Omega", async () => {
+    const result = await resolve("anthropic/claude-opus-5.6");
+    expect(result.ok && result.provider.limits?.outputTokens).toEqual({ value: 128_000, source: "inferred" });
+  });
+
   it("a model the catalog does not know still declares no limit", async () => {
     const result = await resolve("acme/unknown-model-1");
     expect(result.ok).toBe(true);

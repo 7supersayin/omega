@@ -33,6 +33,8 @@ import {
   type CausalMemoryEstimate,
   type CausalObservationOutcome
 } from "./causal-credit.js";
+import { RECORD_LINK_FIELDS, onlyDigitShapes } from "./guards/record-id-fields.js";
+import { ANY_KEY } from "./guards/secret-key-starts.js";
 import { redactFindings, scanSecretsAndPii } from "./guards/secret-scan.js";
 import {
   registerRemoteMemoryMirror,
@@ -139,6 +141,7 @@ const PEM_PRIVATE_KEY_RE =
 const BASIC_AUTH_URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@[^\s"']+/gi;
 const URL_QUERY_SECRET_RE =
   /([?&](?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|token|secret|client[_-]?secret|password|passwd|pwd|private[_-]?key|session[_-]?token|sig|signature)=)([^&#\s"']+)/gi;
+const KNOWN_KEY_RE = new RegExp(ANY_KEY, "g");
 const PROVIDER_SECRET_RE =
   /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{22,255}|(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])|AIza[0-9A-Za-z_-]{35}|[sr]k_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{24,}|xox[baprs]-[A-Za-z0-9-]{10,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,})/g;
 const AWS_SECRET_ASSIGN_RE =
@@ -152,7 +155,7 @@ const EMAIL_RE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z
 const SSN_RE = /(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)/g;
 const PHONE_E164_RE = /(?<!\d)\+[1-9]\d{7,14}(?!\d)/g;
 const PHONE_US_RE = /(?<!\d)(?:\+1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}(?!\d)/g;
-const CARD_RE = /(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])/g;
+const CARD_RE = /(?:(?<![\d-])|(?<=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}-)(?=(?:3[47](?:[ -]?\d){13}|(?:4\d|5[1-5]|2[2-7]|35|6[0245])(?:[ -]?\d){14})(?![\dA-Za-z-])))(?<!(?=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}(?![0-9a-fA-F]))[0-9a-fA-F-]{0,35})(?:\d[ -]?){12,18}\d(?![\d-])/g; // not inside a UUID; right after `<uuid>-` only a 15 or 16 digit card number, never a counter or a timestamp
 const SECRET_VALUE_PLACEHOLDER_RE = /^(?:\[REDACTED|true$|false$|null$|undefined$|none$|redacted$|placeholder$)/i;
 const SENSITIVE_OBJECT_KEY_RE =
   /^(?:[A-Za-z0-9_.-]*(?:secret|passw(?:or)?d|passwd|pwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|auth[_-]?key|client[_-]?secret|credential|authorization)|(?:[A-Za-z0-9_.-]*[_-])?token)$/i;
@@ -174,7 +177,8 @@ function luhnValid(digits: string): boolean {
   return sum % 10 === 0;
 }
 
-function scrubPiiString(text: string, customSensitive: readonly string[] = []): { text: string; redactions: number } {
+/** `id` is true for the id of a trajectory, run, agent or receipt: its digits are not read as a card, phone or social security number. */
+function scrubPiiString(text: string, customSensitive: readonly string[] = [], id = false): { text: string; redactions: number } {
   let redactions = 0;
   let out = text;
   const sub = (re: RegExp, replacement: string): void => {
@@ -190,6 +194,7 @@ function scrubPiiString(text: string, customSensitive: readonly string[] = []): 
     redactions += 1;
     return `${prefix}[REDACTED_SECRET]`;
   });
+  sub(KNOWN_KEY_RE, "[REDACTED_SECRET]");
   sub(PROVIDER_SECRET_RE, "[REDACTED_SECRET]");
   out = out.replace(AWS_SECRET_ASSIGN_RE, (_full, prefix: string) => {
     redactions += 1;
@@ -203,17 +208,19 @@ function scrubPiiString(text: string, customSensitive: readonly string[] = []): 
     return `${prefix}[REDACTED_SECRET]`;
   });
   sub(EMAIL_RE, "[REDACTED_EMAIL]");
-  sub(SSN_RE, "[REDACTED_SSN]");
-  sub(PHONE_E164_RE, "[REDACTED_PHONE]");
-  sub(PHONE_US_RE, "[REDACTED_PHONE]");
-  out = out.replace(CARD_RE, (match) => {
-    const digits = match.replace(/[^0-9]/g, "");
-    if (luhnValid(digits)) {
-      redactions += 1;
-      return "[REDACTED_CARD]";
-    }
-    return match;
-  });
+  if (!id) {
+    sub(SSN_RE, "[REDACTED_SSN]");
+    sub(PHONE_E164_RE, "[REDACTED_PHONE]");
+    sub(PHONE_US_RE, "[REDACTED_PHONE]");
+    out = out.replace(CARD_RE, (match) => {
+      const digits = match.replace(/[^0-9]/g, "");
+      if (luhnValid(digits)) {
+        redactions += 1;
+        return "[REDACTED_CARD]";
+      }
+      return match;
+    });
+  }
   for (const s of customSensitive) {
     if (s.length > 0 && out.includes(s)) {
       const parts = out.split(s);
@@ -224,7 +231,7 @@ function scrubPiiString(text: string, customSensitive: readonly string[] = []): 
   // Defense-in-depth second pass with @omega/memory's own write-gate secret/PII scanner so
   // persisted episode text & metadata NEVER trip MemoryWriteBlockedError.
   const residualFindings = scanSecretsAndPii(out);
-  if (residualFindings.length > 0) {
+  if (residualFindings.length > 0 && !(id && onlyDigitShapes(residualFindings))) {
     out = redactFindings(out, residualFindings);
     redactions += residualFindings.length;
   }
@@ -237,9 +244,9 @@ function scrubPiiDeep<T>(
 ): { readonly scrubbed: T; readonly redactions: number } {
   let total = 0;
   const seen = new WeakSet<object>();
-  const walk = (v: unknown): unknown => {
+  const walk = (v: unknown, id = false): unknown => {
     if (typeof v === "string") {
-      const r = scrubPiiString(v, customSensitive);
+      const r = scrubPiiString(v, customSensitive, id);
       total += r.redactions;
       return r.text;
     }
@@ -247,7 +254,7 @@ function scrubPiiDeep<T>(
     if (seen.has(v)) return "[Circular]";
     seen.add(v);
     try {
-      if (Array.isArray(v)) return v.map((item) => walk(item));
+      if (Array.isArray(v)) return v.map((item) => walk(item, id));
       const rec = v as Record<string, unknown>;
       const next: Record<string, unknown> = {};
       for (const k of Object.keys(rec)) {
@@ -263,7 +270,7 @@ function scrubPiiDeep<T>(
           total += 1;
           next[keyRes.text] = "[REDACTED_SECRET]";
         } else {
-          next[keyRes.text] = walk(rawVal);
+          next[keyRes.text] = walk(rawVal, RECORD_LINK_FIELDS.has(k));
         }
       }
       return next;
@@ -992,8 +999,8 @@ export class TrajectMemoryBridge {
     const extra = options.customSensitiveStrings ?? [];
     let totalRedactions = 0;
 
-    const scrubText = (raw: string): string => {
-      const res = scrubPiiString(raw, extra);
+    const scrubText = (raw: string, id = false): string => {
+      const res = scrubPiiString(raw, extra, id);
       totalRedactions += res.redactions;
       return res.text;
     };
@@ -1002,7 +1009,7 @@ export class TrajectMemoryBridge {
       const cleanActionName = scrubText(step.action.name);
       const cleanActionKind = scrubText(step.action.kind);
       const cleanDomHash = step.domOrScreenHash !== undefined ? scrubText(step.domOrScreenHash) : undefined;
-      const cleanReceiptId = step.pcaeReceiptId !== undefined ? scrubText(step.pcaeReceiptId) : undefined;
+      const cleanReceiptId = step.pcaeReceiptId !== undefined ? scrubText(step.pcaeReceiptId, true) : undefined;
       return Object.freeze({
         stepIndex: step.stepIndex,
         actionKind: cleanActionKind,
@@ -1015,11 +1022,11 @@ export class TrajectMemoryBridge {
       });
     });
 
-    const cleanTrajectoryId = scrubText(trj.trajectoryId);
-    const cleanRunId = scrubText(trj.runId);
-    const cleanAgentId = scrubText(trj.agentId);
+    const cleanTrajectoryId = scrubText(trj.trajectoryId, true);
+    const cleanRunId = scrubText(trj.runId, true);
+    const cleanAgentId = scrubText(trj.agentId, true);
     const cleanSurface = scrubText(trj.surface);
-    const cleanPcaeReceiptIds = trj.pcaeReceiptIds.map((id) => scrubText(id));
+    const cleanPcaeReceiptIds = trj.pcaeReceiptIds.map((id) => scrubText(id, true));
 
     const actionSeq = stepPointers.map((p) => `${p.stepIndex}:${p.actionName}(${p.ok ? "ok" : "fail"})`).join(" -> ");
     const rawContent = [

@@ -576,7 +576,7 @@ function missingDatapointIdsOf(error: unknown): string[] | undefined {
 
 /** `projects/{p}/locations/{l}/indexes/{id}` → the regional control plane that owns it. */
 function deriveControlBaseUrl(indexName: string): string {
-  const location = /\/locations\/([^/]+)\//.exec(indexName)?.[1];
+  const location = /\/locations\/([a-z\d-]+)\//i.exec(indexName)?.[1];
   if (location === undefined) {
     throw new Error(`cannot derive a control-plane host from index name "${indexName}"; pass controlBaseUrl`);
   }

@@ -148,7 +148,7 @@ The frontmatter fields, and what each compiles to on the managed spec:
 | --- | --- | --- | --- |
 | `name` | string, letters, digits, `-` and `_`, starting with a letter or digit | required | `id` and `name` |
 | `description` | string | required | `purpose`, the text used to route work to the agent |
-| `model` | string, such as `openai:gpt-4o-mini` | none | `metadata.modelRoute` |
+| `model` | string, such as `openai:gpt-6-luna` | none | `metadata.modelRoute` |
 | `tools` | list of tool names | none | `allowedTools` |
 | `skills` | list of skill names | none | `allowedSkills` |
 | `memory` | a scope, or `{ scope, id }` | scope `agent`, id `<name>-scope` | `memoryScope` |
@@ -214,7 +214,7 @@ A Markdown definition does not add an agent to the terminal agent: `omega chat` 
 
 <details><summary>Source</summary>
 
-The terminal agent's two helpers (`packages/cli/src/chat/subagents.ts:32-50`). What the public packages ship for managed agents (`docs/OPEN-CORE-BOUNDARY.md:10`, `packages/core/src/harness-os-managed-agents.ts:1-8`).
+The terminal agent's two helpers (`packages/cli/src/chat/subagents.ts:33-51`). What the public packages ship for managed agents (`docs/OPEN-CORE-BOUNDARY.md:10`, `packages/core/src/harness-os-managed-agents.ts:1-8`).
 
 </details>
 

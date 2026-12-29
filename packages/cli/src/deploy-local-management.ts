@@ -16,6 +16,7 @@ import { cutForDisplay, cutShaped, HEX_SHAPE, maskForDisplay } from "./display-c
 import { mayBePrinted, mayReadFromEnvironment, revisionIsThisMachines, WITHHELD_NAMES_NOTE } from "./deploy-local-record-proof.js";
 
 import { announceKept, keptValues, LocalSecretInputRefused, secretScope } from "./deploy-local-kept-secrets.js";
+import { refuseMaskedValues } from "./deploy-masked-value.js";
 import { projectEnvironment } from "./deploy-project-env.js";
 
 function own<T extends object, K extends keyof T>(value: T, key: K): T[K] | undefined {
@@ -130,7 +131,7 @@ export function checkLocalEnvironment(projectRoot: string, selection: ReturnType
 
 export function localProjectName(projectRoot: string): string {
   try {
-    const manifest: unknown = JSON.parse(readFileSync(path.join(projectRoot, "omega.studio.json"), "utf8"));
+    const manifest: unknown = readJsonFileSync(path.join(projectRoot, "omega.studio.json"));
     if (manifest !== null && typeof manifest === "object" && Object.hasOwn(manifest, "name")) {
       const candidate = (manifest as { name: unknown }).name;
       if (typeof candidate === "string" && candidate.trim() !== "") return candidate;
@@ -790,6 +791,7 @@ export async function callWithEnvironmentSecrets<T>(parsed: DeployArgs, io: Depl
     if (fromEnvironment.length > 0) io.print(text(`Using ${fromEnvironment.join(", ")} from your environment.`, output));
   };
   let result: T;
+  refuseMaskedValues(next);
   try { result = await call({ ...next }, [...fromKept]); }
   catch (error) {
     if (!(error instanceof LocalSecretsNeededError) || error.invocation.recordNotProven === true || typeof error.revision !== "number") throw error;
@@ -797,6 +799,7 @@ export async function callWithEnvironmentSecrets<T>(parsed: DeployArgs, io: Depl
     if (eligible.length === 0 || !await revisionIsThisMachines(projectRoot, name, error.revision)) throw error;
     fill(eligible, true);
     if (error.missing.every((key) => !Object.hasOwn(next, key))) throw error;
+    refuseMaskedValues(next);
     if (error.missing.every((key) => Object.hasOwn(next, key))) report();
     return { result: await call(next, fromKept), supplied: next, fromEnvironment };
   }
@@ -1285,3 +1288,6 @@ function deploymentControl(parsed: DeployArgs, name: string, result: unknown, st
   return runControlRecord({ scope: "deployment", target: name, action: stopping ? stopField(parsed, "emergency") === true ? "emergency_stop" : "stop" : "resume",
     actor: OWN_CONTROL_ACTOR, ...(typeof reason === "string" ? { reason } : {}), at: new Date().toISOString(), result: { status: noop ? "noop" : "applied" } });
 }
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readJsonFileSync } from "./json-file.js";

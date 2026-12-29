@@ -18,10 +18,26 @@ const SAMPLE = aggregateProcesses({
 describe("ProcessPanel (Phase U — pure consumer of process-registry)", () => {
   it("renders the header with the running/total summary", () => {
     const frame = render(<ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} />).lastFrame() ?? "";
-    expect(frame).toContain("running work");
+    expect(frame).toContain("Running work");
     // 3 active (bt-run, society, mcp) of 5 total.
     expect(frame).toContain("3 active");
     expect(frame).toContain("5 total");
+  });
+
+  it("renders main CPU, RSS, and disk use when a resource sample is available", () => {
+    const frame = render(
+      <ProcessPanel
+        theme={defaultTuiTheme}
+        processes={SAMPLE}
+        resources={{
+          cpuPercent: 12.34,
+          rssBytes: 64 * 1024 * 1024,
+          diskUsedBytes: 40 * 1024 ** 3,
+          diskTotalBytes: 100 * 1024 ** 3
+        }}
+      />
+    ).lastFrame() ?? "";
+    expect(frame).toContain("main · CPU 12.3% · RSS 64 MB · disk 40.0% (40 GB/100 GB)");
   });
 
   it("renders a row per process with its label and kind tag", () => {
@@ -53,21 +69,21 @@ describe("ProcessPanel (Phase U — pure consumer of process-registry)", () => {
     const frame = render(
       <ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} selectedId="bt-run" />
     ).lastFrame() ?? "";
-    expect(frame).toContain("▸");
+    expect(frame).toMatch(/❯ *⟳/u);
   });
 
-  it("shows the cancel hint only when onCancel is wired", () => {
+  it("says which keys there are only when something can be done", () => {
     const without = render(<ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} />).lastFrame() ?? "";
-    expect(without).not.toContain("cancel");
+    expect(without).not.toContain("Enter chooses");
     const withCb = render(
       <ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} onCancel={() => {}} />
     ).lastFrame() ?? "";
-    expect(withCb).toContain("k cancel");
+    expect(withCb).toContain("Enter chooses");
   });
 
   it("renders the empty state when nothing is running", () => {
     const frame = render(<ProcessPanel theme={defaultTuiTheme} processes={[]} />).lastFrame() ?? "";
-    expect(frame).toContain("nothing running right now");
+    expect(frame).toContain("Nothing runs right now.");
     expect(frame).toContain("0 active");
   });
 
@@ -83,26 +99,58 @@ describe("ProcessPanel (Phase U — pure consumer of process-registry)", () => {
   });
 });
 
-describe("ProcessPanel — bordered + single-Text rows (S2/S27)", () => {
-  it("renders a border + the ◇ running work header (peer-overlay parity, no ▌ speaker gutter)", () => {
+describe("ProcessPanel has the form of every list", () => {
+  it("a title with the numbers at its right, the lines and the keys, and no frame", () => {
     const frame = render(<ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} />).lastFrame() ?? "";
-    expect(frame).toContain("◇ running work");
-    expect(frame).toContain("╭"); // round border, like SessionPicker/ModelPicker
-    expect(frame).not.toContain("▌");
+    expect(frame).toMatch(/^ *Running work +3 active · 5 total$/mu);
+    expect(frame).not.toMatch(/[╭╰◇▌]/u);
   });
 });
 
-describe("processPanelKeyAction — the destructive keys need the BARE key", () => {
+describe("ProcessPanel in a window with less room than work", () => {
+  const MANY = aggregateProcesses({
+    backgroundTasks: Array.from({ length: 40 }, (_, n) => ({ id: `bt-${String(n + 1).padStart(2, "0")}`, label: `job number ${String(n + 1).padStart(2, "0")}.`, state: "running" as const, output: "last line" })),
+  });
+  const drawn = (rows: number | undefined, selectedId?: string) => {
+    const frame = render(
+      <ProcessPanel theme={defaultTuiTheme} processes={MANY} rows={rows} resources={{ cpuPercent: 1, rssBytes: 1, diskUsedBytes: 1, diskTotalBytes: 2 }}
+        {...(selectedId === undefined ? {} : { selectedId })} onCancel={() => {}} />,
+    ).lastFrame() ?? "";
+    return { frame, jobs: [...frame.matchAll(/job number (\d+)\./gu)].map((found) => Number(found[1])) };
+  };
+
+  it.each([12, 16, 24, 30, 44])("%i rows: it fits, the marked one is always there, and it says which of how many are seen", (rows) => {
+    for (const at of [1, 2, 20, 39, 40]) {
+      const { frame, jobs } = drawn(rows, `bt-${String(at).padStart(2, "0")}`);
+      expect(frame.split("\n").length).toBeLessThanOrEqual(rows - 2);
+      expect(jobs).toContain(at);
+      expect(frame).toMatch(new RegExp(`❯ *⟳ .*job number ${String(at).padStart(2, "0")}\\.`, "u"));
+      expect(frame).toContain(`40 active · ${jobs[0]} to ${jobs.at(-1)} of 40`);
+      expect(jobs).toEqual(Array.from({ length: jobs.length }, (_, n) => jobs[0]! + n));
+    }
+  });
+
+  it("uses the room it has, draws all of them where they fit or the height is not known, and begins at the first without a mark", () => {
+    expect(drawn(44, "bt-20").jobs.length).toBeGreaterThan(28);
+    expect(drawn(80).jobs).toHaveLength(40);
+    expect(drawn(undefined).jobs).toHaveLength(40);
+    expect(drawn(undefined).frame).toContain("40 active · 40 total");
+    expect(drawn(24).jobs[0]).toBe(1);
+  });
+});
+
+describe("processPanelKeyAction — no letter does anything", () => {
   it("Ctrl-C closes (Ink reports it as `c` + ctrl) and never cancels", () => {
     expect(processPanelKeyAction("c", { ctrl: true })).toEqual({ kind: "close" });
     expect(processPanelKeyAction("", { escape: true })).toEqual({ kind: "close" });
   });
-  it("Ctrl-K / Meta-K / Meta-C do nothing; bare k and c cancel the selected row", () => {
+  it("Enter opens the selected row, and no letter stops it", () => {
+    expect(processPanelKeyAction("", { return: true })).toEqual({ kind: "followSelected" });
     expect(processPanelKeyAction("k", { ctrl: true })).toEqual({ kind: "noop" });
     expect(processPanelKeyAction("k", { meta: true })).toEqual({ kind: "noop" });
     expect(processPanelKeyAction("c", { meta: true })).toEqual({ kind: "noop" });
-    expect(processPanelKeyAction("k", {})).toEqual({ kind: "cancelSelected" });
-    expect(processPanelKeyAction("c", {})).toEqual({ kind: "cancelSelected" });
+    expect(processPanelKeyAction("k", {})).toEqual({ kind: "noop" });
+    expect(processPanelKeyAction("c", {})).toEqual({ kind: "noop" });
   });
   it("arrows and the wheel move; a click is consumed and never cancels", () => {
     expect(processPanelKeyAction("", { upArrow: true })).toEqual({ kind: "move", delta: -1 });
@@ -110,31 +158,5 @@ describe("processPanelKeyAction — the destructive keys need the BARE key", () 
     expect(processPanelKeyAction("[<64;10;5M", {})).toEqual({ kind: "move", delta: -1 });
     expect(processPanelKeyAction("[<65;10;5M", {})).toEqual({ kind: "move", delta: 1 });
     expect(processPanelKeyAction("[<0;10;5M", {})).toEqual({ kind: "noop" });
-  });
-});
-
-describe("the key hint follows the selected row", () => {
-  it("does not offer k cancel on the team row, which k cannot stop", () => {
-    const frame = render(
-      <ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} selectedId="society" onCancel={() => {}} />
-    ).lastFrame() ?? "";
-    expect(frame).not.toContain("k cancel");
-    expect(frame).toContain("esc again stops the team");
-  });
-
-  it("points an MCP row at /mcp disable instead of k", () => {
-    const mcp = SAMPLE.find((proc) => proc.kind === "mcp")!;
-    const frame = render(
-      <ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} selectedId={mcp.id} onCancel={() => {}} />
-    ).lastFrame() ?? "";
-    expect(frame).not.toContain("k cancel");
-    expect(frame).toContain("/mcp disable filesystem");
-  });
-
-  it("control: a background task row still offers k cancel", () => {
-    const frame = render(
-      <ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} selectedId="bt-run" onCancel={() => {}} />
-    ).lastFrame() ?? "";
-    expect(frame).toContain("k cancel");
   });
 });

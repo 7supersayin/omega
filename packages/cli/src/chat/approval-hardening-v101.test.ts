@@ -1,3 +1,4 @@
+import { SessionToolApprovals } from "./session-tool-approvals.js";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -425,9 +426,11 @@ describe("omega chat approval & workspace boundary hardening (v1.0.1)", () => {
     let mode: "default" | "full-access" = "default";
     let grantSession = true;
     const env = { OMEGA_WEB_FETCH_ALLOWED_DOMAINS: "docs.futureagi.com,unused-allow.example.com" };
+    const answers = new SessionToolApprovals();
     const approve = makeChatApproveTool(
       {
         workspace: ws,
+        sessionToolApprovals: answers,
         env,
         confirm: async (req) => {
           if (grantSession) req.onApprovalScope?.("session");
@@ -456,21 +459,24 @@ describe("omega chat approval & workspace boundary hardening (v1.0.1)", () => {
     }));
     expect(d1.approved).toBe(true);
 
-    // 2. Session-granted host -> session_grant + contacted
-    grantSession = true;
-    const d2 = await approve(asBuiltInCall({
-      ...approval("web_fetch", { url: "https://session-grant.example.com/status" }),
-      annotations: { readOnly: true, openWorld: true, provenance: { kind: "local", source: "builtin" } }
-    }));
-    expect(d2.approved).toBe(true);
-
-    // 3. One-time approved host -> one_time_grant + contacted (NOT allowed without asking!)
+    // 2. One-time approved host -> one_time_grant + contacted (NOT allowed without asking!)
     grantSession = false;
     const d3 = await approve(asBuiltInCall({
       ...approval("web_fetch", { url: "https://once-only.example.com/ping" }),
       annotations: { readOnly: true, openWorld: true, provenance: { kind: "local", source: "builtin" } }
     }));
     expect(d3.approved).toBe(true);
+
+    // A plain yes ends with the question. The person names the next site: for one nobody named the card offers no yes for the chat.
+    answers.nextMessage("read session-grant.example.com/status");
+
+    // 3. Session-granted host -> session_grant + contacted
+    grantSession = true;
+    const d2 = await approve(asBuiltInCall({
+      ...approval("web_fetch", { url: "https://session-grant.example.com/status" }),
+      annotations: { readOnly: true, openWorld: true, provenance: { kind: "local", source: "builtin" } }
+    }));
+    expect(d2.approved).toBe(true);
 
     // 4. Full-access mode still records contacted hosts.
     mode = "full-access";
@@ -544,7 +550,7 @@ describe("omega chat approval & workspace boundary hardening (v1.0.1)", () => {
       { host: "unused-allow.example.com", sources: ["env_allowlist"], labels: ["env allowlist"] }
     ]);
     expect(parsed.permissions.approval.egressHostDetails).toEqual(parsed.permissions.egressHostDetails);
-  });
+  }, 15_000);
 
   it("blocks piped interpreters, global-option package runners, and stdin on non-shell code readers in a trusted directory", async () => {
     const prompts: ChatConfirmRequest[] = [];

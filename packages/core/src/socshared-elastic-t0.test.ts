@@ -76,6 +76,25 @@ describe("SOCSHARED T0 elastic cancellation and replicated failures", () => {
     expect(progress.filter(([stage]) => stage === "elastic_aborted")).toEqual([["elastic_aborted", { roundsRun: 1 }]]);
   });
 
+  it.each<readonly [string, (cancel: () => void) => Promise<string>, { readonly solved: number; readonly failed: number }]>([
+    ["finishes in the step that cancels the run", async (cancel) => { await Promise.resolve(); cancel(); return "completed evidence"; }, { solved: 1, failed: 0 }],
+    ["fails in the step that cancels the run", async (cancel) => { cancel(); throw new Error("no evidence"); }, { solved: 0, failed: 1 }],
+    ["still works when the run is cancelled", (cancel) => { cancel(); return new Promise<string>(() => undefined); }, { solved: 0, failed: 1 }],
+  ])("counts a member that %s as what it is", async (_what, work, counts) => {
+    const controller = new AbortController();
+    const forked: Array<Record<string, unknown>> = [];
+    const result = await runElasticSociety({
+      signal: controller.signal, maxConcurrent: 1, maxMembers: 1,
+      decomposeParallel: async () => [units[0]!],
+      solveMember: () => work(() => controller.abort()),
+      collaborate: async () => { throw new Error("must not join after cancellation"); },
+      verify: async () => ({ passed: true }),
+      onProgress: (stage, meta) => { if (stage === "society_forked") forked.push(meta); },
+    });
+    expect(result.accepted).toBe(false);
+    expect(forked).toMatchObject([counts]);
+  });
+
   it("retains each failed replicated attempt alongside the surviving attempts in the join", async () => {
     let joined: readonly MemberResult[] = [];
     const result = await runElasticSociety({

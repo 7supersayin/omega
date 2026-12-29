@@ -60,7 +60,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/19-least-privilege-audit-trail/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/19-least-privilege-audit-trail/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/19-least-privilege-audit-trail/index.mjs
 ```
 
@@ -69,7 +69,7 @@ The live run gives the model up to three tool turns (`maxTurns: 3`) and stops at
 
 <details><summary>Source</summary>
 
-Six calls cover up to three tool turns, the final-answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:6136-6200`). The key: `examples/cookbook/19-least-privilege-audit-trail/index.mjs:213`. The live guard and early stop: `examples/cookbook/19-least-privilege-audit-trail/index.mjs:228-265`.
+Six calls cover up to three tool turns, the final-answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:6229-6316`). The key: `examples/cookbook/19-least-privilege-audit-trail/index.mjs:213`. The live guard and early stop: `examples/cookbook/19-least-privilege-audit-trail/index.mjs:228-265`.
 
 </details>
 
@@ -147,7 +147,7 @@ These annotations set no `risk` or `destructive` flag at the tool level, and no 
 
 <details><summary>Source</summary>
 
-The surfaces and grants: `packages/core/src/types.ts:1865-1896`. The built-in declarations: `packages/core/src/baseline-bash-tools.ts:239-241`, `packages/core/src/baseline-bash-tools.ts:540`. The annotation-based approval rule reads tool-level `risk`, `destructive` and `approval`, not the risk of an individual permission; the runtime also supports `unannotatedTools` and an `approvalRequired` callback (`packages/core/src/runtime.ts:11726-11759`, `packages/core/src/runtime.ts:10848`).
+The surfaces and grants: `packages/core/src/types.ts:1891-1922`. The built-in declarations: `packages/core/src/baseline-bash-tools.ts:257-259`, `packages/core/src/baseline-bash-tools.ts:640`. The annotation-based approval rule reads tool-level `risk`, `destructive` and `approval`, not the risk of an individual permission; the runtime also supports `unannotatedTools` and an `approvalRequired` callback (`packages/core/src/runtime.ts:11919-11952`, `packages/core/src/runtime.ts:11040`).
 
 </details>
 
@@ -234,7 +234,7 @@ The ledger is `FileOmegaAuditLogStore(file, key)`. Each entry holds the whole au
 
 <details><summary>Source</summary>
 
-The table: `packages/core/src/harness-os/syscall/table.ts:82`. The gates in order and the denied result: `packages/core/src/runtime.ts:7680-7684`, `packages/core/src/runtime.ts:7766`, `packages/core/src/runtime.ts:7829-7880`. The file store: `packages/core/src/audit-log-store.ts:230`. `verifyChain` reads from disk: `packages/core/src/audit-log-store.ts:279-306`. The anchor only moves forward: `packages/core/src/audit-log-store.ts:334-357`.
+The table: `packages/core/src/harness-os/syscall/table.ts:82`. The gates in order and the denied result: `packages/core/src/runtime.ts:7832-7836`, `packages/core/src/runtime.ts:7918`, `packages/core/src/runtime.ts:7981-8032`. The file store: `packages/core/src/audit-log-store.ts:271`. `verifyChain` reads from disk: `packages/core/src/audit-log-store.ts:326-353`. The anchor only moves forward: `packages/core/src/audit-log-store.ts:404-427`.
 
 </details>
 

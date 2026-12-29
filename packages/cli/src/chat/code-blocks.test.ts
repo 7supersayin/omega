@@ -42,6 +42,22 @@ describe("extractCodeBlocks", () => {
     ]);
   });
 
+  it("finds a block however far it is set in, and takes that indent away", () => {
+    const codeOf = (...rows: string[]) => extractCodeBlocks(rows.join("\n")).map(({ code }) => code);
+    const code = ["npm i", "  --deep", "", "\tall"];
+    for (const indent of ["", "  ", "    ", "      ", "\t"])
+      expect(codeOf("10. Run:", "", `${indent}\`\`\`sh`, ...code.map((row) => (row === "" ? "" : indent + row)), `${indent}\`\`\``, "Done.")).toEqual([code.join("\n")]);
+  });
+
+  it("keeps a fence that is set in four columns further than its own as code", () => {
+    for (const inner of ["    ```", "\t```"])
+      expect(extractCodeBlocks(["```md", "- a", inner, "```"].join("\n"))).toMatchObject([{ code: `- a\n${inner}` }]);
+  });
+
+  it("takes no tab from a line that is not set in as its fence is", () => {
+    expect(extractCodeBlocks("  ```make\n  all:\n\techo hi\n  ```")).toMatchObject([{ code: "all:\n\techo hi" }]);
+  });
+
   it("runs an unclosed block to the end of the reply, and reads a block without a language", () => {
     expect(extractCodeBlocks("text\n```\nlast line")).toEqual([
       { n: 1, code: "last line", lines: 1 },

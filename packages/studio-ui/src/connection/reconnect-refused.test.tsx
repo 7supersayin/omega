@@ -85,6 +85,6 @@ describe("a refused key behind a sign-in server", () => {
     const css = readFileSync(path.resolve("src/connection/reconnect.css"), "utf8");
     const rule = /\.key-problem\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(rule).toMatch(/color:\s*var\(--error\)/);
-    expect(rule).toMatch(/font-size:\s*14px/);
+    expect(rule).toMatch(/font-size:\s*15px/);
   });
 });

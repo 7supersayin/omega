@@ -1,7 +1,10 @@
+import { stripVTControlCharacters } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import { OnboardingWizard, onboardingModelStepWindow, wizardAction, wizardBarrierLine, WIZARD_STEPS, WIZARD_STEP_COUNT, type WizardConnectorOption } from "./OnboardingWizard.js";
 import { defaultTuiTheme } from "../theme.js";
+import { CONSENT_SHORTCUT_ARM_MS } from "../consent-gesture.js";
+import { FRAME_DRAWN_MS } from "../use-shown-at.js";
 import type { TuiModelOption } from "../types.js";
 
 const options: readonly TuiModelOption[] = [
@@ -30,49 +33,12 @@ const CONN = WIZARD_STEPS.indexOf("connectors");
 const INDEX = WIZARD_STEPS.indexOf("index");
 const LAST = WIZARD_STEP_COUNT - 1;
 
-describe("the chooser does not eat what a new person types", () => {
-  // REGRESSION GUARD for a first-run defect found by driving a real PTY, not by reading code.
-  // A brand-new session opens on "how do you want to start?", which REPLACES the composer. Typing
-  // "what files are in this folder?" and pressing Enter produced: the sentence appearing NOWHERE on
-  // screen afterwards (0 occurrences in the raw capture), and the Enter being read as "choose option
-  // 1" — which opened a browser to log in. The first thing a person said to the product was
-  // destroyed, and something they never asked for happened instead.
-  //
-  // The trust ceremony already solved exactly this (TrustPrompt.onStrayInput, whose hint promises
-  // "your typing is kept for your next message"). This is the same contract on the wizard.
-  const chooser = { mode: "choose", modeSel: 0, step: 0, modelSel: 0, connectorSel: 0 } as const;
-
-  it("hands printable text back instead of swallowing it", () => {
-    const result = wizardAction("w", {}, { ...chooser }, 2);
-    expect(result.effect).toEqual({ kind: "stray", text: "w" });
-    // and it must NOT navigate: typing is not choosing
-    expect(result.state.mode).toBe("choose");
-    expect(result.state.modeSel).toBe(0);
-  });
-
-  it("still owns its own keys — 1, 2 and the arrows are navigation, not text", () => {
-    expect(wizardAction("1", {}, { ...chooser, modeSel: 1 }, 2).state.modeSel).toBe(0);
-    expect(wizardAction("1", {}, { ...chooser }, 2).effect).toBeUndefined();
-    expect(wizardAction("2", {}, { ...chooser }, 2).state.mode).toBe("guided");
-    const down = wizardAction("", { downArrow: true }, { ...chooser }, 2);
-    expect(down.effect).toBeUndefined();
-    expect(down.state.modeSel).toBe(1);
-  });
-
-  it("does not hand back control bytes as if they were typing", () => {
-    // Ink delivers control keys with a non-printable payload; those are not a sentence.
-    // Esc legitimately closes the chooser, so assert on the KIND rather than on absence.
-    expect(wizardAction("\u001b", { escape: true }, { ...chooser }, 2).effect).toEqual({ kind: "skip" });
-    expect(wizardAction("\u0003", {}, { ...chooser }, 2).effect).toBeUndefined();
-  });
-});
-
-describe("guided steps do not eat typed prose either (same contract as the chooser)", () => {
-  // Audit follow-up: the chooser handed stray text back, but once the user picked the guided path the
+describe("the steps do not eat typed prose", () => {
+  // Audit follow-up: one step handed stray text back, but the
   // step machine's fallthrough was `return { state }` — every letter of a typed question vanished.
   it("hands printable text back on every guided step instead of swallowing it", () => {
     for (let step = 0; step < WIZARD_STEP_COUNT; step += 1) {
-      const state = { mode: "guided", step, modelSel: 0, connectorSel: 0 } as const;
+      const state = { step, modelSel: 0, connectorSel: 0 } as const;
       const result = wizardAction("w", {}, state, 2, 3);
       expect(result.effect, `step ${WIZARD_STEPS[step]}`).toEqual({ kind: "stray", text: "w" });
       expect(result.state.step, `step ${WIZARD_STEPS[step]} must not advance on text`).toBe(step);
@@ -80,21 +46,21 @@ describe("guided steps do not eat typed prose either (same contract as the choos
   });
 
   it("still owns its per-step keys — model-step digits, connectors space, index i are not text", () => {
-    const digit = wizardAction("2", {}, { mode: "guided", step: MODEL, modelSel: 0, connectorSel: 0 }, 2, 3);
+    const digit = wizardAction("2", {}, { step: MODEL, modelSel: 0, connectorSel: 0 }, 2, 3);
     expect(digit.effect).toBeUndefined();
     expect(digit.state.modelSel).toBe(1);
-    expect(wizardAction(" ", {}, { mode: "guided", step: CONN, modelSel: 0, connectorSel: 0 }, 2, 3).effect)
+    expect(wizardAction(" ", {}, { step: CONN, modelSel: 0, connectorSel: 0 }, 2, 3).effect)
       .toEqual({ kind: "addConnector", index: 0 });
-    const index = wizardAction("i", {}, { mode: "guided", step: INDEX, modelSel: 0, connectorSel: 0 }, 2, 3);
+    const index = wizardAction("i", {}, { step: INDEX, modelSel: 0, connectorSel: 0 }, 2, 3);
     expect(index.effect).toBeUndefined();
     expect(index.state.pending).toBe("init");
     // …but the same digit on a step that does not own it IS text.
-    expect(wizardAction("1", {}, { mode: "guided", step: 0, modelSel: 0, connectorSel: 0 }, 2, 3).effect)
+    expect(wizardAction("1", {}, { step: 0, modelSel: 0, connectorSel: 0 }, 2, 3).effect)
       .toEqual({ kind: "stray", text: "1" });
   });
 
   it("does not hand back control bytes as if they were typing", () => {
-    expect(wizardAction("", {}, { mode: "guided", step: 0, modelSel: 0, connectorSel: 0 }, 2, 3).effect).toBeUndefined();
+    expect(wizardAction("", {}, { step: 0, modelSel: 0, connectorSel: 0 }, 2, 3).effect).toBeUndefined();
   });
 });
 
@@ -112,7 +78,7 @@ function typeInto(text: string, state: Parameters<typeof wizardAction>[2], model
 }
 
 describe("prose typed at a wizard step never acts (typing barrier)", () => {
-  const guided = (step: number) => ({ mode: "guided", step, modelSel: 0, connectorSel: 0 }) as const;
+  const guided = (step: number) => ({ step, modelSel: 0, connectorSel: 0 }) as const;
   const actions = (effects: readonly unknown[]) => effects.filter((e) => (e as { kind: string }).kind !== "stray");
 
   it("`list files⏎` on the index step does not run /init (it fired twice before)", () => {
@@ -133,12 +99,6 @@ describe("prose typed at a wizard step never acts (typing barrier)", () => {
     expect(actions(typeInto("2 bugs\r", guided(MODEL)).effects)).toEqual([]);
   });
 
-  it("`Let me see⏎` / `Show me⏎` on the chooser neither logs in nor closes setup", () => {
-    const chooser = { mode: "choose", modeSel: 0, step: 0, modelSel: 0, connectorSel: 0 } as const;
-    expect(actions(typeInto("Let me see\r", chooser).effects)).toEqual([]);
-    expect(actions(typeInto("Show me\r", chooser).effects)).toEqual([]);
-  });
-
   it("a space inside a sentence on the connectors step connects nothing", () => {
     expect(actions(typeInto("add gmail\r", guided(CONN)).effects)).toEqual([]);
   });
@@ -153,7 +113,7 @@ describe("prose typed at a wizard step never acts (typing barrier)", () => {
 
   it("Ctrl-C (Ink: `c` + ctrl) leaves setup like Esc and is never typed", () => {
     expect(wizardAction("c", { ctrl: true }, guided(MODEL), 2, 3).effect).toEqual({ kind: "skip" });
-    expect(wizardAction("c", { ctrl: true }, { mode: "choose", modeSel: 0, step: 0, modelSel: 0 }, 2).effect).toEqual({ kind: "skip" });
+    expect(wizardAction("c", { ctrl: true }, { step: 0, modelSel: 0 }, 2).effect).toEqual({ kind: "skip" });
     expect(wizardAction("a", { ctrl: true }, guided(MODEL), 2, 3).effect).toBeUndefined();
   });
 
@@ -242,61 +202,8 @@ describe("wizardAction (pure step machine)", () => {
   });
 });
 
-describe("wizardAction (choose path: quick vs guided)", () => {
-  const choose = { mode: "choose", modeSel: 0, step: 0, modelSel: 0 } as const;
-
-  it("Enter on the quick row (sel 0) emits quickStart when a provider is configured", () => {
-    const r = wizardAction("", { return: true }, choose, 2, 0, true);
-    expect(r.effect).toEqual({ kind: "quickStart" });
-    expect(r.state.mode).toBe("quick");
-  });
-
-  it("with NO configured provider, the first option opens login instead of a doomed quick start", () => {
-    const enter = wizardAction("", { return: true }, choose, 2, 0, false);
-    expect(enter.effect).toEqual({ kind: "login" });
-    expect(enter.state.mode).toBe("choose"); // stays on the chooser — progress is kept
-    const one = wizardAction("1", {}, choose, 2, 0, false);
-    expect(one.effect).toBeUndefined();
-    expect(wizardAction("", { return: true }, one.state, 2, 0, false).effect).toEqual({ kind: "login" });
-  });
-
-  it("digit 1 selects the quick row (Enter starts it); digit 2 enters the guided path at welcome", () => {
-    const one = wizardAction("1", {}, { ...choose, modeSel: 1 }, 2, 0, true);
-    expect(one.effect).toBeUndefined();
-    expect(wizardAction("", { return: true }, one.state, 2, 0, true).effect).toEqual({ kind: "quickStart" });
-    const guided = wizardAction("2", {}, choose, 2);
-    expect(guided.effect).toBeUndefined();
-    expect(guided.state.mode).toBe("guided");
-    expect(guided.state.step).toBe(0);
-  });
-
-  it("↓ then Enter selects the guided path (sel 1) with no effect", () => {
-    const moved = wizardAction("", { downArrow: true }, choose, 2);
-    expect(moved.state.modeSel).toBe(1);
-    const r = wizardAction("", { return: true }, moved.state, 2);
-    expect(r.effect).toBeUndefined();
-    expect(r.state.mode).toBe("guided");
-  });
-
-  it("'S' skips from the chooser too — and lowercase 's' is TEXT, not a command", () => {
-    // UPPERCASE. This screen replaces the composer, so a lowercase hotkey collides with ordinary
-    // prose — measured: typing "what fi[l]es are in this fo[l]der?" on a real first run opened a
-    // browser, because the `l` in "files" was the login key. The rendered hint has always said a
-    // capital ("L log in"), so this asserts the contract the screen already printed.
-    const armed = wizardAction("S", {}, choose, 2);
-    expect(armed.effect).toBeUndefined();
-    expect(wizardAction("", { return: true }, armed.state, 2).effect).toEqual({ kind: "skip" });
-    expect(wizardAction("s", {}, choose, 2).effect).toEqual({ kind: "stray", text: "s" });
-  });
-
-  it("← on the welcome step returns to the chooser", () => {
-    const r = wizardAction("", { leftArrow: true }, { mode: "guided", step: 0, modelSel: 0 }, 2);
-    expect(r.state.mode).toBe("choose");
-  });
-});
-
 describe("wizardAction (connectors step)", () => {
-  const at = { mode: "guided", step: CONN, modelSel: 0, connectorSel: 0 } as const;
+  const at = { step: CONN, modelSel: 0, connectorSel: 0 } as const;
 
   it("↑/↓ move the connector selection within bounds", () => {
     expect(wizardAction("", { downArrow: true }, at, 2, 3).state.connectorSel).toBe(1);
@@ -322,80 +229,24 @@ describe("OnboardingWizard (render + keystrokes)", () => {
     onPickModel: () => {},
     onInit: () => {},
     onFinish: () => {},
-    onQuickStart: () => {},
     onSkip: () => {}
   };
-
-  it("opens on the path chooser offering quick + complete setup and a login option", () => {
-    const { lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} />);
-    const frame = lastFrame() ?? "";
-    expect(frame).toContain("▌ omega");
-    expect(frame).toContain("how do you want to start?");
-    expect(frame).toContain("quick setup");
-    expect(frame).toContain("complete setup");
-    expect(frame).toContain("log in"); // the "do all setup" login affordance
-  });
 
   // QA #19 — at 60 cols the one-line "▸ title — description" rows crowded the selection arrow.
   const ESC = String.fromCharCode(27);
   const stripAnsi = (text: string): string => text.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("");
 
-  it("QA #19 — at 60 cols the choose screen stacks each description under its title", () => {
-    const { lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} columns={60} />);
-    const lines = stripAnsi(lastFrame() ?? "").split("\n");
-    for (const line of lines) {
-      expect(line.length, `line overflows 60 cols: ${JSON.stringify(line)}`).toBeLessThanOrEqual(60);
-    }
-    // The title row carries only the arrow + numbered title; the description gets its own indented line.
-    const titleLine = lines.find((line) => line.includes("1. quick setup"));
-    expect(titleLine).toBeDefined();
-    expect(titleLine).not.toContain("jump straight into chat");
-    expect(lines.some((line) => line.includes("use Anthropic and jump straight into chat"))).toBe(true);
-    // The footer swaps to its compact variant (still surfacing the login affordance).
-    expect(lines.some((line) => line.includes("L log in"))).toBe(true);
-  });
-
-  it("QA #19 — at 100 cols the choose screen keeps its one-line rows", () => {
-    const { lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} columns={100} />);
-    const lines = stripAnsi(lastFrame() ?? "").split("\n");
-    const titleLine = lines.find((line) => line.includes("1. quick setup"));
-    expect(titleLine).toBeDefined();
-    expect(titleLine).toContain("jump straight into chat");
-  });
-
-  it("pressing 'L' on the chooser emits a login effect; lowercase 'l' is TEXT (Phase ONBOARD)", () => {
+  it("pressing 'L' emits a login effect; lowercase 'l' is TEXT (Phase ONBOARD)", () => {
     // UPPERCASE. This screen replaces the composer, so a lowercase hotkey collides with ordinary
     // prose — measured: typing "what fi[l]es are in this fo[l]der?" on a real first run opened a
     // browser, because the `l` in "files" was the login key. The rendered hint has always said a
     // capital ("L log in"), so this asserts the contract the screen already printed.
-    const r = wizardAction("L", {}, { mode: "choose", modeSel: 0, step: 0, modelSel: 0, connectorSel: 0 }, 3, 0);
+    const r = wizardAction("L", {}, { step: 0, modelSel: 0, connectorSel: 0 }, 3, 0);
     expect(r.effect).toBeUndefined(); // armed…
     expect(wizardAction("", { return: true }, r.state, 3, 0).effect).toEqual({ kind: "login" }); // …Enter confirms
     // The regression this exists for: a lowercase l must never launch an OAuth flow.
-    const typed = wizardAction("l", {}, { mode: "choose", modeSel: 0, step: 0, modelSel: 0, connectorSel: 0 }, 3, 0);
+    const typed = wizardAction("l", {}, { step: 0, modelSel: 0, connectorSel: 0 }, 3, 0);
     expect(typed.effect).toEqual({ kind: "stray", text: "l" });
-  });
-
-  it("with NO configured model the chooser never promises 'quick setup' — it offers 'connect a model'", () => {
-    const keyless: readonly TuiModelOption[] = [
-      { vendor: "anthropic", label: "Anthropic", defaultModel: "claude-opus-4-8", configured: false, via: "none" }
-    ];
-    const { lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={keyless} {...noop} />);
-    const frame = lastFrame() ?? "";
-    expect(frame).toContain("connect a model");
-    expect(frame).toContain("look around first");
-    expect(frame).not.toContain("quick setup");
-    expect(frame).not.toContain("a configured model"); // the old placeholder lie
-  });
-
-  it("the quick row names the configured model and fires onQuickStart on Enter", async () => {
-    const onQuickStart = vi.fn();
-    const { stdin, lastFrame } = render(
-      <OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} onQuickStart={onQuickStart} />
-    );
-    expect(lastFrame() ?? "").toContain("Anthropic"); // the configured model is surfaced on the quick row
-    stdin.write("\r"); // choose quick (sel 0)
-    await vi.waitFor(() => expect(onQuickStart).toHaveBeenCalled());
   });
 
   it("a bracketed-pasted digit is text and cannot choose an onboarding path", async () => {
@@ -416,42 +267,122 @@ describe("OnboardingWizard (render + keystrokes)", () => {
     expect(onLogin).not.toHaveBeenCalled();
   });
 
-  it("guided path (press 2) reaches the welcome step with the indicator", async () => {
+  it("Backspace and Delete edit the kept draft without choosing setup", async () => {
+    const onStepChange = vi.fn();
+    const onStrayInput = vi.fn();
+    const onStrayErase = vi.fn();
+    const { stdin } = render(
+      <OnboardingWizard
+        theme={defaultTuiTheme}
+        options={options}
+        {...noop}
+        onStepChange={onStepChange}
+        onStrayInput={onStrayInput}
+        onStrayErase={onStrayErase}
+      />
+    );
+    stdin.write("abc");
+    stdin.write("\u007f");
+    stdin.write("\u001b[3~");
+    await vi.waitFor(() => expect(onStrayErase).toHaveBeenCalledTimes(2));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onStrayInput).toHaveBeenCalledWith("abc"));
+    expect(onStepChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["text and Backspaces", ["/hepl\u007f\u0008lp"]],
+    ["Backspaces alone", ["/hepl", "\u007f\u007f", "lp"]],
+    ["one letter at a time after the first ones", ["/h", "x\u007fe", "lp"]],
+  ])("edits the line with keys that come in one read: %s", async (_name, writes) => {
+    const onCommand = vi.fn();
+    const { stdin } = render(
+      <OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} onStrayInput={() => {}} onCommand={onCommand} />
+    );
+    for (const write of [...writes, "\r"]) stdin.write(write);
+    await vi.waitFor(() => expect(onCommand).toHaveBeenCalledWith("/help"));
+  });
+
+  it.each([
+    ["a letter that is a key of this screen", ["l\u007f"], "l"],
+    ["text with a line break in it", ["ab\u007f\rcd"], "abcd"],
+    ["a paste", ["\u001b[200~", "ab\u007fcd", "\u001b[201~"], "abcd"],
+  ])("a Backspace character read together with %s erases nothing and chooses nothing", async (_name, writes, kept) => {
+    const on = { login: vi.fn(), stray: vi.fn(), erase: vi.fn(), next: vi.fn() };
+    const { stdin } = render(
+      <OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} onLogin={on.login} onStrayInput={on.stray} onStrayErase={on.erase} onStepChange={on.next} />
+    );
+    for (const write of writes) stdin.write(write);
+    await vi.waitFor(() => expect(on.stray).toHaveBeenCalledWith(kept));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(on.stray).toHaveBeenCalledTimes(2));
+    expect(on.erase).not.toHaveBeenCalled();
+    expect(on.login).not.toHaveBeenCalled();
+    expect(on.next).not.toHaveBeenCalled();
+  });
+
+  it("Enter sends the slash line as edited, never text the user erased", async () => {
+    const onStepChange = vi.fn();
+    const onCommand = vi.fn();
+    const onStrayInput = vi.fn();
+    const { stdin } = render(
+      <OnboardingWizard
+        theme={defaultTuiTheme}
+        options={options}
+        {...noop}
+        onStepChange={onStepChange}
+        onStrayInput={onStrayInput}
+        onStrayErase={() => {}}
+        onCommand={onCommand}
+      />
+    );
+    stdin.write("/x");
+    stdin.write("\u007f");
+    stdin.write("\u007f");
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onStrayInput).toHaveBeenCalledWith("\n"));
+    expect(onCommand).not.toHaveBeenCalled();
+    stdin.write("/hepl");
+    stdin.write("\u007f");
+    stdin.write("\u007f");
+    stdin.write("lp");
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onCommand).toHaveBeenCalledWith("/help"));
+    expect(onCommand).toHaveBeenCalledTimes(1);
+    expect(onStepChange).not.toHaveBeenCalled();
+  });
+
+  it("opens at its first step with the indicator, and asks no question before it", async () => {
     const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} />);
-    stdin.write("2"); // choose guided
     await vi.waitFor(() => {
       const frame = lastFrame() ?? "";
-      expect(frame).toContain("welcome");
+      expect(frame).toContain("Welcome");
       expect(frame).toContain(`step 1/${WIZARD_STEP_COUNT}`);
-      expect(frame).toContain("▰"); // S28: step progress uses bar segments (▰/▱), distinct from the ●/○ status dots
+      expect(frame).not.toMatch(/how do you want to start|quick setup|complete setup/u);
     });
   });
 
   it("FIX.1 — the gimmicky 'why' slideshow step is gone; login flows straight to model", async () => {
     const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} />);
-    stdin.write("2"); // choose guided → welcome
-    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("welcome"); });
     stdin.write("\r"); // welcome → login
     await vi.waitFor(() => {
       const f = lastFrame() ?? "";
-      expect(f).toContain("log in / add a provider");
+      expect(f).toContain("is connected");
       expect(f).not.toContain("what omega can do for you"); // the slideshow step was removed
     });
     stdin.write("\r"); // login → model DIRECTLY (configured option → Enter advances; no 'why' hop)
-    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("pick your model"); });
+    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("Choose a model"); });
   });
 
   it("guided path advances to the model step", async () => {
     const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} />);
-    stdin.write("2"); // choose guided → welcome
-    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("welcome"); });
     stdin.write("\r"); // welcome → login
-    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("log in / add a provider"); });
+    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("is connected"); });
     stdin.write("\r"); // login → model (configured provider → Enter advances)
     await vi.waitFor(() => {
       const frame = lastFrame() ?? "";
       expect(frame).toContain(`step ${MODEL + 1}/${WIZARD_STEP_COUNT}`);
-      expect(frame).toContain("pick your model");
+      expect(frame).toContain("Choose a model");
       expect(frame).toContain("Anthropic");
     });
   });
@@ -461,46 +392,58 @@ describe("OnboardingWizard (render + keystrokes)", () => {
       { vendor: "anthropic", label: "Anthropic", defaultModel: "claude-opus-4-8", configured: false, via: "none" }
     ];
     // welcome(0) → login(1). On the login step with NO provider configured, Enter emits a login effect (not advance).
-    const atLogin = { mode: "guided" as const, step: 1, modelSel: 0 };
+    const atLogin = { step: 1, modelSel: 0 };
     const r = wizardAction("", { return: true }, atLogin, unconfigured.length, 0, unconfigured.some((o) => o.configured));
     expect(r.effect).toEqual({ kind: "login" });
     expect(r.state.step).toBe(1); // stayed on login (didn't skip past)
   });
 
-  it("login step names model-vendor login vs org/account login (email-code / password)", async () => {
+  it("the sign-in step is left with Down and Enter, without a letter", async () => {
     const keyless: readonly TuiModelOption[] = [
       { vendor: "anthropic", label: "Anthropic", defaultModel: "claude-opus-4-8", configured: false, via: "none" }
     ];
-    const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={keyless} {...noop} />);
-    stdin.write("2");
-    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("welcome"); });
+    const onLogin = vi.fn();
+    const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={keyless} {...noop} onLogin={onLogin} />);
     stdin.write("\r");
-    await vi.waitFor(() => {
-      const frame = lastFrame() ?? "";
-      expect(frame).toContain("log in / add a provider");
-      expect(frame).toMatch(/connect a model/i);
-      expect(frame).toContain("omega account login");
-      expect(frame).toMatch(/email code/i);
-    });
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Connect a model"));
+    expect(lastFrame() ?? "").not.toMatch(/OAuth|account login|S skip/u);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onLogin).toHaveBeenCalledOnce());
+    stdin.write("\u001b[B");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Skip this step"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`step ${MODEL + 1}/${WIZARD_STEP_COUNT}`));
+    expect(onLogin).toHaveBeenCalledOnce();
   });
 
-  it("S then Enter closes setup from the chooser; S alone only asks", async () => {
-    const onSkip = vi.fn();
-    const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} onSkip={onSkip} />);
-    stdin.write("S");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Enter closes setup"));
-    expect(onSkip).not.toHaveBeenCalled();
+  it("the model step lists what is connected, and can connect another company or be left", async () => {
+    const many: readonly TuiModelOption[] = [
+      { vendor: "anthropic", label: "Anthropic", defaultModel: "claude-opus-4-8", configured: true, via: "connect" },
+      { vendor: "groq", label: "Groq", defaultModel: "x", configured: false, via: "none" }
+    ];
+    const onLogin = vi.fn();
+    const onPickModel = vi.fn();
+    const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={many} {...noop} onPickModel={onPickModel} onLogin={onLogin} initialState={{ step: MODEL, modelSel: 0 }} />);
+    expect(lastFrame() ?? "").toContain("❯ Anthropic");
+    expect(lastFrame() ?? "").not.toContain("Groq");
+    stdin.write("\u001b[B");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Connect another account or service"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(onSkip).toHaveBeenCalled());
+    await vi.waitFor(() => expect(onLogin).toHaveBeenCalledOnce());
+    expect(lastFrame() ?? "").toContain(`step ${MODEL + 1}/${WIZARD_STEP_COUNT}`); // the tour waits here
+    stdin.write("\u001b[B");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Skip this step"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`step ${MODEL + 2}/${WIZARD_STEP_COUNT}`));
+    expect(onPickModel).not.toHaveBeenCalled();
   });
 
-  it("W1-11 — the guided footer names the honest esc behavior: close, and it won't auto-open again", async () => {
+  it("W1-11 — the guided footer is one hint: Enter goes on, Esc closes setup", async () => {
     const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} />);
-    stdin.write("2"); // choose guided → welcome (the footer renders on every guided step)
     await vi.waitFor(() => {
       const frame = stripAnsi(lastFrame() ?? "");
-      expect(frame).toContain("esc close — won't auto-open");
-      expect(frame).not.toContain("esc exit setup"); // the old copy hid that the close now sticks
+      expect(frame).toContain("Enter goes on · Esc closes setup");
+      expect(frame).not.toContain("S skip"); // what can be skipped has a line for it
     });
   });
 
@@ -515,12 +458,10 @@ describe("OnboardingWizard (render + keystrokes)", () => {
         onStepChange={onStepChange}
       />
     );
-    stdin.write("2"); // choose guided → welcome (a mode change counts as a step change)
     await vi.waitFor(() => {
       expect(lastFrame() ?? "").toContain("No model connected yet — you can /login later.");
-      expect(onStepChange).toHaveBeenCalled();
     });
-    onStepChange.mockClear();
+    expect(onStepChange).not.toHaveBeenCalled();
     stdin.write("\r"); // welcome → login: the host gets another chance to clear the note
     await vi.waitFor(() => expect(onStepChange).toHaveBeenCalled());
   });
@@ -530,16 +471,14 @@ describe("OnboardingWizard (render + keystrokes)", () => {
     const { stdin, lastFrame } = render(
       <OnboardingWizard theme={defaultTuiTheme} options={options} connectors={connectors} {...noop} onAddConnector={onAddConnector} />
     );
-    stdin.write("2"); // choose guided → welcome
-    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("welcome"); });
     stdin.write("\r"); // welcome → login
-    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("log in / add a provider"); });
+    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("is connected"); });
     stdin.write("\r"); // login → model (configured provider → Enter advances; no 'why' hop)
-    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("pick your model"); });
+    await vi.waitFor(() => { expect(lastFrame() ?? "").toContain("Choose a model"); });
     stdin.write("\r"); // model → connectors
     await vi.waitFor(() => {
       const frame = lastFrame() ?? "";
-      expect(frame).toContain("connect your tools");
+      expect(frame).toContain("Connect your tools");
       expect(frame).toContain("Linear");
       expect(frame).toContain("LINE");
       expect(frame).toContain("SMS (Twilio)");
@@ -553,13 +492,12 @@ describe("OnboardingWizard (render + keystrokes)", () => {
   });
 
   it("BUG-006: Esc while 'L' login confirmation is pending cancels pending login ONLY instead of skipping wizard", () => {
-    const base = { mode: "choose", modeSel: 0, step: 0, modelSel: 0, connectorSel: 0 } as const;
+    const base = { step: 0, modelSel: 0, connectorSel: 0 } as const;
     const armed = wizardAction("L", {}, base, 3, 0);
     expect(armed.state.pending).toBe("login");
     const cancelled = wizardAction("", { escape: true }, armed.state, 3, 0);
     expect(cancelled.effect).toBeUndefined();
     expect(cancelled.state.pending).toBeUndefined();
-    expect(cancelled.state.mode).toBe("choose");
   });
 
   it.each([24, 34])("connectors step keeps its chrome visible at %i terminal rows", (rows) => {
@@ -570,13 +508,13 @@ describe("OnboardingWizard (render + keystrokes)", () => {
         connectors={manyConnectors}
         {...noop}
         rows={rows}
-        initialState={{ mode: "guided", step: CONN, modelSel: 0, connectorSel: 0 }}
+        initialState={{ step: CONN, modelSel: 0, connectorSel: 0 }}
       />
     );
     const frame = stripAnsi(lastFrame() ?? "").trimEnd();
     expect(frame).toContain(`step ${CONN + 1}/${WIZARD_STEP_COUNT}`);
-    expect(frame).toContain("connect your tools");
-    expect(frame).toMatch(/▸ .*Connector 001/);
+    expect(frame).toContain("Connect your tools");
+    expect(frame).toMatch(/❯ .*Connector 001/);
     expect(frame).toContain("1-");
     expect(frame).toContain("of 120");
     expect(frame.split("\n").length).toBeLessThanOrEqual(rows);
@@ -590,7 +528,7 @@ describe("OnboardingWizard (render + keystrokes)", () => {
         connectors={manyConnectors}
         {...noop}
         rows={24}
-        initialState={{ mode: "guided", step: CONN, modelSel: 0, connectorSel: 0 }}
+        initialState={{ step: CONN, modelSel: 0, connectorSel: 0 }}
       />
     );
     for (let i = 1; i < manyConnectors.length; i += 1) {
@@ -599,8 +537,8 @@ describe("OnboardingWizard (render + keystrokes)", () => {
     await vi.waitFor(() => {
       const frame = stripAnsi(view.lastFrame() ?? "").trimEnd();
       expect(frame).toContain(`step ${CONN + 1}/${WIZARD_STEP_COUNT}`);
-      expect(frame).toContain("connect your tools");
-      expect(frame).toMatch(/▸ .*Connector 120/);
+      expect(frame).toContain("Connect your tools");
+      expect(frame).toMatch(/❯ .*Connector 120/);
       expect(frame).not.toContain("Connector 001");
       expect(frame).toContain("of 120");
       expect(frame.split("\n").length).toBeLessThanOrEqual(24);
@@ -618,28 +556,31 @@ describe("OnboardingWizard (render + keystrokes)", () => {
     expect(winMid.start + winMid.count).toBeGreaterThan(18);
   });
 
-  it("BUG-011: async Ollama probe arriving after mount does not hijack option 1 under cursor", async () => {
-    const cold: readonly TuiModelOption[] = [
-      { vendor: "anthropic", label: "Anthropic", defaultModel: "claude-opus-4-8", configured: false, via: "none" }
-    ];
-    const withOllama: readonly TuiModelOption[] = [
-      ...cold,
-      { vendor: "ollama", label: "Ollama (local)", defaultModel: "qwen3:8b", configured: true, via: "local" }
-    ];
-    const { lastFrame, rerender } = render(<OnboardingWizard theme={defaultTuiTheme} options={cold} {...noop} columns={100} />);
-    expect(stripAnsi(lastFrame() ?? "")).toContain("1. connect a model");
-    rerender(<OnboardingWizard theme={defaultTuiTheme} options={withOllama} {...noop} columns={100} />);
-    await vi.waitFor(() => expect(stripAnsi(lastFrame() ?? "")).toContain("Ollama (local) (qwen3:8b) detected locally"));
-    expect(stripAnsi(lastFrame() ?? "")).toContain("1. connect a model");
-    expect(stripAnsi(lastFrame() ?? "")).not.toContain("1. quick setup");
+  it("opened with the chat, it lets an Enter pressed before it was on screen go and keeps early text", async () => {
+    const onStepChange = vi.fn();
+    const onStrayInput = vi.fn();
+    const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} onStepChange={onStepChange} onStrayInput={onStrayInput} openedItself />);
+    stdin.write("\r");
+    stdin.write("2");
+    await vi.waitFor(() => expect(onStrayInput).toHaveBeenCalledWith("2"));
+    expect(stripAnsi(lastFrame() ?? "")).toContain("step 1/");
+    await new Promise((resolve) => setTimeout(resolve, CONSENT_SHORTCUT_ARM_MS + 50));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(stripAnsi(lastFrame() ?? "")).toContain("you were typing, so Enter did nothing"));
+    expect(onStepChange).not.toHaveBeenCalled();
   });
 
-  it("BUG-019: at 80 cols the choose screen stacks descriptions cleanly without mid-word wrapping", () => {
-    const { lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} columns={80} />);
-    const lines = stripAnsi(lastFrame() ?? "").split("\n");
-    const titleLine = lines.find((line) => line.includes("1. quick setup"));
-    expect(titleLine).toBeDefined();
-    expect(titleLine).not.toContain("jump straight into chat");
-    expect(lines.some((line) => line.includes("use Anthropic and jump straight into chat"))).toBe(true);
+  it("opened with the chat, it takes an Enter once it has been on screen for a moment", async () => {
+    const onStepChange = vi.fn();
+    const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} onStepChange={onStepChange} openedItself />);
+    // The moment it counts from is stamped by a timer its first frame starts (use-shown-at.ts), which a busy host runs
+    // late. One of the same length started after that frame runs behind it, so the moment for an Enter is known.
+    await vi.waitFor(() => expect(stripAnsi(lastFrame() ?? "")).toContain("step 1/"));
+    await new Promise((resolve) => setImmediate(resolve)); // React runs the frame's effects, and so starts that timer
+    await new Promise((resolve) => setTimeout(resolve, FRAME_DRAWN_MS));
+    await new Promise((resolve) => setTimeout(resolve, CONSENT_SHORTCUT_ARM_MS + 50));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onStepChange).toHaveBeenCalledTimes(1));
   });
 });
+

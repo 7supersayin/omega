@@ -113,11 +113,11 @@ if (process.argv[1] === import.meta.filename) await main();
 node --import tsx examples/docs/integrations/models/im1/vertex-ai.ts
 ```
 
-What reaches Vertex AI: a token request to `https://oauth2.googleapis.com/token` (or the key's `token_uri`), then a Chat Completions request to `https://aiplatform.googleapis.com/v1/projects/<project>/locations/global/endpoints/openapi/chat/completions`. The model is sent as `google/gemini-3.5-flash`, with `reasoning_effort: "high"` and the cap as `max_tokens`.
+What reaches Vertex AI: a token request to `https://oauth2.googleapis.com/token` (or the key's `token_uri`; a project's key file needs your `OMEGA_VERTEX_TOKEN_URL`), then a Chat Completions request to `https://aiplatform.googleapis.com/v1/projects/<project>/locations/global/endpoints/openapi/chat/completions`. The model is `google/gemini-3.5-flash`, with `reasoning_effort: "high"` and the cap as `max_tokens`.
 
 <details><summary>Source</summary>
 
-The provider, its endpoint, thinking and signature defaults: `packages/core/src/vertex-auth.ts:249-291`. The token request and its cache: `packages/core/src/vertex-auth.ts:89-167`. The credential variables: `packages/core/src/vertex-credentials.ts:3-36`. The built-in prices: `packages/core/src/spend-budget.ts:109-127`. Thinking spends the output cap: `packages/core/src/vertex-auth.ts:182-194`.
+The provider, its endpoint, thinking and signature defaults: `packages/core/src/vertex-auth.ts:249-291`. The token request and its cache: `packages/core/src/vertex-auth.ts:89-167`. The credential variables: `packages/core/src/vertex-credentials.ts:3-36`. The built-in prices: `packages/core/src/spend-budget.ts:110-128`. Thinking spends the output cap: `packages/core/src/vertex-auth.ts:182-194`.
 
 </details>
 
@@ -291,7 +291,7 @@ Choose the OpenAI-compatible provider for the same request shape as the other Ch
 
 <details><summary>Source</summary>
 
-`packages/core/src/vertex-auth.ts:169-291`, `packages/core/src/vertex-gemini-stream.ts:96-267`. The output cap from declared limits: `packages/core/src/model-output-reserve.ts:72-78`.
+`packages/core/src/vertex-auth.ts:169-291`, `packages/core/src/vertex-gemini-stream.ts:96-267`. The output cap from declared limits: `packages/core/src/model-output-reserve.ts:75-77`.
 
 </details>
 
@@ -308,7 +308,7 @@ Choose the OpenAI-compatible provider for the same request shape as the other Ch
 
 <details><summary>Source</summary>
 
-The price lookup: `packages/core/src/spend-budget.ts:130-138`. Credentials are a key or a token source, nothing else: `packages/core/src/vertex-auth.ts:225-255`. Tool names on the native provider: `packages/core/src/vertex-gemini-stream.ts:891-900` (`sanitizeGeminiName`), `packages/core/src/vertex-gemini-stream.ts:867-872` and `packages/core/src/vertex-gemini-stream.ts:876-878` (the alias rules and the map builder), `packages/core/src/vertex-gemini-stream.ts:419` and `packages/core/src/vertex-gemini-stream.ts:436` (the forward map on the request), `packages/core/src/vertex-gemini-stream.ts:505` and `packages/core/src/vertex-gemini-stream.ts:555-560` (the reverse map on the reply), `packages/core/src/tool-wire-aliases.ts:168-187` and `packages/core/src/tool-wire-aliases.ts:189-200` (collision suffixes). The OpenAI-compatible provider sends a tool's image in a user message after the tool result, and the native one declares no tool-result media: `packages/core/src/vertex-auth.ts:267-290`, `packages/core/src/vertex-gemini-stream.ts:206-233`.
+The price lookup: `packages/core/src/spend-budget.ts:131-139`. Credentials are a key or a token source, nothing else: `packages/core/src/vertex-auth.ts:225-255`. Tool names on the native provider: `packages/core/src/vertex-gemini-stream.ts:891-900` (`sanitizeGeminiName`), `packages/core/src/vertex-gemini-stream.ts:867-872` and `packages/core/src/vertex-gemini-stream.ts:876-878` (the alias rules and the map builder), `packages/core/src/vertex-gemini-stream.ts:419` and `packages/core/src/vertex-gemini-stream.ts:436` (the forward map on the request), `packages/core/src/vertex-gemini-stream.ts:505` and `packages/core/src/vertex-gemini-stream.ts:555-560` (the reverse map on the reply), `packages/core/src/tool-wire-aliases.ts:168-187` and `packages/core/src/tool-wire-aliases.ts:189-200` (collision suffixes). The OpenAI-compatible provider sends a tool's image in a user message after the tool result, and the native one declares no tool-result media: `packages/core/src/vertex-auth.ts:267-290`, `packages/core/src/vertex-gemini-stream.ts:206-233`.
 
 </details>
 

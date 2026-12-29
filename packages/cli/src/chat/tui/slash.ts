@@ -6,6 +6,8 @@
  * Everything else (the ~250 backend slash commands) is routed to the controller, which bridges them to
  * the real `slashRegistry` (next step). Keeping this resolver pure makes it fully unit-testable.
  */
+import { scrollSpeedIn } from "./wheel-step.js";
+import { ownField } from "../../own-fields.js";
 import type { ChatWorkflowRouteOverride } from "../workflow-route-override.js"; import { parseReviewScope } from "../git-diff.js"; import { isWorkflowGuideArgument } from "../workflow-guide-aliases.js"; import { SKILLS_LIFECYCLE_SUBCOMMANDS } from "../skills-surface.js";
 import { parseBrowserCommandIntent } from "./browser-command-intent.js";
 import {
@@ -20,6 +22,11 @@ import { SPINNER_STYLE_NAMES, TUI_THEME_NAMES } from "./theme.js";
 import { SKIN_NAMES } from "./skin.js";
 import { MOTION_LEVELS } from "./motion.js";
 import { sessionMutatingBackendSlash } from "./busy-input-policy.js";
+import { slashMenuSentence } from "./slash-menu-words.js";
+import { behindCommand } from "../resume-line.js";
+import { BUILTIN_SLASH_PREFIX, builtinSlashLine, isOwnSlashCommand, type OwnSlashCommand, SLASH_NAMES_FOR_A_SECRET } from "./slash-newer-commands.js";
+import type { ExtensionCommandSpec } from "../../chat-slash-registry.js";
+import { closestProviderNames } from "../../provider-name-refusal.js";
 
 export type TuiSlashAction =
   | { readonly kind: "help" }
@@ -37,8 +44,23 @@ export type TuiSlashAction =
   | { readonly kind: "interrupt" }
   | { readonly kind: "verbosity"; readonly mode: "toggle" | "compact" | "verbose" }
   | { readonly kind: "verbosityStatus" }
+  | { readonly kind: "steps"; readonly args: string }
+  | { readonly kind: "focus"; readonly mode: TuiSwitchCommandMode }
+  | { readonly kind: "messageBox"; readonly mode: TuiSwitchCommandMode }
+  /** Without `speed` the list opens; "status" only says it. */
+  | { readonly kind: "scrollSpeed"; readonly speed?: number | "usual" | "status" }
+  | { readonly kind: "editor"; readonly name: string }
+  /** "Search this chat" of the menu, also `/find` and `/search`. `text`: the whole line, for the list that the backend makes. */
+  | { readonly kind: "find"; readonly words: string; readonly text: string }
   | { readonly kind: "sessions" }
-  | { readonly kind: "continueTurn" }
+  | { readonly kind: "manage" }
+  /** The list of permission levels: `/permissions` without more. `/mode` without more opens the same list ({@link routeChatSubmit}). */
+  | { readonly kind: "permissions"; readonly text: string }
+  /** The card "Speed": `/fast` without more. */
+  | { readonly kind: "speed"; readonly text: string }
+  /** The list of the levels of thinking: `/effort` without more. */
+  | { readonly kind: "effort"; readonly text: string }
+  | { readonly kind: "continueTurn" } | { readonly kind: "readChat"; readonly word?: string }
   /** Typed `/resume <n|id>` (or `/continue <id>`): the App resolves it and runs the picker's resume path. */
   | { readonly kind: "resumeSession"; readonly target: string; readonly json?: boolean }
   /**
@@ -50,8 +72,9 @@ export type TuiSlashAction =
   | { readonly kind: "theme"; readonly name?: string }
   | { readonly kind: "skin"; readonly name?: string }
   | { readonly kind: "indicator"; readonly name?: string }
-  | { readonly kind: "keys" }
+  | { readonly kind: "keys"; readonly all?: true }
   | { readonly kind: "vim"; readonly mode: TuiSwitchCommandMode }
+  | { readonly kind: "hardwareCursor"; readonly mode: TuiSwitchCommandMode }
   | { readonly kind: "motion"; readonly level?: string }
   | { readonly kind: "access"; readonly on: boolean }
   | { readonly kind: "accessStatus" }
@@ -60,6 +83,7 @@ export type TuiSlashAction =
   | { readonly kind: "societyMode"; readonly mode: "toggle" | "on" | "off" | "auto" | "elastic" }
   | { readonly kind: "talk"; readonly target?: string; readonly message?: string }
   | { readonly kind: "processes" }
+  | { readonly kind: "team"; readonly job?: string; readonly word?: TeamWord }
   | { readonly kind: "memory" }
   | { readonly kind: "memorySearch"; readonly query?: string }
   | { readonly kind: "remember"; readonly fact: string }
@@ -78,15 +102,18 @@ export type TuiSlashAction =
   | { readonly kind: "tools"; readonly query?: string }
   | { readonly kind: "mcpAdd"; readonly argv: readonly string[] }
   | { readonly kind: "mcpReconnect"; readonly target?: string }
+  | { readonly kind: "mcpTools"; readonly target: string }
+  | { readonly kind: "mcpTrust"; readonly target: string }
   | { readonly kind: "mcpToggle"; readonly enable: boolean; readonly target: string }
   | { readonly kind: "mcpKey"; readonly envVar: string }
+  | { readonly kind: "secret"; readonly envVar: string }
   | { readonly kind: "schedule"; readonly argv: readonly string[]; readonly rawArgs: string }
   | { readonly kind: "import"; readonly tool?: string }
   | { readonly kind: "diff"; readonly argv: readonly string[] }
-  | { readonly kind: "undo" }
+  | { readonly kind: "undo"; readonly force?: true; readonly file?: string }
   /** TUI-B08 — `/trust` opens the directory trust card; `/trust reset` forgets a saved `trusted`. */
   | { readonly kind: "trust"; readonly reset?: true }
-  | { readonly kind: "redo" }
+  | { readonly kind: "redo"; readonly force?: true }
   /** An argument the command does not take: answered with a one-line usage hint, never a guess. */
   | { readonly kind: "usage"; readonly command: string; readonly text: string }
   | { readonly kind: "passthrough"; readonly text: string };
@@ -97,6 +124,12 @@ export type TuiSwitchCommandMode = "toggle" | "on" | "off" | "status";
 export interface TuiSlashCommandInfo {
   readonly name: string;
   readonly summary: string;
+  /** The one plain sentence `/` and Ctrl-P show for a built-in (slash-menu-words.ts); `/help` keeps `summary`. */
+  readonly menuText?: string;
+  /** Commands discovered from the trusted workspace extension point are explicitly marked in menus and help. */
+  readonly source?: "builtin" | "project" | "own";
+  /** The name this built-in has when no command of the person's own has it: `/pr` for the row `/omega:pr`. */
+  readonly builtinName?: string;
   readonly aliases?: readonly string[];
   readonly usage?: string;
   readonly acceptsArgs?: boolean;
@@ -123,21 +156,29 @@ export const TUI_NATIVE_COMMANDS: readonly TuiSlashCommandInfo[] = [
   { name: "/onboard", summary: "set up Omega — connect a model and pick your defaults (also /getstarted)", aliases: ["/getstarted", "/get-started"] },
   { name: "/clear", summary: "clear the view; the conversation continues — /clear context starts a fresh one", aliases: ["/cls"] },
   { name: "/verbose", summary: "show more or less detail in replies (also /details)", aliases: ["/details", "/verbosity"] },
+  { name: "/steps", summary: "see all steps of this chat and what they printed", usage: "/steps [failed|<number>|<words to find>]", acceptsArgs: true },
+  { name: "/focus", summary: "keep the latest answer, failures, and edited files in view — /focus on|off|status", usage: "/focus [on|off|status]", acceptsArgs: true },
+  { name: "/message-box", summary: "keep the message box at the bottom while the chat scrolls, or let the terminal scroll — on|off", usage: "/message-box [on|off|status]", acceptsArgs: true },
+  { name: "/scroll-speed", summary: "how far the chat moves for a step of the wheel — 1 to 10 rows", usage: "/scroll-speed [1-10|usual|status]", acceptsArgs: true },
+  { name: "/editor", summary: "choose where your code opens when you click on a file", usage: "/editor [cursor|vscode|zed|vim|none]", acceptsArgs: true },
   { name: "/resume", summary: "pick up a past conversation" },
   { name: "/continue", summary: "resume cancelled work, or pick a past conversation" },
   { name: "/sessions", summary: "browse and resume past conversations — /sessions live lists the chats running on this machine" },
+  { name: "/manage", summary: "browse agents, skills, memory, schedules and sessions in one manager" },
   { name: "/stop", summary: "stop the current response", aliases: ["/cancel"] },
   { name: "/theme", summary: `switch theme — ${TUI_THEME_NAMES.join(" · ")}` },
   { name: "/skin", summary: `branding skin — /skin ${SKIN_NAMES.join("|")}` },
   { name: "/indicator", summary: `busy-spinner style — /indicator ${SPINNER_STYLE_NAMES.join("|")}`, aliases: ["/spinner"] },
   { name: "/motion", summary: "animation motion — full · reduced · off (calmer / still)", aliases: ["/animation"] },
-  { name: "/keys", summary: "show keyboard shortcuts (also /keymap)", aliases: ["/keybindings"] },
+  { name: "/keys", summary: "show the keys most people need; /keys all shows every one (also /keymap)", aliases: ["/keybindings"] },
   { name: "/vim", summary: "vim editing mode in the composer — /vim on · off · status (bare toggles)" },
+  { name: "/ime", summary: "keep IME candidates at the input caret — /ime on · off · status", aliases: ["/hardware-cursor"] },
   { name: "/access", summary: "accessibility profile — calm & quiet: no motion, plain high-contrast, quiet notifications — /access on|off", aliases: ["/accessibility"] },
   { name: "/keymap", summary: "rebind keys — /keymap list · set <action> <key> · reset [action]; /keymap vim|default turns vim keys on or off" },
   { name: "/workflow", summary: "choose how tasks run — quick answer or a team of agents", aliases: ["/workflow-mode", "/route", "/routing"] },
   { name: "/society-mode", summary: "have a team of agents work on each reply — on, off, or auto", aliases: ["/societymode", "/society_mode"] },
   { name: "/talk", summary: "talk to one agent on the team — /talk researcher", aliases: ["/address"] },
+  { name: "/team", summary: "see your helpers: who does what, and what they say" },
   { name: "/processes", summary: "show and manage running work (also /ps)", aliases: ["/ps"] },
   { name: "/memory", summary: "project memory — facts, conventions, session notes — /memory search <q>", aliases: ["/memories"] },
   { name: "/recall", summary: "list project memory, or /recall <query> to search" },
@@ -150,18 +191,19 @@ export const TUI_NATIVE_COMMANDS: readonly TuiSlashCommandInfo[] = [
   { name: "/society-config", summary: "set how many agents the team can use and how deeply it splits work", aliases: ["/societyconfig", "/society-settings"] },
   { name: "/overview", summary: "session at a glance — model · memory · skills · tasks (also /glance)", aliases: ["/glance"] },
   { name: "/schedule", summary: "run a prompt later or on a schedule — in 5m <p> | every 1h <p> | at <iso> <p> | list | cancel <id>", aliases: ["/schedules"] },
-  { name: "/import", summary: "bring another AI CLI in — /import agents scans Claude Code/Codex/Gemini/Cursor for MCP + instructions (apply is reversible); /import <tool> for chats/world import; /import <path> or status runs the line-mode /import" },
+  { name: "/import", summary: "bring another AI CLI in — /import agents scans Claude Code/Desktop, Codex, Gemini, Cursor, VS Code, Windsurf, OpenCode for MCP + instructions; /import <tool> for chats/world import; /import <path> or status runs the line-mode /import" },
   { name: "/diff", summary: "see what files were changed — /diff · /diff --staged · /diff --base [ref]" },
   { name: "/undo", summary: "undo the file changes from the last reply" },
   { name: "/redo", summary: "re-apply the last undone file changes" },
   { name: "/mode", summary: "what Omega can do without asking — default | auto-edit | plan | full-access", aliases: ["/permission-mode"] },
   { name: "/browser", summary: "browser autonomy — auto (default) | approve (ask per action) | status" },
   { name: "/login", summary: "connect Future AGI Gateway or an AI provider — sign in or paste a key (also /signin)", aliases: ["/signin"] },
-  { name: "/logout", summary: "sign out and remove stored provider or Gateway credentials — /logout [vendor|gateway|all]" },
+  { name: "/logout", summary: "sign out and delete stored provider or Gateway keys — asks to confirm (also /signout)", aliases: ["/signout"] },
   { name: "/credits", summary: "show live Future AGI Gateway credit balance, session spend, and top-up URL (also /billing)", aliases: ["/billing"] },
   { name: "/subscribe", summary: "view Future AGI Pricing V2 plans (Developer $0 · Team $29/mo ($312/yr) · Business $150/mo ($1,620/yr) · Enterprise from $30K/yr), 0% model markup, active vCPU-only billing, and top-up URL" },
   { name: "/migrate", summary: "1-command migration from Claude Code, OpenCode, Codex, Cursor, Windsurf, or LangGraph/CrewAI/Mem0/Composio (read-only source + 1-click rollback)" },
   { name: "/tools", summary: "search across Gateway's 2,000+ tools and active MCP/local tools — /tools [query]" },
+  { name: "/secret", summary: "give the shell one named secret without inheriting your whole environment — /secret <ENV_VAR>", acceptsArgs: true },
   // TUI-B08 — the same words as the catalog line TUI-B09 adds for /trust (CHAT_TRUST_COMMAND_PALETTE_ENTRY).
   { name: "/trust", summary: "trust this folder so Omega reads its AGENTS.md — /trust reset forgets a saved trust", usage: "/trust [reset]", acceptsArgs: true },
   { name: "/exit", summary: "leave the chat (also /quit)", aliases: ["/quit", "/q", ":q"] }
@@ -216,6 +258,7 @@ const REMOTE_LOCAL_UI_COMMANDS = new Set([
   "/stop",
   "/cancel",
   "/sessions",
+  "/manage",
   "/resume",
   "/theme",
   "/skin",
@@ -225,6 +268,8 @@ const REMOTE_LOCAL_UI_COMMANDS = new Set([
   "/animation",
   "/access",
   "/accessibility",
+  "/ime",
+  "/hardware-cursor",
   "/keys",
   "/keybindings",
   "/keymap",
@@ -232,13 +277,18 @@ const REMOTE_LOCAL_UI_COMMANDS = new Set([
   "/verbose",
   "/details",
   "/verbosity",
+  "/steps",
+  "/focus",
+  "/message-box",
+  "/scroll-speed",
+  "/editor",
   "/copy",
   "/raw"
 ]);
 
 /** Remote sessions keep presentation-only commands in the App and send every other slash to the server. */
 export function shouldDispatchSlashToRemoteController(line: string): boolean {
-  const normalized = normalizeCompetitorAlias(line);
+  const normalized = normalizeCompetitorAlias(builtinSlashLine(line) ?? line);
   if (!normalized.startsWith("/")) {
     return false;
   }
@@ -246,11 +296,11 @@ export function shouldDispatchSlashToRemoteController(line: string): boolean {
   return !REMOTE_LOCAL_UI_COMMANDS.has(token) && !isLocalVimConfigLine(token, normalized.trim());
 }
 
-/** Keep this terminal's vim/keymap assignments local, including mixed-assignment refusals. */
+/** Keep this terminal's display assignments local, including mixed-assignment refusals. */
 function isLocalVimConfigLine(token: string, line: string): boolean {
   if (token !== "/config" && token !== "/settings") return false;
   if (resolveTuiConfigAssignment(line) === undefined) return false;
-  return slashArgWords(line).some((word) => /^(vim|keymap)=/i.test(word));
+  return slashArgWords(line).some((word) => /^(vim|keymap|ime|hardwarecursor)=/i.test(word));
 }
 
 /**
@@ -270,15 +320,19 @@ export function sessionMutationCommandOf(line: string): string | undefined {
     case "resumeSession":
       return "/resume";
     case "undo":
-      return "/undo";
+      return [
+        "/undo",
+        ...(action.force === true ? ["--force"] : []),
+        ...(action.file !== undefined ? [action.file] : []),
+      ].join(" ");
     case "redo":
-      return "/redo";
+      return action.force === true ? "/redo --force" : "/redo";
     case "transcriptRewrite": {
       const verb = action.text.trim().split(/\s+/, 1)[0]!.toLowerCase();
       return verb === "/delete" ? "/delete confirm" : verb;
     }
     case "passthrough":
-      return action.text.startsWith("/") ? sessionMutatingBackendSlash(action.text) : undefined;
+      return action.text.startsWith("/") ? sessionMutatingBackendSlash(builtinSlashLine(action.text) ?? action.text) : undefined;
     default:
       return undefined;
   }
@@ -434,7 +488,7 @@ function parseSwitchArgument(trimmed: string): TuiSwitchCommandMode | undefined 
  * The backend `/config k=v` writes them to `operatorState`, which the TUI never reads — the receipt
  * claimed a change that did not happen, and `/status` then contradicted the screen.
  */
-const TUI_OWNED_CONFIG_KEYS: ReadonlySet<string> = new Set(["theme", "vim", "keymap", "verbose", "raw"]);
+const TUI_OWNED_CONFIG_KEYS: ReadonlySet<string> = new Set(["theme", "vim", "keymap", "verbose", "raw", "hardwarecursor", "ime"]);
 
 /**
  * `/config k=v` for a display key → the native command that really changes it; every other key keeps
@@ -454,7 +508,7 @@ function resolveTuiConfigAssignment(trimmed: string): TuiSlashAction | undefined
     return undefined;
   }
   const command = trimmed.split(/\s+/)[0]!.toLowerCase();
-  const hint = `${command}: theme · vim · keymap · verbose · raw are display settings this screen owns — set them one at a time (${command} theme=<name> · /vim on|off · /verbose compact|verbose · /raw on|off). Nothing was changed.`;
+  const hint = `${command}: theme · vim · keymap · verbose · raw · hardwareCursor · ime are display settings this screen owns — set them one at a time (${command} theme=<name> · /vim on|off · /verbose compact|verbose · /raw on|off · /ime on|off). Nothing was changed.`;
   if (assignments.length > 1) {
     return { kind: "usage", command, text: hint };
   }
@@ -470,6 +524,9 @@ function resolveTuiConfigAssignment(trimmed: string): TuiSlashAction | undefined
       return lower === "vim" ? { kind: "vim", mode: "on" } : lower === "default" ? { kind: "vim", mode: "off" } : { kind: "usage", command, text: hint };
     case "verbose":
       return onOff !== undefined ? { kind: "verbosity", mode: onOff === "on" ? "verbose" : "compact" } : { kind: "usage", command, text: hint };
+    case "hardwarecursor":
+    case "ime":
+      return onOff !== undefined ? { kind: "hardwareCursor", mode: onOff } : { kind: "usage", command, text: hint };
     default:
       return { kind: "usage", command, text: `${command}: raw takes on or off — ${command} raw=on · /raw on · /raw off. Nothing was changed.` }; // on/off: the App's /raw parser (transcript-source parsePagerCommand) runs them first
   }
@@ -492,7 +549,13 @@ const TUI_ARGUMENT_HINTS: Readonly<Record<string, string>> = {
   "/cls": "/cls (no arguments)",
   "/society-mode": "/society-mode [elastic|on|auto|off|status|last]",
   "/verbose": "/verbose [compact|verbose|status]",
+  "/steps": "/steps [failed|<number>|<words to find>]",
+  "/focus": "/focus [on|off|status]",
+  "/message-box": "/message-box [on|off|status]",
+  "/scroll-speed": "/scroll-speed [1-10|usual|status]",
+  "/editor": "/editor [cursor|vscode|zed|vim|none]",
   "/access": "/access [on|off|status]",
+  "/ime": "/ime [on|off|status]",
   "/society-config": "/society-config [depth <0-4>|agents <n>]",
   "/memory": "/memory [search <query>|ops <id>|conflicts|conflict policy]",
 };
@@ -553,6 +616,16 @@ function tuiNativeJsonReceipt(trimmed: string, token: string): TuiSlashAction | 
 }
 
 export function resolveTuiSlash(line: string): TuiSlashAction {
+  if (isOwnSlashCommand(line)) {
+    return { kind: "passthrough", text: line.trim() };
+  }
+  const builtin = builtinSlashLine(line);
+  const action = resolveBuiltinTuiSlash(builtin ?? line);
+  // The session's registry reads the prefix too, so that it does not take the person's own command.
+  return builtin !== undefined && action.kind === "passthrough" ? { kind: "passthrough", text: line.trim() } : action;
+}
+
+function resolveBuiltinTuiSlash(line: string): TuiSlashAction {
   const trimmed = normalizeCompetitorAlias(line);
   if (trimmed === ":q") {
     return { kind: "exit" };
@@ -580,7 +653,7 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
         return {
           kind: "usage",
           command: "/forget",
-          text: "/forget <query> [--yes] | /forget confirm | /forget cancel | /forget undo — previews exact /recall matches and asks before erasing; --yes skips confirmation; /forget undo restores the last forget."
+          text: "/forget <query> [--yes] | /forget confirm | /forget cancel | /forget undo — shows the saved facts that have all of these words and asks before erasing; --yes skips confirmation; /forget undo restores the last forget."
         };
       }
       const hasArgs = parts.length > 1;
@@ -605,7 +678,7 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
     // D12 — `/eff` is the natural short form of `/effort`; `/evidence` is the first-class concept whose real
     // path is `/release evidence`. Both used to dead-end; route them to the real backend command.
     case "/eff":
-      return { kind: "passthrough", text: trimmed.replace(/^\/eff\b/, "/effort") };
+      return resolveTuiSlash(trimmed.replace(/^\/eff\b/, "/effort"));
     case "/evidence":
       return { kind: "passthrough", text: trimmed.replace(/^\/evidence\b/, "/release evidence") };
     // W1-11 — the setup WIZARD answers only to setup-named commands. `/tour` is intentionally NOT
@@ -661,7 +734,18 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
       const words = slashArgWords(trimmed);
       return words.length === 1 && words[0]!.toLowerCase() === "live" ? { kind: "passthrough", text: trimmed } : { kind: "sessions" };
     }
-    case "/resume":
+    case "/permissions":
+      // Only the receipts for scripts and the saved answers go on; any other word ("/permissions full") means the list.
+      return /\s(?:--|(?:status|queue|grants|rules|revoke)(?:\s|$))/iu.test(trimmed)
+        ? { kind: "passthrough", text: trimmed }
+        : { kind: "permissions", text: trimmed };
+    case "/fast":
+      return !/\s/u.test(trimmed) ? { kind: "speed", text: trimmed } : { kind: "passthrough", text: trimmed };
+    case "/effort":
+      return !/\s/u.test(trimmed) ? { kind: "effort", text: trimmed } : { kind: "passthrough", text: trimmed };
+    case "/manage":
+      return slashArgWords(trimmed).length === 0 ? { kind: "manage" } : usageAction("/manage", trimmed);
+    case "/history": case "/transcript": return readChatAction(trimmed); case "/resume":
     case "/continue": {
       // Finding 25 — the advertised `/resume <n|session-id>` form must work here too. It used to pass
       // through to the backend, which switched the live session and replaced the model history while
@@ -679,22 +763,19 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
         }
         return token === "/continue" ? { kind: "continueTurn" } : { kind: "sessions" };
       }
-      if (words.length > 1) {
-        return usageAction(token, trimmed);
-      }
-      return hasReceiptFlag(trimmed)
-        ? { kind: "resumeSession", target: words[0]!, json: true }
-        : { kind: "resumeSession", target: words[0]! };
+      // The name of a chat can have blanks. Whether there is one of this name only the list knows.
+      const target = behindCommand(trimmed);
+      return hasReceiptFlag(trimmed) ? { kind: "resumeSession", target, json: true } : { kind: "resumeSession", target };
     }
     case "/rewind":
     case "/checkpoint": {
-      // `/rewind [turns] [--conversation|--files|--both] [--dry-run] [--json]`
+      // `/rewind [turns] [--conversation|--files|--both] [--include-unscoped] [--dry-run] [--yes] [--json]`
       // Mutating forms that rewrite conversation history (`bare`, `--both`, `--conversation`) take
       // `transcriptRewrite` so the App applies the mid-turn busy guard AND reloads the visible
       // transcript on settle. `--files` (without `--dry-run`) mutates disk files without truncating
       // conversation history, so it passes through and is busy-guarded by `sessionMutatingBackendSlash`.
       // `--dry-run` is read-only and invalid forms keep the backend's own argument error (SC-001).
-      const words = slashArgWords(trimmed);
+      const words = slashArgWords(trimmed).filter((word) => word !== "--yes" && word !== "--include-unscoped");
       let seenCount = false;
       let mode: "conversation" | "files" | "both" | undefined;
       let dryRun = false;
@@ -744,7 +825,7 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
     }
     case "/keys":
     case "/keybindings":
-      return noArgumentAction(token, trimmed, { kind: "keys" });
+      return slashArgWords(trimmed)[0]?.toLowerCase() === "all" ? { kind: "keys", all: true } : noArgumentAction(token, trimmed, { kind: "keys" });
     case "/keymap": {
       // K1 — bare `/keymap` keeps its historical alias (the keys card); with args it configures
       // rebinding: `/keymap list | set <action> <key> | reset [action]`; `/keymap vim|default` switches vim keys.
@@ -754,6 +835,11 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
     case "/vim": {
       const mode = parseSwitchArgument(trimmed);
       return mode !== undefined ? { kind: "vim", mode } : usageAction("/vim", trimmed);
+    }
+    case "/ime":
+    case "/hardware-cursor": {
+      const mode = parseSwitchArgument(trimmed);
+      return mode !== undefined ? { kind: "hardwareCursor", mode } : usageAction("/ime", trimmed);
     }
     case "/motion":
     case "/animation": {
@@ -785,6 +871,31 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
       if (SWITCH_STATUS_WORDS.has(arg)) return { kind: "verbosityStatus" };
       return usageAction("/verbose", trimmed);
     }
+    case "/steps":
+      return { kind: "steps", args: trimmed.slice("/steps".length).trim() };
+    case "/focus": {
+      const mode = parseSwitchArgument(trimmed);
+      return mode !== undefined ? { kind: "focus", mode } : usageAction("/focus", trimmed);
+    }
+    case "/search":
+    case "/find": {
+      const words = slashArgTail(trimmed);
+      return /(?:^|\s)--/u.test(words) ? { kind: "passthrough", text: trimmed } : { kind: "find", words, text: trimmed };
+    }
+    case "/message-box": {
+      const mode = parseSwitchArgument(trimmed);
+      return mode !== undefined ? { kind: "messageBox", mode } : usageAction("/message-box", trimmed);
+    }
+    case "/scroll-speed": {
+      if (hasReceiptFlag(trimmed)) return { kind: "passthrough", text: trimmed };
+      const words = slashArgWords(trimmed);
+      const word = words[0]?.toLowerCase();
+      if (word === undefined) return { kind: "scrollSpeed" };
+      const speed = word === "usual" || word === "status" ? word : /^\d{1,2}$/u.test(word) ? scrollSpeedIn(Number(word)) : undefined;
+      return speed === undefined || words.length > 1 ? usageAction("/scroll-speed", trimmed) : { kind: "scrollSpeed", speed };
+    }
+    case "/editor":
+      return { kind: "editor", name: slashArgTail(trimmed).toLowerCase() };
     // NOTE: the bare `/society` is a REAL backend command (form/optimize/schedule-plan receipts) and is
     // intentionally NOT intercepted here — it must keep routing through the slash registry. `/society-mode`
     // is the distinct TUI-native toggle that routes whole chat turns THROUGH the live society.
@@ -818,6 +929,10 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
       if (target === undefined) return { kind: "talk" };
       const message = talkMessageOf(trimmed);
       return message.length > 0 ? { kind: "talk", target, message } : { kind: "talk", target };
+    }
+    case "/team": {
+      const job = slashArgTail(trimmed), word = teamWordOf(job);
+      return word === undefined ? { kind: "team", job } : word === "show" ? { kind: "team" } : { kind: "team", word };
     }
     case "/processes":
     case "/ps":
@@ -919,7 +1034,8 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
       }
       return words.length > 0 ? { kind: "login", requested: words.join(" ") } : { kind: "login" };
     }
-    case "/logout": {
+    case "/logout":
+    case "/signout": {
       if (hasReceiptFlag(trimmed)) return { kind: "passthrough", text: trimmed };
       const words = slashArgWords(trimmed);
       return words.length > 0 ? { kind: "logout", requested: words.join(" ") } : { kind: "logout" };
@@ -952,8 +1068,8 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
     // Every spelling of this command now reaches the one native handler and its refusal (and the
     // backend refuses them too, with the same words).
     case "/permission-mode": {
-      // `/mode` (no arg) → SHOW the posture (the palette usage and the backend twin both read it that
-      // way — it used to cycle, so checking the mode changed it); `/mode cycle` steps it like Shift+Tab;
+      // `/mode` (no arg) → the list of levels with the one of now marked, or the level in words where there is no
+      // list; it never changes it. `/mode cycle` steps it like Shift+Tab;
       // `/mode <name>` → set that posture.
       const target = slashArgTail(trimmed).toLowerCase();
       return target.length > 0 ? { kind: "mode", target } : { kind: "mode" };
@@ -968,6 +1084,10 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
       if (intent.kind === "set") return { kind: "browserMode", target: intent.autonomy };
       return { kind: "browserMode", target: intent.kind === "toggle" ? "toggle" : "status" };
     }
+    case "/secret": {
+      const envVar = trimmed.split(/\s+/u)[1];
+      return envVar !== undefined && envVar.length > 0 ? { kind: "secret", envVar } : { kind: "usage", command: "/secret", text: "/secret needs a variable name — usage: /secret <ENV_VAR>" };
+    }
     case "/mcp": {
       // ONLY `/mcp add …` is TUI-native (a REAL config write via controller.addMcpServer). Every other
       // `/mcp …` (list/get/reconnect/enable/disable) is receipt-only and keeps routing to the backend
@@ -980,11 +1100,21 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
       if (parts[1]?.toLowerCase() === "key" && parts[2] !== undefined && parts[2].length > 0) {
         return { kind: "mcpKey", envVar: parts[2] };
       }
+      // `/mcp tools <name>` opens the live per-tool checklist. JSON stays on the
+      // receipt-only backend surface; a missing name is likewise left for its usage response.
+      if (parts[1]?.toLowerCase() === "tools" && !hasReceiptFlag(trimmed)) {
+        const target = parts.slice(2).find((part) => !part.startsWith("--"))?.trim();
+        if (target !== undefined && target.length > 0) return { kind: "mcpTools", target };
+      }
       // `/mcp reconnect [name]` — MCP.4: load a configured server's tools into THIS session (no restart). A real
       // in-session re-bridge via controller.reconnectMcp (was: receipt-only). No name = every not-yet-loaded server.
       if (parts[1]?.toLowerCase() === "reconnect") {
         const target = parts[2]?.trim();
         return target !== undefined && target.length > 0 ? { kind: "mcpReconnect", target } : { kind: "mcpReconnect" };
+      }
+      // Surface admission is explicit: a changed tool/prompt response is never silently trusted.
+      if (parts[1]?.toLowerCase() === "trust" && parts[2] !== undefined && parts[2].length > 0) {
+        return { kind: "mcpTrust", target: parts[2] };
       }
       // W1-08 — `/mcp enable|disable <name>`: a REAL live toggle (config kept either way) — disable
       // unloads the server's bridged tools from this session, enable hot re-bridges them (no restart).
@@ -1029,14 +1159,37 @@ export function resolveTuiSlash(line: string): TuiSlashAction {
     case "/settings":
       return resolveTuiConfigAssignment(trimmed) ?? { kind: "passthrough", text: trimmed };
     case "/undo": {
-      const words = slashArgWords(trimmed);
-      if (words.length === 0) return { kind: "undo" };
-      if (words.every((w) => w === "--json")) return { kind: "passthrough", text: trimmed };
-      return usageAction("/undo", trimmed);
+      const tail = slashArgTail(trimmed);
+      if (tail.length === 0) return { kind: "undo" };
+      if (tail === "--json") return { kind: "passthrough", text: trimmed };
+      let rest = tail;
+      let force = false;
+      while (rest.startsWith("--force") && (rest.length === 7 || /\s/u.test(rest[7]!))) {
+        force = true;
+        rest = rest.slice(7).trimStart();
+      }
+      if (rest.length === 0) return force ? { kind: "undo", force: true } : { kind: "undo" };
+      if (/\s--force$/u.test(rest)) {
+        const before = rest.replace(/\s+--force$/u, "").trimEnd();
+        if (before.length > 0) {
+          force = true;
+          rest = before;
+        }
+      }
+      const isQuoted =
+        (rest.startsWith('"') && rest.endsWith('"') && rest.length >= 2) ||
+        (rest.startsWith("'") && rest.endsWith("'") && rest.length >= 2);
+      if (!isQuoted && (rest.startsWith("-") || /\s--/u.test(rest))) {
+        return usageAction("/undo", trimmed);
+      }
+      const file = isQuoted ? rest.slice(1, -1).trim() : rest.trim();
+      if (file.length === 0 || (!isQuoted && file.startsWith("-"))) return usageAction("/undo", trimmed);
+      return { kind: "undo", ...(force ? { force: true as const } : {}), file };
     }
     case "/redo": {
       const words = slashArgWords(trimmed);
       if (words.length === 0) return { kind: "redo" };
+      if (words.every((w) => w === "--force")) return { kind: "redo", force: true };
       if (words.every((w) => w === "--json")) return { kind: "passthrough", text: trimmed };
       return usageAction("/redo", trimmed);
     }
@@ -1067,8 +1220,28 @@ export interface TuiSubmitHandlers {
   readonly verbosity: (mode: "toggle" | "compact" | "verbose") => void;
   /** `/verbose status` (or a bare `--json`): report the output mode — never change it. */
   readonly verbosityStatus?: () => void;
+  /** `/steps [failed | <number> | <words>]`: the list of all steps. */
+  readonly steps?: (args: string) => void;
+  /** `/message-box [on|off|status]`: the message box stays at the bottom while the chat scrolls. */
+  readonly messageBox?: (mode: TuiSwitchCommandMode) => void;
+  /** `/scroll-speed [1-10|usual|status]`: how far the chat goes for a step of the wheel. */
+  readonly scrollSpeed?: (speed: number | "usual" | "status" | undefined) => void;
+  /** `/editor [<name>]`: where code opens. */
+  readonly editor?: (name: string) => void;
+  /** Opens the search in the chat, with these words in it. False: it is not here, and the backend lists the messages. */
+  readonly find?: (words: string) => boolean;
+  /** `/focus [on|off|status]`: keep the latest answer and important receipts in view. */
+  readonly focus?: (mode: TuiSwitchCommandMode) => void;
   /** Open the session resume picker. */
   readonly sessions: () => void;
+  /** Open the common resource manager. Optional for older hosts that do not expose it. */
+  readonly manage?: () => void;
+  /** Open the list of permission levels. Absent, where no level can be set: what the command says in the chat. */
+  readonly permissions?: (() => void) | undefined;
+  /** Opens the card "Speed"; without it `/fast` goes to the backend as typed. */
+  readonly speed?: (() => void) | undefined;
+  /** Opens the levels of thinking; without it `/effort` goes to the backend as typed. */
+  readonly effort?: (() => void) | undefined;
   /**
    * Typed `/resume <n|session-id>` / `/continue <id>`: resolve the target and resume it through the
    * picker's path (switch + transcript reload). Optional: absent ⇒ the line goes to `backendSlash`.
@@ -1082,7 +1255,7 @@ export interface TuiSubmitHandlers {
   /** A one-line usage hint for an argument the command does not take. Optional: absent ⇒ inert. */
   readonly usage?: (command: string, text: string) => void;
   /** `/continue`: resume a just-cancelled turn if one is pending, else fall back to the session picker. */
-  readonly continueTurn: () => void;
+  readonly continueTurn: () => void; /** The reader of the whole chat, at the newest place of `word` when one was named. */ readonly readChat?: (word?: string) => void;
   /** Switch theme (no name → show current + options). */
   readonly theme: (name?: string) => void;
   /**
@@ -1094,11 +1267,14 @@ export interface TuiSubmitHandlers {
   /** Switch busy-spinner style (no name → show options). */
   readonly indicator: (name?: string) => void;
   /** Show the keybinding reference. */
-  readonly keys: () => void;
+  /** The keys most people need; `all`: every key there is. */
+  readonly keys: (all?: boolean) => void;
   /** K2 — `/vim [on|off|status]`: set, toggle, or report composer vim mode. Optional: absent ⇒ inert. */
   readonly vim?: (mode: TuiSwitchCommandMode) => void;
   /** W2-12 — `/motion [full|reduced|off]`: set the animation motion level (no arg shows current + options). */
   readonly motion?: (level?: string) => void;
+  /** `/ime [on|off|status]`: keep the terminal cursor at the composer caret for IME candidates; default is on. */
+  readonly hardwareCursor?: (mode: TuiSwitchCommandMode) => void;
   /**
    * W2-12 — `/access on|off`: atomically set (on) / restore (off) the accessibility profile — motion,
    * theme, skin, spinner, and notification narrowing — persisted with one `(saved)` receipt. Optional
@@ -1117,6 +1293,8 @@ export interface TuiSubmitHandlers {
   readonly talk: (target?: string, message?: string) => void;
   /** Open the running-process / task manager (Phase U). */
   readonly processes: () => void;
+  /** Opens the team board; with a job, asks Omega for a team. */
+  readonly team: (job?: string, word?: TeamWord) => void;
   /** Show what Omega remembers about the user (R14) — the governed-memory differentiator, made inspectable. */
   readonly memory: () => void;
   /** `/recall <query>` / `/memory search <query>` — search the same project table `/memory` lists. */
@@ -1155,6 +1333,10 @@ export interface TuiSubmitHandlers {
   readonly mcpAdd: (argv: readonly string[]) => void;
   /** MCP.4 — `/mcp reconnect [name]`: load a configured server's tools into THIS session (no restart). */
   readonly mcpReconnect: (target: string | undefined) => void;
+  /** Open the per-tool MCP selection checklist for one configured server. */
+  readonly mcpTools?: (target: string) => void;
+  /** Admit a changed MCP response surface and re-bridge its server. */
+  readonly mcpTrust?: (target: string) => void;
   /**
    * W1-08 — `/mcp enable|disable <name>`: flip the server's `enabled` config flag (kept, never removed)
    * and apply it to THIS session (disable unloads its tools live; enable hot re-bridges). Optional like
@@ -1163,6 +1345,8 @@ export interface TuiSubmitHandlers {
   readonly mcpToggle?: (enable: boolean, target: string) => void;
   /** Phase MCP 3b — `/mcp key <ENV_VAR>`: open the masked overlay to store a server secret. */
   readonly mcpKey: (envVar: string) => void;
+  /** `/secret <ENV_VAR>`: open the masked overlay and make the named value available to this chat's shell. */
+  readonly secret?: (envVar: string) => void;
   /** Phase V — `/schedule …`: create/list/cancel a locally-scheduled prompt. */
   readonly schedule: (argv: readonly string[], rawArgs?: string) => void;
   /** Phase IMPORT — `/import [hermes|openclaw]`: preview importable config from another agent CLI. */
@@ -1170,10 +1354,10 @@ export interface TuiSubmitHandlers {
   /** UI-G4 — `/diff [--staged|--base [ref]|--commit <ref>]`: render the working-tree diff into the transcript. */
   readonly diff: (argv: readonly string[]) => void;
   /** UI-G1 — `/undo` / `/redo`: revert / re-apply the last turn's file changes. */
-  readonly undo: () => void;
+  readonly undo: (force?: boolean, file?: string) => void;
   /** TUI-B08 — `/trust` (open the trust card) and `/trust reset` (forget a saved `trusted`). Absent ⇒ inert. */
   readonly trust?: (reset: boolean) => void;
-  readonly redo: () => void;
+  readonly redo: (force?: boolean) => void;
   /** A backend slash command (starts with "/") → route to the real registry bridge. */
   readonly backendSlash: (command: string) => void;
   /** A plain task → the model. */
@@ -1200,7 +1384,30 @@ export function routeChatSubmit(line: string, handlers: TuiSubmitHandlers): TuiS
     case "interrupt": handlers.interrupt(); return "interrupt";
     case "verbosity": handlers.verbosity(action.mode); return "verbosity";
     case "verbosityStatus": handlers.verbosityStatus?.(); return "verbosityStatus";
+    case "steps": handlers.steps?.(action.args); return "steps";
+    case "focus": handlers.focus?.(action.mode); return "focus";
+    case "messageBox": handlers.messageBox?.(action.mode); return "messageBox";
+    case "scrollSpeed": handlers.scrollSpeed?.(action.speed); return "scrollSpeed";
+    case "editor": handlers.editor?.(action.name); return "editor";
+    case "find":
+      if (handlers.find?.(action.words) === true) return "find";
+      handlers.backendSlash(action.text);
+      return "passthrough";
     case "sessions": handlers.sessions(); return "sessions";
+    case "manage": handlers.manage?.(); return "manage";
+    case "permissions": {
+      const openList = ownField(handlers, "permissions");
+      if (openList !== undefined) openList();
+      else handlers.backendSlash(action.text);
+      return "permissions";
+    }
+    case "speed":
+    case "effort": {
+      const openCard = ownField(handlers, action.kind);
+      if (openCard !== undefined) openCard();
+      else handlers.backendSlash(action.text);
+      return action.kind;
+    }
     case "resumeSession": {
       if (handlers.resumeSession === undefined) {
         handlers.backendSlash(`/resume ${action.target}${action.json === true ? " --json" : ""}`);
@@ -1218,12 +1425,13 @@ export function routeChatSubmit(line: string, handlers: TuiSubmitHandlers): TuiS
       return "transcriptRewrite";
     }
     case "usage": handlers.usage?.(action.command, action.text); return "usage";
-    case "continueTurn": handlers.continueTurn(); return "continueTurn";
+    case "continueTurn": handlers.continueTurn(); return "continueTurn"; case "readChat": if (handlers.readChat === undefined) handlers.backendSlash(line); else handlers.readChat(action.word); return "readChat";
     case "theme": handlers.theme(action.name); return "theme";
     case "skin": handlers.skin?.(action.name); return "skin";
     case "indicator": handlers.indicator(action.name); return "indicator";
-    case "keys": handlers.keys(); return "keys";
+    case "keys": handlers.keys(action.all === true); return "keys";
     case "vim": handlers.vim?.(action.mode); return "vim";
+    case "hardwareCursor": handlers.hardwareCursor?.(action.mode); return "hardwareCursor";
     case "motion": handlers.motion?.(action.level); return "motion";
     case "access": handlers.access?.(action.on); return "access";
     case "accessStatus": handlers.accessStatus?.(); return "accessStatus";
@@ -1234,7 +1442,13 @@ export function routeChatSubmit(line: string, handlers: TuiSubmitHandlers): TuiS
       if (action.message !== undefined) handlers.talk(action.target, action.message);
       else handlers.talk(action.target);
       return "talk";
-    case "mode": handlers.mode(action.target); return "mode";
+    case "mode": {
+      // Only without a word: every word, the refused ones too, goes to the one native handler.
+      const openList = action.target === undefined ? ownField(handlers, "permissions") : undefined;
+      if (openList !== undefined) openList();
+      else handlers.mode(action.target);
+      return "mode";
+    }
     case "browserMode": handlers.browserMode(action.target); return "browserMode";
     case "login": if (action.requested !== undefined) { handlers.login(action.requested); } else { handlers.login(); } return "login";
     case "logout": handlers.logout?.(action.requested); return "logout";
@@ -1245,15 +1459,19 @@ export function routeChatSubmit(line: string, handlers: TuiSubmitHandlers): TuiS
     case "modelRegistry": if (handlers.modelRegistry !== undefined) { handlers.modelRegistry(action.argv); } else { handlers.backendSlash(`/${action.argv[0] === "models" ? "model" : "provider"} ${action.argv.slice(1).join(" ")}`); } return "modelRegistry";
     case "mcpAdd": handlers.mcpAdd(action.argv); return "mcpAdd";
     case "mcpReconnect": handlers.mcpReconnect(action.target); return "mcpReconnect";
+    case "mcpTools": if (handlers.mcpTools !== undefined) handlers.mcpTools(action.target); else handlers.backendSlash(`/mcp tools ${action.target}`); return "mcpTools";
+    case "mcpTrust": handlers.mcpTrust?.(action.target); return "mcpTrust";
     case "mcpToggle": handlers.mcpToggle?.(action.enable, action.target); return "mcpToggle";
     case "mcpKey": handlers.mcpKey(action.envVar); return "mcpKey";
+    case "secret": handlers.secret?.(action.envVar); return "secret";
     case "schedule": handlers.schedule(action.argv, action.rawArgs); return "schedule";
     case "import": handlers.importConfig(action.tool); return "import";
     case "diff": handlers.diff(action.argv); return "diff";
-    case "undo": handlers.undo(); return "undo";
+    case "undo": handlers.undo(action.force === true, action.file); return "undo";
     case "trust": handlers.trust?.(action.reset === true); return "trust";
-    case "redo": handlers.redo(); return "redo";
+    case "redo": handlers.redo(action.force === true); return "redo";
     case "processes": handlers.processes(); return "processes";
+    case "team": handlers.team(action.job, action.word); return "team";
     case "memory": handlers.memory(); return "memory";
     case "memorySearch": handlers.memorySearch(action.query); return "memorySearch";
     case "remember": handlers.remember(action.fact); return "remember";
@@ -1314,6 +1532,12 @@ export async function maintainerSlashTokens(): Promise<readonly string[]> {
  * swapped for the listed `/profiles` it prefixes, and none of them shows "No command". Lazy + cached.
  */
 let cachedUnlistedTokens: readonly string[] | undefined;
+/** Built-in names the catalog does not carry. A test compares them with the names the chat registers. */
+const NAMES_OUTSIDE_THE_CATALOG: readonly string[] = [
+  "/add-repo", "/allowed-tools", "/bashes", "/checkpoint", "/continue-fresh", "/fresh-start", "/lang", "/locale",
+  "/project-instructions", "/remotes", "/repo-add", "/reset", "/restart-chat", "/retry-start", "/tree", "/webhooks",
+  "/whatsnew",
+];
 export async function unlistedSlashTokens(): Promise<readonly string[]> {
   if (cachedUnlistedTokens !== undefined) {
     return cachedUnlistedTokens;
@@ -1323,8 +1547,65 @@ export async function unlistedSlashTokens(): Promise<readonly string[]> {
   const hidden = createExternalPlatformSlashCommands({} as never)
     .filter((command) => command.hidden === true)
     .flatMap((command) => [command.name, ...(command.aliases ?? [])]);
-  cachedUnlistedTokens = [...new Set([...(await maintainerSlashTokens()), ...hidden.map((token) => token.toLowerCase())])].sort();
+  // The commands that need a hosted backend answer too, with the reason why they do not run here.
+  const { hostedBackendUnavailableTokens } = await import("../command-palette.js");
+  cachedUnlistedTokens = [...new Set([
+    ...(await maintainerSlashTokens()),
+    ...hidden.map((token) => token.toLowerCase()),
+    ...hostedBackendUnavailableTokens(),
+    ...NAMES_OUTSIDE_THE_CATALOG,
+  ])].sort();
   return cachedUnlistedTokens;
+}
+
+/**
+ * Convert the registry's trusted workspace extensions into TUI metadata. The registry keeps these commands
+ * namespaced (`/user:<name>`), so a picker selection always routes back to the same backend command.
+ */
+export function projectSlashCommandEntriesFromSpecs(specs: readonly ExtensionCommandSpec[]): readonly TuiSlashCommandInfo[] {
+  return specs.map((spec) => ({
+    name: spec.name,
+    summary: spec.summary,
+    source: "project",
+    usage: spec.effect.usage ?? `${spec.name} [args]`,
+    acceptsArgs: true,
+    category: "extension",
+    categoryLabel: "Project commands",
+    turnEffect: "model-turn",
+    effectLabel: CHAT_COMMAND_TURN_EFFECT_LABELS["model-turn"],
+    safetyLabel: "project prompt",
+  }));
+}
+
+/** The list with the person's own commands: a built-in that has the name of one is listed as `/omega:<name>`. */
+export function withOwnSlashCommands(
+  entries: readonly TuiSlashCommandInfo[],
+  own: readonly OwnSlashCommand[],
+): readonly TuiSlashCommandInfo[] {
+  if (own.length === 0) return entries;
+  const owned = new Set(own.map(({ name }) => name));
+  const builtins = entries.filter((entry) => entry.isAlias !== true || !owned.has(entry.name)).map((entry): TuiSlashCommandInfo => {
+    const aliases = entry.aliases?.filter((alias) => !owned.has(alias));
+    const rest = { ...entry, ...(aliases !== undefined ? { aliases } : {}) };
+    if (!owned.has(entry.name)) return rest;
+    const name = `${BUILTIN_SLASH_PREFIX}${entry.name.slice(1)}`;
+    return { ...rest, name, builtinName: entry.name, summary: `Omega · ${entry.summary}`, ...(entry.menuText !== undefined ? { menuText: `Omega · ${entry.menuText}` } : {}), usage: (entry.usage ?? entry.name).replaceAll(entry.name, name) };
+  });
+  return [...builtins, ...own.map(({ name, summary, kind }): TuiSlashCommandInfo => {
+    const turnEffect = kind === "skill" ? "model-turn" : "model-workflow";
+    return {
+      name,
+      summary: SLASH_NAMES_FOR_A_SECRET.has(name) ? `yours, not Omega's secret field · ${summary}` : summary,
+      source: "own",
+      usage: `${name} [args]`,
+      acceptsArgs: true,
+      category: "extension",
+      categoryLabel: "Your commands",
+      turnEffect,
+      effectLabel: CHAT_COMMAND_TURN_EFFECT_LABELS[turnEffect],
+      safetyLabel: CHAT_COMMAND_TURN_EFFECT_SAFETY_LABELS[turnEffect],
+    };
+  })];
 }
 
 /** All slash commands as {name, summary} — native + the full backend palette. Lazy + cached. */
@@ -1409,7 +1690,12 @@ export async function allSlashCommandEntries(): Promise<readonly TuiSlashCommand
   } catch {
     // native-only fallback
   }
-  cachedCommandEntries = [...entries.values()].sort((a, b) => a.name.localeCompare(b.name));
+  cachedCommandEntries = [...entries.values()]
+    .map((entry): TuiSlashCommandInfo => {
+      const menuText = entry.isAlias === true ? undefined : slashMenuSentence(entry.name);
+      return menuText === undefined ? entry : { ...entry, menuText };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
   return cachedCommandEntries;
 }
 
@@ -1484,7 +1770,7 @@ function tuiNativeCommandCategory(name: string): ChatCommandCategory {
   if (["/onboard", "/login", "/logout", "/credits"].includes(name)) {
     return "setup";
   }
-  if (["/workflow", "/society-mode", "/talk", "/society-config", "/processes", "/schedule", "/import", "/diff", "/undo", "/redo"].includes(name)) {
+  if (["/workflow", "/society-mode", "/talk", "/society-config", "/team", "/processes", "/schedule", "/import", "/diff", "/undo", "/redo"].includes(name)) {
     return "workflow";
   }
   if (["/memory", "/recall", "/remember", "/forget", "/dream", "/evolve", "/trajectdb", "/skills"].includes(name)) {
@@ -1493,10 +1779,10 @@ function tuiNativeCommandCategory(name: string): ChatCommandCategory {
   if (["/sessions", "/resume", "/continue", "/new", "/clear", "/overview", "/exit"].includes(name)) {
     return "session";
   }
-  if (["/theme", "/skin", "/indicator", "/keys", "/vim", "/keymap", "/mode", "/verbose", "/motion", "/access", "/features"].includes(name)) {
+  if (["/theme", "/skin", "/indicator", "/keys", "/vim", "/ime", "/hardware-cursor", "/keymap", "/mode", "/verbose", "/motion", "/access", "/features"].includes(name)) {
     return "operator";
   }
-  if (name === "/mcp" || name === "/tools") {
+  if (name === "/mcp" || name === "/tools" || name === "/secret") {
     return "capabilities";
   }
   return "core";
@@ -1548,14 +1834,21 @@ function tuiNativeUsage(name: string): string {
       return `/motion ${MOTION_LEVELS.join("|")}`;
     case "/access":
       return "/access on | off";
+    case "/ime":
+    case "/hardware-cursor":
+      return "/ime on | off | status";
     case "/mcp":
-      return "/mcp add <name> <command...> | /mcp key <ENV_VAR> | /mcp reconnect [name] | /mcp enable|disable <name>";
+      return "/mcp add <name> <command...> | /mcp tools <name> | /mcp key <ENV_VAR> | /mcp reconnect [name] | /mcp trust <name>|--reset | /mcp enable|disable <name>";
+    case "/secret":
+      return "/secret <ENV_VAR>";
     case "/schedule":
       return "/schedule in 5m <prompt> | every 1h <prompt> | list | cancel <id>";
     case "/import":
       return "/import [hermes|openclaw] [apply]";
     case "/diff":
       return "/diff [--staged|--base <ref>]";
+    case "/team":
+      return "/team | /team <job> | /team stop";
     default:
       return name;
   }
@@ -1585,68 +1878,32 @@ function tuiNativeAcceptsArgs(name: string): boolean {
     "/motion",
     "/access",
     "/mcp",
+    "/secret",
     "/schedule",
     "/import",
     "/diff",
   ].includes(name);
 }
 
-/** The layered TUI /help: one screen of common tasks. The full catalog stays behind `/help all`. */
-const TUI_HELP_SECTIONS: readonly { readonly title: string; readonly commands: readonly { readonly name: string; readonly hint: string }[] }[] = [
-  {
-    title: "Start",
-    commands: [
-      { name: "/new", hint: "start a fresh chat" },
-      { name: "/resume", hint: "pick up a past conversation" },
-      { name: "/model", hint: "choose which AI model to use" },
-      { name: "/login", hint: "connect an AI provider (sign in or paste a key)" },
-    ],
-  },
-  {
-    title: "Work with files & code",
-    commands: [
-      { name: "/add <path>", hint: "share a file or folder with the chat" },
-      { name: "/diff", hint: "see what files were changed" },
-      { name: "/undo", hint: "undo the file changes from the last reply" },
-    ],
-  },
-  {
-    title: "Agents & apps",
-    commands: [
-      { name: "/agents", hint: "see agents working for you in the background" },
-      { name: "/connect", hint: "connect apps and tools" },
-      { name: "/memory", hint: "project memory — /recall <q> searches · /remember <fact>" },
-    ],
-  },
-  {
-    title: "Control",
-    commands: [
-      { name: "/stop", hint: "stop the current response" },
-      { name: "/settings", hint: "show effective settings" },
-      { name: "/exit", hint: "leave (your chat is saved)" },
-    ],
-  },
-];
+const ownGroup = (extra: readonly TuiSlashCommandInfo[], before = ""): HelpGroup | undefined => {
+  const own = extra.filter((entry) => entry.source === "project" && entry.isAlias !== true);
+  return own.length === 0
+    ? undefined
+    : { title: "Project commands", commands: own.map(({ name, summary }) => ({ name, wish: `${before}${summary}` })) };
+};
 
-/**
- * Render the /help body shown in the transcript: ≤22 lines of common tasks in plain words.
- * `extra` (the full catalog) is accepted for compatibility; the exhaustive listing lives at /help all.
- */
-export function renderTuiHelp(extra: readonly TuiSlashCommandInfo[] = []): string {
-  void extra;
-  const nameWidth = Math.max(...TUI_HELP_SECTIONS.flatMap((section) => section.commands.map((command) => command.name.length)));
-  return [
-    "Omega — chat that can read files, run code, and work in the background.",
-    "Just type what you want. Commands are optional shortcuts.",
-    "",
-    ...TUI_HELP_SECTIONS.flatMap((section) => [
-      section.title,
-      ...section.commands.map((command) => `  ${command.name.padEnd(nameWidth)}  ${command.hint}`),
-    ]),
-    "",
-    "More: /help all shows every command · /help <word> searches (e.g. /help git)",
-  ].join("\n");
+/** The groups of the `/help` list, with this project's own commands. */
+export function tuiHelpSections(extra: readonly TuiSlashCommandInfo[] = []): readonly HelpGroup[] {
+  const own = ownGroup(extra);
+  return [...HELP_GROUPS, ...(own === undefined ? [] : [own]), MORE_HELP];
 }
+
+/** Render the /help body shown in the transcript, including trusted project commands when present. */
+export function renderTuiHelp(extra: readonly TuiSlashCommandInfo[] = [], env: NodeJS.ProcessEnv = process.env): string {
+  const own = ownGroup(extra, "[project] ");
+  return helpText({ click: clickWords(env), ...(own === undefined ? {} : { own }) }).join("\n");
+}
+import { HELP_GROUPS, helpText, MORE_HELP, type HelpGroup } from "../help-groups.js";
 
 /**
  * OT-FIX-TUI-2 — `/clear <word>`: the words line mode's `/clear` takes (clear-surface.ts). No word or a
@@ -1675,13 +1932,14 @@ function keymapVimAction(argv: readonly string[]): TuiSlashAction | undefined {
 }
 
 /**
- * OT-FIX-TUI-2 — `/import <path>` (a first argument holding `/`, `.`, `\` or `~`) and `/import status` are
- * the line-mode `/import`: a workspace file loaded into the next prompt, or the Claude/Codex/AGENTS import
- * setup. They go to the backend as typed; they used to become a world import of a "tool" named like the path.
+ * OT-FIX-TUI-2 — `/import <path>` (a first argument holding `/`, `.`, `\` or `~`), `/import status` and
+ * `/import <claude|codex> memory` are the line-mode `/import`: a workspace file loaded into the next prompt, the
+ * Claude/Codex/AGENTS import setup, or their auto-memory. They go to the backend as typed; they used to become a world import of a "tool" named like the path.
  */
 function isLineModeImportArgument(words: readonly string[]): boolean {
   const first = words[0];
   if (first === undefined) return false;
+  if (words[1]?.toLowerCase() === "memory") return ["claude", "codex"].includes(first.toLowerCase());
   return /[.\/\\~]/.test(first) || (words.length === 1 && first.toLowerCase() === "status");
 }
 
@@ -1696,9 +1954,9 @@ function noArgumentAction(token: string, trimmed: string, action: TuiSlashAction
 }
 
 /** `/model …` and `/models …` verbs that edit the model registry overlay instead of opening the picker. */
-export const TUI_MODEL_REGISTRY_VERBS = ["add", "edit", "remove", "rm", "import", "hide", "unhide", "show", "validate", "compaction"] as const;
+export const TUI_MODEL_REGISTRY_VERBS = ["add", "edit", "remove", "rm", "import", "hide", "unhide", "show", "validate", "compaction", "pin", "unpin", "default"] as const;
 /** `/provider …` verbs (bare `/provider` lists). */
-export const TUI_PROVIDER_REGISTRY_VERBS = ["add", "list", "discover", "remove", "rm"] as const;
+export const TUI_PROVIDER_REGISTRY_VERBS = ["add", "list", "discover", "edit", "rotate", "default", "remove", "rm"] as const;
 
 /**
  * `/model add …`, `/models import …` and the rest of the registry verbs, and every `/provider …` form, as a
@@ -1709,10 +1967,29 @@ export function modelRegistrySlashAction(token: string, words: readonly string[]
   if (token === "/provider" || token === "/providers") {
     if (verb === undefined) return { kind: "modelRegistry", argv: ["providers", "list"] };
     if ((TUI_PROVIDER_REGISTRY_VERBS as readonly string[]).includes(verb)) return { kind: "modelRegistry", argv: ["providers", verb, ...words.slice(1)] };
-    return { kind: "usage", command: "/provider", text: "/provider add [--openai-compatible <base-url>] | /provider list | /provider discover <id> | /provider remove <id>" };
+    const [near] = closestProviderNames(verb, TUI_PROVIDER_REGISTRY_VERBS.map((name) => ({ name })), 1);
+    return { kind: "usage", command: "/provider", text: `${near === undefined ? "" : `did you mean /provider ${near}? `}/provider add [--openai-compatible <base-url>] | /provider list | /provider edit <id> | /provider rotate <id> | /provider default <provider> <accountId> | /provider discover <id> | /provider remove <id>` };
   }
+  if ((token === "/model" || token === "/models") && verb === "refresh" && words.length > 1)
+    return { kind: "modelRegistry", argv: ["models", verb, ...words.slice(1)] };
   if ((token === "/model" || token === "/models") && verb !== undefined && (TUI_MODEL_REGISTRY_VERBS as readonly string[]).includes(verb)) {
     return { kind: "modelRegistry", argv: ["models", verb, ...words.slice(1)] };
   }
   return undefined;
+}
+
+/** Every name and alias the chat registers, listed or not (lowercase). */
+export async function registeredSlashTokens(): Promise<readonly string[]> {
+  const [entries, unlisted] = await Promise.all([allSlashCommandEntries(), unlistedSlashTokens()]);
+  const listed = entries.flatMap((entry) => [entry.name, ...(entry.aliases ?? [])]);
+  return [...new Set([...listed, ...unlisted].map((name) => name.toLowerCase()))];
+}
+// Imported last so the lines above do not move.
+import { clickWords } from "./run-words.js"; import { teamWordOf, type TeamWord } from "./team-command.js";
+
+/** `/history` opens the reader. With an option it is the command that prints: `--json`, and `--all`, which looks in every chat. */
+function readChatAction(line: string): TuiSlashAction {
+  if (/\s--\S/u.test(line)) return { kind: "passthrough", text: line };
+  const word = behindCommand(line);
+  return word === "" ? { kind: "readChat" } : { kind: "readChat", word };
 }

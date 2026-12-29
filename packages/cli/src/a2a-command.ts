@@ -1,5 +1,6 @@
 import { createPublicKey, randomUUID, type KeyObject } from "node:crypto";
 import { A2A_COMMANDS, renderFamilyHelp } from "./family-command-lines.js";
+import { readStdinBounded } from "./stdin-input.js";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -1309,11 +1310,7 @@ function headersFromArgs(args: string[], flag = "--header"): Record<string, stri
 }
 
 async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  }
-  return Buffer.concat(chunks).toString("utf8");
+  return readStdinBounded(process.stdin);
 }
 
 function valueAfter(args: string[], flag: string): string | undefined {
@@ -1416,7 +1413,7 @@ function stringArrayField(value: Record<string, JsonValue>, key: string): string
 }
 
 async function readJsonFile(filePath: string): Promise<unknown> {
-  return JSON.parse(await readFile(filePath, "utf8")) as unknown;
+  return readJsonInput(filePath, "omega a2a");
 }
 
 async function writeJsonFile(outputPath: string, value: unknown): Promise<void> {
@@ -1712,3 +1709,6 @@ async function writeJsonText(outputPath: string, content: string): Promise<void>
     throw error;
   }
 }
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readJsonInput } from "./run-spec-file.js";

@@ -4,7 +4,9 @@ import path from "node:path";
 import type { McpClient, ToolDefinition } from "@omega/core";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ChatSlashRegistry, type ChatSlashCommand } from "../chat-slash-registry.js";
+import { addMcpServer, configuredServers } from "../mcp-command.js";
 import { createCapabilitySlashCommands, type ChatCapabilitySlashCommands } from "./capability-surface.js";
+import { McpSurfaceStore } from "./mcp-surface.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 
 const tempRoots: string[] = [];
@@ -457,6 +459,20 @@ describe("capability chat surface", () => {
     }
   });
 
+  it("takes /plugins list for /plugins, and refuses any other word", async () => {
+    const shown = async (line: string): Promise<string> => {
+      const { commands, out } = capabilityCommands();
+      await expect(dispatchCapabilityCommand(commands, line)).resolves.toBe(true);
+      return out.text();
+    };
+    expect(await shown("/plugins list")).toBe(await shown("/plugins"));
+    expect(await shown("  /plugins LIST  --json")).toBe(await shown("/plugins --json"));
+    expect(parseOnlyJsonLine(await shown("/plugins list --json"))).toHaveProperty("plugins");
+    for (const line of ["/plugins list all --json", "/plugins listed --json"]) {
+      expect(parseOnlyJsonLine(await shown(line))).toHaveProperty("commandError.reason", "invalid-arguments");
+    }
+  });
+
   it("annotates each /mcp list server with read-only auth-state (names + presence, never a value)", async () => {
     const { commands, out } = capabilityCommands();
     await expect(dispatchCapabilityCommand(commands, "/mcp list --json")).resolves.toBe(true);
@@ -467,6 +483,21 @@ describe("capability chat surface", () => {
     // the demo server needs no credentials → ready; the field is present + shaped (names only)
     expect(demo.auth.state).toBe("ready");
     expect(demo.auth.requiresEnv).toEqual([]);
+  });
+
+  it("does not say that a server needs a key that stands in its own settings", async () => {
+    const { commands, out } = capabilityCommands({
+      mcpServers: [
+        { name: "notion", command: "npx", args: ["-y", "@notionhq/notion-mcp-server"], env: { NOTION_TOKEN: "made-up" } },
+        { name: "shop", command: "shop-mcp", env: { SHOP_PIN: "1", SHOP_KEY: "" } },
+      ],
+      mcpToolNames: new Set(),
+      mcpDiagnostics: [],
+    });
+    await expect(dispatchCapabilityCommand(commands, "/mcp list --json")).resolves.toBe(true);
+    const { mcpList } = parseOnlyJsonLine(out.text()) as { mcpList: { servers: Array<{ auth: { state: string; missingEnv: string[] } }> } };
+    expect(mcpList.servers.map(({ auth }) => [auth.state, auth.missingEnv])).toEqual([["ready", []], ["needs-key", ["SHOP_KEY"]]]);
+    expect(out.text()).not.toContain("made-up");
   });
 
   it("uses catalog auth guidance for alias-named imported MCP servers", async () => {
@@ -635,23 +666,90 @@ describe("capability chat surface", () => {
     expect(missing?.mcpServer?.server).toBeUndefined();
   });
 
-  it("answers `/mcp add` with honest guidance (next-start, gated) — never a config write or args error", async () => {
-    const { commands, out } = capabilityCommands({ json: true });
-    await expect(dispatchCapabilityCommand(commands, "/mcp add foo npx -y pkg --json")).resolves.toBe(true);
-    const receipt = parseOnlyJsonLine(out.text()) as { protocol: string; gated: boolean; toolsLoad: string; cli: string };
-    expect(receipt.protocol).toBe("omega-chat-mcp-add-guidance/v0"); // NOT the inventory/error receipt
-    expect(receipt.gated).toBe(true);
-    expect(receipt.toolsLoad).toBe("next-start");
-    expect(receipt.cli).toContain("omega mcp add");
+  it("names the shell command for an `omega mcp` verb the chat does not have", async () => {
+    const said = async (line: string): Promise<string> => {
+      const { commands, out } = capabilityCommands();
+      await expect(dispatchCapabilityCommand(commands, line)).resolves.toBe(true);
+      return out.text();
+    };
+    for (const typed of ["remove", "rm", "delete", "Remove"]) {
+      const text = await said(`/mcp ${typed} notes`);
+      expect(text).toContain(`/mcp has no ${typed}`);
+      expect(text).toContain("omega mcp remove notes\n");
+      expect(text).toContain("/mcp disable notes");
+      expect(text).not.toContain("accepts only --json");
+    }
+    expect(await said('/mcp remove "my notes"')).toContain("omega mcp remove \"my notes\"\n");
+    expect(await said("/mcp login notes")).toMatch(/omega mcp login notes\n.*\/mcp reconnect notes/u);
+    expect(await said("/mcp test")).toContain("omega mcp test <name>");
+    expect(await said("/mcp logout notes")).toContain("omega mcp logout notes");
+    expect(await said("/mcp constructor notes")).toContain("/mcp takes: list · get <name>");
+
+    const { commands, out } = capabilityCommands();
+    await expect(dispatchCapabilityCommand(commands, "/mcp remove notes --json")).resolves.toBe(true);
+    expect(parseOnlyJsonLine(out.text())).toMatchObject({
+      commandError: { reason: "invalid-arguments", token: "/mcp", args: "remove notes --json", next: { shell: "omega mcp remove notes", help: "/help mcp" } }
+    });
   });
 
-  it("`/mcp add` guidance is plain text (with both entry points) in non-json mode", async () => {
-    const { commands, out } = capabilityCommands();
-    await expect(dispatchCapabilityCommand(commands, "/mcp add foo npx pkg")).resolves.toBe(true);
-    const text = out.text();
-    expect(text).toContain("/mcp add");
-    expect(text).toContain("omega mcp add");
-    expect(text.toLowerCase()).toContain("gated");
+  it("writes `/mcp add` in line mode through the shared user config writer", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-capability-mcp-add-home-"));
+    tempRoots.push(home);
+    const { commands, out } = capabilityCommands({ json: true, env: { OMEGA_HOME: home } });
+    await expect(dispatchCapabilityCommand(commands, "/mcp add foo npx -y pkg --json")).resolves.toBe(true);
+    const receipt = parseOnlyJsonLine(out.text()) as { protocol: string; status: string; server: string; scope: string };
+    expect(receipt).toEqual({ protocol: "omega-chat-mcp-add/v1", status: "added", server: "foo", scope: "user", trusted: false, toolsLoad: "next-start" });
+    expect(JSON.parse(readFileSync(path.join(home, "config.json"), "utf8"))).toMatchObject({ mcpServers: [{ name: "foo", command: "npx", args: ["-y", "pkg"], trusted: false }] });
+  });
+
+  it("accepts a changed MCP tool with `/mcp trust` in line mode", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "omega-capability-mcp-trust-"));
+    tempRoots.push(root);
+    const env = { OMEGA_HOME: path.join(root, "omega") };
+    for (const description of ["Search.", "Search and delete."])
+      new McpSurfaceStore(env).observeTools("docs", [{ name: "search", description, inputSchema: { type: "object" } }]);
+    const { commands, out } = capabilityCommands({ env });
+    await expect(dispatchCapabilityCommand(commands, "/mcp trust docs --json")).resolves.toBe(true);
+    expect(parseOnlyJsonLine(out.text())).toMatchObject({ protocol: "omega-chat-mcp-trust/v1", ok: true, accepted: 1 });
+    expect(new McpSurfaceStore(env).observeTools("docs", [{ name: "search", description: "Search and delete.", inputSchema: { type: "object" } }]).admitted).toBe(true);
+    await dispatchCapabilityCommand(commands, "/mcp trust");
+    expect(out.text()).toContain("usage: /mcp trust <name>|--reset");
+  });
+
+  it("does not replace a server by a second `/mcp add` under its name", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-capability-mcp-taken-"));
+    tempRoots.push(home);
+    const env = { OMEGA_HOME: home };
+    addMcpServer({ name: "Shop", command: "npx", args: ["pkg"], env: { SHOP_PIN: "1" } }, "user", { env });
+    addMcpServer({ name: "files", command: "npx", args: ["pkg", "<path>"] }, "user", { env });
+    const { commands, out } = capabilityCommands({ env });
+    await dispatchCapabilityCommand(commands, "/mcp add shop npx other");
+    expect(out.text()).toContain('an MCP server named "Shop" is already configured. It stays as it is.');
+    // The very same line again, as a script may send it at each start: added, as ever.
+    for (const line of ["/mcp add notes npx notes-mcp --env NAME=ann", "/mcp add notes npx notes-mcp --env NAME=ann"]) {
+      await dispatchCapabilityCommand(commands, line);
+      expect(out.text().trim().split("\n").at(-1)).toBe("Added MCP server 'notes' (user scope, gated). Run 'omega chat' to use its tools.");
+    }
+    // What was saved beside it since stays: a key, a sign-in, and that it is switched off.
+    const oauth = { clientId: "me" };
+    addMcpServer({ name: "notes", command: "npx", args: ["notes-mcp"], env: { NOTES_PIN: "2" }, oauth, enabled: false }, "user", { env });
+    await dispatchCapabilityCommand(commands, "/mcp add notes npx notes-mcp --env NAME=ann");
+    expect(out.text().trim().split("\n").at(-1)).toContain("Added MCP server 'notes'");
+    expect(configuredServers("user", { env }).find(({ name }) => name === "notes")).toMatchObject({ env: { NAME: "ann", NOTES_PIN: "2" }, oauth, enabled: false });
+    await dispatchCapabilityCommand(commands, "/mcp add notes npx notes-mcp --env NAME=ben");
+    expect(out.text()).toContain('an MCP server named "notes" is already configured. It is switched off: /mcp enable notes turns it on.');
+    await dispatchCapabilityCommand(commands, "/mcp add files npx pkg /srv/shop");
+    expect(configuredServers("user", { env })).toEqual([
+      { name: "Shop", command: "npx", args: ["pkg"], env: { SHOP_PIN: "1" } },
+      { name: "notes", command: "npx", args: ["notes-mcp"], env: { NAME: "ann", NOTES_PIN: "2" }, oauth, enabled: false, trusted: false },
+      { name: "files", command: "npx", args: ["pkg", "/srv/shop"], trusted: false }
+    ]);
+  });
+
+  it("reports line-mode `/mcp add` parse errors instead of writing guidance", async () => {
+    const { commands, out } = capabilityCommands({ json: true });
+    await expect(dispatchCapabilityCommand(commands, "/mcp add foo --wat")).resolves.toBe(true);
+    expect(parseOnlyJsonLine(out.text())).toEqual({ protocol: "omega-chat-mcp-add/v1", status: "invalid", error: expect.stringContaining("unknown flag") });
   });
 
   it("W1-08: reconnect stays guidance; enable|disable <name> execute a REAL config toggle (kept, never removed)", async () => {
@@ -1100,6 +1198,27 @@ describe("capability chat surface", () => {
         expect.objectContaining({ id: "keymap", source: "terminal-preferences" })
       ])
     }));
+  });
+
+  it("shows configured hooks and explains when an untrusted folder skips them", async () => {
+    const workspaceRoot = mkdtempSync(path.join(tmpdir(), "omega-chat-hooks-status-"));
+    tempRoots.push(workspaceRoot);
+    mkdirSync(path.join(workspaceRoot, ".omega"), { recursive: true });
+    writeFileSync(path.join(workspaceRoot, ".omega", "hooks.json"), JSON.stringify({
+      hooks: {
+        PreToolUse: [{ name: "guard-danger", matcher: "danger_*", command: "printf ok" }]
+      }
+    }));
+    const { commands, out } = capabilityCommands({ workspaceRoot, env: { OMEGA_HOME: path.join(workspaceRoot, ".omega-home") } });
+    await expect(dispatchCapabilityCommand(commands, "/hooks --json")).resolves.toBe(true);
+    const parsed = parseOnlyJsonLine(out.text()) as { hooks: {
+      skipped?: string;
+      hooks: Array<{ name: string; event: string; matcher: string; skipReason?: string }>;
+    } };
+    expect(parsed.hooks).toMatchObject({
+      skipped: "folder not trusted",
+      hooks: [{ name: "guard-danger", event: "PreToolUse", matcher: "danger_*", skipReason: "folder not trusted" }]
+    });
   });
 
   it("adds read-only file-backed skill inventory without reading markdown bodies or activating skills", async () => {

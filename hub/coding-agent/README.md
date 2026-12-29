@@ -10,6 +10,13 @@ A coding agent with three guards. It works only in a throwaway copy of the proje
 omega hub run coding-agent
 ```
 
+Without the Omega command line, in this folder:
+
+```bash
+npm install
+node main.ts
+```
+
 A scripted model plays the coder. The sandbox copy, the policy, the test run and the promotion are real code, using only Node.
 
 It prints:
@@ -26,7 +33,7 @@ project src/math.mjs: export const add = (a, b) => a + b;
 
 ```bash
 export OPENAI_API_KEY=...
-omega hub run coding-agent --live openai:gpt-4o-mini
+omega hub run coding-agent --live openai:gpt-6-luna
 ```
 
 Your model gets the same tools, the same policy and the same check. A live run makes at most ten model calls, billed to your account.

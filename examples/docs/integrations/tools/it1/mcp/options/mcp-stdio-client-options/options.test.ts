@@ -9,6 +9,12 @@ import { main as failures } from "./failures.ts";
 import { main as handshake } from "./handshake.ts";
 import { main as processOptions } from "./process.ts";
 
+/** The proxy (a URL without credentials) and Windows variables a server also gets when this process has them set. */
+const MINIMAL_PROXY_AND_SYSTEM = [
+  ...["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap((name) => [name, name.toLowerCase()]),
+  ...["USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "WINDIR", "ComSpec", "PATHEXT"]
+];
+
 test("cwd and env: the server writes its NOTES_FILE under cwd and sees only the granted variables", async () => {
   const dir = await mkdtemp(join(tmpdir(), "omega-mcp-cwd-"));
   process.env.DOCS_EXAMPLE_API_TOKEN = "do-not-leak";
@@ -18,7 +24,7 @@ test("cwd and env: the server writes its NOTES_FILE under cwd and sees only the 
     assert.ok(envNames.includes("NOTES_FILE"), "the explicit grant reaches the server");
     assert.ok(envNames.includes("PATH") && envNames.includes("HOME"), "the minimal environment is kept");
     assert.equal(envNames.includes("DOCS_EXAMPLE_API_TOKEN"), false, "nothing else from this process leaks");
-    const allowed = new Set(["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "NOTES_FILE"]);
+    const allowed = new Set(["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "NOTES_FILE", ...MINIMAL_PROXY_AND_SYSTEM]);
     // macOS adds __CF_USER_TEXT_ENCODING to every process it starts; nothing else is added.
     assert.deepEqual(envNames.filter((name) => !allowed.has(name) && !name.startsWith("__CF_")), []);
   } finally {
@@ -35,13 +41,14 @@ test("protocolVersion and clientInfo are sent in initialize; stderr receives the
   assert.deepEqual(lines[2]!.params._meta, { protocolVersion: "2025-03-26" }, "every request carries the version");
 });
 
-test("requestTimeoutMs fails a request the server never answers; stderr explains a crashed start; a banner fails initialize", async () => {
+test("requestTimeoutMs fails a request the server never answers; stderr explains a crashed start; a banner reaches onLog", async () => {
   const result = await failures();
   assert.equal(result.silent, "MCP request timed out: initialize");
   assert.equal(result.broken, "MCP stdio server exited with code 1 signal null.");
   assert.match(result.brokenStderr, /Cannot find module/);
-  // A banner on stdout fails initialize at once, long before the 30 s default timeout.
-  assert.match(result.chatty, /^Invalid MCP JSON-RPC message: /);
+  // A banner on stdout is no message: the server still connects.
+  assert.match(result.chatty, /^\d+ tools$/);
+  assert.equal(result.printed, "notes server ready");
 });
 
 test("close() stops the server process; the next request starts a new one", async () => {

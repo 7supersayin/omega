@@ -37,10 +37,10 @@ export const GATED_SITES: readonly GatedSite[] = [
   { file: "chat-command.ts", baseLine: 925, call: "trustAllowsFileInstructions: directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env })", gates: "line-mode system prompt: repo instruction files (AGENTS.md, CLAUDE.md and the rest)" },
   { file: "chat-command.ts", baseLine: 954, call: "chatApprovalPosture(() => operatorState.permissionMode, directoryTrustAutoApprovalGate({ workspaceRoot, env: io.env ?? process.env }))", gates: "line-mode delegated member and orchestration approval posture" },
   { file: "chat-command.ts", baseLine: 988, call: "trustAllowsFileInstructions: directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env })", gates: "line-mode /instructions reload: repo instruction files" },
-  { file: "chat/unattended-trust-gate.ts", baseLine: 211, call: "return directoryTrustAllowsRelaxations(input)", gates: "the reduced-trust session notice (chat-command.ts:597, tui/live-controller.ts:5483) and whether a piped run stops at its first command" },
+  { file: "chat/unattended-trust-gate.ts", baseLine: 211, call: "if (directoryTrustAllowsRelaxations(input)) return \"\"", gates: "the reduced-trust session notice (chat-command.ts:597, tui/live-controller.ts:5483) and whether a piped run stops at its first command" },
   { file: "chat/background-runtime.ts", baseLine: 613, call: "trustAllowsAutoApprovals: directoryTrustAutoApprovalGate({", gates: "background-lane approval gate: carried /approve prefixes and saved rules" },
   { file: "chat/learned-skills-loader.ts", baseLine: 103, call: "directoryTrustAllowsRelaxations({ workspaceRoot: root, env })", gates: "stored learned skills, runbooks and signed skills loaded into the chat" },
-  { file: "chat/workspace-subagents.ts", baseLine: 48, call: "!directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env })", gates: ".omega/agents/*.json workspace subagents admitted (their spec text is a subagent system prompt)" },
+  { file: "chat/workspace-subagents.ts", baseLine: 48, call: "directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env })", gates: ".omega/agents/*.json workspace subagents admitted (their spec text is a subagent system prompt)" },
   { file: "chat/slash-command-composition.ts", baseLine: 938, call: "getTrustAllowsFileInstructions: () => directoryTrustAllowsRelaxations({", gates: "/init project scan: repo instruction files" },
   { file: "chat/tui/live-controller.ts", baseLine: 5965, call: "const trustOk = directoryTrustAllowsRelaxations({", gates: "TUI approval overlay: a saved approval rule answers without asking" },
   { file: "chat/tui/live-controller.ts", baseLine: 6072, call: "directoryTrustAutoApprovalGate({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env }),", gates: "TUI chat approval gate: saved rules and /approve prefixes" },
@@ -66,12 +66,14 @@ export const GATED_SITES: readonly GatedSite[] = [
 ];
 
 /** BASE rows whose call text was replaced, keyed `file:baseLine`, with what reads trust there in this tree. */
-export const REPLACED_SITES: Readonly<Record<string, string>> = {
+export const REPLACED_SITES: Readonly<Record<string, string>> = { "web-command.ts:413": "approvalRequired: askedFirstRequirement(the folder, webReducedTrustApprovalRequirement(the same gate, env)) keeps the predicate gate and adds what the person asked to be asked about",
   "chat/chat-forge-wiring.ts:78": "chatForgeDirectoryPosture returns directoryTrustAllowsRelaxations(input) ? \"trusted\" : \"reduced\"",
-  "chat/tui/App.tsx:673": "the launch card opens on reduced: trustCardOpensOn({ card: \"launch\" }) reads no trust state",
+  "chat/tui/App.tsx:673": "the launch card marks no yes unless the folder brings only files to read: trustCardOpensOn({ card: \"launch\" }) reads no trust state",
   "chat-command.ts:925": "readProjectInstructions passes trustAllowsFileInstructions: instructionTrust = directoryTrustAllowsRelaxations(...); instructionTrustChanged() compares it on every input line, at each turn and in /instructions",
   "chat-command.ts:954": "chatApprovalPosture(runtimePermissionMode, directoryTrustAutoApprovalGate({ workspaceRoot, env: io.env ?? process.env })) keeps the predicate gate while clamping auto-edit for background lanes",
   "chat-command.ts:988": "the /instructions reload calls readProjectInstructions(true): a fresh config load and a fresh predicate read",
+  "chat/tui/live-controller.ts:6072": "the same gate inside refusedTeamChanges.trust(...): saved rules and /approve prefixes do not answer while a refused team change holds",
+  "chat/tui/live-controller.ts:6090": "the same gate inside refusedTeamChanges.trust(...): saved rules do not answer for a forged tool's test run either while a refused team change holds",
   "chat/tui/live-controller.ts:6107": "chatApprovalPosture(permissionModeForRun, directoryTrustAutoApprovalGate({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env })) keeps the predicate gate while clamping auto-edit for background lanes",
   "chat/tui/live-controller.ts:6287": "readProjectInstructions passes trustAllowsFileInstructions: liveInstructionTrust = directoryTrustAllowsRelaxations(...)",
   "chat/tui/live-controller.ts:6325": "the rebuild calls readProjectInstructions(true); liveInstructionTrustChanged() compares liveInstructionTrust at turn start, in /instructions and before a slash command runs"
@@ -80,7 +82,9 @@ export const REPLACED_SITES: Readonly<Record<string, string>> = {
 /** Readers of the predicate added after the core-20261127 snapshot, and what each gates. */
 export const ADDED_GATED_SITES: readonly { readonly file: string; readonly gates: string }[] = [
   { file: "chat/config.ts", gates: "the project config's setup.projectInstructions, setup.sandboxRoots and setup.commands at every config load" },
+  { file: "chat/approval-rules.ts", gates: "readEarlierStore: whether any answer saved before 1.10 counts; directoryFirstTrustedAt and directoryTrustRecordedBefore only say when the trust was given, which leaves out the ones not given here" },
   { file: "chat/tool-runtime.ts", gates: "the project config's setup.sandboxRoots read roots, re-read when trust is withdrawn mid-session" },
+  { file: "chat/tui/first-run-login.ts", gates: "dotenvKeyLine: the first screen's offer of `omega --env-file .env chat`, which loads the folder's .env" },
   { file: "chat/startup-remediation-shell.ts", gates: "/instructions in the startup remediation shell: repo instruction files" },
   { file: "chat/setup-wizard.ts", gates: "/setup verify: repo instruction files" },
   { file: "chat/saved-workflows.ts", gates: "workspace-scoped saved workflows listed and loaded" },
@@ -107,11 +111,16 @@ export const ANSWER_CONSUMERS: Readonly<Record<string, string>> = {
  * go through the predicate.
  */
 export const NON_GATING_READERS: Readonly<Record<string, string>> = {
+  "chat/other-folder-chats.ts": "a folder with a no is left out of the list of saved chats; a chat that is opened from it is a new start there, which reads the trust itself",
   "chat/directory-trust-argv.ts": "--trust-directory compares the decision being asserted with the one recorded (re-decision rules)",
+  "connect/project-provider-boundary.ts": "when the folder was trusted, to tell whether an earlier release already used its providers (connect/model-registry-providers.ts reads the trust itself through the predicate)",
   "chat/directory-trust-command.ts": "omega permissions trust-directory compares the decision being recorded with the one recorded",
   "chat/tui/App.tsx": "the /trust card's current-state line and the note after a choice (wording only)",
+  "chat/start-safety-line.ts": "the folder's line in /status: whether it is trusted, for how long, and what waits (wording only)",
   "chat/directory-trust-line-card.ts": "line mode's trust card: which note follows the operator's answer (wording only)",
-  "chat/tui/components/TrustPrompt.tsx": "where a trust card opens, through trustResolutionAllowsRelaxations (the predicate over a resolution in hand)"
+  "chat/trust-answer-kept.ts": "whether an answer to the folder question is kept for later chats, and the note that says so (wording only)",
+  "chat/tui/components/TrustPrompt.tsx": "where a trust card opens, through trustResolutionAllowsRelaxations (the predicate over a resolution in hand)",
+  "chat/tui/trust-restart.ts": "after an answer on the /trust card: whether to try a refused start again (the start reads trust through the predicate) and the note that follows (wording only)"
 };
 
 /** The predicate and the gate constructor that wraps it: the only ways a gated site may read trust. */

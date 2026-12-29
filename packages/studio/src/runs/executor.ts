@@ -32,10 +32,19 @@ import { releasingStudioTraces } from "./trace-release.js";
 import type { ServeAuthUser } from "../receipts/auth-user.js";
 import { studioAskedRunObserver } from "./asked-run-observer.js";
 import type { StudioAskedRunRecorder } from "./asked-run-store.js";
+import type { StudioLateEvents, StudioLateEventsOption } from "./late-attempt.js";
 import { studioWorkflowJournal } from "../worker/tool-journal.js";
 import type { StudioAskHandleBinding } from "./ask-handle-scope.js";
-import { withTracePayloadRedaction } from "@omega/core";
+import { withTracePayloadRedaction, type ToolDefinition } from "@omega/core";
 import { StudioReviewerNotes } from "../content-lane/reviewer-notes.js";
+
+/**
+ * The schema by which an approval page checks edited arguments. An MCP server checks the patterns in its own schema, so a
+ * tool of one is marked, and core's `validateAgainstSchema` leaves them out of a marked schema, also in a stored copy.
+ */
+function reviewedSchemaOf(tool: ToolDefinition | undefined): ToolDefinition["inputSchema"] | undefined {
+  return tool !== undefined && ownField(ownField(ownField(tool, "annotations") ?? {}, "provenance") ?? {}, "kind") === "mcp" ? { ...tool.inputSchema, "x-omega-patterns": "server" } : tool?.inputSchema;
+}
 
 /** What Studio passes a run beyond core's options: how the attempt asks a person about tool calls. */
 export interface StudioAttemptCallsOption {
@@ -66,7 +75,13 @@ export interface StudioAttemptOptions {
   /** The run input, identity and metadata, plus this attempt's abort signal. */
   readonly input: AgentWorkflowRunInput;
   readonly onEvent: AgentWorkflowStreamEventHandler;
+  /** The Studio run this attempt is of, when it has an id before the attempt's first event: a run that waited, or goes on. */
+  readonly runId?: string;
+  /** The server that runs this attempt in its own process. */
+  readonly server?: string;
   readonly askedRuns?: StudioAskedRunRecorder;
+  /** The hook that is kept for events after the attempt; a worker's app gets it (worker/attempts.ts). */
+  readonly lateEvents?: StudioLateEvents;
   readonly breakpoints?: WorkflowBreakpointsSource;
   /** Attach model text to model-stream events (the local content lane; default on). */
   readonly contentLane?: boolean;
@@ -122,7 +137,17 @@ const traceNotes = new AsyncLocalStorage<StudioReviewerNotes>();
 export function workerTraceReviewerNotes(): readonly string[] | undefined { return traceNotes.getStore()?.forms(); }
 
 /** Runs the fixture's workflow from the start, or from `from`, with Studio's taps, step hooks and approval scope. */
-export function runStudioAttempt(fixture: StudioWorkflowFixture, options: StudioAttemptOptions, from?: StudioResumePoint): Promise<AgentWorkflowRunOutput> {
+export function runStudioAttempt(fixture: StudioWorkflowFixture, given: StudioAttemptOptions, from?: StudioResumePoint): Promise<AgentWorkflowRunOutput> {
+  // The helpers it starts can go on after it: they are the run's, whose id a new run has from its first event on.
+  const owner: StudioHelperOwner = { runId: given.runId, server: given.server };
+  const options = given.runId !== undefined ? given : { ...given, onEvent: (event: Parameters<AgentWorkflowStreamEventHandler>[0]) => {
+    if (event.path === undefined || event.path.length === 0) owner.runId ??= event.workflowRunId;
+    return given.onEvent(event);
+  } };
+  return withHelperOwner(owner, () => runAttempt(fixture, options, from));
+}
+
+function runAttempt(fixture: StudioWorkflowFixture, options: StudioAttemptOptions, from?: StudioResumePoint): Promise<AgentWorkflowRunOutput> {
   const app = fixture.app as (StudioWorkflowApp & { readonly runtime?: OmegaRuntime }) | undefined;
   const runtime = app === undefined ? fixture.runnerOptions?.runtime : app.runtime;
   // Studio's own store keeps the run's events; the app's in-memory sink gives them back when the attempt ends.
@@ -193,7 +218,7 @@ function runUntapped(
   const toolOf = entryToolLookup(fixture.definition, fixture.app);
   const fence = options.calls !== undefined && Object.hasOwn(options.calls, "fence") ? options.calls.fence : undefined;
   const stepHooks = studioCallStepHooks({ emit: options.onEvent, toolOf, ...(options.outputTruncationBytes === undefined ? {} : { outputTruncationBytes: options.outputTruncationBytes }), providerOf: studioProviderLookup(fixture), ...(fence === undefined ? {} : { fence }) });
-  const schemaOf = (name: string) => toolOf(name)?.inputSchema;
+  const schemaOf = (name: string) => reviewedSchemaOf(toolOf(name));
   return runInStudioAttempt(options.calls ?? NOBODY, schemaOf, () => stepHooks.runWithAgentToolCalls(() => {
     if (fixture.app !== undefined) return runWithApp(fixture, fixture.app, options, stepHooks, from, presetAgents, stepLimit, resolveScope);
     const runStoreJournal = studioWorkflowJournal(fixture.workflow.id);
@@ -222,9 +247,10 @@ function runWithApp(
 ): Promise<AgentWorkflowRunOutput> {
   const { input, ...context } = options.input;
   const runnerOptions = fixture.runnerOptions;
-  const runOptions: OmegaWorkflowRunOptions & StudioAttemptCallsOption = {
+  const runOptions: OmegaWorkflowRunOptions & StudioAttemptCallsOption & StudioLateEventsOption = {
     ...context,
     onEvent: options.onEvent,
+    ...(options.lateEvents === undefined ? {} : { studioLateEvents: options.lateEvents }),
     // As in runUntapped: child runs reach Studio through their traces, not the app's onEvent.
     subgraphs: false,
     studioContentLane: options.contentLane ?? true,
@@ -254,3 +280,9 @@ function runWithApp(
   const answer = answers === undefined ? undefined : langGraphResumeValue(fixture.workflow, from.previousSteps, from.checkpoint, context.metadata, answers);
   return app.resumeWorkflow(definition, answer ?? input, { ...runOptions, ...point });
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { withHelperOwner, type StudioHelperOwner } from "../subagents/running-helpers.js";
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { ownField } from "../own-fields.js";

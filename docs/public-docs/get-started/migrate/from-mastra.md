@@ -17,9 +17,9 @@ Port this project from Mastra to Omega, one working path at a time.
    in the provider/model form. List every entry point that runs an agent or a workflow, and every
    place that loads or searches documents.
 2. Pick one path that works today and has an input whose good output you know.
-3. Port its tools first: each tool id becomes the tool's name; rewrite each Zod schema as JSON
-   Schema. Then port the agent, and change each model string from provider/model to vendor:model
-   (openai/gpt-4o-mini becomes openai:gpt-4o-mini).
+3. Port its tools first: each tool id becomes the tool's name; keep each Zod schema and pass it
+   as `schema`. Then port the agent, and change each model string from provider/model to vendor:model
+   (openai/gpt-6-luna becomes openai:gpt-6-luna).
 4. Write a keyless test with wire replay (withReplay from @omega/core/testing) that asserts the
    tool calls and what the model was shown. Run it, then run the path once on the real model.
 5. Switch the callers, delete the Mastra code for that path, and only then take the next one.
@@ -53,7 +53,7 @@ Before choosing a migration path, check Mastra's documentation for its current U
 
 Mastra: [multi-agent systems](https://mastra.ai/docs/guides/multi-agent-systems), [subagents](https://mastra.ai/docs/subagents.md), [network](https://mastra.ai/reference/agents/network.md), [suspend and resume](https://mastra.ai/docs/workflows/suspend-and-resume), [observability](https://mastra.ai/docs/observability/overview), [semantic recall](https://mastra.ai/docs/memory/semantic-recall), all checked 2026-09-27.
 
-Omega: a node completes only on a `pass`, a `fail` is retried with the certificate's evidence and then decomposed, and `insufficient` does not pass (`packages/core/src/verified-task-tree.ts:290-304`); a parent needs verified children and a composition certificate (`packages/core/src/verified-task-tree.ts:776-806`). A hard-budget run refuses a tool whose model is bound to another ledger (`packages/core/src/runtime.ts:4015-4029`), and a society refuses a paid provider on another ledger (`packages/core/src/society-runtime.ts:2815-2819`). Every store ranks with one function (`packages/memory/src/stores/memory.ts:11844-11877`), which each backend calls through `searchAdmittedMemory` (`packages/memory/src/backends/memory-pgvector.ts:474`, `packages/memory/src/backends/memory-qdrant.ts:372`, `packages/memory/src/backends/memory-neo4j.ts:336`) and which admits a record through the scope and tenant gates before ranking it (`packages/memory/src/stores/memory.ts:12135-12138`, `packages/memory/src/stores/memory.ts:12938-12940`, `packages/memory/src/stores/memory.ts:12973-12979`). A forged tool is adopted only when its tests, run outside the tool's own code, pass (`packages/core/src/runtime-tool-forge.ts:599-654`) and is offered from the next turn (`packages/core/src/runtime.ts:9307-9319`); tool memory keeps versions (`packages/core/src/forged-tool-versioning.ts:171-177`), health (`packages/core/src/forged-tool-persistence.ts:522-528`) and hints, recipes and argument priors (`packages/core/src/tool-skill.ts:138-146`). A store recompiles tools adopted in earlier runs, and self-heal repairs or retires a failing tool (`packages/core/src/runtime-tool-forge.ts:125-144`). The organ switches: `packages/agent-harness/src/agent/profiles.ts:153-181`; a fresh start replaces the run's messages with a brief (`packages/core/src/runtime-context-manager.ts:432-435`). The `vendor:model` routes: `packages/core/src/models.ts:6945-6955` and `packages/core/src/models.ts:7169-7182`. A society plans subtasks with dependencies into waves (`packages/core/src/society-runtime.ts:3276-3318`), and a verified task tree solves 4 nodes at a time by default (`packages/core/src/verified-task-tree.ts:366`). The mesh bus is `packages/core/src/society-mesh-bus.ts:154-270`; a society tree builds one when `mesh.enabled` is set (`packages/core/src/society-tree.ts:2128-2160`), and after a subtask a member sends the first 400 characters of its result to a member of another team whose part has not started (`packages/core/src/society-runtime.ts:6474-6490`). The terminal agent answers directly by default (`packages/cli/src/chat/tui/live-controller.ts:1725-1728`); plan nodes carry a role, a lane and dependencies (`packages/cli/src/chat/task-tree-tool.ts:30-50`); a coder lane gets its own branch and worktree (`packages/cli/src/chat/background-worktrees.ts:57-65`); a reviewer node is added (`packages/cli/src/chat/task-tree-review.ts:30-60`); and `run_task_tree` does not claim verification (`packages/cli/src/chat/task-tree-run/tool.ts:21-27`).
+Omega: a node completes only on a `pass`, a `fail` is retried with the certificate's evidence and then decomposed, and `insufficient` does not pass (`packages/core/src/verified-task-tree.ts:290-304`); a parent needs verified children and a composition certificate (`packages/core/src/verified-task-tree.ts:776-806`). A hard-budget run refuses a tool whose model is bound to another ledger (`packages/core/src/runtime.ts:4025-4039`), and a society refuses a paid provider on another ledger (`packages/core/src/society-runtime.ts:2921-2925`). Every store ranks with one function (`packages/memory/src/stores/memory.ts:10881-10914`), which each backend calls through `searchAdmittedMemory` (`packages/memory/src/backends/memory-pgvector.ts:474`, `packages/memory/src/backends/memory-qdrant.ts:372`, `packages/memory/src/backends/memory-neo4j.ts:336`) and which admits a record through the scope and tenant gates before ranking it (`packages/memory/src/stores/memory.ts:11172-11175`, `packages/memory/src/stores/memory.ts:11975-11977`, `packages/memory/src/stores/memory.ts:12010-12016`). A forged tool is adopted only when its tests, run outside the tool's own code, pass (`packages/core/src/runtime-tool-forge.ts:599-654`) and is offered from the next turn (`packages/core/src/runtime.ts:9484-9496`); tool memory keeps versions (`packages/core/src/forged-tool-versioning.ts:171-177`), health (`packages/core/src/forged-tool-persistence.ts:522-528`) and hints, recipes and argument priors (`packages/core/src/tool-skill.ts:138-146`). A store recompiles tools adopted in earlier runs, and self-heal repairs or retires a failing tool (`packages/core/src/runtime-tool-forge.ts:125-144`). The organ switches: `packages/agent-harness/src/agent/profiles.ts:153-181`; a fresh start replaces the run's messages with a brief (`packages/core/src/runtime-context-manager.ts:432-435`). The `vendor:model` routes: `packages/core/src/models.ts:6972-6982` and `packages/core/src/models.ts:7201-7224`. A society plans subtasks with dependencies into waves (`packages/core/src/society-runtime.ts:3388-3430`), and a verified task tree solves 4 nodes at a time by default (`packages/core/src/verified-task-tree.ts:366`). The mesh bus is `packages/core/src/society-mesh-bus.ts:154-270`; a society tree builds one when `mesh.enabled` is set (`packages/core/src/society-tree.ts:2557-2589`), and after a subtask a member sends the first 400 characters of its result to a member of another team whose part has not started (`packages/core/src/society-runtime.ts:6709-6725`). The terminal agent answers directly by default (`packages/cli/src/chat/tui/live-controller.ts:1037-1040`); plan nodes carry a role, a lane and dependencies (`packages/cli/src/chat/task-tree-tool.ts:30-54`); a coder lane gets its own branch and worktree (`packages/cli/src/chat/background-worktrees.ts:207-220`); a reviewer node is added (`packages/cli/src/chat/task-tree-review.ts:30-60`); and `run_task_tree` does not claim verification (`packages/cli/src/chat/task-tree-run/tool.ts:21-27`).
 
 </details>
 
@@ -65,7 +65,7 @@ Each row links the Omega page that documents the feature, and the Mastra page it
 | Mastra | Omega | Page | Checked on |
 | --- | --- | --- | --- |
 | `new Agent({ id, name, instructions, model, tools })` | `agent({ id, name, instructions, model, tools })`, with `tools` as a list | [Agents](../../components/agents.md) | [2026-09-25](https://mastra.ai/docs/agents/overview) |
-| A `provider/model` string | A `vendor:model` string such as `openai:gpt-4o-mini` | [Models and providers](../../components/models-and-providers.md) | [2026-09-25](https://mastra.ai/docs/agents/overview) |
+| A `provider/model` string | A `vendor:model` string such as `openai:gpt-6-luna` | [Models and providers](../../components/models-and-providers.md) | [2026-09-25](https://mastra.ai/docs/agents/overview) |
 | `createTool({ id, description, inputSchema, execute })` | `tool({ name, description, inputSchema, execute })` | [Tools](../../components/tools.md) | [2026-09-25](https://mastra.ai/docs/agents/tools) |
 | A tool's `outputSchema` | `annotations.outputSchema` does not reject a tool's return value. An enabled `shape_mismatch` check in `createContextRotDetector` validates `ToolResult.content` and emits a signal on mismatch; the runtime may then pause or halt according to that signal's disposition. | [Tools](../../components/tools.md) | [2026-09-25](https://mastra.ai/docs/agents/tools) |
 | `new Mastra({ agents })`, `getAgentById` | `createOmega({ agents })`, then `app.run(agentId, input)` | [Agents](../../components/agents.md#run-one-agent-or-an-app) | [2026-09-25](https://mastra.ai/reference/core/mastra-class) |
@@ -98,7 +98,7 @@ Each row links the Omega page that documents the feature, and the Mastra page it
 
 <details><summary>Source</summary>
 
-A speech provider has `transcribe` and `synthesize` (`packages/core/src/speech.ts:127-146`), and `runOmegaVoiceTurn` transcribes the audio, runs your function and synthesizes its answer (`packages/core/src/speech.ts:785-828`). `DefineAgentOptions` has no voice field (`packages/core/src/framework.ts:306-438`).
+A speech provider has `transcribe` and `synthesize` (`packages/core/src/speech.ts:133-152`), and `runOmegaVoiceTurn` transcribes the audio, runs your function and synthesizes its answer (`packages/core/src/speech.ts:853-897`). `DefineAgentOptions` has no voice field (`packages/core/src/framework.ts:306-438`).
 
 </details>
 
@@ -133,7 +133,7 @@ export const weatherAgent = new Agent({
   id: "weather-agent",
   name: "Weather Agent",
   instructions: "You are a helpful weather assistant.",
-  model: "openai/gpt-4o-mini",
+  model: "openai/gpt-6-luna",
   tools: { weatherTool }
 });
 
@@ -165,13 +165,13 @@ export const weatherAgent = agent({
   id: "weather-agent",
   name: "Weather Agent",
   instructions: "You are a helpful weather assistant. Use get-weather for current weather data.",
-  model: "openai:gpt-4o-mini", // (2)
+  model: "openai:gpt-6-luna", // (2)
   tools: [weatherTool]
 });
 
 export const app = () =>
   createOmega({
-    providers: [createProviderFromModel("openai:gpt-4o-mini")], // (3)
+    providers: [createProviderFromModel("openai:gpt-6-luna")], // (3)
     agents: [weatherAgent]
   });
 
@@ -184,7 +184,7 @@ export async function main() {
 
 <!-- annotations -->
 1. The tool's `id` becomes its `name`: the model calls the tool by it.
-2. `vendor:model`, not `provider/model`. A string with a slash is refused before any request: `No provider is registered for model 'openai/gpt-4o-mini'`.
+2. `vendor:model`, not `provider/model`. A string with a slash is refused before any request: `No provider is registered for model 'openai/gpt-6-luna'`.
 3. The app holds the providers, as the Mastra instance did. `runAgent` builds one for a single call.
 4. `getAgentById(...).generate(...)` in one call.
 5. The answer.
@@ -201,7 +201,7 @@ The run above uses two recorded OpenAI replies, so it needs no key. The test che
 
 <details><summary>Source</summary>
 
-`annotations.outputSchema` does not reject a tool's return value. An enabled `shape_mismatch` check in `createContextRotDetector` validates `ToolResult.content` and emits a signal on mismatch; the runtime may then pause or halt according to that signal's disposition (`packages/core/src/types.ts:2041-2045`).
+`annotations.outputSchema` does not reject a tool's return value. An enabled `shape_mismatch` check in `createContextRotDetector` validates `ToolResult.content` and emits a signal on mismatch; the runtime may then pause or halt according to that signal's disposition (`packages/core/src/types.ts:2067-2071`).
 
 </details>
 
@@ -283,7 +283,7 @@ export const certify: NodeCertifier = async (node) => {
 };
 
 export async function main(
-  model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-4o-mini",
+  model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-6-luna",
   capUsd = 0.25
 ) {
   // One ledger for every model call on the team. The rates are placeholders.
@@ -412,7 +412,7 @@ const memoryAgent = new Agent({
   id: "memory-agent",
   name: "Memory Agent",
   instructions: "Answer in one sentence, from memory when you can.",
-  model: "openai/gpt-4o-mini",
+  model: "openai/gpt-6-luna",
   memory: new Memory({ options: { lastMessages: 20 } })
 });
 
@@ -444,7 +444,7 @@ import { InMemoryMemoryStore } from "@omega/memory";
 const memoryAgent = agent({
   name: "Memory Agent",
   instructions: "Answer in one sentence, from memory when you can.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   memory: {
     enabled: true, // (1)
     scopes: ["session"],
@@ -718,7 +718,7 @@ These have the same Omega code whichever framework you come from. The LangChain 
 >
 > - The examples on this page use a source checkout.
 >
->   Omega's packages are version <!-- n: version:@omega/cli -->1.9.0<!-- /n -->: [Installation](../installation.md).
+>   Omega's packages are version <!-- n: version:@omega/cli -->1.16.0<!-- /n -->: [Installation](../installation.md).
 >
 > - `.dountil` and `.dowhile`: a workflow loop ends on a declarative condition, not a function.
 >
@@ -758,10 +758,10 @@ These have the same Omega code whichever framework you come from. The LangChain 
 >
 <details><summary>Source</summary>
 
-The workflow cycle check (`packages/core/src/workflow-validation.ts:474-476`). A guardrail check runs on the new input and the final answer only (`packages/core/src/runtime.ts:2116-2124`, `packages/core/src/runtime.ts:9613-9651`). A society member built from a `workerProvider` receives enabled `askMember` tools and adopted capability tools (`packages/core/src/society-runtime.ts:4125-4171`, `packages/core/src/society-runtime.ts:4144-4171`), run with the approval settings of `memberApproval` and no others (`packages/core/src/society-runtime.ts:4287-4317`, `packages/core/src/society-runtime.ts:7507-7514`); `maxConcurrentSubtasks` defaults to 1 (`packages/core/src/society-runtime.ts:2990`); success criteria are checked against tool evidence only when `workerCriterionVerifier` is set (`packages/core/src/society-runtime.ts:1967-1976`, `packages/core/src/society-runtime.ts:4465-4491`), and otherwise only when they quote exact text, against the member's artifact (`packages/core/src/society-runtime.ts:4492-4518`). The built-in prices: `packages/core/src/spend-budget.ts:124-127`; an unpriced model under a USD cap is refused in block mode (`packages/core/src/spend-budget.ts:155-158`). A subtask runs only under the lease its own item was granted, and a refused one fails unrun (`packages/core/src/society-runtime.ts:6091-6104`, `packages/core/src/society-runtime.ts:6369-6383`); with `durableDispatch.resume`, a subtask the queue file shows completed, for the same work, reuses its recorded artifact (`packages/core/src/society-runtime.ts:5996-6002`, `packages/core/src/society-runtime.ts:5888-5926`, `packages/core/src/society-runtime.ts:6255-6279`).
+The workflow cycle check (`packages/core/src/workflow-validation.ts:474-476`). A guardrail check runs on the new input and the final answer only (`packages/core/src/runtime.ts:2120-2128`, `packages/core/src/runtime.ts:9790-9828`). A society member built from a `workerProvider` receives enabled `askMember` tools and adopted capability tools (`packages/core/src/society-runtime.ts:4280-4326`, `packages/core/src/society-runtime.ts:4299-4326`), run with the approval settings of `memberApproval` and no others (`packages/core/src/society-runtime.ts:4442-4472`, `packages/core/src/society-runtime.ts:7761-7768`); `maxConcurrentSubtasks` defaults to 1 (`packages/core/src/society-runtime.ts:3100`); success criteria are checked against tool evidence only when `workerCriterionVerifier` is set (`packages/core/src/society-runtime.ts:2059-2069`, `packages/core/src/society-runtime.ts:4638-4666`), and otherwise only when they quote exact text, against the member's artifact (`packages/core/src/society-runtime.ts:4667-4693`). The built-in prices: `packages/core/src/spend-budget.ts:125-128`; an unpriced model under a USD cap is refused in block mode (`packages/core/src/spend-budget.ts:156-159`). A subtask runs only under the lease its own item was granted, and a refused one fails unrun (`packages/core/src/society-runtime.ts:6269-6282`, `packages/core/src/society-runtime.ts:6594-6609`); with `durableDispatch.resume`, a subtask the queue file shows completed, for the same work, reuses its recorded artifact (`packages/core/src/society-runtime.ts:6174-6180`, `packages/core/src/society-runtime.ts:6066-6104`, `packages/core/src/society-runtime.ts:6433-6457`).
 
 
-Tracing to a file and OTLP export (the file sink, the exporter's state, and its `track` and `close`): `packages/core/src/file-trace-sink.ts:45-64`, `packages/core/src/otel-egress.ts:459-481`, `packages/core/src/otel-egress.ts:778-816`.
+Tracing to a file and OTLP export (the file sink, the exporter's state, and its `track` and `close`): `packages/core/src/file-trace-sink.ts:47-66`, `packages/core/src/otel-egress.ts:431-453`, `packages/core/src/otel-egress.ts:750-788`.
 Suspend and resume, with its test (the example's tool, workflow and `main`, and its test; the last range, in `framework.ts`, is handoff routing): `examples/docs/get-started/migrate/mg1/mastra/suspend.ts:15-37`, `examples/docs/get-started/migrate/mg1/mastra/suspend.ts:40-49`, `examples/docs/get-started/migrate/mg1/mastra/suspend.test.ts:20-59`, `packages/core/src/framework.ts:1940-2063`.
 
 </details>
@@ -770,7 +770,7 @@ Suspend and resume, with its test (the example's tool, workflow and `main`, and 
 
 1. List every agent, tool and workflow, with the code that calls it.
 2. Change every model string from `provider/model` to `vendor:model`, and set its key variable where the code runs.
-3. For each tool, rename `id` to `name`, and rewrite its schema as JSON Schema.
+3. For each tool, rename `id` to `name`. Keep its Zod schema and pass it as `schema`, or write it as JSON Schema in `inputSchema`.
 4. Replace the Mastra instance with one app, and each `getAgentById(...).generate` with `app.run`.
 5. Map each memory setup to a policy, and pass `sessionId` and `userId` on each run.
 6. Port each workflow step by step, and each `suspend` to a wait or approval step. Plan every loop first.

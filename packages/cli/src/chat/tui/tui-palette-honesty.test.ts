@@ -3,8 +3,8 @@
  * A summary that looks live while the command is a receipt is a lie.
  * `/yolo` must never advertise turning confirmations off, and must never grant full-access.
  * TUI-B09 (X19; lead ruling 147): a command that does nothing is not offered at all. `/yolo`, `/enable`, `/disable`,
- * `/heapdump`, `/image`, `/cd`, `/voice` and `/upgrade` left the palette; typed, each still reaches the backend and
- * answers with one line naming the real way.
+ * `/heapdump`, `/image` and `/upgrade` left the palette; typed, each still reaches the backend and answers with one
+ * line naming the real way. `/voice` is now a discoverable setup path for web microphone input and terminal dictation.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -52,7 +52,7 @@ function spyHandlers(): TuiSubmitHandlers & { calls: Record<string, unknown[]> }
     workflowMode: mk("workflowMode") as (m?: "auto" | "direct" | "organism" | "society" | "elastic") => void,
     societyMode: mk("societyMode") as (m: "toggle" | "on" | "off" | "auto" | "elastic") => void,
     talk: mk("talk") as (t?: string) => void,
-    processes: mk("processes"),
+    team: mk("team") as (job?: string) => void, processes: mk("processes"),
     memory: mk("memory"),
     memorySearch: mk("memorySearch") as (q?: string) => void,
     remember: mk("remember") as (f: string) => void,
@@ -127,8 +127,13 @@ describe("HF-P0 palette honesty", () => {
     expect(resolveTuiSlash("/cd ../next")).toEqual({ kind: "passthrough", text: "/cd ../next" });
   });
 
-  it("HF-P0-07 /voice is not offered, and starts no dictation", async () => {
-    await retiredOnly("/voice", /voice dictation/i, /there is no voice input/);
+  it("HF-P0-07 /voice is discoverable and names the supported input paths", async () => {
+    const summary = paletteSummary("/voice");
+    expect(summary).toMatch(/voice prompt/i);
+    expect(summary).toContain("OMEGA_SPEECH_BASE_URL");
+    expect((await allSlashCommandEntries()).find((entry) => entry.name === "/voice")).toBeDefined();
+    expect(formatRetiredChatCommandLine("/voice")).toBeUndefined();
+    expect(resolveTuiSlash("/voice")).toEqual({ kind: "passthrough", text: "/voice" });
   });
 
   it("HF-P0-08 /upgrade is not offered, and opens no billing", async () => {
@@ -197,7 +202,7 @@ function readTuiSource(file: string): string {
 /** The object literal App.tsx hands to `routeChatSubmit`, extracted by brace matching. */
 function appSubmitHandlerBlock(): string {
   const source = readTuiSource("App.tsx");
-  const start = source.indexOf("routeChatSubmit(line, {");
+  const start = source.indexOf("routeChatSubmit(routed, {");
   expect(start, "App.tsx must route submits through routeChatSubmit").toBeGreaterThan(-1);
   let depth = 0;
   for (let index = source.indexOf("{", start); index < source.length; index += 1) {
@@ -412,8 +417,8 @@ describe("X-7 typo recovery never leaves the card blank", () => {
 
 describe("VIS-TUI-03 App.tsx theme glosses", () => {
   it("operator /theme /skin glosses describe the palettes that exist — no aurora teal leftover", () => {
-    expect(TUI_THEME_OPERATOR_GLOSSES.color).toContain("neutral");
-    expect(TUI_THEME_OPERATOR_GLOSSES.dark).toContain("neutral");
+    expect(TUI_THEME_OPERATOR_GLOSSES.color).toContain("night");
+    expect(TUI_THEME_OPERATOR_GLOSSES.dark).toContain("night");
     expect(TUI_THEME_OPERATOR_GLOSSES.forge).toContain("forge copper");
     expect(TUI_THEME_OPERATOR_GLOSSES.nebula).toMatch(/ember|dusk/);
     expect(TUI_THEME_OPERATOR_GLOSSES.matrix).toContain("ember");

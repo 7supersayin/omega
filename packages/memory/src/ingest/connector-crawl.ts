@@ -41,8 +41,19 @@ import {
   type BoilerplateVerdict,
   type PageSegments
 } from "./crawl-boilerplate.js";
-import { extractCrawlLinks, inCrawlScope, normalizeCrawlUrl, parseRobots, robotsAllows, type CrawlScope } from "./crawl-policy.js";
+import {
+  crawlLinks,
+  inCrawlScope,
+  MAX_LINK_CHARS,
+  MAX_PAGE_LINK_CHARS,
+  MAX_ROBOTS_CHARS,
+  normalizeCrawlUrl,
+  parseRobots,
+  robotsAllowsInTurns,
+  type CrawlScope
+} from "./crawl-policy.js";
 import type { MemoryPulledSource, MemorySourcePuller } from "./source-pull.js";
+import { takeTurns } from "./turns.js";
 import { memIngFail } from "./types.js";
 
 /** One HTTP response, reduced to what a crawl needs. Structural so `fetch` is not a dependency. */
@@ -220,6 +231,9 @@ export async function crawlSite(options: MemoryCrawlOptions): Promise<{ pages: C
         const policy = parseRobots(response.body, userAgent);
         robotsByHost.set(host, policy);
         robotsAgent = policy.matchedAgent;
+        if (response.body.length > MAX_ROBOTS_CHARS) {
+          warnings.push(`robots.txt for ${host} is longer than 512 KiB; the rules after that were not read.`);
+        }
         if (policy.crawlDelayMs !== undefined && policy.crawlDelayMs > delayMs) {
           delayMs = policy.crawlDelayMs;
           warnings.push(`${host} declares Crawl-delay; the crawl slowed to ${delayMs}ms between requests.`);
@@ -241,7 +255,13 @@ export async function crawlSite(options: MemoryCrawlOptions): Promise<{ pages: C
   // warning check cannot see, and the crawl reports a clean finish it did not have.
   const queue: { url: string; depth: number }[] = seeds.map((url) => ({ url, depth: 0 }));
   let cursor = 0;
+  const turn = takeTurns();
   while (cursor < queue.length && pages.length < maxPages) {
+    // A link that is not followed needs no request, so without this a long list of them leaves no turn for other work.
+    const wait = turn();
+    if (wait !== undefined) {
+      await wait;
+    }
     const item = queue[cursor] as { url: string; depth: number };
     cursor += 1;
     {
@@ -256,7 +276,7 @@ export async function crawlSite(options: MemoryCrawlOptions): Promise<{ pages: C
       }
       await loadRobots(host, new URL(item.url).protocol);
       const policy = robotsByHost.get(host);
-      if (policy !== undefined && !robotsAllows(policy, item.url)) {
+      if (policy !== undefined && !(await robotsAllowsInTurns(policy, item.url, turn))) {
         skipped.push({ url: item.url, reason: `robots.txt disallows it for "${policy.matchedAgent}"` });
         continue;
       }
@@ -305,11 +325,25 @@ export async function crawlSite(options: MemoryCrawlOptions): Promise<{ pages: C
       });
 
       if (item.depth < maxDepth) {
-        for (const link of extractCrawlLinks(response.body, finalUrl)) {
-          if (!seen.has(link)) {
-            seen.add(link);
+        let taken = 0;
+        for (const link of crawlLinks(response.body, finalUrl)) {
+          const next = turn();
+          if (next !== undefined) {
+            await next;
+          }
+          taken += Math.min(link?.length ?? 0, MAX_LINK_CHARS);
+          if (link === undefined || seen.has(link)) {
+            continue;
+          }
+          seen.add(link);
+          if (link.length > MAX_LINK_CHARS) {
+            skipped.push({ url: link, reason: `its address is longer than ${MAX_LINK_CHARS} characters` });
+          } else {
             queue.push({ url: link, depth: item.depth + 1 });
           }
+        }
+        if (taken > MAX_PAGE_LINK_CHARS - MAX_LINK_CHARS) {
+          warnings.push(`${finalUrl.slice(0, 200)} has more links than a crawl takes from one page; the last of them were left out.`);
         }
       }
     }
@@ -369,7 +403,12 @@ export function crawlPuller(options: MemoryCrawlOptions): MemoryCrawlPuller {
       const pageSegments: PageSegments[] = [];
       const warnings = [...crawlLog.warnings];
 
+      const turn = takeTurns();
       for (const page of pages) {
+        const wait = turn();
+        if (wait !== undefined) {
+          await wait;
+        }
         try {
           const parse = html.parse({ uri: page.url, text: page.html, mediaType: "text/html" });
           parses.set(page.url, parse);
@@ -479,14 +518,14 @@ function isPrivateOrLoopbackIp(ip: string): boolean {
   return false;
 }
 
-const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "proxy-authorization", "cookie"]);
+const NEUTRAL_HEADERS = new Set(["accept", "accept-language", "range", "user-agent"]); // Any other may hold a key.
 
-function stripSensitiveRedirectHeaders(
+function headersForAnotherHost(
   headers: Readonly<Record<string, string>>
 ): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers)) {
-    if (!SENSITIVE_REDIRECT_HEADERS.has(k.toLowerCase())) {
+    if (NEUTRAL_HEADERS.has(k.toLowerCase())) {
       out[k] = v;
     }
   }
@@ -498,7 +537,7 @@ async function assertPublicCrawlUrl(rawUrl: string): Promise<URL> {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`crawl refused: unsupported protocol ${parsed.protocol}`);
   }
-  const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/(?<!\.)\.+$/, "").toLowerCase();
   if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
     throw new Error(`crawl refused: private or local host ${host} is not allowed`);
   }
@@ -547,13 +586,14 @@ export function httpCrawlFetch(
     try {
       let currentUrl = url;
       let crossedOrigin = false;
-      const initialOrigin = new URL(url).origin;
+      const { origin: initialOrigin, host } = new URL(url);
+      const upgradedOrigin = `https://${host}`;
       for (let hops = 0; hops <= maxRedirects; hops++) {
         if (!allowPrivateNetwork) await assertPublicCrawlUrl(currentUrl);
         const extraHeaders = init.headers === undefined
           ? {}
           : crossedOrigin
-            ? stripSensitiveRedirectHeaders(init.headers)
+            ? headersForAnotherHost(init.headers)
             : init.headers;
         const response = await fetchFn(currentUrl, {
           redirect: "manual",
@@ -568,7 +608,7 @@ export function httpCrawlFetch(
           }
           if (hops === maxRedirects) throw new Error(`crawl refused: exceeded ${maxRedirects} redirects`);
           const nextUrl = new URL(location, currentUrl);
-          if (nextUrl.origin !== initialOrigin) crossedOrigin = true;
+          if (nextUrl.origin !== initialOrigin && nextUrl.origin !== upgradedOrigin) crossedOrigin = true;
           currentUrl = nextUrl.toString();
           continue;
         }

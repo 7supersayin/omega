@@ -46,7 +46,7 @@ The agent's `model` is a `vendor:model` string. `runAgent` builds that vendor's 
 
 | Vendor | `model` | Key variable | Wire format |
 | --- | --- | --- | --- |
-| OpenAI | `openai:gpt-4o-mini` | `OPENAI_API_KEY` | Responses API |
+| OpenAI | `openai:gpt-6-luna` | `OPENAI_API_KEY` | Responses API |
 | Anthropic | `anthropic:claude-sonnet-4-6` (also `claude:`) | `ANTHROPIC_API_KEY` | Messages API |
 | Google Gemini | `google:gemini-3.5-flash` (also `gemini:`) | `GEMINI_API_KEY` | OpenAI-compatible Chat Completions |
 | Groq | `groq:openai/gpt-oss-120b` | `GROQ_API_KEY` | OpenAI-compatible Chat Completions |
@@ -66,7 +66,7 @@ export OPENAI_API_KEY="<your OpenAI API key>"
 
 <details><summary>Source</summary>
 
-The routes and key variables are `MODEL_VENDOR_ROUTES` and the Anthropic branch of `createProviderFromModel` (`packages/core/src/models.ts:6945-6955`, `packages/core/src/models.ts:7169-7182`). Native Ollama and Vertex configuration: `packages/core/src/model-spec-routes.ts:37-131`; credential-variable precedence: `packages/core/src/vertex-credentials.ts:3-18`. `runAgent` builds the provider when no `providers` are passed (`packages/core/src/framework.ts:2991-2995`).
+The routes and key variables are `MODEL_VENDOR_ROUTES` and the Anthropic branch of `createProviderFromModel` (`packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7201-7224`). Native Ollama and Vertex configuration: `packages/core/src/model-spec-routes.ts:37-131`; credential-variable precedence: `packages/core/src/vertex-credentials.ts:3-18`. `runAgent` builds the provider when no `providers` are passed (`packages/core/src/framework.ts:2991-2995`).
 
 </details>
 
@@ -84,7 +84,7 @@ import { runExample } from "./run-example.ts";
 // budget on any other vendor needs this entry. A price above the real one makes the cap stricter.
 const PRICE = { inputPerMillionUsd: 5, outputPerMillionUsd: 20 };
 
-export async function main(model = "openai:gpt-4o-mini") {
+export async function main(model = "openai:gpt-6-luna") {
   const result = await runAgent(
     {
       name: "Weather helper",
@@ -128,7 +128,7 @@ A budget acts before each call, not after the invoice. The script below runs the
 
 <!-- include: examples/docs/get-started/options/omega-spend-budget-policy/what-happens.ts#L13-L28 -->
 ```ts
-const priceTable = { "openai:gpt-4o-mini": { inputPerMillionUsd: 5, outputPerMillionUsd: 20 } };
+const priceTable = { "openai:gpt-6-luna": { inputPerMillionUsd: 5, outputPerMillionUsd: 20 } };
 
 export const CASES: readonly (readonly [string, OmegaSpendBudgetPolicy])[] = [
   ["maxRunUsd: 0.05, priceTable", { maxRunUsd: 0.05, priceTable }],
@@ -156,17 +156,17 @@ node --import tsx examples/docs/get-started/options/omega-spend-budget-policy/wh
 <!-- output-of: node --import tsx examples/docs/get-started/options/omega-spend-budget-policy/what-happens.ts -->
 ```text
 { maxRunUsd: 0.05, priceTable }
-  answered in 2 calls; output caps 1024, 1024; cost $0.000900
+  answered in 2 calls; output caps 1180, 1180; cost $0.000900
 { maxRunUsd: 0.01, priceTable }
   answered in 2 calls; output caps 370, 280; cost $0.000900
 { maxRunUsd: 0.004, priceTable }
   refused before call 2 (usd)
 { maxRunUsd: 0.05 }
-  answered in 2 calls; output caps 1024, 1024; cost $0.000027
+  answered in 2 calls; output caps 7274, 7274; cost $0.000020
 { maxRunTokens: 5000 }
-  answered in 2 calls; output caps 1024, 1024; cost $0.000027
+  answered in 2 calls; output caps 1336, 1336; cost $0.000020
 { maxRunTokens: 1300, priceTable }
-  answered in 2 calls; output caps 782, 452; cost $0.000900
+  answered in 2 calls; output caps 783, 453; cost $0.000900
 { maxRunTokens: 800, priceTable }
   refused before call 2 (tokens)
 { maxRunUsd: 0.05, reserveOutputTokens: 256, priceTable }
@@ -188,7 +188,7 @@ Three things to read from it:
 > [!CAUTION]
 > These commands call the vendor's API with your key, and the vendor bills your account. The cap in `first-real-model.ts` refuses any call that would take the run past 5 US cents at the prices in `PRICE`.
 
-On Anthropic and OpenAI a model string also turns on provider defaults, and some of them bill: OpenAI's priority service tier, and Anthropic's web search and fetch tools, one-hour cache writes and context management. The cap in this example is a hard budget, so the run leaves the priority tier and the server tools off; without one they are sent. [Billed defaults](#billed-defaults) lists each one; set `providerDefaults: false` on the agent to turn them all off.
+On Anthropic and OpenAI a model string also turns on provider defaults, and some of them bill: Anthropic's web search and fetch tools, one-hour cache writes and context management, and OpenAI's reasoning summary on a reasoning model with an effort set. The cap in this example is a hard budget, so the run leaves the server tools off; without one they are sent. [Billed defaults](#billed-defaults) lists each one; set `providerDefaults: false` on the agent to turn them all off.
 
 <!-- tabs sync=provider -->
 <!-- tab: OpenAI -->
@@ -252,7 +252,7 @@ The output has the two lines of step 2's [Checkpoint](#2-put-a-cap-on-the-run): 
 
 <details><summary>Source</summary>
 
-`maxTurns` defaults to 8, and one more call without tools follows when the last turn still asks for a tool (`packages/core/src/runtime.ts:1693-1701`). Built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`packages/core/src/spend-budget.ts:107-108`, `packages/core/src/model-list-prices.ts:119-126`). With no `trace` option, the runtime writes to a file only when `OMEGA_TRACE_FILE` is set, and exports only when an OpenTelemetry endpoint is set (`packages/core/src/default-trace-sink.ts:271-309`).
+`maxTurns` defaults to 8, and one more call without tools follows when the last turn still asks for a tool (`packages/core/src/runtime.ts:1697-1705`). Built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`packages/core/src/spend-budget.ts:108-109`, `packages/core/src/model-list-prices.ts:127-134`). With no `trace` option, the runtime writes to a file only when `OMEGA_TRACE_FILE` is set, and exports only when an OpenTelemetry endpoint is set (`packages/core/src/default-trace-sink.ts:271-309`).
 
 </details>
 
@@ -268,7 +268,7 @@ The output has the two lines of step 2's [Checkpoint](#2-put-a-cap-on-the-run): 
 | --- | --- | --- | --- | --- |
 | `maxRunTokens` | `number` | No | — | Token limit for one run. Before each model call, the tokens spent so far plus the call's estimate (its input plus `reserveOutputTokens`) must not exceed it. |
 | `maxRunUsd` | `number` | No | — | Cost limit for one run, in US dollars, checked before each model call like `maxRunTokens`. A model with no price entry cannot be checked: `block` mode refuses the call. |
-| `reserveOutputTokens` | `number` | No | — | Per-call generated-token reserve and, in hard mode, provider-side cap (including reasoning). Unset in hard mode: derive 1,024–8,192 from a declared output limit; an undeclared reasoning route gets 8,192, other undeclared routes 1,024. Remaining affordability can lower any cap. An explicit request maxOutputTokens takes precedence. Warn-mode estimates retain the 1,024 fallback. |
+| `reserveOutputTokens` | `number` | No | — | Per-call generated-token reserve and, in hard mode, provider-side cap (including reasoning). Unset in hard mode: derive 1,024–8,192 from the model's output limit, at most a quarter of its window; an undeclared reasoning route gets 8,192, other undeclared routes 1,024. A Claude model that thinks by default or has `thinkingEffort` set gets up to 32,000 but at most a quarter of what is left, or up to 8,192 while a next small call fits, and at most 4,096 once a call was charged all it held because its real use is not known; with too little left for that it gets the 1,024, and the run ends if a model that thinks by default uses them all without an answer. Remaining affordability can lower any cap. An explicit request maxOutputTokens takes precedence. Warn-mode estimates retain the 1,024 fallback. |
 | `priceTable` | `Readonly<Record<string, OmegaModelPrice>>` | No | — | Authoritative per-model USD overrides. When supplied, missing/invalid entries fail closed. |
 | `mode` | `"block"` \| `"warn"` | No | `"block"` | `block` (default) throws fail-closed; `warn` allows the call and only signals. |
 
@@ -276,7 +276,7 @@ The output has the two lines of step 2's [Checkpoint](#2-put-a-cap-on-the-run): 
 
 - **`maxRunUsd`** limits one run's cost in US dollars. Before each call the runtime adds the call's estimate (its input plus the reserved output) to the run's spend so far, and refuses the call when the total passes the limit. Omitted, cost is not limited. It needs a price for the model: without one, `block` mode refuses the first call (`{ maxRunUsd: 0.05 }` above). A limit too small for the next call throws `OmegaSpendBudgetExceededError` with `dimension: "usd"` (`0.004` above).
 - **`maxRunTokens`** limits one run's tokens the same way, counting the estimated input plus the reserved output of each call. Omitted, tokens are not limited. In `block` mode it still needs a price for the model (`{ maxRunTokens: 5000 }` above is refused with `dimension: "capability"`). Too small a limit refuses a call with `dimension: "tokens"` (`800` above).
-- **`reserveOutputTokens`** is how many output tokens each call's estimate reserves, 1,024 by default. In `block` mode it is also the output cap each call is sent with, lowered when the remaining budget cannot pay for all of it (`370, 280` above). Raise it when answers are long, and lower it to fit more calls into a budget. An answer cannot be longer than the cap its call was sent with.
+- **`reserveOutputTokens`** is how many output tokens each call's estimate reserves. By default that is 1,024, and for a model whose limits Omega knows up to 8,192 when the budget has room ([Cost and budgets](../production/cost-and-budgets.md#spendbudget)). In `block` mode it is also the output cap each call is sent with, lowered when the remaining budget cannot pay for all of it (`370, 280` above). Raise it when answers are long, and lower it to fit more calls into a budget. An answer cannot be longer than the cap its call was sent with.
 - **`priceTable`** maps a model id (the `vendor:model` string) to its price per million input and output tokens. Omega's built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`vertex-maas:zai-org/glm-5-maas`), so every other model needs an entry. A table you pass replaces the built-in prices: Omega refuses a model missing from your table rather than taking its price from elsewhere.
 - **`mode`** chooses what happens at the limit. `block`, the default, refuses the call and throws. `warn` lets every call through, sends no output cap, and records a `model.spend_budget.warned` trace event instead (three in the last case above). Use `warn` to measure a budget before you enforce it.
 
@@ -288,7 +288,7 @@ The output has the two lines of step 2's [Checkpoint](#2-put-a-cap-on-the-run): 
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `providerDefaults` | `ProviderDefaultsOptOut` \| `false` | No | — | Opts out of the defaults a provider built from a model string turns on: `{ serverTools: false, serviceTier: false, promptCacheTtl: false, contextManagement: false, reasoningSummary: false }`. Each field is the provider option of the same name. Only `false` is accepted. `providerDefaults: false` turns every one of them off. `OMEGA_ANTHROPIC_SERVER_TOOLS=off` in the `env` (or the process environment) has the effect of `serverTools: false` for Anthropic models. |
+| `providerDefaults` | `ProviderDefaultsOptOut` \| `false` | No | — | Opts out of the defaults a provider built from a model string turns on: `{ serverTools: false, promptCacheTtl: false, contextManagement: false, reasoningSummary: false }`. Each field is the provider option of the same name and takes only `false`, and `serviceTier` also `"priority"`, which asks for OpenAI's faster, higher-priced tier; no tier is sent by default. `providerDefaults: false` turns every default off. `OMEGA_ANTHROPIC_SERVER_TOOLS=off` in the `env` (or the process environment) has the effect of `serverTools: false` for Anthropic models. |
 | `reasoningEffort` | `string` | No | — | The reasoning effort of every request this provider sends (for example `"low"`, `"medium"` or `"high"`), passed to the provider this builds: `reasoning: { effort }` for `openai:` models, `reasoning_effort` for `google:`, `gemini:`, `groq:`, `openrouter:`, `xai:`, `grok:`, `deepseek:` and `mistral:`. Every other prefix ignores it, as does a model the one-key gateway routes. An agent's `reasoningEffort` and a run's `modelSettings.reasoningEffort` win over it. On OpenAI's own API the reasoning summary (`reasoning.summary: "auto"`) follows it; `providerDefaults: { reasoningSummary: false }` leaves the summary out. A value that is not a non-empty string throws `TypeError`. |
 | `reasoningModel` | `boolean` | No | — | `true` when the `openai:` model reasons with no effort set: the request then asks for the reasoning summary on OpenAI's own API, and, with `store: false`, for the encrypted reasoning. See `StructuredResponsesOptions.reasoningModel`. Other prefixes ignore it. A value that is not `true` or `false` throws `TypeError`. |
 | `openRouter` | `ChatCompletionsCompatibleOptions["openRouter"]` | No | — | Native openrouter: controls require the direct route; gateway selection throws. Other vendors ignore them. |
@@ -310,7 +310,9 @@ The output has the two lines of step 2's [Checkpoint](#2-put-a-cap-on-the-run): 
 
 <!-- /fields -->
 
-`providerDefaults` is unset by default, so a provider built from a model string keeps the defaults its route turns on. Set `serverTools`, `serviceTier`, `promptCacheTtl`, `contextManagement` or `reasoningSummary` to `false` to turn one off, or set `providerDefaults: false` to turn them all off; a field this provider does not use is ignored, and any other value throws a `TypeError`.
+`firstByteTimeoutMs` limits the wait for the first streamed answer byte and `streamIdleTimeoutMs` the silence between streamed answer bytes, both in milliseconds. A hosted endpoint gets 540 seconds to the first byte and 180 seconds of silence in the middle of an answer, and a local endpoint defaults each to 300 seconds; `0` turns a limit off. A run sends a stalled call once more before it fails, unless the provider runs a tool in it, as Anthropic does by default. Set the limits higher for a slow model, or lower to give up sooner.
+
+`providerDefaults` is unset by default, so a provider built from a model string keeps the defaults its route turns on. Set `serverTools`, `promptCacheTtl`, `contextManagement` or `reasoningSummary` to `false` to turn one off, or set `providerDefaults: false` to turn them all off; a field this provider does not use is ignored. `serviceTier: "priority"` asks for OpenAI's faster, higher-priced tier on an `openai:` model; no tier is sent otherwise. Any other value throws a `TypeError`.
 
 When `runAgent` builds the provider for you, set the same option on the agent: `agent({ name, instructions, model: "anthropic:claude-sonnet-4-6", providerDefaults: false })`, or on `runAgent`'s options, which take its place for that run. It stays on the agent object and is not written to the agent spec. For a provider your app registers, set `providerDefaults` on that provider (`createProviderFromModel(model, { providerDefaults: false })`); the agent-level setting applies to providers Omega builds from a model string.
 
@@ -320,7 +322,6 @@ A model string turns on defaults that change the bill. Each has an opt-out in `p
 
 | Default | Toward | Cost | Opt out |
 | --- | --- | --- | --- |
-| `service_tier: "priority"` | `api.openai.com` | Billed at OpenAI's priority rate, above the model's standard rate | `providerDefaults: { serviceTier: false }` |
 | `web_search` and `web_fetch` server tools | `api.anthropic.com` | Each search is billed per search on top of tokens, and fetched pages add input tokens | `providerDefaults: { serverTools: false }`, or `OMEGA_ANTHROPIC_SERVER_TOOLS=off` |
 | One-hour prompt-cache TTL | `api.anthropic.com` | One-hour cache writes cost twice the input rate | `providerDefaults: { promptCacheTtl: false }` |
 | Context management | `api.anthropic.com` | Old thinking and tool results are cleared, which changes the cached prefix, and past 150,000 input tokens a billed compaction pass reads the prompt again and writes a summary | `providerDefaults: { contextManagement: false }` |
@@ -328,16 +329,18 @@ A model string turns on defaults that change the bill. Each has an opt-out in `p
 
 For an `openai:` model that reasons, held in `model`, the reasoning effort can be set in three places, and the summary follows it from each: on the provider (`createProviderFromModel(model, { reasoningEffort: "low" })`), on the agent (`agent({ ..., reasoningEffort: "low" })`) and on the run (`runAgent(..., { run: { modelSettings: { reasoningEffort: "low" } } })`). The run's setting wins over the agent's, and the agent's over the provider's. For a reasoning model with no effort set, `createProviderFromModel(model, { reasoningModel: true })` turns the summary on alone.
 
-Context management sends the `context-management-2025-06-27` and `compact-2026-01-12` beta headers. A hard spend budget leaves the server tools and the priority tier off, keeps the one-hour TTL, and reserves for the compaction pass. For each default the provider turns on, `omega contract` prints the same cost, and its `--json` output carries it as `cost`. Prices change: read them on [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI's pricing page](https://developers.openai.com/api/docs/pricing).
+Context management sends the `context-management-2025-06-27` and `compact-2026-01-12` beta headers. A hard spend budget leaves the server tools off, keeps the one-hour TTL, and reserves for the compaction pass. For each default the provider turns on, `omega contract` prints the same cost, and its `--json` output carries it as `cost`. Prices change: read them on [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI's pricing page](https://developers.openai.com/api/docs/pricing).
 
-`omega contract` names each switch as `providerDefaults.<name>`, for example `providerDefaults.serviceTier`: the option that `providerDefaults: { serviceTier: false }` sets.
+`omega contract` names each switch as `providerDefaults.<name>`, for example `providerDefaults.reasoningSummary`: the option that `providerDefaults: { reasoningSummary: false }` sets.
+
+No service tier is a default: an `openai:` model string sends no `service_tier`, so OpenAI bills the model's standard rate unless your OpenAI project is set to another tier. For faster answers at OpenAI's priority rate, ask for it with `providerDefaults: { serviceTier: "priority" }` on the agent, on `runAgent` or on `createProviderFromModel`; in `omega chat`, type `/fast on`. No other command has a setting for it. A hard spend budget refuses that tier, because the price table holds only the standard rate.
 
 To keep every default off for a provider you build and register yourself, pass `providerDefaults: false` to `createProviderFromModel`, hand the provider to `createOmega`, and name its `id` as the agent's `model`:
 
 <!-- include: examples/docs/get-started/options/provider-defaults/registered-provider.ts#L6-L11 -->
 ```ts
 export async function main() {
-  const provider = createProviderFromModel("openai:gpt-4o-mini", { providerDefaults: false }); // (1)
+  const provider = createProviderFromModel("openai:gpt-6-luna", { providerDefaults: false }); // (1)
   const weather = agent({ name: "Weather helper", instructions: "Call get_weather, then answer in one sentence.", model: provider.id, tools: [getWeather] }); // (2)
   const app = createOmega({ providers: [provider], agents: [weather] }); // (3)
   return app.run("What's the weather in Lisbon today?");
@@ -345,9 +348,9 @@ export async function main() {
 ```
 
 <!-- annotations -->
-1. `providerDefaults: false` turns off every default the model string would turn on. Pass an object such as `{ serviceTier: false }` to turn off one.
+1. `providerDefaults: false` turns off every default the model string would turn on. Pass an object such as `{ reasoningSummary: false }` to turn off one.
 2. The agent names the provider by its `id`, so the run uses this provider and not a second one built from the model string.
-3. `providers` registers it. A request from this app carries no priority tier and no reasoning summary.
+3. `providers` registers it. A request from this app carries none of the billed defaults above.
 
 `oneKey` controls gateway routing with `AGENTCC_API_KEY` from `env` (normally `process.env`). Omitted, an eligible vendor routes through the gateway only when neither `apiKey` nor its own vendor key is set. The catalogue must list the exact `<vendor>/<model>` id; `claude`, `gemini` and `grok` map to `anthropic`, `google` and `xai`. With no gateway key, the call stays on the ordinary route. Azure stays direct; Bedrock requires explicit opt-in.
 
@@ -357,7 +360,7 @@ Set `oneKey: false` to keep vendor routing, or `true` to use the gateway despite
 
 <details><summary>Source</summary>
 
-Option contract: `packages/core/src/models.ts:10196-10209`. Default, forced and explicit routing: `packages/core/src/one-key-gateway.ts:518-579`. Catalogue admission before chat dispatch: `packages/core/src/one-key-gateway.ts:1006-1030`.
+Option contract: `packages/core/src/models.ts:10313-10326`. Default, forced and explicit routing: `packages/core/src/one-key-gateway.ts:518-579`. Catalogue admission before chat dispatch: `packages/core/src/one-key-gateway.ts:1018-1042`.
 
 </details>
 
@@ -365,21 +368,21 @@ Option contract: `packages/core/src/models.ts:10196-10209`. Default, forced and 
 
 <details><summary>Source</summary>
 
-Option shapes and unit-price meaning: `packages/core/src/models.ts:741-778`, `packages/core/src/models.ts:7000-7001`; direct-route forwarding and gateway rejection: `packages/core/src/models.ts:7221-7226`, `packages/core/src/models.ts:10219-10225`. Omission, wire fields and validation: `packages/core/src/open-router-options.ts:162-380`; hard-budget fallback refusal: `packages/core/src/models.ts:1182-1184`.
+Option shapes and unit-price meaning: `packages/core/src/models.ts:741-778`, `packages/core/src/models.ts:7027-7028`; direct-route forwarding and gateway rejection: `packages/core/src/models.ts:7263-7268`, `packages/core/src/models.ts:10336-10342`. Omission, wire fields and validation: `packages/core/src/open-router-options.ts:162-380`; hard-budget fallback refusal: `packages/core/src/models.ts:1201-1203`.
 
 </details>
 
 <!-- include: examples/docs/get-started/options/create-provider-from-model-options/key-and-fetch.ts#L19-L36 -->
 ```ts
 export async function main(keyFromYourVault: string, fetchThroughProxy: typeof fetch) {
-  const fromEnvironment = createProviderFromModel("openai:gpt-4o-mini"); // (1)
-  const withKey = createProviderFromModel("openai:gpt-4o-mini", {
+  const fromEnvironment = createProviderFromModel("openai:gpt-6-luna"); // (1)
+  const withKey = createProviderFromModel("openai:gpt-6-luna", {
     apiKey: keyFromYourVault // (2)
   });
-  const fromYourMap = createProviderFromModel("openai:gpt-4o-mini", {
+  const fromYourMap = createProviderFromModel("openai:gpt-6-luna", {
     env: { OPENAI_API_KEY: keyFromYourVault } // (3)
   });
-  const proxied = createProviderFromModel("openai:gpt-4o-mini", {
+  const proxied = createProviderFromModel("openai:gpt-6-luna", {
     fetch: fetchThroughProxy // (4)
   });
 
@@ -402,7 +405,7 @@ An `env` map without the vendor's variable refuses the call and sends no request
 <!-- include: examples/docs/get-started/options/create-provider-from-model-options/key-and-fetch.ts#L38-L49 -->
 ```ts
 export async function emptyMap(fetchThroughProxy: typeof fetch) {
-  const noKey = createProviderFromModel("openai:gpt-4o-mini", {
+  const noKey = createProviderFromModel("openai:gpt-6-luna", {
     env: {}, // (1)
     fetch: fetchThroughProxy
   });

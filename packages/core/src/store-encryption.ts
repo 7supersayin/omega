@@ -310,7 +310,7 @@ function readKeyFile(file: string): Buffer | undefined {
     if (!stat.isFile()) throw notRegularFile(file);
     if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
       throw new StoreKeyError("OMEGA_STORE_KEY_FILE_UNSAFE",
-        `The store key file ${file} can be read by other users. Run \`chmod 600 ${file}\`, then try again.`);
+        `The store key file ${file} can be read by other users. Run \`chmod 600 ${quotedToCopy(file) ?? "FILE"}\`, then try again.`);
     }
     let text: string;
     try {
@@ -343,7 +343,7 @@ function createKeyFile(file: string): void {
     try {
       linkSync(temporary, file);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") createKeyFileWithoutLink(temporary, file, error);
     }
   } catch (error) {
     if (error instanceof StoreKeyError) throw error;
@@ -361,3 +361,30 @@ function unavailable(file: string): StoreKeyError {
   return new StoreKeyError("OMEGA_STORE_KEY_UNAVAILABLE",
     `The store key file ${file} could not be read or created. Make the Omega home writable, set OMEGA_HOME to a private directory, or set OMEGA_STORE_KEY (32 random bytes as base64).`);
 }
+
+/**
+ * Where hard links are refused (Android answers EACCES), create the key file itself from the complete temporary one; any
+ * other link error is thrown. Created exclusively, so a concurrent creator's key is still never replaced.
+ */
+function createKeyFileWithoutLink(temporary: string, file: string, linkError: unknown): void {
+  if (!LINK_UNSUPPORTED.has((linkError as NodeJS.ErrnoException).code)) throw linkError;
+  let fd: number;
+  try {
+    fd = openSync(file, "wx", 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
+    throw error;
+  }
+  try {
+    writeSync(fd, readFileSync(temporary));
+  } catch (error) {
+    unlinkSync(file); // an empty key file would refuse every later run
+    throw error;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { LINK_UNSUPPORTED } from "./lock-file.js";
+import { quotedToCopy } from "./copy-line.js";

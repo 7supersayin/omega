@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  busyComposerHint,
-  busyComposerPlaceholder,
   formatSteerEmptyNotice,
   formatSteerQueuedInsteadReceipt,
   resolveSteerDisposition,
@@ -58,22 +56,6 @@ describe("queued-instead receipt", () => {
   });
 });
 
-describe("busyComposerHint", () => {
-  it("advertises steering only when a steer would register", () => {
-    expect(busyComposerHint({ busy: true, modelTurnSteerable: true })).toContain("⌃S steer now");
-    expect(busyComposerHint({ busy: true, modelTurnSteerable: false })).not.toContain("⌃S steer now");
-    expect(busyComposerHint({ busy: true, modelTurnSteerable: false })).toContain("⌃S queue now");
-  });
-
-  it("keeps stop and queue reachable in both states", () => {
-    for (const modelTurnSteerable of [true, false]) {
-      const hint = busyComposerHint({ busy: true, modelTurnSteerable });
-      expect(hint).toContain("⌃C stop");
-      expect(hint).toContain("⏎ queue next turn");
-    }
-  });
-});
-
 describe("empty-composer notice", () => {
   it("points at both the key and the keyboard-independent command", () => {
     expect(formatSteerEmptyNotice()).toContain("⌃S");
@@ -114,23 +96,10 @@ describe("session-mutating commands while busy", () => {
     expect(resolveSessionMutationDisposition({ busy: false })).toBe("run");
   });
 
-  it("the refusal names the command, what is running, that nothing changed, and the way through", () => {
-    const text = formatSessionMutationRefusedReceipt("/new", "thinking");
-    expect(text).toContain("/new not run");
-    expect(text).toContain("thinking is still running");
-    expect(text).toContain("Nothing was changed");
-    expect(text).toContain("Esc (or /stop)");
-    expect(formatSessionMutationRefusedReceipt("/clear")).toContain("work is still running");
-    expect(formatSessionMutationRefusedReceipt("/clear", "ready")).toContain("work is still running");
-  });
-
-  it("a view-only clear says it would drop the live output, not change the session", () => {
-    for (const command of ["/clear", "/cls"]) {
-      const text = formatSessionMutationRefusedReceipt(command, "thinking");
-      expect(text).toContain(`${command} would drop the live output`);
-      expect(text).not.toContain("change the session");
+  it("the refusal says why not now and the way through, without a word of ours for what runs", () => {
+    for (const label of [undefined, "ready", "thinking", "auditing completion evidence"]) {
+      expect(formatSessionMutationRefusedReceipt("/new", label)).toBe("Omega is still working. Press Esc to stop it, then type /new again.");
     }
-    expect(formatSessionMutationRefusedReceipt("/new", "thinking")).toContain("/new would change the session under it");
   });
 });
 
@@ -167,21 +136,7 @@ describe("backend slashes under the session-mutation rule", () => {
 });
 
 describe("the startup refusal", () => {
-  it("says to wait for the ready prompt, not to press Esc (Esc does not end startup)", () => {
-    const text = formatSessionMutationRefusedReceipt("/new", "starting");
-    expect(text).toContain("/new not run");
-    expect(text).toContain("still starting");
-    expect(text).toContain("Wait for the ready prompt");
-    expect(text).toContain("Nothing was changed");
-    expect(text).not.toContain("Esc");
-    expect(text).not.toContain("starting is still running");
-  });
-});
-
-describe("busyComposerPlaceholder", () => {
-  it("says Esc or Ctrl-C interrupts, and that vim INSERT needs Esc twice", () => {
-    expect(busyComposerPlaceholder({ queuedCount: 0, vimEnabled: false })).toBe("working… Esc or Ctrl-C to interrupt");
-    expect(busyComposerPlaceholder({ queuedCount: 2, vimEnabled: false })).toBe("working… (2 queued) Esc or Ctrl-C to interrupt");
-    expect(busyComposerPlaceholder({ queuedCount: 0, vimEnabled: true })).toBe("working… Esc or Ctrl-C to interrupt (vim INSERT: Esc twice)");
+  it("says to wait, not to press Esc (Esc does not end the start)", () => {
+    expect(formatSessionMutationRefusedReceipt("/new", "starting")).toBe("Omega is still starting. Type /new again in a moment.");
   });
 });

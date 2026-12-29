@@ -30,7 +30,11 @@ import {
   type WebSearchPort,
   type WebSearchResult
 } from "./web-research.js";
+import { FreeSearchError } from "./free-search-error.js";
+import { FREE_SEARCH_PORT_ID, FREE_SEARCH_STOP, freeSearchTurns, turnsAway, type FreeSearchPage } from "./free-search-turns.js";
+import { ownField } from "./own-fields.js";
 import { createSerpApiSearchPort, createSerperSearchPort } from "./serp-search-providers.js";
+import { createContextSearchPort } from "./context-search-provider.js";
 import type { ToolDefinition } from "./types.js";
 import { linkedResults, resultRecords } from "./web-search-results.js";
 
@@ -80,11 +84,18 @@ export const KEYLESS_SEARCH_DID_NOT_RUN_FIRST_SENTENCE =
   "Web search did not run: the free search service did not answer this machine.";
 
 /**
- * The words the `web_search` tool's failed result carries when keyless search could not run: the first
- * sentence, then how to set a search provider. The HTTP statuses stay in the error detail, not in these words.
+ * The words of the port's error when keyless search could not run, for whoever runs it: the first sentence, then how
+ * to set a search provider. The HTTP statuses stand in front of them. The `web_search` tool's failed result carries
+ * the first sentence and what the model does without a search.
  */
 export const KEYLESS_SEARCH_DID_NOT_RUN =
   `${KEYLESS_SEARCH_DID_NOT_RUN_FIRST_SENTENCE} To search from here, set a search provider key (for example TAVILY_API_KEY or OMEGA_BRAVE_API_KEY), or choose a provider with OMEGA_SEARCH_PROVIDER.`;
+
+/** What the model reads when the free search gave no answer. Without it, it guesses one address after the other. */
+const noFreeSearchForTheModel = (why: string): string =>
+  `${why} The web search does not work now: do not search again for this question, and do not guess addresses. ` +
+  "Open only a page that the person named or that you know to exist, or answer from what you know. Say in the answer what you could not look up.";
+const TOO_MANY_WAIT = "Web search did not run: too many searches wait for the free search service.";
 
 /** Minimal HTML-entity decode for the handful that appear in DDG result titles/snippets. */
 function decodeHtmlEntities(s: string): string {
@@ -96,7 +107,7 @@ function decodeHtmlEntities(s: string): string {
 
 /** Strip tags + collapse whitespace from an HTML fragment (result titles/snippets carry <b> etc.). */
 function stripHtml(fragment: string): string {
-  return decodeHtmlEntities(fragment.replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+  return decodeHtmlEntities(replaceTags(fragment, "")).replace(/\s+/g, " ").trim();
 }
 
 /** DDG HTML result links are sometimes wrapped in a `/l/?…&uddg=<encoded-real-url>` redirect. */
@@ -112,16 +123,16 @@ function unwrapDdgRedirect(href: string): string {
  * markup drift: title+url come from the anchor; the snippet is best-effort by document order.
  */
 function parseDuckDuckGoHtml(html: string, out: WebSearchResult[], limit: number, seen: Set<string>): void {
-  const linkRe = /<a\b[^>]*class="[^"]*\bresult__a\b[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-  const snippetRe = /class="[^"]*\bresult__snippet\b[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+  // Both readers take one pass over the page: a link is an anchor whose class holds `result__a` before its `href`, and
+  // a snippet is what stands between a tag whose class holds `result__snippet` and the next `</a>`.
   const snippets: string[] = [];
-  let sm: RegExpExecArray | null;
-  while ((sm = snippetRe.exec(html)) !== null) { snippets.push(stripHtml(sm[1] ?? "")); }
-  let m: RegExpExecArray | null;
+  // A link and the snippet at the same place in the page's order belong together.
+  for (const markup of resultSnippets(html)) { snippets.push(stripHtml(markup)); }
   let idx = 0;
-  while ((m = linkRe.exec(html)) !== null && out.length < limit) {
-    const url = unwrapDdgRedirect(m[1] ?? "");
-    const title = stripHtml(m[2] ?? "");
+  for (const link of resultLinks(html)) {
+    if (out.length >= limit) break;
+    const url = unwrapDdgRedirect(link.href);
+    const title = stripHtml(link.markup);
     idx += 1;
     if (url.length === 0 || title.length === 0 || seen.has(url)) continue;
     if (!/^https?:\/\//i.test(url)) continue;
@@ -184,12 +195,15 @@ function flattenDdgTopics(raw: unknown, out: WebSearchResult[], limit: number, s
  * Maps the instant `AbstractText` (when present) plus `Results` and (flattened) `RelatedTopics` into
  * WebSearchResult[]. Fail-closed: when nothing came back and the HTML results page did not really answer,
  * `search()` throws with both HTTP statuses and {@link KEYLESS_SEARCH_DID_NOT_RUN} (the tool wrapper turns the
- * error into a failed result), so a search that never ran does not look like a search that found nothing.
+ * error into a failed result with words for the model), so a search that never ran does not look like a search that
+ * found nothing.
  */
 export function createDuckDuckGoSearchPort(options: { readonly fetchImpl?: SearchFetch; readonly endpoint?: string; readonly htmlEndpoint?: string } = {}): WebSearchPort {
   const endpoint = options.endpoint ?? DDG_ENDPOINT;
   const htmlEndpoint = options.htmlEndpoint ?? DDG_HTML_ENDPOINT;
   const fetchImpl: SearchFetch = options.fetchImpl ?? defaultFetch();
+  // A caller with a transport or a server of its own sees to its pace itself.
+  const takesTurns = options.fetchImpl === undefined && options.htmlEndpoint === undefined;
   // Best-effort HTML top-up: POST the query to the DDG HTML results page and parse real web results.
   // NEVER throws — a scrape can rate-limit or drift. `ok` says whether the page REALLY answered: HTTP 200
   // with a result link or the no-results block (DDG_HTML_ANSWERED). A 202 (DDG's challenge), another 2xx or a
@@ -210,7 +224,7 @@ export function createDuckDuckGoSearchPort(options: { readonly fetchImpl?: Searc
   }
   return {
     // Kept for the surfaced-backend contract even though the port now also reads the HTML results page.
-    id: "duckduckgo-instant-answer",
+    id: FREE_SEARCH_PORT_ID,
     async search(query, opts) {
       const count = Math.max(1, Math.min(20, opts?.count ?? 5));
       const out: WebSearchResult[] = [];
@@ -240,16 +254,24 @@ export function createDuckDuckGoSearchPort(options: { readonly fetchImpl?: Searc
       } catch { /* fall through to the HTML results endpoint */ }
       // 2. Top up with REAL ranked web results whenever the IA API came up short (the common case for
       //    research-style queries, where the IA API returns nothing). This is what makes keyless search work.
-      let html: { ok: boolean; status?: number; unrecognized?: true } = { ok: false };
+      let html: FreeSearchPage & { readonly unrecognized?: true } = { ok: false };
       if (out.length < count) {
-        html = await htmlTopUp(query, out, count, seen);
+        const ask = () => htmlTopUp(query, out, count, seen);
+        const stop = opts === undefined ? undefined : (ownField(opts, FREE_SEARCH_STOP) as AbortSignal | undefined);
+        html = takesTurns ? await freeSearchTurns.take(ask, stop) : await ask();
       }
       // Fail closed when nothing came back and the HTML page did not really answer. An empty 200 from the
       // Instant Answer API does not mean "found nothing" (it knows only entities): [] is honest only when the
       // HTML page answered with its results or its no-results block.
       if (out.length === 0 && !html.ok) {
-        const htmlStatus = `${html.status ?? "error"}${html.unrecognized === true ? " without a results page" : ""}`;
-        throw new Error(`DuckDuckGo search failed (Instant Answer HTTP ${iaStatus ?? "error"}, HTML HTTP ${htmlStatus}). ${KEYLESS_SEARCH_DID_NOT_RUN}`);
+        const status = ownField(html, "status");
+        const tooMany = html.notAsked === true && status === undefined;
+        const notAsked = tooMany ? ", not asked: too many searches wait" : html.notAsked === true ? ", not asked again" : "";
+        const htmlStatus = `${status ?? "error"}${html.unrecognized === true ? " without a results page" : ""}${notAsked}`;
+        const detail = `DuckDuckGo search failed (Instant Answer HTTP ${iaStatus ?? "error"}, HTML HTTP ${htmlStatus})`;
+        const reason = tooMany ? "free_search_too_many" : status === 403 ? "free_search_refused" : turnsAway(status) ? "free_search_blocked" : "free_search_no_answer";
+        const forModel = noFreeSearchForTheModel(tooMany ? TOO_MANY_WAIT : KEYLESS_SEARCH_DID_NOT_RUN_FIRST_SENTENCE);
+        throw new FreeSearchError(`${detail}. ${KEYLESS_SEARCH_DID_NOT_RUN}`, reason, forModel, detail);
       }
       return out.slice(0, count);
     }
@@ -281,7 +303,7 @@ export function createGoogleSearchPort(options: {
     throw new Error("createGoogleSearchPort: apiKey and cx are both required (web search is fail-closed).");
   }
   const endpoint = options.endpoint ?? GOOGLE_ENDPOINT;
-  const fetchImpl: SearchFetch = options.fetchImpl ?? defaultFetch();
+  const fetchImpl: SearchFetch = sameHostFetch(options.fetchImpl ?? defaultFetch());
   return {
     id: "google-programmable-search",
     async search(query, opts) {
@@ -290,7 +312,7 @@ export function createGoogleSearchPort(options: {
       const params = new URLSearchParams({ key: apiKey, cx, q: query, num: String(count) });
       const res = await fetchImpl(`${endpoint}?${params.toString()}`, { headers: { Accept: "application/json" }, ...webRequestSignal() });
       if (!res.ok) {
-        throw new Error(`Google Programmable Search HTTP ${res.status}`);
+        throw await googleSearchError(res);
       }
       const body = (await res.json()) as { items?: Array<Record<string, unknown>> };
       return linkedResults(resultRecords(body.items, "Google").map((it) => ({
@@ -324,7 +346,7 @@ export function createTavilySearchPort(options: {
     throw new Error("createTavilySearchPort: apiKey is required (web search is fail-closed).");
   }
   const endpoint = options.endpoint ?? TAVILY_ENDPOINT;
-  const fetchImpl: SearchFetch = options.fetchImpl ?? defaultFetch();
+  const fetchImpl: SearchFetch = sameHostFetch(options.fetchImpl ?? defaultFetch(), { keyInBody: true });
   return {
     id: "tavily-search",
     async search(query, opts) {
@@ -425,7 +447,7 @@ export function createPerplexitySearchPort(options: {
   }
   const model = options.model ?? "sonar";
   const endpoint = options.endpoint ?? PERPLEXITY_ENDPOINT;
-  const fetchImpl: SearchFetch = options.fetchImpl ?? defaultFetch();
+  const fetchImpl: SearchFetch = sameHostFetch(options.fetchImpl ?? defaultFetch());
   return {
     id: "perplexity-search",
     async search(query, opts) {
@@ -644,6 +666,17 @@ export const SEARCH_PROVIDERS: readonly SearchProviderEntry[] = [
     }
   },
   {
+    id: "context",
+    label: "Context.dev Search",
+    needsKey: true,
+    keyEnvVars: ["CONTEXT_DEV_API_KEY", "OMEGA_CONTEXT_API_KEY"],
+    createPort({ env, fetchImpl }) {
+      const apiKey = readEnvKey(env, ["CONTEXT_DEV_API_KEY", "OMEGA_CONTEXT_API_KEY"]);
+      if (apiKey.length === 0) return null;
+      return createContextSearchPort({ apiKey, ...(fetchImpl ? { fetchImpl } : {}) });
+    }
+  },
+  {
     id: "duckduckgo",
     label: "DuckDuckGo Instant Answer (keyless)",
     needsKey: false,
@@ -661,7 +694,7 @@ export const DEFAULT_SEARCH_PROVIDER_ID = "brave" as const;
  * `OMEGA_SEARCH_PROVIDER` names one: the first whose key is set is used. Google and SearXNG are not
  * listed, so they are used only when named.
  */
-export const SEARCH_PROVIDER_AUTO_ORDER = ["parallel", "brave", "tavily", "exa", "firecrawl", "you", "perplexity", "serper", "serpapi"] as const;
+export const SEARCH_PROVIDER_AUTO_ORDER = ["parallel", "brave", "tavily", "exa", "firecrawl", "you", "perplexity", "serper", "serpapi", "context"] as const;
 
 /** The web search provider entry with this id, or `undefined`. */
 export function searchProviderById(id: string): SearchProviderEntry | undefined {
@@ -841,3 +874,30 @@ function missingKeyHint(keyEnvVars: readonly string[], env: Record<string, strin
   }
   return missing.join(" and ");
 }
+
+/** What a person can do now that Google is ending the API behind the `google` provider. */
+const GOOGLE_SEARCH_ENDS =
+  "Google has closed this API to new customers and ends it for everyone on 1 January 2027. To search with another provider, set its key and name it: for example TAVILY_API_KEY with OMEGA_SEARCH_PROVIDER=tavily (in code, the `preferred` option).";
+
+/**
+ * The error for a Google answer that is not 2xx. A project Google has closed the API to, a refused key or
+ * project, and an address that is gone (HTTP 404 or 410) also say that Google is ending the API and how to pick
+ * another provider. A used-up quota or any other failure keeps the status alone. Google's own text is only read
+ * to tell these apart, never repeated: it can name the project.
+ */
+async function googleSearchError(res: { readonly status: number; json(): Promise<unknown> }): Promise<Error> {
+  const failed = `Google Programmable Search HTTP ${res.status}`;
+  if (res.status === 404 || res.status === 410) return new Error(`${failed}. ${GOOGLE_SEARCH_ENDS}`);
+  if (res.status !== 400 && res.status !== 401 && res.status !== 403) return new Error(failed);
+  const answer = JSON.stringify(await res.json().catch(() => null)) ?? "";
+  if (/does not have (?:the )?access to Custom Search JSON API/i.test(answer)) {
+    return new Error(`${failed}: this Google project has no access to the Custom Search JSON API. ${GOOGLE_SEARCH_ENDS}`);
+  }
+  if (res.status === 400 ? !answer.includes('"API_KEY_INVALID"') : /"\w*LimitExceeded"/.test(answer)) return new Error(failed);
+  return new Error(`${failed}: Google refused the key in GOOGLE_SEARCH_API_KEY or its project. ${GOOGLE_SEARCH_ENDS}`);
+}
+
+// Imports at the end so that no line above moves (the docs cite this file by line number).
+import { resultLinks, resultSnippets } from "./duckduckgo-result-page.js";
+import { replaceTags } from "./linear-text.js";
+import { sameHostFetch } from "./same-host-fetch.js";

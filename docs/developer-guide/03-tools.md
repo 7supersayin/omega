@@ -72,7 +72,7 @@ missing or is not an object is refused the same way, with a message that shows t
 
 <details><summary>Source</summary>
 
-`isClosedNoArgumentToolSchema` is `packages/core/src/runtime.ts:11216`, `packages/core/src/tools.ts:528-540`.
+`isClosedNoArgumentToolSchema` is `packages/core/src/runtime.ts:11412`, `packages/core/src/tools.ts:528-540`.
 
 </details>
 
@@ -119,7 +119,7 @@ The refusal is a failed tool result with `metadata.runtimeToolDenied: true`; `ex
 
 <details><summary>Source</summary>
 
-The refusal is built at `packages/core/src/runtime.ts:7141-7149`.
+The refusal is built at `packages/core/src/runtime.ts:7281-7289`.
 
 </details>
 
@@ -209,7 +209,7 @@ assert.equal(typeof out2.toolResults[0].metadata.durationMs, "number");
 
 <!-- verified-by: docs/developer-guide/examples/03-tools.mjs -->
 ```text
-failing tool -> [{"id":"c2","name":"boom","ok":false,"content":null,"error":"upstream is down","metadata":{"durationMs":0}}]
+failing tool -> [{"id":"c2","name":"boom","ok":false,"content":null,"error":"upstream is down","metadata":{"durationMs":0},"effect":"effect_started"}]
 run still returned: "I could not do that."
 ```
 
@@ -225,7 +225,7 @@ run still returned: "I could not do that."
 
 <details><summary>Source</summary>
 
-Thrown tool errors become failed results: `packages/core/src/tools.ts:934-948`.
+Thrown tool errors become failed results: `packages/core/src/tools.ts:936-950`.
 
 </details>
 

@@ -303,7 +303,7 @@ def main():
     scratch.mkdir(parents=True, exist_ok=True)
     tempfile.tempdir = str(scratch)
     helper = Path(__file__).with_name('test_langgraph_selection.py')
-    assert hashlib.sha256(helper.read_bytes()).hexdigest() == 'b3887e43bd6873d04f4665d22331948b4aba21923b443639e8695bc80f940d58'
+    assert hashlib.sha256(helper.read_bytes()).hexdigest() == '0664f471cb7c3dd71c3c188614efb0e22ab212d2f80fcd90d0b4337b22ac7282'
     spec = importlib.util.spec_from_file_location('_stateless_pause_keep_selection', helper)
     S = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = S

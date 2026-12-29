@@ -26,6 +26,7 @@ import {
   displayChatCommandForHuman
 } from "./command-center.js";
 import { CHAT_FRAMEWORK_ORGAN_COMMANDS } from "./framework-organs.js";
+import { helpText } from "./help-groups.js";
 import { renderReleaseV1Quickstart } from "./release-quickstart.js";
 import { CHAT_SETUP_FIRST_RUN_LOCAL_COMMANDS } from "./setup-command-paths.js";
 import type { ChatCommandIo } from "./types.js";
@@ -78,6 +79,8 @@ const RELEASE_V1_ORGAN_COMMANDS = [
 export interface ChatHelpSlashCommandInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
+  /** Whether a person reads the answer; a script and `/verbose` get every row. */
+  readonly person?: () => boolean;
   readonly getPalette: () => readonly ChatSlashPaletteEntry[];
   /**
    * The commands the calling surface runs itself (the full-screen TUI's own commands). `/help all` lists
@@ -261,9 +264,10 @@ export function createHelpSlashCommand<Ctx>(
       const query = (category !== undefined && implicitCategory !== undefined) || queryAsAll ? "" : queryText;
       const renderPalette = input.renderCommandPalette ?? renderCommandPalette;
       const surfaceCommands = input.getSurfaceCommands?.();
-      writeOut(input.io, renderPalette(input.getPalette(), {
+      const palette = renderPalette(input.getPalette(), {
         json: helpJson,
         color: resolveChatColor(input.io),
+        ...(input.person?.() === true ? { person: true } : {}),
         ...(surfaceCommands !== undefined && surfaceCommands.length > 0 ? { surfaceCommands } : {}),
         ...(all || queryAsAll ? { showAll: true } : {}),
         ...(category !== undefined ? { category } : {}),
@@ -271,7 +275,8 @@ export function createHelpSlashCommand<Ctx>(
         ...(turnEffect !== undefined ? { turnEffect } : {}),
         ...(invalidTurnEffect !== undefined ? { invalidTurnEffect } : {}),
         ...(query.length > 0 ? { query } : {})
-      }));
+      });
+      writeOut(input.io, helpJson ? palette : wrapOutside(palette, terminalColumns(input.io.stdout)));
     }
   };
 }
@@ -308,46 +313,6 @@ export function createQuickstartSlashCommand<Ctx>(
   };
 }
 
-/** The one-screen user help: common tasks in plain words. The JSON shape stays the stable home contract. */
-const USER_HELP_SECTIONS: readonly {
-  readonly title: string;
-  readonly commands: readonly { readonly name: string; readonly hint: string }[];
-}[] = [
-  {
-    title: "Start",
-    commands: [
-      { name: "/new", hint: "start a fresh chat" },
-      { name: "/resume", hint: "pick up a past conversation" },
-      { name: "/model", hint: "choose which AI model to use (also /backend)" },
-      { name: "/login", hint: "how to connect a provider (prints the omega login commands)" }
-    ]
-  },
-  {
-    title: "Work with files & code",
-    commands: [
-      { name: "/add <path>", hint: "share a file or folder with the chat" },
-      { name: "/diff", hint: "see what files were changed" },
-      { name: "/undo", hint: "undo the file changes from the last reply" }
-    ]
-  },
-  {
-    title: "Agents & apps",
-    commands: [
-      { name: "/agents", hint: "see agents working for you in the background" },
-      { name: "/connect", hint: "connect apps and tools" },
-      { name: "/memory", hint: "project memory — /recall <q> searches · /remember <fact>" }
-    ]
-  },
-  {
-    title: "Control",
-    commands: [
-      { name: "/stop", hint: "stop the current response" },
-      { name: "/settings", hint: "show effective settings" },
-      { name: "/exit", hint: "leave (your chat is saved)" }
-    ]
-  }
-];
-
 /**
  * True when /help is running inside the startup-remediation shell (setup not finished), where most
  * of the normal core commands are not registered yet, so the default help must not promise them.
@@ -373,17 +338,16 @@ function paletteIsStartupBlocked(palette: readonly ChatSlashPaletteEntry[]): boo
 function renderStartupBlockedHelpHome(): string {
   return [
     "",
-    "  Omega — chat that can read files, run code, and work in the background.",
-    "  Setup isn't finished yet, so most commands are waiting until a model is connected.",
+    "  Setup isn't finished yet, so most commands have to wait.",
     "",
     "  Finish setup",
-    "    omega setup     connect a model — run this in another terminal (about a minute)",
+    "    omega setup     connect a model. Run this in another terminal",
     "    /retry-start    continue here once setup is done",
     "",
     "  Meanwhile",
     "    /status         see where startup stands",
     "    /setup          check setup progress",
-    "    /exit           leave — nothing is lost",
+    "    /exit           quit. Nothing is lost",
     "",
     "  More: /help all shows every command · /help <word> searches (e.g. /help setup)",
     ""
@@ -402,20 +366,7 @@ function renderHelpHome(
   if (paletteIsStartupBlocked(palette)) {
     return renderStartupBlockedHelpHome();
   }
-  const width = Math.max(...USER_HELP_SECTIONS.flatMap((section) => section.commands.map((command) => command.name.length)));
-  return [
-    "",
-    "  Omega — chat that can read files, run code, and work in the background.",
-    "  Just type what you want. Commands are optional shortcuts.",
-    "",
-    ...USER_HELP_SECTIONS.flatMap((section) => [
-      `  ${section.title}`,
-      ...section.commands.map((command) => `    ${command.name.padEnd(width)}  ${command.hint}`)
-    ]),
-    "",
-    "  More: /help all shows every command · /help <word> searches (e.g. /help git)",
-    ""
-  ].join("\n");
+  return `\n${helpText().map((row) => (row === "" ? "" : `  ${row}`)).join("\n")}\n`;
 }
 
 /**
@@ -820,3 +771,4 @@ function formatQuickstartArgumentError(
     ""
   ].join("\n");
 }
+import { terminalColumns, wrapOutside } from "../consent-text.js";

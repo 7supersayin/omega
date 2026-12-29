@@ -16,7 +16,7 @@
  */
 import { isAuthError } from "./auth-error-hint.js";
 import { connectorByConfiguredName } from "./connectors.js";
-import { mcpServerAuthState, type McpAuthStateCatalogHint } from "./mcp-auth-state.js";
+import { mcpServerAuthState, mcpSignInCommand, type McpAuthStateCatalogHint } from "./mcp-auth-state.js";
 
 export type McpFailureKind =
   | "needs-key"
@@ -26,6 +26,7 @@ export type McpFailureKind =
   | "timeout"
   | "not-mcp"
   | "reserved-name"
+  | "credential-store"
   | "unavailable";
 
 /**
@@ -42,7 +43,11 @@ export interface McpFailureServerInfo {
   readonly url?: string;
   /** Env var NAMES the config leaves as empty placeholders (the user must supply these). */
   readonly placeholderEnvKeys: readonly string[];
+  /** Env var NAMES whose value the config holds itself. */
+  readonly ownEnvKeys?: readonly string[];
   readonly authTokenEnv?: string;
+  /** Header names the entry sends itself (a key in a header, for example). */
+  readonly headerNames?: readonly string[];
 }
 
 /** Catalog metadata when the server matches a curated connector (adds the install/setup note). */
@@ -63,11 +68,19 @@ export interface McpFailureHint {
 /** Raw-detail cap, matching the bridge's historical 120-char cap. */
 const DETAIL_CAP = 120;
 
-/** Env var names whose configured value is the empty-string placeholder (user-supplied secrets). */
+/** The variable a configured env value stands for: its own name when it is empty, `NAME` for `${NAME}`; otherwise none. */
+export function mcpPlaceholderSource(key: string, value: string): string | undefined {
+  return value === "" ? key : /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value)?.[1];
+}
+
+/** Names of the variables the person supplies: those a placeholder in the configured env stands for. */
 export function mcpPlaceholderEnvKeys(configEnv: Readonly<Record<string, string>> | undefined): readonly string[] {
-  return Object.entries(configEnv ?? {})
-    .filter(([, value]) => value === "")
-    .map(([key]) => key);
+  return Object.entries(configEnv ?? {}).flatMap(([key, value]) => mcpPlaceholderSource(key, value) ?? []);
+}
+
+/** Names of the variables whose value stands in the configured env itself. The server gets that one, whatever the shell has. */
+export function mcpOwnEnvKeys(configEnv: Readonly<Record<string, string>> | undefined): readonly string[] {
+  return Object.entries(configEnv ?? {}).flatMap(([key, value]) => (mcpPlaceholderSource(key, value) === undefined ? [key] : []));
 }
 
 /** Catalog hint (auth kind + required env + setup note) for a configured server name, when curated. */
@@ -101,7 +114,7 @@ function isNotMcpShape(m: string): boolean {
     m.includes("invalid json") ||
     m.includes("<!doctype") ||
     m.includes("<html") ||
-    m.includes("text/html") ||
+    m.includes("text/html") || m.includes("unsupported content type") ||
     m.includes("404") ||
     m.includes("405")
   );
@@ -119,6 +132,19 @@ function reservedToolNameShape(rawError: string): { readonly mcpName: string; re
 /** The server answered with an auth rejection even though the credential names look satisfied. */
 function isAuthRejectionShape(m: string): boolean {
   return isAuthError(m) || m.includes("403") || m.includes("forbidden") || m.includes("invalid token");
+}
+
+// The terminal command that signs in to a remote MCP server stands in mcp-auth-state.ts, a small module.
+// `omega doctor` needs it on every run, and this file here brings the connectors and the commands
+// behind them.
+export { mcpSignInCommand };
+
+/**
+ * A remote server asked for a sign-in: it answered 401 to an entry that sends no key of its own, or the entry's own
+ * sign-in is missing or over (the client then says only "Unauthorized"). A 403 is a refusal a new sign-in does not fix.
+ */
+function isSignInShape(m: string, headerNames: readonly string[]): boolean {
+  return m === "unauthorized" || (headerNames.length === 0 && /\bstatus 401\b/.test(m));
 }
 
 /**
@@ -145,6 +171,18 @@ export function classifyMcpFailure(
   const thenRetry = line ? "then restart chat to re-bridge" : `then /mcp reconnect ${server.name}`;
   const retries = line ? "restart chat to retry" : `/mcp reconnect ${server.name} retries without a restart`;
 
+  if (m.startsWith("mcp credential store is unreadable at ") || m.startsWith("mcp credential store is unreadable: ")) {
+    return buildHint(
+      "credential-store",
+      `  ⚠ MCP "${server.name}" cannot read its credential store — ${rawError} · ${thenRetry}`,
+      server.name,
+      shownError
+    );
+  }
+
+  // A URL entry that names no key says how it signs in by itself: a catalog recipe of the same name (its key) does not apply.
+  const recipe = transport === "http" && server.authTokenEnv === undefined ? undefined : catalog;
+
   const reserved = reservedToolNameShape(rawError);
   if (reserved !== undefined) {
     // Chat imports a server's tools as `<server>_<tool>`, so a new server name is the fix; a reconnect would refuse again.
@@ -157,10 +195,10 @@ export function classifyMcpFailure(
   }
 
   if (transport === "stdio" && isSpawnMissingShape(m)) {
-    const command = server.command ?? "";
+    const command = server.command ?? ""; const from = ownField(COMES_WITH, command); const install = from === undefined ? "install it" : `it comes with ${from}: install that`;
     const fix = catalog?.setupNote !== undefined
       ? `setup: ${catalog.setupNote} · ${thenRetry}`
-      : line ? `install it, ${thenRetry}` : `install it, then /mcp reconnect ${server.name} (no restart needed)`;
+      : line ? `${install}, ${thenRetry}` : `${install}, then /mcp reconnect ${server.name} (no restart needed)`;
     return buildHint("spawn-missing", `  ⚠ MCP "${server.name}" — command "${command}" not found on PATH · ${fix}`, server.name, shownError);
   }
 
@@ -168,17 +206,18 @@ export function classifyMcpFailure(
     {
       name: server.name,
       envKeys: server.placeholderEnvKeys,
+      ...(server.ownEnvKeys !== undefined ? { ownEnvKeys: server.ownEnvKeys } : {}),
       ...(server.authTokenEnv !== undefined ? { authTokenEnv: server.authTokenEnv } : {})
     },
     env,
-    catalog,
+    recipe,
     storedSecrets
   );
   if (auth.state === "needs-key" && auth.missingEnv.length > 0) {
     const first = auth.missingEnv[0] ?? "";
     // REVIEW-33 — `/mcp key` is interactive-UI-only; the line surface gets the shell path instead.
     const fastest = line
-      ? `fastest: export ${first}=… in the shell that runs omega chat, then restart chat`
+      ? `fastest: export ${variableToCopy(first)}=… in the shell that runs omega chat, then restart chat`
       : `fastest: /mcp key ${first} (input masked; saved locally for MCP authentication)`;
     return buildHint(
       "needs-key",
@@ -202,19 +241,35 @@ export function classifyMcpFailure(
     return buildHint("local-setup", `  ⚠ MCP "${server.name}" needs local setup — ${fix}`, server.name, shownError);
   }
 
+  if (transport === "http" && server.authTokenEnv === undefined && isSignInShape(m, server.headerNames ?? []) && addressOrigin(ownField(server, "url")) === "https://mcp.slack.com") {
+    return buildHint("needs-oauth", `  ⚠ MCP "${server.name}" lets in only programs that Slack knows, and Omega is not one of them yet. That is no mistake of yours.`, server.name, shownError);
+  }
+  if (transport === "http" && server.authTokenEnv === undefined && isSignInShape(m, server.headerNames ?? [])) {
+    return buildHint(
+      "needs-oauth",
+      `  ⚠ MCP "${server.name}" needs you to sign in — run: ${mcpSignInCommand(server.name)}, ${line ? "then start the chat again" : `then /mcp reconnect ${server.name}`}` +
+        ` · it takes an API key instead? omega mcp add ${wordToCopy(server.name, "NAME")} --url <URL> --auth-token-env <VARIABLE>`,
+      server.name,
+      shownError
+    );
+  }
   if (isAuthRejectionShape(m)) {
     const keyName = auth.requiresEnv[0];
     const fix = keyName !== undefined
-      ? (line
-        ? `${keyName} may be wrong or expired · update it: export ${keyName}=… in your shell, then restart chat`
-        : `${keyName} may be wrong or expired · update it: /mcp key ${keyName} (input masked; saved locally for MCP authentication)`)
+      ? server.ownEnvKeys?.includes(keyName) === true
+        ? `${keyName} may be wrong or expired · it stands in this server's own settings. To set it up anew, run this in your shell first: omega mcp remove ${wordToCopy(server.name, "NAME")}`
+        : (line
+        ? `${keyName} may be wrong or expired · update it: export ${variableToCopy(keyName)}=… in your shell, then restart chat`
+        : (toolServerVariable(env, keyName) ?? "") !== ""
+          ? `${keyName} may be wrong or expired · it comes from your shell: change it there, then start Omega again`
+          : `${keyName} may be wrong or expired · update it: /mcp key ${keyName} (input masked; saved locally for MCP authentication)`)
       : `update the key it uses, ${thenRetry}`;
     return buildHint("needs-key", `  ⚠ MCP "${server.name}" rejected its credential — ${fix}`, server.name, shownError);
   }
   if (isTimeoutShape(m)) {
     return buildHint(
       "timeout",
-      `  ⚠ MCP "${server.name}" timed out before answering — check it is up and reachable · ${retries}`,
+      `  ⚠ MCP "${server.name}" timed out before answering — ${transport === "stdio" && m.includes("startup timed out") ? `a first start can still be downloading: omega mcp test ${wordToCopy(server.name, "NAME")} waits longer` : "check it is up and reachable"} · ${retries}`,
       server.name,
       shownError
     );
@@ -222,14 +277,14 @@ export function classifyMcpFailure(
   if (transport === "http" && isNotMcpShape(m)) {
     return buildHint(
       "not-mcp",
-      `  ⚠ MCP "${server.name}" — ${server.url} answered, but not with MCP (wrong endpoint path?) · fix the URL, ${thenRetry}`,
+      `  ⚠ MCP "${server.name}" — ${addressOrigin(server.url)} answered, but not with MCP (wrong endpoint path?) · check its address (omega mcp get ${wordToCopy(server.name, "NAME")}) and fix it, ${thenRetry}`,
       server.name,
       shownError
     );
   }
   return buildHint(
     "unavailable",
-    `  ⚠ MCP "${server.name}" failed to connect · ${retries}`,
+    `  ⚠ MCP "${server.name}" ${(transport === "http" ? remoteFailureReason(m, server.name) : undefined) ?? "failed to connect"} · ${retries}`,
     server.name,
     shownError
   );
@@ -239,3 +294,30 @@ function buildHint(kind: McpFailureKind, headline: string, name: string, rawErro
   const details = `    details: MCP server '${name}' unavailable: ${rawError.slice(0, DETAIL_CAP)}`;
   return { kind, headline, details, note: `${headline}\n${details}` };
 }
+
+/** Why a remote server could not be used, in words, for the answers that no key, sign-in or other path fixes. */
+function remoteFailureReason(m: string, name: string): string | undefined {
+  const status = /\bstatus (\d{3})\b/.exec(m)?.[1];
+  if (status === "410") return "is no longer at this address (410) — look up its current one, then: omega mcp remove " + wordToCopy(name, "NAME") + " and omega mcp add " + wordToCopy(name, "NAME") + " --url <URL>";
+  if (status === "429") return "gets too many requests right now (429) — wait a minute";
+  if (status?.startsWith("5") === true) return `has a problem of its own right now (${status}) — wait a little`;
+  if (status === undefined && m.startsWith("mcp http request failed") || m.includes("redirects are disabled")) return `could not be reached — check its address (omega mcp get ${wordToCopy(name, "NAME")}) and your network`;
+  return undefined;
+}
+
+/** The host part of an address: its path, query or user part may hold the server's key. */
+function addressOrigin(url: string | undefined): string {
+  return url !== undefined && URL.canParse(url) ? new URL(url).origin : "its address";
+}
+import { variableToCopy, wordToCopy } from "../copy-line.js";
+import { ownField } from "../own-fields.js";
+import { toolServerVariable } from "./taken-env-keys.js";
+
+/** The programs that the pages of servers start them with, and what brings each one. */
+const COMES_WITH: Readonly<Record<string, string>> = {
+  npx: "Node.js (https://nodejs.org)",
+  uvx: "uv (https://docs.astral.sh/uv)",
+  uv: "uv (https://docs.astral.sh/uv)",
+  docker: "Docker (https://docs.docker.com/get-docker)",
+  bunx: "Bun (https://bun.sh)",
+};

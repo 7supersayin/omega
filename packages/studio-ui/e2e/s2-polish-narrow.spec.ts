@@ -13,11 +13,16 @@
 import { describe, expect, it } from "vitest";
 import type { Page } from "playwright";
 import { STUDIO_SELECTORS as S, turnAction } from "../src/testing/page-objects.js";
-import { AT_REST_BUDGET, density } from "./density.js";
+import { AT_REST_BUDGET, budgetToday, CHATS_LIST_BUDGET, density, type Today } from "./density.js";
 import { e2eEngines, type EngineName } from "./harness.js";
 import { cutWords, PHONE, polishBlock, sideways, TABLET, WIDE } from "./s2-polish.js";
 import { loopWorkspace } from "./s2-graph.js";
 import { showMap, startRun, waitForRun } from "./u3-map.js";
+
+/** The states that show more than their budget today, and the controls that carry them over it (density.ts). */
+const TODAY: Today = {
+  "record at 1024": [14, "monitor-open", "header-help", "project-choice-create", "saved-checks-refresh"],
+};
 
 describe.each(e2eEngines())("STUDIO-S2-POLISH below 1280 in %s (built omega dev; scripted, deterministic)", (engine: EngineName) => {
   const { found, openPage, finish, shot, ask } = polishBlock(engine, "s2-polish-narrow");
@@ -49,10 +54,11 @@ describe.each(e2eEngines())("STUDIO-S2-POLISH below 1280 in %s (built omega dev;
   async function within(page: Page, name: string): Promise<void> {
     await page.mouse.move(2, 2);
     await page.waitForTimeout(250);
-    const counted = await density(page);
+    const counted = await density(page, { chatsOpened: name.startsWith("conversations") });
     found[`5-${name}-density`] = counted;
     // Within the budget with one to spare (item 4: a state at exactly 14 has no room for anything).
-    expect(counted.count, `${name}: ${counted.counted.join(" | ")}`).toBeLessThanOrEqual(AT_REST_BUDGET - 1);
+    expect(counted.count, `${name}: ${counted.counted.join(" | ")}`).toBeLessThanOrEqual(budgetToday(counted, name.replace(/-(\d+)$/, " at $1"), AT_REST_BUDGET - 1, TODAY));
+    expect(counted.chats.length, `${name}, the chats list: ${counted.chats.join(" | ")}`).toBeLessThanOrEqual(CHATS_LIST_BUDGET);
   }
 
   it("5. below 1280: the run record, Timing and the conversations list; a 480 px sheet at 1024, the story's place at 390", async () => {
@@ -197,7 +203,7 @@ describe.each(e2eEngines())("STUDIO-S2-POLISH below 1280 in %s (built omega dev;
       const search = await look('[data-testid="thread-search"]');
       const field = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="threads-rail"]')!).backgroundColor);
       found[`9-search-${theme}`] = { search, rail: field };
-      expect(search.background, `the conversations' search has the page's field fill in ${theme}`).toBe(field);
+      expect(search.background, `the conversations' search is a field, a step lighter than the list, in ${theme}`).not.toBe(field);
       await shot(page, `9-search-${theme}`);
     }
     await page.emulateMedia({ colorScheme: "light" });

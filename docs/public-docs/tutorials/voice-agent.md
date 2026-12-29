@@ -89,7 +89,7 @@ export const branchLine = {
   instructions:
     "You answer phone calls for a bank. Call branch_hours for any question about opening times. " +
     "Answer in one short sentence with no markdown, because it is read aloud.", // (1)
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: [branchHours]
 };
 
@@ -125,13 +125,15 @@ The test also checks that the run made exactly two model calls, and that the sec
 
 <details><summary>Source</summary>
 
-`maxTurns` and the extra call without tools: `packages/core/src/runtime.ts:1693-1701`; the answer call is sent with `toolChoice: "none"`: `packages/core/src/runtime.ts:5286-5290`; a tool call on that turn is refused, and a second one throws: `packages/core/src/runtime.ts:6136-6148`. With no `providers`, `runAgent` builds the provider from the model string with `providerFromModel`, or `createProviderFromModel` when you pass none: `packages/core/src/framework.ts:2991-2995`.
+`maxTurns` and the extra call without tools: `packages/core/src/runtime.ts:1697-1705`; the answer call is sent with `toolChoice: "none"`: `packages/core/src/runtime.ts:5350-5354`; a tool call on that turn is refused, and a second one throws: `packages/core/src/runtime.ts:6229-6241`. With no `providers`, `runAgent` builds the provider from the model string with `providerFromModel`, or `createProviderFromModel` when you pass none: `packages/core/src/framework.ts:2991-2995`.
 
 </details>
 
 ## 2. Give it a voice
 
 A speech provider turns audio into text and text into audio. `createOmegaOpenAISpeechProvider` speaks OpenAI's audio API, so one key covers both speech steps and the model. `runOmegaVoiceTurn` runs the three stages in order: speech-to-text, your `run` function, text-to-speech.
+
+OpenAI's own API stops serving its speech models on 2027-01-06. The checkpoints use a stand-in and keep working; a real call then speaks through OpenAI's Realtime API. See [what is different](../components/runtime-and-context-options.md#speech-from-openai-after-2027-01-06).
 
 <!-- include: examples/docs/tutorials/voice-agent/voice-turn.ts#L3-L49 -->
 ```ts
@@ -200,7 +202,7 @@ The two option objects go into each speech request. `HEAR` gives the file type a
 ```text
 heard: what time does the mission branch close today
 said: The Mission branch closes at 18:00 today. (41 bytes of audio/wav)
-audio API transcriptions {"file":"<audio/wav audio.wav>","language":"en"}
+audio API transcriptions {"file":"<audio/wav audio.wav>","languages[]":"en"}
 audio API speech {"input":"The Mission branch closes at 18:00 today.","voice":"alloy","response_format":"wav"}
 ```
 
@@ -208,7 +210,7 @@ The stand-in's audio is the text's own bytes, so `41 bytes` is the length of the
 
 <details><summary>Source</summary>
 
-The provider, its default models and its `Authorization` header: `packages/core/src/speech.ts:214-226`; the two endpoints: `packages/core/src/speech.ts:243-248`, `packages/core/src/speech.ts:267-272`. The three stages of a turn: `packages/core/src/speech.ts:785-828`.
+The provider, its default models and its `Authorization` header: `packages/core/src/speech.ts:230-270`; the two endpoints: `packages/core/src/speech.ts:287-292`, `packages/core/src/speech.ts:324-329`. The three stages of a turn: `packages/core/src/speech.ts:853-897`.
 
 </details>
 
@@ -274,7 +276,7 @@ The verdict is one of three:
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/tutorials/voice-agent/checkpoint.ts 3 -->
 ```text
-openai:gpt-4o-mini: DEGRADE, 1370 ms, llm 950 ms > 800 ms
+openai:gpt-6-luna: DEGRADE, 1370 ms, llm 950 ms > 800 ms
   said: The Mission branch closes at 18:00 today.
 groq:openai/gpt-oss-120b: PASS, 1070 ms
   said: The Soma branch opens at 10:00 today.
@@ -284,7 +286,7 @@ The test checks that the third and fourth model requests went to Groq's endpoint
 
 <details><summary>Source</summary>
 
-The turn times its stages only when `latencySlo` is set, and evaluates the governor after text-to-speech: `packages/core/src/speech.ts:788-815`. The verdict rules: `packages/core/src/realtime-latency-governor.ts:200-256`.
+The turn times its stages only when `latencySlo` is set, and evaluates the governor after text-to-speech: `packages/core/src/speech.ts:856-883`. The verdict rules: `packages/core/src/realtime-latency-governor.ts:200-256`.
 
 </details>
 
@@ -353,7 +355,7 @@ The first recording was sent for transcription, but its turn made no model reque
 
 <details><summary>Source</summary>
 
-The signal checks before each stage, and the signal passed to the provider and to `run`: `packages/core/src/speech.ts:787-809`. The provider checks it too, and hands it to `fetch`: `packages/core/src/speech.ts:232-248`.
+The signal checks before each stage, and the signal passed to the provider and to `run`: `packages/core/src/speech.ts:855-877`. The provider checks it too, and hands it to `fetch`: `packages/core/src/speech.ts:276-292`.
 
 </details>
 
@@ -439,7 +441,7 @@ A streamed turn times its stages only when you pass `latencySlo`, and then `voic
 
 <details><summary>Source</summary>
 
-`streamOmegaVoiceTurn`: `packages/core/src/speech.ts:841-1007`. In sentence mode it hands the turn to `streamVoiceTurnSentences` (`packages/core/src/speech.ts:889-920`), which cuts the model's streamed text into sentences and synthesizes each one as it is cut (`packages/core/src/voice-turn-sentences.ts:133-155`); the segments' audio goes out in order (`packages/core/src/speech-segment-synthesis.ts:56-176`). It times stages only with `latencySlo`: `packages/core/src/speech.ts:845`, `packages/core/src/speech.ts:907`, `packages/core/src/speech.ts:990`. The OpenAI provider's streamed speech: `packages/core/src/speech.ts:281-322`.
+`streamOmegaVoiceTurn`: `packages/core/src/speech.ts:910-1079`. In sentence mode it hands the turn to `streamVoiceTurnSentences` (`packages/core/src/speech.ts:958-990`), which cuts the model's streamed text into sentences and synthesizes each one as it is cut (`packages/core/src/voice-turn-sentences.ts:135-157`); the segments' audio goes out in order (`packages/core/src/speech-segment-synthesis.ts:59-181`). It times stages only with `latencySlo`: `packages/core/src/speech.ts:914`, `packages/core/src/speech.ts:976`, `packages/core/src/speech.ts:1061`. The OpenAI provider's streamed speech: `packages/core/src/speech.ts:336-378`.
 
 </details>
 
@@ -549,7 +551,7 @@ The test also checks that the model saw the transcript as text, not audio, and t
 
 <details><summary>Source</summary>
 
-The room shape the adapter needs: `packages/core/src/realtime.ts:544-548`. The modality check that refuses audio, and what the OpenAI provider accepts: `packages/core/src/runtime.ts:10494-10497`, `packages/core/src/models.ts:2346-2347`. The runtime's transcription of audio parts, once as the run starts: `packages/core/src/runtime.ts:3963-3965`, `packages/core/src/runtime.ts:10411-10443`. The adapter publishes each message, then awaits your `send`: `packages/core/src/realtime.ts:2822-2825`. `subscribeMediaFrameSource` reads the frames one by one, appends each, and commits a turn on a final frame: `packages/core/src/realtime.ts:3058-3086`; its `closed` promise has no handler of its own: `packages/core/src/realtime.ts:3064-3106`. The interrupt command reaches the interrupt sinks: `packages/core/src/realtime.ts:2659-2672`, `packages/core/src/realtime.ts:2817-2820`, `packages/core/src/realtime.ts:2987-2996`.
+The room shape the adapter needs: `packages/core/src/realtime.ts:544-548`. The modality check that refuses audio, and what the OpenAI provider accepts: `packages/core/src/runtime.ts:10681-10684`, `packages/core/src/models.ts:2389-2390`. The runtime's transcription of audio parts, once as the run starts: `packages/core/src/runtime.ts:3973-3975`, `packages/core/src/runtime.ts:10598-10630`. The adapter publishes each message, then awaits your `send`: `packages/core/src/realtime.ts:2822-2825`. `subscribeMediaFrameSource` reads the frames one by one, appends each, and commits a turn on a final frame: `packages/core/src/realtime.ts:3058-3086`; its `closed` promise has no handler of its own: `packages/core/src/realtime.ts:3064-3106`. The interrupt command reaches the interrupt sinks: `packages/core/src/realtime.ts:2659-2672`, `packages/core/src/realtime.ts:2817-2820`, `packages/core/src/realtime.ts:2987-2996`.
 
 </details>
 

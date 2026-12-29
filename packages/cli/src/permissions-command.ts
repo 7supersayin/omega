@@ -1,3 +1,4 @@
+import { noAnswerAfterStop } from "./after-stop.js";
 import { PERMISSIONS_COMMANDS, renderFamilyHelp } from "./family-command-lines.js";
 import { maskEchoedValue } from "./environment-variable-name.js";
 import { createInterface } from "node:readline/promises";
@@ -113,12 +114,21 @@ async function permissionsList(args: string[]): Promise<number> {
 
 async function permissionsGrants(args: string[]): Promise<number> {
   const storePath = permissionStorePathFromArgs(args);
-  const grants = await new FilePermissionStore(storePath).listGrants({ status: "active" });
+  const store = new OwnPermissionStore(storePath);
+  const grants = await store.listGrants({ status: "active" });
+  const json = hasFlag(args, "--json");
   printPermissionGrantList({
     path: storePath,
     grants,
-    json: hasFlag(args, "--json")
+    json
   });
+  // On stderr: the listing itself stays as scripts know it.
+  const own = store.records(), yes = permissionYesIn(storePath);
+  const notes = json ? [] : grants.flatMap((grant) => {
+    const why = grantNote(own.isOver(grant) ? "over" : yes(grant));
+    return why === undefined ? [] : [`omega permissions: omega run ${why.replace("GRANT", printableName(grant.id))}`];
+  });
+  if (notes.length > 0) process.stderr.write(`${outsideLines(notes, process.stderr)}\n`);
   return 0;
 }
 
@@ -165,7 +175,8 @@ async function permissionsWatch(args: string[]): Promise<number> {
   const textDecoder = new TextDecoder();
   let prompted = 0;
   let notificationWarningShown = false;
-  const readline = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
+  let isAsking = false;
+  const readline = interactive ? noAnswerAfterStop(createInterface({ input: process.stdin, output: process.stdout }), () => isAsking) : undefined;
   try {
     while (true) {
       const chunk = await reader.read();
@@ -190,7 +201,8 @@ async function permissionsWatch(args: string[]): Promise<number> {
           }
         }
         if (interactive && permissionEvent.kind === "permission.prompt") {
-          await decideWatchedPermissionPrompt(serverUrl, auth, permissionEvent, readline!);
+          isAsking = true;
+          await decideWatchedPermissionPrompt(serverUrl, auth, permissionEvent, readline!, () => { isAsking = false; });
         }
         if (once) {
           return 0;
@@ -225,7 +237,7 @@ async function permissionsDecide(args: string[], approved: boolean): Promise<num
   const reason =
     valueAfter(args, "--reason") ?? (approved ? "Approved from omega permissions approve." : "Rejected from omega permissions reject.");
   const requestTtlMs = requestTtlMsFromArgs(args);
-  const result = await new PermissionController(new FilePermissionStore(storePath), requestTtlMs !== undefined ? { requestTtlMs } : {})
+  if (approved) await refuseAnotherFoldersCall(storePath, id); const store = new OwnPermissionStore(storePath, process.env, permissionYesSigner(storePath)), result = await new PermissionController(store, requestTtlMs !== undefined ? { requestTtlMs } : {})
     .decide(id, {
       approved,
       reason,
@@ -240,7 +252,7 @@ async function permissionsDecide(args: string[], approved: boolean): Promise<num
       }
       throw error;
     });
-  printPermissionDecision({
+  if (!store.signed) process.stderr.write(NOT_SIGNED); printPermissionDecision({
     path: storePath,
     result,
     json: hasFlag(args, "--json")
@@ -254,15 +266,22 @@ async function permissionsRevoke(args: string[]): Promise<number> {
   if (!id) {
     throw new Error("Usage: omega permissions revoke <grantId> [--permission-store .omega/tool-permissions.json] [--reason \"why\"]");
   }
-  const controller = new PermissionController(new FilePermissionStore(storePath));
+  const store = new OwnPermissionStore(storePath);
+  const controller = new PermissionController(store);
   const reason = valueAfter(args, "--reason");
-  const grant = reason !== undefined ? await controller.revokeGrant(id, reason) : await controller.revokeGrant(id);
-  if (hasFlag(args, "--json")) {
-    writeJson({ path: storePath, grant: summarizePermissionGrant(grant) });
-  } else {
-    process.stdout.write(`Grant: ${grant.id}\nStatus: ${grant.status}\nTool: ${grant.toolName}\n`);
+  const held = (await store.listGrants().catch(() => [])).find((grant) => grant.id === id), over = held !== undefined && store.records().isOver(held); // revokeGrant says it when the store cannot be read
+  try {
+    const grant = reason !== undefined ? await controller.revokeGrant(id, reason) : await controller.revokeGrant(id);
+    if (hasFlag(args, "--json")) {
+      writeJson({ path: storePath, grant: summarizePermissionGrant(grant) });
+    } else {
+      process.stdout.write(`Grant: ${grant.id}\nStatus: ${grant.status}\nTool: ${grant.toolName}\n`);
+    }
+    if (!store.known && (held?.status ?? "active") === "active") process.stderr.write(over ? OWN_GRANT_OVER : OWN_GRANT_NOT_KNOWN);
+  } finally {
+    if (!store.forgotten) process.stderr.write(OWN_GRANT_NOT_FORGOTTEN);
   }
-  return 0;
+  return store.forgotten ? 0 : 1;
 }
 
 function printPermissionRequestQueue(input: {
@@ -273,7 +292,7 @@ function printPermissionRequestQueue(input: {
   if (input.json) {
     writeJson({
       path: input.path,
-      permissions: input.permissions.map(summarizePermissionRequest)
+      permissions: input.permissions.map((permission) => ({ ...summarizePermissionRequest(permission), ...folderNote(permission) }))
     });
     return;
   }
@@ -283,12 +302,13 @@ function printPermissionRequestQueue(input: {
     `Requests: ${input.permissions.length}`,
     ...input.permissions.map(
       (permission) =>
-        `- ${permission.id} status=${permission.status} tool=${permission.toolName} run=${permission.runId} session=${permission.sessionId}\n  ${permission.reason}\n  permissions=${permission.permissions.map((item) => item.id).join(",") || "tool-approval"}` +
+        `${printableName(`- ${permission.id} status=${permission.status} tool=${permission.toolName} run=${permission.runId} session=${permission.sessionId}`)}\n  ${consentText(storedTextLine(permission.reason), 1000)}\n  permissions=${printableName(permission.permissions.map((item) => item.id).join(",")) || "tool-approval"}` +
+        Object.values(folderNote(permission)).map((folder) => `\n  asked in ${printableName(folder)}`).join("") +
         // Later calls folded into this request: approving it grants each of them too.
-        (permission.callers ?? []).map((caller) => `\n  also for ${describeCaller(caller)}`).join("")
+        (permission.callers ?? []).map((caller) => `\n  also for ${printableName(describeCaller(caller))}`).join("")
     )
   ];
-  process.stdout.write(`${lines.join("\n")}\n`);
+  process.stdout.write(`${wrapOutside(lines.join("\n"), terminalColumns())}\n`);
 }
 
 function printPermissionGrantList(input: {
@@ -309,10 +329,10 @@ function printPermissionGrantList(input: {
     `Grants: ${input.grants.length}`,
     ...input.grants.map(
       (grant) =>
-        `- ${grant.id} status=${grant.status} tool=${grant.toolName} duration=${grant.duration} session=${grant.sessionId} request=${grant.requestId}`
+        printableName(`- ${grant.id} status=${grant.status} tool=${grant.toolName} duration=${grant.duration} session=${grant.sessionId} request=${grant.requestId}`)
     )
   ];
-  process.stdout.write(`${lines.join("\n")}\n`);
+  process.stdout.write(`${wrapOutside(lines.join("\n"), terminalColumns())}\n`);
 }
 
 function printPermissionDecision(input: {
@@ -334,13 +354,13 @@ function printPermissionDecision(input: {
     `Status: ${input.result.request.status}`,
     `Tool: ${input.result.request.toolName}`,
     ...(input.result.request.callers ?? []).map((caller) => `Also for: ${describeCaller(caller)}`),
-    `Reason: ${input.result.request.decisionReason ?? input.result.request.reason}`,
+    `Reason: ${storedTextLine(input.result.request.decisionReason ?? input.result.request.reason)}`,
     // Printed only for an approval that changes what the grant does, so a plain approval reads as before.
     ...grantArgumentLines(input.result.grants),
     `Grants: ${input.result.grants.length}`,
     `Store: ${input.path}`
   ];
-  process.stdout.write(`${lines.join("\n")}\n`);
+  process.stdout.write(`${outsideLines(lines)}\n`);
 }
 
 /**
@@ -458,20 +478,23 @@ async function decideWatchedPermissionPrompt(
   serverUrl: string,
   auth: ServerAuth,
   event: PersonalProcessPermissionEvent,
-  readline: ReturnType<typeof createInterface>
+  readline: ReturnType<typeof createInterface>,
+  onAnswer: () => void
 ): Promise<void> {
   const permissionId = permissionRequestIdFromEvent(event);
   if (!permissionId) {
+    onAnswer();
     process.stdout.write("No permission request id found; skipping decision.\n");
     return;
   }
-  const answer = (await readline.question(`Approve ${permissionId}? [y/N/s] `)).trim().toLowerCase();
+  const answer = (await readline.question(`Approve ${consentText(permissionId, CONSENT_NAME_MAX)}? [y/N/s] `)).trim().toLowerCase();
+  onAnswer();
   if (answer !== "y" && answer !== "yes" && answer !== "n" && answer !== "no") {
-    process.stdout.write(`Skipped ${permissionId}.\n`);
+    process.stdout.write(`Skipped ${printableName(permissionId)}.\n`);
     return;
   }
   const approved = answer === "y" || answer === "yes";
-  const response = await postServerJson(serverUrl, `/tool-permissions/${encodeURIComponent(permissionId)}/decision`, {
+  const response = await postServerJson(serverUrl, `/tool-permissions/${pathSegment(permissionId)}/decision`, {
     approved,
     reviewerId: "omega-permissions-watch",
     reason: approved ? "Approved from omega permissions watch." : "Rejected from omega permissions watch.",
@@ -596,6 +619,7 @@ function matchPatternsFlag(args: string[]): { readonly given: boolean; readonly 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, are unchanged.
 import { environmentVariableNameForMessage } from "./environment-variable-name.js";
 import type { PermissionMatchPatterns } from "@omega/core";
+import { pathSegment } from "./path-segment.js";
 
 /**
  * The `omega permissions` entry the CLI dispatches to: {@link permissionsCommand}, plus `trust-directory status`, the
@@ -607,4 +631,49 @@ export async function permissionsCliCommand(args: string[]): Promise<number> {
     return (await import("./chat/directory-trust-status.js")).trustDirectoryStatusCommand(args.slice(2));
   }
   return permissionsCommand(args);
+}
+
+/**
+ * A reason read back from the permission store, as one printable line: it can carry text a tool's server chose, and the
+ * terminal must show it as text (no escape sequences, no extra lines that read like another request's fields).
+ */
+function storedTextLine(value: string): string {
+  return replaceControlCharsWithSpaces(sanitizeExternalTerminalText(value)).replace(/\s+/gu, " ").trim();
+}
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { CONSENT_NAME_MAX, consentText, outsideLines, printableName, terminalColumns, wrapOutside } from "./consent-text.js";
+import { replaceControlCharsWithSpaces, sanitizeExternalTerminalText } from "./chat/terminal-text-sanitizer.js";
+
+/** An approval is for the folder it is given in, so one for a call that another folder asked for would do nothing there and could cover a call here. */
+async function refuseAnotherFoldersCall(storePath: string, id: string): Promise<void> {
+  const request = await new FilePermissionStore(storePath).getRequest(id);
+  if (request?.status !== "pending") return;
+  const folder = askedIn(request);
+  if (folder !== undefined && !approvalReaches(storePath, folder))
+    throw new Error(`This call was asked for in ${printableName(folder)}. Nothing was decided. Run the same command in that folder.`);
+  if (folder === undefined && folderToNote(storePath) !== undefined)
+    throw new Error("This call was not asked for in this folder: a link leads to the permission file of another one. Nothing was decided. Run the same command in the folder that asked, or start the run here again and approve the call it asks for.");
+}
+function folderNote(request: PermissionRequestRecord): { readonly askedIn?: string } {
+  const folder = askedIn(request);
+  return folder === undefined ? {} : { askedIn: folder };
+}
+const NOT_SIGNED = "omega permissions: the approval is saved, but it could not be signed with the key in Omega's home directory. `omega run` uses it in a folder you trust, or with --permission-store.\n";
+import { NO_RECORD_OF_GRANT, OwnPermissionStore } from "./own-permission-grants.js";
+import { approvalReaches, askedIn, folderToNote, permissionYesIn, permissionYesSigner, type PermissionYes } from "./permission-yes.js";
+
+const OWN_GRANT_NOT_KNOWN =
+  "omega permissions: this Omega home has no record of the grant: an earlier release such as 1.9.0 or your own code made it, or you approved it with another OMEGA_HOME. It is revoked in this store. If an older copy of the store comes back, the grant is active again: revoke it again then, and with the other OMEGA_HOME, too, if there is one.\n";
+const OWN_GRANT_OVER =
+  `omega permissions: the grant did not count here: ${NO_RECORD_OF_GRANT} It is revoked in this store. If you gave it with another copy of this home, run the same command with that OMEGA_HOME, too: there it can still count.\n`;
+const OWN_GRANT_NOT_FORGOTTEN =
+  "omega permissions: the record of the grant in the Omega home could not be removed. If an older copy of the store comes back, omega run would use the grant again. Make the Omega home writable, then run the same command again.\n";
+
+/** When `omega run` does not use a grant that the list shows as active. Nothing for one given here. */
+function grantNote(whose: PermissionYes | "over"): string | undefined {
+  if (whose === "over") return `does not use GRANT: ${NO_RECORD_OF_GRANT} If the call should run, approve its next request with the OMEGA_HOME that runs the task.`;
+  if (whose === "unknown") return "uses GRANT only in a folder you trust, or with --permission-store: it is not signed for this folder on this computer.";
+  if (whose !== "here") return "uses GRANT only with --permission-store: it belongs to another folder, or to this one before it was moved.";
+  return undefined;
 }

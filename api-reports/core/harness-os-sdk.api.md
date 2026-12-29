@@ -223,6 +223,8 @@ interface AgentContractSandbox {
     readonly secretEnv?: readonly string[] | undefined;
     // (undocumented)
     readonly timeoutMs?: number | undefined;
+    // (undocumented)
+    readonly trustedCommandLines?: readonly string[] | undefined;
 }
 
 // @public (undocumented)
@@ -1188,6 +1190,7 @@ interface CloseRealtimeRoomSessionOptions {
 interface CollectArtifactsOptions {
     readonly label?: string;
     readonly maxFiles?: number;
+    readonly onWorkspaceTree?: (tree: SandboxWorkspaceTree) => void;
     readonly rejectSymlinks?: boolean;
 }
 
@@ -1293,6 +1296,7 @@ interface ContainerSandboxProviderConfig {
     readonly baseDir?: string;
     readonly binaryPath?: string;
     readonly capDropAll?: boolean;
+    readonly containerRuntime?: "docker" | "podman" | "auto";
     readonly cpus?: string;
     readonly defaultTimeoutMs?: number;
     readonly image?: string;
@@ -3074,6 +3078,9 @@ interface SandboxOutputChunk {
 }
 
 // @public
+type SandboxOutputEncoding = "utf8" | "cp437" | "cp850" | "windows-1252";
+
+// @public
 type SandboxOutputObserver = (chunk: SandboxOutputChunk) => void;
 
 // @public
@@ -3081,6 +3088,8 @@ interface SandboxPolicy {
     readonly commandAllowlist?: string[];
     readonly commandDenylist?: string[];
     readonly containerWorkspaceRoot?: string;
+    readonly dockerNetwork?: string;
+    readonly dockerSocket?: "host";
     readonly egressAllowlist?: readonly string[];
     readonly env?: Record<string, string>;
     readonly image?: string;
@@ -3088,10 +3097,12 @@ interface SandboxPolicy {
     readonly maxOutputBytes?: number;
     readonly mode: "none" | "local" | "docker" | "remote";
     readonly network?: "none" | "egress" | "full";
+    readonly outputEncoding?: SandboxOutputEncoding;
     readonly provider?: string;
     readonly root?: string;
     readonly secretEnv?: string[];
     readonly timeoutMs?: number;
+    readonly trustedCommandLines?: string[];
 }
 
 // @public
@@ -3160,13 +3171,31 @@ interface SandboxWorkspace {
 }
 
 // @public
+interface SandboxWorkspaceLeftOut {
+    // (undocumented)
+    readonly path: string;
+    readonly target?: string;
+}
+
+// @public
 interface SandboxWorkspaceSpec {
     readonly baseDir?: string;
+    readonly directoryModes?: Readonly<Record<string, number>>;
     readonly fileModes?: Readonly<Record<string, number>>;
     readonly files?: Readonly<Record<string, string | Uint8Array>>;
     readonly label?: string;
+    readonly links?: Readonly<Record<string, string>>;
+    readonly modifiedTimes?: Readonly<Record<string, number>>;
     readonly ownershipScope?: string;
     readonly prefix?: string;
+}
+
+// @public
+interface SandboxWorkspaceTree {
+    readonly directoryModes: Readonly<Record<string, number>>;
+    readonly leftOut?: readonly SandboxWorkspaceLeftOut[];
+    readonly links?: Readonly<Record<string, string>>;
+    readonly modifiedTimes?: Readonly<Record<string, number>>;
 }
 
 // @public
@@ -3356,6 +3385,26 @@ interface ServiceRecord {
     // (undocumented)
     readonly workspaceId: string;
 }
+
+// @public
+interface ServiceStartupProgress {
+    // (undocumented)
+    readonly detail?: string;
+    // (undocumented)
+    readonly elapsedMs: number;
+    // (undocumented)
+    readonly port?: number;
+    readonly remainingMs: number;
+    // (undocumented)
+    readonly serviceId: string;
+    // (undocumented)
+    readonly stage: ServiceStartupStage;
+    // (undocumented)
+    readonly timeoutMs: number;
+}
+
+// @public
+type ServiceStartupStage = "pulling_image" | "starting" | "waiting_for_port" | "waiting_for_health" | "ready" | "timed_out";
 
 // @public
 type ServiceStatus = "starting" | "running" | "exited" | "killed";
@@ -3749,6 +3798,7 @@ interface StartServiceInput {
     readonly healthPath?: string;
     readonly id: string;
     readonly maxLogBytes?: number;
+    readonly onProgress?: (progress: ServiceStartupProgress) => void;
     readonly ports: readonly ServicePortSpec[];
     readonly readinessTimeoutMs?: number;
 }
@@ -3870,6 +3920,9 @@ interface ToolDefinition<I = unknown, O = unknown> {
 }
 
 // @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
+// @public
 type ToolFormat = {
     readonly type: "text";
 } | {
@@ -3928,6 +3981,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)

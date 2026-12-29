@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ChatSlashRegistry } from "../chat-slash-registry.js";
 import {
+  createSavedWorkflowSlashCommand,
+  resolvesToSavedWorkflow,
+  type SavedWorkflowDecisionRegistry,
+  type SavedWorkflowSlashInput
+} from "./saved-workflow-lane.js";
+import type { SavedWorkflowDescriptor } from "./saved-workflows.js";
+import {
+  scheduledWorkflowLine,
   parseDurationMs,
   parseScheduleCommand,
   dueTasks,
@@ -7,7 +16,12 @@ import {
   nextFireOf,
   SchedulerService,
   InMemoryScheduledTaskStore,
-  type ScheduledTask
+  drainDueScheduledTaskStore,
+  waitsForItsWorkflow,
+  isListedScheduledTask,
+  scheduledTaskNotRunText,
+  type ScheduledTask,
+  type ScheduledTaskNotRun
 } from "./scheduler.js";
 
 const T0 = 1_000_000; // a fixed fake "now"
@@ -44,6 +58,44 @@ describe("parseScheduleCommand", () => {
   it("`every <dur> <prompt>` → a recurring trigger", () => {
     const r = parseScheduleCommand(["every", "1h", "check", "ci"], T0);
     expect(r).toEqual({ kind: "create", prompt: "check ci", trigger: { kind: "every", intervalMs: 3_600_000, nextAt: T0 + 3_600_000 } });
+  });
+  it("runs a fired workflow only when its line reaches a saved workflow, whatever the store file says", () => {
+    const registry = new ChatSlashRegistry<unknown>();
+    const approve = vi.fn();
+    registry.register({ name: "/approve", summary: "approve", acceptsArgs: true, source: "builtin", run: approve });
+    registry.register(createSavedWorkflowSlashCommand<unknown>(
+      { command: "/nightly", summary: "workflow: nightly", path: "/nowhere/nightly.json", scope: "project" } as unknown as SavedWorkflowDescriptor,
+      {} as unknown as SavedWorkflowSlashInput,
+      {} as unknown as SavedWorkflowDecisionRegistry
+    ));
+    // A look-alike extension with the same name shape is not a saved workflow either.
+    registry.register({ name: "/lookalike", summary: "x", acceptsArgs: true, source: "extension", run: vi.fn() });
+    const runs = (line: string, command: string): boolean => resolvesToSavedWorkflow(registry, line, command);
+
+    expect(scheduledWorkflowLine({ command: "/nightly", args: "release notes" }, runs)).toEqual({ line: "/nightly release notes", workflow: { command: "/nightly", args: "release notes" } });
+    expect(scheduledWorkflowLine({ command: "/nightly", args: "" }, runs)?.line).toBe("/nightly");
+    for (const workflow of [
+      { command: "/approve", args: "curl" },
+      { command: "/lookalike", args: "" },
+      { command: "/permission-profile", args: "use full" },
+      { command: "/nightly", args: "x\n/approve curl" },
+      { command: "/nightly", args: "x\r/approve" },
+      { command: "/nightly", args: 3 },
+      { command: "/Nightly", args: "" },
+      { command: "nightly", args: "" },
+      { command: "/nightly" },
+      "/nightly",
+      null
+    ]) {
+      expect(scheduledWorkflowLine(workflow, runs)).toBeUndefined();
+    }
+    expect(approve).not.toHaveBeenCalled();
+  });
+
+  it("accepts a saved workflow target with text input", () => {
+    expect(parseScheduleCommand(["in", "5m", "workflow", "/nightly", "release", "notes"], T0)).toEqual({
+      kind: "create", prompt: "workflow /nightly release notes", workflow: { command: "/nightly", args: "release notes" }, trigger: { kind: "once", at: T0 + 300_000 }
+    });
   });
   it("`at <iso> <prompt>` → a once trigger at that absolute time", () => {
     const iso = new Date(T0 + 10_000).toISOString();
@@ -93,6 +145,70 @@ describe("parseScheduleCommand — monitor (when-file)", () => {
     expect(parseScheduleCommand(["when-url", "ftp://x", "p"], T0)).toMatchObject({ kind: "error" });
     expect(parseScheduleCommand(["when-url", "notaurl", "p"], T0)).toMatchObject({ kind: "error" });
     expect(parseScheduleCommand(["when-url", "https://x"], T0)).toMatchObject({ kind: "error" });
+  });
+});
+
+describe("a due task whose saved workflow this chat has not loaded", () => {
+  it("stays due, with what waits for it, and runs once the workflow is there", () => {
+    let loaded = false;
+    const ran: string[] = [], runs = () => loaded, workflow = { command: "/nightly", args: "" };
+    const svc = new SchedulerService({ now: () => T0, waits: (t) => waitsForItsWorkflow(t, runs), run: (t) => ran.push(t.prompt) });
+    const night = svc.add({ prompt: "workflow /nightly", workflow, trigger: { kind: "once", at: T0 - 1 } });
+    svc.add({ prompt: "read the report", trigger: { kind: "event", event: `task:${night.id}` } });
+    svc.add({ prompt: "on an event", workflow, trigger: { kind: "event", event: "built" } });
+    svc.add({ prompt: "another prompt", trigger: { kind: "once", at: T0 - 1 } });
+    svc.fireEvent("built");
+    svc.tick();
+    expect(ran).toEqual(["another prompt"]);
+    expect(svc.list().map((t) => [t.prompt, t.status])).toEqual([["workflow /nightly", "pending"], ["read the report", "waiting"], ["on an event", "pending"], ["another prompt", "fired"]]);
+    loaded = true;
+    svc.tick();
+    svc.tick();
+    expect(ran.sort()).toEqual(["another prompt", "on an event", "read the report", "workflow /nightly"]);
+  });
+
+  it("is due once the task before it has started, also for a chat that is opened later", async () => {
+    const store = new InMemoryScheduledTaskStore(), workflow = { command: "/nightly", args: "" };
+    const ran: string[] = [];
+    const chat = (loaded: boolean, starts = true) =>
+      new SchedulerService({
+        now: () => T0, store,
+        waits: (t) => waitsForItsWorkflow(t, () => loaded),
+        run: (t) => {
+          if (!starts) throw new Error("no turn can start now");
+          ran.push(t.prompt);
+        }
+      });
+    const states = () => store.load().map((t) => `${t.prompt}: ${t.status}`);
+    const first = chat(false).add({ prompt: "write the report", trigger: { kind: "once", at: T0 - 1 } });
+    chat(false).add({ prompt: "workflow /nightly", workflow, trigger: { kind: "event", event: `task:${first.id}` } });
+    // The first one could not start: both are as before.
+    const stuck = chat(false, false);
+    stuck.tick();
+    expect([ran, states()]).toEqual([[], ["write the report: pending", "workflow /nightly: waiting"]]);
+    expect(stuck.list()).toEqual(store.load());
+    // It started, and the workflow is not here: it is due from now on.
+    chat(false).tick();
+    chat(false).tick();
+    expect([ran, states()]).toEqual([["write the report"], ["write the report: fired", "workflow /nightly: pending"]]);
+    chat(true).tick();
+    chat(true).tick();
+    expect([ran, states()]).toEqual([["write the report", "workflow /nightly"], ["write the report: fired", "workflow /nightly: fired"]]);
+    // The line chat takes what is due in the same way.
+    const line = new InMemoryScheduledTaskStore([{ ...task({ prompt: "one", trigger: { kind: "once", at: T0 - 1 } }), id: "one" }, { ...task({ prompt: "two", workflow, status: "waiting", trigger: { kind: "event", event: "task:one" } }), id: "two" }]);
+    const drain = async (loaded: boolean) => {
+      const fired: string[] = [];
+      await drainDueScheduledTaskStore({ store: line, now: T0 + 1, waits: (t) => waitsForItsWorkflow(t, () => loaded), fire: (t) => void fired.push(t.prompt) });
+      return fired;
+    };
+    expect([await drain(false), await drain(false), await drain(true), await drain(true)]).toEqual([["one"], [], ["two"], []]);
+  });
+
+  it("is none when the task names no workflow, or something that is no name of one", () => {
+    for (const workflow of [undefined, { command: "not a command", args: "" }, { command: "/nightly", args: "two\nlines" }]) {
+      expect(waitsForItsWorkflow({ ...task(), ...(workflow === undefined ? {} : { workflow }) }, () => false)).toBe(false);
+    }
+    expect(waitsForItsWorkflow({ ...task(), workflow: { command: "/nightly", args: "" } }, () => true)).toBe(false);
   });
 });
 
@@ -244,6 +360,67 @@ describe("SchedulerService — event-deferred + chaining", () => {
   });
 });
 
+describe("schedule times stay valid dates", () => {
+  const LAST_DATE = 8.64e15;
+  it("refuses `in` and `every` durations that end past the last date", () => {
+    for (const sub of ["in", "every"]) {
+      for (const duration of ["100000000d", "99999999999999999999d"]) {
+        expect(parseScheduleCommand([sub, duration, "x"], T0)).toMatchObject({ kind: "error", message: expect.stringContaining("bad duration") });
+      }
+    }
+    expect(parseScheduleCommand(["in", "3650d", "x"], T0)).toMatchObject({ kind: "create" });
+  });
+  it("a repeating task that re-arms near the last date still has a valid next time", () => {
+    const far = task({ trigger: { kind: "every", intervalMs: 1_000, nextAt: LAST_DATE - 500 }, status: "recurring" });
+    expect(afterFire(far, LAST_DATE - 500).trigger).toMatchObject({ nextAt: LAST_DATE });
+  });
+});
+
+describe("a due task that may not run, for a reason that the lists show", () => {
+  const setUp = (over: Partial<ScheduledTask> = {}) => {
+    const store = new InMemoryScheduledTaskStore([task({ trigger: { kind: "once", at: T0 }, ...over })]);
+    let answer: boolean | ScheduledTaskNotRun = "other-tree";
+    const ran: string[] = [];
+    let now = T0;
+    const scheduler = new SchedulerService({ now: () => now, store, admit: () => answer, run: ({ id }) => void ran.push(id) });
+    return { store, scheduler, ran, say: (next: typeof answer, at: number) => { answer = next; now = at; } };
+  };
+
+  it("keeps the reason with the task, which is over and still listed", () => {
+    const { store, scheduler, ran } = setUp();
+    expect(scheduler.tick()).toEqual([]);
+    expect(store.load()).toMatchObject([{ status: "fired", notRun: "other-tree" }]);
+    expect(store.load()[0]).not.toHaveProperty("takenBy");
+    expect(scheduler.list().filter(isListedScheduledTask)).toHaveLength(1);
+    expect(scheduler.cancel("t1")).toBe(true);
+    expect(scheduler.list().filter(isListedScheduledTask)).toEqual([]);
+    expect(ran).toEqual([]);
+  });
+
+  it("goes with the next run of a repeating one, and not with a refusal that has no reason", () => {
+    const { store, scheduler, ran, say } = setUp({ status: "recurring", trigger: { kind: "every", intervalMs: 1_000, nextAt: T0 } });
+    scheduler.tick();
+    say(false, T0 + 1_000);
+    scheduler.tick();
+    expect(store.load()[0]).toMatchObject({ status: "recurring", notRun: "other-tree" });
+    say(true, T0 + 2_000);
+    scheduler.tick();
+    expect(store.load()[0]).not.toHaveProperty("notRun");
+    expect(ran).toEqual(["t1"]);
+    scheduler.markNotRun("t1", "permissions");
+    expect([store.load()[0]?.notRun, scheduler.list()[0]?.notRun]).toEqual(["permissions", "permissions"]);
+  });
+
+  it("does not start the tasks that wait for it, and an unknown reason in the file has no words", () => {
+    const { store, scheduler, ran } = setUp();
+    const after = scheduler.add({ prompt: "after", trigger: { kind: "event", event: "task:t1" } });
+    scheduler.tick();
+    expect(store.load().find(({ id }) => id === after.id)?.status).toBe("waiting");
+    expect(ran).toEqual([]);
+    expect(scheduledTaskNotRunText("<b>")).toBeUndefined();
+  });
+});
+
 describe("dueTasks / nextFireOf / afterFire", () => {
   it("a once task is due at/after its time, not before", () => {
     const t = task({ trigger: { kind: "once", at: T0 + 5_000 } });
@@ -272,6 +449,14 @@ describe("dueTasks / nextFireOf / afterFire", () => {
 });
 
 describe("SchedulerService (fake clock + fake runner)", () => {
+  it("keeps a scheduled workflow target through firing", () => {
+    const fired: ScheduledTask[] = [];
+    const svc = new SchedulerService({ now: () => T0, run: (t) => fired.push(t) });
+    svc.add({ prompt: "workflow /nightly notes", workflow: { command: "/nightly", args: "notes" }, trigger: { kind: "once", at: T0 } });
+    svc.tick();
+    expect(fired[0]?.workflow).toEqual({ command: "/nightly", args: "notes" });
+  });
+
   it("fires due tasks exactly once on tick and persists the advance", () => {
     let now = T0;
     const fired: string[] = [];

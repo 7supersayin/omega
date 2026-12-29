@@ -589,7 +589,7 @@ describe("omega code-worker reads every flag in the space form, and reads or ref
       "--spend-output-per-million-usd"
     ]);
     // GATE-CMP-018, measured: `--spend-max-tokens=11` blocks exactly like `--spend-max-tokens 11`, in every alias.
-    const blocked = "No output token fits the remaining token budget 11 before physical attempt on echo.";
+    const blocked = "Token limit too low (11). The next call to echo could use more than that. Raise the budget (--spend-max-tokens) to go on.";
     for (const subcommand of [...SPEND_READERS.chat!, ...SPEND_READERS.continue!]) {
       expect(await outcome(echoChat(subcommand, "--spend-max-tokens", "11"))).toEqual({ error: blocked, out: "" });
       expect(await outcome(echoChat(subcommand, "--spend-max-tokens=11"))).toEqual({ error: blocked, out: "" });
@@ -730,5 +730,14 @@ describe("omega code-worker reads every flag in the space form, and reads or ref
     expect(session.turns.map((turn) => [turn.command, turn.exitCode, turn.taskPreview, turn.content])).toEqual([
       ["fresh", 0, "fix the --model=x flag", "Echo: fix the --model=x flag"]
     ]);
+  });
+
+  it("--project beside a task is not read, and the task still runs, as in 1.9.0; its = form is refused as every other", async () => {
+    // Only the telemetry switch of `omega dev` and `omega serve` reads --project; code-worker declares it to name it.
+    const plain = await outcome(echoChat("chat"));
+    const named = await outcome(echoChat("chat", "--project", "x"));
+    expect([plain.exit, named.exit]).toEqual([0, 0]);
+    expect((JSON.parse(named.out) as { content: string }).content).toBe((JSON.parse(plain.out) as { content: string }).content);
+    expect((await outcome(echoChat("chat", "--project=x"))).error).toBe(equalsFormError("--project"));
   });
 });

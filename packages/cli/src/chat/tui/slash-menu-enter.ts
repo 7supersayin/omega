@@ -12,9 +12,11 @@
  *    on such a row.
  *  - Enter on a prefix (`/mo` against `/model`) used to complete the name and need a second Enter. Two
  *    presses for one command was the main thing that made the picker feel sticky; the highlighted row is
- *    on screen and the hint line says `⏎ run /model`, so Enter now runs it. Commands that end the session,
+ *    on screen and marked, so Enter now runs it. Commands that end the session,
  *    discard work or stop a turn are the exception: from a partial query Enter only fills their name.
  */
+
+import { SLASH_NAMES_THAT_RAN_ANOTHER } from "./slash-newer-commands.js";
 
 /** The menu row Enter landed on (structural — avoids importing the TUI's command info type). */
 export interface SlashMenuCandidate {
@@ -30,6 +32,9 @@ export interface SlashMenuCandidate {
    * only an instant command; one that asks the AI or starts a workflow is filled in and waits.
    */
   readonly turnEffect?: string;
+  /** `own`: a command of the person's, which runs under its name as it always did. */
+  readonly source?: string;
+  readonly builtinName?: string;
 }
 
 export type SlashMenuEnterOutcome =
@@ -52,7 +57,7 @@ export interface SlashMenuEnterInput {
    * menu never lists. A token the user typed in full is a command in its own right even when the menu
    * highlights a longer one it happens to prefix.
    */
-  readonly knownTokens?: ReadonlySet<string>;
+  readonly knownTokens?: Pick<ReadonlySet<string>, "has">;
   /**
    * The picked command needs something after it before it can do its job: a required argument
    * (`/background <agent> <task>`), or a value list the composer offers next (`/effort`). Enter then
@@ -63,27 +68,46 @@ export interface SlashMenuEnterInput {
 
 /**
  * Instant commands Enter never runs from a PARTIAL query: they end the session, throw away or rewrite work,
- * memory or the session, stop or restart a turn, or run a shell command. `/e` must not quit, `/t` must not
+ * memory or the session, stop or restart a turn, run a shell command, or push a branch. `/e` must not quit, `/t` must not
  * run the tests, `/co` must not re-run a cancelled turn (`/continue`). Typed in full, or reached with the
  * arrows, they run; from a partial query Enter fills the name. (AI and workflow commands: by `turnEffect`.)
  */
 export const SLASH_ENTER_GUARDED: ReadonlySet<string> = new Set([
-  "/exit", "/quit", "/q", "/logout", "/stop", "/cancel", "/cancel-task", "/continue",
+  "/exit", "/quit", "/q", "/logout", "/signout", "/stop", "/cancel", "/cancel-task", "/continue",
   "/clear", "/cls", "/new", "/reset", "/delete", "/forget", "/archive",
-  "/rewind", "/checkpoint", "/undo", "/redo", "/rollback", "/test", "/lint", "/dream", "/init", "/fork",
+  "/restart", "/rewind", "/checkpoint", "/checkpoint-fresh", "/undo", "/redo", "/rollback", "/test", "/lint", "/dream", "/init", "/fork", "/pr",
 ]);
+
+/**
+ * Commands that open a card of their own when nothing stands behind them, although values can be typed there too: Enter opens the card at
+ * once. A command with values and no card (`/verbose`) is filled in, and its values are listed above the message box.
+ */
+const SLASH_OPENS_A_CARD: ReadonlySet<string> = new Set(["/mode", "/permissions", "/fast", "/effort", "/trust", "/theme", "/skin", "/indicator", "/keymap", "/delete"]);
+
+/**
+ * Commands that are nothing without words, and whose words go to nobody but the person: typed in full too, Enter waits for them in the
+ * message box. Sent bare, the next message was the report, and it went to the model.
+ */
+export const SLASH_WAITS_FOR_WORDS: ReadonlySet<string> = new Set(["/bug", "/feedback"]);
+
+/** Whether Enter opens the card of this command. A person's own command under such a name is theirs. */
+export function slashOpensACard({ name, builtinName, source }: Pick<SlashMenuCandidate, "name" | "builtinName" | "source">): boolean {
+  return (source === undefined || source === "builtin") && SLASH_OPENS_A_CARD.has((builtinName ?? name).toLowerCase());
+}
 
 /**
  * What Enter (or Tab, or a 1-9 quick-pick) does on the open command menu. Tab completes, Enter runs:
  *
  *  - Tab and 1-9 put the highlighted command in the composer and wait (they never run anything);
  *  - Enter on a command typed in full runs it — the name, one of its aliases, or (F15) any known token;
+ *    a new name that used to run another command ({@link SLASH_NAMES_THAT_RAN_ANOTHER}) is filled in first, and so are `/bug` and `/feedback`;
  *  - Enter on a row the user reached — by typing a prefix of it, by its letters (`/mdl` → `/model`), or
- *    by moving the highlight — runs THAT row, which the hint line names (`⏎ run /model`). It fills the
+ *    by moving the highlight — runs THAT row, which is marked. It fills the
  *    name instead when the command needs an argument first, and, from a partial query only, when the
  *    command is one of the {@link SLASH_ENTER_GUARDED} or asks the AI or starts a workflow — a few
  *    letters must not quit the chat or spend a model turn;
- *  - on a bare `/`, nothing is typed yet: Enter fills the highlighted row unless the arrows chose it;
+ *  - on a bare `/` the marked row is taken by the same rule: `/` and Enter on "model" opens the list of models. A person's own
+ *    command, a skill and a project command are filled in there, because they may ask the AI;
  *  - Enter on a row that only matched through its description runs what was typed (OMEGA-QA-041:
  *    `/connectors` is a whole word the user meant, not a request for `/connect`). An unregistered token
  *    then gets the honest "unknown command" answer with a suggestion.
@@ -92,6 +116,12 @@ export function resolveSlashMenuEnter(input: SlashMenuEnterInput): SlashMenuEnte
   const typed = input.typed.trim();
   const complete: SlashMenuEnterOutcome = { kind: "complete", name: input.picked.name };
   if (!input.fromEnter || typed.length === 0) {
+    return complete;
+  }
+  if (!input.navigated && input.picked.source !== "own" && equalsCommand(typed, input.picked.name) && SLASH_NAMES_THAT_RAN_ANOTHER.has(typed.toLowerCase())) {
+    return complete;
+  }
+  if (equalsCommand(typed, input.picked.name) && input.picked.source !== "own" && SLASH_WAITS_FOR_WORDS.has(typed.toLowerCase())) {
     return complete;
   }
   if (equalsCommand(typed, input.picked.name)) {
@@ -108,7 +138,7 @@ export function resolveSlashMenuEnter(input: SlashMenuEnterInput): SlashMenuEnte
     return { kind: "run", text: typed };
   }
   const kind = input.picked.matchKind ?? (isPrefixOfCommand(typed, input.picked) ? "prefix" : "semantic");
-  if (!input.navigated && kind === "browse") {
+  if (!input.navigated && kind === "browse" && input.picked.source !== undefined && input.picked.source !== "builtin") {
     return complete;
   }
   const reached = input.navigated || (kind !== "semantic" && kind !== "exact");
@@ -119,21 +149,16 @@ export function resolveSlashMenuEnter(input: SlashMenuEnterInput): SlashMenuEnte
     return complete;
   }
   const instant = input.picked.turnEffect === undefined || input.picked.turnEffect === "command-only";
-  if (!input.navigated && (!instant || SLASH_ENTER_GUARDED.has(input.picked.name.toLowerCase()))) {
+  if (!input.navigated && (!instant || SLASH_ENTER_GUARDED.has((input.picked.builtinName ?? input.picked.name).toLowerCase()))) {
     return complete;
   }
   return { kind: "run", text: input.picked.name };
 }
 
-/** What the hint line under the composer says Enter will do on this row (same rule as above). */
-export function describeSlashMenuEnter(input: Omit<SlashMenuEnterInput, "fromEnter">): string {
+/** Does Enter take this row, by running it or by filling it in (same rule as above)? Only then is it marked. */
+export function slashMenuEnterTakes(input: Omit<SlashMenuEnterInput, "fromEnter">): boolean {
   const outcome = resolveSlashMenuEnter({ ...input, fromEnter: true });
-  if (outcome.kind === "complete") {
-    return input.wantsArgument === true ? `⏎ add arguments to ${outcome.name}` : `⏎ fill ${outcome.name}`;
-  }
-  return equalsCommand(outcome.text, input.typed.trim()) && !equalsCommand(outcome.text, input.picked.name)
-    ? "⏎ run typed"
-    : `⏎ run ${outcome.text}`;
+  return outcome.kind === "complete" || [input.picked.name, ...(input.picked.aliases ?? [])].some((name) => equalsCommand(outcome.text, name));
 }
 
 function equalsCommand(left: string, right: string): boolean {
@@ -252,7 +277,7 @@ export type SlashArgEnterOutcome =
  * the hint line names) or moved to it; on an untouched, empty value it runs the bare command, which
  * reports the current setting — never row 0 by default. A 1-9 quick-pick runs its row. Three cases fill
  * instead: a value that needs more after it (with a trailing space), and, from a partial value or a digit,
- * one that widens what Omega may do or discards something. In an open list (`/model`), un-navigated Enter runs
+ * one that widens what Omega may do or discards something; a misspelled one of those runs as typed. In an open list (`/model`), un-navigated Enter runs
  * exactly what was typed.
  */
 export function resolveSlashArgEnter(input: SlashArgEnterInput): SlashArgEnterOutcome {
@@ -270,14 +295,32 @@ export function resolveSlashArgEnter(input: SlashArgEnterInput): SlashArgEnterOu
       return { kind: "run", text: `${input.command} ${partial}` };
     }
     if (input.pickedFillFirst === true && !equalsCommand(partial, input.picked)) {
-      return fillChosen;
+      // A misspelled value (`full-acess`) is no part of the listed one: it runs as typed, and the command names its values.
+      return input.picked.toLowerCase().includes(partial.toLowerCase()) ? fillChosen : { kind: "run", text: `${input.command} ${partial}` };
     }
   }
   return input.pickedTakesMore === true ? fillChosen : { kind: "run", text: chosen };
 }
 
-/** What the hint line says Enter will do in the value picker (same rule as {@link resolveSlashArgEnter}). */
-export function describeSlashArgEnter(input: Omit<SlashArgEnterInput, "via">): string {
-  const outcome = resolveSlashArgEnter({ ...input, via: "enter" });
-  return outcome.kind === "run" ? `⏎ run ${outcome.text}` : `⏎ fill ${outcome.text.trim()}`;
+/**
+ * The line of a list of values that is marked: the one that Enter takes now (same rule as {@link resolveSlashArgEnter}), and -1 for
+ * none while Enter still runs what is typed. The first arrow key then marks the first line.
+ */
+export function markedSlashArg(input: {
+  readonly command: string;
+  readonly partial: string;
+  readonly values: readonly { readonly value: string; readonly takesMore?: boolean; readonly fillFirst?: boolean }[];
+  readonly index: number;
+  readonly navigated: boolean;
+  readonly openSet: boolean;
+}): number {
+  const { command, partial, values, index, navigated, openSet } = input;
+  const picked = values[index];
+  if (picked === undefined) return -1;
+  const { text } = resolveSlashArgEnter({
+    ...{ command, partial, picked: picked.value, via: "enter", navigated, openSet },
+    ...(picked.takesMore === true ? { pickedTakesMore: true } : {}),
+    ...(picked.fillFirst === true ? { pickedFillFirst: true } : {}),
+  });
+  return text.trim() === `${command} ${picked.value}` ? index : -1;
 }

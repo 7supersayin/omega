@@ -18,6 +18,7 @@
  * managed adapters and the `remote` sandbox run against recording providers, the container and machine providers run a
  * fake runtime CLI, and DockerSandbox stops at its `docker create` (no daemon).
  */
+import { execFile } from "node:child_process";
 import { accessSync, appendFileSync, constants as fsConstants, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -114,6 +115,7 @@ function commandCases(): Record<string, FieldCase> {
     maxOutputBytes: { poison: () => 1 },
     onStderrChunk: { poison: () => recorder("inherited onStderrChunk") },
     onStdoutChunk: { poison: () => recorder("inherited onStdoutChunk") },
+    outputEncoding: { poison: () => "cp437" },
     signal: { poison: quietSignal },
     stdin: { poison: () => "INHERITED-STDIN" },
     timeoutMs: { poison: () => 1 }
@@ -142,8 +144,11 @@ function antiLeakCases(): Record<string, FieldCase> {
     commandMutationExemptPaths: { poison: () => [INHERITED_CWD], setup: guarded },
     commandMutationMetadataOnlyPaths: { poison: () => [INHERITED_CWD], setup: guarded },
     forbiddenCommandTokens: { poison: () => ["ppoll-probe"], setup: empty },
+    forbiddenNames: { poison: () => [PROBE_NAME], setup: empty },
     forbiddenPaths: { poison: () => [PROBE_NAME], setup: empty },
     onViolation: { poison: () => recorder("inherited onViolation"), setup: { antiLeak: { forbiddenCommandTokens: ["ppoll-probe"] } } },
+    protectIgnoredPaths: { poison: () => true, setup: empty },
+    readOnlyNames: { poison: () => [PROBE_NAME], setup: empty },
     readOnlyPaths: { poison: () => [INHERITED_CWD], setup: empty }
   };
 }
@@ -169,8 +174,13 @@ function policyCases(adapter: "LocalSandbox" | "DockerSandbox"): Record<string, 
     confinedDeletePrograms: { poison: () => [PROBE_NAME], setup: policy({ commandDenylist: [PROBE_NAME], confineShell: "auto" }) },
     // SandboxPolicy's since R1-cli-B: DockerSandbox mounts the workspace there; LocalSandbox never reads it.
     containerWorkspaceRoot: { poison: () => "/ppoll-inherited-workspace" },
+    // Docker-only network and socket opt-ins: a local sandbox reads neither, a docker one reads only its own.
+    dockerNetwork: { poison: () => "ppoll-inherited-network" },
+    dockerSocket: { poison: () => "host" },
     // The egress proxy's port filter: read only when `network: "egress"` is enforced, so a default policy never consults it.
     egressAllowedPorts: { poison: () => [1] },
+    // The egress proxy's decision callback: like the port filter, read only when `network: "egress"` is enforced.
+    egressDecisionSink: { poison: () => recorder("inherited egressDecisionSink") },
     egressAllowlist: { poison: () => ["ppoll.invalid"] },
     env: { poison: () => ({ PPOLL_POLICY_ENV: "inherited" }) },
     // Read when shell confinement is on (`confineShell: "auto"` confines on macOS; elsewhere it is inactive).
@@ -178,12 +188,18 @@ function policyCases(adapter: "LocalSandbox" | "DockerSandbox"): Record<string, 
     extraWritablePaths: { poison: () => ["/ppoll-inherited-writable"], setup: policy({ confineShell: "auto" }) },
     inheritEnv: { poison: () => true },
     kernelReadableProtectedPaths: { poison: () => [".ppoll-inherited-secret"], setup: policy({ confineShell: "auto" }) },
+    kernelReadableProtectedIdentities: { poison: () => ({ "/ppoll-inherited-directory": "1:1" }), setup: policy({ confineShell: "auto" }) },
     maxOutputBytes: { poison: () => 1 },
     network: { poison: () => "none" },
+    outputEncoding: { poison: () => "cp437" },
     provider: { poison: () => "ppoll-inherited-provider" },
     secretEnv: { poison: () => [HOST_ONLY] },
+    // Read on Linux without the mount namespace only.
+    unattended: { poison: () => true, setup: policy({ confineShell: "auto" }) },
     tempDirectory: { poison: () => "private" },
-    timeoutMs: { poison: () => 1 }
+    timeoutMs: { poison: () => 1 },
+    // An inherited trusted line must never let a line the caller's own allowlist refuses run.
+    trustedCommandLines: { poison: () => [PROBE_NAME], setup: policy({ commandAllowlist: ["ppoll-nothing-allowed"] }) }
   };
   if (adapter === "LocalSandbox") {
     // A docker-only field since R1-cli-B moved it into SandboxPolicy: a local sandbox reads none.
@@ -192,6 +208,7 @@ function policyCases(adapter: "LocalSandbox" | "DockerSandbox"): Record<string, 
     // The caller names no root: the sandbox roots at the current directory, never at an inherited one.
     cases["root"] = { poison: () => fixture.other, setup: { policy: { mode: "local" }, command: () => ({ command: fixture.probe }) } };
   } else {
+    cases["containerRuntime"] = { poison: () => "podman" };
     cases["cpus"] = { poison: () => 0.5 };
     cases["dockerExecutable"] = { poison: () => "/ppoll-inherited/bin/docker" };
     cases["memory"] = { poison: () => "64m" };
@@ -210,16 +227,20 @@ function sandboxPolicyCases(adapter: "RemoteSandbox" | "createSandbox"): Record<
     commandAllowlist: { poison: () => ["ppoll-nothing-allowed"] },
     commandDenylist: { poison: () => [PROBE_NAME] },
     containerWorkspaceRoot: { poison: () => "/ppoll-inherited-workspace" },
+    dockerNetwork: { poison: () => "ppoll-inherited-network" },
+    dockerSocket: { poison: () => "host" },
     egressAllowlist: { poison: () => ["ppoll.invalid"] },
     env: { poison: () => ({ PPOLL_POLICY_ENV: "inherited" }) },
     image: { poison: () => "ppoll-inherited:image" },
     inheritEnv: { poison: () => true },
     maxOutputBytes: { poison: () => 1 },
     network: { poison: () => "none" },
+    outputEncoding: { poison: () => "cp437" },
     provider: { poison: () => REMOTE_PROVIDER },
     root: { poison: () => fixture.other },
     secretEnv: { poison: () => [HOST_ONLY] },
-    timeoutMs: { poison: () => 1 }
+    timeoutMs: { poison: () => 1 },
+    trustedCommandLines: { poison: () => [PROBE_NAME] }
   };
   if (adapter === "RemoteSandbox") {
     // The caller names no provider: the policy is refused, never served by an inherited (registered) provider.
@@ -355,6 +376,9 @@ const CASES: { readonly [A in AdapterName]: { readonly [G in keyof (typeof ADAPT
       baseDir: { poison: () => fixture.other },
       files: { poison: () => ({ "INHERITED.txt": "inherited" }) },
       fileModes: { poison: () => ({ "INHERITED.txt": 0o777 }) },
+      directoryModes: { poison: () => ({ "inherited": 0o777 }) },
+      modifiedTimes: { poison: () => ({ "INHERITED.txt": 0 }) },
+      links: { poison: () => ({ "inherited-link": "INHERITED.txt" }) },
       label: { poison: () => "inherited-label" },
       ownershipScope: { poison: () => "inherited-scope" },
       prefix: { poison: () => "inherited-prefix-" }
@@ -381,6 +405,7 @@ const CASES: { readonly [A in AdapterName]: { readonly [G in keyof (typeof ADAPT
       // The caller names no runtime: the `docker` on PATH is used (the fixture's fake runtime), never an inherited binary.
       binaryPath: { poison: () => "/ppoll-inherited/bin/docker", setup: { config: () => ({ baseDir: fixture.containerBase }) } },
       capDropAll: { poison: () => false },
+      containerRuntime: { poison: () => "podman" },
       cpus: { poison: () => "7" },
       defaultTimeoutMs: { poison: () => 1 },
       image: { poison: () => "ppoll-inherited:image" },
@@ -400,6 +425,9 @@ const CASES: { readonly [A in AdapterName]: { readonly [G in keyof (typeof ADAPT
       baseDir: { poison: () => fixture.other },
       files: { poison: () => ({ "INHERITED.txt": "inherited" }) },
       fileModes: { poison: () => ({ "INHERITED.txt": 0o777 }) },
+      directoryModes: { poison: () => ({ "inherited": 0o777 }) },
+      modifiedTimes: { poison: () => ({ "INHERITED.txt": 0 }) },
+      links: { poison: () => ({ "inherited-link": "INHERITED.txt" }) },
       label: { poison: () => "inherited-label" },
       ownershipScope: { poison: () => "inherited-scope" },
       prefix: { poison: () => "inherited-prefix-" }
@@ -427,6 +455,9 @@ const CASES: { readonly [A in AdapterName]: { readonly [G in keyof (typeof ADAPT
       baseDir: { poison: () => fixture.other },
       files: { poison: () => ({ "INHERITED.txt": "inherited" }) },
       fileModes: { poison: () => ({ "INHERITED.txt": 0o777 }) },
+      directoryModes: { poison: () => ({ "inherited": 0o777 }) },
+      modifiedTimes: { poison: () => ({ "INHERITED.txt": 0 }) },
+      links: { poison: () => ({ "inherited-link": "INHERITED.txt" }) },
       label: { poison: () => "inherited-label" },
       ownershipScope: { poison: () => "inherited-scope" },
       prefix: { poison: () => "inherited-prefix-" }
@@ -523,6 +554,12 @@ describe("PPOLL-SANDBOX: the fields under test are the declared optional fields"
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe("PPOLL-SANDBOX controls: each adapter runs the probe as asked on a clean prototype", () => {
+  // The first Docker CLI call of the run pays the daemon's cold start (5 s on the Linux runner, ~200 ms after), so it
+  // happens here and not inside the DockerSandbox control's own 5 s budget.
+  beforeAll(async () => {
+    if (DOCKER === undefined) return;
+    await new Promise<void>((resolve) => { execFile(DOCKER, ["info", "--format", "{{json .SecurityOptions}}"], { timeout: 60_000 }, () => resolve()); });
+  }, 70_000);
   it("LocalSandbox runs the probe in the root with no arguments, no stdin and the minimal environment", async () => {
     const outcome = await RUNNERS.LocalSandbox(fixture, {}) as { run: { exitCode: number; stdout: string } };
     expect(outcome.run.exitCode, CONTROL).toBe(0);
@@ -817,16 +854,22 @@ const DOCKER_BEYOND_RUN: Record<DockerSandboxScenario, Record<string, FieldCase>
     commandMutationExemptPaths: { poison: () => [DOCKER_WRITE_TARGET], setup: { antiLeak: { readOnlyPaths: [INHERITED_CWD] } } },
     commandMutationMetadataOnlyPaths: { poison: () => [DOCKER_WRITE_TARGET], setup: { antiLeak: { readOnlyPaths: [INHERITED_CWD] } } },
     forbiddenCommandTokens: { poison: () => ["ppoll-probe"] },
+    forbiddenNames: { poison: () => [PROBE_NAME] },
     forbiddenPaths: { poison: () => [PROBE_NAME] },
     onViolation: { poison: () => recorder("inherited onViolation"), setup: { antiLeak: { readOnlyPaths: [DOCKER_WRITE_TARGET] } } },
+    protectIgnoredPaths: { poison: () => true },
+    readOnlyNames: { poison: () => [DOCKER_WRITE_TARGET] },
     readOnlyPaths: { poison: () => [DOCKER_WRITE_TARGET] }
   },
   staging: {
     commandMutationExemptPaths: { poison: () => [PROBE_NAME], setup: { antiLeak: { readOnlyPaths: [INHERITED_CWD] } } },
     commandMutationMetadataOnlyPaths: { poison: () => [PROBE_NAME], setup: { antiLeak: { readOnlyPaths: [INHERITED_CWD] } } },
     forbiddenCommandTokens: { poison: () => ["ppoll-probe"] },
+    forbiddenNames: { poison: () => [PROBE_NAME] },
     forbiddenPaths: { poison: () => [PROBE_NAME] },
     onViolation: { poison: () => recorder("inherited onViolation"), setup: { antiLeak: { readOnlyPaths: [PROBE_NAME] } } },
+    protectIgnoredPaths: { poison: () => true },
+    readOnlyNames: { poison: () => [PROBE_NAME] },
     readOnlyPaths: { poison: () => [PROBE_NAME] }
   }
 };

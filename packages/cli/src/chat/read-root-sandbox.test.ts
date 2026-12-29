@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { LocalSandbox } from "@omega/core";
+import { describe, expect, it, vi } from "vitest";
 import { ReadRootSandbox } from "./read-root-sandbox.js";
 
 describe("read-root sandbox", () => {
@@ -52,6 +53,42 @@ describe("read-root sandbox", () => {
     await expect(sandbox.writeFile(extraFile, "mutated")).rejects.toThrow("escapes root");
     await expect(sandbox.deleteFile(extraFile)).rejects.toThrow("escapes root");
     await expect(sandbox.run({ command: process.execPath, args: ["-e", ""], cwd: extraRoot })).rejects.toThrow("escapes root");
+  });
+
+  it("passes on the error of a run that was stopped as it is", async () => {
+    const primaryRoot = await mkdtemp(path.join(os.tmpdir(), "omega-read-roots-"));
+    const sandbox = new ReadRootSandbox({ primaryRoot, getExtraReadDirs: () => [] });
+    const stopped = AbortSignal.abort();
+    const run = vi.spyOn(LocalSandbox.prototype, "run").mockRejectedValue(stopped.reason);
+    try {
+      await expect(sandbox.run({ command: process.execPath, args: ["-e", ""], signal: stopped })).rejects.toBe(stopped.reason);
+    } finally {
+      run.mockRestore();
+    }
+  });
+
+  it("honors explicit writable repository roots without widening read-only roots", async () => {
+    const temp = await mkdtemp(path.join(os.tmpdir(), "omega-writable-roots-"));
+    const primaryRoot = path.join(temp, "workspace");
+    const writableRoot = path.join(temp, "backend");
+    const readOnlyRoot = path.join(temp, "docs");
+    await mkdir(primaryRoot, { recursive: true });
+    await mkdir(writableRoot, { recursive: true });
+    await mkdir(readOnlyRoot, { recursive: true });
+    await writeFile(path.join(writableRoot, "server.ts"), "before", "utf8");
+    await writeFile(path.join(readOnlyRoot, "guide.md"), "docs", "utf8");
+
+    const sandbox = new ReadRootSandbox({
+      primaryRoot,
+      getExtraReadDirs: () => [readOnlyRoot],
+      getExtraWritableDirs: () => [writableRoot]
+    });
+
+    await expect(sandbox.readFile(path.join(readOnlyRoot, "guide.md"))).resolves.toBe("docs");
+    await expect(sandbox.writeFile(path.join(writableRoot, "server.ts"), "after")).resolves.toBeUndefined();
+    await expect(sandbox.readFile(path.join(writableRoot, "server.ts"))).resolves.toBe("after");
+    await expect(sandbox.writeFile(path.join(readOnlyRoot, "guide.md"), "mutated")).rejects.toThrow("escapes root");
+    await expect(sandbox.deleteFile(path.join(writableRoot, "server.ts"))).resolves.toBeUndefined();
   });
 
   it("resolves relative extra read roots against the primary workspace", async () => {

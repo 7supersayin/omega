@@ -26,7 +26,7 @@ function review(estTokens: number): ContextReviewInput {
 
 describe("canonicalizeModelAlias (M7 model-name shorthand)", () => {
   it("maps anthropic shorthands to canonical ids", () => {
-    expect(canonicalizeModelAlias("anthropic", "opus")).toBe("claude-opus-5-5");
+    expect(canonicalizeModelAlias("anthropic", "opus")).toBe("claude-opus-5-6");
     expect(canonicalizeModelAlias("anthropic", "sonnet")).toBe("claude-sonnet-5-5");
     expect(canonicalizeModelAlias("anthropic", "haiku")).toBe("claude-haiku-5-5");
     expect(canonicalizeModelAlias("anthropic", "fable")).toBe("claude-fable-5-1");
@@ -85,7 +85,7 @@ describe("canonicalizeModelAlias (M7 model-name shorthand)", () => {
   });
 
   it("is case-insensitive and trims", () => {
-    expect(canonicalizeModelAlias("anthropic", "  OPUS ")).toBe("claude-opus-5-5");
+    expect(canonicalizeModelAlias("anthropic", "  OPUS ")).toBe("claude-opus-5-6");
     expect(canonicalizeModelAlias("openai", "GPT")).toBe("gpt-5.5");
   });
 
@@ -117,6 +117,10 @@ describe("canonicalizeModelAlias (M7 model-name shorthand)", () => {
   it("passes unknown ids through unchanged (never guesses)", () => {
     expect(canonicalizeModelAlias("anthropic", "claude-9-ultra")).toBe("claude-9-ultra");
     expect(canonicalizeModelAlias("google", "google/gemini-3.5-flash")).toBe("google/gemini-3.5-flash");
+  });
+
+  it("reads a name every object has as an id like any other", () => {
+    for (const name of ["__proto__", "constructor", "toString"]) expect(canonicalizeModelAlias("google", name)).toBe(name);
   });
 
   it("has no shorthands for fast-moving catalog vendors (pass-through)", () => {

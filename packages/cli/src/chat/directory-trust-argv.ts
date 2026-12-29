@@ -140,7 +140,7 @@ export interface ApplyDirectoryTrustArgvResult {
    * question again.
    */
   readonly error?: string;
-  /** TUI-B08 — this launch CHANGED a recorded decision: the one stderr line naming the receipt it wrote. */
+  /** TUI-B08 — this launch CHANGED a recorded decision: the one stderr line naming the receipt it wrote. Or it kept the folder's providers in use after an update. */
   readonly notice?: string;
 }
 
@@ -164,12 +164,17 @@ const OMEGA_TOOL_CALL_ENV = "OMEGA_TOOL_CALL";
 export function applyDirectoryTrustArgv(input: ApplyDirectoryTrustArgvInput): ApplyDirectoryTrustArgvResult {
   const assertion = readDirectoryTrustArgv(input.args);
   if (assertion.error !== undefined) return { error: assertion.error };
-  if (assertion.decision === undefined) return {};
-  const env = input.env ?? process.env;
+  const env = input.env ?? process.env; const kept = () => { const notice = keepProvidersOfEarlierRelease(input.workspaceRoot, env); return notice !== undefined ? { notice: printableText(notice) } : {}; };
+  if (assertion.decision === undefined) return kept();
   const previous = shouldRunDirectoryTrustCeremony({ workspaceRoot: input.workspaceRoot, env })
     ? undefined
     : resolveDirectoryTrust({ workspaceRoot: input.workspaceRoot, env }).decision;
-  if (previous === assertion.decision) return {};
+  if (previous === assertion.decision) {
+    // This run was itself told to trust the folder, by whoever started it: what is there counts, also what came since the yes. Not for a model's shell.
+    if (previous === "trusted" && omegaToolCallContext(env, (input.ancestry ?? processAncestry)()) === undefined) trustWholeFolderForThisRun(input.workspaceRoot, env);
+    return kept();
+  }
+  const review = reviewFolder({ workspaceRoot: input.workspaceRoot, env });
   if (assertion.decision === "trusted") {
     const directory = resolveDirectoryKey(input.workspaceRoot);
     const marker = env[OMEGA_TOOL_CALL_ENV];
@@ -191,6 +196,10 @@ export function applyDirectoryTrustArgv(input: ApplyDirectoryTrustArgvInput): Ap
       return { error: `${DIRECTORY_TRUST_ARGV_FLAG} trusted: not recorded. ${directory} is recorded ${previous}, and changing that to trusted needs you at a terminal (stdin and stdout); run omega chat there and type /trust` };
     }
   }
+  // The flag asks nothing, so it covers the providers that trusting the folder covers, and any other waits for a question
+  // that names it. The notice says where each connects, what it sends and which ones wait.
+  const providers = assertion.decision === "trusted" ? projectProviderEntries(input.workspaceRoot, env) : [];
+  const memory = assertion.decision === "trusted" ? memoryFromNowOn(input.workspaceRoot, env) : undefined;
   const adopted = adoptDirectoryTrustDecision({
     workspaceRoot: input.workspaceRoot,
     decision: assertion.decision,
@@ -198,30 +207,50 @@ export function applyDirectoryTrustArgv(input: ApplyDirectoryTrustArgvInput): Ap
     ...(input.gitRoot !== undefined ? { gitRoot: input.gitRoot } : {}),
     env
   });
+  if (adopted.decision === "trusted") {
+    allowFolder({ workspaceRoot: input.workspaceRoot, review, save: adopted.recorded, env });
+    trustWholeFolderForThisRun(input.workspaceRoot, env);
+  }
+  const waiting = providers.length > 0 ? unconfirmedProjectProviders(input.workspaceRoot, env) : [];
+  const sends = providers.length > 0 ? `this folder's .omega/models.json: ${providers.map((entry) => printableText(projectProviderLine(entry))).join("; ")}`
+    + (waiting.length > 0 ? `. Not in use yet: ${waiting.map((entry) => entry.id).join(", ")}; this flag does not approve sending a variable. Confirm at a terminal with omega permissions trust-directory trusted, or in a script with ${waiting.map(confirmProviderCommand).join("; ")}` : "") : undefined, both = [memory, sends].filter((one) => one !== undefined), connects = both.length > 0 ? both.join(" · ") : undefined;
   if (adopted.recorded) {
-    if (previous === undefined) return { recorded: adopted.decision };
+    if (previous === undefined) return { recorded: adopted.decision, ...(connects !== undefined ? { notice: `${DIRECTORY_TRUST_ARGV_FLAG} trusted: ${connects}` } : {}) };
     const { entry } = adopted.receipt;
     return {
       recorded: adopted.decision,
-      notice: `${DIRECTORY_TRUST_ARGV_FLAG} ${adopted.decision}: recorded for ${entry.dir} (it was ${previous}) · receipt ${entry.seq} at ${entry.at} in ${directoryTrustStorePath(env)}`
+      notice: `${DIRECTORY_TRUST_ARGV_FLAG} ${adopted.decision}: recorded for ${entry.dir} (it was ${previous}) · receipt ${entry.seq} at ${entry.at} in ${directoryTrustStorePath(env)}${connects !== undefined ? ` · ${connects}` : ""}`
     };
   }
   return {
     decisionInHand: adopted.decision,
     error: `${DIRECTORY_TRUST_ARGV_FLAG} ${adopted.decision} applies to this session, but it could not be saved `
-      + `(${adopted.error}); the next launch here will ask again`
+      + `(${adopted.error}); the next launch here will ask again${connects !== undefined ? ` · ${connects}` : ""}`
   };
 }
 
 /**
  * Whether the launch must mount the ceremony after `applyDirectoryTrustArgv` ran. Never when argv
  * already answered — saved or not — so a session is not asked a question it was launched with the
- * answer to; otherwise whatever the store (and any decision in hand) says.
+ * answer to; nor in a folder that is no project (`placeWithoutProject`), which stays undecided, and that is reduced;
+ * otherwise whatever the store (and any decision in hand) says.
  */
 export function trustCeremonyNeededAfterArgv(
   result: ApplyDirectoryTrustArgvResult,
   input: { readonly workspaceRoot: string; readonly env?: NodeJS.ProcessEnv }
 ): boolean {
   if ((result.recorded ?? result.decisionInHand) !== undefined) return false;
+  if (placeWithoutProject(input.workspaceRoot, input.env) !== undefined) return false;
   return shouldRunDirectoryTrustCeremony({ workspaceRoot: input.workspaceRoot, env: input.env ?? process.env });
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { confirmProviderCommand, keepProvidersOfEarlierRelease, projectProviderEntries, projectProviderLine, unconfirmedProjectProviders } from "../connect/project-provider-boundary.js";
+import { printableText } from "./directory-trust-inventory.js";
+import { allowFolder, reviewFolder } from "./folder-review.js";
+import { trustWholeFolderForThisRun } from "./folder-things.js";
+import { placeWithoutProject } from "./trust-answer-kept.js"; import { memoryFromNowOn } from "./memory-after-yes.js";
+
+/** Whether the command line itself trusts the folder. It allows nothing: `applyDirectoryTrustArgv` records it, or refuses. */
+export const trustsByArgv = (args: readonly string[]): boolean =>
+  readDirectoryTrustArgv(args).decision === "trusted";

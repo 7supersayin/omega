@@ -8,14 +8,15 @@
  * `*_repairs` table (stores). A healthy log is left exactly as it is; `dryRun` only reports.
  */
 
-import { copyFileSync, constants, existsSync, readFileSync, rmSync } from "node:fs";
-import { appendStoreFileSync, writeStoreFileSync } from "../store-file-write.js";
+import { copyFileSync, constants, existsSync, rmSync } from "node:fs";
+import path from "node:path";
+import type { HeldStoreDirectory, StoreDirectoryPin } from "../store-file-write.js";
 
 import { anchorFilePath, anchorFor, readAnchorFile, verifyAgainstAnchor, writeAnchorFile, type MemoryEventLogAnchor } from "./anchor.js";
 import { fail } from "./errors.js";
 import type { MemoryEventStore } from "./event-log.js";
-import { verifyMemoryChain, type MemoryChainVerification } from "./hash-chain.js";
-import { hydrateMemoryLog } from "./persistence.js";
+import { computeEventHash, verifyChainLinks, type MemoryChainLink, type MemoryChainVerification } from "./hash-chain.js";
+import { appendEventLogRepairSync, eventLogStateSync, holdEventLogDirectorySync, hydrateMemoryLog, pinEventLogDirectory, replaceEventLogFileSync } from "./persistence.js";
 import type { MemoryEvent } from "./types.js";
 import { createId, nowIso } from "../internal/id.js";
 import { ownField } from "../internal/own-fields.js";
@@ -75,10 +76,23 @@ export interface MemoryEventLogChainRepairRecord {
   readonly previousAnchor?: MemoryEventLogAnchor | null;
 }
 
+/** What a repair keeps of an event while it reads a log: the content itself, which can be larger than the memory of the process, is let go line by line. */
+interface Link extends MemoryChainLink {
+  /** The hash of its content, or the event itself when that can not be hashed: the check then fails as it does for any reader, if it comes that far. */
+  readonly content: string | MemoryEvent;
+}
+
+function linkOf(event: MemoryEvent): Link {
+  const { id, seq, prevEventHash, eventHash } = event;
+  let content: string | MemoryEvent = event;
+  try { content = computeEventHash(event); } catch { /* kept */ }
+  return { id, seq, prevEventHash, eventHash, content };
+}
+
 interface Plan {
   readonly before: MemoryChainVerification;
-  readonly kept: readonly MemoryEvent[];
-  readonly dropped: readonly MemoryEvent[];
+  readonly kept: readonly Link[];
+  readonly dropped: readonly Link[];
   readonly previousAnchor: MemoryEventLogAnchor | null | undefined;
 }
 
@@ -114,9 +128,9 @@ interface Run {
 }
 
 /** The longest verified prefix of `events`: the chain first, then the anchor. */
-function planRepair(events: readonly MemoryEvent[], anchor: MemoryEventLogAnchor | null | undefined, useAnchor: boolean): Plan {
+function planRepair(events: readonly Link[], anchor: MemoryEventLogAnchor | null | undefined, useAnchor: boolean): Plan {
   const ordered = [...events].sort((a, b) => a.seq - b.seq);
-  const chain = verifyMemoryChain(ordered);
+  const chain = verifyChainLinks(ordered, ({ content }) => (typeof content === "string" ? content : computeEventHash(content)));
   const anchorResult = chain.ok && useAnchor ? verifyAgainstAnchor(ordered, anchor) : undefined;
   const before = anchorResult ?? chain;
   let kept = chain.ok ? ordered : ordered.slice(0, chain.checkedEvents);
@@ -130,70 +144,110 @@ function planRepair(events: readonly MemoryEvent[], anchor: MemoryEventLogAnchor
 }
 
 function describeDropped(plan: Plan): MemoryEventLogRepairResult["dropped"] {
-  const seqs = plan.dropped.map((event) => event.seq);
-  return seqs.length === 0 ? { events: 0 } : { events: seqs.length, fromSeq: Math.min(...seqs), toSeq: Math.max(...seqs) };
+  const first = plan.dropped[0], last = plan.dropped.at(-1); // in the order of `seq`
+  return first === undefined || last === undefined ? { events: 0 } : { events: plan.dropped.length, fromSeq: first.seq, toSeq: last.seq };
 }
 
 function keptThrough(plan: Plan): number {
   return plan.kept.at(-1)?.seq ?? -1;
 }
 
-function repairFile(filePath: string, run: Run): MemoryEventLogRepairResult {
-  const fileExists = existsSync(filePath);
-  const anchorBefore = run.useAnchor ? readAnchorFile(filePath) : undefined;
-  if (!fileExists && anchorBefore === undefined) {
+/** The events of the log at `at`, without their content. */
+function readLinks(at: string, own?: StoreDirectoryPin): readonly Link[] {
+  const links: Link[] = [];
+  if (existsSync(at)) {
+    hydrateMemoryLog(at, false, (event) => void links.push(linkOf(event)), () => links.length, true, own); // a link at the log name is refused before a byte is read or backed up
+  }
+  return links;
+}
+
+/** What a file log and its anchor verify to, and what a repair of them keeps. */
+interface FileLog {
+  readonly base: Pick<MemoryEventLogRepairResult, "dryRun" | "before" | "keptThroughSeq" | "dropped">;
+  readonly keptIds: ReadonlySet<string>;
+  readonly head: Link | undefined;
+  readonly previousAnchor: MemoryEventLogAnchor | null | undefined;
+}
+
+/** Read a file log and its anchor. `at` is the log's path, or its name in a held directory. */
+function readFileLog(at: string, filePath: string, run: Run, own?: StoreDirectoryPin): FileLog {
+  const previousAnchor = run.useAnchor ? readAnchorFile(at) : undefined;
+  if (!existsSync(at) && previousAnchor === undefined) {
     fail("MEV_INVALID_PERSISTENCE", `No memory event log at ${filePath}.`, { filePath });
   }
-  const original = fileExists ? readStoreFileBytesNoFollowSync(filePath) : Buffer.alloc(0); // a link at the log name is refused before a byte is read or backed up
-  const events: MemoryEvent[] = [];
-  if (fileExists) {
-    hydrateMemoryLog(filePath, false, (event) => void events.push(event), () => events.length);
-  }
-  const plan = planRepair(events, anchorBefore, run.useAnchor);
-  const dropped = describeDropped(plan);
-  const base = { dryRun: run.dryRun, before: plan.before, keptThroughSeq: keptThrough(plan), dropped };
-  if (plan.before.ok) {
+  const plan = planRepair(readLinks(at, own), previousAnchor, run.useAnchor);
+  return {
+    base: { dryRun: run.dryRun, before: plan.before, keptThroughSeq: keptThrough(plan), dropped: describeDropped(plan) },
+    keptIds: new Set(plan.kept.map((event) => event.id)),
+    head: plan.kept.at(-1),
+    previousAnchor
+  };
+}
+
+function repairFile(filePath: string, run: Run): MemoryEventLogRepairResult {
+  const own = pinEventLogDirectory(filePath); // a repair opens the log: it works on the directory that is there now, and stays in it
+  const { base } = readFileLog(filePath, filePath, run, own);
+  if (base.before.ok) {
     return { status: "healthy", ...base };
   }
   if (run.dryRun) {
     return { status: "would_repair", ...base };
   }
+  // The repair reads the log again, in the log's pinned directory, and stays there: a directory exchanged meanwhile is not read, backed up or cut.
+  const held = holdEventLogDirectorySync(filePath, own);
+  try { return repairHeldFile(held, filePath, run, own); } finally { held.closeSync(); }
+}
 
+function repairHeldFile(held: HeldStoreDirectory, filePath: string, run: Run, own: StoreDirectoryPin | undefined): MemoryEventLogRepairResult {
+  const heldLog = held.entry(path.basename(filePath));
+  const state = eventLogStateSync(heldLog);
+  const original = existsSync(heldLog) ? storeFileDigestSync(heldLog) : undefined; // taken before the log is read: the copy below must be what the plan was made from
+  const { base, keptIds, head, previousAnchor } = readFileLog(heldLog, filePath, run);
+  if (base.before.ok) {
+    return { status: "healthy", ...base };
+  }
+  const dropped = base.dropped;
   const at = run.now();
   const stamp = at.replace(/[:/\\]/g, "-");
-  const backupPath = fileExists ? backUp(filePath, stamp, original) : undefined;
-  const anchorPath = anchorFilePath(filePath);
-  const anchorBackupPath = run.useAnchor && existsSync(anchorPath) ? backUp(anchorPath, stamp, readStoreFileBytesNoFollowSync(anchorPath)) : undefined;
+  const backupPath = original !== undefined ? backUp(held, filePath, stamp, original) : undefined;
+  const heldAnchor = anchorFilePath(heldLog);
+  const anchorBackupPath = run.useAnchor && existsSync(heldAnchor) ? backUp(held, anchorFilePath(filePath), stamp, storeFileDigestSync(heldAnchor)) : undefined;
 
-  const keptBytes = keptPrefix(original, new Set(plan.kept.map((event) => event.id)));
-  if (fileExists) {
-    replaceFile(filePath, keptBytes, run.doFsync);
+  let keptBytes = 0;
+  if (backupPath !== undefined) {
+    const heldBackup = held.entry(path.basename(backupPath)); // read from the copy, which was just confirmed and which nobody writes to
+    keptBytes = keptPrefix(readStoreFileLinesSync(heldBackup), keptIds);
+    replaceEventLogFileSync(filePath, (write) => { for (const block of readStoreFileBlocksSync(heldBackup, keptBytes)) write(block); }, run.doFsync, () => {
+      // One writer for a file is assumed. Another one that added an event all the same must not lose it.
+      if (eventLogStateSync(heldLog) !== state) {
+        fail("MEV_CORRUPT_PERSISTENCE", `The memory event log changed while it was repaired, so it was left as it was. Stop what writes to it, then run the repair again. A copy made before is at ${backupPath}.`, { filePath, backupPath });
+      }
+    }, undefined, own); // a temp in the pinned log directory, flushed, then renamed over the log; a link is refused
   }
-  let newAnchor: MemoryEventLogAnchor | undefined;
-  if (run.useAnchor) {
-    const head = plan.kept.at(-1);
-    if (head === undefined) {
-      rmSync(anchorPath, { force: true });
-    } else {
-      newAnchor = anchorFor(head, at);
-      writeAnchorFile(filePath, newAnchor, run.doFsync);
-    }
-  }
+  // The log is cut now, and it stays cut whatever comes of the rest: an error from here on says so and names the backup.
+  const newAnchor = run.useAnchor && head !== undefined ? anchorFor(head, at) : undefined;
   const record: MemoryEventLogChainRepairRecord = {
     kind: "chain_truncated",
     at,
-    ...(plan.before.reason === undefined ? {} : { reason: plan.before.reason }),
-    ...(plan.before.brokenAtSeq === undefined ? {} : { brokenAtSeq: plan.before.brokenAtSeq }),
-    keptThroughSeq: keptThrough(plan),
+    ...(base.before.reason === undefined ? {} : { reason: base.before.reason }),
+    ...(base.before.brokenAtSeq === undefined ? {} : { brokenAtSeq: base.before.brokenAtSeq }),
+    keptThroughSeq: base.keptThroughSeq,
     droppedEvents: dropped.events,
     ...(dropped.fromSeq === undefined ? {} : { droppedFromSeq: dropped.fromSeq }),
     ...(dropped.toSeq === undefined ? {} : { droppedToSeq: dropped.toSeq }),
-    droppedBytes: original.length - keptBytes.length,
+    droppedBytes: (original?.size ?? 0) - keptBytes,
     ...(backupPath === undefined ? {} : { backupPath }),
     ...(anchorBackupPath === undefined ? {} : { anchorBackupPath }),
-    ...(plan.previousAnchor === undefined ? {} : { previousAnchor: plan.previousAnchor })
+    ...(previousAnchor === undefined ? {} : { previousAnchor })
   };
-  appendStoreFileSync(`${filePath}.repairs.jsonl`, `${JSON.stringify(record)}\n`, { mode: 0o600, sync: false });
+  afterCut(base, backupPath, "Its anchor or the record of the repair could not be written, so run the repair again", () => {
+    if (newAnchor !== undefined) {
+      writeAnchorFile(filePath, newAnchor, run.doFsync, own);
+    } else if (run.useAnchor) {
+      rmSync(heldAnchor, { force: true });
+    }
+    appendEventLogRepairSync(filePath, `${JSON.stringify(record)}\n`, own);
+  });
   if (newAnchor !== undefined) {
     try {
       run.sink?.(newAnchor);
@@ -202,11 +256,8 @@ function repairFile(filePath: string, run: Run): MemoryEventLogRepairResult {
     }
   }
 
-  const reread: MemoryEvent[] = [];
-  if (existsSync(filePath)) {
-    hydrateMemoryLog(filePath, false, (event) => void reread.push(event), () => reread.length);
-  }
-  const after = planRepair(reread, run.useAnchor ? readAnchorFile(filePath) : undefined, run.useAnchor).before;
+  const after = afterCut(base, backupPath, "Only the last check of it did not run", () =>
+    planRepair(readLinks(heldLog), run.useAnchor ? readAnchorFile(heldLog) : undefined, run.useAnchor).before);
   if (!after.ok) {
     fail("MEV_CORRUPT_PERSISTENCE", `The repaired log at ${filePath} still fails verification (${after.reason ?? "unknown"}). The original is at ${backupPath ?? "(no file)"}.`, { filePath });
   }
@@ -217,6 +268,20 @@ function repairFile(filePath: string, run: Run): MemoryEventLogRepairResult {
     ...(backupPath === undefined ? {} : { backupPath }),
     ...(anchorBackupPath === undefined ? {} : { anchorBackupPath })
   };
+}
+
+/** Run `step`, which comes after the log was cut. An error of it says first what was done and where the backup is, then what is `missing` and why; it never says that nothing was changed. */
+function afterCut<T>(base: FileLog["base"], backupPath: string | undefined, missing: string, step: () => T): T {
+  try {
+    return step();
+  } catch (error) {
+    if (backupPath !== undefined && error instanceof Error) { // without a backup there was no log to cut, only an anchor
+      const end = base.keptThroughSeq < 0 ? "it holds no event now" : `it ends at seq ${base.keptThroughSeq} now`;
+      const cause = error.message.replace(/ (?:Nothing was (?:changed|read|written)|No event was written|The file was left as it was)\./g, "");
+      error.message = `The memory event log was repaired: ${end}, and ${base.dropped.events} event(s) were dropped. The log as it was before is at ${backupPath}. ${missing}: ${cause}`;
+    }
+    throw error;
+  }
 }
 
 function repairStore(store: MemoryEventStore, run: Run): MemoryEventLogRepairResult {
@@ -232,7 +297,7 @@ function repairStore(store: MemoryEventStore, run: Run): MemoryEventLogRepairRes
       anchor = null;
     }
   }
-  const plan = planRepair(loaded.events, anchor, run.useAnchor);
+  const plan = planRepair(loaded.events.map(linkOf), anchor, run.useAnchor);
   const dropped = describeDropped(plan);
   const base = { dryRun: run.dryRun, before: plan.before, keptThroughSeq: keptThrough(plan), dropped };
   if (plan.before.ok) {
@@ -274,41 +339,40 @@ function repairStore(store: MemoryEventStore, run: Run): MemoryEventLogRepairRes
       storedAnchor = null;
     }
   }
-  const after = planRepair(reloaded.events, storedAnchor, run.useAnchor).before;
+  const after = planRepair(reloaded.events.map(linkOf), storedAnchor, run.useAnchor).before;
   if (!after.ok) {
     fail("MEV_CORRUPT_PERSISTENCE", `The repaired store still fails verification (${after.reason ?? "unknown"}). The dropped rows are in ${result.quarantineTable}.`);
   }
   return { status: "repaired", ...base, after, quarantineTable: result.quarantineTable };
 }
 
-/** Copy `source` to a path beside it that does not exist yet, and confirm the copy holds exactly `bytes`. */
-function backUp(source: string, stamp: string, bytes: Buffer): string {
+/** Copy `source`, a file of the held directory, to a name beside it that does not exist yet, and confirm the copy holds exactly what `original` names. Returns the copy's path. */
+function backUp(held: HeldStoreDirectory, source: string, stamp: string, original: { readonly sha256: string }): string {
   for (let attempt = 0; ; attempt += 1) {
     const target = `${source}.pre-repair-${stamp}${attempt === 0 ? "" : `-${attempt}`}`;
-    if (existsSync(target)) {
+    const heldTarget = held.entry(path.basename(target));
+    if (existsSync(heldTarget)) {
       continue;
     }
-    copyFileSync(source, target, constants.COPYFILE_EXCL);
-    if (!readFileSync(target).equals(bytes)) {
-      rmSync(target, { force: true });
+    try { copyFileSync(held.entry(path.basename(source)), heldTarget, constants.COPYFILE_EXCL); } catch (error) { throw held.namedByPath(error); }
+    if (storeFileDigestSync(heldTarget).sha256 !== original.sha256) {
+      rmSync(heldTarget, { force: true });
       fail("MEV_CORRUPT_PERSISTENCE", `The backup of ${source} did not match the original; nothing was changed.`, { filePath: source });
     }
     return target;
   }
 }
 
-/** The leading bytes of `original` up to the end of the last line that holds a kept event, stopping at the first event that is not kept. */
-function keptPrefix(original: Buffer, keptIds: ReadonlySet<string>): Buffer {
+/** How many leading bytes of the log to keep: up to the end of the last line that holds a kept event, stopping at the first event that is not kept. */
+function keptPrefix(lines: Iterable<FileLine>, keptIds: ReadonlySet<string>): number {
   let end = 0;
-  let start = 0;
-  while (start < original.length) {
-    const newline = original.indexOf(0x0a, start);
-    if (newline < 0) {
+  for (const line of lines) {
+    if (!line.terminated) {
       break; // an un-terminated trailing fragment is never part of a kept prefix
     }
-    const text = original.subarray(start, newline).toString("utf8");
     let id: unknown;
     try {
+      const text = line.bytes.toString("utf8");
       const parsed: unknown = text.trim().length === 0 ? undefined : JSON.parse(text);
       id = typeof parsed === "object" && parsed !== null ? ownField(parsed as Record<string, unknown>, "id") : undefined;
     } catch {
@@ -318,15 +382,11 @@ function keptPrefix(original: Buffer, keptIds: ReadonlySet<string>): Buffer {
       if (!keptIds.has(id)) {
         break;
       }
-      end = newline + 1;
+      end = line.start + line.bytes.length + 1;
     }
-    start = newline + 1;
   }
-  return original.subarray(0, end);
+  return end;
 }
 
-/** Replace `filePath` with `bytes` atomically: a temp file in the same directory, flushed, then renamed over it. */
-function replaceFile(filePath: string, bytes: Buffer, doFsync: boolean): void {
-  writeStoreFileSync(filePath, bytes, { mode: 0o600, sync: doFsync }); // random exclusive no-follow temp, rename, fsync of the directory; a link is refused
-}
-import { readStoreFileBytesNoFollowSync } from "../store-file-read.js"; // R6 R5-P3: the repair reads follow no link
+import { readStoreFileBlocksSync, readStoreFileLinesSync, storeFileDigestSync } from "../store-file-read.js"; // R6 R5-P3: the repair reads follow no link
+import type { FileLine } from "../internal/file-lines.js";

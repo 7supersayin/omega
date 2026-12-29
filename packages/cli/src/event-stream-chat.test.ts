@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { InMemoryDurableRunStore, InMemoryMemoryStore, type ModelProvider, type ModelStreamEvent, type ToolCall } from "@omega/core";
@@ -117,6 +117,39 @@ describe("omega chat --json event stream", () => {
     expect(approvals(stdout)).toEqual(["approval.pending", "approval.decided"]);
   });
 
+  it.each([["with --json --events", ["--json", "--events"]], ["in line mode", []]])("names a hook that failed on stderr, once, %s", async (_name, flags) => {
+    mkdirSync(path.join(workspace, ".omega"));
+    writeFileSync(path.join(workspace, "note.txt"), "a note");
+    const hook = (code: string, more = {}) => ({ command: [process.execPath, "-e", code], ...more });
+    writeFileSync(path.join(workspace, ".omega", "hooks.json"), JSON.stringify({ hooks: {
+      PreToolUse: [{ matcher: "file_read", ...hook("process.exit(1)") }],
+      PostToolUse: [hook("setInterval(() => {}, 1000)", { timeoutMs: 300 })],
+      Stop: [hook("process.exit(0)")]
+    } }));
+    let stderr = "";
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => { stderr += String(chunk); return true; });
+    let asked = 0;
+    const twice: ModelProvider = { ...scripted(), async *stream(): AsyncIterable<ModelStreamEvent> {
+      asked += 1;
+      const call = { id: `read-${asked}`, name: "file_read", arguments: { path: "note.txt", offset: asked } };
+      yield { kind: "model.stream.completed", response: asked < 3 ? { content: "", toolCalls: [call] } : { content: "hello" } };
+    } };
+    try {
+      expect(await chatCommand([...flags, "--session", "fixture", "--model", "fixture", "--no-learning", "--trust-directory", "trusted"], {
+        workspace, isTty: false, provider: twice, memory: new InMemoryMemoryStore(), sessionStore: new InMemoryDurableRunStore(),
+        stdout: { write(value) { stdout += value; return true; } }, stdin: (async function* () { yield "hi\n"; })()
+      })).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(asked).toBeGreaterThanOrEqual(3);
+    expect(stderr.split("\n").filter((line) => /(?:check|hook) of/u.test(line))).toEqual([
+      `omega chat: A check of this project failed (PreToolUse for "file_read", exit code 1). The chat went on without it.`,
+      `omega chat: A hook of this project (.omega/hooks.json) did not run, and the step went on without it: ${process.execPath} -e setInterval(() => {}, 1000) (Hook timed out after 300ms).`
+    ]);
+    expect(stdout).not.toMatch(/hook|check of/u);
+  });
+
   it("preserves the seeded --json turn byte for byte without --events", async () => {
     expect(await invoke(scripted(), false)).toBe(0);
     // Keep ordering, whitespace, and the final newline; normalize only the generated UUIDs.
@@ -126,10 +159,35 @@ describe("omega chat --json event stream", () => {
         { kind: "model.stream.started", metadata: { providerId: "fixture" } },
         { kind: "model.stream.delta", content: { type: "text", length: 5 } },
         { kind: "model.stream.completed", response: { content: { type: "text", length: 5 }, hasToolCalls: false, hasHandoff: false, learningSignals: 0, hasRaw: false } }
-      ], content: "hello", runId: "run_<uuid>", traceId: "trace_<uuid>", toolCalls: [], toolResults: [],
+      ], content: "hello", sessionId: "fixture", runId: "run_<uuid>", traceId: "trace_<uuid>", toolCalls: [], toolResults: [], stopReason: "completed",
       workflow: { protocol: "omega-chat-workflow-turn-receipt/v0", routeMode: "auto", source: "auto",
         classifier: { route: "direct", reason: "0 organism signals below threshold 2; keep the turn direct", signalCount: 0, signals: [] },
         routeControl: false, execution: { modelTurn: true, taskTree: { expected: false, toolCalled: false } } }
     }) + "\n");
+  });
+
+  it("names the session in each turn record and keeps every kind of model event 1.x wrote", async () => {
+    const chatty: ModelProvider = {
+      id: "fixture", supports: ["text"],
+      async generate() { return { content: "hello" }; },
+      async *stream(): AsyncIterable<ModelStreamEvent> {
+        for (let i = 0; i < 2; i += 1) yield { kind: "model.stream.raw", raw: { chunk: i, padding: "x".repeat(200) } };
+        yield { kind: "model.stream.tool_call_delta", toolCallDelta: { index: 0, argumentsDelta: "{" } };
+        yield { kind: "model.stream.delta", content: "hello" };
+        yield { kind: "model.stream.completed", response: { content: "hello" } };
+      }
+    };
+    expect(await invoke(chatty, false)).toBe(0);
+    const [record] = records(stdout);
+    expect(record.sessionId).toBe("fixture");
+    expect(record.events.map((event: { kind: string }) => event.kind)).toEqual([
+      "model.stream.started", "model.stream.raw", "model.stream.raw", "model.stream.tool_call_delta", "model.stream.delta", "model.stream.completed"
+    ]);
+  });
+
+  it("names the session in the first --events record, so a script can continue it", async () => {
+    expect(await invoke(scripted(), true)).toBe(0);
+    const [first] = records(stdout);
+    expect(first).toMatchObject({ type: "run.started", session_id: "fixture" });
   });
 });

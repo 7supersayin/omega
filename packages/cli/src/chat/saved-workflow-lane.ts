@@ -6,10 +6,10 @@
 // (cli-main.ts workflowApprove, ported here from exported helpers only).
 //
 // Scope (judge's cuts): agent steps run on the chat agent only (another agent id at any nesting level, or an
-// inline `config.agent` spec, is refused with `unknown_agent:<id>`); wait-step replies and relaunching a cancelled or stale waiting lane are given
+// inline `config.agent` spec, is refused with `unknown_agent:<id>`); wait-step replies (the lane waits for them too) and relaunching a cancelled or stale waiting lane are given
 // from the CLI (`omega workflow resume|approve <runId> --run-store <path>`), which these receipts name.
 
-import { createHash } from "node:crypto";
+import { createHash } from "node:crypto"; import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   AgentWorkflowRunner,
@@ -33,9 +33,9 @@ import {
   type WorkflowRunStore,
   type WorkflowStepHooks
 } from "@omega/core";
-import type { ChatSlashCommand } from "../chat-slash-registry.js";
+import type { ChatSlashCommand, ChatSlashRegistry } from "../chat-slash-registry.js";
 import { ownField } from "../own-fields.js";
-import { workflowRunStoreFromPath } from "../run-stores.js";
+import { withWorkflowRunStore, workflowRunStoreFromPath } from "../run-stores.js";
 import { workflowApprovalDisplayText } from "../workflow-approval-display.js";
 import { workflowApproverForCli } from "../workflow-approver-identity.js";
 import { claimWaitingWorkflowRunForCli, resumeUnderClaim, workflowWaitStates } from "../workflow-resume-claim.js";
@@ -47,7 +47,8 @@ import type {
   ChatBackgroundRuntime
 } from "./background-runtime.js";
 import { backgroundToolDenialLabel, createBackgroundExecutionRecorder } from "./background-execution-receipt.js";
-import { CHAT_BACKGROUND_WORKFLOW_RUN_PROTOCOL, type ChatBackgroundWorkflowRunRef } from "./background-workflow-ref.js";
+import { CHAT_BACKGROUND_WORKFLOW_RUN_PROTOCOL, type ChatBackgroundWorkflowRunRef, type ChatWorkflowLaneProgress, workflowReplyCommand } from "./background-workflow-ref.js";
+import { endReasonOfWords } from "./child-status.js";
 import { directoryTrustAllowsRelaxations } from "./directory-trust.js";
 import { CHAT_SAVED_WORKFLOW_PROTOCOL, SAVED_WORKFLOW_MAX_BYTES, loadSavedWorkflowFile, savedWorkflowInput, type SavedWorkflowDescriptor } from "./saved-workflows.js";
 import { CHAT_LANE_WITHHELD_TOOL_NAMES } from "./tool-surface.js";
@@ -70,7 +71,7 @@ export interface SavedWorkflowSlashInput {
   readonly getSessionId: () => string;
   readonly projectId: string;
   readonly backgroundRuntime: Pick<ChatBackgroundRuntime, "startExternalLane" | "getBackgroundTasks">
-    & Partial<Pick<ChatBackgroundRuntime, "relaunchExternalLane" | "registerExternalLaneResumer">>;
+    & Partial<Pick<ChatBackgroundRuntime, "relaunchExternalLane" | "registerExternalLaneResumer" | "showsJobs">>;
 }
 
 export type SavedWorkflowDecision =
@@ -281,7 +282,7 @@ export function savedWorkflowLaneSpec(
   return {
     target: SAVED_WORKFLOW_LANE_TARGET,
     task: args.trim().length > 0 ? `${descriptor.command} ${args.trim()}` : descriptor.command,
-    workflowRun,
+    workflowRun, after: stepsBefore(descriptor.workflow),
     run: (ctx) => runSavedWorkflowLane({ descriptor, args, input, decisions, initial, ctx, ref: workflowRun })
   };
 }
@@ -350,7 +351,7 @@ async function runSavedWorkflowLane(lane: {
     availableTools: knownTools.filter((name) => !deniedTools.has(name) && (selectedTools === undefined || selectedTools.has(name)))
   });
   const stepDenials = new Map<string, { count: number; labels: Set<string> }>();
-  const agentRunOptions: NonNullable<WorkflowStepHooks["agentRunOptions"]> = (step) => ({
+  const agentRunOptions: NonNullable<WorkflowStepHooks["agentRunOptions"]> = (step) => ({ ...ctx.job?.agentBegins(step),
     onToolResult: (result) => {
       if (ctx.signal.aborted) return;
       const tool = execution.observe(result);
@@ -378,6 +379,7 @@ async function runSavedWorkflowLane(lane: {
   const onEventFor = (streamEvents: JsonObject[]) => (event: AgentWorkflowStreamEvent) => {
     streamEvents.push(agentWorkflowStreamEventToJson(event));
     const own = event.path === undefined || event.path.length === 0;
+    ctx.job?.heard(event, own && event.nodeId !== undefined ? toolsNotAllowed(stepDenials.get(event.nodeId)) : undefined);
     let next = ref;
     if (own && event.kind === "workflow.started" && next.runId === undefined) next = { ...next, runId: event.workflowRunId };
     if (next.progress !== undefined) next = { ...next, progress: reduceWorkflowLaneProgress(next.progress, event) };
@@ -386,7 +388,8 @@ async function runSavedWorkflowLane(lane: {
       const step = ref.progress?.steps.find((candidate) => candidate.nodeId === event.nodeId);
       const denials = event.nodeId === undefined ? undefined : stepDenials.get(event.nodeId);
       if (event.nodeId !== undefined) stepDenials.delete(event.nodeId);
-      ctx.notify(formatWorkflowLaneStepNotice({
+      // The steps stand on the screen by name, so the chat gets no line for each.
+      if (ctx.isShown !== true) ctx.notify(formatWorkflowLaneStepNotice({
         taskId: ctx.taskId, ref, ...(step !== undefined ? { step } : {}), ...(denials !== undefined ? { denials } : {})
       }));
     }
@@ -418,29 +421,28 @@ async function runSavedWorkflowLane(lane: {
   let pending = lane.initial;
   while (record.status === "waiting") {
     const approvals = workflowRunApprovalRequests(record);
-    const resumeKeys = [...new Set(workflowWaitStates(record).flatMap((state) => (typeof state.resumeKey === "string" ? [state.resumeKey] : [])))];
     const { approvals: _approvals, resumeKeys: _resumeKeys, ...rest } = ref;
     publish({
       ...rest,
       runId: record.id,
       phase: "waiting",
-      ...(approvals.length > 0
-        ? { approvals: approvals.map((request) => ({ approvalId: request.approvalId, nodeId: request.nodeId, ...(request.reason ? { reason: request.reason } : {}) })) }
-        : {}),
-      ...(resumeKeys.length > 0 ? { resumeKeys } : {})
+      ...waitsOf(record)
     });
     await ctx.checkpoint();
     if (approvals.length === 0) {
-      // A wait step (or a drained run): replies are given from the CLI in this release.
-      const next = `omega workflow resume ${record.id} --run-store ${ref.storePath} --value <reply>`;
-      execution.settle();
-      publish({ ...ref, executionReceipt: execution.snapshot() });
-      ctx.notify(`${ctx.taskId} ${descriptor.command} is waiting for a reply — ${next}`);
-      return { status: "done", result: `Workflow run ${record.id} is waiting for a reply. Answer it with: ${next}`, workflowRun: ref };
+      // A wait step (or a drained run): replies are given from the CLI in this release. The lane is not over: it stays here
+      // until the run went on, and then has its result, or the next thing that the run waits for.
+      ctx.notify(`${ctx.taskId} ${descriptor.command} is waiting for a reply — ${workflowReplyCommand(ref)}`);
+      record = await answeredRecord(ref, record, ctx.signal);
+      const { resumeKeys: _answered, ...going } = ref;
+      publish({ ...going, phase: "running", ...(ref.progress === undefined ? {} : { progress: progressOfRecord(ref.progress, record) }) });
+      continue;
     }
     ctx.notify(
-      `${ctx.taskId} ${descriptor.command} is waiting for approval ${approvals.map(workflowLaneApprovalLabel).join(", ")} — ` +
-      workflowLaneApprovalCommand(ctx.taskId, approvals.length)
+      ctx.isShown !== true
+        ? `${ctx.taskId} ${descriptor.command} is waiting for approval ${approvals.map(workflowLaneApprovalLabel).join(", ")} — ` +
+          workflowLaneApprovalCommand(ctx.taskId, approvals.length)
+        : needsYesLine(descriptor.command, approvals, workflowLaneApprovalCommand(ctx.taskId, approvals.length))
     );
     const request: SavedWorkflowDecisionRequest = pending === undefined
       ? await lane.decisions.wait(ctx.taskId, ctx.signal)
@@ -484,9 +486,85 @@ async function runSavedWorkflowLane(lane: {
   execution.settle();
   publish({ ...settled, runId: record.id, phase: succeeded ? "succeeded" : "failed", executionReceipt: execution.snapshot() });
   const output = renderWorkflowOutput(record);
-  return succeeded
-    ? { status: "done", result: output, workflowRun: ref }
-    : { status: "failed", error: failedRunError(record) ?? `workflow ${workflow.id} ${record.status}`, ...(output.length > 0 ? { result: output } : {}), workflowRun: ref };
+  return { ...outcomeOf(record, output), workflowRun: ref };
+}
+
+function outcomeOf(record: WorkflowRunRecord, output = renderWorkflowOutput(record)): Omit<ChatBackgroundExternalLaneOutcome, "workflowRun"> {
+  if (record.status === "succeeded") return { status: "done", result: output };
+  const error = failedRunError(record) ?? `workflow ${record.workflow.id} ${record.status}`;
+  const [endReason] = record.run.steps.flatMap((step) => step.status === "failed" ? endReasonOfWords(step.error) ?? [] : []);
+  return { status: "failed", error, ...(endReason !== undefined ? { endReason } : {}), ...(output.length > 0 ? { result: output } : {}) };
+}
+
+/** How often a run is looked at that somebody answers in another program. */
+const LOOK_FOR_ANSWER_MS = 1_000;
+
+const isOver = ({ status }: WorkflowRunRecord): boolean => status !== "waiting";
+/** Whether a run went on since `before`: it is over, or waits at another place. While it is being resumed it stands as it was. */
+const wentOn = (now: WorkflowRunRecord, before: string | undefined): boolean =>
+  isOver(now) || now.run.checkpoints.at(-1)?.id !== before;
+
+/** The stored run after somebody answered it elsewhere. Rejects when `signal` aborts. */
+async function answeredRecord(ref: ChatBackgroundWorkflowRunRef, record: WorkflowRunRecord, signal: AbortSignal): Promise<WorkflowRunRecord> {
+  const before = record.run.checkpoints.at(-1)?.id;
+  for (;;) {
+    throwIfAborted(signal);
+    await new Promise<void>((resolve) => {
+      const done = (): void => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
+      const timer = setTimeout(done, LOOK_FOR_ANSWER_MS);
+      timer.unref();
+      signal.addEventListener("abort", done, { once: true });
+    });
+    throwIfAborted(signal);
+    const now = await storedRun(ref.storePath, record.id);
+    if (now !== undefined && wentOn(now, before)) return now;
+  }
+}
+
+/** Undefined also while the store cannot be read: another program can be writing it. */
+const storedRun = (storePath: string, id: string): Promise<WorkflowRunRecord | undefined> =>
+  withWorkflowRunStore(storePath, async (store) => await store.get(id)).catch(() => undefined);
+
+/** The steps as the stored run has them: what it did in another program sent no events here. */
+function progressOfRecord(progress: ChatWorkflowLaneProgress, record: WorkflowRunRecord): ChatWorkflowLaneProgress {
+  const stored = new Map(record.run.steps.map((step) => [step.nodeId, step] as const));
+  return {
+    ...progress,
+    updatedAt: new Date().toISOString(),
+    steps: progress.steps.map((step) => {
+      const now = stored.get(step.nodeId), status = now?.status, reason = status === "failed" ? endReasonOfWords(now?.error) : undefined;
+      const state = status === "succeeded" ? "done" : status === "failed" || status === "skipped" || status === "waiting" ? status : undefined;
+      const { reason: _before, ...rest } = step;
+      return state === undefined ? step : { ...rest, state, ...(reason === undefined ? {} : { reason }) };
+    })
+  };
+}
+
+/**
+ * A lane of an earlier program whose run waits for a reply: how it ended since, or the run as it waits now. Undefined while
+ * nothing has changed. Only the store is read, so no step runs here.
+ */
+export async function savedWorkflowSince(ref: ChatBackgroundWorkflowRunRef): Promise<ChatBackgroundExternalLaneOutcome | { readonly status: "waiting"; readonly workflowRun: ChatBackgroundWorkflowRunRef } | undefined> {
+  const record = ref.runId === undefined || !existsSync(ref.storePath) ? undefined : await storedRun(ref.storePath, ref.runId);
+  if (record === undefined) return undefined;
+  const { approvals: _approvals, resumeKeys: _resumeKeys, ...rest } = ref;
+  const now = { ...rest, ...(ref.progress === undefined ? {} : { progress: progressOfRecord(ref.progress, record) }) };
+  if (isOver(record)) return { ...outcomeOf(record), workflowRun: { ...now, phase: record.status === "succeeded" ? "succeeded" : "failed" } };
+  const waits = waitsOf(record);
+  const isSame = waits.approvals === undefined && JSON.stringify(waits.resumeKeys ?? []) === JSON.stringify(ref.resumeKeys ?? []);
+  return isSame ? undefined : { status: "waiting", workflowRun: { ...now, ...waits } };
+}
+
+/** What a stored run waits for. */
+function waitsOf(record: WorkflowRunRecord): Pick<ChatBackgroundWorkflowRunRef, "approvals" | "resumeKeys"> {
+  const approvals = workflowRunApprovalRequests(record);
+  const resumeKeys = [...new Set(workflowWaitStates(record).flatMap((state) => (typeof state.resumeKey === "string" ? [state.resumeKey] : [])))];
+  return {
+    ...(approvals.length > 0
+      ? { approvals: approvals.map((request) => ({ approvalId: request.approvalId, nodeId: request.nodeId, ...(request.reason ? { reason: request.reason } : {}) })) }
+      : {}),
+    ...(resumeKeys.length > 0 ? { resumeKeys } : {})
+  };
 }
 
 /**
@@ -510,7 +588,7 @@ export async function continueSavedWorkflowRun(input: {
 }): Promise<WorkflowRunRecord> {
   const { store, record, decision } = input;
   if (decision.kind !== "approval") {
-    throw new Error(`Replies to wait steps are given from the CLI: omega workflow resume ${record.id} --value <reply>.`);
+    throw new Error(`Replies to wait steps are given from the CLI: omega workflow resume ${wordToCopy(record.id, "RUN")} --value <reply>.`);
   }
   const pending = workflowRunApprovalRequests(record);
   const approvalId = decision.approvalId ?? (pending.length === 1 ? pending[0]!.approvalId : undefined);
@@ -596,12 +674,26 @@ export async function continueSavedWorkflowRun(input: {
 }
 
 /** `/<name> [args] [--json]`: starts the saved workflow as a background lane. */
+// The run functions of the saved-workflow commands this module built: how a fired schedule proves its
+// line reaches a saved workflow and not a built-in or another extension with the same matcher.
+const savedWorkflowRuns = new WeakSet<object>();
+
+/** Whether `line` resolves, in `registry`, to the saved workflow command named `command`. */
+export function resolvesToSavedWorkflow<Ctx>(
+  registry: Pick<ChatSlashRegistry<Ctx>, "resolve">,
+  line: string,
+  command: string
+): boolean {
+  const match = registry.resolve(line);
+  return match !== undefined && match.command.name === command && savedWorkflowRuns.has(match.command.run);
+}
+
 export function createSavedWorkflowSlashCommand<Ctx>(
   descriptor: SavedWorkflowDescriptor,
   input: SavedWorkflowSlashInput,
   decisions: SavedWorkflowDecisionRegistry
 ): ChatSlashCommand<Ctx> {
-  return {
+  const command: ChatSlashCommand<Ctx> = {
     name: descriptor.command,
     summary: descriptor.summary,
     acceptsArgs: true,
@@ -609,21 +701,30 @@ export function createSavedWorkflowSlashCommand<Ctx>(
     run: async (line) => {
       const parsed = stripJsonFlag(line.trim().slice(descriptor.command.length).trim());
       const json = input.json || parsed.json;
+      const loaded = loadSavedWorkflowFile(descriptor.path);
+      const current = loaded.ok ? { ...descriptor, workflow: loaded.workflow, summary: `workflow: ${loaded.workflow.name ?? loaded.workflow.id} (${descriptor.scope})` } : undefined;
       const base = {
         protocol: CHAT_SAVED_WORKFLOW_PROTOCOL,
         command: descriptor.command,
-        workflowId: descriptor.workflow.id,
+        workflowId: current?.workflow.id ?? descriptor.workflow.id,
         scope: descriptor.scope,
         storePath: savedWorkflowRunStorePath(input.workspaceRoot)
       };
-      const refusal = savedWorkflowStartRefusal(descriptor, input);
+      if (current === undefined) {
+        const detail = loaded.ok ? "workflow could not be loaded" : loaded.detail;
+        writeOut(input.io, json
+          ? `${JSON.stringify({ savedWorkflow: { ...base, ok: false, reason: "workflow_invalid", detail } })}\n`
+          : `  Workflow not started: ${descriptor.command} (workflow_invalid: ${detail}). Validate the file, then try again.\n`);
+        return;
+      }
+      const refusal = savedWorkflowStartRefusal(current, input);
       if (refusal !== undefined) {
         writeOut(input.io, json
           ? `${JSON.stringify({ savedWorkflow: { ...base, ok: false, reason: refusal } })}\n`
           : `  Workflow not started: ${descriptor.command} (${refusal}). ${refusalHint(refusal)}\n`);
         return;
       }
-      const started = await input.backgroundRuntime.startExternalLane(savedWorkflowLaneSpec(descriptor, parsed.args, input, decisions));
+      const started = await input.backgroundRuntime.startExternalLane(savedWorkflowLaneSpec(current, parsed.args, input, decisions));
       if (!started.ok) {
         writeOut(input.io, json
           ? `${JSON.stringify({ savedWorkflow: { ...base, ok: false, reason: started.reason } })}\n`
@@ -632,9 +733,13 @@ export function createSavedWorkflowSlashCommand<Ctx>(
       }
       writeOut(input.io, json
         ? `${JSON.stringify({ savedWorkflow: { ...base, ok: true, id: started.id, status: "running" } })}\n`
-        : `  Started background workflow ${started.id}: ${descriptor.command}${parsed.args.length > 0 ? ` ${parsed.args}` : ""} — /task ${started.id} to follow, /tasks to list.\n`);
+        : input.backgroundRuntime.showsJobs === true
+          ? `  ${beganLine(current.command)}\n`
+          : `  Started background workflow ${started.id}: ${descriptor.command}${parsed.args.length > 0 ? ` ${parsed.args}` : ""} — /task ${started.id} to follow, /tasks to list.\n`);
     }
   };
+  savedWorkflowRuns.add(command.run);
+  return command;
 }
 
 /** `/workflow-approve <task-id> [--reject] [--reason <why>] [--approval <id>] [--json]`. */
@@ -761,12 +866,14 @@ async function workflowApproveReceipt(line: string, input: SavedWorkflowSlashInp
   if (result?.ok === true) {
     return json
       ? `${JSON.stringify({ workflowApprove: { protocol: CHAT_SAVED_WORKFLOW_PROTOCOL, ok: true, id: task.id, approvalId, approved, status: "running" } })}\n`
-      : `  ${approved ? "Approved" : "Rejected"} ${approvalId}: decision accepted; ${task.id} is resuming. Follow it with /task ${task.id}.\n`;
+      : input.backgroundRuntime.showsJobs === true
+        ? `  ${answeredLine(ref.command, approved)}\n`
+        : `  ${approved ? "Approved" : "Rejected"} ${approvalId}: decision accepted; ${task.id} is resuming. Follow it with /task ${task.id}.\n`;
   }
   // Not parked in this process (cancelled, or stale after a restart): the stored run is still waiting,
   // and the CLI resumes it from the same run store.
   const cli = ref.runId !== undefined
-    ? `omega workflow approve ${ref.runId} --run-store ${ref.storePath}${args.approvalId !== undefined ? ` --approval ${approvalId}` : ""}${args.reject ? ` --reject --reason "${args.reason ?? ""}"` : ""}`
+    ? `omega workflow approve ${wordToCopy(ref.runId, "RUN")} --run-store ${quotedToCopy(ref.storePath) ?? "FILE"}${args.approvalId !== undefined ? ` --approval ${wordToCopy(approvalId, "ID")}` : ""}${args.reject ? ` --reject --reason ${quotedToCopy(args.reason ?? "") ?? "REASON"}` : ""}`
     : undefined;
   const approvalLabel = workflowLaneApprovalLabel(approval);
   return refuse(
@@ -872,3 +979,5 @@ function errorText(error: unknown): string {
 
 // Keep the source ranges above stable for the published citations.
 import { workflowLaneApprovalCommand, workflowLaneApprovalLabel as formatApprovalLabel } from "./workflow-lane-approval-label.js";
+import { quotedToCopy, wordToCopy } from "../copy-line.js";
+import { answeredLine, beganLine, deniedTools as toolsNotAllowed, needsYesLine, stepsBefore } from "./workflow-lines.js";

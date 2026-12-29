@@ -150,7 +150,6 @@ interface BrowserActionResult {
 
 // @public
 interface BrowserApprovalDecision {
-    // (undocumented)
     readonly approved: boolean;
     // (undocumented)
     readonly approver?: string;
@@ -1684,6 +1683,8 @@ type ModelCapabilitySource =
 | "builtin"
 /** models.dev ingest */
 | "catalog"
+/** context and output limits reported by the active provider account or server */
+| "provider"
 /** transport-wide default constraint */
 | "transport"
 /** endpoint constraint declared in-repo (a route forbids it) */
@@ -1806,6 +1807,15 @@ interface ModelProviderSpendBinding {
     readonly ledgerId: string;
     // (undocumented)
     readonly protocol: "omega-spend-budget/v1";
+}
+
+// @public
+interface ModelRateLimitBackoffOptions {
+    readonly random?: () => number;
+    readonly totalMs: number | ((refusal: {
+        readonly error: unknown;
+        readonly request: ModelRequest;
+    }) => number);
 }
 
 // @public
@@ -1940,6 +1950,11 @@ interface ModelRetryInfo {
     readonly connectionClass?: ModelConnectionClass;
 }
 
+// @public
+interface ModelRetryInfo {
+    readonly rateLimitPause?: true;
+}
+
 // @public (undocumented)
 interface ModelRetryOptions {
     readonly baseDelayMs?: number;
@@ -1958,7 +1973,7 @@ interface ModelRetryOptions {
     readonly resendStreamCutAfterOutput?: boolean;
     readonly resendStreamCutBeforeOutput?: boolean;
     readonly resendStreamCutRunBudget?: number;
-    readonly sleep?: (ms: number) => Promise<void>;
+    readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
     readonly totalRetryBudgetMs?: number;
 }
 
@@ -1972,6 +1987,11 @@ interface ModelRetryOptions {
 // @public
 interface ModelRetryOptions {
     readonly connectionBackoff?: ModelConnectionBackoffOptions;
+}
+
+// @public
+interface ModelRetryOptions {
+    readonly rateLimitBackoff?: ModelRateLimitBackoffOptions | undefined;
 }
 
 // @public
@@ -2255,10 +2275,15 @@ interface RuntimeContext {
 }
 
 // @public
+type SandboxOutputEncoding = "utf8" | "cp437" | "cp850" | "windows-1252";
+
+// @public
 interface SandboxPolicy {
     readonly commandAllowlist?: string[];
     readonly commandDenylist?: string[];
     readonly containerWorkspaceRoot?: string;
+    readonly dockerNetwork?: string;
+    readonly dockerSocket?: "host";
     readonly egressAllowlist?: readonly string[];
     readonly env?: Record<string, string>;
     readonly image?: string;
@@ -2266,10 +2291,12 @@ interface SandboxPolicy {
     readonly maxOutputBytes?: number;
     readonly mode: "none" | "local" | "docker" | "remote";
     readonly network?: "none" | "egress" | "full";
+    readonly outputEncoding?: SandboxOutputEncoding;
     readonly provider?: string;
     readonly root?: string;
     readonly secretEnv?: string[];
     readonly timeoutMs?: number;
+    readonly trustedCommandLines?: string[];
 }
 
 // @public
@@ -2417,6 +2444,9 @@ export interface ToolCallReply {
 }
 
 // @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
+// @public
 type ToolFormat = {
     readonly type: "text";
 } | {
@@ -2444,6 +2474,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)

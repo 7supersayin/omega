@@ -1,7 +1,9 @@
+import { runRow } from "../runs/run-row.js";
 import { copiedToolReviewForms } from "./copy-provenance.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { cleanMcpApprovalReason } from "@omega/core";
 import { regExpReplace } from "../own-fields.js";
+import { boundApprovals } from "../interrupts/bound-approvals.js";
 import type { StudioToolAsk } from "../tool-approvals/attempt-scope.js";
 import type { ReviewNotes } from "./review-decision-view.js";
 import type { StudioServerState } from "../routes/route.js";
@@ -40,6 +42,7 @@ export class StudioReviewerNotes {
   }
 
   private readApprovalBag(metadata: unknown): void {
+    for (const { decision } of boundApprovals(metadata).values()) this.readDecision(decision);
     const bag = field(metadata, "workflowApprovals");
     if (!record(bag)) return;
     for (const value of Object.values(bag)) {
@@ -171,7 +174,7 @@ async function includeCopiedToolReviews(
 /** Snapshot the tool-review forms recoverable by the read path without copying interrupt or audit rows. */
 export async function toolReviewFormsForCopy(state: ReviewerNotesSource, runId: string): Promise<readonly string[]> {
   if (state.calls?.contentLane !== "off") return [];
-  const [entry, decisions] = await Promise.all([state.devStore.runStore.index.get(runId), state.controls?.interrupts?.toolReviewNotes(runId) ?? []]);
+  const [entry, decisions] = await Promise.all([runRow(state.devStore.runStore.index, runId), state.controls?.interrupts?.toolReviewNotes(runId) ?? []]);
   const notes = new StudioReviewerNotes();
   await includeCopiedToolReviews(state, runId, notes, copiedToolReviewForms(entry?.startMetadata));
   for (const decision of decisions) notes.readDecision(decision);

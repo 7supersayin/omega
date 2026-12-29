@@ -2,6 +2,7 @@
  * A failed automatic memory write is reported only as a `memory.write.failed` trace event (core runtime). Line mode and
  * the TUI both turn those events into the same short warnings here.
  */
+import { memoryFolderRefused } from "../memory-file-problem.js";
 import type { ToolSecretTraceEvent } from "./tool-secret-notice.js";
 
 export interface MemoryWriteWarnings {
@@ -16,10 +17,37 @@ const eventDatum = (event: ToolSecretTraceEvent, key: string): unknown =>
     ? Object.getOwnPropertyDescriptor(event.data, key)?.value
     : undefined;
 
-const failedWriteReason = (events: readonly ToolSecretTraceEvent[]): string =>
-  events.some((event) => /lock|lease|busy/i.test(String(eventDatum(event, "error") ?? "")))
-    ? "the project is busy"
-    : "write failed";
+/** Why memory writes failed, the reason a person can act on first. */
+const WRITE_REASONS = [
+  "its folder is not writable",
+  "the memory file is held until you trust the folder",
+  "the memory file is held",
+  "the memory file is only read",
+  "the project is busy",
+] as const;
+type WriteReason = (typeof WRITE_REASONS)[number] | "write failed";
+
+/**
+ * Decided by the kind of the error. A system error starts with its code (`EACCES: ...`), and the text after it names a path: a folder may be called
+ * `blockchain`. The text about a held file can name one too. The other sentences of the store name none, so there a word is enough.
+ */
+function memoryWriteReason(error: string): WriteReason {
+  if (memoryFolderRefused(error)) return "its folder is not writable";
+  const system = /^(E[A-Z0-9]+): /u.exec(error)?.[1];
+  if (system !== undefined)
+    return /^(?:EBUSY|EAGAIN|ELOCKED)$/u.test(system) ? "the project is busy" : "write failed";
+  if (/memory file is held|nothing is saved in it|nothing in it was changed/u.test(error))
+    return /until the folder is trusted|trust the folder/u.test(error)
+      ? "the memory file is held until you trust the folder"
+      : "the memory file is held";
+  if (error.includes("memory file is read-only")) return "the memory file is only read";
+  return /lock|lease|busy/i.test(error) ? "the project is busy" : "write failed";
+}
+
+const failedWriteReason = (events: readonly ToolSecretTraceEvent[]): WriteReason => {
+  const reasons = events.map((event) => memoryWriteReason(String(eventDatum(event, "error") ?? "")));
+  return WRITE_REASONS.find((reason) => reasons.includes(reason)) ?? "write failed";
+};
 
 /**
  * The turn's memory write warnings. Only a record write names a `scope`; the maintenance sweep and session digests

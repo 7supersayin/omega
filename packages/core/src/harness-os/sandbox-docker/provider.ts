@@ -139,7 +139,8 @@ import {
   type SandboxVerificationWorkspaceOptions,
   type SandboxWorkspaceSpec
 } from "./types.js";
-import { ownCopy, ownField } from "../../own-fields.js"; import { ownOptionCopy, type EveryField } from "../../sandbox-request.js"; import { ownExecInput, SANDBOX_WORKSPACE_SPEC_FIELDS } from "../sandbox/exec.js"; import type { BuildRunArgsParams } from "./run-args.js"; import type { ContainerExecOverrides } from "./types.js"; import { ownIsolationFields } from "./run-args.js"; import type { SandboxWorkspaceAllocator, SandboxWorkspaceAllocationRequest, SandboxWorkspaceAllocationOutcome, SandboxWorkspaceAllocationEntry } from "../sandbox/types.js"; import type { ContainerWorkspaceAllocationCut } from "./types.js"; import { createReservedHostWorkspace, allocationOwnershipDigest } from "./workspace-fs.js"; import { ContainerWorkspaceAllocations } from "./workspace-allocation.js"; import type { ContainerWorkspaceAllocationState } from "./workspace-allocation-ledger.js"; import type { SandboxWorkspaceAllocationCleaner, SandboxWorkspaceAllocationCleanupOutcome } from "../sandbox/types.js"; import { cleanupContainerWorkspaceAllocation, workspaceFromMarker } from "./workspace-allocation.js"; import { assertWorkspaceAllocationRuntimeAbsent, readContainerDaemonUserMode } from "./container-exec.js"; import type { DockerDaemonUserMode } from "../../docker-daemon-user-mode.js"; import { validateContainerWorkspaceAllocationRequest } from "./workspace-allocation.js"; import { resolveExistingContainerWorkspaceDeletionCapability } from "./workspace-fs.js"; import { containerWorkspaceDeletionCapabilityForCleanup } from "./workspace-fs.js";
+import { ownCopy, ownField } from "../../own-fields.js"; import { ownOptionCopy, type EveryField } from "../../sandbox-request.js"; import { ownExecInput, SANDBOX_WORKSPACE_SPEC_FIELDS } from "../sandbox/exec.js"; import type { BuildRunArgsParams } from "./run-args.js"; import type { ContainerExecOverrides } from "./types.js"; import { ownIsolationFields, refusePodmanForOwnEngine, refusePodmanHome } from "./run-args.js"; import type { SandboxWorkspaceAllocator, SandboxWorkspaceAllocationRequest, SandboxWorkspaceAllocationOutcome, SandboxWorkspaceAllocationEntry } from "../sandbox/types.js"; import type { ContainerWorkspaceAllocationCut } from "./types.js"; import { createReservedHostWorkspace, allocationOwnershipDigest } from "./workspace-fs.js";
+import { askContainerRuntime } from "../../container-runtime-answer.js"; import { containerRuntimeFromExecutable, containerRuntimePreference, resolveDefaultContainerRuntimeExecutable, type ContainerRuntime } from "../../container-runtime.js"; import { UntrustedContainerRuntimeError } from "../../container-runtime-trust.js"; import { ContainerWorkspaceAllocations } from "./workspace-allocation.js"; import type { ContainerWorkspaceAllocationState } from "./workspace-allocation-ledger.js"; import type { SandboxWorkspaceAllocationCleaner, SandboxWorkspaceAllocationCleanupOutcome } from "../sandbox/types.js"; import { cleanupContainerWorkspaceAllocation, workspaceFromMarker } from "./workspace-allocation.js"; import { assertWorkspaceAllocationRuntimeAbsent, readContainerDaemonUserMode } from "./container-exec.js"; import type { DockerDaemonUserMode } from "../../docker-daemon-user-mode.js"; import { validateContainerWorkspaceAllocationRequest } from "./workspace-allocation.js"; import { resolveExistingContainerWorkspaceDeletionCapability } from "./workspace-fs.js"; import { containerWorkspaceDeletionCapabilityForCleanup } from "./workspace-fs.js";
 /** True for a container user that is root: absent (the image's default, which may be root), uid 0 or `root`, with or without a group. */
 function isRootContainerUser(user: string | undefined): boolean {
   if (user === undefined) return true;
@@ -258,10 +259,13 @@ export class ContainerSandboxProvider
   private readonly allocationCheckpoint: ((cut: ContainerWorkspaceAllocationCut) => Promise<void>) | undefined;
   get workspaceCleanupBaseDir(): string { return this.baseDir; }
   readonly workspaceCleanupOwnershipScope = "container";
-  private readonly serviceManager: ContainerServiceManager;
+  private readonly serviceManager: ContainerServiceManager; private imageBuildFolderEnv: readonly string[] | undefined = undefined; // unset until the image has said once what it sets
   private readonly providerId: string;
   private readonly baseDir: string;
-  private readonly binaryPath: string;
+  /** The container CLI, not checked yet: start it as `binaryPath`. */
+  private readonly cliPath: string;
+  /** True once a container could be started: the CLI was not refused. Until then this provider has none to remove. */
+  private cliUsed = false;
   private readonly defaultTimeoutMs: number;
   private readonly maxOutputBytes: number;
   private readonly defaultNetwork: ContainerNetworkMode;
@@ -296,7 +300,14 @@ export class ContainerSandboxProvider
     containerSandboxEngine(); // a misconfigured own engine refuses here, before any runtime call
     config = ownIsolationFields(config, CONTAINER_PROVIDER_CONFIG_FIELDS, "The container sandbox provider's config"); this.providerId = createId("csbx-provider");
     this.baseDir = ownField(config, "baseDir") ? path.resolve(ownField(config, "baseDir")!) : defaultBaseDir();
-    this.binaryPath = nonEmpty(ownField(config, "binaryPath")) ?? DEFAULT_CONTAINER_BINARY;
+    const configuredRuntime = ownField(config, "containerRuntime") ?? containerRuntimePreference();
+    const configuredBinary = nonEmpty(ownField(config, "binaryPath"));
+    this.cliPath = configuredBinary ?? (() => {
+      try { return resolveDefaultContainerRuntimeExecutable({ PATH: process.env.PATH, OMEGA_CONTAINER_RUNTIME: configuredRuntime }, { root: this.baseDir }).path; }
+      catch (error) { if (error instanceof UntrustedContainerRuntimeError) throw new ContainerSandboxError("invalid_config", error.message); if (configuredRuntime === "podman") throw error; return DEFAULT_CONTAINER_BINARY; }
+    })();
+    // A CLI named podman is refused here. Any other is asked at its first use: building a provider starts nothing.
+    if (containerRuntimeFromExecutable(this.cliPath) === "podman") this.usableRuntime();
     this.defaultTimeoutMs = positiveOr(ownField(config, "defaultTimeoutMs"), DEFAULT_CONTAINER_TIMEOUT_MS);
     this.maxOutputBytes = positiveOr(ownField(config, "maxOutputBytes"), DEFAULT_CONTAINER_MAX_OUTPUT_BYTES);
     this.defaultNetwork = ownField(config, "network") ?? "none";
@@ -331,7 +342,7 @@ export class ContainerSandboxProvider
     const apparmorProfileRaw = ownField(config, "apparmorProfile");
     const apparmorProfile = apparmorProfileRaw === undefined ? undefined : validateAppArmorProfile(apparmorProfileRaw);
     this.policy = {
-      binaryPath: this.binaryPath,
+      binaryPath: this.cliPath,
       image: nonEmpty(ownField(config, "image")) ?? DEFAULT_CONTAINER_IMAGE,
       network: this.defaultNetwork,
       memory: nonEmpty(ownField(config, "memory")) ?? DEFAULT_CONTAINER_MEMORY,
@@ -345,7 +356,36 @@ export class ContainerSandboxProvider
       ...(apparmorProfile !== undefined ? { apparmorProfile } : {}),
       ...(user !== undefined ? { user } : {})
     };
-    this.serviceManager = new ContainerServiceManager(this.binaryPath, this.policy, this.kind);
+    this.serviceManager = new ContainerServiceManager(this.cliPath, this.policy, this.kind);
+  }
+
+  /**
+   * Whether the container CLI is Docker or Podman, asked once for each version of the file. Throws `invalid_config` when
+   * it is Podman, or may be, and this provider must not use Podman. Call it after every check that can refuse without it.
+   */
+  private usableRuntime(): ContainerRuntime {
+    const answer = askContainerRuntime(this.cliPath, this.baseDir);
+    refusePodmanForOwnEngine(answer);
+    refusePodmanHome(answer, this.baseDir);
+    return answer.runtime;
+  }
+
+  /** The container CLI to start now. Throws as {@link usableRuntime} does. */
+  private get binaryPath(): string {
+    this.usableRuntime();
+    this.cliUsed = true;
+    return this.cliPath;
+  }
+
+  /** Whether this provider's CLI is refused and always was, so that it has no container to remove. */
+  private neverHadUsableCli(): boolean {
+    if (this.cliUsed) return false;
+    try {
+      this.usableRuntime();
+      return false;
+    } catch {
+      return true;
+    }
   }
 
   /** The resolved isolation policy (defaults applied). Useful for evidence/inspection. */
@@ -363,10 +403,12 @@ export class ContainerSandboxProvider
    * default user, which the daemon would remap away from the workspace's owner.
    */
   private async launchPolicy(): Promise<{ readonly policy: ResolvedContainerPolicy; readonly daemonUserMode?: DockerDaemonUserMode }> {
-    if (!this.portableDefaultUser && this.userNamespace === undefined) return { policy: this.policy };
-    const mode = await readContainerDaemonUserMode(this.binaryPath);
+    const runtime = this.usableRuntime(); this.cliUsed = true; // a service is started with this policy, not through `binaryPath`
+    const base: ResolvedContainerPolicy = { ...this.policy, runtime };
+    if (!this.portableDefaultUser && this.userNamespace === undefined) return { policy: base };
+    const mode = await readContainerDaemonUserMode(this.binaryPath, runtime);
     if (mode === "rootless" && this.portableDefaultUser) {
-      const { user: _dropped, ...rest } = this.policy;
+      const { user: _dropped, ...rest } = base;
       void _dropped;
       return { policy: rest, daemonUserMode: mode };
     }
@@ -379,7 +421,7 @@ export class ContainerSandboxProvider
               "in the host's user namespace that is host root. Set `user` to an unprivileged uid:gid."
           );
         }
-        return { policy: { ...this.policy, userNamespace: "host" }, daemonUserMode: mode };
+        return { policy: { ...base, userNamespace: "host" }, daemonUserMode: mode };
       }
       if (this.portableDefaultUser) {
         throw new ContainerSandboxError(
@@ -391,7 +433,7 @@ export class ContainerSandboxProvider
         );
       }
     }
-    return { policy: this.policy, daemonUserMode: mode };
+    return { policy: base, daemonUserMode: mode };
   }
 
   private deletionCapability(): Promise<VerifiedContainerWorkspaceDeletionCapability> {
@@ -478,13 +520,14 @@ export class ContainerSandboxProvider
         await this.allocationCheckpoint?.("after-registered");
         this.created.set(record.id, record);
         this.workspaceAdmissions.set(record.id, new WorkspaceAdmission());
-        let index = 0;
-        for (const [name, content] of Object.entries(ownCopy(spec.files ?? {}))) {
-          state = await ledger.assertOwner(state);
-          await seedHostWorkspace(workspace, { [name]: content });
-          await this.allocationCheckpoint?.(`after-seed:${String(index)}` as `after-seed:${number}`);
-          index += 1;
-        }
+        await seedHostWorkspace(workspace, ownCopy(spec.files ?? {}), {
+          fileModes: spec.fileModes,
+          directoryModes: spec.directoryModes,
+          modifiedTimes: spec.modifiedTimes,
+          links: spec.links,
+          beforeFile: async () => { state = await ledger.assertOwner(state); },
+          afterFile: async (index) => { await this.allocationCheckpoint?.(`after-seed:${String(index)}` as `after-seed:${number}`); }
+        });
         state = await ledger.append(state, { kind: "returned" });
         // Durable returned does not assert delivery. In particular a SIGKILL here leaves a recoverable returned row.
         await this.allocationCheckpoint?.("after-returned");
@@ -771,7 +814,7 @@ export class ContainerSandboxProvider
    */
   async exec(workspace: SandboxWorkspace, input: ContainerSandboxExecInput, onOutput?: SandboxOutputObserver): Promise<SandboxExecResult> {
     return this.withWorkspaceAdmission(workspace, (ownership) =>
-      this.execWorkspace(workspace, ownership, input, onOutput));
+      this.execWorkspace(workspace, ownership, input, onOutput), { kind: "command", signal: ownField(input, "signal") });
   }
 
   /**
@@ -800,7 +843,7 @@ export class ContainerSandboxProvider
             allowExtraRunArgs: false,
             sensitiveEnvironment: sensitive
           }
-        ));
+        ), { kind: "command", signal: ownField(input, "signal") });
       const redacted = redactSensitiveExecResult(result, sensitive, publicOutputLimit);
       emitRedactedOutput(redacted, onOutput);
       return redacted;
@@ -851,12 +894,12 @@ export class ContainerSandboxProvider
         {
           network: "none",
           containerWorkdir: workdir,
-          envArgs: [...imageEnvArgs, ...verifierEnvironment.args],
+          envArgs: [...imageEnvArgs, ...(this.policy.readOnlyRootfs ? buildFolderEnvArgs([], verifierEnvironment.args, {}) : []), ...verifierEnvironment.args],
           cliEnvKeys: verifierEnvironment.cliEnvKeys,
           allowExtraRunArgs: false
         }
       );
-    });
+    }, { kind: "command", signal });
   }
 
   /** Inspect and blank every image Config.Env entry before a verifier container is allowed to start. */
@@ -933,9 +976,10 @@ export class ContainerSandboxProvider
           args: [...ordinaryEnvironment.args, ...projectSensitiveEnvArgs(options.sensitiveEnvironment)],
           cliEnvKeys: ordinaryEnvironment.cliEnvKeys
         };
-    const { policy: launchPolicy, daemonUserMode } = await this.launchPolicy();
+    const { policy: launchPolicy, daemonUserMode } = await this.launchPolicy(), cliEnv = buildCliEnv(environment.cliEnvKeys, options.sensitiveEnvironment);
     const containerName = containerNameFor(workspace.id, (this.execSeq += 1));
     const launchNonce = createId("csbx-launch");
+    const imageEnv = options.envArgs === undefined ? (this.imageBuildFolderEnv ??= await imageBuildFolderEnv(this.binaryPath, launchPolicy, timeoutMs, input.signal)) : undefined;
     const launchIdFile = await createContainerLaunchIdFile();
     try {
       const runArgs = buildRunArgs(launchPolicy, ownCopy<BuildRunArgsParams>({
@@ -948,7 +992,7 @@ export class ContainerSandboxProvider
       workspaceHostRoot: rootDir,
       containerWorkdir: workdir,
       network,
-      envArgs: environment.args,
+      envArgs: [...(imageEnv === undefined ? [] : buildFolderEnvArgs(imageEnv, environment.args, cliEnv)), ...environment.args],
       // Keep this exact container long enough to inspect its runtime-issued identity, timestamps,
       // image ID, and applied limits. It is explicitly reaped and absence-checked below.
       removeOnExit: false,
@@ -960,7 +1004,6 @@ export class ContainerSandboxProvider
       }));
 
       const startedAt = Date.now();
-      const cliEnv = buildCliEnv(environment.cliEnvKeys, options.sensitiveEnvironment);
       const lifecycleCliEnv = options.sensitiveEnvironment === undefined
         ? cliEnv
         : buildCliEnv(environment.cliEnvKeys);
@@ -1132,19 +1175,19 @@ export class ContainerSandboxProvider
     options: CollectArtifactsOptions = {}
   ): Promise<readonly ArtifactRef[]> {
     return this.withWorkspaceAdmission(workspace, () =>
-      collectWorkspaceArtifacts(workspace, patterns, artifactFs, options));
+      collectWorkspaceArtifacts(workspace, patterns, artifactFs, options), { kind: "files" });
   }
 
   /**
    * Admit a host-visible filesystem operation through the same workspace fence used by exec, service,
-   * collection, verifier staging, and destroy. The managed runtime adapter uses this instead of touching
-   * the bind source concurrently with disposal.
+   * collection, verifier staging, and destroy, in turns with the workspace's commands (workspace-turns.ts). The
+   * managed runtime adapter uses this instead of touching the bind source concurrently with a command or disposal.
    */
   async withHostWorkspaceOperation<T>(
     workspace: SandboxWorkspace,
     operation: () => Promise<T>
   ): Promise<T> {
-    return this.withWorkspaceAdmission(workspace, async () => operation());
+    return this.withWorkspaceAdmission(workspace, async () => operation(), { kind: "files" });
   }
 
   /**
@@ -1247,6 +1290,7 @@ export class ContainerSandboxProvider
         try {
           for (const epoch of containerWorkspaceOwnershipEpochs(ownership.durableOwnership)) {
             await this.checkAllocationOwner(ownership.durableOwnership);
+            if (epoch.providerId === this.providerId && this.neverHadUsableCli()) continue;
             await removeWorkspaceContainers(this.binaryPath, buildCliEnv([]), {
               workspaceId: ownership.id,
               workspaceRoot: ownership.rootDir,
@@ -1419,16 +1463,16 @@ export class ContainerSandboxProvider
 
   private async withWorkspaceAdmission<T>(
     workspace: SandboxWorkspace,
-    operation: (ownership: ContainerWorkspaceRegistryRecord) => Promise<T>
+    operation: (ownership: ContainerWorkspaceRegistryRecord) => Promise<T>, turn?: WorkspaceTurnRequest
   ): Promise<T> {
     const registered = this.requireRegisteredWorkspaceHandle(workspace, "invalid_workspace");
     const admission = this.workspaceAdmissions.get(registered.id);
     if (admission === undefined) {
       throw new ContainerSandboxError("invalid_workspace", "Workspace admission registry is unavailable.");
     }
-    const release = admission.admit();
+    const release = admission.admit(); let endTurn: (() => void) | undefined;
     try {
-      const ownership = await assertHostWorkspaceOwnership({
+      endTurn = await admission.turns.take(turn); const ownership = await assertHostWorkspaceOwnership({
         workspace,
         created: this.created,
         providerId: this.providerId
@@ -1445,7 +1489,7 @@ export class ContainerSandboxProvider
       );
       return await operation(ownership);
     } finally {
-      release();
+      endTurn?.(); release();
     }
   }
 
@@ -1493,19 +1537,21 @@ export class ContainerSandboxProvider
    * merely when the daemon API answered.
    */
   async isAvailable(): Promise<ContainerRuntimeProbe> {
+    let binaryPath: string;
     try {
       const capability = await this.deletionCapability();
       await assertContainerWorkspaceDeletionCapability(capability);
+      binaryPath = this.binaryPath;
     } catch (error) {
       return {
         available: false,
         reason: "invalid_config",
-        binaryPath: this.binaryPath,
+        binaryPath: this.cliPath,
         image: this.policy.image,
         detail: error instanceof Error ? error.message : String(error)
       };
     }
-    return isContainerRuntimeAvailable({ binaryPath: this.binaryPath, image: this.policy.image });
+    return isContainerRuntimeAvailable({ binaryPath, image: this.policy.image });
   }
 
   /**
@@ -1590,7 +1636,9 @@ export class ContainerSandboxProvider
         pidsLimit: positiveOr(input.pidsLimit, DEFAULT_BROWSER_CONTAINER_PIDS_LIMIT),
         shmSize: nonEmpty(input.shmSize) ?? DEFAULT_BROWSER_CONTAINER_SHM_SIZE,
         envArgs,
-        takeoverNetwork: takeoverNetwork.name
+        takeoverNetwork: takeoverNetwork.name,
+        ...(ownField(this.policy, "seccompProfile") !== undefined ? { seccompProfile: ownField(this.policy, "seccompProfile")! } : {}),
+        ...(ownField(this.policy, "apparmorProfile") !== undefined ? { apparmorProfile: ownField(this.policy, "apparmorProfile")! } : {})
       });
       browserRunAttempted = true;
       const run = await runContainer({
@@ -2017,7 +2065,7 @@ export class ContainerSandboxProvider
 /** Workspace-wide admission gate shared by exec, service, collection, verification staging, and destroy. */
 class WorkspaceAdmission {
   private phase: "active" | "destroying" | "disposed" = "active";
-  private active = 0;
+  private active = 0; readonly turns = new WorkspaceTurns();
   private readonly idleWaiters = new Set<() => void>();
   private destroyInFlight: Promise<void> | undefined;
 
@@ -2041,7 +2089,7 @@ class WorkspaceAdmission {
   async destroy(cleanup: () => Promise<void>): Promise<void> {
     if (this.phase === "disposed") return;
     if (this.destroyInFlight !== undefined) return this.destroyInFlight;
-    this.phase = "destroying";
+    this.phase = "destroying"; this.turns.close();
     const pending = (async () => {
       if (this.active > 0) {
         await new Promise<void>((resolve) => this.idleWaiters.add(resolve));
@@ -2584,7 +2632,7 @@ void verificationWorkspaceOptionFieldsComplete;
 /** Every field of {@link ContainerSandboxProviderConfig}, isolation fields first (a refusal names the first undetermined one). */
 const CONTAINER_PROVIDER_CONFIG_FIELDS = [
   "readOnlyRootfs", "capDropAll", "noNewPrivileges", "seccompProfile", "apparmorProfile", "user", "userNamespace", "image", "memory", "cpus", "pidsLimit", "tmpfsSize", "network",
-  "binaryPath", "workspaceDeletion", "baseDir", "defaultTimeoutMs", "maxOutputBytes", "workspaceRemovalPreparation", "workspaceAllocationCheckpoint"
+  "binaryPath", "containerRuntime", "workspaceDeletion", "baseDir", "defaultTimeoutMs", "maxOutputBytes", "workspaceRemovalPreparation", "workspaceAllocationCheckpoint"
 ] as const satisfies readonly (keyof ContainerSandboxProviderConfig)[];
 const containerProviderConfigFieldsComplete: EveryField<ContainerSandboxProviderConfig, typeof CONTAINER_PROVIDER_CONFIG_FIELDS> = true;
 void containerProviderConfigFieldsComplete;
@@ -2969,3 +3017,7 @@ export function createPooledContainerSandboxProvider(
   recordContainerSandboxPool(provider, scope);
   return provider;
 }
+// Imports are hoisted; this one sits here so the change leaves every earlier line where it was.
+import { WorkspaceTurns, type WorkspaceTurnRequest } from "./workspace-turns.js";
+import { buildFolderEnvArgs } from "./build-folder.js";
+import { imageBuildFolderEnv } from "./container-exec.js";

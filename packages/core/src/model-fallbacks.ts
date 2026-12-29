@@ -49,6 +49,8 @@ export interface ModelFallbackInfo {
 export interface ModelFallbackOptions {
   /** Defaults to isTransientModelError; cannot override cancellation or transport finality. */
   readonly shouldFallback?: (error: unknown) => boolean;
+  /** Called for every eligible failed provider, including the last one. A thrown callback stops the chain. */
+  readonly onFailure?: (failure: ModelFallbackFailure) => void;
   /** Called before the next attempt. A thrown callback error stops the chain. */
   readonly onFallback?: (info: ModelFallbackInfo) => void;
 }
@@ -89,8 +91,13 @@ export function withModelFallbacks(
   const providers = [primary, ...fallbacks];
   // Options are opt-in own claims, never inherited defaults.
   const shouldFallback = (Object.hasOwn(options, "shouldFallback") ? options.shouldFallback : undefined) ?? isTransientModelError;
+  const onFailure = Object.hasOwn(options, "onFailure") ? options.onFailure : undefined;
   const onFallback = Object.hasOwn(options, "onFallback") ? options.onFallback : undefined;
-  const normalizedOptions: ModelFallbackOptions = { shouldFallback, ...(onFallback === undefined ? {} : { onFallback }) };
+  const normalizedOptions: ModelFallbackOptions = {
+    shouldFallback,
+    ...(onFailure === undefined ? {} : { onFailure }),
+    ...(onFallback === undefined ? {} : { onFallback }),
+  };
 
   const billingSource = (provider: ModelProvider | undefined): ModelProvider["billingSource"] =>
     provider === undefined ? undefined : ownField(provider, "billingSource");
@@ -104,8 +111,9 @@ export function withModelFallbacks(
   function failed(error: unknown, index: number, request: ModelRequest, failures: ModelFallbackFailure[], context: FallbackContext): void {
     const signal = ownField(request, "signal");
     signal?.throwIfAborted();
-    if (terminal(error)) throw error;
     const next = providers[index + 1];
+    const mayLeaveStall = isExhaustedStall(error) && (next !== undefined || failures.length > 0);
+    if (terminal(error, mayLeaveStall)) throw error;
     // Retain the physical origin even when the same refusal crosses a composite boundary.
     for (const refusal of velocityRefusals(error)) {
       if (!context.has(refusal)) context.set(refusal, billingSource(providers[index]));
@@ -117,13 +125,15 @@ export function withModelFallbacks(
     const eligible = shouldFallback(error);
     signal?.throwIfAborted();
     // A predicate can itself attach a terminal decision; never undo it.
-    if (!eligible || terminal(error)) throw error;
+    if (!eligible || terminal(error, mayLeaveStall)) throw error;
     const from = ownField(providers[index]!, "id")!;
-    failures.push({ providerId: from, error });
+    const failure = { providerId: from, error };
+    onFailure?.(failure);
+    failures.push(failure);
     if (next === undefined) throw new ModelFallbackError(failures);
     onFallback?.({ from, to: ownField(next, "id")!, error, attempt: index + 1 });
     signal?.throwIfAborted();
-    if (terminal(error)) throw error;
+    if (terminal(error, mayLeaveStall)) throw error;
   }
 
   const calls: FallbackCalls = {
@@ -174,12 +184,16 @@ export function withModelFallbacks(
       if (index > 0) request = refreshProviderRequestMask(request);
       const scope = createOneKeyGatewayReplayScope();
       let emitted = false;
+      let emittedOutput = false;
+      let retracted = false;
       try {
         const stream = ownField(provider, "stream");
         if (stream === undefined) {
           const response = await scope.run(() => generateAttempt(provider, projectModelRequestForProviderToolResultMedia(provider, request), context));
           ownField(request, "signal")?.throwIfAborted();
           emitted = true;
+          emittedOutput = true;
+          retracted = false;
           yield { kind: "model.stream.completed", response, metadata: { fallback: true } };
         } else {
           const source = () => {
@@ -190,6 +204,13 @@ export function withModelFallbacks(
           for await (const event of scope.iterate(scope.run(source))) {
             ownField(request, "signal")?.throwIfAborted();
             emitted = true;
+            if (event.kind === "model.stream.retracted") {
+              emittedOutput = false;
+              retracted = true;
+            } else {
+              retracted = false;
+              if (event.kind !== "model.stream.started") emittedOutput = true;
+            }
             yield event;
           }
         }
@@ -197,8 +218,12 @@ export function withModelFallbacks(
         return;
       } catch (caught) {
         const error = scope.failure(caught);
-        if (emitted) throw error;
+        const stallBeforeOutput = !emittedOutput && modelStreamStalledErrorOf(error) !== undefined;
+        if (emitted && !stallBeforeOutput) throw error;
         failed(error, index, request, failures, context);
+        if (emitted && !retracted) {
+          yield { kind: "model.stream.retracted", metadata: { code: MODEL_STREAM_STALLED_ERROR_CODE, reason: error instanceof Error ? error.message : String(error) } };
+        }
       }
     }
     throw new ModelFallbackError(failures);
@@ -228,8 +253,13 @@ function* velocityRefusals(error: unknown): Iterable<OneKeyGatewayRefusalError> 
   }
 }
 
-function terminal(error: unknown): boolean {
-  if (isProviderMaskRefusal(error) || isDeniedToolUnavailableError(error) || isOneKeyFailoverForbidden(error) || isModelTransportFinal(error) || isOneKeyReplayForbidden(error)) return true;
+function isExhaustedStall(error: unknown): boolean {
+  const stalled = modelStreamStalledErrorOf(error);
+  return stalled !== undefined && stalled.attempts >= 2;
+}
+
+function terminal(error: unknown, mayLeaveStall = false): boolean {
+  if (isProviderMaskRefusal(error) || isDeniedToolUnavailableError(error) || isOneKeyFailoverForbidden(error) || (!mayLeaveStall && isModelTransportFinal(error)) || isOneKeyReplayForbidden(error)) return true;
   const dispatched = modelRequestDispatchState(error);
   if (dispatched === true || dispatched === "unknown") return true;
   const pending: unknown[] = [error];
@@ -249,3 +279,4 @@ function terminal(error: unknown): boolean {
 }
 // One stream-cut resend per call chain across fallbacks. Imported last so the line numbers above stay put.
 import { withStreamCutResendChain } from "./model-stream-cut-resend.js";
+import { MODEL_STREAM_STALLED_ERROR_CODE, modelStreamStalledErrorOf } from "./model-stream-stall.js";

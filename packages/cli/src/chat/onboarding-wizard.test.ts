@@ -9,6 +9,7 @@ import { connectorExampleLabels, joinExampleLabels } from "./connector-examples.
 import { WIZARD_STEP_COUNT } from "./tui/components/OnboardingWizard.js";
 import { pickChatConfig, projectChatConfigPath, readJsonFileSafely } from "./config.js";
 import type { ChatCommandIo } from "./types.js";
+import { refuseEnvKey } from "./unnamed-model.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 
 function capture(): { io: ChatCommandIo; text: () => string } {
@@ -57,19 +58,29 @@ describe("onboarding provider detection", () => {
     expect(connectConfiguredVendors({} as NodeJS.ProcessEnv, () => '{"credentials":{"groq":{}}}').has("groq")).toBe(true);
   });
 
-  it("advertises the Codex default (gpt-5.6-terra) for openai on the OAuth path, NOT the api-key default gpt-4o", () => {
+  it("advertises the Codex default (gpt-6-luna) for openai on the OAuth path, NOT the api-key default", () => {
     // The user-facing bug: the picker advertised openai's default as gpt-4o even after a Codex login,
     // and switchLiveModel passes that default EXPLICITLY → the ChatGPT-account backend rejects gpt-4o.
     const oauth = detectProviders({} as NodeJS.ProcessEnv, new Set(["openai"]), new Map([["openai", "oauth"]]));
     const openaiOauth = oauth.find((p) => p.vendor === "openai")!;
-    expect(openaiOauth.defaultModel).toBe("gpt-5.6-terra");
+    expect(openaiOauth.defaultModel).toBe("gpt-6-luna");
     expect(openaiOauth.authMode).toBe("oauth");
 
-    // An api-key openai credential keeps the standard gpt-4o default (the Codex default is oauth-only).
+    // An api-key openai credential keeps the standard default (the Codex default is oauth-only).
     const apiKey = detectProviders({ OPENAI_API_KEY: "sk-x" } as NodeJS.ProcessEnv, new Set());
     const openaiKey = apiKey.find((p) => p.vendor === "openai")!;
-    expect(openaiKey.defaultModel).toBe("gpt-4o");
+    expect(openaiKey.defaultModel).toBe("gpt-6.2-sol");
     expect(openaiKey.authMode).toBe("apiKey");
+  });
+
+  it("offers no Google account in the quick setup, because the chat cannot run on it; a Gemini key it offers", () => {
+    const providers = (authMode: string) => {
+      const env = {} as NodeJS.ProcessEnv;
+      const read = () => JSON.stringify({ credentials: { google: { authMode } } });
+      return detectProviders(env, connectConfiguredVendors(env, read), connectConfiguredVendorAuthModes(env, read)).filter((entry) => entry.configured).map((entry) => entry.vendor);
+    };
+    expect(providers("oauth")).toEqual([]);
+    expect(providers("apiKey")).toEqual(["google"]);
   });
 
   it("connectConfiguredVendorAuthModes reads per-vendor auth mode, fail-soft", () => {
@@ -125,11 +136,28 @@ describe("/getstarted wizard", () => {
     expect(out.text()).not.toContain("needs OPENAI_API_KEY");
   });
 
+  it("the done step gives a progressive checklist and a clear dismissal path", async () => {
+    const out = capture();
+    await runOnboarding({
+      ...base,
+      io: out.io,
+      json: false,
+      env: { ...KEYLESS_ENV, GROQ_API_KEY: "x" } as NodeJS.ProcessEnv
+    }, "/getstarted ready");
+
+    expect(out.text()).toContain("Getting started");
+    expect(out.text()).toContain("✓");
+    expect(out.text()).toContain("/workflow · /delegate");
+    expect(out.text()).toContain("/review · /handoff");
+    expect(out.text()).toContain("/memory · /correct");
+    expect(out.text()).toContain("/getstarted skip");
+  });
+
   it("GATE: 'use <vendor>' PERSISTS the provider choice (execute-not-inspect)", async () => {
     const out = capture();
     const persist = vi.fn();
     await runOnboarding({ ...base, io: out.io, json: true, persist }, "/getstarted use anthropic");
-    expect(persist).toHaveBeenCalledWith("/repo", "anthropic", "claude-opus-5-5");
+    expect(persist).toHaveBeenCalledWith("/repo", "anthropic", "claude-opus-5-6");
     const parsed = JSON.parse(out.text().trim()) as { onboarding: { status: string; backend: string; persisted: boolean; setupCompleted: boolean } };
     expect(parsed.onboarding.status).toBe("provider-set");
     expect(parsed.onboarding.backend).toBe("anthropic");
@@ -233,13 +261,13 @@ describe("/getstarted wizard", () => {
       const stored = pickChatConfig(readJsonFileSafely(file));
       expect(stored).toMatchObject({
         backend: "anthropic",
-        model: "claude-opus-5-5",
         learning: true,
         setup: {
           projectId: "existing-project",
           completedAt: "2026-06-29T00:00:00.000Z"
         }
       });
+      expect(stored.model).toBeUndefined(); // the default is not saved, so a newer one applies
       expect(stored.backend).not.toBe("echo");
       const parsed = JSON.parse(out.text().trim()) as { onboarding: { setupCompleted: boolean; completedAt: string } };
       expect(parsed.onboarding).toMatchObject({
@@ -264,10 +292,7 @@ describe("/getstarted wizard", () => {
       }, "/getstarted use anthropic");
 
       const stored = pickChatConfig(readJsonFileSafely(projectChatConfigPath(workspaceRoot)));
-      expect(stored).toMatchObject({
-        backend: "anthropic",
-        model: "claude-opus-5-5"
-      });
+      expect(stored).toEqual({ backend: "anthropic" });
       expect(stored.setup?.completedAt).toBeUndefined();
       // The pending marker is written to the raw config file (ChatConfig's typed parser only
       // surfaces the fields it knows; the on-disk record is what future launches inspect).
@@ -618,6 +643,23 @@ describe("setupRecapModelLine (FR-05)", () => {
       .toBe("Groq credential found (saved in Omega), not in use — /model groq to use it.");
     expect(setupRecapModelLine([{ vendor: "ollama", label: "Ollama (local)", configured: true, via: "local" }], { keylessFallback: true }))
       .toBe("Ollama (local) is running, not in use — /model ollama to use it.");
+  });
+
+  it("a key the person said no to comes last, and with that no", () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "omega-onboarding-no-"));
+    try {
+      const env = { HOME: home, OMEGA_HOME: path.join(home, ".omega"), OPENAI_API_KEY: "fake", GROQ_API_KEY: "fake" };
+      refuseEnvKey(env, "OPENAI_API_KEY");
+      const unbound = { keylessFallback: true };
+      expect(setupRecapModelLine([openaiEnv], unbound, env))
+        .toBe("OpenAI key found (OPENAI_API_KEY), not in use: you said no to it. /model openai uses it all the same; /login connects something else.");
+      expect(setupRecapModelLine([openaiEnv, groqEnv], unbound, env))
+        .toBe("Groq key found (GROQ_API_KEY), not in use — /model groq to use it.");
+      expect(setupRecapModelLine([{ ...openaiEnv, via: "connect" }], unbound, env))
+        .toBe("OpenAI credential found (saved in Omega), not in use — /model openai to use it.");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("a bound model is ready, and nothing configured asks for a login", () => {

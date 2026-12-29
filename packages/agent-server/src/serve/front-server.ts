@@ -9,7 +9,7 @@
 // answers to the Studio server with that server's own token in place of the one presented. The presented token
 // is checked against a digest, so this server works from `sha256:<hex>` alone.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto"; import { maskKnownCredentialValues } from "@omega/core";
 import { isDispatchPath } from "./dispatch-credential.js";
 import { principalIdempotencyKey } from "./dispatch-principal-key.js";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerOptions, type ServerResponse } from "node:http";
@@ -25,7 +25,7 @@ import type { ServeHealthBody } from "./health.js";
 import { SERVE_MOUNTS, serveMountFor, type ServeMount, type ServeMountContext } from "./mounts/index.js";
 import type { ServeOriginPolicy } from "./origin-policy.js";
 import { serveGroupOf } from "./disabled-groups.js";
-import { PRESET_DECISION_OPERATIONS } from "./preset-decision.js";
+import { PRESET_DECISION_OPERATIONS, withoutTrailingSlashes } from "./preset-decision.js";
 import { originalIdempotencyKeys, type ServeUpstream } from "./proxy.js";
 import { createRuntimeMetrics, type RuntimeMetricsOptions } from "./runtime-metrics.js";
 import { startRuntimeMetricsExport } from "./runtime-metrics-export.js";
@@ -34,6 +34,7 @@ import { isA2aRestPath } from "./mounts/a2a-rest.js";
 import { receiptActor } from "./mounts/studio.js";
 import { admitServeAuthUser, serveAuthUsers } from "./auth-user.js";
 import { ASK_PRINCIPAL_HEADER, serveAskPrincipal, serveAskPrincipals } from "./ask-principal.js";
+import { admitRunCaller } from "./auth/run-caller.js";
 import { LANGGRAPH_ADMISSIONS, langgraphAdmission, langgraphCredential, langgraphDetail, langgraphSubject } from "./mounts/langgraph/mount.js";
 import { matchLangGraphRoute } from "./mounts/langgraph/translate.js";
 import { ensureLangGraphRequestId } from "./mounts/langgraph/request-id.js";
@@ -185,7 +186,7 @@ const RUN_STARTING_OPERATIONS: ReadonlySet<string> = new Set([
 const MISSING_THREAD_WRITES: ReadonlySet<string> = new Set(["createThreadRun", "createThreadRunStream", "updateThreadState", "seedThread"]);
 
 export function startsRun(method: string, pathname: string): boolean {
-  const operation = findOperation(method.toLowerCase(), pathname.replace(/\/+$/, "") || "/");
+  const operation = findOperation(method.toLowerCase(), withoutTrailingSlashes(pathname));
   return operation !== undefined && RUN_STARTING_OPERATIONS.has(operation.operationId);
 }
 
@@ -193,7 +194,7 @@ const OWN_HEADERS = { "cache-control": "no-store", "x-content-type-options": "no
 
 const LOOPBACK_HOST = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i;
 
-function trustedPublicOrigin(value: string | undefined): string | undefined {
+function trustedPublicOrigin(value: string | undefined, setting: string): string | undefined {
   if (value === undefined) return undefined;
   try {
     const url = new URL(value);
@@ -201,7 +202,7 @@ function trustedPublicOrigin(value: string | undefined): string | undefined {
     const loopback = url.protocol === "http:" && /^http:\/\/[^/?#\\\s]+\/?$/i.test(value) && LOOPBACK_HOST.test(url.hostname);
     if ((secure || loopback) && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash) return url.origin;
   } catch { /* Reject configuration without echoing its value. */ }
-  throw new Error("A2A public origin must be an absolute HTTPS origin (http only on a loopback host) without credentials, path, query or fragment.");
+  throw new Error("A2A public origin must be an absolute HTTPS origin (http only on a loopback host) without credentials, path, query or fragment. " + `Set ${setting} to https:// and your public host name, nothing after it, or leave it out: the server then runs without one.`);
 }
 
 const LOOPBACK_HOST_HEADER = /^(localhost|(127)\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})|\[::1\]):(\d{1,5})$/i;
@@ -234,18 +235,18 @@ function boundLoopbackOrigin(address: AddressInfo): string | undefined {
 }
 
 export async function startFrontServer(options: FrontServerOptions): Promise<FrontServer> {
-  // Snapshot and validate operator configuration once, before opening the listener.
+  // Snapshot and validate operator configuration once, before opening the listener. An empty variable is not set.
   // Precedence: the option, OMEGA_SERVE_PUBLIC_ORIGIN, the deploy-set OMEGA_DEPLOY_PUBLIC_ORIGIN, then (after listen) the
   // socket's bound loopback address. Never a request header. The deploy-set origin is pinned: an environment-supplied
   // origin on another host cannot redirect the cards of a deployed runtime, so it is ignored with one warning.
   const originEnv = options.env ?? process.env;
-  const deployed = trustedPublicOrigin(Object.hasOwn(originEnv, "OMEGA_DEPLOY_PUBLIC_ORIGIN") ? originEnv.OMEGA_DEPLOY_PUBLIC_ORIGIN : undefined);
-  let served = trustedPublicOrigin(Object.hasOwn(originEnv, "OMEGA_SERVE_PUBLIC_ORIGIN") ? originEnv.OMEGA_SERVE_PUBLIC_ORIGIN : undefined);
+  const deployed = trustedPublicOrigin(Object.hasOwn(originEnv, "OMEGA_DEPLOY_PUBLIC_ORIGIN") ? originEnv.OMEGA_DEPLOY_PUBLIC_ORIGIN || undefined : undefined, "OMEGA_DEPLOY_PUBLIC_ORIGIN");
+  let served = trustedPublicOrigin(Object.hasOwn(originEnv, "OMEGA_SERVE_PUBLIC_ORIGIN") ? originEnv.OMEGA_SERVE_PUBLIC_ORIGIN || undefined : undefined, "OMEGA_SERVE_PUBLIC_ORIGIN");
   if (options.publicOrigin === undefined && deployed !== undefined && served !== undefined && new URL(served).hostname !== new URL(deployed).hostname) {
     process.stderr.write("omega serve: OMEGA_SERVE_PUBLIC_ORIGIN names a different host than the deployment's origin and is ignored.\n");
     served = undefined;
   }
-  const fromOption = trustedPublicOrigin(options.publicOrigin);
+  const fromOption = trustedPublicOrigin(options.publicOrigin, "--public-origin");
   let advertised = fromOption ?? served ?? deployed;
   let source: FrontServer["publicOriginSource"] = fromOption !== undefined ? "option" : served !== undefined ? "env" : deployed !== undefined ? "deploy" : undefined;
   options = { ...options, publicOrigin: advertised, publicOriginHostGated: false };
@@ -309,11 +310,11 @@ export async function startFrontServer(options: FrontServerOptions): Promise<Fro
     }
     void handle(req, res, options, tokenAccepted, platformAccepted, runtimeMetrics, mcpContinuation, threadCreates, overloadGate).catch((error: unknown) => { if (Object.hasOwn(options, "onUnhandledError")) { try { options.onUnhandledError?.(error); } catch { /* ignore */ } }
       // A LangGraph route's failure is the fixed {detail}: never a policy's or handler's exception text.
-      if (!res.headersSent && !res.destroyed) {
+      if (!res.headersSent && !res.destroyed) { const words = wordsForCaller(error);
         if (LANGGRAPH_RESPONSES.has(res)) sendJson(res, 500, langgraphDetail(500));
-        else sendError(res, 500, "server_error", error instanceof Error ? error.message : String(error));
+        else sendError(res, 500, "server_error", words);
       }
-      else res.destroy();
+      else { if (!res.destroyed) wordsForCaller(error); res.destroy(); }
     });
   });
   // headersTimeout and requestTimeout are the createServer options above (slow-body cut-off); never overridden here.
@@ -391,7 +392,7 @@ async function handle(
   const fail = (status: number, code: string, message: string, headers: Record<string, string> = {}, reason?: string) => langgraph
     ? sendJson(res, status, langgraphDetail(status, { code, ...(langgraphRoute === undefined ? {} : langgraphSubject(langgraphRoute.params)), ...(reason === undefined ? {} : { reason }) }), false, headers)
     : sendError(res, status, code, message, headers);
-  const sendAdmissionError = (status: number, code: string, message: string, headers: Record<string, string> = {}, details?: { readonly decision: string }) => {
+  const sendAdmissionError = (status: number, code: string, message: string, headers: Record<string, string> = {}, details?: Readonly<Record<string, string>>) => {
     if (langgraph) return fail(status, code, message, headers);
     if (mount.name !== "a2a" || !isA2aRestPath(pathname) || (status !== 401 && status !== 403 && status !== 405)) {
       return sendError(res, status, code, message, headers, details);
@@ -402,6 +403,12 @@ async function handle(
       message: status === 401 ? "Authentication required" : status === 403 ? "Operation not permitted" : message
     } }, false, headers, "application/a2a+json");
   };
+  const overloadHeaders = (): Record<string, string> => ({
+    "retry-after": String(overloadGate.retryAfterSeconds),
+    "ratelimit-limit": String(overloadGate.maxConcurrentRuns),
+    "ratelimit-remaining": "0",
+    "ratelimit-reset": String(overloadGate.retryAfterSeconds)
+  });
   let threadStamp: Readonly<Record<string, string>> | undefined, threadScope: Readonly<Record<string, string>> | undefined, projectScope: Readonly<Record<string, string>> | undefined, batchBody: Buffer | undefined, commandRuns: readonly string[] | undefined;
   let checkpointRead: "allowed" | 403 | 404 | undefined;
   let releaseCreate: (() => void) | undefined, releaseRunCreate: (() => void) | undefined, releaseOverload: (() => void) | undefined, runCreated: Promise<void> | undefined, threadCreate = false;
@@ -513,7 +520,7 @@ async function handle(
   if (access === "token" && principal === undefined) {
     req.resume();
     const refusal = serveRefusal401(credentialPresented(req.headers, langgraph), options.authenticate !== undefined);
-    sendAdmissionError(401, refusal.code, refusal.message, { ...cors, "www-authenticate": refusal.challenge });
+    sendAdmissionError(401, refusal.code, refusal.message, { ...cors, "www-authenticate": refusal.challenge }, refusal.details);
     return;
   }
   /** The decision a command's update or goto needs: updateThreadState on `threadId`; a refusal is one fixed 403 (no policy text). */
@@ -647,7 +654,7 @@ async function handle(
           "This agent server is at maximum concurrent run capacity; retry after the Retry-After interval.",
           {
             ...cors,
-            "retry-after": String(overloadGate.retryAfterSeconds),
+            ...overloadHeaders(),
             ...(req.complete ? {} : { connection: "close" })
           }
         );
@@ -1006,7 +1013,7 @@ async function handle(
           429,
           "server_overloaded",
           "This agent server is at maximum concurrent run capacity; retry after the Retry-After interval.",
-          { ...cors, "retry-after": String(overloadGate.retryAfterSeconds) }
+          { ...cors, ...overloadHeaders() }
         );
         return;
       }
@@ -1026,7 +1033,10 @@ async function handle(
     if (!scopeIdempotencyKey()) return;
     // Built here, after authentication, authorization and key scoping, from the principal alone: a bridge run's verified user.
     if (access === "token" && mount.name === "studio") admitServeAuthUser(req, principal, options.authUserEmail === true);
-    if (access === "token" && principal !== undefined) serveAskPrincipals.set(req, serveAskPrincipal(principal, dispatch?.scope));
+    if (access === "token" && principal !== undefined) {
+      serveAskPrincipals.set(req, serveAskPrincipal(principal, dispatch?.scope));
+      admitRunCaller(req, res, principal);
+    }
     const status = dispatch?.consume(); // Last front-admission step, before invoking any mount or middleware.
     if (status) { dispatchError(status); return; }
     const admission = Object.hasOwn(options, "admission") ? options.admission : undefined;
@@ -1072,7 +1082,7 @@ async function handle(
             "This agent server is at maximum concurrent run capacity; retry after the Retry-After interval.",
             {
               ...cors,
-              "retry-after": String(overloadGate.retryAfterSeconds),
+              ...overloadHeaders(),
               ...(req.complete ? {} : { connection: "close" })
             }
           );
@@ -1530,7 +1540,7 @@ function sendJson(res: ServerResponse, status: number, value: unknown, headOnly 
   res.end(headOnly ? undefined : body);
 }
 
-function sendError(res: ServerResponse, status: number, code: string, message: string, headers: Record<string, string> = {}, details?: { readonly decision: string }): void {
+function sendError(res: ServerResponse, status: number, code: string, message: string, headers: Record<string, string> = {}, details?: Readonly<Record<string, string>>): void {
   sendJson(res, status, { error: { code, message, ...(details === undefined ? {} : { details }) } }, false, headers);
 }
 
@@ -1668,4 +1678,16 @@ function restoreA2aPushWatchers(server: Server, options: FrontServerOptions, env
       };
     }
   });
+}
+
+/**
+ * What a caller reads when a request fails inside this server. Words that Omega wrote for callers stay. Any other text can hold a path
+ * or an address of this machine, so it goes to the log, under a reference that the caller gets.
+ */
+function wordsForCaller(error: unknown): string {
+  if (error instanceof StudioProtocolError) return error.message;
+  const reference = randomUUID().slice(0, 8);
+  const reason = maskKnownCredentialValues(error instanceof Error ? error.message : String(error));
+  process.stderr.write(`omega serve: a request failed (${reference}): ${reason.replace(/\p{Cc}+/gu, " ").slice(0, 500)}\n`);
+  return `The request failed on this server. Its log has the reason under ${reference}.`;
 }

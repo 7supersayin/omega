@@ -1,14 +1,14 @@
 // Headless `omega chat "<prompt>"`: a one-shot run that changed files in the workspace is asked to run the workdir's
 // own tests before it finishes, up to 3 reminders, and `--verify-gate off` (or the chat config's `"verifyGate": "off"`)
 // turns that off. A scripted provider, a temp workspace and an in-memory session store; no network.
-import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   InMemoryDurableRunStore,
   InMemoryMemoryStore,
-  VERIFY_GATE_NUDGE_TEXT,
   type Message,
   type ModelProvider,
   type ModelRequest,
@@ -17,7 +17,7 @@ import {
   type ToolCall
 } from "@omega/core";
 import { chatCommand } from "./chat-command.js";
-import { CHAT_HEADLESS_VERIFY_GATE_MAX_NUDGES } from "./chat/headless-verify-gate.js";
+import { CHAT_HEADLESS_VERIFY_GATE_MAX_NUDGES, REMINDER, projectState } from "./chat/headless-verify-gate.js";
 import { recordDirectoryTrustDecision } from "./chat/directory-trust.js";
 
 const EMPTY_EXECUTED_SPEC_CONTRACT = JSON.stringify({
@@ -32,6 +32,14 @@ const ORGAN_AGENT_IDS: ReadonlySet<string> = new Set([
 const call = (name: string, args: Record<string, unknown>, id = name): ModelResponse =>
   ({ content: "", toolCalls: [{ id, name, arguments: args as ToolCall["arguments"] }] });
 const done: ModelResponse = { content: "Done." };
+/** The same answer or call from a model that writes for a while. */
+const slow = new Set<ModelResponse>();
+const slowly = (response: ModelResponse): ModelResponse => {
+  const copy = { ...response };
+  slow.add(copy);
+  return copy;
+};
+const SLOW_ANSWER_MS = 1_500;
 const write = (id = "write-1"): ModelResponse => call("file_write", { path: "answer.py", content: "ANSWER = 42\n" }, id);
 
 /** Answers the agent's own requests from a script, and every organ or verifier request with a fixed reply. */
@@ -63,17 +71,19 @@ class ScriptedChatProvider implements ModelProvider {
     return response;
   }
   async generate(request: ModelRequest): Promise<ModelResponse> {
-    return this.respond(request);
+    const response = this.respond(request);
+    if (slow.has(response)) await new Promise((resolve) => setTimeout(resolve, SLOW_ANSWER_MS));
+    return response;
   }
   async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
-    const response = this.respond(request);
+    const response = await this.generate(request);
     for (const toolCall of response.toolCalls ?? []) yield { kind: "model.stream.tool_call", toolCall };
     if (response.content) yield { kind: "model.stream.delta", content: response.content };
     yield { kind: "model.stream.completed", response };
   }
   /** The gate's reminders in the agent's latest request. */
   reminders(): Message[] {
-    return (this.agentRequests.at(-1)?.messages ?? []).filter((message) => message.role === "user" && message.content === VERIFY_GATE_NUDGE_TEXT);
+    return (this.agentRequests.at(-1)?.messages ?? []).filter((message) => message.role === "user" && message.content === REMINDER);
   }
 }
 
@@ -81,18 +91,19 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 /** A trusted temp workspace (with `test_x.py` unless `tests` is false) and its own OMEGA_HOME. */
-function workspaceWith(options: { readonly tests?: boolean; readonly homeConfig?: Record<string, unknown> } = {}) {
+function workspaceWith(options: { readonly tests?: boolean; readonly homeConfig?: Record<string, unknown>; readonly files?: Record<string, string> } = {}) {
   const home = mkdtempSync(path.join(tmpdir(), "omega-headless-gate-home-"));
   const workspace = mkdtempSync(path.join(tmpdir(), "omega-headless-gate-ws-"));
   dirs.push(home, workspace);
   if (options.tests !== false) writeFileSync(path.join(workspace, "test_x.py"), "from answer import ANSWER\n\ndef test_answer():\n    assert ANSWER == 42\n", "utf8");
   if (options.homeConfig !== undefined) writeFileSync(path.join(home, "config.json"), JSON.stringify(options.homeConfig), "utf8");
+  for (const [name, text] of Object.entries(options.files ?? {})) writeFileSync(path.join(workspace, name), text, "utf8");
   const env = { OMEGA_HOME: home } as NodeJS.ProcessEnv;
   recordDirectoryTrustDecision({ workspaceRoot: workspace, decision: "trusted", sessionId: "fixture-trusted", env });
   return { workspace, env };
 }
 
-async function runChat(script: readonly ModelResponse[], args: readonly string[], options: { readonly tests?: boolean; readonly homeConfig?: Record<string, unknown>; readonly stdin?: readonly string[]; readonly confirmResult?: boolean; readonly extraEnv?: Record<string, string>; readonly onVerifierRequest?: (request: ModelRequest, index: number) => ModelResponse } = {}) {
+async function runChat(script: readonly ModelResponse[], args: readonly string[], options: { readonly tests?: boolean; readonly homeConfig?: Record<string, unknown>; readonly files?: Record<string, string>; readonly stdin?: readonly string[]; readonly confirmResult?: boolean; readonly extraEnv?: Record<string, string>; readonly onVerifierRequest?: (request: ModelRequest, index: number) => ModelResponse } = {}) {
   const { workspace, env } = workspaceWith(options);
   if (options.extraEnv !== undefined) Object.assign(env, options.extraEnv);
   const provider = new ScriptedChatProvider(script, options.onVerifierRequest);
@@ -121,11 +132,11 @@ describe("headless omega chat: the verify gate on a one-shot run", () => {
     const run = await runChat([write(), done, done, done, done], ["fix it"]);
     expect(run.code).toBe(0);
     const [first, second] = run.provider.agentRequests;
-    expect(first?.messages.some((message) => message.content === VERIFY_GATE_NUDGE_TEXT)).toBe(false);
-    expect(second?.messages.some((message) => message.content === VERIFY_GATE_NUDGE_TEXT)).toBe(false);
+    expect(first?.messages.some((message) => message.content === REMINDER)).toBe(false);
+    expect(second?.messages.some((message) => message.content === REMINDER)).toBe(false);
     const third = run.provider.agentRequests[2];
     // Chat may add its own system context after the user turn; the reminder is the request's last user message.
-    expect(third?.messages.filter((message) => message.role === "user").at(-1)).toMatchObject({ content: VERIFY_GATE_NUDGE_TEXT, metadata: { runtimeContinuation: "verify_before_finish" } });
+    expect(third?.messages.filter((message) => message.role === "user").at(-1)).toMatchObject({ content: REMINDER, metadata: { runtimeContinuation: "verify_before_finish" } });
   });
 
   it("with the agent running nothing after its change, maxNudges reminders, then the next answer ends the turn and counts an override", async () => {
@@ -146,11 +157,123 @@ describe("headless omega chat: the verify gate on a one-shot run", () => {
     expect(run.record?.verifyGate).toMatchObject({ nudges: 0, overridden: 0, fallback: true });
   });
 
+  it("a typecheck after the change, then a read-only git status, ends the turn at its answer with no reminder", async () => {
+    const files = { "package.json": JSON.stringify({ name: "app", scripts: { typecheck: "node -e \"process.exit(0)\"" } }) };
+    const script = [write(), call("shell", { command: "npm run typecheck" }, "check-1"), call("shell", { command: "ls -la && git status --short" }, "status-1"), { content: "Fixed it; the typecheck passes." }];
+    const run = await runChat(script, ["fix it"], { files });
+    expect(run.code).toBe(0);
+    expect(run.provider.agentRequests).toHaveLength(4);
+    expect(run.provider.reminders()).toHaveLength(0);
+    expect(run.record?.content).toBe("Fixed it; the typecheck passes.");
+    expect(run.record?.verifyGate).toMatchObject({ nudges: 0, overridden: 0, qualifyingChecks: 1 });
+  });
+
+  it.each([
+    ["node -e \"process.exit(1)\"", 0],
+    ["node -e \"require('fs').writeFileSync('answer.py', 'ANSWER = 1')\"; exit 1", 1],
+    ["node -e \"require('fs').mkdirSync('coverage', { recursive: true }); require('fs').writeFileSync('coverage/index.html', '1')\"; exit 1", 0],
+    // Omega writes its own folder into the project while a command runs; without git nothing hides it.
+    ["node -e \"require('fs').mkdirSync('.omega', { recursive: true }); require('fs').writeFileSync('.omega/chat-memory.json', String(Date.now()))\"; exit 1", 0],
+  ])("a command that ends with an error counts as a change only when it changed a file of the project: %s", async (command, reminders) => {
+    const run = await runChat([call("shell", { command }, "tests-1"), done, done], ["run the tests and tell me which fail"]);
+    expect(run.code).toBe(0);
+    expect(run.provider.reminders()).toHaveLength(reminders);
+    expect(run.record?.verifyGate).toMatchObject({ nudges: reminders });
+  });
+
+  it("the reminder orders no repair of what the run did not break", () => {
+    expect(REMINDER).toMatch(/because of your change/u);
+    expect(REMINDER).toMatch(/otherwise say which fail/u);
+  });
+
+  const LATER = "node -e \"setTimeout(() => require('fs').writeFileSync('answer.py', 'ANSWER = 1'), 600)\"";
+  const NEXT = slowly(call("shell", { command: "node -e \"process.exit(0)\"" }, "next-1"));
+  // A sandbox can end a job behind a command together with that command. Then nothing is written, and nothing has to be said.
+  it.each<[string, readonly ModelResponse[], number | "when it was written"]>([
+    ["a job behind the command, then another command", [call("shell", { command: `(${LATER}) > /dev/null 2>&1 &` }, "job-1"), NEXT, done, done], "when it was written"],
+    ["a job behind the command, while the model writes its answer", [call("shell", { command: `(${LATER}) > /dev/null 2>&1 &` }, "job-1"), slowly(done), done], "when it was written"],
+    ["a command in the background, then another one", [call("shell", { command: LATER, background: true }, "job-1"), NEXT, done, done], 1],
+    ["a command in the background, while the model writes its answer", [call("shell", { command: LATER, background: true }, "job-1"), slowly(done), done], 1],
+    ["a server in the background that writes nothing", [call("shell", { command: "node -e \"setTimeout(() => {}, 1000)\"", background: true }, "job-1"), NEXT, slowly(done)], 0],
+  ])("what is written when no command runs is a change of the run too: %s", async (_name, script, reminders) => {
+    const run = await runChat(script, ["start it"]);
+    expect(run.code).toBe(0);
+    const isWritten = existsSync(path.join(run.workspace, "answer.py"));
+    expect(run.provider.reminders()).toHaveLength(reminders === "when it was written" ? Number(isWritten) : reminders);
+    expect(run.record?.content).toBe("Done.");
+  });
+
+  const folderWith = (files: Record<string, string>, isGit: boolean): string => {
+    const folder = mkdtempSync(path.join(tmpdir(), "omega-state-"));
+    dirs.push(folder);
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(folder, name)), { recursive: true });
+      writeFileSync(path.join(folder, name), text);
+    }
+    if (isGit) execFileSync("git", ["-C", folder, "init", "-q"]);
+    return folder;
+  };
+
+  it.each([true, false])("the state of a project is that of its own files (git: %s)", async (isGit) => {
+    const folder = folderWith({ ".gitignore": "ignored.txt\n", "a.js": "1", "src/b.js": "1" }, isGit);
+    const look = projectState(folder);
+    const before = await look();
+    expect(before).toMatch(/^[0-9a-f]{64}$/u);
+    writeFileSync(path.join(folder, "npm-debug.log"), "x");
+    mkdirSync(path.join(folder, ".omega"));
+    writeFileSync(path.join(folder, ".omega", "chat-memory.json"), "{}");
+    if (isGit) writeFileSync(path.join(folder, "ignored.txt"), "x");
+    expect(await look()).toBe(before);
+    writeFileSync(path.join(folder, "src", "b.js"), "22");
+    expect(await look()).not.toBe(before);
+  });
+
+  it("sees a project in a folder that git ignores, and a repository inside the repository", async () => {
+    const outer = folderWith({ ".gitignore": "tmp/\n", "a.js": "1", "tmp/shop/b.js": "1", "inner/lib/c.js": "1" }, true);
+    execFileSync("git", ["-C", path.join(outer, "inner"), "init", "-q"]);
+    for (const [root, file] of [["tmp/shop", "tmp/shop/b.js"], [".", "inner/lib/c.js"]] as const) {
+      const look = projectState(path.join(outer, root));
+      const before = await look();
+      writeFileSync(path.join(outer, file), "22");
+      expect(await look()).not.toBe(before);
+    }
+  });
+
+  it("sees a folder called coverage when git keeps it, and not when a test run left it", async () => {
+    const folder = folderWith({ "src/coverage/index.js": "1" }, true);
+    const look = projectState(folder);
+    execFileSync("git", ["-C", folder, "add", "-A"]);
+    const before = await look();
+    mkdirSync(path.join(folder, "coverage"));
+    writeFileSync(path.join(folder, "coverage", "index.html"), "x");
+    expect(await look()).toBe(before);
+    writeFileSync(path.join(folder, "src", "coverage", "index.js"), "22");
+    expect(await look()).not.toBe(before);
+  });
+
+  it("does not look again at a project that is too large", async () => {
+    const folder = folderWith({ "a.js": "1", "b.js": "1", "c.js": "1" }, false);
+    const look = projectState(folder, 2);
+    expect(await look()).toBeUndefined();
+    rmSync(path.join(folder, "a.js"));
+    rmSync(path.join(folder, "b.js"));
+    expect(await look()).toBeUndefined();
+    expect(await projectState(folder, 2)()).toBeDefined();
+  });
+
+  it("a change after the passing typecheck still gets the reminder", async () => {
+    const files = { "package.json": JSON.stringify({ name: "app", scripts: { typecheck: "node -e \"process.exit(0)\"" } }) };
+    const script = [write(), call("shell", { command: "npm run typecheck" }, "check-1"), write("write-2"), done, done];
+    const run = await runChat(script, ["fix it"], { files });
+    expect(run.code).toBe(0);
+    expect(run.provider.reminders()).toHaveLength(1);
+  });
+
   it("a read-only one-shot in a workdir with tests gets no reminder: the read and the answer are its only requests", async () => {
     const run = await runChat([call("file_read", { path: "test_x.py" }, "read-1"), { content: "The test checks that ANSWER is 42." }], ["what does the test check?"]);
     expect(run.code).toBe(0);
     expect(run.provider.agentRequests).toHaveLength(2);
-    expect(run.provider.agentRequests.flatMap((request) => request.messages).some((message) => message.content === VERIFY_GATE_NUDGE_TEXT)).toBe(false);
+    expect(run.provider.agentRequests.flatMap((request) => request.messages).some((message) => message.content === REMINDER)).toBe(false);
     expect(run.record?.verifyGate).toMatchObject({ verifyGateEvaluations: 1, nudges: 0, overridden: 0 });
   });
 

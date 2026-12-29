@@ -1,6 +1,8 @@
+import type { ModelLimits } from "@omega/core";
 import { VENDOR_PROFILES } from "./backend.js";
 import { OLLAMA_LOCAL_BASE_URL, ollamaHostBaseUrl } from "./ollama-host.js";
 import type { ConnectVendor } from "./store.js";
+import { failureCode } from "../hub/fetch-failure.js";
 
 /**
  * Is a local model server answering, and which models does it have? (TUI-B06, audit FR-02 and FR-04.)
@@ -38,6 +40,12 @@ export interface LocalServerProbeResult {
   readonly models: readonly string[];
   /** The HTTP status, when the server answered. */
   readonly status?: number;
+  /** Nothing listens at the address, or nobody has its name. Without it a server that is not `running` may only be slow. */
+  readonly nobodyThere?: true;
+  /** Context/output limits returned by Ollama `/api/show`, when details were requested. */
+  readonly limits?: Readonly<Record<string, ModelLimits>>;
+  /** Listed models the server says cannot call tools. */
+  readonly withoutTools?: readonly string[];
 }
 
 /** True for the vendors {@link probeLocalServer} can ask. */
@@ -78,9 +86,65 @@ export interface ProbeLocalServerOptions {
   /** Injected for tests; defaults to the global fetch. */
   readonly fetch?: typeof fetch;
   readonly timeoutMs?: number;
+  /** Ask Ollama `/api/show` for per-model context metadata after `/api/tags`. */
+  readonly includeModelDetails?: boolean;
 }
 
 const remembered = new Map<LocalServerVendor, LocalServerProbeResult>();
+
+/** Best-effort Ollama `/api/show` lookup. A server may omit these fields; that leaves registry/family fallback intact. */
+function localListedModelLimits(body: unknown): Readonly<Record<string, ModelLimits>> {
+  if (body === null || typeof body !== "object") return {};
+  const rows = (body as Record<string, unknown>).data;
+  if (!Array.isArray(rows)) return {};
+  const out: Record<string, ModelLimits> = {};
+  for (const row of rows) {
+    if (row === null || typeof row !== "object") continue;
+    const record = row as Record<string, unknown>;
+    const id = record.id;
+    const context = record.context_length ?? record.contextLength ?? record.max_context_length;
+    if (typeof id === "string" && typeof context === "number" && Number.isSafeInteger(context) && context > 0) {
+      out[id] = { contextTokens: { value: context, source: "provider" } };
+    }
+  }
+  return out;
+}
+
+async function ollamaModelLimits(
+  origin: string,
+  models: readonly string[],
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<Readonly<Record<string, ModelLimits>>> {
+  const out: Record<string, ModelLimits> = {};
+  for (const model of models.slice(0, 100)) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, 2000));
+    try {
+      const response = await fetchImpl(`${origin}/api/show`, {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify({ name: model }),
+        signal: controller.signal
+      });
+      if (!response.ok) continue;
+      const body = await response.json() as unknown;
+      if (body === null || typeof body !== "object") continue;
+      const record = body as Record<string, unknown>;
+      const modelInfo = record.model_info;
+      const info = modelInfo !== null && typeof modelInfo === "object" ? modelInfo as Record<string, unknown> : {};
+      const context = Object.entries(info).find(([key, value]) => /(?:context_length|max_position_embeddings|max_seq_len)$/iu.test(key) && typeof value === "number" && Number.isSafeInteger(value) && value > 0)?.[1];
+      if (typeof context === "number") {
+        out[model] = { contextTokens: { value: context, source: "provider" } };
+      }
+    } catch {
+      // Details are optional; keep the model list even when one show request fails.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return out;
+}
 
 /**
  * Ask a local server for its models. Never throws: a refused connection, a timeout or a malformed answer is a
@@ -95,16 +159,31 @@ export async function probeLocalServer(vendor: LocalServerVendor, options: Probe
   try {
     const response = await doFetch(url, { method: "GET", headers: { accept: "application/json" }, signal: controller.signal });
     let models: readonly string[] | undefined;
+    let withoutTools: readonly string[] = [];
+    let body: unknown;
     if (response.ok) {
       try {
-        models = localServerModelIds(vendor, await response.json());
+        body = await response.json();
+        models = localServerModelIds(vendor, body);
+        withoutTools = modelsWithoutTools(body);
       } catch {
         models = undefined;
       }
     }
-    result = { vendor, origin, url, running: true, listed: models !== undefined, models: models ?? [], status: response.status };
-  } catch {
-    result = { vendor, origin, url, running: false, listed: false, models: [] };
+    const listed = models !== undefined;
+    const limits = listed && vendor === "ollama" && options.includeModelDetails === true
+      ? await ollamaModelLimits(origin, models ?? [], doFetch, options.timeoutMs ?? LOCAL_SERVER_PROBE_TIMEOUT_MS)
+      : listed && vendor === "lmstudio"
+        ? localListedModelLimits(body)
+        : undefined;
+    result = {
+      vendor, origin, url, running: true, listed, models: models ?? [], status: response.status,
+      ...(limits !== undefined && Object.keys(limits).length > 0 ? { limits } : {}),
+      ...(withoutTools.length > 0 ? { withoutTools } : {})
+    };
+  } catch (error) {
+    const nobodyThere = ["ECONNREFUSED", "ENOTFOUND"].includes(failureCode(error) ?? "");
+    result = { vendor, origin, url, running: false, listed: false, models: [], ...(nobodyThere ? { nobodyThere } : {}) };
   } finally {
     clearTimeout(timer);
   }
@@ -128,16 +207,16 @@ export function isNonChatLocalModel(modelId: string): boolean {
 
 /**
  * Pick the best default chat model from an installed local-server list: prefer `preferred` when installed,
- * otherwise the first chat-capable model (skipping safety classifiers like `llama-guard*` and embedding models),
+ * otherwise the first chat-capable model (skipping safety classifiers like `llama-guard*`, embedding models and, when it can, `withoutTools`),
  * falling back to `models[0]` only when every installed model is non-chat.
  */
-export function bestLocalServerDefaultModel(models: readonly string[], preferred?: string): string | undefined {
+export function bestLocalServerDefaultModel(models: readonly string[], preferred?: string, withoutTools: readonly string[] = []): string | undefined {
   if (models.length === 0) return undefined;
   if (preferred !== undefined) {
     const exact = installedModelMatch(models, preferred);
     if (exact !== undefined) return exact;
   }
-  return models.find((id) => !isNonChatLocalModel(id)) ?? models[0];
+  return models.find((id) => !isNonChatLocalModel(id) && !withoutTools.includes(id)) ?? models.find((id) => !isNonChatLocalModel(id)) ?? models[0];
 }
 
 /**
@@ -147,7 +226,7 @@ export function bestLocalServerDefaultModel(models: readonly string[], preferred
 export function rememberedLocalServerModels(vendor: string, preferred?: string): readonly string[] | undefined {
   const probe = rememberedLocalServerProbe(vendor);
   if (probe === undefined || !probe.running || !probe.listed || probe.models.length === 0) return undefined;
-  const first = bestLocalServerDefaultModel(probe.models, preferred);
+  const first = bestLocalServerDefaultModel(probe.models, preferred, probe.withoutTools);
   return first === undefined ? probe.models : [first, ...probe.models.filter((id) => id !== first)];
 }
 
@@ -173,9 +252,9 @@ const START_HINT: Readonly<Record<LocalServerVendor, string>> = {
   lmstudio: "start it with `lms server start`"
 };
 
-/** How to install a model on each server. */
-function installHint(vendor: LocalServerVendor, model: string): string {
-  return vendor === "ollama" ? `run \`ollama pull ${model}\`` : "download a model in LM Studio";
+/** How to install a model on each server; `note` says why that one, when nobody asked for it. */
+function installHint(vendor: LocalServerVendor, model: string, note?: string): string {
+  return vendor === "ollama" ? `run \`ollama pull ${wordToCopy(model, "MODEL")}\`${note !== undefined ? ` (${note})` : ""}` : "download a model in LM Studio";
 }
 
 /** The vendor's display label (`Ollama (local)`). */
@@ -228,9 +307,10 @@ export function chooseLocalServerModel(
     return { ok: true, model: fallback };
   }
   if (probe.models.length === 0) {
+    const suggested = requested?.trim() ? { model: fallback, note: undefined } : suggestedOllamaModel(probe.origin);
     return {
       ok: false,
-      reason: `${label} is running at ${probe.origin} but has no models installed: ${installHint(probe.vendor, fallback)}, then ${again}.`
+      reason: `${label} is running at ${probe.origin} but has no models installed: ${installHint(probe.vendor, suggested.model, suggested.note)}, then ${again}.`
     };
   }
   if (requested !== undefined && requested.trim().length > 0) {
@@ -244,7 +324,7 @@ export function chooseLocalServerModel(
   }
   return {
     ok: true,
-    model: bestLocalServerDefaultModel(probe.models, VENDOR_PROFILES[probe.vendor].defaultModel) ?? probe.models[0]!
+    model: bestLocalServerDefaultModel(probe.models, VENDOR_PROFILES[probe.vendor].defaultModel, probe.withoutTools) ?? probe.models[0]!
   };
 }
 
@@ -275,3 +355,25 @@ export function withProbedLocalServers<T extends LocalServerOptionShape>(options
       : { ...option, configured: true, defaultModel: installed[0]!, serverStatus };
   });
 }
+
+/** The models an Ollama `/api/tags` body lists with their capabilities and without `tools`; an older server lists none. */
+function modelsWithoutTools(body: unknown): readonly string[] {
+  const rows = (body as { readonly models?: unknown } | null)?.models;
+  return (Array.isArray(rows) ? rows : []).flatMap((row: { readonly name?: unknown; readonly capabilities?: unknown } | null) =>
+    typeof row?.name === "string" && Array.isArray(row.capabilities) && !row.capabilities.includes("tools") ? [row.name.trim()] : []);
+}
+
+/**
+ * The model a running local server answers with when nobody named one: the same choice `omega setup` makes. Undefined
+ * for a hosted vendor, and for a server that is not running or has no model, where the vendor's default stays and the
+ * failed turn says what to start or download.
+ */
+export async function installedLocalDefaultModel(vendor: ConnectVendor, options: ProbeLocalServerOptions): Promise<string | undefined> {
+  if (!isLocalServerVendor(vendor)) return undefined;
+  const { env, fetch: fetchImpl } = options;
+  const probe = await probeLocalServer(vendor, { ...(env !== undefined ? { env } : {}), ...(fetchImpl !== undefined ? { fetch: fetchImpl } : {}) });
+  const choice = probe.models.length > 0 ? chooseLocalServerModel(probe, undefined, "") : undefined;
+  return choice?.ok === true ? choice.model : undefined;
+}
+import { suggestedOllamaModel } from "./ollama-model-suggestion.js";
+import { wordToCopy } from "../copy-line.js";

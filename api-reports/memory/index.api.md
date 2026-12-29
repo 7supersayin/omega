@@ -2455,14 +2455,14 @@ export interface CogneeCompatOptions {
 
 // @public
 export interface CogneePruneResult {
-    // (undocumented)
-    readonly cryptographicErasure: true;
+    readonly cryptographicErasure: boolean;
     // (undocumented)
     readonly datasetName: string;
-    // (undocumented)
     readonly erasedCount: number;
     // (undocumented)
     readonly protocol: typeof OMEGA_COGNEE_COMPAT_PROTOCOL;
+    readonly unfinished?: readonly MemoryErasureUnfinished[];
+    readonly verified?: boolean;
 }
 
 // @public
@@ -4246,10 +4246,10 @@ export const DEFAULT_FUSION_TIES: FusionTieRule;
 export const DEFAULT_GEMINI_EMBEDDING_MODEL = "gemini-embedding-001";
 
 // @public
-export const DEFAULT_GEMINI_MULTIMODAL_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MULTIMODAL_MODEL = "gemini-3.5-flash-lite";
 
 // @public
-export const DEFAULT_GEMINI_VISUAL_RERANK_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_VISUAL_RERANK_MODEL = "gemini-3.5-flash-lite";
 
 // @public
 export const DEFAULT_GRAPH_DEPTH = 2;
@@ -4661,6 +4661,7 @@ export interface DreamCycleOptions {
     readonly minClusterSize?: number;
     readonly minSessionsForLesson?: number;
     readonly now?: () => string;
+    readonly requireUndo?: boolean;
     readonly scope?: MemoryScope;
     readonly signals?: ReadonlyMap<string, ReconciliationSignal>;
     readonly stateDir?: string;
@@ -4773,7 +4774,7 @@ export class DreamingError extends Error {
 }
 
 // @public
-export type DreamingErrorCode = "DREAM_LOCKED" | "DREAM_RECEIPT_NOT_FOUND" | "DREAM_ALREADY_ROLLED_BACK" | "DREAM_NOT_REVERSIBLE" | "DREAM_INVALID_SCHEDULE" | "DREAM_INVALID_OPTIONS" | "DREAM_ROLLBACK_FAILED";
+export type DreamingErrorCode = "DREAM_LOCKED" | "DREAM_RECEIPT_NOT_FOUND" | "DREAM_ALREADY_ROLLED_BACK" | "DREAM_NOT_REVERSIBLE" | "DREAM_UNDO_TOO_LARGE" | "DREAM_INVALID_SCHEDULE" | "DREAM_INVALID_OPTIONS" | "DREAM_ROLLBACK_FAILED";
 
 // @public
 export interface DreamMetrics {
@@ -4969,7 +4970,11 @@ interface DreamRollbackStorePatch {
         readonly userId?: string;
     };
     // (undocumented)
+    readonly deleteAfterSha256?: Readonly<Record<string, string>>;
+    // (undocumented)
     readonly deleteIds: readonly string[];
+    // (undocumented)
+    readonly erasuresOfDream?: Readonly<Record<string, number>>;
     // (undocumented)
     readonly restorePurged: readonly MemoryRecord[];
     // (undocumented)
@@ -5333,6 +5338,12 @@ export interface EntityHubSummary {
 export function erasedRecordPlace(store: unknown, id: string): ErasureIdentity | undefined;
 
 // @public
+export function eraseOwnedMemories(store: MemoryStore, identity: MemoryScopeIdentity, select: readonly string[] | ((record: MemoryRecord) => boolean), options?: {
+    readonly remote?: boolean;
+    readonly copyLeft?: MemoryCopyLeft;
+}): Promise<OwnedMemoryErasure[]>;
+
+// @public
 export function eraseRegisteredRemoteMirrors(store: MemoryStore, input: {
     readonly recordId: string;
     readonly tenantId?: string;
@@ -5458,6 +5469,9 @@ export type EventTimeGranularity = "day" | "week" | "month" | "year";
 
 // @public
 export type EventTimeResolution = "off" | "annotate" | "phrase-only";
+
+// @internal
+export function everyPlaybookMadeOf(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
 
 // @public
 export function evictDecayedMemories(store: MemoryStore, options?: DecayEvictionOptions): Promise<DecayEvictionResult>;
@@ -6110,7 +6124,7 @@ export class FileDreamReceiptStore implements DreamReceiptStore {
     save(receipt: DreamReceipt): Promise<void>;
 }
 
-// @public (undocumented)
+// @public
 export interface FileDreamReceiptStoreOptions {
     readonly key?: string | Uint8Array;
     readonly keyFile?: string;
@@ -6238,7 +6252,7 @@ export interface FileMemoryStore extends MemoryTombstoneStore {
 }
 
 // @public
-export interface FileMemoryStoreOptions extends MemoryStoreEmbeddingOptions {
+export interface FileMemoryStoreOptions extends MemoryStoreEmbeddingOptions, MemoryAutomaticRecordOptions {
     readonly encryption?: FileMemoryEncryption;
     readonly migratePlaintext?: boolean;
 }
@@ -6925,6 +6939,9 @@ export function hasCalendarWeakJointAnswerSubjectSupport(question: string, selec
 // @public
 export function hashCanonical(value: unknown): string;
 
+// @internal
+export function hasItsTasks(playbook: MemoryRecord, stored: readonly MemoryRecord[]): boolean;
+
 // @public
 export function hasJointAnswerSubjectSupport(question: string, selectedMemories: readonly string[]): boolean;
 
@@ -7390,7 +7407,7 @@ export class InMemoryMemoryConsolidationRollbackApplyStore implements MemoryCons
     save(result: MemoryConsolidationRollbackApplyResult): Promise<MemoryConsolidationRollbackApplyResult>;
 }
 
-// @public (undocumented)
+// @public
 export class InMemoryMemoryStore implements MemoryConnector, MemoryPortableStateImporter {
     // (undocumented)
     [MEMORY_APPLY_DREAM_ROLLBACK_SYMBOL](patch: DreamRollbackStorePatch): Promise<{
@@ -7549,11 +7566,17 @@ export function isMemoryVectorSource(value: unknown): value is MemoryVectorSourc
 // @public
 export function isMultimodalEmbedder(embedder: MemoryEmbedder | undefined): embedder is MultimodalEmbedder;
 
+// @internal
+export function isNamelessPlaybook(record: MemoryRecord): boolean;
+
 // @public
 export function isoToUtcDayNumber(iso: string): number | undefined;
 
 // @public
 export function isPlanCapableFactResolveExtractor(extractor: FactResolveExtractor): boolean;
+
+// @internal (undocumented)
+export function isPlaybook(record: MemoryRecord): boolean;
 
 // @public
 export function isPromotionBlastRadiusScope(value: unknown): value is PromotionBlastRadiusScope;
@@ -9035,6 +9058,7 @@ export interface MediaVaultCascadeEraseResult {
     readonly erasedArtifactRefs: readonly string[];
     // (undocumented)
     readonly retainedArtifactRefs: readonly string[];
+    readonly unerasedArtifactRefs?: readonly string[];
 }
 
 // @public
@@ -9499,6 +9523,12 @@ export interface MemoryAssociationExplanation {
 
 // @public
 export function memoryAuditedDeleteCall(options: MemoryDeleteOptions | undefined, tenancy?: MemoryTenancy, id?: unknown): MemoryDeleteCall;
+
+// @public
+export interface MemoryAutomaticRecordOptions {
+    readonly automaticRecordLimit?: number;
+    readonly automaticRecordLogText?: boolean;
+}
 
 // @public
 export type MemoryBackendForTenant = (tenant: string) => OmegaMemoryBackend | Promise<OmegaMemoryBackend>;
@@ -11201,6 +11231,13 @@ export interface MemoryConversationTurn {
 }
 
 // @public
+export type MemoryCopyLeft = (erased: {
+    readonly id: string;
+    readonly content?: string;
+    readonly owner: MemoryScopeIdentity;
+}) => string | undefined | Promise<string | undefined>;
+
+// @public
 export interface MemoryCoveragePlan {
     readonly facets?: readonly MemoryQueryFacet[];
     readonly poolSize: number;
@@ -11382,6 +11419,11 @@ export interface MemoryDeletionReceipt {
     // (undocumented)
     readonly tombstonesErased?: number;
     readonly verified: boolean;
+}
+
+// @public (undocumented)
+export interface MemoryDeletionReceipt {
+    readonly summariesErased?: number;
 }
 
 // @public
@@ -11657,6 +11699,14 @@ export function memoryErasedDigester(dataKey: Buffer | undefined): MemoryErasedD
 
 // @public
 export type MemoryErasedDigestField = "beforeSha256" | "afterSha256" | "metadataSha256" | "payloadSha256" | "actorAgentIdSha256" | "actorUserIdSha256" | "contentSha256" | "fingerprint";
+
+// @public
+export interface MemoryErasureUnfinished {
+    readonly reason: string;
+    readonly recordDeleted: boolean;
+    // (undocumented)
+    readonly recordId: string;
+}
 
 // @public
 export interface MemoryEvalCorpusItem {
@@ -13304,7 +13354,9 @@ export interface MemoryPolicy {
 
 // @public (undocumented)
 export interface MemoryPolicy {
+    readonly alwaysKinds?: MemoryKind[];
     readonly extractionModel?: string;
+    readonly recallPlacement?: "system" | "turn";
 }
 
 // @public
@@ -16274,7 +16326,6 @@ export interface MultimodalEmbeddingInput {
 
 // @public
 export interface MultimodalErasureReceipt {
-    // (undocumented)
     readonly allVerified: boolean;
     // (undocumented)
     readonly deletionReceipts: readonly MemoryDeletionReceipt[];
@@ -17213,6 +17264,7 @@ export class OmegaMemoryMcpServer {
 
 // @public
 export interface OmegaMemoryMcpServerOptions {
+    readonly copyLeft?: MemoryCopyLeft;
     readonly defaultTenant?: LivingTenantBinding;
     readonly maxContentBytes?: number;
     readonly maxHttpBodyBytes?: number;
@@ -17619,6 +17671,19 @@ export interface OutcomeFeedbackEvent {
     readonly recordId: string;
     // (undocumented)
     readonly timestamp?: string;
+}
+
+// @public
+export interface OwnedMemoryErasure {
+    readonly erased: boolean;
+    readonly reason?: string;
+    readonly recordDeleted: boolean;
+    // (undocumented)
+    readonly recordId: string;
+    // (undocumented)
+    readonly remoteDetail?: string;
+    readonly remoteResidual?: boolean;
+    readonly verified: boolean;
 }
 
 // @public
@@ -18214,6 +18279,12 @@ export interface PlaybookLifecycleSweepResult {
     // (undocumented)
     readonly protocol: typeof OMEGA_LIVING_OUTCOME_FEEDBACK_PROTOCOL;
 }
+
+// @internal
+export function playbooksMadeOf(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
+
+// @internal
+export function playbooksOfUsers(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
 
 // @public
 export interface PlaybookUtilityMetrics {
@@ -19222,6 +19293,9 @@ export interface RemoteMemoryMirror {
     // (undocumented)
     readonly label: string;
 }
+
+// @internal
+export function remoteMemoryMirrorCount(store: MemoryStore): number;
 
 // @public
 export interface RemoteMemoryMirrorErasureResult {
@@ -20845,12 +20919,12 @@ export interface SupermemoryForgetInput {
 export interface SupermemoryForgetResult {
     // (undocumented)
     readonly containerTag: string;
-    // (undocumented)
-    readonly cryptographicErasure: true;
-    // (undocumented)
+    readonly cryptographicErasure: boolean;
     readonly erased: boolean;
-    // (undocumented)
     readonly erasedCount: number;
+    readonly reason?: string;
+    readonly unfinished?: readonly MemoryErasureUnfinished[];
+    readonly verified?: boolean;
 }
 
 // @public
@@ -21850,6 +21924,11 @@ export interface VerifiableDeleteOptions {
     readonly requestedBy?: string;
     readonly verifyAttempts?: number;
     readonly verifyRetryDelayMs?: number;
+}
+
+// @public (undocumented)
+export interface VerifiableDeleteOptions {
+    readonly keepSummaryIds?: readonly string[];
 }
 
 // @public

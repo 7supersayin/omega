@@ -9,6 +9,7 @@
  * chat tool-runtime + MCP-bridged `server_tool` names). Any UNMAPPED name still cleans up via
  * `titleizeToolName` (de-underscore + Title Case) — never bare `snake_case`.
  */
+import { partHiddenFirst } from "../terminal-text-sanitizer.js";
 
 /** Canonical runtime tool name → human label. Aliases collapse to the same verb (Read/Write/Edit/…). */
 const TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
@@ -76,6 +77,7 @@ const TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   framework_status: "System status",
   request_background_merge: "Merge background work",
   run_society: "Run agents",
+  run_orchestration_script: "Run a script with agents",
   society_run: "Run agents",
   spawn_society: "Run agents",
   society_status: "Agent status",
@@ -103,7 +105,7 @@ const SALIENT_KEYS: readonly string[] = [
   "selector", "ref",
   "text", "key",
   "name", "prompt",
-  "task", "goal", "objective", "question", "topic", "title", "description", "message", "instruction", "input",
+  "task", "goal", "objective", "fact", "question", "topic", "title", "description", "message", "instruction", "input",
   "id"
 ];
 
@@ -149,11 +151,11 @@ function scalarFieldSummary(obj: Record<string, unknown>): string {
   return parts.join(" ");
 }
 
-function asString(v: unknown): string | undefined {
+export function asString(v: unknown): string | undefined {
   return typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined;
 }
 
-function cap(s: string, max: number): string {
+export function cap(s: string, max: number): string {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 }
@@ -164,7 +166,7 @@ export function salientToolDetail(args: unknown, max = 60): string {
     const serialized = parseSerializedArgs(args);
     if (serialized !== undefined) return salientToolDetail(serialized, max);
     const leading = leadingSerializedValue(args);
-    return cap(leading ?? args, max);
+    return cap(leading ?? partHiddenFirst(args), max);
   }
   if (typeof args !== "object") return cap(String(args), max);
 
@@ -181,49 +183,6 @@ export function salientToolDetail(args: unknown, max = 60): string {
   }
   // Unrecognized shape → its scalar fields, never braces and quoted keys.
   return Array.isArray(args) ? "" : cap(scalarFieldSummary(obj), max);
-}
-
-/**
- * Tool-call-aware detail for the live card header. `find_files` and `glob` need both the
- * pattern and search root to distinguish calls such as `{name:"*.ts", path:"."}` and
- * `{name:"*.tsx", path:"."}`; the generic priority intentionally picks only one field.
- *
- * Keep this exception local to those two tools. Every other tool retains
- * `salientToolDetail`'s established command/query/url/pattern/path priority. Find-shaped
- * calls also never fall back to a raw JSON object in the terminal.
- */
-export function salientToolCallDetail(toolName: string, args: unknown, max = 60): string {
-  const normalizedName = toolName.trim().toLowerCase();
-  if (normalizedName !== "find_files" && normalizedName !== "glob") {
-    return salientToolDetail(args, max);
-  }
-
-  let findArgs = args;
-  if (typeof args === "string") {
-    try {
-      findArgs = JSON.parse(args) as unknown;
-    } catch {
-      // A non-JSON string is already a human-readable glob.
-      return cap(args, max);
-    }
-  }
-  if (typeof findArgs !== "object" || findArgs === null || Array.isArray(findArgs)) return "";
-
-  const obj = findArgs as Record<string, unknown>;
-  const pattern = asString(obj.name) ?? asString(obj.pattern) ?? asString(obj.glob);
-  const root = asString(obj.path) ?? asString(obj.root);
-  if (pattern !== undefined && root !== undefined) return cap(`${pattern} in ${root}`, max);
-  return cap(pattern ?? root ?? "", max);
-}
-
-/**
- * A delegated member's objective as its card target: the first non-empty line, capped. The objective
- * is the member's whole prompt (parent task context, planning notes, capability lists); measured in
- * the real TUI, a failed member card printed all of it as the card title.
- */
-export function memberObjectiveDetail(objective: string, max = 80): string {
-  const first = objective.split("\n").find((line) => line.trim().length > 0) ?? "";
-  return cap(first, max);
 }
 
 /** Title-case a raw snake/kebab tool name as a safe fallback: `custom_thing` → `Custom Thing`. */
@@ -259,4 +218,24 @@ export function toolDisplayName(raw: string | undefined): string {
     return action.length > 0 ? `Browser: ${action}` : "Browser";
   }
   return titleizeToolName(raw);
+}
+
+/** Collapses runs of identical consecutive lines (`cp: ...` x13 -> 1 line + `(12 more like it)`). */
+export function withoutRepeats(text: string): string {
+  const lines = text.split("\n");
+  if (lines.length < 3) return text;
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i]!;
+    let end = i + 1;
+    if (line.trim() !== "") {
+      while (end < lines.length && lines[end] === line) end += 1;
+    }
+    out.push(line);
+    const extra = end - i - 1;
+    if (extra >= 2) out.push(`(${extra} more like it)`);
+    else if (extra === 1) out.push(line);
+    i = end;
+  }
+  return out.join("\n");
 }

@@ -11,6 +11,7 @@
 // recoveries of its deployment hold, and a thread a live start has reserved is busy. Run graphs and lineage are run-store rows
 // (written by fork and thread copy) and go in the same transaction; the caller removes only the local policy rows after the commit.
 
+import { ownField } from "../own-fields.js";
 import type { RuntimeIdentity } from "../store/revision-ownership.js";
 import type { StudioRunLink, StudioThreadRow } from "../threads/thread-store.js";
 import { linkFromRow, threadFromRow } from "../threads/thread-store.js";
@@ -67,6 +68,7 @@ export interface RunDeleteFacts {
   readonly dependents: readonly unknown[];
 }
 
+const field = (value: unknown, key: string): unknown => (typeof value === "object" && value !== null ? ownField(value, key) : undefined);
 const json = (text: unknown): unknown => {
   if (typeof text !== "string") return undefined;
   try { return JSON.parse(text) as unknown; } catch { return undefined; }
@@ -115,6 +117,7 @@ export async function deleteRunRows(sql: Transact, runIds: readonly string[], ke
   if (!keepNotices) await sql("DELETE FROM studio_run_notices WHERE run_id = ANY($1::text[])", [ids]);
   await sql("DELETE FROM studio_run_webhooks WHERE run_id = ANY($1::text[])", [ids]);
   await sql("DELETE FROM studio_run_policies WHERE run_id = ANY($1::text[])", [ids]);
+  // Its earlier checkpoints (studio_run_checkpoints) go with the row they belong to.
   await sql("DELETE FROM studio_runs WHERE id = ANY($1::text[])", [ids]);
   await sql("DELETE FROM studio_run_links WHERE run_id = ANY($1::text[])", [ids]);
   // A fork and a thread copy write each run's graph and lineage in the run store (postgres-run-lineage.ts): they go with the run.
@@ -218,16 +221,19 @@ export class PostgresStudioRunDeletion {
       const linkRow = (await sql("SELECT * FROM studio_run_links WHERE run_id = $1 FOR UPDATE", [runId])).rows[0];
       const link = linkRow === undefined ? undefined : linkFromRow(linkRow);
       const core = (await coreFacts(sql, [runId])).get(runId);
-      const dependents = (await sql("SELECT input_json FROM studio_runs WHERE (input_json::jsonb #>> '{input,chat,after}') = $1", [runId])).rows
-        .map((dependent) => json(dependent.input_json));
+      // Parsed here: the database's JSON functions refuse a text that holds a NUL or half of an emoji.
+      const dependents = (await sql("SELECT input_json FROM studio_runs WHERE strpos(input_json, $1) > 0", [runId])).rows
+        .map((dependent) => json(dependent.input_json)).filter((input) => ["input", "chat", "after"].reduce(field, input) === runId);
       input.check({ run: row === undefined ? undefined : runFacts(row), core, link, dependents });
       // Withdraw what still waits, and keep every withdrawal event with the link its run had: a stream that reconnects
       // after the delete still sees the pause end under its thread.
       await lockInterruptRun(sql, runId);
       await withdrawRows(sql, runId, new Set(), at);
-      await sql(`UPDATE studio_interrupt_events SET row_json = (row_json::jsonb || jsonb_build_object('deletedLink', $2::jsonb))::text
-        WHERE kind = 'interrupt.withdrawn' AND interrupt_id IN (SELECT id FROM studio_interrupts WHERE run_id = $1)`,
-      [runId, JSON.stringify({ threadId: link?.threadId ?? null, entryId: link?.entryId ?? null })]);
+      const deletedLink = { threadId: link?.threadId ?? null, entryId: link?.entryId ?? null };
+      for (const event of (await sql(`SELECT seq, row_json FROM studio_interrupt_events
+        WHERE kind = 'interrupt.withdrawn' AND interrupt_id IN (SELECT id FROM studio_interrupts WHERE run_id = $1)`, [runId])).rows) {
+        await sql("UPDATE studio_interrupt_events SET row_json = $1 WHERE seq = $2", [JSON.stringify({ ...JSON.parse(String(event.row_json)) as object, deletedLink }), event.seq]);
+      }
       await deleteRunRows(sql, [runId], true);
       return { link };
     });

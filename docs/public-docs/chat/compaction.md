@@ -9,7 +9,7 @@ The Omega Agents fold returns its summary the same way, as a user message under 
 
 ## Before you start
 
-Open a new or saved session in `omega chat`. See [Sessions and context](sessions-and-context.md) for how to resume by title or ID.
+Open a new or [saved session](sessions-and-context.md) in `omega chat`.
 
 ## Steps
 
@@ -17,12 +17,12 @@ Open a new or saved session in `omega chat`. See [Sessions and context](sessions
 
 Run `/compact --dry-run` to see how many turns would be folded and kept, without making a model call. Run `/compact` to adopt a summary. Use `--keep-recent <n>` to keep the last n turns whole, tool results included.
 
-Interactive chat checks pressure after a turn in both the full-screen interface and line mode. Crossing 70% of the context window shows a forecast without a model call. At 90%, chat tries a fold once older turns can be folded safely. When both thresholds are crossed in one turn, the fold takes precedence over the forecast. Falling below 90% re-arms the fold; below 70%, the forecast. See [what the percentage measures](sessions-and-context.md#read-the-pressure-percentage). Later overflow drops the oldest messages, an adopted summary included, behind an `[EARLIER IN THIS TASK]` note ([details](sessions-and-context.md#when-old-messages-drop)).
+Interactive chat checks pressure after a turn in both the full-screen interface and line mode. Crossing 70% of the context window shows a forecast without a model call. At 90%, chat tries a fold once older turns can be folded safely. When both thresholds are crossed in one turn, the fold takes precedence over the forecast. Falling below 90% re-arms the fold; below 70%, the forecast. See [what the percentage measures](sessions-and-context-details.md#read-the-pressure-percentage). Later overflow drops the oldest messages, except an adopted summary, behind an `[EARLIER IN THIS TASK]` note ([details](sessions-and-context.md#when-old-messages-drop)).
 
 
 ### Set the automatic fold preference
 
-Automatic folds are on by default. Use `/compact --auto off` to save an opt-out, or launch `omega chat --no-auto-compact` to skip automatic folds for that invocation. Use `/compact --auto on` to save an opt-in. A preferences file that cannot be read or parsed keeps automatic folds off. Chat does not read `OMEGA_TUI_AUTO_COMPACT`.
+Automatic folds are on by default. Use `/compact --auto off` to save an opt-out, or launch `omega chat --no-auto-compact` to skip them for that invocation. Use `/compact --auto on` to save an opt-in. A preferences file that cannot be read or parsed keeps automatic folds off. Chat does not read `OMEGA_TUI_AUTO_COMPACT`.
 
 When automatic folds are off, line mode prints no forecast, 90% prompt or `autoCompaction` JSON record. The full-screen prompt at 90% names `/compact` and `/compact --auto on`. With `--no-auto-compact`, it explains that the saved setting applies to launches without the flag. When a fold runs automatically, its notice says `your saved opt-in` only for an explicit opt-in.
 
@@ -46,19 +46,19 @@ Add a heading named `Compact instructions` to a project instruction file listed 
 
 The [session walkthrough](sessions-and-context.md#smallest-working-example) shows a dry run on the echo backend. Its receipt reports `modelSummaryCall=false` and has no boundary or summary usage.
 
-Text output names the turns folded and kept, the size before and after, and `/history`. With `--json`, a completed fold reports a `context.compacted` boundary with `estTokensBefore` and `estTokensAfter`, and `summaryUsage` counts the summary tokens. An automatic fold's usage counts toward `/cost`, `/status`, `--token-budget` and `--cost-budget-usd`; manual usage stays outside them.
+Text output names the turns folded and kept, the size before and after, and `/history`. With `--json`, a completed fold reports a `context.compacted` boundary with `estTokensBefore` and `estTokensAfter`, and `summaryUsage` counts the summary tokens. A fold's usage, automatic or manual, counts toward `/cost`, `/status`, `--token-budget`, `--cost-budget-usd` and `--max-budget-usd`.
 
 ## If something goes wrong
 
-- A summary helper receives older turns as one transcript message, with no tools or handoffs. Chat refuses without a model call if the selected turns contain image, audio or file parts, if the active provider changed, or if the prompt and reserved output do not fit. It asks for a summary half their size. Output is capped at the lowest of 4,096 tokens, a quarter of the context window and the provider’s output limit.
-- Manual `/compact` runs the summary with the chat agent’s instructions. Automatic compaction uses built-in instructions and no memory recall. Before either request, chat masks the known credential values that provider dispatch masks in tool, system and developer text.
+- Without a [cache fork](../reference/configuration.md), a summary helper gets older turns as one transcript, without tools or handoffs. Chat refuses without a model call if the selected turns contain image, audio or file parts, the active provider changed, or the prompt and reserved output do not fit. It asks for a summary half their size. Output is capped at the lowest of 4,096 tokens, a quarter of the context window and the provider’s output limit. A service that takes no output limit, such as a ChatGPT sign-in, gets none.
+- Manual `/compact` runs the summary with the chat agent’s instructions. Automatic helpers use built-in instructions and no memory recall. Before either request, chat masks the known credential values that provider dispatch masks in tool, system and developer text.
 - A cutoff, empty summary or conflicting history rewrite prevents adoption. A fold keeps the turns if the summary would not shrink the transcript (usage, no boundary), or under 197 tokens (no call).
 
 <details><summary>Source</summary>
 
-Pressure, framing and re-arming: `packages/cli/src/chat/auto-compaction.ts:8-16`, `packages/cli/src/chat/auto-compaction.ts:39-65`. Reading and saving the preference: `packages/cli/src/chat/auto-compaction.ts:104-156`; wording of the notices: `packages/cli/src/chat/auto-compaction.ts:167-199`. The receipt reads the saved preference under the launch override: `packages/cli/src/chat/slash-command-composition.ts:1659-1669`. Line-mode dispatch: `packages/cli/src/chat-command.ts:2856-2894`; full-screen policy and notices: `packages/cli/src/chat/tui/live-controller.ts:4011-4057`.
+Pressure, framing and re-arming: `packages/cli/src/chat/auto-compaction.ts:9-17`, `packages/cli/src/chat/auto-compaction.ts:40-66`. Reading and saving the preference: `packages/cli/src/chat/auto-compaction.ts:105-157`; wording of the notices: `packages/cli/src/chat/auto-compaction.ts:173-205`. The receipt reads the saved preference under the launch override: `packages/cli/src/chat/slash-command-composition.ts:1975-1982`. Line-mode dispatch: `packages/cli/src/chat-command.ts:3502-3557`; full-screen policy and notices: `packages/cli/src/chat/tui/live-controller.ts:2280-2364`.
 
-Summary requests, refusal paths, usage and adoption: `packages/cli/src/chat/slash-command-composition.ts:1661-1817`. Summary focus and receipts: `packages/cli/src/chat/compact-surface.ts:705-786`. Credential masking: `packages/core/src/summarizer-transcript-mask.ts:21-49`.
+Summary requests, refusal paths, usage and adoption: `packages/cli/src/chat/slash-command-composition.ts:1983-2249`. On a route that reported prompt-cache use, an automatic fold first resends the session's last request with its reply and one summary request that carries any older turns that request left out; the fork, its checks and when it is skipped: `packages/cli/src/chat/compaction-fork.ts:361-431`; sending it and reading its reply, whose tool calls never run: `packages/cli/src/chat/compaction-fork.ts:449-482`. Summary focus and receipts: `packages/cli/src/chat/compact-surface.ts:719-799`. Credential masking: `packages/core/src/summarizer-transcript-mask.ts:21-49`.
 
 
 </details>

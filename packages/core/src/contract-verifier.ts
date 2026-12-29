@@ -24,7 +24,7 @@ import path from "node:path";
 import { collapseTerminalProgressAndRepeats } from "./salience-output-compressor.js";
 import { ownField } from "./own-fields.js";
 import { withBuiltInToolIdentity } from "./built-in-tool-identity.js";
-import { maskModelRequestForProvider } from "./provider-secret-mask.js";
+import { markRunOutputCap, withoutRefusedRunCap } from "./model-chain-output-cap.js"; import { maskModelRequestForProvider } from "./provider-secret-mask.js";
 import type {
   AgentSpec,
   JsonObject,
@@ -66,7 +66,7 @@ export interface ContractVerificationRequest {
   readonly approveShellProbe?: (call: ToolCall) => Promise<ToolApprovalDecision>;
   /** Maximum tool-use turns allowed for the clean-context verifier. Default 4. */
   readonly maxTurns?: number;
-  /** Per-call maxOutputTokens cap for the verifier. Default 16,384. */
+  /** Per-call maxOutputTokens cap for the verifier. Default 16,384. Left out for a provider that declares it takes no cap. */
   readonly maxOutputTokens?: number;
   /** Overall wall-clock timeout in ms for one verification pass. Default 45,000. */
   readonly timeoutMs?: number;
@@ -239,7 +239,7 @@ export function parseContractVerificationVerdict(rawText: string): {
     return { verdict: "pass", counterexamples: [], summary: text.slice(0, 600) };
   }
   const counterexamples: string[] = [];
-  for (const line of text.split("\n")) {
+  for (const line of text.split(/[\n\r\u2028\u2029]+/u)) { // every line end that `.` below stops at
     const m = /^\s*(?:[-*]\s*)?COUNTEREXAMPLE\s*:\s*(.+)$/iu.exec(line);
     if (m !== null && m[1]!.trim().length > 0) {
       counterexamples.push(m[1]!.trim());
@@ -247,7 +247,7 @@ export function parseContractVerificationVerdict(rawText: string): {
   }
   if (counterexamples.length === 0) {
     // Require concrete evidence to send the solver back; without a concrete flaw, abstain rather than nag.
-    const flawMatch = /^\s*(?:[-*]\s*)?(?:FLAW|DEFECT|FAILURE|ISSUE)\s*:\s*(.+)$/imu.exec(text);
+    const flawMatch = /(?:FLAW|DEFECT|FAILURE|ISSUE)(?<=^\s*(?:[-*]\s*)?(?:FLAW|DEFECT|FAILURE|ISSUE))\s*:\s*(.+)$/imu.exec(text);
     if (flawMatch !== null && flawMatch[1]!.trim().length > 0) {
       counterexamples.push(flawMatch[1]!.trim());
     } else {
@@ -286,6 +286,7 @@ export function buildContractRepairPrompt(
 }
 
 function clipOutput(text: string): string {
+  if (text.length <= MAX_PROBE_OUTPUT_CHARS) return text;
   const collapsed = collapseTerminalProgressAndRepeats(text).text;
   if (collapsed.length <= MAX_PROBE_OUTPUT_CHARS) return collapsed;
   const head = collapsed.slice(0, Math.floor(MAX_PROBE_OUTPUT_CHARS * 0.6));
@@ -527,7 +528,7 @@ export async function runExecutableContractVerification(
         });
       }
       modelCalls += 1;
-      const response = await request.provider.generate(maskModelRequestForProvider({
+      const response = await request.provider.generate(maskModelRequestForProvider(withoutRefusedRunCap(request.provider, markRunOutputCap({
         agent: agentSpec,
         messages,
         // Keep tool schemas constant across turns 0..maxTurns-1 for KV cache; drop tools only on synthesis fallback.
@@ -536,7 +537,7 @@ export async function runExecutableContractVerification(
         promptCache: { key: verifierCacheKey },
         maxOutputTokens,
         signal: controller.signal
-      }));
+      }))));
 
       const rawToolCalls = response.toolCalls ?? [];
       const contentText = typeof response.content === "string"

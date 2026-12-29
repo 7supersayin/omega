@@ -74,7 +74,7 @@ greeter/tsconfig.json
 | File | What it is |
 | --- | --- |
 | `omega.agent.json` | The agent spec: id, instructions, model, tools, memory, sandbox. `omega validate` checks it against the schema |
-| `omega.capabilities.json` | The tools and skills the spec names, so `omega run` can execute the project. The generated tools are stubs that do no real work |
+| `omega.capabilities.json` | The tools and skills the spec names, so `omega run` can execute the project. The generated tools are stubs that do no real work. A tool that will change something, such as `create_ticket`, asks before each call; `omega run` cannot ask, so it refuses the call and names the ways to run it: `--review`, or `approval.mode` `never` here |
 | `omega.eval.json` | A first eval suite: cases and the judges that score them |
 | `omega.workflow.json`, `omega.simulation.json`, `omega.blueprint.json` | A workflow graph, a rehearsal conversation and the builder's graph of the project |
 | `tools.ts`, `skills.ts`, `quickstart.ts` | The same agent from TypeScript: tool stubs, skill manifests and an entry point |
@@ -118,7 +118,7 @@ dist/
 | --- | --- |
 | `.omega/` in the directory a command runs in | What commands write while they run: workflow runs, chat sessions and memory, releases, a sandbox workspace |
 | `~/.omega/` (or `OMEGA_HOME`) | Your credentials from `omega login`, user configuration, caches and the TUI's `chat-input-history.jsonl` (the lines you submit, trimmed, and drafts as typed; some lines are not saved) |
-| `.env` | Keys for a real model and real tools. Ignored by git; `.env.example` lists the names |
+| `.env` | Keys for a real model and real tools. Ignored by git; `.env.example` lists the names. No command reads it by itself: start with `omega --env-file .env dev` |
 
 Chat history and secrets: [see below](project-structure-reference.md#chat-history-is-not-screened-memory).
 
@@ -152,7 +152,7 @@ Docker next-steps and the README start with `docker pull node:22-bookworm`. Othe
 
 <details><summary>Source</summary>
 
-`omega init` builds the local, none, docker and remote policies in `sandboxForInit`, and keeps the brief's own policy for `auto` without model keys (`packages/cli/src/init-command.ts:130-132`, `packages/cli/src/init-command.ts:438-473`, `packages/cli/src/scaffold-sandbox.ts:20-36`). It writes that policy to the spec as it is and creates a root inside the project (`packages/cli/src/scaffold-sandbox.ts:47-63`). `omega run` resolves a relative root against the spec's folder and creates it there when it is missing (`packages/cli/src/run-spec-file.ts:102-119`). The host check and the `Sandbox:` line: `packages/cli/src/init-sandbox-host.ts:43-83`, called at `packages/cli/src/init-command.ts:126-143`; Docker's `userns-remap` and rootless check: `packages/core/src/sandbox-network-host.ts:154-209`; the first-run posture, given the same answer: `packages/cli/src/init-command.ts:145-149` and `packages/core/src/builder.ts:2548-2584`; the `docker pull` command: `packages/cli/src/init-command.ts:221-232`. The start budget of `docker create`: `packages/core/src/sandbox.ts:2155-2161` and `packages/core/src/sandbox.ts:3546-3561`; the container's user: `packages/core/src/sandbox.ts:2333-2346`.
+`omega init` builds the local, none, docker and remote policies in `sandboxForInit`, and keeps the brief's own policy for `auto` without model keys (`packages/cli/src/init-command.ts:130-132`, `packages/cli/src/init-command.ts:438-473`, `packages/cli/src/scaffold-sandbox.ts:20-36`). It writes that policy to the spec as it is and creates a root inside the project (`packages/cli/src/scaffold-sandbox.ts:47-63`). `omega run` resolves a relative root against the spec's folder and creates it there when it is missing (`packages/cli/src/run-spec-file.ts:102-119`). The host check and the `Sandbox:` line: `packages/cli/src/init-sandbox-host.ts:52-92`, called at `packages/cli/src/init-command.ts:126-143`; Docker's `userns-remap` and rootless check: `packages/core/src/sandbox-network-host.ts:157-212`; the first-run posture, given the same answer: `packages/cli/src/init-command.ts:145-149` and `packages/core/src/builder.ts:2550-2586`; the `docker pull` command: `packages/cli/src/init-command.ts:221-232`. The start budget of `docker create`: `packages/core/src/sandbox.ts:2530-2536` and `packages/core/src/sandbox.ts:3927-3942`; the container's user: `packages/core/src/sandbox.ts:2708-2721`.
 
 </details>
 

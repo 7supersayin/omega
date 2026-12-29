@@ -12,7 +12,7 @@
  * decoded summary text; its raw text is the stored text), not a user turn: in the resume repaint, in the
  * picker reload (`loadSessionTranscript`) and in the transcript pager built from it.
  */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -126,8 +126,8 @@ async function resumeNotice(store: InMemoryDurableRunStore, sessionId: string): 
   const c = collector();
   const controller = controllerFor(store, ["--session", sessionId]);
   await controller.start(c.handlers);
-  await vi.waitFor(() => expect(c.messages.some((m) => m.role === "system" && m.text.startsWith("↺ resumed"))).toBe(true), { timeout: 20_000 });
-  const notice = c.messages.find((m) => m.role === "system" && m.text.startsWith("↺ resumed"))!.text;
+  await vi.waitFor(() => expect(c.messages.some((m) => m.role === "system" && m.text.startsWith("Your chat is open again"))).toBe(true), { timeout: 20_000 });
+  const notice = c.messages.find((m) => m.role === "system" && m.text.startsWith("Your chat is open again"))!.text;
   const painted = c.messages.map((m) => `${m.role}:${m.text}`);
   controller.stop();
   await controller.shutdown?.();
@@ -163,7 +163,7 @@ describe("the restored /compact summary is a summary row, not a user turn", () =
     const c = collector();
     const controller = controllerFor(store, ["--session", "s1102-pager"]);
     await controller.start(c.handlers);
-    await vi.waitFor(() => expect(c.messages.some((m) => m.role === "system" && m.text.startsWith("↺ resumed"))).toBe(true), { timeout: 20_000 });
+    await vi.waitFor(() => expect(c.messages.some((m) => m.role === "system" && m.text.startsWith("Your chat is open again"))).toBe(true), { timeout: 20_000 });
     const reloaded = await controller.loadSessionTranscript!("s1102-pager");
     controller.stop();
     await controller.shutdown?.();
@@ -195,7 +195,7 @@ describe("the TUI resume notice counts turns after /compact", () => {
     const store = new InMemoryDurableRunStore();
     await seedSession(store, "s1102-fold", true);
     const { notice, painted } = await resumeNotice(store, "s1102-fold");
-    expect(notice).toBe("↺ resumed s1102-fold — 2 turns restored, 2 summarized.");
+    expect(notice).toBe("Your chat is open again: 2 messages answered, 2 summarized.");
     expect(notice).not.toContain("messages restored");
     // The repaint itself: the summary line, then the two turns the fold kept.
     expect(painted.filter((row) => row.startsWith("user:") || row.startsWith("assistant:"))).toEqual([
@@ -203,17 +203,17 @@ describe("the TUI resume notice counts turns after /compact", () => {
     ]);
   }, 120_000);
 
-  it("/status in the resumed session counts the folded turns, not the summary row", async () => {
+  it("/context in the resumed session counts the folded turns, not the summary row", async () => {
     const store = new InMemoryDurableRunStore();
     await seedSession(store, "s1102-status", true);
     const c = collector();
     const controller = controllerFor(store, ["--session", "s1102-status"]);
     await controller.start(c.handlers);
-    await vi.waitFor(() => expect(c.messages.some((m) => m.role === "system" && m.text.startsWith("↺ resumed"))).toBe(true), { timeout: 20_000 });
-    controller.dispatchSlash!("/status");
-    await vi.waitFor(() => expect(c.messages.some((m) => m.text.includes("turns this session:"))).toBe(true), { timeout: 20_000 });
-    const line = c.messages.map((m) => m.text).join("\n").split("\n").find((row) => row.includes("turns this session:"))!;
-    expect(line.trim()).toMatch(/^turns this session: 4 · /u);
+    await vi.waitFor(() => expect(c.messages.some((m) => m.role === "system" && m.text.startsWith("Your chat is open again"))).toBe(true), { timeout: 20_000 });
+    controller.dispatchSlash!("/context");
+    await vi.waitFor(() => expect(c.messages.some((m) => m.text.includes(" as written"))).toBe(true), { timeout: 20_000 });
+    const line = c.messages.map((m) => m.text).join("\n").split("\n").find((row) => row.includes(" as written"))!;
+    expect(line.trim()).toBe("2 messages as written, and a summary of 2 earlier messages · /history shows it");
     controller.stop();
     await controller.shutdown?.();
   }, 120_000);
@@ -222,7 +222,7 @@ describe("the TUI resume notice counts turns after /compact", () => {
     const store = new InMemoryDurableRunStore();
     await seedSession(store, "s1102-plain", false);
     const { notice } = await resumeNotice(store, "s1102-plain");
-    expect(notice).toBe("↺ resumed s1102-plain — 4 turns restored.");
+    expect(notice).toBe("Your chat is open again: 4 messages answered.");
   }, 120_000);
 
   it("a summary saved without its turn count (an older build) is named, not counted", async () => {
@@ -234,7 +234,7 @@ describe("the TUI resume notice counts turns after /compact", () => {
     const legacy = transcript.map(({ role, content }) => ({ role, content }));
     await store.update(record!.id, { metadata: { [CHAT_TRANSCRIPT_METADATA_KEY]: legacy as unknown as JsonValue } });
     const { notice } = await resumeNotice(store, "s1102-legacy");
-    expect(notice).toBe("↺ resumed s1102-legacy — 2 turns restored, plus a summary of earlier turns.");
+    expect(notice).toBe("Your chat is open again: 2 messages answered, plus a summary of earlier turns.");
   }, 120_000);
 
   it("a resume whose repaint is cut to its tail counts turns and names the painted rows", async () => {
@@ -242,6 +242,29 @@ describe("the TUI resume notice counts turns after /compact", () => {
     await seedSession(store, "s1102-long", false, 11);
     const { notice } = await resumeNotice(store, "s1102-long");
     // S5 brief: "/compact, its receipt line and the resume line count TURNS ... not messages, in human output".
-    expect(notice).toBe("↺ resumed s1102-long — 11 turns restored; showing the last 10 of 11 turns; /history has all of them.");
+    expect(notice).toBe("Your chat is open again: 11 messages answered. The last 10 stand here. /history opens all of them to read.");
   }, 180_000);
 });
+
+// The app draws the rows of an opened chat in one go, with the steps between them. A row of another kind among them would draw
+// what stands before it a second time: every step stood twice in the list.
+it("hands over the rows of an opened chat in one piece, also when the person had stopped a command in it", async () => {
+  const outputs = path.join(root, "tool-output");
+  const store = Object.assign(new InMemoryDurableRunStore(), { toolOutputFolder: (id: string) => path.join(outputs, id) });
+  await seedSession(store, "chat-stopped", false, 3);
+  mkdirSync(path.join(outputs, "chat-stopped"), { recursive: true });
+  const stopped = { id: "2026-12-26T08:00:01.000Z job_1", command: "npm start", state: "stopped", line: "✓ stopped npm start", at: 2 };
+  writeFileSync(path.join(outputs, "chat-stopped", "beside.json"), JSON.stringify([stopped]));
+  const c = collector();
+  const controller = controllerFor(store, ["--session", "chat-stopped"]);
+  await controller.start(c.handlers);
+  await vi.waitFor(() => expect(c.messages.some((m) => m.text.startsWith("Your chat is open again"))).toBe(true), { timeout: 20_000 });
+  const reloaded = await controller.loadSessionTranscript!("chat-stopped");
+  controller.stop();
+  await controller.shutdown?.();
+  for (const rows of [c.messages, reloaded]) {
+    const isOfTheChat = rows.map(({ id }) => id.startsWith("resumed-"));
+    expect(rows.slice(isOfTheChat.indexOf(true), isOfTheChat.lastIndexOf(true) + 1).map(({ role, text }) => `${role}:${text.slice(0, 8)}`))
+      .toEqual(["user:q1", "assistant:answer 1", "user:q2", "assistant:answer 2", "user:q3", "assistant:answer 3"]);
+  }
+}, 120_000);

@@ -38,13 +38,11 @@ There is no route that lists revisions on their own: they come with the deployme
   "name": "support-bot",
   "bundle": {
     "format": "tar+gzip",
-    "sha256": "ade5e09746918f5caad571caeb471a04167c4095e6ac25823aaaa4ad6158d247",
-    "contentSha256": "9b94c08f181b1a017d681dd90181e291085b6fb34a6b1b74d2a9cbd3d609cbf5",
-    "size": 779,
+    "sha256": "13ac5a31192a2ebbe781e4ed2fcd17be8f6663eb43d5ea46bc8d8c5de84fad71",
+    "contentSha256": "42062c9de52e171c6229e2d98e0fc3df1dbe6c3f073b16d326c076cb256bc848",
+    "size": 888,
     "data": "<the tar.gz, base64>"
   },
-  "env": {},
-  "secretRefs": [],
   "serve": {
     "studio": true
   }
@@ -52,8 +50,9 @@ There is no route that lists revisions on their own: they come with the deployme
 ```
 
 - **`bundle`:** the project as a gzipped tar. `sha256` is the digest of the gzip bytes in `data`; `contentSha256` is the digest of the uncompressed tar, the same for the same tree.
-- **`env`:** plain settings for the served project.
-- **`secretRefs`:** secret names only. The control plane resolves them from its own secret store.
+- **`env`:** optional: plain settings for the served project, `{ "NAME": "value" }`.
+- **`secretRefs`:** optional: secret names only, `["NAME"]`. The control plane resolves them from its own secret store.
+- **Left out or empty:** `env` or `secretRefs` that is left out keeps what the live revision has, on a control plane whose deployment says `"redeploy": { "keepEnv": true }`; an older one clears it. An empty one, or one with other names, replaces it everywhere. `omega deploy` leaves both out when it is given no setting and no secret.
 - **`secrets`:** optional, sent only when non-empty: an object of secret values by name (`{ "NAME": "value" }`) beside `env` and `secretRefs`. `omega deploy --control-plane` sends the values of the dotenv file that the project's `langgraph.json` `env` names this way, and only over https or to a loopback address. Names match `^[A-Za-z_][A-Za-z0-9_]*$`, `secrets` and `secretRefs` together hold at most 64 names, and a name cannot be in both `env` and `secrets`. The control plane stores them as this deployment's secrets before the first revision, replaces the whole set on each deploy, and answers with names only. The client does not follow redirects for this request.
 - **`serve.studio`:** whether the deployment serves the Studio page.
 
@@ -142,7 +141,7 @@ A deployment's `status` is `queued`, `building`, `deploying`, `live` or `failed`
       "liveAt": "2026-11-02T09:04:00.000Z",
       "failedAt": null,
       "bundle": {
-        "sha256": "ade5e09746918f5caad571caeb471a04167c4095e6ac25823aaaa4ad6158d247",
+        "sha256": "13ac5a31192a2ebbe781e4ed2fcd17be8f6663eb43d5ea46bc8d8c5de84fad71",
         "files": 3
       }
     },
@@ -155,7 +154,7 @@ A deployment's `status` is `queued`, `building`, `deploying`, `live` or `failed`
       "liveAt": "2026-11-02T09:02:00.000Z",
       "failedAt": null,
       "bundle": {
-        "sha256": "ade5e09746918f5caad571caeb471a04167c4095e6ac25823aaaa4ad6158d247",
+        "sha256": "13ac5a31192a2ebbe781e4ed2fcd17be8f6663eb43d5ea46bc8d8c5de84fad71",
         "files": 3
       }
     }
@@ -196,9 +195,9 @@ The CLI reads an answer of up to 1 MiB and keeps only the fields it knows. It re
 
 <details><summary>Source</summary>
 
-Known response fields, including `message`: `packages/agent-server/src/deploy/protocol.ts:190-204`.
-Credential registration and known-value redaction: `packages/cli/src/deploy-connection-output.ts:45-50`, `packages/cli/src/deploy-connection-output.ts:59-101`.
-Control-plane registration and output: `packages/cli/src/deploy-control-plane.ts:61-67`, `packages/cli/src/deploy-control-plane.ts:131`, `packages/cli/src/deploy-control-plane.ts:157-251`.
+Known response fields, including `message`: `packages/agent-server/src/deploy/protocol.ts:193-207`.
+Credential registration and known-value redaction: `packages/cli/src/deploy-connection-output.ts:47-52`, `packages/cli/src/deploy-connection-output.ts:61-103`.
+Control-plane registration and output: `packages/cli/src/deploy-control-plane.ts:67-73`, `packages/cli/src/deploy-control-plane.ts:146`, `packages/cli/src/deploy-control-plane.ts:172-275`.
 Remote management registers received access tokens before validation: `packages/cli/src/deploy-remote.ts:179-191`.
 
 </details>
@@ -218,7 +217,7 @@ Each line is a `log` event whose data is `{ seq, at, line, source, revision }`; 
 ```text
 id: 1
 event: log
-data: {"seq":1,"at":"2026-11-02T09:01:00.000Z","line":"Received the bundle: 3 files, sha256 ade5e0974691","source":"build","revision":1}
+data: {"seq":1,"at":"2026-11-02T09:01:00.000Z","line":"Received the bundle: 3 files, sha256 13ac5a31192a","source":"build","revision":1}
 
 id: 2
 event: log
@@ -278,7 +277,7 @@ The body may also carry a `reason`. When another revision is live, or revision `
       "liveAt": "2026-11-02T09:04:00.000Z",
       "failedAt": null,
       "bundle": {
-        "sha256": "ade5e09746918f5caad571caeb471a04167c4095e6ac25823aaaa4ad6158d247",
+        "sha256": "13ac5a31192a2ebbe781e4ed2fcd17be8f6663eb43d5ea46bc8d8c5de84fad71",
         "files": 3
       }
     },
@@ -291,7 +290,7 @@ The body may also carry a `reason`. When another revision is live, or revision `
       "liveAt": "2026-11-02T09:02:00.000Z",
       "failedAt": null,
       "bundle": {
-        "sha256": "ade5e09746918f5caad571caeb471a04167c4095e6ac25823aaaa4ad6158d247",
+        "sha256": "13ac5a31192a2ebbe781e4ed2fcd17be8f6663eb43d5ea46bc8d8c5de84fad71",
         "files": 3
       }
     }

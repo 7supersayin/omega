@@ -80,28 +80,47 @@ export function contentReportsFailure(content: unknown): boolean {
 }
 
 /** Lookup refusals a memory tool returns as `ok: false` with a `reason`: a declined query, not a crash. */
-const REFUSED_LOOKUP_REASONS: ReadonlySet<string> = new Set(["query_too_broad", "empty_query"]);
+const REFUSED_LOOKUP_REASONS: ReadonlySet<string> = new Set(["query_too_broad", "empty_query", "which_memory"]);
 
 /**
- * True for a session_search or recall answer that refused the lookup (too broad or empty query).
+ * True for a session_search or recall answer that refused the lookup (too broad or empty query), and for a forget that asks
+ * which memory is meant.
  * Matches by tool leaf and named reason only, so other tools' `ok: false` stays a failure.
  */
 export function isRefusedLookup(name: string, content: unknown): boolean {
   if (!isRecord(content) || content.ok !== false) return false;
-  if (!/^(?:session_search|recall)$/u.test(normalizedToolLeaf(name))) return false;
+  if (!/^(?:session_search|recall|forget)$/u.test(normalizedToolLeaf(name))) return false;
   return typeof content.reason === "string" && REFUSED_LOOKUP_REASONS.has(content.reason);
+}
+
+/**
+ * Whether a step of the command could not write where it wanted to (`scratchWriteRefused` of core's shell tools). The line can end
+ * with 0 all the same, when its last step worked.
+ */
+const wasKeptFromWriting = (content: Record<string, unknown>): boolean =>
+  Object.hasOwn(content, "scratchWriteRefused") && isRecord(content.scratchWriteRefused);
+
+/**
+ * Every agent of this call is done. Whether their answers hold a text that the model asked for is a matter for the model: the row
+ * below the message box says `5 of 5 done`, so the card says no failure.
+ */
+function areAllDone(content: Record<string, unknown>): boolean {
+  const agents = Object.hasOwn(content, "agents") ? content.agents : undefined;
+  if (!isRecord(agents)) return false;
+  const { worked, tasks, done, couldNotDoAllOfIt } = agents;
+  return typeof done === "number" && done > 0 && done === tasks && done === worked && couldNotDoAllOfIt === undefined;
 }
 
 function structuredContentState(name: string, content: unknown): SettledToolState | undefined {
   if (!isRecord(content)) {
     return typeof content === "string" && textProvesNonzeroExit(name, content) ? "failed" : undefined;
   }
-  if (content.ok === false) return isRefusedLookup(name, content) ? "ok" : "failed";
+  if (content.ok === false) return isRefusedLookup(name, content) || areAllDone(content) ? "ok" : "failed";
 
   if (isShellTool(name)) {
     for (const key of ["exitCode", "exit_code", "code", "status"] as const) {
       const code = numericExitCode(Object.hasOwn(content, key) ? content[key] : undefined);
-      if (code !== undefined) return code !== 0 ? "failed" : "ok";
+      if (code !== undefined) return code !== 0 || wasKeptFromWriting(content) ? "failed" : "ok";
     }
   }
 
@@ -153,4 +172,15 @@ export function deriveTuiToolState(tool: PresentedToolStatus): TuiToolState {
     return structuredContentState(tool.name, parsed) ?? "ok";
   }
   return textProvesNonzeroExit(tool.name, tool.output) ? "failed" : "ok";
+}
+
+/**
+ * The exit code on a command's card when it is not 0. Undefined for a card that has none, and for one that is not the command's own
+ * word: it ran out of time, it was ended, it could not write where it wanted to.
+ */
+export function exitCodeOnCard(tool: Omit<PresentedToolStatus, "state">): number | undefined {
+  if (!isShellTool(tool.name)) return undefined;
+  const [, code] = /^exit ([1-9]\d*)(?: · |$)/u.exec(tool.summary ?? "") ?? [];
+  if (code === undefined || / · (?:timed out|killed by \w+)$/u.test(tool.summary!)) return undefined;
+  return tool.raw?.includes('"scratchWriteRefused"') === true ? undefined : Number(code);
 }

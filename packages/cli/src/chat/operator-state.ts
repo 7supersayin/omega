@@ -1,6 +1,7 @@
 import { planTerminalExecCommand } from "@omega/core";
-import { hasHiddenApprovalText } from "./terminal-text-sanitizer.js";
+import { hasHiddenApprovalText } from "./terminal-text-sanitizer.js"; import { SessionToolApprovals } from "./session-tool-approvals.js";
 import { formatChatEmptyStateReceipt } from "./empty-state-next-steps.js";
+import { writtenDown } from "./written-down.js";
 import {
   canonicalChatEffortMode,
   effectiveChatEffort,
@@ -10,6 +11,7 @@ import {
   type ChatNativeReasoningEffort
 } from "./operator-effort.js";
 import type { MutableChatEffortPosture } from "./operator-effort-posture.js";
+import type { ChatLocale } from "./locale.js";
 
 export type { ChatEffortMode } from "./operator-effort.js";
 export type ChatThemeMode = "auto" | "plain" | "color";
@@ -94,7 +96,7 @@ export const PLAN_MODE_REFUSAL_PREFIX = "plan mode (read-only):";
  * `default|auto-edit|plan|full-access`; a hidden `yolo`, `bypass` or `all` alias would be a quiet
  * weaken path. Full access takes the loud, named `/mode full-access` (or the launch flag).
  */
-const HIDDEN_FULL_ACCESS_ALIASES: ReadonlySet<string> = new Set(["yolo", "bypass", "all"]);
+const HIDDEN_FULL_ACCESS_ALIASES: ReadonlySet<string> = new Set(["yolo", "bypass", "all", "rarely asks"]);
 
 /** Is this user-typed token one of the hidden full-access aliases every surface refuses? */
 export function isHiddenFullAccessAlias(token: string): boolean {
@@ -117,9 +119,9 @@ export function hiddenFullAccessRefusal(token: string, surface?: string): string
 export function normalizePermissionMode(token: string): ChatPermissionMode | undefined {
   const t = token.trim().toLowerCase();
   switch (t) {
-    case "default": case "ask": case "normal": return "default";
-    case "auto-edit": case "autoedit": case "edit": case "edits": case "accept-edits": return "auto-edit";
-    case "plan": case "read-only": case "readonly": case "ro": return "plan";
+    case "default": case "ask": case "normal": case "asks first": return "default";
+    case "auto-edit": case "autoedit": case "edit": case "edits": case "accept-edits": case "edits without asking": return "auto-edit";
+    case "plan": case "read-only": case "readonly": case "ro": case "only plans": return "plan";
     case "full-access": case "full": return "full-access";
     default: return undefined;
   }
@@ -156,7 +158,7 @@ export interface ChatOperatorState extends MutableChatEffortPosture {
   activeAgent: string | undefined;
   sideNotes: string[];
   feedbackItems: ChatFeedbackItem[];
-  approvedCommandPrefixes: string[];
+  approvedCommandPrefixes: string[]; approvedToolCalls: SessionToolApprovals; // the other tool calls allowed with "session"; never saved
   /**
    * GATE-CT-018 — the workspace paths this conversation has DECLINED a write to, absolute. It lives
    * on the session state rather than inside the approval handler's closure because the handler is
@@ -166,6 +168,8 @@ export interface ChatOperatorState extends MutableChatEffortPosture {
    */
   declinedWritePaths: string[];
   extraReadDirs: string[];
+  /** Session-scoped repository roots explicitly granted file-tool writes by `/add-dir --write`. */
+  extraWritableDirs?: string[];
   archivedAt: string | undefined;
   /** Named permission posture (Phase Y). Drives the approval-gate policy + the HUD mode tag. */
   permissionMode: ChatPermissionMode;
@@ -175,7 +179,7 @@ export interface ChatOperatorState extends MutableChatEffortPosture {
    * The effort level last set per model (`/effort` on that model), keyed by `effortMemoryKey`. A model with no
    * entry takes the session's `effort`, fitted to the levels it offers (`model-effort-profile.ts`).
    */
-  effortByModel?: Record<string, ChatNativeReasoningEffort>;
+  effortByModel?: Record<string, ChatNativeReasoningEffort | "off">;
   /** True once `/effort` (or a launch flag) has chosen an effort this session. */
   effortChosen?: boolean;
   /**
@@ -190,6 +194,8 @@ export interface ChatOperatorState extends MutableChatEffortPosture {
   fastSteering?: boolean;
   /** Active reusable named permission profile, if any. */
   permissionProfile: string | undefined;
+  /** Chat language preference; `auto` follows LC_ALL, LC_MESSAGES, LANG, then LANGUAGE. */
+  locale?: ChatLocale;
 }
 
 export interface ChatOperatorSnapshot {
@@ -209,8 +215,12 @@ export interface ChatOperatorSnapshot {
   readonly activeAgent: string | undefined;
   readonly sideNotes: readonly string[];
   readonly feedbackCount: number;
+  /** Everything the person allowed for this chat, with `/approve` and on cards. */
   readonly approvedCommands: readonly string[];
+  /** What the person allowed and declined on the cards of this chat, in words. */
+  readonly chatAnswers?: { readonly allowed: readonly string[]; readonly declined: readonly string[] };
   readonly extraReadDirs: readonly string[];
+  readonly extraWritableDirs?: readonly string[];
   readonly archivedAt: string | undefined;
   // Optional on the snapshot VIEW (real `operatorSnapshot()` always sets it); kept optional so the many
   // hand-built test/status fixtures of this view don't all have to specify it.
@@ -224,6 +234,7 @@ export interface ChatOperatorDefaults {
   readonly statusline?: boolean;
   readonly keymap?: ChatKeymapMode;
   readonly vimMode?: boolean;
+  readonly locale?: ChatLocale;
 }
 
 export function createDefaultChatOperatorState(): ChatOperatorState {
@@ -244,13 +255,15 @@ export function createDefaultChatOperatorState(): ChatOperatorState {
     activeAgent: undefined,
     sideNotes: [],
     feedbackItems: [],
-    approvedCommandPrefixes: [],
+    approvedCommandPrefixes: [], approvedToolCalls: new SessionToolApprovals(),
     declinedWritePaths: [],
     extraReadDirs: [],
+    extraWritableDirs: [],
     archivedAt: undefined,
     permissionMode: "default",
     browserAutonomy: DEFAULT_CHAT_BROWSER_AUTONOMY,
-    permissionProfile: undefined
+    permissionProfile: undefined,
+    locale: "auto"
   };
 }
 
@@ -266,7 +279,7 @@ export function createChatOperatorState(defaults: ChatOperatorDefaults | undefin
     }
   }
   if (defaults.title !== undefined && defaults.title.trim().length > 0) {
-    state.title = truncateText(defaults.title.trim(), 120);
+    state.title = shortWithoutSecrets(defaults.title.trim(), 120);
   }
   if (defaults.theme !== undefined) {
     state.theme = defaults.theme;
@@ -281,6 +294,9 @@ export function createChatOperatorState(defaults: ChatOperatorDefaults | undefin
   if (defaults.vimMode !== undefined) {
     state.vimMode = defaults.vimMode;
     state.keymap = defaults.vimMode ? "vim" : "default";
+  }
+  if (defaults.locale !== undefined) {
+    state.locale = defaults.locale;
   }
   return state;
 }
@@ -302,8 +318,13 @@ export function operatorSnapshot(state: ChatOperatorState): ChatOperatorSnapshot
     activeAgent: state.activeAgent,
     sideNotes: [...state.sideNotes],
     feedbackCount: state.feedbackItems.length,
-    approvedCommands: [...state.approvedCommandPrefixes],
+    approvedCommands: [...state.approvedCommandPrefixes, ...state.approvedToolCalls.allowed],
+    ...(state.approvedToolCalls.allowed.length + state.approvedToolCalls.noes.length > 0
+      ? { chatAnswers: { allowed: state.approvedToolCalls.allowed, declined: state.approvedToolCalls.noes } } : {}),
     extraReadDirs: [...state.extraReadDirs],
+    ...(state.extraWritableDirs !== undefined && state.extraWritableDirs.length > 0
+      ? { extraWritableDirs: [...state.extraWritableDirs] }
+      : {}),
     archivedAt: state.archivedAt,
     permissionMode: state.permissionMode
   };
@@ -414,26 +435,27 @@ export function isThemeMode(value: string): value is ChatThemeMode {
   return value === "auto" || value === "plain" || value === "color";
 }
 
-export function handleFeedbackCommand(note: string, state: ChatOperatorState, json: boolean): string {
+export function handleFeedbackCommand(note: string, state: ChatOperatorState, json: boolean, forPerson = false): string {
   if (note.length === 0) {
     const items = state.feedbackItems.map(({ id, text, createdAt }) => ({ id, text, createdAt }));
     if (json) {
       return `${JSON.stringify({ feedback: { items } })}\n`;
     }
     if (items.length === 0) {
-      return "\n  No feedback recorded in this session.\n";
+      return !forPerson ? "\n  No feedback recorded in this session.\n" : "\n  What do you think? Type it behind the command, for example: /feedback the answers are too long\n";
     }
-    return `\n  feedback (${items.length}):\n${items.map((item) => `    ${item.id}  ${item.text}`).join("\n")}\n`;
+    if (!forPerson) return `\n  feedback (${items.length}):\n${items.map((item) => `    ${item.id}  ${item.text}`).join("\n")}\n`;
+    return `\n  Written down in this chat (${items.length}):\n${items.map((item) => `    ${item.text}`).join("\n")}\n`;
   }
   const item: ChatFeedbackItem = {
     id: `fb-${state.feedbackItems.length + 1}`,
-    text: truncateText(note, 500),
+    text: cutBeforeKey(note, 500),
     createdAt: new Date().toISOString()
   };
   state.feedbackItems.push(item);
   return json
     ? `${JSON.stringify({ feedback: { ok: true, item } })}\n`
-    : `\n  feedback recorded: ${item.id}\n`;
+    : !forPerson ? `\n  feedback recorded: ${item.id}\n` : `\n${writtenDown("feature_request.yml", item.text).map((line) => `  ${line}\n`).join("")}`;
 }
 
 export function handleSideNoteCommand(note: string, state: ChatOperatorState, json: boolean): string {
@@ -454,7 +476,7 @@ export function handleSideNoteCommand(note: string, state: ChatOperatorState, js
       ? `${JSON.stringify({ side: { cleared } })}\n`
       : `\n  cleared ${cleared} side note(s).\n`;
   }
-  pushUniqueBounded(state.sideNotes, truncateText(note, 240), 12);
+  pushUniqueBounded(state.sideNotes, cutBeforeKey(note, 240), 12);
   return json
     ? `${JSON.stringify({ side: { ok: true, notes: state.sideNotes } })}\n`
     : `\n  side note added (${state.sideNotes.length} active).\n`;
@@ -591,3 +613,36 @@ export function applyLaunchBrowserAutonomy<T extends { browserAutonomy: ChatBrow
   }
   return state;
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { cutBeforeKey, shortWithoutSecrets } from "./shown-secrets.js";
+
+/** For each list of typed prefixes, the folder in which a prefix was typed, with every link followed. In this process's memory only. */
+const typedIn = new WeakMap<readonly string[], Map<string, string>>();
+
+/** Notes where `prefix` of this list was typed. A folder that cannot be looked up is not noted. */
+export function notePrefixFolder(prefixes: readonly string[], prefix: string, folder: string): void {
+  let real: string;
+  try {
+    real = realpathSync(folder);
+  } catch {
+    return;
+  }
+  const folders = typedIn.get(prefixes) ?? new Map<string, string>();
+  typedIn.set(prefixes, folders.set(normalizeWhitespace(prefix), real));
+}
+
+/**
+ * Whether a typed prefix counts for a command that runs below `folder`: it holds for the folder it was typed in, also when a link
+ * that led there leads somewhere else now. A prefix without a noted folder counts as before.
+ */
+export function prefixCountsIn(prefixes: readonly string[], prefix: string, folder: string | undefined): boolean {
+  const noted = typedIn.get(prefixes)?.get(normalizeWhitespace(prefix));
+  if (noted === undefined || folder === undefined) return true;
+  try {
+    return realpathSync(folder) === noted;
+  } catch {
+    return false;
+  }
+}
+import { realpathSync } from "node:fs";

@@ -36,7 +36,7 @@ export async function main(approveTool?: ToolApprovalHandler) {
     {
       name: "Accounts agent",
       instructions: "Close accounts when asked.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [closeAccount]
     },
     "Close account ACC-3.",
@@ -95,7 +95,7 @@ export async function main() {
     {
       name: "Planner",
       instructions: "Plan the cleanup. Do not change anything yet.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: createTools(ran)
     },
     "Tidy up the notes folder.",
@@ -116,7 +116,7 @@ The agent has three tools: `read_file` is `readOnly`, `save_note` has the policy
 
 <details><summary>Source</summary>
 
-The runtime uses the tool-policy reason before the host reason and refuses an approval-required call when no handler is configured (`packages/core/src/runtime.ts:10847-10982`). On a handler error it checks cancellation, invokes and awaits `onToolApprovalPending` if provided, then rethrows the original error if that processing completes (`packages/core/src/runtime.ts:7605-7692`). `approvalRiskThreshold` defaults to `"high"` (`packages/core/src/runtime.ts:2454`). The scheduler treats approval-flagged calls as serial and may evaluate `approvalRequired` separately from the gate (`packages/core/src/runtime.ts:8688-8709`, `packages/core/src/runtime.ts:8706`).
+The runtime uses the tool-policy reason before the host reason and refuses an approval-required call when no handler is configured (`packages/core/src/runtime.ts:11039-11176`). On a handler error it checks cancellation, invokes and awaits `onToolApprovalPending` if provided, then rethrows the original error if that processing completes (`packages/core/src/runtime.ts:7754-7844`). `approvalRiskThreshold` defaults to `"high"` (`packages/core/src/runtime.ts:2458`). The scheduler treats approval-flagged calls as serial. Above `toolConcurrency` 1 it reads `approvalRequired` for a call that could otherwise run beside others, and the gate takes a reason from that answer instead of reading the callback again; after no reason, the gate reads the callback again (`packages/core/src/runtime.ts:9249-9266`, `packages/core/src/runtime.ts:11059`).
 
 </details>
 
@@ -185,7 +185,7 @@ export async function main() {
     {
       name: "Support agent",
       instructions: "Refund when the customer is owed money.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [refund]
     },
     "Refund $30 on order A-7.",
@@ -215,7 +215,7 @@ Here the refund is `medium` risk with an `on-risk` policy, so it reaches the han
 
 <details><summary>Source</summary>
 
-The runtime builds the request from the call and the tool (`packages/core/src/runtime.ts:10887-10895`), and the `tool.approval.requested` event records the argument keys, not their values (`packages/core/src/runtime.ts:11781-11791`).
+The runtime builds the request from the call and the tool (`packages/core/src/runtime.ts:11081-11089`), and the `tool.approval.requested` event records the argument keys, not their values (`packages/core/src/runtime.ts:11978-11988`).
 
 </details>
 
@@ -227,8 +227,8 @@ What the handler returns:
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `approved` | `boolean` | Yes | — | `true` runs the tool call; `false` refuses it unless a validated reviewer `response` or `result` is supplied. |
-| `response` | `string` | No | — | Answer this call as the human reviewer and continue without executing the tool. Valid only with `approved: false` and no `arguments`; non-blank text, at most 16 KiB UTF-8. Never included in default traces. |
+| `approved` | `boolean` | Yes | — | `true` runs the tool call; `false` refuses it unless a validated reviewer `response` or `result` is supplied. Text from a form counts as what it says (`"yes"`, `"on"`, `"false"`, `"no"`); any other value refuses the call. |
+| `response` | `string` | No | — | Answer this call as the human reviewer and continue without executing the tool. Valid only with `approved: false` and no `arguments`; non-blank text, at most 16 KiB UTF-8. The model reads it as a message from the reviewer, behind the turn's tool results. Never included in default traces. |
 | `result` | `string` \| `number` \| `boolean` \| `null` \| `JsonValue[]` \| `{ [key: string]: JsonValue }` | No | — | Answer this call as the reviewer with a structured value shaped like the tool's output, and continue without running the tool. Valid only with `approved: false`, no `arguments` and no `response`. It must be a JSON value whose serialized size is at most 16 KiB UTF-8, and it must match the tool's `outputSchema` annotation when the tool has one. Never included in default traces. |
 | `reason` | `string` | No | — | Why. On a refusal it becomes the failed tool result's error message. |
 | `reviewerId` | `string` | No | — | Who decided. Recorded in the trace and on a refused call's result. |
@@ -238,11 +238,11 @@ What the handler returns:
 
 <!-- /fields -->
 
-`ToolApprovalDecision.response` lets a reviewer answer a pending call instead of executing its tool; the model receives an `ok: true` tool result marked as a reviewer response, and default traces omit the response text. It has no default: omit it for ordinary approval or refusal, or supply it when the reviewer can answer directly. It requires `approved: false`, no `arguments`, and non-blank text of at most 16 KiB in UTF-8; an invalid combination or value becomes a refusal with a validation reason, without executing the tool or echoing the text.
+`ToolApprovalDecision.response` lets a reviewer answer a pending call instead of executing its tool; the model receives an `ok: true` tool result that says the call did not run, and then the text as a message of its own. When `reviewerId` is not the run's `userId`, the result says that a reviewer answered and not the user; the model is never told who. Default traces omit the text. It has no default: omit it for ordinary approval or refusal, or supply it when the reviewer can answer directly. It requires `approved: false`, no `arguments`, and non-blank text of at most 16 KiB in UTF-8; an invalid combination or value becomes a refusal with a validation reason, without executing the tool or echoing the text.
 
 <details><summary>Source</summary>
 
-`packages/core/src/types.ts:2165-2171`, `packages/core/src/approval-arguments.ts:55-97`, `packages/core/src/runtime.ts:7696-7733`.
+`packages/core/src/types.ts:2191-2197`, `packages/core/src/approval-arguments.ts:55-97`, `packages/core/src/runtime.ts:7848-7885`.
 
 </details>
 
@@ -250,7 +250,7 @@ What the handler returns:
 
 <details><summary>Source</summary>
 
-`packages/core/src/types.ts:2141-2150`, `packages/core/src/runtime.ts:10926-10942`, `packages/core/src/models.ts:2745-2755`.
+`packages/core/src/types.ts:2167-2176`, `packages/core/src/runtime.ts:11120-11136`, `packages/core/src/models.ts:2774-2784`.
 
 </details>
 
@@ -281,7 +281,7 @@ export const reviewer: ToolApprovalHandler = (request) => {
 
 `approved` is required: `true` runs the call; `false` refuses it unless a nonempty `response` or a structured `result` answers it as the reviewer without running the tool; the model then reads `{ approval: "responded", respondedBy: "reviewer", result }` for a `result`. `reason`, `reviewerId` and `metadata` are optional, and are recorded on the `tool.approval.resolved` trace event. `arguments` approves the call with other arguments; [Edit a call before it runs](approvals-and-hitl.md#edit-a-call-before-it-runs) shows it. A refused call's result is `ok: false` with `content: { approval: "rejected", reason }` and `metadata.approval`, which carries the reviewer and the metadata. Without a `reason`, the model reads `Tool approval was rejected.`
 
-Two `metadata` keys add who refused the call to what the model reads, so it does not mistake a policy refusal for a person's:
+Two `metadata` keys add who or what refused the call to what the model reads, so it does not mistake a policy refusal for a person's:
 
 | `metadata` | The model reads |
 | --- | --- |
@@ -289,12 +289,13 @@ Two `metadata` keys add who refused the call to what the model reads, so it does
 | `declineCause: "interrupted"` or `"timed_out"` | `"refusedBy":"no_answer","promptShown":true` |
 | `posture: "sandbox-policy"` | `"refusedBy":"sandbox_policy","promptShown":false` |
 | `posture: "plan"` | `"refusedBy":"plan_mode","promptShown":false` |
+| `posture: "system-limit"` | `"refusedBy":"system_limit","promptShown":false`. For a call that this system cannot run at all: the model is not told to leave the action alone, so say in `reason` how to go on |
 
 A reviewer `response` or `result` requires `approved: false` and no `arguments`, and a decision cannot carry both. A field counts only when the decision, or its class or base object, holds it. One only `Object.prototype` holds is not part of the decision. So a call that needs no approval, or one approved without `arguments`, runs with the model's arguments whatever `Object.prototype.arguments` holds, and an edit approved without a `reason` reaches the model without one. On the MCP tool server, a `tools/call` with no `arguments` of its own runs with none.
 
 <details><summary>Source</summary>
 
-The runtime keeps `approved`, `reason`, `reviewerId`, `metadata` and an approval's `arguments`, and nothing else (`packages/core/src/approval-arguments.ts:54-78`, `packages/core/src/runtime.ts:10997-10999`). A refusal's result and the attribution are built in `packages/core/src/runtime.ts:11831-11863`.
+The runtime keeps `approved`, `reason`, `reviewerId`, `metadata` and an approval's `arguments`, and nothing else (`packages/core/src/approval-arguments.ts:54-78`, `packages/core/src/runtime.ts:11191-11193`). A refusal's result and the attribution are built in `packages/core/src/runtime.ts:12014-12060`.
 
 </details>
 
@@ -393,7 +394,7 @@ export async function main() {
     {
       name: "Ops agent",
       instructions: "Do what you are asked, and say what is pending.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [rotateKey]
     },
     "Rotate the billing service key.",
@@ -418,7 +419,7 @@ What a reviewer records when they decide a queued request with `controller.appro
 
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `approved` | `boolean` | Yes | — | `true` approves the request and creates a grant; `false` rejects it. |
+| `approved` | `boolean` | Yes | — | `true` approves the request and creates a grant; `false` rejects it. Text such as `"yes"` or `"false"` counts as what it says; any other value throws. |
 | `reviewerId` | `string` | No | — | Who decided. Recorded on the request and the grant. |
 | `reason` | `string` | No | — | Why. Recorded on the request as its decision reason. |
 | `expiresAt` | `string` | No | — | ISO timestamp after which the grant no longer covers calls. No expiry when absent; a value `Date.parse` cannot read is refused. |
@@ -605,7 +606,7 @@ A permission-guarded tool (`createPermissionGuardedTool`) checks its grant insid
 
 <details><summary>Source</summary>
 
-A grant records its scope and the request's arguments (`packages/core/src/permissions.ts:1059-1063`), and coverage compares them (`packages/core/src/permissions.ts:1916-1923`) with the request's arguments and the reviewer's edit (`packages/core/src/permissions.ts:1517-1524`); a grant without a scope covers any arguments, and one with an unknown scope is exact (`packages/core/src/permissions.ts:1198-1203`). The controller answers a covered call with the grant's edited arguments (`packages/core/src/permissions.ts:784`), and `decide` refuses an edit it cannot honour (`packages/core/src/permissions.ts:1205-1225`). The guard fails closed on a call that does not carry a grant's edited arguments (`packages/core/src/permissions.ts:892-902`). The CLI flags are read in `packages/cli/src/permissions-command.ts:315-386`.
+A grant records its scope and the request's arguments (`packages/core/src/permissions.ts:1059-1063`), and coverage compares them (`packages/core/src/permissions.ts:1903-1910`) with the request's arguments and the reviewer's edit (`packages/core/src/permissions.ts:1504-1511`); a grant without a scope covers any arguments, and one with an unknown scope is exact (`packages/core/src/permissions.ts:1198-1203`). The controller answers a covered call with the grant's edited arguments (`packages/core/src/permissions.ts:784`), and `decide` refuses an edit it cannot honour (`packages/core/src/permissions.ts:1205-1225`). The guard fails closed on a call that does not carry a grant's edited arguments (`packages/core/src/permissions.ts:892-902`). The CLI flags are read in `packages/cli/src/permissions-command.ts:341-406`.
 
 </details>
 
@@ -729,7 +730,7 @@ export async function main(
       id: "analyst",
       name: "Analyst",
       instructions: "Export what you are asked to.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [guarded]
     },
     "Export the customers table.",

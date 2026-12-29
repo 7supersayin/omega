@@ -22,7 +22,7 @@ import type { MultimodalSearchResult } from "./retrieval.js";
 import { normalizeMediaVaultTenant, type MediaVault, type MediaVaultTenant } from "./vault.js";
 
 /** Default Gemini model for Stage-2 visual listwise reranking. */
-export const DEFAULT_GEMINI_VISUAL_RERANK_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_VISUAL_RERANK_MODEL = "gemini-3.5-flash-lite";
 /** Default OpenRouter model for Stage-2 visual listwise reranking. */
 export const DEFAULT_OPENROUTER_VISUAL_RERANK_MODEL = "google/gemini-3-flash-preview";
 
@@ -197,7 +197,7 @@ function parseListwiseScoreJson(
   candidates: readonly VisualRerankCandidate[]
 ): VisualRerankScore[] {
   const trimmed = rawText.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  const fenced = /```(?:json)?\s*(?!\s)([\s\S]*?)```/i.exec(trimmed);
   const body = fenced?.[1]?.trim() ?? trimmed;
 
   let parsed: unknown;
@@ -309,7 +309,7 @@ async function fetchJsonWithTimeout(
 }
 
 /**
- * Create a native Google Gemini Stage-2 visual listwise reranker (`gemini-2.5-flash` / `gemini-3-flash-preview`).
+ * Create a native Google Gemini Stage-2 visual listwise reranker (`gemini-3.5-flash-lite` / `gemini-3-flash-preview`).
  * Sends candidate thumbnails inline via `inline_data` alongside compact text previews.
  */
 export function createGeminiVisualListwiseScorer(options: GeminiVisualRerankerOptions): VisualListwiseScorer {
@@ -322,7 +322,7 @@ export function createGeminiVisualListwiseScorer(options: GeminiVisualRerankerOp
   const model = (options.model ?? DEFAULT_GEMINI_VISUAL_RERANK_MODEL).trim();
   const baseUrl = (options.baseUrl ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const fetchImpl: MultimodalFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const fetchImpl: MultimodalFetch = sameHostFetch<MultimodalFetch>(options.fetch ?? sendsAsIs<MultimodalFetch>((input, init) => globalThis.fetch(input, init), globalThis.fetch));
 
   return {
     id: `gemini-visual-reranker:${model}`,
@@ -414,7 +414,7 @@ export function createOpenRouterVisualListwiseScorer(options: OpenRouterVisualRe
   const model = (options.model ?? DEFAULT_OPENROUTER_VISUAL_RERANK_MODEL).trim();
   const baseUrl = (options.baseUrl ?? "https://openrouter.ai/api/v1").replace(/\/+$/, "");
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const fetchImpl: MultimodalFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const fetchImpl: MultimodalFetch = sameHostFetch<MultimodalFetch>(options.fetch ?? sendsAsIs<MultimodalFetch>((input, init) => globalThis.fetch(input, init), globalThis.fetch));
 
   return {
     id: `openrouter-visual-reranker:${model}`,
@@ -727,3 +727,4 @@ export async function rerankVisualCandidates(
     warnings
   };
 }
+import { sameHostFetch, sendsAsIs } from "../same-host-fetch.js";

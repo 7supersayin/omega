@@ -22,7 +22,8 @@ export class SseDecoder {
   private buffer = "";
 
   push(chunk: string): SseEvent[] {
-    this.buffer += chunk.replace(/\r\n/g, "\n");
+    // The joined text, not the chunk alone: a read can end between the CR and the LF of one line end.
+    this.buffer = (this.buffer + chunk).replace(/\r\n/g, "\n");
     const events: SseEvent[] = [];
     let boundary = this.buffer.indexOf("\n\n");
     while (boundary >= 0) {
@@ -74,12 +75,12 @@ export function formatPermissionWatchEvent(event: PersonalProcessPermissionEvent
   const risk = typeof event.metadata?.risk === "string" ? event.metadata.risk : event.severity;
   const argumentKeys = Array.isArray(event.metadata?.argumentKeys) ? event.metadata.argumentKeys.map(String).join(", ") : "";
   const permissions = Array.isArray(event.metadata?.permissions) ? event.metadata.permissions.map(String).join(", ") : "";
-  return [
-    `[${event.kind}] ${event.message}`,
+  return outsideLines([
+    `[${event.kind}] ${consentText(event.message)}`,
     `  permission=${permissionId} tool=${toolName} risk=${risk} session=${ownField(event, "sessionId") ?? "unknown"}`,
-    argumentKeys ? `  arguments=${argumentKeys}` : undefined,
+    argumentKeys ? `  arguments=${consentText(argumentKeys)}` : undefined,
     permissions ? `  permissions=${permissions}` : undefined
-  ].filter((line): line is string => line !== undefined).join("\n");
+  ].filter((line): line is string => line !== undefined));
 }
 
 export function permissionEventDesktopNotification(event: PersonalProcessPermissionEvent): DesktopNotification {
@@ -135,3 +136,6 @@ function parseSseFrame(frame: string): SseEvent | undefined {
 function isJsonObject(value: unknown): value is JsonObject {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { consentText, outsideLines } from "./consent-text.js";

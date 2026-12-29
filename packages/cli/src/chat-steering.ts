@@ -22,6 +22,13 @@
  * it is unit-testable in isolation and adds zero behavior when no interrupt occurred.
  */
 
+import type { Message } from "@omega/core";
+import { isRowInChat } from "./chat/folded-rows.js";
+import { typedWords } from "./chat/steer-delivery.js";
+import { opensTranscriptTurn, syntheticTurnTag } from "./chat/transcript-turns.js";
+import { saysTurnEnded } from "./chat/turn-work-done.js";
+import { turnWorkOf } from "./chat/turn-work.js";
+
 /** Marker that the immediately-preceding turn was interrupted by a user barge-in. */
 export interface SteerContext {
   /** The turn index that was interrupted — surfaced in the frame for legibility. */
@@ -32,6 +39,82 @@ export interface SteerContext {
    * partial work above worth re-evaluating rather than discarding.
    */
   readonly partialChars: number;
+}
+
+/** A frame that waits for the next message, with what the interrupted turn left in the chat: its question and every row after it. */
+export interface ArmedSteer extends SteerContext {
+  readonly rows: readonly Pick<Message, "role" | "content">[];
+}
+
+/** The last question of the chat and every row after it. */
+export function lastTurnRows(history: readonly Message[]): readonly Message[] {
+  const at = history.map(({ role }) => role).lastIndexOf("user");
+  return at < 0 ? [] : history.slice(at);
+}
+
+/** The frame for the next message; none when the chat did not keep the interrupted turn. */
+export function armSteer(steer: SteerContext, history: readonly Message[], question: string): ArmedSteer | undefined {
+  const rows = lastTurnRows(history);
+  return rows[0]?.content === question ? { ...steer, rows } : undefined;
+}
+
+/**
+ * Whether the chat still ends with the interrupted turn. `/rewind`, `/clear`, `/new` and the resume of another session
+ * take it away; then nothing in the conversation was interrupted, and the frame would tell the model otherwise.
+ */
+export function endsWithInterruptedTurn(history: readonly Message[], steer: Pick<ArmedSteer, "rows">): boolean {
+  const start = history.length - steer.rows.length;
+  return steer.rows.every(({ role, content }, at) => {
+    const row = history[start + at];
+    return row?.role === role && row.content === content;
+  });
+}
+
+/** The rows a saved session gives back when it is opened again. */
+const savedRows = (rows: readonly Message[]): readonly Message[] => rows.filter(({ role }) => role === "user" || role === "assistant");
+
+/**
+ * The turn that `/continue` goes on with, also in a chat that was opened again: the last one that ended without an answer and
+ * whose steps the chat still has, or the last of all when an older version kept a list of them only. `at` is its last row.
+ * Undefined for a turn that no person began.
+ */
+export function turnToGoOn(history: readonly Message[]): { readonly message: string; readonly at: number } | undefined {
+  const last = history.map(({ role }) => role).lastIndexOf("assistant");
+  const withSteps = history.map((row) => turnWorkOf(row) !== undefined).lastIndexOf(true);
+  const at = withSteps >= 0 || history.slice(last + 1).some(({ role }) => role === "user") || !saysTurnEnded(String(history[last]?.content)) ? withSteps : last;
+  if (at < 0) return undefined;
+  const asked = history.slice(0, at).filter((row) => opensTranscriptTurn(row) && typeof row.content === "string" && typedWords(row.content) === row.content).at(-1);
+  return asked === undefined || syntheticTurnTag(asked) !== undefined ? undefined : { message: String(asked.content), at };
+}
+
+/** The first line of the row with which `/checkpoint-fresh` begins a chat. No person typed it. */
+export const FRESH_SESSION_HEADER = "[CHECKPOINTED FRESH SESSION]";
+
+/**
+ * The last message of the chat when no row of an answer stands behind it: Omega ended hard, or was stopped, before the first
+ * word. `/continue` asks it again, in its place. Undefined for a message that no person typed, and for one with files: the chat
+ * does not keep them, and without them it is another question.
+ */
+export function unansweredMessage(history: readonly Message[]): string | undefined {
+  const message = lastWithoutAnswer(history);
+  return message === undefined || cameWithFiles(message) ? undefined : message;
+}
+
+/** The same, also for a message that came with files. */
+export function lastWithoutAnswer(history: readonly Message[]): string | undefined {
+  const last = history.at(-1);
+  if (last === undefined || typeof last.content !== "string" || !opensTranscriptTurn(last)) return undefined;
+  if (last.content.startsWith(FRESH_SESSION_HEADER)) return undefined;
+  return typedWords(last.content) === last.content && syntheticTurnTag(last) === undefined ? last.content : undefined;
+}
+
+/**
+ * Whether the full-screen chat still has the turn that `/continue` would run again, also in a `/compact` summary. After
+ * `/rewind`, or in another session, it has not: running it there would do work the user took back. `/resume` of the same
+ * session reads its rows anew.
+ */
+export function keepsInterruptedTurn(history: readonly Message[], rows: readonly Message[]): boolean {
+  return rows.some((row) => isRowInChat(history, row)) || (rows.length > 0 && endsWithInterruptedTurn(savedRows(history), { rows: savedRows(rows) }));
 }
 
 /**
@@ -45,7 +128,7 @@ export function foldSteeringInput(input: string, steer: SteerContext): string {
   const situation =
     steer.partialChars > 0
       ? "The user interrupted your previous response mid-stream (barge-in). Your partial work from that turn is in the conversation above."
-      : "The user interrupted you before you produced any output (barge-in).";
+      : "The user interrupted you before your answer was finished (barge-in).";
   return [
     `[steering] ${situation} The message below is a deliberate course-correction, not a new unrelated request. Re-evaluate your approach against it FIRST — do not blindly resume the interrupted path; keep whatever partial work is still correct and change course where the user is redirecting you.`,
     "",
@@ -61,3 +144,4 @@ export function foldSteeringInput(input: string, steer: SteerContext): string {
 export function steerableInterruptNotice(): string {
   return "  ⊘ interrupted — stopped mid-turn. The session is intact; your next message steers from here (it won't restart from scratch).";
 }
+import { cameWithFiles } from "./chat/image-input.js"; // last, so that no line above moves

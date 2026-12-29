@@ -17,18 +17,23 @@
  *
  * Only the FOREGROUND turn's own requests may touch the HUD. Every consumer shares the one wrapped
  * provider — the verifier, background lanes, organs — and a lane's 429 must not overwrite the
- * foreground working row. The caller decides what "foreground" means (`isForeground`).
+ * foreground working row: `/tasks` says it (lane-waits.ts). The caller decides what "foreground"
+ * means (`isForeground`).
  *
  * Pure state; the controller supplies the label reader and painter.
  */
 
 import type { ModelRequest } from "@omega/core";
-import { formatTransportRetryStatus, turnRetryReason } from "./turn-retry.js";
+import { noteFailedTry } from "../held-request.js";
+import { tellAgentOfResume, tellAgentOfWait } from "../lane-waits.js";
+import { formatTransportRetryStatus, providerPause, turnRetryReason } from "./turn-retry.js";
 
 /** What the working row falls back to when nothing was labelled before the backoff. */
 const FALLBACK_WORKING_LABEL = "thinking";
 
 export interface TransportRetryHudOptions {
+  /** Told each error after which a request of the foreground turn is sent again. */
+  onError?(error: unknown): void;
   /** True only for the foreground turn's own model requests, while that turn is live. */
   readonly isForeground: (request: ModelRequest) => boolean;
   /** The working-row label currently on screen (the last one the controller painted). */
@@ -46,13 +51,27 @@ export interface TransportRetryHud {
   readonly onRetryResume: (info: { readonly attempt: number; readonly request: ModelRequest }) => void;
 }
 
+/** From here on a wait is long enough that somebody asks what is going on. */
+const LONG_WAIT_MS = 900;
+
+/** For the waits of a retry inside the provider (inner-waits.ts): a limit, an overload and every longer wait has a line. */
+export const pausesOf = (hud: TransportRetryHud): TransportRetryHud => ({
+  ...hud,
+  onRetry: (info) => {
+    if (providerPause(info.error) !== undefined || info.delayMs >= LONG_WAIT_MS) hud.onRetry(info);
+  },
+});
+
 export function createTransportRetryHud(options: TransportRetryHudOptions): TransportRetryHud {
   // Keyed by the caller's request object: the wrapper hands the same one to both callbacks, and a
   // WeakMap lets an abandoned request (aborted mid-backoff, no resume) drop out with it.
   const painted = new WeakMap<ModelRequest, { readonly label: string; readonly restore: string | undefined }>();
   return {
     onRetry({ attempt, delayMs, error, request }) {
+      tellAgentOfWait(error, delayMs);
       if (!options.isForeground(request)) return;
+      options.onError?.(error);
+      noteFailedTry(turnRetryReason(error), delayMs);
       const label = formatTransportRetryStatus({
         retry: attempt,
         maxRetries: options.maxRetries(),
@@ -68,6 +87,7 @@ export function createTransportRetryHud(options: TransportRetryHudOptions): Tran
       options.show(label);
     },
     onRetryResume({ request }) {
+      tellAgentOfResume();
       const entry = painted.get(request);
       if (entry === undefined) return;
       painted.delete(request);

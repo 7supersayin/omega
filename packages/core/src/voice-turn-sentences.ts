@@ -8,10 +8,12 @@
  * rest is spoken at the end; when the run streamed nothing, all of the returned text is spoken. When
  * it streamed something else (an earlier model call's words, say), only the streamed text is spoken.
  */
+import { sumModelUsage } from "./openai-responses-mcp.js";
 import type { VoiceStageSample } from "./realtime-latency-governor.js";
 import { AsyncItemQueue, OrderedSegmentSynthesis, type OmegaSpeechSegmentEvent } from "./speech-segment-synthesis.js";
 import { createOmegaSpeechTextSegmenter, type OmegaSpeechSegmentationOptions } from "./speech-text-segmenter.js";
 import { joinOmegaSpeechAudio } from "./speech-wav.js";
+import { speechFacts } from "./speech-openai-realtime.js";
 import type {
   OmegaSpeechProvider,
   OmegaSpeechSynthesizeInput,
@@ -165,10 +167,15 @@ export async function* streamVoiceTurnSentences(
           }
           const completed = item.segments;
           const first = completed[0]!;
+          const usage = sumModelUsage(completed.map((segment) => segment.usage));
           const tts: OmegaSpeechSynthesizeResult = {
             audio: joinOmegaSpeechAudio(completed.map((segment) => segment.audio), first.format),
             format: first.format,
-            contentType: first.contentType
+            contentType: first.contentType,
+            ...(completed.some((segment) => segment.spokenText !== undefined)
+              ? { spokenText: completed.map((segment) => segment.spokenText ?? segment.text).join(" ") }
+              : {}),
+            ...(usage !== undefined ? { usage } : {})
           };
           finished = true;
           return { responseText: responseText ?? streamed, tts };
@@ -198,7 +205,8 @@ function turnEvent(event: OmegaSpeechSegmentEvent): OmegaVoiceTurnStreamEvent {
         text: event.text,
         audio: event.audio,
         format: event.format,
-        contentType: event.contentType
+        contentType: event.contentType,
+        ...speechFacts(event)
       };
   }
 }

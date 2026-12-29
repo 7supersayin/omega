@@ -28,6 +28,7 @@ import {
   spillCommandOutput,
   ToolRegistry,
   touchesGraderPath,
+  withModelFallback,
   WorkspaceTransactionManager,
   type ModelProvider,
   type ModelRequest
@@ -85,7 +86,7 @@ describe("CLTH Pillar 1: ChatCompletionsCompatibleProvider defaultMaxOutputToken
 });
 
 describe("CLTH Pillar 5A: Salience-Preserving Structured Output Compressor", () => {
-  it("collapses carriage-return progress frames and repetitive boilerplate runs while preserving errors", () => {
+  it("keeps the last state of a line that is written over, and joins only lines that are exactly the same", () => {
     const progress = "Downloading 10%\rDownloading 50%\rDownloading 100% done\n";
     const cr = resolveCarriageReturnFrames(progress);
     expect(cr.text).toBe("Downloading 100% done\n");
@@ -97,9 +98,12 @@ describe("CLTH Pillar 5A: Salience-Preserving Structured Output Compressor", () 
       ...Array.from({ length: 10 }, (_, i) => `Unpacking libfoo-${i} (1.0.${i})`)
     ].join("\n");
     const collapsed = collapseTerminalProgressAndRepeats(buildLog);
-    expect(collapsed.repetitiveLinesCollapsed).toBeGreaterThanOrEqual(15);
-    expect(collapsed.text).toContain("error[E0425]: cannot find value `missing_sym` in this scope");
-    expect(collapsed.text).toContain("similar lines collapsed");
+    expect(collapsed).toEqual({ text: buildLog, progressFramesCollapsed: 0, repetitiveLinesCollapsed: 0 });
+    expect(collapseTerminalProgressAndRepeats(`start\n${"waiting\n".repeat(58)}end\n${progress}`)).toEqual({
+      text: "start\nwaiting\n[… the line above 57 times more, lines 3-59 …]\nend\nDownloading 100% done\n[… 2 earlier states of line 61, written over with a carriage return, left out …]\n",
+      progressFramesCollapsed: 2,
+      repetitiveLinesCollapsed: 57
+    });
   });
 
   it("extracts high-salience mid-log diagnostic hunks with exact 1-based line numbers during spillCommandOutput", async () => {
@@ -513,6 +517,21 @@ describe("CLTH Pillar 3: Clean-Context Executable Contract Verifier (Contract-Ve
     expect(parseContractVerificationVerdict("CONTRACT_VERDICT: FAIL\nLooks sketchy.").verdict).toBe("abstain");
   });
 
+  it.each([
+    ["LF", "\n"],
+    ["CRLF", "\r\n"],
+    ["CR", "\r"],
+    ["the Unicode line separator", "\u2028"]
+  ])("keeps a FAIL and all its counterexamples when the lines of the reply end with %s", (_name, end) => {
+    const reply = (...lines: string[]) => parseContractVerificationVerdict(["CONTRACT_VERDICT: FAIL", ...lines, "The other cases pass."].join(end));
+    expect(reply("COUNTEREXAMPLE: add(2, 2) returns 5", "", "- COUNTEREXAMPLE: add(0, 0) returns 1")).toMatchObject({
+      verdict: "fail",
+      counterexamples: ["add(2, 2) returns 5", "add(0, 0) returns 1"]
+    });
+    expect(reply("FLAW: the file is empty")).toMatchObject({ verdict: "fail", counterexamples: ["the file is empty"] });
+    expect(reply("Looks sketchy.", "COUNTEREXAMPLE:").verdict).toBe("abstain");
+  });
+
   it("runs clean-context probe commands and drives one repair cycle inside OmegaRuntime.run", async () => {
     const ws = makeTempDir("omega-contract-rt-");
     const sandbox = new LocalSandbox(ws);
@@ -628,6 +647,57 @@ describe("CLTH Pillar 3: Clean-Context Executable Contract Verifier (Contract-Ve
     } finally {
       txns.dispose();
     }
+  });
+
+  it("leaves its output cap out for a provider that takes none, and sends it to every other", async () => {
+    const ws = makeTempDir("omega-contract-cap-");
+    for (const honorsMaxOutputTokens of [false, true, undefined]) {
+      const caps: (number | undefined)[] = [];
+      const provider: ModelProvider = {
+        id: "verifier-route",
+        supports: ["text"],
+        ...(honorsMaxOutputTokens !== undefined ? { honorsMaxOutputTokens } : {}),
+        async generate(request) {
+          caps.push(request.maxOutputTokens);
+          if (honorsMaxOutputTokens === false && request.maxOutputTokens !== undefined) throw new Error("capped request refused");
+          return { content: "CONTRACT_VERDICT: PASS" };
+        }
+      };
+      const outcome = await runExecutableContractVerification({
+        specification: "Create foo.txt",
+        claimedSummary: "Created foo.txt",
+        provider,
+        sandbox: new LocalSandbox(ws),
+        workspaceRoot: ws,
+        maxOutputTokens: 9_000
+      });
+      expect(outcome.verdict).toBe("pass");
+      expect(caps).toEqual([honorsMaxOutputTokens === false ? undefined : 9_000]);
+    }
+  });
+
+  it("leaves its output cap out only at the member of a chain that takes none", async () => {
+    const ws = makeTempDir("omega-contract-cap-chain-");
+    const caps: [string, number | undefined][] = [];
+    const member = (id: string, honorsMaxOutputTokens: boolean): ModelProvider => ({
+      id,
+      supports: ["text"],
+      honorsMaxOutputTokens,
+      async generate(request) {
+        caps.push([id, request.maxOutputTokens]);
+        if (honorsMaxOutputTokens) throw Object.assign(new Error("unavailable"), { status: 503 });
+        return { content: "CONTRACT_VERDICT: PASS" };
+      }
+    });
+    const outcome = await runExecutableContractVerification({
+      specification: "Create foo.txt",
+      claimedSummary: "Created foo.txt",
+      provider: withModelFallback([member("key", true), member("login", false)]),
+      sandbox: new LocalSandbox(ws),
+      workspaceRoot: ws
+    });
+    expect(outcome.verdict).toBe("pass");
+    expect(caps).toEqual([["key", 16_384], ["login", undefined]]);
   });
 
   it("fails open cleanly if verifier provider errors", async () => {

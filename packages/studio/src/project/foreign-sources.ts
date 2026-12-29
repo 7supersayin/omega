@@ -1,16 +1,16 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { typeScriptSyntaxValid } from "./typescript-syntax.js";
+import { typeScriptSyntaxFault } from "./typescript-syntax.js";
 import { BRIDGE_MAX_VARIABLES, bridgeVariableProblem, type BridgeSource } from "@omega/studio-adapter-bridge";
 import { regExpTest } from "../own-fields.js";
 import { resolveInstalledRuntime, withinRoot } from "../worker/installed-runtime.js";
 import { isJsonObject, isStudioForeignSourcePath, parseStudioProjectManifest, STUDIO_ENTRY_ID_PATTERN, STUDIO_PROJECT_MANIFEST_FILE, studioHostEnvNameClass, studioProjectEnvNameProblem, type StudioProjectManifest } from "@omega/studio-protocol";
 import { describeLangGraph, langGraphAuthProblems, langGraphUnsupportedKeyProblem, langGraphCheckpointerTTL, langGraphCheckpointerValid, langGraphEmbedIsPath, langGraphHttpApp, langGraphModuleSpec, langGraphStoreEmbed, PYTHON_BUILD_KEYS, pythonBuildKeyProblem, pythonVersionProblem, validLangGraphStoreTTL, type ForeignGraphDescriptor } from "../langgraph/config.js";
 import { parseLangGraphHttp } from "../langgraph/http-config.js";
-import { explicitExportRequired, invalidLangGraphEnv, LangGraphRefusal, langGraphEnvInputRefusal, notRunnableModule, typeScriptInvalid, unreadableConfig, skippedConfig, skippedConfigLine, unsupportedDependencies, unsupportedNodeVersion, unsupportedSetting, noRunnableGraph, unreadableFile, mixedLanguageGraphs } from "./langgraph-refusal.js";
+import { explicitExportRequired, invalidLangGraphEnv, LangGraphRefusal, langGraphEnvInputRefusal, notRunnableModule, typeScriptInvalid, unreadableConfig, skippedConfig, skippedConfigLine, unsupportedDependencies, unsupportedNodeVersion, unsupportedSetting, noRunnableGraph, unreadableFile, unusableGraph, mixedLanguageGraphs, type UnusableGraph } from "./langgraph-refusal.js";
 import type { StudioSkippedConfig } from "@omega/studio-protocol";
-import { readLangGraphDotenv } from "./langgraph-dotenv.js";
+import { readLangGraphDotenv } from "./langgraph-dotenv.js"; import { isAgentAddress } from "./env.js";
 const relativeTo = (root: string, file: string): string => `./${path.relative(root, file).split(path.sep).join("/")}`;
 export type { ForeignGraphDescriptor } from "../langgraph/config.js";
 /** Resolved project root, parsed Studio manifest and graph descriptions read from foreign-source metadata. */
@@ -22,7 +22,7 @@ export function readForeignSources(location: string): ForeignSources {
   const read = (file: string): unknown => {
     const resolved = realpathSync(file);
     if (!isStudioForeignSourcePath(relativeTo(root, resolved))) throw new Error("Foreign sources must stay inside the project.");
-    try { return JSON.parse(readFileSync(resolved, "utf8")); }
+    try { return readProjectJson(resolved); }
     catch { throw new Error(`${path.basename(file)} is not valid JSON.`); }
   };
   const raw = read(input);
@@ -65,7 +65,7 @@ function dotenvVariables(root: string, setting: string): Readonly<Record<string,
     const problem = pythonBridgeRuntimeVariableProblem(key);
     if (problem !== undefined) throw new Error(`LangGraph env file refuses ${problem}.`);
     if (bridgeVariableProblem(key) !== undefined || /^(?:PYTHON|FI_|OMEGA_)/i.test(key)) throw new Error(`LangGraph env file line ${line} sets ${key}, which the automatic Python bridge does not accept.`);
-    const reserved = studioProjectEnvNameProblem(key);
+    const reserved = isAgentAddress(key) ? undefined : studioProjectEnvNameProblem(key);
     if (reserved !== undefined) throw new Error(`LangGraph env file refuses ${reserved}.`);
     if (value.length > 65536) throw new Error(`LangGraph env file ${key} is too long.`);
     entries.push([key, value]);
@@ -73,8 +73,13 @@ function dotenvVariables(root: string, setting: string): Readonly<Record<string,
   if (entries.length > BRIDGE_MAX_VARIABLES) throw new Error(`LangGraph env file sets more than ${BRIDGE_MAX_VARIABLES} variables.`);
   const values = Object.fromEntries(entries);
   // The same limits as the manifest's own env map.
-  try { parseStudioProjectManifest({ entries: [], env: values }); } catch { throw new Error("LangGraph env file holds a variable the manifest env rules refuse."); }
+  try { parseAsManifestEnv(values); } catch { throw new Error("LangGraph env file holds a variable the manifest env rules refuse."); }
   return Object.freeze(values);
+}
+
+/** Throws where the manifest's own env map would, but for the names of addresses, which only that map refuses (isAgentAddress). */
+function parseAsManifestEnv(env: Readonly<Record<string, unknown>>): void {
+  parseStudioProjectManifest({ entries: [], env: Object.fromEntries(Object.entries(env).map(([name, value], at) => [isAgentAddress(name) ? `ADDRESS_${at}` : name, value])) });
 }
 
 function inlineLangGraphEnv(setting: unknown): Readonly<Record<string, string>> | undefined {
@@ -84,10 +89,10 @@ function inlineLangGraphEnv(setting: unknown): Readonly<Record<string, string>> 
     const problem = pythonBridgeRuntimeVariableProblem(name);
     if (problem !== undefined) throw new Error(`LangGraph inline env refuses ${problem}.`);
     if (studioHostEnvNameClass(name) === "malformed") continue;
-    const reserved = studioProjectEnvNameProblem(name);
+    const reserved = isAgentAddress(name) ? undefined : studioProjectEnvNameProblem(name);
     if (reserved !== undefined) throw new Error(`LangGraph inline env refuses ${reserved}.`);
   }
-  try { parseStudioProjectManifest({ entries: [], env: setting }); } catch { return undefined; }
+  try { parseAsManifestEnv(setting); } catch { return undefined; }
   const values = setting as Readonly<Record<string, string>>;
   const names = Object.keys(values);
   if (names.length > BRIDGE_MAX_VARIABLES || names.some((name) => bridgeVariableProblem(name) !== undefined || /^PYTHON/i.test(name))
@@ -102,7 +107,7 @@ function inlineLangGraphEnv(setting: unknown): Readonly<Record<string, string>> 
 export function importedLangGraphBridge(
   location: string, sources: StudioProjectManifest["foreignSources"], nodeRefusals: "throw" | "skip" = "throw",
   /** Told why a JavaScript langgraph.json was skipped (`nodeRefusals: "skip"` only). */
-  onSkipped?: (skipped: StudioSkippedConfig) => void,
+  onSkipped?: (skipped: StudioSkippedConfig, graph?: RefusedGraph) => void,
   /** `langgraph.json` settings the caller accepts although Omega does not run them (a control plane that translates them). */
   acceptedSettings: readonly string[] = [],
   /** Optional trusted Omega runtime root override (for tests). */
@@ -112,7 +117,7 @@ export function importedLangGraphBridge(
   /** A JavaScript config with several graphs: one bridge and one selection per runnable graph, in the order written (`bridge` and `selection` are the first). */
   bridges?: readonly BridgeSource[]; selections?: readonly LangGraphSelection[];
   /** The graphs of a JavaScript config that cannot run while others can, each with its own fixed reason and fix (`skip` only). */
-  refused?: readonly { readonly id: string; readonly skipped: StudioSkippedConfig }[];
+  refused?: readonly RefusedGraph[];
   inlineEnv?: Readonly<Record<string, string>>; httpApp?: LangGraphHttpApp;
   /** `checkpointer.ttl` mapped onto omega serve's thread sweep (Python bridge only). */
   threadTtl?: { readonly ttlMinutes: number; readonly sweepMinutes: number };
@@ -134,7 +139,7 @@ export function importedLangGraphBridge(
   }
   const config = relativeTo(root, configFile);
   let raw: unknown;
-  try { raw = JSON.parse(readFileSync(configFile, "utf8")); }
+  try { raw = readProjectJson(configFile); }
   catch {
     if (skip) { onSkipped?.(skippedConfig(unreadableFile("langgraph.json is not valid JSON.", "fix its JSON syntax"))); return undefined; }
     throw new Error(`${config} is not valid JSON.`);
@@ -195,38 +200,53 @@ export function importedLangGraphBridge(
       if (inlineEnv === undefined) return undefined;
     }
     const selections: LangGraphSelection[] = [];
+    // A graph whose file is not there is refused alone, by the Python child, which names it: the others still open. A config with no
+    // graph left is refused here, as before.
+    const absent: Error[] = [];
+    const exists = (file: string): boolean => { try { lstatSync(file); return true; } catch { return false; } };
+    const localFolders = (Array.isArray(raw.dependencies) ? raw.dependencies as string[] : []).filter((item) => item.startsWith(".")).map((item) => path.resolve(root, item));
+    // A graph that cannot run as it is written: the reason names it.
+    const unusable = (id: string, kind: UnusableGraph): undefined => { if (skip) onSkipped?.(skippedConfig(unusableGraph(id, kind))); return undefined; };
     for (const id of Object.keys(graphMap)) {
-      if (entryIdExec(id) === null) return undefined;
+      if (entryIdExec(id) === null) return unusable(id, "name");
       // LangGraph's { "path", "description" } graph object selects as its path does; the child reads the description.
       const spec: unknown = graphMap[id];
       if (isJsonObject(spec) && (Object.keys(spec).some((key) => key !== "path" && key !== "description")
         || (Object.hasOwn(spec, "description") && (typeof spec.description !== "string" || spec.description.trim() === ""
-          || spec.description.length > 4096)))) return undefined;
+          || spec.description.length > 4096)))) return unusable(id, "object");
       const target = typeof spec === "string" ? spec : ownString(spec, "path");
       if (target === undefined) return undefined;
       const moduleSpec = langGraphModuleSpec(target);
       if (moduleSpec !== undefined) {
-        // `module.path:attr`: a package's __init__.py first, as Python's finder does, else the module file; only inside the root.
-        const stem = path.join(root, ...moduleSpec.parts);
-        const exists = (file: string): boolean => { try { lstatSync(file); return true; } catch { return false; } };
-        const file = exists(path.join(stem, "__init__.py")) ? path.join(stem, "__init__.py") : `${stem}.py`;
-        if (!exists(file)) throw new Error(`langgraph.json graphs.${id}: module ${moduleSpec.parts.join(".")} was not found inside the project.`);
+        // `module.path:attr`: a package's __init__.py first, as Python's finder does, else the module file; only inside the root: the
+        // project, its src folder, then each local dependency and its src folder (the child's registry.py _module_file).
+        const file = [root, ...localFolders].flatMap((folder) => [folder, path.join(folder, "src")]).map((folder) => path.join(folder, ...moduleSpec.parts))
+          .flatMap((stem) => [path.join(stem, "__init__.py"), `${stem}.py`]).find(exists);
+        if (file === undefined) {
+          absent.push(new Error(`langgraph.json graphs.${id}: module ${moduleSpec.parts.join(".")} was not found inside the project.`));
+          continue;
+        }
         selections.push({ config, module: relativeTo(root, file), export: moduleSpec.export, id });
         continue;
       }
       const colon = target.indexOf(":");
-      if (colon <= 0 || colon !== target.lastIndexOf(":")) return undefined;
-      const selectedModule = target.slice(0, colon);
+      if (colon <= 0 || colon !== target.lastIndexOf(":")) return unusable(id, "export");
+      // LangGraph reads "agent/graph.py" from the project folder as it does "./agent/graph.py".
+      const written = target.slice(0, colon), selectedModule = written.startsWith("./") || written.startsWith("/") ? written : `./${written}`;
       const exported = target.slice(colon + 1);
-      if (!selectedModule.startsWith("./") || !selectedModule.endsWith(".py")) return undefined;
-      if (exported.startsWith("_") || pythonIdentifierExec(exported) === null) return undefined;
-      const parts = selectedModule.slice(2, -3).split("/");
-      if (parts.some((part) => pythonIdentifierExec(part) === null)) return undefined;
-      if (selectedModule === "./__init__.py") return undefined;
+      if (exported.startsWith("_") || pythonIdentifierExec(exported) === null) return unusable(id, "export");
+      // A folder or a file can have any plain name ("./my-agents/tutor.py"): the child loads by its path what no import can name.
+      if (!selectedModule.startsWith("./") || !selectedModule.endsWith(".py") || !selectedModule.slice(2, -3).split("/").every(plainPathPart)
+        || selectedModule === "./__init__.py") return unusable(id, "path");
+      if (!exists(path.resolve(root, selectedModule))) {
+        absent.push(new Error(`langgraph.json graphs.${id}: ${selectedModule} was not found inside the project.`));
+        continue;
+      }
       selections.push({ config, module: selectedModule, export: exported, id });
     }
     // Unsupported collections stay inspection-only regardless of selector order or missing files.
     // The child additionally validates every Python selector before importing any selected module.
+    if (selections.length === 0 && absent[0] !== undefined) throw absent[0];
     for (const selection of selections) fileInside(path.resolve(root, selection.module));
     // A provider string names no file: the Python child resolves it when the Store opens.
     if (embed !== undefined && langGraphEmbedIsPath(embed)) fileInside(path.resolve(root, embed.split(":")[0]!));
@@ -240,7 +260,7 @@ export function importedLangGraphBridge(
       } catch { throw new Error(`${app.module} must be a regular file inside the project without symbolic links.`); }
     }
     if (typeof raw.env === "string") inlineEnv = dotenvVariables(root, raw.env);
-    const selection = selections.length === 1 ? selections[0] : undefined;
+    const selection = selections.length === 1 && absent.length === 0 ? selections[0] : undefined;
     // A collection has one discovery transport, but no single selected-graph identity.
     // Inline env applies to the one discovery child, for a single graph or a collection.
     const env = { ...(inlineEnv === undefined ? {} : { inlineEnv }), ...(threadTtl === undefined ? {} : { threadTtl }), ...(app === undefined ? {} : { httpApp: { config, ...app } }) };
@@ -260,7 +280,7 @@ export function importedLangGraphBridge(
   if (outcome.selections.length === 0) {
     // Nothing runs: every graph's own refusal is recorded, so no graph's reason is lost behind another's.
     // With several graphs the reason says which graph it is about.
-    for (const refused of outcome.refused) onSkipped?.(outcome.refused.length === 1 ? refused.skipped : { ...refused.skipped, reason: `Graph ${refused.id}: ${refused.skipped.reason}` });
+    for (const refused of outcome.refused) onSkipped?.(outcome.refused.length === 1 ? refused.skipped : { ...refused.skipped, reason: `Graph ${refused.id}: ${refused.skipped.reason}` }, refused);
     return undefined;
   }
   const trusted = trustedRoot ?? resolveInstalledRuntime(import.meta.url, fileURLToPath(import.meta.url)).installedRuntimeRoot;
@@ -303,7 +323,7 @@ export function importedLangGraphAuth(location: string, trustedRoot?: string): L
   const root = realpathSync(location);
   const configFile = path.join(root, "langgraph.json");
   let raw: unknown;
-  try { raw = JSON.parse(readFileSync(configFile, "utf8")); }
+  try { raw = readProjectJson(configFile); }
   catch (error) {
     // Only a missing file declares no auth; any other read or parse failure must not silently drop a declared auth.
     if (typeof error === "object" && error !== null && Object.hasOwn(error, "code") && (error as { code?: unknown }).code === "ENOENT") return undefined;
@@ -338,9 +358,11 @@ export function importedLangGraphAuth(location: string, trustedRoot?: string): L
   throw new Error(PYTHON_BRIDGE_MISSING_MESSAGE);
 }
 
+/** A graph of a JavaScript langgraph.json that cannot run. `typo`: langgraph.json is right, and the graph's own file does not compile. */
+export interface RefusedGraph { readonly id: string; readonly skipped: StudioSkippedConfig; readonly typo: boolean }
 interface NodeGraphOutcome {
   readonly selections: LangGraphSelection[];
-  readonly refused: Array<{ readonly id: string; readonly skipped: StudioSkippedConfig }>;
+  readonly refused: RefusedGraph[];
   readonly inlineEnv?: Readonly<Record<string, string>>;
 }
 /**
@@ -356,6 +378,9 @@ function nodeLangGraphSelections(
   // The bundler excludes the dotenv file referenced by the root langgraph.json.
   const allowed = ["graphs", "$schema", "dependencies", "http", ...(config === "./langgraph.json" ? ["env", "node_version"] : [])];
   for (const key of Object.keys(raw)) {
+    // `langgraph new` writes image_distro into every project. It and api_version shape only the image LangGraph's own platform
+    // builds, and Omega builds none from them: a value langgraph-cli takes is left aside, as for a Python project.
+    if ((key === "image_distro" || key === "api_version") && pythonBuildKeyProblem(key, raw[key]) === undefined) continue;
     if (!allowed.includes(key) && !acceptedSettings.includes(key)) throw unsupportedSetting(key);
   }
   if (Object.hasOwn(raw, "dependencies") && (!atRoot || !Array.isArray(raw.dependencies) || raw.dependencies.length !== 1 || raw.dependencies[0] !== ".")) throw unsupportedDependencies();
@@ -378,7 +403,7 @@ function nodeLangGraphSelections(
     try { outcome.selections.push(nodeGraphSelection(root, configFile, config, graph, graphMap, fileInside)); }
     catch (error) {
       if (!skip) throw error;
-      outcome.refused.push({ id: graph.id, skipped: skippedConfig(error) });
+      outcome.refused.push({ id: graph.id, skipped: skippedConfig(error), typo: error instanceof LangGraphRefusal && error.kind === "syntax" });
     }
   }
   if (outcome.selections.length > 0 && typeof env === "string") {
@@ -397,7 +422,8 @@ function nodeGraphSelection(
   if (graphModuleExec(ownString(graph, "module") ?? "") === null) throw notRunnableModule(String(graph.module));
   const file = fileInside(path.resolve(path.dirname(configFile), graph.module));
   // The trusted Node child compiles TypeScript in memory with the same esbuild options; the graph module's own syntax is checked here so a broken file is a recorded refusal.
-  if (typeScriptModuleExec(file) !== null && !typeScriptSyntaxValid(file, readFileSync(file, "utf8"))) throw typeScriptInvalid(String(graph.module));
+  const fault = typeScriptModuleExec(file) === null ? undefined : typeScriptSyntaxFault(file, readFileSync(file, "utf8"));
+  if (fault !== undefined) throw typeScriptInvalid(String(graph.module), fault.line);
   return { config, module: relativeTo(root, file), export: graph.export, id: graph.id };
 }
 
@@ -408,6 +434,9 @@ const PYTHON_EXCLUDED = new Set(["venv", "env", "node_modules", "__pycache__", "
 const PYTHON_IDENTIFIER = /^[_\p{ID_Start}][\p{ID_Continue}]*$/u;
 // Capture exec itself: a captured test would still look up the mutable exec method.
 const pythonIdentifierExec = RegExp.prototype.exec.bind(PYTHON_IDENTIFIER);
+const outsideNameExec = RegExp.prototype.exec.bind(/[\\/:\u0000-\u001f\u007f]/u);
+/** A folder or a file of a graph's path, as the Python child takes one (registry.py _path_part): never a step out of the project. */
+const plainPathPart = (part: string): boolean => part !== "" && part !== "." && part !== ".." && part.length <= 255 && outsideNameExec(part) === null;
 const PYTHON_BRIDGE_LAUNCHER_PATHS = [
   "packages/studio-adapter-bridge/dist/runtimes.js",
   "@omega/studio-adapter-bridge/dist/runtimes.js",
@@ -481,7 +510,11 @@ export function isJavaScriptBridge(source: BridgeSource): boolean {
   if (isPythonDiscoveryBridge(source)) return false;
   return isNodeDiscoveryBridge(source) || JAVASCRIPT_LAUNCHERS.test(path.win32.basename(source.argv[0] ?? ""));
 }
-const NODE_EXCLUDED = new Set([...PYTHON_EXCLUDED, "test", "spec", "__tests__"]);
+/** The Node runtime that comes with Omega, started by discovery or for a graph of langgraph.json; never a command that a manifest names. */
+export function isOwnNodeRuntime(source: BridgeSource): boolean {
+  return isNodeDiscoveryBridge(source) || (source.argv[0] === "node" && source.argv[2] === "--langgraph" && path.basename(source.argv[1] ?? "") === "runtime.mjs");
+}
+export const NODE_EXCLUDED: ReadonlySet<string> = new Set([...PYTHON_EXCLUDED, "test", "spec", "__tests__"]);
 /** Candidate metadata only; the trusted child owns SDK selection and project imports. */
 export function discoverNodeBridge(location: string, trustedRoot?: string): BridgeSource | undefined {
   const root = realpathSync(location);
@@ -515,7 +548,7 @@ export function discoverNodeBridge(location: string, trustedRoot?: string): Brid
     } catch { /* Missing or escaping candidates never authorize project or registry resolution. */ }
   }
   if (runtime === undefined) {
-    // An Omega with no Node bridge runtime at all (the CLI bundle `npm install -g` installs) serves a folder whose scripts are
+    // An Omega with no Node bridge runtime at all (a checkout before its build, an incomplete install) serves a folder whose scripts are
     // not a Node agent project, such as the folder someone ran `omega chat` in: discovery asks for the bridge only for a
     // project whose package.json depends on an SDK the bridge runs, or that holds node_modules. A runtime path that is there
     // but refused (an escaping link, a directory) is refused for every folder.
@@ -550,9 +583,9 @@ function nodeProjectOf(root: string): { readonly sdk: string } | { readonly modu
 }
 
 /** The first Node bridge SDK the project's own package.json depends on, or undefined (no package.json, or none named). */
-function nodeBridgeSdkOf(root: string): string | undefined {
+export function nodeBridgeSdkOf(root: string): string | undefined {
   let manifest: unknown;
-  try { manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")); }
+  try { manifest = readProjectJson(path.join(root, "package.json")); }
   catch { return undefined; }
   const named = new Set<string>();
   for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
@@ -560,6 +593,32 @@ function nodeBridgeSdkOf(root: string): string | undefined {
     if (isJsonObject(deps)) for (const name of Object.keys(deps)) named.add(name);
   }
   return NODE_BRIDGE_SDKS.find((sdk) => named.has(sdk));
+}
+
+/** Whether the project's own package.json names its JavaScript agents (`"omega": { "agents": [...] }`, bridge-runtime-node registry.mjs); undefined when it has no such list. */
+export function namesJavaScriptAgents(root: string): boolean | undefined {
+  let manifest: unknown;
+  try { manifest = readProjectJson(path.join(root, "package.json")); }
+  catch { return undefined; }
+  const omega: unknown = isJsonObject(manifest) && Object.hasOwn(manifest, "omega") ? manifest.omega : undefined;
+  if (!isJsonObject(omega) || !Object.hasOwn(omega, "agents")) return undefined;
+  return !Array.isArray(omega.agents) || omega.agents.length > 0;
+}
+
+/**
+ * The processes that look for the agents of a folder without a manifest: Python's, Node's, or both. To look for an agent in a JavaScript file is
+ * to run it, and the JavaScript beside Python agents is often a web page, a bot or a script that nobody asked for. So beside them only the agents
+ * that package.json names are started; for the rest omega dev and omega serve say what to write there (javascript-agents.ts).
+ * Python comes first: when the same id is in both, its agent has it.
+ */
+export function discoverBridges(location: string): readonly BridgeSource[] {
+  const python = discoverPythonBridge(location);
+  if (python !== undefined && namesJavaScriptAgents(python.cwd) !== true) return [python];
+  let node: BridgeSource | undefined;
+  try { node = discoverNodeBridge(location); }
+  // An Omega without the Node runtime still opens the Python agents.
+  catch (error: unknown) { if (python === undefined || !(error instanceof NodeBridgeMissingError)) throw error; }
+  return [python, node].filter((bridge) => bridge !== undefined);
 }
 
 /** The code of the refusal a Node agent project gets from an Omega without the Node bridge runtime. */
@@ -578,10 +637,11 @@ function nodeBridgeMissing(script: string, asked: { readonly sdk: string } | { r
   const why = asked !== undefined && "sdk" in asked ? `./package.json depends on ${asked.sdk}, so ${script} is served through the Node bridge`
     : asked !== undefined ? `${script} is a script of a Node project (./node_modules), so it is served through the Node bridge` : `${script} is served through the Node bridge`;
   const what = present ? "the Node bridge runtime is missing from this Omega: its runtime file is not a regular file inside the Omega package."
-    : "the Node bridge runtime is missing from this Omega (the CLI package npm installs carries none; a checkout has it after pnpm build).";
+    : "the Node bridge runtime is missing from this Omega, which every complete install carries (a checkout has it after pnpm build).";
   return new NodeBridgeMissingError(`${why}, and ${what}`,
-    "Serve this folder from an Omega checkout after pnpm build there (node packages/cli/bin/omega.mjs serve --project <this folder>), or declare the agent in omega.agent.json (omega init writes one), which needs no bridge.");
+    "Install Omega again the way you installed it, or run pnpm build in a checkout. Or declare the agent in omega.agent.json (omega init writes one), which needs no bridge.");
 }
 
 // Imported last (imports are hoisted) so the cited line numbers above are unchanged.
 import { jsonReason } from "./manifest.js";
+import { readProjectJson } from "./project-text.js";

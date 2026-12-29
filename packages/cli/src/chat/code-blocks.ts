@@ -2,9 +2,10 @@
  * Fenced code blocks in a Markdown reply, for `/copy code [n]` in line mode and in the full-screen
  * terminal. Only the code is returned: the fence lines and the info string are left out.
  *
- * Fences follow CommonMark: three or more backticks or tildes, indented at most three spaces. A
- * block closes on a fence of the same character that is at least as long; an unclosed block runs to
- * the end of the reply. Content lines lose up to as many leading spaces as the opening fence had.
+ * Three or more backticks or tildes open a block, however far they are set in: under `10.` or a point
+ * inside a point that is four spaces and more, and the screen draws a block there too. A fence of the
+ * same character that is at least as long, and set in at most three columns further, closes it; an
+ * unclosed block runs to the end of the reply. Content lines lose the indent of the opening fence.
  */
 
 export interface CodeBlock {
@@ -17,7 +18,8 @@ export interface CodeBlock {
   readonly lines: number;
 }
 
-const OPENING_FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/u;
+const OPENING_FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/u;
+const CLOSING_FENCE = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/u;
 
 export function extractCodeBlocks(markdown: string): CodeBlock[] {
   const rows = markdown.replace(/\r\n?/gu, "\n").split("\n");
@@ -25,7 +27,7 @@ export function extractCodeBlocks(markdown: string): CodeBlock[] {
   for (let i = 0; i < rows.length; i += 1) {
     const open = OPENING_FENCE.exec(rows[i]!);
     if (open === null) continue;
-    const indent = open[1]!.length;
+    const indent = open[1]!;
     const fence = open[2]!;
     const info = open[3]!.trim();
     // A backtick fence's info string cannot hold a backtick (that line is inline code, not a fence).
@@ -33,7 +35,7 @@ export function extractCodeBlocks(markdown: string): CodeBlock[] {
     const content: string[] = [];
     let j = i + 1;
     for (; j < rows.length; j += 1) {
-      if (isClosingFence(rows[j]!, fence)) break;
+      if (isClosingFence(rows[j]!, fence, indent)) break;
       content.push(stripIndent(rows[j]!, indent));
     }
     const lang = info.split(/\s+/u)[0];
@@ -49,14 +51,16 @@ export function extractCodeBlocks(markdown: string): CodeBlock[] {
   return blocks;
 }
 
-function isClosingFence(row: string, fence: string): boolean {
-  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(row);
-  return match !== null && match[1]![0] === fence[0] && match[1]!.length >= fence.length;
+const columnsOf = (indent: string): number => indent.replaceAll("\t", "    ").length;
+
+function isClosingFence(row: string, fence: string, indent: string): boolean {
+  const match = CLOSING_FENCE.exec(row);
+  return match !== null && match[2]!.startsWith(fence) && columnsOf(match[1]!) <= columnsOf(indent) + 3;
 }
 
-function stripIndent(row: string, indent: number): string {
+function stripIndent(row: string, indent: string): string {
   let cut = 0;
-  while (cut < indent && row[cut] === " ") cut += 1;
+  while (cut < indent.length && row[cut] === indent[cut]) cut += 1;
   return row.slice(cut);
 }
 

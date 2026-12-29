@@ -1,576 +1,398 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ModelPicker, modelPickerAction, connectProviderRowLabel, modelRowNote } from "./ModelPicker.js";
-import { CUSTOM_MODEL_ENTRY, modelsForVendor } from "../model-catalog.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { modelSaid } from "../../model-name.js";
 import { resetProviderListedModels, setProviderListedModels } from "../../../connect/models-dev.js";
-import { defaultTuiTheme } from "../theme.js";
-import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
-import type { TuiModelOption } from "../types.js";
-import type { ModelRateTable, UsageVolume } from "../../model-cost.js";
+import { VENDOR_PROFILES } from "../../../connect/vendor-metadata.js";
 import { setManagedSettingsSystemPathForTests } from "../../managed-settings.js";
+import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
+import { modelsForVendor } from "../model-catalog.js";
+import { defaultTuiTheme } from "../theme.js";
+import type { TuiModelOption } from "../types.js";
+import { connectProviderRowLabel, markedModelOf, ModelPicker, modelPickerAction, modelRowNotes, type ModelPickerProps } from "./ModelPicker.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
 
-const { render, cleanup: cleanupInkRenders } = createTrackedInkRenderer();
-afterEach(() => { cleanupInkRenders(); setManagedSettingsSystemPathForTests(undefined); });
+const { render, cleanup } = createTrackedInkRenderer();
+afterEach(() => {
+  cleanup();
+  resetProviderListedModels();
+  setManagedSettingsSystemPathForTests(undefined);
+});
 
-const options: readonly TuiModelOption[] = [
-  { vendor: "anthropic", label: "Anthropic", defaultModel: "claude-opus-4-8", configured: true, via: "connect" },
-  { vendor: "openai", label: "OpenAI", defaultModel: "gpt-5.5", configured: true, via: "env" },
-  { vendor: "google", label: "Google", defaultModel: "gemini-flash", configured: false, via: "none" }
-];
+const DOWN = "\u001b[B";
+const UP = "\u001b[A";
+const ESC = "\u001b";
+const own = (vendor: string, model: string, more: Partial<TuiModelOption> = {}): TuiModelOption => ({ vendor, label: vendor, defaultModel: model, configured: true, via: "connect", ...more });
+const openai: TuiModelOption = { vendor: "openai", label: "OpenAI", defaultModel: VENDOR_PROFILES.openai.defaultModel, configured: true, via: "env" };
+const anthropic: TuiModelOption = { vendor: "anthropic", label: "Anthropic", defaultModel: VENDOR_PROFILES.anthropic.defaultModel, configured: false, via: "none" };
+const groq: TuiModelOption = { vendor: "groq", label: "Groq", defaultModel: "x", configured: false, via: "none" };
+const echo: TuiModelOption = { vendor: "echo", label: "echo", defaultModel: "echo", configured: true, via: "local" };
 
-describe("modelPickerAction (pure reducer)", () => {
-  it("Esc cancels", () => {
+function picker(props: Partial<ModelPickerProps> = {}) {
+  const calls = { onSelect: vi.fn(), onSelectModel: vi.fn(), onKeep: vi.fn(), onLogin: vi.fn(), onCancel: vi.fn() };
+  const element = (more: Partial<ModelPickerProps> = {}) => (
+    <ModelPicker theme={defaultTuiTheme} options={[openai, anthropic, groq, echo]} columns={100} terminalRows={40} env={{ HOME: "/nowhere" }} {...calls} {...props} {...more} />
+  );
+  const view = render(element());
+  const frame = () => view.lastFrame() ?? "";
+  return { ...view, ...calls, frame, again: (more: Partial<ModelPickerProps>) => view.rerender(element(more)), sees: (text: string) => vi.waitFor(() => expect(frame()).toContain(text)) };
+}
+const lines = (frame: string): readonly string[] => rowsInFrame(frame).map((line) => line.trim()).filter(Boolean);
+const marked = (frame: string): string => lines(frame).find((line) => line.startsWith("❯"))?.replace("❯ ", "") ?? "";
+const at = (frame: string, text: string): number => lines(frame).findIndex((line) => line.includes(text));
+
+describe("modelPickerAction", () => {
+  it("moves within the list, takes with Enter or a digit, and leaves with Esc", () => {
     expect(modelPickerAction("", { escape: true }, 0, 3)).toEqual({ kind: "cancel" });
-  });
-
-  it("digit quick-picks the n-th row", () => {
-    expect(modelPickerAction("1", {}, 0, 3)).toEqual({ kind: "select", index: 0 });
     expect(modelPickerAction("3", {}, 0, 3)).toEqual({ kind: "select", index: 2 });
     expect(modelPickerAction("4", {}, 0, 3)).toEqual({ kind: "noop" });
-  });
-
-  it("Enter selects highlighted row", () => {
     expect(modelPickerAction("", { return: true }, 1, 3)).toEqual({ kind: "select", index: 1 });
-  });
-
-  it("arrows move within bounds", () => {
     expect(modelPickerAction("", { downArrow: true }, 0, 3)).toEqual({ kind: "move", delta: 1 });
-    expect(modelPickerAction("", { upArrow: true }, 0, 3)).toEqual({ kind: "noop" });
-  });
-
-  it("vim j/k move like the arrows, clamped to bounds (W4-03)", () => {
-    expect(modelPickerAction("j", {}, 0, 3)).toEqual({ kind: "move", delta: 1 });
-    expect(modelPickerAction("k", {}, 1, 3)).toEqual({ kind: "move", delta: -1 });
-    expect(modelPickerAction("k", {}, 0, 3)).toEqual({ kind: "noop" }); // already at the top
-    expect(modelPickerAction("j", {}, 2, 3)).toEqual({ kind: "noop" }); // already at the bottom
+    expect(modelPickerAction("j", {}, 2, 3)).toEqual({ kind: "noop" });
+    expect(modelPickerAction("k", {}, 0, 3)).toEqual({ kind: "noop" });
   });
 });
 
-describe("ModelPicker (mouse — W4-03)", () => {
-  const WHEEL_DOWN = "\x1b[<65;1;1M";
-  const LEFT_CLICK = "\x1b[<0;1;1M";
-
-  it("the wheel moves the highlight and a left-click opens it (single-level)", async () => {
-    const onSelect = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} currentVendor="anthropic" onSelect={onSelect} />
-    );
-    stdin.write(WHEEL_DOWN); // anthropic → openai (real mouse events re-render between notches)
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/▸.*OpenAI/));
-    stdin.write(LEFT_CLICK); // open the highlighted vendor
-    await vi.waitFor(() => expect(onSelect).toHaveBeenCalledWith("openai"));
+describe("the list of models", () => {
+  it("has the models that work now, by name, and no company that is not connected", () => {
+    const { frame } = picker();
+    expect(frame()).toContain("Choose a model");
+    expect(marked(frame())).toMatch(new RegExp(`^${modelSaid(openai.defaultModel)} `, "u"));
+    expect(frame()).not.toContain("Anthropic");
+    expect(frame()).not.toContain("Groq");
+    expect(frame()).not.toContain("echo");
+    expect(lines(frame()).at(-2)).toBe("Connect another account or service");
+    expect(frame()).not.toMatch(/[●○]/u);
   });
 
-  it("a left-click on the current highlight opens it immediately (two-level → drills into the vendor)", async () => {
-    const onSelect = vi.fn();
-    const onSelectModel = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker
-        theme={defaultTuiTheme}
-        options={options}
-        currentVendor="anthropic"
-        onSelect={onSelect}
-        onSelectModel={onSelectModel}
-      />
-    );
-    stdin.write(LEFT_CLICK); // drill into Anthropic's model list (does NOT pick a vendor via onSelect)
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pick a model"));
-    expect(onSelect).not.toHaveBeenCalled();
-  });
-});
-
-describe("ModelPicker (render + keystrokes)", () => {
-  it("shows ● for configured and ○ for not, with model/needs detail", () => {
-    const { lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} onSelect={() => {}} />
-    );
-    const frame = lastFrame() ?? "";
-    expect(frame).toContain("●");
-    expect(frame).toContain("○");
-    expect(frame).toContain("Anthropic");
-    expect(frame).toContain("claude-opus-4-8");
-    expect(frame).toContain("via connect");
-    expect(frame).toContain("needs GOOGLE key");
-  });
-
-  it("a service-account provider is asked for a key FILE, not a nonexistent '<VENDOR> key'", () => {
-    // The house Vertex model has no API key to paste; "needs VERTEX key" sent a first-run user hunting
-    // for a credential that does not exist.
-    const { lastFrame } = render(
-      <ModelPicker
-        theme={defaultTuiTheme}
-        options={[{
-          vendor: "vertex",
-          label: "Google Vertex AI (house model, service account)",
-          defaultModel: "gemini-3.5-flash",
-          configured: false,
-          via: "none",
-          credential: "service-account"
-        }]}
-        onSelect={() => {}}
-      />
-    );
-    const frame = lastFrame() ?? "";
-    expect(frame).toContain("needs a Google service-account key file");
-    expect(frame).not.toContain("needs VERTEX key");
-  });
-
-  it('"1" then quick-picks the first vendor', async () => {
-    const onSelect = vi.fn();
-    const { stdin } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} onSelect={onSelect} />
-    );
-    stdin.write("1");
-    await vi.waitFor(() => expect(onSelect).toHaveBeenCalledWith("anthropic"));
-  });
-
-  it("Enter selects the highlighted vendor", async () => {
-    const onSelect = vi.fn();
-    const { stdin } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} currentVendor="openai" onSelect={onSelect} />
-    );
-    stdin.write("\r");
-    await vi.waitFor(() => expect(onSelect).toHaveBeenCalledWith("openai"));
-  });
-
-  it("shows a '＋ connect another provider' row and selecting it calls onLogin (Phase AUTH c)", async () => {
-    const onLogin = vi.fn();
-    const onSelect = vi.fn();
-    const { lastFrame, stdin } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} onSelect={onSelect} onLogin={onLogin} />
-    );
-    expect(lastFrame() ?? "").toContain("4. ＋ connect another provider");
-    // 3 vendors → the login row is the 4th; quick-pick "4" selects it.
-    stdin.write("4");
-    await vi.waitFor(() => expect(onLogin).toHaveBeenCalled());
-    expect(onSelect).not.toHaveBeenCalled(); // login is NOT a vendor select
-  });
-
-  it("does NOT show the login row when onLogin is absent", () => {
-    const { lastFrame } = render(<ModelPicker theme={defaultTuiTheme} options={options} onSelect={() => {}} />);
-    expect(lastFrame() ?? "").not.toContain("connect another provider");
-    expect(lastFrame() ?? "").not.toContain("＋");
-  });
-
-  it("with no provider connected yet the row reads 'connect a provider'", () => {
-    const none = options.map((option) => ({ ...option, configured: false, via: "none" as const }));
-    expect(connectProviderRowLabel(none)).toBe("connect a provider");
-    expect(connectProviderRowLabel([...none, { vendor: "echo", label: "echo", defaultModel: "echo", configured: true, via: "local" }])).toBe("connect a provider");
-    expect(connectProviderRowLabel(options)).toBe("connect another provider");
-    const { lastFrame } = render(<ModelPicker theme={defaultTuiTheme} options={none} onSelect={() => {}} onLogin={() => {}} />);
-    expect(lastFrame() ?? "").toContain("4. ＋ connect a provider");
-  });
-});
-
-describe("ModelPicker managed model policy", () => {
-  it("shows the managed policy reason and never selects a denied row", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "omega-model-picker-policy-"));
-    const managedPath = path.join(dir, "managed-settings.json");
-    writeFileSync(managedPath, JSON.stringify({ models: { denylist: ["anthropic/blocked-model"] } }), "utf8");
-    setManagedSettingsSystemPathForTests(managedPath);
-    const onSelectModel = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker
-        theme={defaultTuiTheme}
-        options={[{ vendor: "anthropic", label: "Anthropic", defaultModel: "blocked-model", configured: true, via: "connect" }]}
-        currentVendor="anthropic"
-        onSelect={() => {}}
-        onSelectModel={onSelectModel}
-      />
-    );
+  it.each([[60, 20], [80, 24], [221, 61]])("groups proxy models with pins and places custom-name row above fuzzy hits at %ix%i", async (columns, terminalRows) => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-pinned-models-"));
     try {
+      const models = ["alpha", "beta", "quartz-vision-42"].map(id => ({ id, provider: "shop", pinned: id === "quartz-vision-42" }));
+      writeFileSync(path.join(home, "models.json"), JSON.stringify({
+        providers: { shop: { baseUrl: "http://127.0.0.1:8317/v1" } }, models,
+      }));
+      const { frame, stdin, sees, onSelectModel } = picker({
+        columns, terminalRows, env: { OMEGA_HOME: home }, options: [own("shop", "alpha"), openai],
+        currentModel: "alpha", currentVendor: "shop",
+      });
+      expect(marked(frame())).toMatch(/alpha.*shop.*proxy.*now/u);
+      expect(at(frame(), "pinned")).toBe(at(frame(), "alpha") + 1);
+      expect(frame().split("\n").length).toBeLessThanOrEqual(terminalRows - 6);
+      for (const line of lines(frame())) expect(line.length).toBeLessThanOrEqual(columns);
+      stdin.write("qzv42");
+      await sees("Search: qzv42");
+      expect(frame()).toContain("Use the name qzv42");
+      expect(at(frame(), "Use the name qzv42")).toBeLessThan(at(frame(), "quartz-vision-42"));
+      expect(marked(frame())).toBe("");
       stdin.write("\r");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("blocked by managed policy"));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(onSelectModel).not.toHaveBeenCalled();
+      stdin.write(DOWN);
+      await vi.waitFor(() => expect(marked(frame())).toContain("Use the name qzv42"));
+      stdin.write(DOWN);
+      stdin.write(DOWN);
+      await vi.waitFor(() => expect(marked(frame())).toContain("quartz-vision-42"));
       stdin.write("\r");
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("shop", "quartz-vision-42"));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a deprecated model currently in use at the very top ahead of live models", () => {
+    const { frame } = picker({
+      columns: 120,
+      terminalRows: 80,
+      options: [openai, echo],
+      currentVendor: "openai",
+      currentModel: "gpt-5.3-codex",
+    });
+    const rendered = frame();
+    expect(marked(rendered)).toMatch(/GPT 5\.3 Codex.*deprecated.*now/u);
+    const firstModelLine = lines(rendered).findIndex((line) => line.startsWith("❯ ") || line.includes("now"));
+    expect(at(rendered, "GPT 5.3 Codex")).toBe(firstModelLine);
+    // Non-current deprecated models still stay below live models:
+    expect(at(rendered, "gpt-4o")).toBeGreaterThan(at(rendered, "GPT 5.6"));
+  });
+
+  it("the one in use stands first, marked and named; Enter on it changes nothing", async () => {
+    const { frame, stdin, onKeep, onSelectModel } = picker({ currentVendor: "openai", currentModel: "gpt-4o" });
+    expect(marked(frame())).toMatch(/^gpt-4o .* now$/u);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onKeep).toHaveBeenCalledWith("openai", "gpt-4o"));
+    expect(onSelectModel).not.toHaveBeenCalled();
+  });
+
+  it("offers only models that can chat", () => {
+    const { frame } = picker({ options: [own("shop", "gpt-image-2.5"), own("mall", "gpt-6.3-astra")], terminalRows: 60 });
+    expect(frame()).toContain("GPT 6.3 Astra");
+    expect(frame()).not.toContain("gpt-image-2.5");
+  });
+
+  it("Down and Enter take another model of the same account", async () => {
+    const { stdin, frame, onSelectModel } = picker({ options: [own("one", "gpt-6.3"), own("two", "gpt-5.5")] });
+    expect(marked(frame())).toMatch(/^GPT 6\.3 +one/u); // two accounts, so each line names its own
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(marked(frame())).toMatch(/^GPT 5\.5 +two/u));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("two", "gpt-5.5"));
+  });
+
+  it("typing finds a model by its name over all accounts, the working one before one that needs a key", async () => {
+    const { stdin, frame, sees, onSelectModel } = picker({ options: [groq, anthropic, own("local-18317", anthropic.defaultModel)] });
+    stdin.write(anthropic.defaultModel);
+    await sees("needs a key");
+    expect(marked(frame())).toMatch(new RegExp(`^${modelSaid(anthropic.defaultModel)} +local-18317$`, "u"));
+    expect(at(frame(), "❯")).toBeLessThan(at(frame(), "needs a key"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("local-18317", anthropic.defaultModel));
+  });
+
+  it("typing finds a company that is not connected, and Enter asks for what is missing", async () => {
+    const { stdin, frame, sees, onSelect } = picker();
+    stdin.write("groq");
+    await sees("needs a key");
+    expect(marked(frame())).toMatch(/^Groq +needs a key/u);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSelect).toHaveBeenCalledWith("groq"));
+  });
+
+  it("a name that no list has can be used with an account, but not by Enter alone", async () => {
+    const { stdin, sees, frame, onSelectModel, onLogin } = picker();
+    stdin.write("brand-new-model-9\r");
+    await sees("Use the name brand-new-model-9");
+    expect(frame()).not.toContain("❯");
+    expect(onSelectModel).not.toHaveBeenCalled();
+    expect(onLogin).not.toHaveBeenCalled();
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(marked(frame())).toMatch(/^Use the name/u));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("openai", "brand-new-model-9"));
+  });
+
+  it("the last line opens the ways to connect, also while something is searched", async () => {
+    const { stdin, frame, onLogin } = picker({ options: [own("one", "gpt-6.3")] });
+    stdin.write("zz9");
+    await vi.waitFor(() => expect(frame()).toContain("Search: zz9"));
+    stdin.write(UP);
+    await vi.waitFor(() => expect(marked(frame())).toBe("Connect another account or service"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onLogin).toHaveBeenCalledOnce());
+  });
+
+  it("Esc leaves without a change", async () => {
+    const { stdin, onCancel } = picker();
+    stdin.write(ESC);
+    await vi.waitFor(() => expect(onCancel).toHaveBeenCalledOnce());
+  });
+
+  it("with nothing connected there is one thing to do", async () => {
+    const { frame, stdin, onLogin } = picker({ options: [anthropic, groq, echo] });
+    expect(frame()).toContain("None is connected yet.");
+    expect(marked(frame())).toBe("Connect a model");
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onLogin).toHaveBeenCalledOnce());
+  });
+
+  it("lets Omega choose, and looks for new models without closing", async () => {
+    const onSelectAuto = vi.fn();
+    const onRefresh = vi.fn(async () => "model list updated: +2 new (gpt-7, o9)");
+    const { stdin, frame, sees } = picker({ options: [own("one", "gpt-6.3")], onSelectAuto, onRefresh });
+    stdin.write(DOWN);
+    stdin.write(DOWN);
+    await vi.waitFor(() => expect(marked(frame())).toBe("Look for new models"));
+    stdin.write("\r");
+    await sees("+2 new");
+    expect(onRefresh).toHaveBeenCalledOnce();
+    stdin.write(UP);
+    await vi.waitFor(() => expect(marked(frame())).toBe("Let Omega choose the model each time"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSelectAuto).toHaveBeenCalledOnce());
+  });
+
+  it("the speed stands below the lines of before, and every one of these is where it was: from above with Down, from below with Up", async () => {
+    const calls = { onSelectAuto: vi.fn(), onSpeed: vi.fn(), onRefresh: vi.fn(async () => "") };
+    const speed = { on: false, says: "", short: "faster, at 2x the price" };
+    const { stdin, frame } = picker({ options: [own("one", "gpt-6.3")], speed, ...calls });
+    const before = ["GPT 6.3", "Let Omega choose the model each time", "Look for new models", "Connect another account or service"];
+    const isMarked = (text: string) => vi.waitFor(() => expect(marked(frame())).toContain(text));
+    for (const line of before) {
+      await isMarked(line);
+      stdin.write(DOWN);
+    }
+    await isMarked("Speed: Standard  Enter changes to Fast: faster, at 2x the price");
+    expect(calls.onSpeed).not.toHaveBeenCalled();
+    stdin.write("\r");
+    await vi.waitFor(() => expect(calls.onSpeed).toHaveBeenCalledWith(true));
+    stdin.write(DOWN);
+    await isMarked("GPT 6.3");
+    for (const line of [...before].reverse()) {
+      stdin.write(UP);
+      await isMarked(line);
+    }
+    expect(calls.onSelectAuto).not.toHaveBeenCalled();
+  });
+
+  it("the marked model of an account, for a first start without the list: the newest its key can use, and none where nothing can be marked", () => {
+    const shop = { options: [openai, own("anthropic", "claude-opus-5-6")], env: { HOME: "/nowhere" } };
+    expect(markedModelOf({ ...shop, account: "anthropic" })).toBe("claude-opus-5-6");
+    expect(markedModelOf({ ...shop, account: "openai", listed: ["gpt-4o", "gpt-6.3-astra", "whisper-1"] })).toBe("gpt-6.3-astra");
+    expect(markedModelOf({ ...shop, account: "openai", listed: ["whisper-1"] })).toBeUndefined();
+    expect(markedModelOf({ ...shop, account: "groq" })).toBeUndefined();
+    // The model that was asked for at the start is taken where the account has it, and is no reason to take another where it does not.
+    const wished = { ...shop, account: "openai", currentVendor: "openai", currentModel: "gpt-4o" };
+    expect(markedModelOf({ ...wished, listed: ["gpt-4o", "gpt-6.3-astra"] })).toBe("gpt-4o");
+    expect(markedModelOf({ ...wished, listed: ["gpt-6.3-astra"] })).toBeUndefined();
+  });
+
+  it("after an account was connected: only its models, and no other line", () => {
+    const { frame } = picker({ options: [openai, own("shop", "gpt-6.3")], account: "shop" });
+    expect(frame()).toContain("Choose a model");
+    expect(marked(frame())).toBe("GPT 6.3");
+    expect(frame()).not.toContain("Connect another account or service");
+    expect(frame()).not.toContain(openai.defaultModel);
+  });
+
+  it("a model that managed settings do not allow, or that the account does not have, is found but not offered", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-list-policy-"));
+    try {
+      const file = path.join(dir, "managed.json");
+      writeFileSync(file, JSON.stringify({ models: { allowlist: ["gpt-4o"] } }));
+      setManagedSettingsSystemPathForTests(file);
+      setProviderListedModels({ openai: ["gpt-4o"] }, {});
+      const { frame, stdin, sees, onSelectModel } = picker();
+      expect(marked(frame())).toMatch(/^gpt-4o/u);
+      expect(frame()).not.toContain(openai.defaultModel);
+      stdin.write(openai.defaultModel);
+      await sees("not allowed by your company");
+      stdin.write("\r");
+      await sees(`Model "${openai.defaultModel}" is not permitted by managed policy`); // the whole rule, on Enter
       expect(onSelectModel).not.toHaveBeenCalled();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("keeps the custom model entry usable under an allowlist", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "omega-model-picker-allowlist-"));
-    const managedPath = path.join(dir, "managed-settings.json");
-    writeFileSync(managedPath, JSON.stringify({ models: { allowlist: ["claude-*"] } }), "utf8");
-    setManagedSettingsSystemPathForTests(managedPath);
-    const onSelectModel = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker
-        theme={defaultTuiTheme}
-        options={[{ vendor: "anthropic", label: "Anthropic", defaultModel: "claude-opus-4-8", configured: true, via: "connect" }]}
-        currentVendor="anthropic"
-        onSelect={() => {}}
-        onSelectModel={onSelectModel}
-      />
-    );
+  it.each([24, 20])("fits into a terminal of %s rows with every line reachable", async (terminalRows) => {
+    const { frame, stdin } = picker({ terminalRows, columns: 80 });
+    const all = modelsForVendor("openai", openai.defaultModel).length;
+    expect(all).toBeGreaterThan(20);
+    expect(frame().split("\n").length).toBeLessThanOrEqual(terminalRows - 6);
+    for (let i = 0; i < 25; i += 1) stdin.write(DOWN);
+    await vi.waitFor(() => expect(marked(frame())).not.toMatch(new RegExp(`^${modelSaid(openai.defaultModel)} `, "u")));
+    expect(frame().split("\n").length).toBeLessThanOrEqual(terminalRows - 6);
+    expect(frame()).toContain("Enter chooses · Esc back");
+  });
+});
+
+describe("words of the list", () => {
+  it("the last line says whether something is connected", () => {
+    expect(connectProviderRowLabel([openai])).toBe("Connect another account or service");
+    expect(connectProviderRowLabel([anthropic, echo])).toBe("Connect a model");
+  });
+  it("says what a model costs where the person pays by the token, and nowhere else", async () => {
+    const key = picker({ columns: 120 });
+    expect(key.frame()).toMatch(/Prices are for a million tokens/u);
+    expect(marked(key.frame())).toMatch(/ \$[\d.]+ in, \$[\d.]+ out$/u);
+    const signedIn = picker({ options: [{ ...openai, authMode: "oauth", defaultModel: "gpt-6-sol" }] });
+    expect(signedIn.frame()).not.toContain("$");
+    const ownServer = picker({ env: { HOME: "/nowhere", OPENAI_BASE_URL: "http://127.0.0.1:9/v1" } });
+    expect(ownServer.frame()).not.toContain("$");
+  });
+
+  it("says what a person should know about a model", () => {
+    expect(modelRowNotes({ isNew: true, isDeprecated: true })).toEqual(["new", "deprecated"]);
+    expect(modelRowNotes({ managedPolicyReason: "ask your admin" })).toEqual(["not allowed by your company"]);
+    expect(modelRowNotes({})).toEqual([]);
+  });
+});
+
+describe("what a person sees in the whole list", () => {
+  it("has the models of before right behind the one in use, the latest first", () => {
+    const { frame } = picker({
+      options: [own("shop", "kimi-k3"), openai],
+      currentVendor: "openai",
+      currentModel: openai.defaultModel,
+      used: [`openai:${openai.defaultModel}`, "shop:kimi-k3"],
+    });
+    const rows = lines(frame()).filter((line) => / now *$|kimi-k3/u.test(line));
+    expect(rows[0]).toMatch(/ now *$/u);
+    expect(at(frame(), "kimi-k3")).toBe(lines(frame()).findIndex((line) => / now$/u.test(line)) + 1);
+  });
+
+  it("says which model its service does not have, and offers another one", () => {
+    const { frame } = picker({ options: [own("shop", "gpt-9")], account: "shop", openedItself: true, currentVendor: "shop", currentModel: "gpt-9", listed: ["gpt-9", "gpt-5.5", "gpt-4o"], refused: ["gpt-9"] });
+    expect(frame()).toContain("shop does not have GPT 9 for you.");
+    expect(marked(frame())).toMatch(/^GPT 5\.5/u);
+    expect(lines(frame()).filter((line) => line.includes("GPT 9"))).toHaveLength(1);
+  });
+
+  it("says whose a found model is when other companies have it too", async () => {
+    const view = picker({ options: [openai, anthropic] });
+    expect(marked(view.frame())).not.toContain("OpenAI");
+    view.stdin.write("gpt-6");
+    await view.sees("Search: gpt-6");
+    expect(marked(view.frame())).toMatch(/ OpenAI {2}\$/u);
+  });
+
+  it("sorts custom proxy models right near the top above legacy Anthropic models and surfaces custom refresh results", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-proxy-sort-"));
     try {
-      stdin.write("\r");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pick a model"));
-      stdin.write("/");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("filter: ▏"));
-      stdin.write("model-that-is-not-listed");
-      await vi.waitFor(() => {
-        const frame = lastFrame() ?? "";
-        expect(frame).toContain("filter: model-that-is-not-listed▏");
-        expect(frame).toContain(CUSTOM_MODEL_ENTRY);
-        expect(frame).not.toContain("blocked:");
+      writeFileSync(
+        path.join(home, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "my-proxy",
+              label: "My Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "MY_PROXY_KEY",
+              defaultModel: "local-coder-70b",
+              models: ["local-coder-70b", "custom-pro-1"],
+            },
+          ],
+        }),
+      );
+      const env = { OMEGA_HOME: home, MY_PROXY_KEY: "k" };
+      const anthropicConnected: TuiModelOption = { ...anthropic, configured: true, via: "env" };
+      const proxyOpt: TuiModelOption = {
+        vendor: "my-proxy",
+        label: "My Proxy",
+        defaultModel: "local-coder-70b",
+        configured: true,
+        via: "env",
+      };
+      const onRefresh = vi.fn(async () => "model list updated: +0 new\nLoaded 2 models from my-proxy\n  models.dev ok");
+      const { frame, stdin, sees } = picker({
+        columns: 120,
+        terminalRows: 45,
+        env,
+        options: [anthropicConnected, proxyOpt, echo],
+        currentVendor: "anthropic",
+        currentModel: VENDOR_PROFILES.anthropic.defaultModel,
+        onRefresh,
       });
+      const rendered = frame();
+      expect(rendered).toContain("local-coder-70b");
+      expect(rendered).toContain("[proxy]");
+      const activeIdx = at(rendered, "now");
+      const proxyIdx = at(rendered, "local-coder-70b");
+      const olderAnthropicIdx = lines(rendered).findIndex(
+        (line, idx) => idx > activeIdx && line.includes("Anthropic") && !line.includes("now"),
+      );
+      expect(proxyIdx).toBeGreaterThan(activeIdx);
+      expect(olderAnthropicIdx).toBeGreaterThan(proxyIdx);
+      // Clicking "Look for new models" shows the custom proxy refresh result instead of only "+0 new".
+      stdin.write(UP);
+      stdin.write(UP);
+      await vi.waitFor(() => expect(marked(frame())).toBe("Look for new models"));
       stdin.write("\r");
-      await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("anthropic", CUSTOM_MODEL_ENTRY));
+      await sees("Loaded 2 models from my-proxy");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
     }
-  });
-});
-
-describe("ModelPicker two-level (M1)", () => {
-  it("Enter on a vendor opens its model list; Enter on a model fires onSelectModel(vendor, id)", async () => {
-    const onSelectModel = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} currentVendor="anthropic" currentModel="claude-opus-4-8" onSelect={() => {}} onSelectModel={onSelectModel} />
-    );
-    // level 1 → hint says it opens models, not switches
-    expect(lastFrame() ?? "").toContain("▶ models");
-    stdin.write("\r"); // Enter on anthropic → level 2
-    await vi.waitFor(() => {
-      const f = lastFrame() ?? "";
-      expect(f).toContain("pick a model");
-      expect(f).toContain("claude-opus-5-5"); // vendor default model is listed
-      expect(f).toContain("current");         // current model marked
-    });
-    stdin.write("2"); // quick-pick the 2nd model (vendor default: claude-opus-5-5)
-    await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("anthropic", "claude-opus-5-5"));
-  });
-
-  it("Esc on the model list goes back to the vendor list", async () => {
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} currentVendor="anthropic" onSelect={() => {}} onSelectModel={() => {}} />
-    );
-    stdin.write("\r"); // → models
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pick a model"));
-    stdin.write(String.fromCharCode(27)); // Esc -> back to vendors
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("select model"));
-  });
-});
-
-describe("ModelPicker cost-aware picking (W3-10)", () => {
-  // A single-vendor list whose default is already a real id. Row 1 is that default; the vendor's own
-  // default and catalog follow, so gemini-2.5-pro's quick-pick digit is read from the same list the
-  // picker renders rather than assumed.
-  const costOptions: readonly TuiModelOption[] = [
-    { vendor: "google", label: "Google", defaultModel: "gemini-2.5-flash", configured: true, via: "connect" }
-  ];
-  const proRow = String(modelsForVendor("google", "gemini-2.5-flash").indexOf("gemini-2.5-pro") + 1);
-  // Injected rates that price the ids the google catalog actually yields (gemini-2.5-flash/pro).
-  // In production the lead injects the ratified @omega/billing table.
-  const rates: ModelRateTable = {
-    "gemini-2.5-flash": { inputPer1MUsd: 0.15, outputPer1MUsd: 0.6, provisional: true },
-    "gemini-2.5-pro": { inputPer1MUsd: 1.25, outputPer1MUsd: 5.0, provisional: true }
-  };
-  // 100M tokens over the default 7-day window → flash ≈ $3.43/day, pro ≈ $28.57/day.
-  const usageVolume: UsageVolume = { totalTokens: 100_000_000 };
-
-  it("shows a ≈ $/day cost column and the provisional footnote when volume is supplied", async () => {
-    const { stdin, lastFrame } = render(
-      <ModelPicker
-        theme={defaultTuiTheme}
-        options={costOptions}
-        currentVendor="google"
-        onSelect={() => {}}
-        onSelectModel={() => {}}
-        usageVolume={usageVolume}
-        modelRates={rates}
-      />
-    );
-    stdin.write("\r"); // Enter on google → model list
-    await vi.waitFor(() => {
-      const f = lastFrame() ?? "";
-      expect(f).toContain("gemini-2.5-flash");
-      expect(f).toContain("≈ $3.43/day");
-      expect(f).toContain("provisional rates");
-    });
-  });
-
-  it("shows NO cost column without a usage volume", async () => {
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={costOptions} currentVendor="google" onSelect={() => {}} onSelectModel={() => {}} modelRates={rates} />
-    );
-    stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pick a model"));
-    expect(lastFrame() ?? "").not.toContain("/day");
-  });
-
-  it("an expensive pick opens a confirm (not an immediate switch); enter/y then commits", async () => {
-    const onSelectModel = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker
-        theme={defaultTuiTheme}
-        options={costOptions}
-        currentVendor="google"
-        onSelect={() => {}}
-        onSelectModel={onSelectModel}
-        usageVolume={usageVolume}
-        modelRates={rates}
-      />
-    );
-    stdin.write("\r"); // → google models
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pick a model"));
-    expect(Number(proRow)).toBeGreaterThan(1);
-    stdin.write(proRow); // quick-pick gemini-2.5-pro (expensive)
-    await vi.waitFor(() => {
-      const f = lastFrame() ?? "";
-      expect(f).toContain("confirm model switch");
-      expect(f).toContain("≈ $28.57/day at your last-7-day volume");
-    });
-    expect(onSelectModel).not.toHaveBeenCalled(); // NOT switched yet
-    stdin.write("y");
-    await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("google", "gemini-2.5-pro"));
-  });
-
-  it("'c' in the confirm switches to the did-you-mean cheaper model instead", async () => {
-    const onSelectModel = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker
-        theme={defaultTuiTheme}
-        options={costOptions}
-        currentVendor="google"
-        onSelect={() => {}}
-        onSelectModel={onSelectModel}
-        usageVolume={usageVolume}
-        modelRates={rates}
-      />
-    );
-    stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pick a model"));
-    stdin.write(proRow); // gemini-2.5-pro → confirm
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("cheaper: gemini-2.5-flash"));
-    stdin.write("c"); // take the cheaper suggestion
-    await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("google", "gemini-2.5-flash"));
-  });
-
-  it("a cheap pick still switches immediately (no confirm)", async () => {
-    const onSelectModel = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker
-        theme={defaultTuiTheme}
-        options={costOptions}
-        currentVendor="google"
-        onSelect={() => {}}
-        onSelectModel={onSelectModel}
-        usageVolume={usageVolume}
-        modelRates={rates}
-      />
-    );
-    stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pick a model"));
-    stdin.write("1"); // gemini-2.5-flash (≈ $3.43/day, not expensive)
-    await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("google", "gemini-2.5-flash"));
-    expect(lastFrame() ?? "").not.toContain("confirm model switch");
-  });
-});
-
-/**
- * F31 (persona power-model-switch): `/model` → OpenAI → Enter opened the model list with the highlight on
- * ROW 1 (the vendor default, gpt-5.6-terra) while gpt-6-luna was the active model and marked current, so a
- * second Enter — meant as "keep it" — silently switched the model and saved it for the project. Every list
- * now opens on the current value, and Enter on the current model is a no-op keep (`onKeep`), never a switch.
- */
-describe("ModelPicker opens on the current model; Enter on it keeps it (F31)", () => {
-  const LEFT_CLICK = "\x1b[<0;1;1M";
-  /** The highlighted row's text (the one line carrying the ▸ pointer). */
-  const highlighted = (frame: string): string => frame.split("\n").find((line) => line.includes("▸")) ?? "";
-
-  it("the model list opens on the current model, not on the vendor default in row 1", async () => {
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} currentVendor="openai" currentModel="gpt-4.1" onSelect={() => {}} onSelectModel={() => {}} />
-    );
-    expect(highlighted(lastFrame() ?? "")).toContain("OpenAI"); // level 1 already opens on the current vendor
-    stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("OpenAI — pick a model"));
-    const row = highlighted(lastFrame() ?? "");
-    expect(row).toContain("gpt-4.1");
-    expect(row).toContain("● current");
-    expect(row).not.toContain("gpt-5.5");
-  });
-
-  it("Enter on the model list as it opened keeps the current model: onKeep, never onSelectModel", async () => {
-    const onSelectModel = vi.fn();
-    const onKeep = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} currentVendor="openai" currentModel="gpt-4.1" onSelect={() => {}} onSelectModel={onSelectModel} onKeep={onKeep} />
-    );
-    stdin.write("\r"); // open OpenAI's models
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("OpenAI — pick a model"));
-    stdin.write("\r"); // Enter on the highlight as it opened
-    await vi.waitFor(() => expect(onKeep).toHaveBeenCalledWith("openai", "gpt-4.1"));
-    expect(onSelectModel).not.toHaveBeenCalled();
-  });
-
-  it("a left-click drill-in opens on the current model too", async () => {
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} currentVendor="openai" currentModel="gpt-4.1" onSelect={() => {}} onSelectModel={() => {}} />
-    );
-    stdin.write(LEFT_CLICK);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("OpenAI — pick a model"));
-    expect(highlighted(lastFrame() ?? "")).toContain("gpt-4.1");
-  });
-
-  it("another vendor's list opens on its first row, and picking a model there still switches", async () => {
-    const onSelectModel = vi.fn();
-    const onKeep = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} currentVendor="openai" currentModel="gpt-4.1" onSelect={() => {}} onSelectModel={onSelectModel} onKeep={onKeep} />
-    );
-    stdin.write("1"); // Anthropic → its model list
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pick a model"));
-    expect(highlighted(lastFrame() ?? "")).toContain("claude-opus-4-8");
-    stdin.write("\r");
-    await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("anthropic", "claude-opus-4-8"));
-    expect(onKeep).not.toHaveBeenCalled();
-  });
-
-  it("when the current model is not in the list, the list keeps today's first-row highlight", async () => {
-    const onSelectModel = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} currentVendor="openai" currentModel="my-private-finetune" onSelect={() => {}} onSelectModel={onSelectModel} />
-    );
-    stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("OpenAI — pick a model"));
-    expect(highlighted(lastFrame() ?? "")).toContain("gpt-5.5");
-    stdin.write("\r");
-    await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("openai", "gpt-5.5"));
-  });
-
-  it("keeping an EXPENSIVE current model is not a switch: no cost confirm, no onSelectModel", async () => {
-    const costOptions: readonly TuiModelOption[] = [
-      { vendor: "google", label: "Google", defaultModel: "gemini-2.5-flash", configured: true, via: "connect" }
-    ];
-    const rates: ModelRateTable = {
-      "gemini-2.5-flash": { inputPer1MUsd: 0.15, outputPer1MUsd: 0.6, provisional: true },
-      "gemini-2.5-pro": { inputPer1MUsd: 1.25, outputPer1MUsd: 5.0, provisional: true }
-    };
-    const onSelectModel = vi.fn();
-    const onKeep = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker
-        theme={defaultTuiTheme}
-        options={costOptions}
-        currentVendor="google"
-        currentModel="gemini-2.5-pro"
-        onSelect={() => {}}
-        onSelectModel={onSelectModel}
-        onKeep={onKeep}
-        usageVolume={{ totalTokens: 100_000_000 }}
-        modelRates={rates}
-      />
-    );
-    stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pick a model"));
-    expect(highlighted(lastFrame() ?? "")).toContain("gemini-2.5-pro");
-    stdin.write("\r");
-    await vi.waitFor(() => expect(onKeep).toHaveBeenCalledWith("google", "gemini-2.5-pro"));
-    expect(lastFrame() ?? "").not.toContain("confirm model switch");
-    expect(onSelectModel).not.toHaveBeenCalled();
-  });
-});
-
-/**
- * TUI-B06 (audit FR-02): the Ollama row said "llama3.3 · no key needed · needs the server running" whatever the
- * server was doing. Once the TUI has asked the server, the row says what it found.
- */
-describe("ModelPicker — a local server row after the TUI asked it (FR-02)", () => {
-  const ollama: TuiModelOption = { vendor: "ollama", label: "Ollama (local)", defaultModel: "llama3.3", configured: false, via: "local" };
-
-  it("before the server is asked: the profile default and 'needs the server running'", () => {
-    const { lastFrame } = render(<ModelPicker theme={defaultTuiTheme} options={[ollama]} onSelect={() => {}} />);
-    expect(lastFrame() ?? "").toContain("○ 1. Ollama (local)  llama3.3 · no key needed · needs the server running");
-  });
-
-  it("running: ● with the installed model and how many models it has", () => {
-    const running: TuiModelOption = { ...ollama, configured: true, defaultModel: "stub-model:latest", serverStatus: "running · 1 model" };
-    const { lastFrame } = render(<ModelPicker theme={defaultTuiTheme} options={[running]} onSelect={() => {}} />);
-    expect(lastFrame() ?? "").toContain("● 1. Ollama (local)  stub-model:latest · running · 1 model");
-  });
-
-  it("not running: ○ with the command that starts it", () => {
-    const down: TuiModelOption = { ...ollama, serverStatus: "not running: start it with `ollama serve`" };
-    const { lastFrame } = render(<ModelPicker theme={defaultTuiTheme} options={[down]} onSelect={() => {}} />);
-    expect(lastFrame() ?? "").toContain("○ 1. Ollama (local)  not running: start it with `ollama serve`");
-    expect(lastFrame() ?? "").not.toContain("no key needed");
-  });
-
-  it("shows the active model in the level-1 header when currentModel is set", () => {
-    const { lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={[ollama]} currentModel="gateway/model-fast-v1" onSelect={() => {}} />
-    );
-    expect(lastFrame() ?? "").toContain("select model · active: gateway/model-fast-v1");
-  });
-
-  it("supports opt-in auto model toggle via hotkey 'a' without shifting 1-9 vendor slots", async () => {
-    const onSelectAuto = vi.fn();
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} autoModel={false} onSelect={() => {}} onSelectAuto={onSelectAuto} />
-    );
-    expect(lastFrame() ?? "").toContain("[a] auto model mode: off");
-    stdin.write("a");
-    await vi.waitFor(() => expect(onSelectAuto).toHaveBeenCalledTimes(1));
-  });
-});
-
-describe("ModelPicker — refresh model list row and new-model marks", () => {
-  afterEach(() => {
-    resetProviderListedModels();
-  });
-
-  it("shows '↻ refresh model list' before the login row; selecting it refreshes and shows the outcome", async () => {
-    let finish: (text: string) => void = () => {};
-    const onRefresh = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
-    const onLogin = vi.fn();
-    const onSelect = vi.fn();
-    const { lastFrame, stdin } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} onSelect={onSelect} onLogin={onLogin} onRefresh={onRefresh} />
-    );
-    const frame = lastFrame() ?? "";
-    expect(frame).toContain("4. ↻ refresh model list");
-    expect(frame).toContain("5. ＋ connect another provider");
-    stdin.write("4"); // 3 vendors → the refresh row is the 4th
-    await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("refreshing the model list…"));
-    stdin.write("4"); // a second press while one runs starts nothing
-    finish("model list updated: +2 new (gpt-live-b, gpt-live-c)\n  models.dev ok · openai ok");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("model list updated: +2 new (gpt-live-b, gpt-live-c)"));
-    expect(onRefresh).toHaveBeenCalledTimes(1);
-    expect(lastFrame() ?? "").not.toContain("models.dev ok"); // only the summary line fits under the list
-    expect(onSelect).not.toHaveBeenCalled();
-    expect(onLogin).not.toHaveBeenCalled();
-  });
-
-  it("does NOT show the refresh row when onRefresh is absent", () => {
-    const { lastFrame } = render(<ModelPicker theme={defaultTuiTheme} options={options} onSelect={() => {}} onLogin={() => {}} />);
-    expect(lastFrame() ?? "").not.toContain("refresh model list");
-    expect(lastFrame() ?? "").toContain("4. ＋ connect another provider");
-  });
-
-  it("marks a model a refresh added as new, and says 'price unknown' when no rate is known", async () => {
-    setProviderListedModels({ openai: ["gpt-live-unpriced"] }, { openai: { "gpt-live-unpriced": Date.now() } });
-    const { stdin, lastFrame } = render(
-      <ModelPicker theme={defaultTuiTheme} options={options} currentVendor="openai" onSelect={() => {}} onSelectModel={() => {}} />
-    );
-    stdin.write("\r"); // Enter on openai → its model list
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pick a model"));
-    stdin.write("/");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("filter: ▏"));
-    stdin.write("gpt-live-unpriced");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/gpt-live-unpriced {2}new {2}price unknown/u));
-  });
-
-  it("modelRowNote: 'new' for a new row, 'price unknown' only where a price would be shown", () => {
-    expect(modelRowNote({ isNew: true, priceUnknown: true }, false)).toBe("  new  price unknown");
-    expect(modelRowNote({ priceUnknown: true }, false)).toBe("");
-    expect(modelRowNote({ priceUnknown: true }, true)).toBe("  price unknown");
-    expect(modelRowNote({ isNew: true }, false)).toBe("  new");
   });
 });

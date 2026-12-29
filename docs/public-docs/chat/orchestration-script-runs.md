@@ -11,9 +11,9 @@ Turn on experimental code scripts, review the approval card, approve a short com
 | Your own OpenAI-compatible endpoint | Set `OMEGA_MODEL_BASE_URL`, `OMEGA_MODEL` and `OMEGA_MODEL_API_KEY`, then run `omega chat --backend gateway --orchestration-scripts`. |
 | Interactive line mode | `omega chat --no-tui --orchestration-scripts`, or `omega chat --backend gateway --no-tui --orchestration-scripts` with the gateway settings above. |
 
-On either full-screen launch form, a directory without a saved trust decision can show `New directory — trust check` before setup. The choices are `trust this directory` and `run reduced`. The card opens on `run reduced`, so a plain Enter keeps the session reduced; to trust the directory, press ↑ and then Enter. The card names what Enter does for the highlighted row, for example `Enter: run reduced · ↑ then Enter: trust this directory · esc decide later` (on a narrow terminal, `Enter: run reduced · ↑ Enter: trust`), and the footer row under the card shows its keys in place of the model name: `trust card · Enter confirm the highlighted row · ↑/↓ or tab move · space remember · esc decide later`. Once you type at the card, that row reads `trust card · ↑/↓ or tab hands the keys back · esc decide later`, and after the hand-back it no longer offers `space remember`. To decline trust, press Enter on the opening `run reduced` with `remember` off. Look for `Running reduced for this session (nothing saved).` Or press Esc: the notice starts `Decide later: running reduced for this session (nothing saved).` Review the choice with `/trust`; see [Directory trust](sandbox-and-safety-trust.md#directory-trust) for what each choice changes.
+On either full-screen launch form, a directory without a saved trust decision can show `Do you trust the folder`, with the folder's name, before setup. The answers are `Yes` and `Not now, allow nothing more`; `❯` marks the one that Enter takes. `Yes` is marked when the folder brings nothing but instruction files and skills, else `Not now`; in your home folder and in a folder above it the answer counts for this chat only. If it says `Window too small to trust: enlarge it`, `Yes` cannot be chosen until the window holds the question, the folder's name, what a yes allows and both answers together. To decline trust, choose `Not now` and press Enter; the answer is kept for later launches unless you press Space first. Or press Esc to decide later. Either way the chat starts with `Omega asks before it changes anything here.`, and `/status` says that the folder is not trusted and whether your answer is saved. Review the choice with `/trust`; see [Directory trust](sandbox-and-safety-trust.md#directory-trust) for what each choice changes.
 
-A `Sandbox: restricted on this host (<cause>): the shell tool runs without filesystem isolation` line at launch is about chat's own shell tool, not about the script sandbox. Code scripts run in the sandbox described below, or are refused with `sandbox_unavailable` where none works; see [the launch line](../reference/cli/doctor.md#this-hosts-sandbox) for each clause and `omega doctor sandbox` for the detail.
+With `/verbose` on, a `Sandbox: restricted on this host (<cause>): the shell tool runs without filesystem isolation` line at launch is about chat's own shell tool, not about the script sandbox. Code scripts run in the sandbox described below, or are refused with `sandbox_unavailable` where none works; see [the launch line](../reference/cli/doctor.md#this-hosts-sandbox) for each clause and `omega doctor sandbox` for the detail.
 
 Use a tool-capable model on a [supported Linux host](../reference/orchestration-script-sandbox.md#supported-platforms), in an interactive terminal so chat can ask for approval. Enter `/scripts on` inside chat and look for:
 
@@ -64,9 +64,9 @@ To compare the full tool surface with the default while diagnosing missing schem
 
 <details><summary>Source</summary>
 
-Opt-in and off switch: `packages/cli/src/chat/orchestration-script-tool.ts:56-60` and `packages/cli/src/chat/orchestration-script-limits.ts:86-92`. Off notice: `packages/cli/src/chat/orchestration-script-slash.ts:509-522`, shown at `packages/cli/src/chat/orchestration-script-slash.ts:591-617`. Gateway settings: `packages/cli/src/chat/backend-resolution.ts:121-123` and `packages/cli/src/chat/backend-resolution.ts:422-426`. Deferred tools: `packages/cli/src/chat/tool-surface.ts:173-186`, `packages/cli/src/chat/deferred-tools-provider.ts:186-188` and `packages/cli/src/chat/deferred-tools-provider.ts:209-217`. Search input and result: `packages/core/src/tool-search.ts:123-137`, `packages/core/src/tool-search.ts:157-163` and `packages/core/src/tool-search.ts:183-203`.
+Opt-in and off switch: `packages/cli/src/chat/orchestration-script-tool.ts:56-60` and `packages/cli/src/chat/orchestration-script-limits.ts:86-92`. Off notice: `packages/cli/src/chat/orchestration-script-slash.ts:509-522`, shown at `packages/cli/src/chat/orchestration-script-slash.ts:591-617`. Gateway settings: `packages/cli/src/chat/backend-resolution.ts:123-125` and `packages/cli/src/chat/backend-resolution.ts:467-476`. Deferred tools: `packages/cli/src/chat/tool-surface.ts:178-191`, `packages/cli/src/chat/deferred-tools-provider.ts:204-206` and `packages/cli/src/chat/deferred-tools-provider.ts:228-236`. Search input and result: `packages/core/src/tool-search.ts:123-137`, `packages/core/src/tool-search.ts:157-163` and `packages/core/src/tool-search.ts:183-203`.
 
-Startup trust: `packages/cli/src/chat/tui/entry.tsx:733-735` and `packages/cli/src/chat/tui/App.tsx:907-913`. Prompt title, choices and keys: `packages/cli/src/chat/tui/components/TrustPrompt.tsx:126-130`, `packages/cli/src/chat/tui/components/TrustPrompt.tsx:224-266`, `packages/cli/src/chat/tui/components/TrustPrompt.tsx:430-465` and `packages/cli/src/chat/tui/components/TrustPrompt.tsx:546`. Reduced session and `/trust`: `packages/cli/src/chat/tui/App.tsx:2174-2201`, `packages/cli/src/chat/tui/App.tsx:2243-2249` and `packages/cli/src/chat/directory-trust.ts:682-684`.
+Startup trust: `packages/cli/src/chat/tui/entry.tsx:752-754` and `packages/cli/src/chat/tui/App.tsx:1548`. The question, its answers and its keys: `packages/cli/src/chat/tui/components/TrustPrompt.tsx:130-134`, `packages/cli/src/chat/tui/components/TrustPrompt.tsx:142-145`, `packages/cli/src/chat/tui/components/TrustPrompt.tsx:181-184`, `packages/cli/src/chat/tui/components/TrustPrompt.tsx:379-467` and `packages/cli/src/chat/tui/components/TrustPrompt.tsx:663`. Reduced session and `/trust`: `packages/cli/src/chat/tui/App.tsx:3761-3836`, `packages/cli/src/chat/tui/App.tsx:3839-3862` and `packages/cli/src/chat/directory-trust.ts:764-766`.
 
 </details>
 
@@ -104,7 +104,7 @@ The test passes on either checkpoint. `sandbox_unavailable` does not mean the sc
 
 <details><summary>Source</summary>
 
-Fixture and checkpoints: `examples/docs/chat/ch1/orchestration-script.ts:36-64` and `examples/docs/chat/ch1/orchestration-script.test.ts:19-33`. Linux probe diagnostics: `packages/cli/src/chat/orchestration-script-launcher.ts:708-719` and `packages/cli/src/chat/orchestration-script-launcher.ts:750-764`. Docker lookup and pinned image: `packages/cli/src/chat/orchestration-script-launcher-docker.ts:45-48` and `packages/cli/src/chat/orchestration-script-launcher-docker.ts:568-572`.
+Fixture and checkpoints: `examples/docs/chat/ch1/orchestration-script.ts:36-64` and `examples/docs/chat/ch1/orchestration-script.test.ts:19-33`. Linux probe diagnostics: `packages/cli/src/chat/orchestration-script-launcher.ts:755-766` and `packages/cli/src/chat/orchestration-script-launcher.ts:798-818`. Docker lookup and pinned image: `packages/cli/src/chat/orchestration-script-launcher-docker.ts:46-49` and `packages/cli/src/chat/orchestration-script-launcher-docker.ts:577-588`.
 
 </details>
 
@@ -170,26 +170,26 @@ Script (every byte; ‹U+XXXX› marks an escaped character):
 
 Start an interactive chat as in [Turn it on and check it](#turn-it-on-and-check-it). Ask **What is the sum of the first 20 primes? Use code.** Read the script and args before choosing `once`. In `full-access` mode the script runs with no card, so enter `/mode default` first to see it (see [why the card is skipped](#full-access-skips-the-card-not-the-run-checks)). If no card appears, see [Find a missing orchestration script tool](#find-a-missing-orchestration-script-tool); its one-line `return 1;` request checks the card without requesting any lanes and is the no-lane example below.
 
-The card opens on `deny`, so Enter or Esc on a fresh card runs nothing. The pills read `esc deny  1 once` (the `1` label appears once the shortcuts arm). The footer lists the keys. Before the shortcuts arm it reads:
+The card opens on `deny`, so Enter or Esc on a fresh card runs nothing. The pills read `esc deny  1 once` (the `1` label appears once the keys count). The footer lists the keys. In the card's first moment it reads:
 
 ```text
-↑/↓ or tab select · ⏎ deny · esc deny · typing goes to your next message · ctrl-c stop
+↑/↓ or tab select · ⏎ deny · esc deny · or type what to do instead · ctrl-c stop
 ```
 
-Once they arm (the same window as the digit keys: the card has been on screen for a moment and you have typed nothing at it) the footer reads:
+After that moment, while no text stands on the card, it reads:
 
 ```text
 a approve · d deny · v view all · ↑/↓/tab select · ⏎ deny · ctrl-c stop
 ```
 
-The first line under the pills reads `deny: runs nothing (⏎ or Esc) · tab then ⏎ runs it once`. The tip line under the card reads `tip: once needs every line seen (v) · it covers this exact script; a changed script asks again`. `a` approves this script once, `d` denies, and `v` opens the whole script. `a` needs every row of the card to have been on screen: on the compact card the first `a` opens the whole script, and a second `a` approves it. Inside the full view, `d` denies and `a` approves once every row was on screen. On a short terminal the full view is paged: its position line reads `the whole request · lines 1–14 of 30`, and the hint reads `a approve · d deny · ↑/↓ scroll · space/b page · v, q or esc back to the choice · ctrl-c deny + stop the turn`; press Space to page down to the last line, then `a` (at 80x24, `a`, Space, Space, `a` for a 30-line card). Tab and Enter work throughout: after Tab, the first line under the pills reads `once: run this exact script one time · a changed or new script asks again` and the key hint reads `⏎ once`.
+The first line under the pills reads `deny: runs nothing (⏎ or Esc) · tab then ⏎ runs it once`. The tip line under the card reads `tip: once needs every line seen (v) · covers this exact script; a changed script asks again`. `a` approves this script once, `d` denies, and `v` opens the whole script. `a` needs every row of the card to have been on screen: on the compact card the first `a` opens the whole script, and a second `a` approves it. Inside the full view, `d` denies and `a` approves once every row was on screen. On a short terminal the full view is paged: its position line reads `the whole request · lines 1–14 of 30`, and the hint reads `a approve · d deny · ↑/↓ scroll · space/b page · v, q or esc back to the choice · ctrl-c deny + stop the turn`; press Space to page down to the last line, then `a` (at 80x24, `a`, Space, Space, `a` for a 30-line card). Tab and Enter work throughout: after Tab, the first line under the pills reads `once: run this exact script one time · a changed or new script asks again` and the key hint reads `⏎ once`.
 
 | Surface | Keys | What to look for and what to do |
 |---|---|---|
-| Full-screen: review | `v` (after the shortcuts arm, if you have not typed or pasted at the card) or Ctrl+O opens the full view of the script and the summary rows. Scroll with ↑/↓; Ctrl+O or `v` returns to the choices. | `once` opens only after every line of the script was on screen. If you cannot review the script, press `d` and ask for a shorter one. |
-| Full-screen: approve | Press `a` once the footer shows `a approve`. Or press Tab (or ↓) to move from `deny` to `once`, check that the line under the pills starts `once:`, then press Enter. | If the script was not fully on screen, the first `a` opens the whole script; press `a` again to approve. If you typed at the card or it opened over another overlay, the first Tab can hand back the keys without moving the choice, and `a` is text: press Tab again if the line still starts `deny:`. Before the shortcuts arm, `a` and `1` are text and can land in your draft; use Tab and Enter rather than relying on the letter. |
-| Full-screen: decline | `d`, Enter on the opening `deny`, or Esc. Ctrl+C denies and stops the turn. | See [Declined orchestration script](#declined-orchestration-script) for what you see next. |
-| Interactive line mode | At `[o] once / [d] deny`, type `o` and press Enter; use `d` and Enter to decline. The prompt line ends `(default: deny) >`, so Enter alone declines. | Review the displayed script before answering. If the prompt is missing, [check why the script did not reach the card](#refused-before-the-approval-card). |
+| Full-screen: review | `v` or Ctrl+O opens the full view of the script and the summary rows. Scroll with ↑/↓; Ctrl+O or `v` returns to the choices. | `once` opens only after every line of the script was on screen. If you cannot review the script, press `d` and ask for a shorter one. |
+| Full-screen: approve | Press `a` once the footer shows `a approve`. Or press Tab (or ↓) to move from `deny` to `once`, check that the line under the pills starts `once:`, then press Enter. | If the script was not fully on screen, the first `a` opens the whole script; press `a` again to approve. A letter counts when nothing follows it: in a sentence it is text. A key in the card's first moment is not used, and the card says so. |
+| Full-screen: decline | `d` or Esc, or Enter on the opening `deny`, which goes out after four seconds or at a second Enter. Ctrl+C denies and stops the turn. | See [Declined orchestration script](#declined-orchestration-script) for what you see next. |
+| Interactive line mode | At `[o] once / [d] deny`, type `o` or `yes` and press Enter; use `d` or `no` and Enter to decline. The prompt line ends `(default: deny) >`, so Enter alone declines. | Review the displayed script before answering. If the prompt is missing, [check why the script did not reach the card](#refused-before-the-approval-card). |
 
 **Why there is no session-wide choice.** A script card offers `once` and `deny` only: there is no `session` or `project` answer, and the card carries no grant. An approval covers the exact bytes on the card (see [What the approval covers](#what-the-approval-covers)), so the next script, or the same script with one byte changed, opens a new card. To stop being asked for every script, use `full-access` mode, which skips the card but not the scan or the sandbox; see [Full-access skips the card, not the run checks](#full-access-skips-the-card-not-the-run-checks).
 
@@ -203,27 +203,27 @@ The `Inspect:` pointer names this run's own ID: enter that command to check the 
 
 ### Declined orchestration script
 
-Choose `deny` if you do not want to execute the displayed script or cannot verify its inputs. The full-screen terminal gives this card:
+Choose `deny` if you do not want to execute the displayed script or cannot verify its inputs. The full-screen terminal gives this card (with `/verbose` on it also shows its code):
 
 ```text
-Tool run_orchestration_script was declined — you chose deny on its approval card. [TUI-TOOL-002]
-Declined: the operator chose deny on the approval prompt for the orchestration script (sha256 <first 12 hash characters>).
+Run Orchestration Script was declined — you chose deny on its approval card.
 It did not run and nothing was changed. Ask again to bring the prompt back, then choose once (the script card offers once or deny) to allow it.
 ```
 
-In line mode and in the tool result the model reads, the reason is:
+In the tool result the model reads, and in line mode with `/verbose on` or piped output, the reason is:
 
 ```text
 Declined: the operator chose deny on the approval prompt for the orchestration script (sha256 <first 12 hash characters>). The script did not run. To run it, ask again in the chat and the approval card opens again.
 ```
 
-If the turn asked for an exact answer that only the script could compute, the answer is withheld too, and the full-screen terminal says why:
+At a terminal, line mode says `you declined it, so it did not run`.
+
+The model's answer without the script stays, and when the message asked for code, one line says that the answer was not computed. In a chat started with `OMEGA_CHAT_ANSWER_CHECKS=on` (benchmark runs), an exact answer that only the script could compute is withheld instead, and the full-screen terminal says why:
 
 ```text
 Message stopped: you declined the script, so it did not run and no computed answer was given.
 Why: an exact answer comes only from a script that ran, and you chose deny on the script card.
 To run it: ask again in the chat; the script card opens again, and tab then ⏎ runs it once.
-[TUI-TURN-001]
 ```
 
 **To ask again**, send your request again in the same chat (for example **Run that script again.**). A new card opens for the script the model submits; review it, press Tab, then Enter. If no card opens, see [Refused before the approval card](#refused-before-the-approval-card) or [check tool discovery](#find-a-missing-orchestration-script-tool).
@@ -231,7 +231,7 @@ To run it: ask again in the chat; the script card opens again, and tab then ⏎ 
 A stopped or unanswered prompt instead opens with this line. Ask again when you can answer the prompt.
 
 ```text
-Tool run_orchestration_script did not run — its approval card got no answer (the turn was stopped, or the card timed out). [TUI-TOOL-006]
+Run Orchestration Script did not run — its approval card got no answer (the turn was stopped, or the card timed out).
 ```
 
 ### What the approval covers
@@ -288,7 +288,7 @@ To give the script `phase()`, chat wraps the script in a constant block and appe
 
 ### Refused before the approval card
 
-For a coded gate refusal in the **Before card** rows below, the full-screen tool row shows `refused · <code>`. Its detail starts `Tool run_orchestration_script was refused and did not run. [<code>]`, followed by the reason. The line-mode tool result starts `  ↳ run_orchestration_script refused · <code>` and wraps the reason on `  │` lines. A JSON turn records the summary `refused · <code>: <reason>`.
+For a coded gate refusal in the **Before card** rows below, the full-screen tool row shows `refused · <code>`. Its detail starts `Run Orchestration Script was refused and did not run. [<code>]`, followed by the reason. The line-mode tool result starts `  ↳ run_orchestration_script refused · <code>` and wraps the reason on `  │` lines. A JSON turn records the summary `refused · <code>: <reason>`.
 
 Display redaction can show a refusal notice you can dismiss but cannot approve. Use the [refusal table](#refusal-codes) to correct the input and submit a new call.
 
@@ -299,14 +299,14 @@ With either launch form in [Turn it on and check it](#turn-it-on-and-check-it), 
 Full-screen terminal:
 
 ```text
-Tool run_orchestration_script was not run — plan mode is read-only, so Omega proposes changes instead of making them. [TUI-TOOL-007]
+Run Orchestration Script was not run — plan mode is read-only, so Omega proposes changes instead of making them.
 Nothing failed and nothing was changed. Press Shift+Tab or type /mode default to let Omega act (it will ask first).
 ```
 
 Line mode shortens the row to fit the card; the full reason is in the tool result:
 
 ```text
-  ↳ run_orchestration_script failed: plan mode (read-only): proposing changes only — not executing.…
+  ↳ Run Orchestration Script failed: plan mode (read-only): proposing changes only — not executing.…
 ```
 
 The tool result has `ok: false` and content with `approval: "rejected"`, `refusedBy: "plan_mode"` and `promptShown: false`. It has no run `status` or reason code: `reason` is the text beginning `plan mode (read-only):`. The full-screen code is for display, and the line-mode `failed:` prefix is not a run status.
@@ -315,11 +315,11 @@ For an approval card, enter `/mode default` in either interface and submit the r
 
 <details><summary>Source</summary>
 
-Plan mode: `packages/cli/src/chat/approval-gate.ts:562-564`, `packages/cli/src/chat/approval-gate.ts:704-711` and `packages/cli/src/chat/tui/turn-error-copy.ts:343-347`. Card keys and decline wording: `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:664-716`, `packages/cli/src/chat/tui/components/approval-card-text.ts:496-501`, `packages/cli/src/chat/tui/components/approval-card-text.ts:520-525`, `packages/cli/src/chat/approval-gate.ts:2350-2353` and `packages/cli/src/chat/tui/turn-error-copy.ts:282-299`, `packages/cli/src/chat/tui/turn-error-copy.ts:333-357`, `packages/cli/src/chat/approval-decline-copy.ts:21-55` and `packages/cli/src/chat/approval-decline-copy.ts:68-86`. Withheld answer after a deny: `packages/cli/src/chat/tui/turn-failure-disposition.ts:68-83` and `packages/cli/src/chat/tui/turn-failure-disposition.ts:148-156`. Line-mode default: `packages/cli/src/chat/approval-gate.ts:2485-2494` and `packages/cli/src/chat/approval-gate.ts:2583`. Full-access bypass: `packages/cli/src/chat/approval-gate.ts:720-739` and `packages/cli/src/chat/approval-gate.ts:876-881`. Card refusal messages: `packages/cli/src/chat/orchestration-script-tool.ts:234-244`, `packages/cli/src/chat/orchestration-script-tool.ts:261-268` and `packages/cli/src/chat/orchestration-script-card.ts:89-114`. Pre-card refusals: `packages/cli/src/chat/approval-gate.ts:283-289` and `packages/cli/src/chat/approval-gate.ts:335-356`. Display redaction: `packages/cli/src/chat/approval-gate.ts:372-384` and `packages/cli/src/chat/tui/error-safety.ts:86-90`. Card header and rows: `packages/cli/src/chat/orchestration-script-card.ts:160-171`. Headline: `packages/cli/src/chat/orchestration-script-card.ts:288-292`, `packages/cli/src/chat/approval-gate.ts:365-371` and `packages/cli/src/chat/approval-risk-gloss.ts:72-77`. Where a done run ran: `packages/cli/src/chat/orchestration-script-outcome.ts:98-118` and `packages/cli/src/chat/orchestration-script-sandbox-receipt.ts:15-36`. Approval decision: `packages/cli/src/chat/approval-gate.ts:433-434`. Card caps: `packages/cli/src/chat/orchestration-script-card.ts:140-147` and `packages/cli/src/chat/orchestration-script-run.ts:112-120`. Approval: `packages/cli/src/chat/approval-gate.ts:433-434`, `packages/cli/src/chat/orchestration-script-approval.ts:55-58`, `packages/cli/src/chat/orchestration-script-tool.ts:223-249` and `packages/cli/src/chat/orchestration-script-tool.ts:279-286`. Recorded approver: `packages/cli/src/chat/orchestration-script-tool.ts:302-309`. Phase wrapper: `packages/cli/src/chat/orchestration-script-phase.ts:25-37`. Refusal rendering: `packages/cli/src/chat/tui/turn-error-copy.ts` (lines 347–352), `packages/cli/src/chat/tui/tool-result-summary.ts:93-97`, `packages/cli/src/chat/stream-records.ts:111-117` and `packages/cli/src/chat/stream-records.ts:449-453`.
+Plan mode: `packages/cli/src/chat/approval-gate.ts:657-659`, `packages/cli/src/chat/approval-gate.ts:894-901` and `packages/cli/src/chat/tui/turn-error-copy.ts:423-427`. Card keys and decline wording: `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:964-991`, `packages/cli/src/chat/tui/components/approval-card-text.ts:714-716`, `packages/cli/src/chat/tui/components/approval-card-text.ts:735-740`, `packages/cli/src/chat/approval-gate.ts:2879-2882` and `packages/cli/src/chat/tui/turn-error-copy.ts:361-380`, `packages/cli/src/chat/tui/turn-error-copy.ts:413-437`, `packages/cli/src/chat/approval-decline-copy.ts:22-61` and `packages/cli/src/chat/approval-decline-copy.ts:113-131`. Withheld answer after a deny: `packages/cli/src/chat/tui/turn-failure-disposition.ts:56-71` and `packages/cli/src/chat/tui/turn-failure-disposition.ts:110-123`. Line-mode default: `packages/cli/src/chat/approval-gate.ts:3047-3056` and `packages/cli/src/chat/approval-gate.ts:3157`. Full-access bypass: `packages/cli/src/chat/approval-gate.ts:852-871` and `packages/cli/src/chat/approval-gate.ts:1001-1006`. Card refusal messages: `packages/cli/src/chat/orchestration-script-tool.ts:234-244`, `packages/cli/src/chat/orchestration-script-tool.ts:261-268` and `packages/cli/src/chat/orchestration-script-card.ts:89-114`. Pre-card refusals: `packages/cli/src/chat/approval-gate.ts:334-340` and `packages/cli/src/chat/approval-gate.ts:386-407`. Display redaction: `packages/cli/src/chat/approval-gate.ts:423-435` and `packages/cli/src/chat/tui/error-safety.ts:235-239`. Card header and rows: `packages/cli/src/chat/orchestration-script-card.ts:160-171`. Headline: `packages/cli/src/chat/orchestration-script-card.ts:288-292`, `packages/cli/src/chat/approval-gate.ts:416-422` and `packages/cli/src/chat/approval-risk-gloss.ts:74-79`. Where a done run ran: `packages/cli/src/chat/orchestration-script-outcome.ts:98-118` and `packages/cli/src/chat/orchestration-script-sandbox-receipt.ts:15-36`. Approval decision: `packages/cli/src/chat/approval-gate.ts:484-485`. Card caps: `packages/cli/src/chat/orchestration-script-card.ts:140-147` and `packages/cli/src/chat/orchestration-script-run.ts:112-120`. Approval: `packages/cli/src/chat/approval-gate.ts:484-485`, `packages/cli/src/chat/orchestration-script-approval.ts:55-58`, `packages/cli/src/chat/orchestration-script-tool.ts:223-249` and `packages/cli/src/chat/orchestration-script-tool.ts:279-286`. Recorded approver: `packages/cli/src/chat/orchestration-script-tool.ts:302-309`. Phase wrapper: `packages/cli/src/chat/orchestration-script-phase.ts:25-37`. Refusal rendering: `packages/cli/src/chat/tui/turn-error-copy.ts` (lines 347–352), `packages/cli/src/chat/tui/tool-result-summary.ts:95-99`, `packages/cli/src/chat/stream-records.ts:149-155` and `packages/cli/src/chat/stream-records.ts:537-541`.
 
-Full-screen review and choice: `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:664-751`, `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:763-816` and `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:843-850`. Card order and key handling: `packages/cli/src/chat/tui/components/approval-keys.ts:31-50`, `packages/cli/src/chat/tui/components/approval-keys.ts:81-92`, `packages/cli/src/chat/tui/components/approval-keys.ts:256-309` and `packages/cli/src/chat/tui/consent-gesture.ts:168-186`, `packages/cli/src/chat/tui/consent-gesture.ts:234-308`. Line-mode choices and input: `packages/cli/src/chat/approval-gate.ts:2452-2470` and `packages/cli/src/chat/approval-gate.ts:2485-2494`.
+Full-screen review and choice: `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:1102-1184`, `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:865-883` and `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:907-932`. Card order and key handling: `packages/cli/src/chat/tui/components/approval-keys.ts:12-31`, `packages/cli/src/chat/tui/components/approval-keys.ts:56-65`, `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:964-991` and `packages/cli/src/chat/tui/consent-gesture.ts:6-27`, `packages/cli/src/chat/tui/consent-gesture.ts:304-369`. Line-mode choices and input: `packages/cli/src/chat/approval-gate.ts:3013-3032` and `packages/cli/src/chat/approval-gate.ts:3047-3056`.
 
-Plan-mode prefix and display code: `packages/cli/src/chat/operator-state.ts:89` and `packages/cli/src/chat/tui/turn-error-copy.ts:287`. Line-mode display: `packages/cli/src/chat/stream-records.ts:109-117` and `packages/cli/src/chat/stream-records.ts:744-752`. Tool result and attribution: `packages/core/src/runtime.ts:11831-11863`.
+Plan-mode prefix and display code: `packages/cli/src/chat/operator-state.ts:91` and `packages/cli/src/chat/tui/turn-error-copy.ts:366`. Line-mode display: `packages/cli/src/chat/stream-records.ts:147-155` and `packages/cli/src/chat/stream-records.ts:852-862`. Tool result and attribution: `packages/core/src/runtime.ts:12014-12060`.
 
 </details>
 
@@ -436,7 +436,7 @@ A value outside these refuses the call with `invalid_lane_tool_calls` or `invali
 
 <details><summary>Source</summary>
 
-Tool options: `packages/cli/src/chat/orchestration-script-tool.ts:205-207`. Lane settings: `packages/cli/src/chat/orchestration-script-lanes.ts:64-73`. Option errors: `packages/cli/src/chat/orchestration-script-tool.ts:127-137`. Lane ownership on resume: `packages/cli/src/chat/orchestration-script-run.ts:777-798`. Script lane refusal: `packages/cli/src/chat/background-runtime.ts:1226-1230` and `packages/cli/src/chat/background-runtime.ts:1418`. Disabled list: `packages/cli/src/chat/orchestration-script-slash.ts:600-617`.
+Tool options: `packages/cli/src/chat/orchestration-script-tool.ts:205-207`. Lane settings: `packages/cli/src/chat/orchestration-script-lanes.ts:64-73`. Option errors: `packages/cli/src/chat/orchestration-script-tool.ts:127-137`. Lane ownership on resume: `packages/cli/src/chat/orchestration-script-run.ts:777-798`. Script lane refusal: `packages/cli/src/chat/background-runtime.ts:1981-1985` and `packages/cli/src/chat/background-runtime.ts:2277`. Disabled list: `packages/cli/src/chat/orchestration-script-slash.ts:600-617`.
 
 </details>
 
@@ -589,9 +589,9 @@ For `/scripts` diagnostics such as `journal_mismatch`, `journal_unreadable` or `
 
 <details><summary>Source</summary>
 
-Before-card validation: `packages/cli/src/chat/approval-gate.ts:282-288`, `packages/cli/src/chat/approval-gate.ts:300-383` and `packages/cli/src/chat/orchestration-script-card.ts:89-158`. Tool input and early refusals: `packages/cli/src/chat/orchestration-script-tool.ts:127-144`, `packages/cli/src/chat/orchestration-script-tool.ts:223-292` and `packages/cli/src/chat/orchestration-script-tool.ts:302-308`. Relaunch message: `packages/cli/src/chat/orchestration-script-journal.ts:32-34` and `packages/cli/src/chat/orchestration-script-run.ts:737-741`. Env cap text: `packages/cli/src/chat/orchestration-script-limits.ts:105-116`. Lock text and journal identity: `packages/cli/src/chat/orchestration-script-journal.ts:504-537` and `packages/cli/src/chat/orchestration-script-journal.ts:750-762`. Roster text: `packages/cli/src/chat/orchestration-script-journal.ts:92-115`.
+Before-card validation: `packages/cli/src/chat/approval-gate.ts:333-339`, `packages/cli/src/chat/approval-gate.ts:351-434` and `packages/cli/src/chat/orchestration-script-card.ts:89-158`. Tool input and early refusals: `packages/cli/src/chat/orchestration-script-tool.ts:127-144`, `packages/cli/src/chat/orchestration-script-tool.ts:223-292` and `packages/cli/src/chat/orchestration-script-tool.ts:302-308`. Relaunch message: `packages/cli/src/chat/orchestration-script-journal.ts:32-34` and `packages/cli/src/chat/orchestration-script-run.ts:737-741`. Env cap text: `packages/cli/src/chat/orchestration-script-limits.ts:105-116`. Lock text and journal identity: `packages/cli/src/chat/orchestration-script-journal.ts:504-537` and `packages/cli/src/chat/orchestration-script-journal.ts:750-762`. Roster text: `packages/cli/src/chat/orchestration-script-journal.ts:92-115`.
 
-Driver results: `packages/cli/src/chat/orchestration-script-run.ts:401-408`, `packages/cli/src/chat/orchestration-script-run.ts:426-445`, `packages/cli/src/chat/orchestration-script-run.ts:502-556`, `packages/cli/src/chat/orchestration-script-run.ts:587-592`, `packages/cli/src/chat/orchestration-script-run.ts:661-761`, `packages/cli/src/chat/orchestration-script-run.ts:780-852` and `packages/cli/src/chat/orchestration-script-run.ts:891-973`. Budget reasons: `packages/cli/src/chat/background-runtime.ts:1129-1136` and `packages/cli/src/chat/orchestration-script-lanes.ts:363-369`. Engine reasons: `packages/cli/src/chat/orchestration-script-engine.ts:174-191` and `packages/cli/src/chat/orchestration-script-engine.ts:439-467`.
+Driver results: `packages/cli/src/chat/orchestration-script-run.ts:401-408`, `packages/cli/src/chat/orchestration-script-run.ts:426-445`, `packages/cli/src/chat/orchestration-script-run.ts:502-556`, `packages/cli/src/chat/orchestration-script-run.ts:587-592`, `packages/cli/src/chat/orchestration-script-run.ts:661-761`, `packages/cli/src/chat/orchestration-script-run.ts:780-852` and `packages/cli/src/chat/orchestration-script-run.ts:891-973`. Budget reasons: `packages/cli/src/chat/background-runtime.ts:1880-1887` and `packages/cli/src/chat/orchestration-script-lanes.ts:363-369`. Engine reasons: `packages/cli/src/chat/orchestration-script-engine.ts:174-191` and `packages/cli/src/chat/orchestration-script-engine.ts:439-467`.
 
 Network failure classification: `packages/cli/src/chat/orchestration-script-engine.ts:385-389` and `packages/cli/src/chat/orchestration-script-engine.ts:413-430`. Refusal text with the host: `packages/cli/src/chat/orchestration-script-network.ts:20-26` and `packages/cli/src/chat/orchestration-script-network.ts:35-76`. Card network row: `packages/cli/src/chat/orchestration-script-scan.ts:666` and `packages/cli/src/chat/orchestration-script-scan.ts:717-723`. Network modules: `packages/cli/src/chat/orchestration-script-scan.ts:51-53`. Policy copy: `packages/cli/src/chat/orchestration-script-outcome.ts:17-18`. Journal binding recovery copy: `packages/cli/src/chat/orchestration-script-run.ts:1016-1019`.
 
@@ -603,16 +603,15 @@ Sandbox startup and tool result: `packages/cli/src/chat/orchestration-script-run
 
 **What to run.** Start `omega chat --orchestration-scripts` in an interactive terminal, or use the gateway launch in [Turn it on and check it](#turn-it-on-and-check-it) for your own endpoint. Ask **What is the sum of the first 20 primes? Use code.** Review the script and choose `once` if it matches. The expected answer is `639`.
 
-**What you see.** A successful computation can supply the evidence needed to settle the answer. If a direct turn in full-screen chat has no qualifying evidence after one automatic recomputation attempt, Omega discards the draft and shows `TUI-TURN-001` with this reason:
+**What you see.** A successful computation can supply the evidence needed to settle the answer. Without one the answer stays, with a line that it was not computed. Only a chat started with `OMEGA_CHAT_ANSWER_CHECKS=on` withholds it: if a direct turn in full-screen chat has no qualifying evidence after one automatic recomputation attempt, Omega discards the draft and shows this card (with `/verbose` on it also shows its code, `TUI-TURN-001`):
 
 ```text
 Message failed: omega did not accept the draft answer, so it was withheld.
-Why: An exact deterministic answer cannot settle without successful local-executor evidence.
+Why: An exact answer comes only from a calculation that ran, and none did.
 Fix: resend to try again; /verbose shows the final checks as they run.
-[TUI-TURN-001]
 ```
 
-If you chose `deny` on the script card in that turn, the same `TUI-TURN-001` card instead opens `Message stopped: you declined the script, so it did not run and no computed answer was given.` and ends `To run it: ask again in the chat; the script card opens again, and tab then ⏎ runs it once.` The answer is withheld either way; see [Declined orchestration script](#declined-orchestration-script).
+If you chose `deny` on the script card in that turn, the card instead opens `Message stopped: you declined the script, so it did not run and no computed answer was given.` and ends `To run it: ask again in the chat; the script card opens again, and tab then ⏎ runs it once.` The answer is withheld either way; see [Declined orchestration script](#declined-orchestration-script).
 
 **What counts.** A successful `terminal_exec` or `shell` interpreter/aggregation run counts as observed computation. A `run_orchestration_script` result must carry the same tool-call ID as its call, the orchestration-run protocol and untrusted-inter-agent-artifact boundary, and a valid run ID and attempt. To count, it must also have `ok` set to `true`, `status` set to `done`, and zero counts for every lane category. Failed, paused, refused, unmatched and lane-derived script results do not count. Observed computation is not certification and does not replace a second source.
 

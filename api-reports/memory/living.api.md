@@ -368,14 +368,14 @@ export interface CogneeCompatOptions {
 
 // @public
 export interface CogneePruneResult {
-    // (undocumented)
-    readonly cryptographicErasure: true;
+    readonly cryptographicErasure: boolean;
     // (undocumented)
     readonly datasetName: string;
-    // (undocumented)
     readonly erasedCount: number;
     // (undocumented)
     readonly protocol: typeof OMEGA_COGNEE_COMPAT_PROTOCOL;
+    readonly unfinished?: readonly MemoryErasureUnfinished[];
+    readonly verified?: boolean;
 }
 
 // @public
@@ -611,6 +611,7 @@ interface DreamCycleOptions {
     readonly minClusterSize?: number;
     readonly minSessionsForLesson?: number;
     readonly now?: () => string;
+    readonly requireUndo?: boolean;
     readonly scope?: MemoryScope;
     readonly signals?: ReadonlyMap<string, ReconciliationSignal>;
     readonly stateDir?: string;
@@ -903,7 +904,16 @@ interface DreamUndoSnapshot {
 }
 
 // @public
+export function eraseOwnedMemories(store: MemoryStore, identity: MemoryScopeIdentity, select: readonly string[] | ((record: MemoryRecord) => boolean), options?: {
+    readonly remote?: boolean;
+    readonly copyLeft?: MemoryCopyLeft;
+}): Promise<OwnedMemoryErasure[]>;
+
+// @public
 export function evaluatePlaybookLifecycle(metrics: PlaybookUtilityMetrics, policy?: PlaybookLifecyclePolicy): PlaybookLifecycleStatus;
+
+// @internal
+export function everyPlaybookMadeOf(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
 
 // @public
 export interface ExportCompiledPagesResult {
@@ -1181,6 +1191,9 @@ interface GroundTruthVerifier {
     readonly version?: string;
 }
 
+// @internal
+export function hasItsTasks(playbook: MemoryRecord, stored: readonly MemoryRecord[]): boolean;
+
 // @public
 export function importGBrainMarkdownDirectory(store: MemoryStore, tenant: LivingTenantBinding, inputDir: string, options?: {
     readonly now?: () => string;
@@ -1205,6 +1218,12 @@ export interface ImportGBrainResult {
     // (undocumented)
     readonly resolverRules: readonly ParsedResolverRule[];
 }
+
+// @internal
+export function isNamelessPlaybook(record: MemoryRecord): boolean;
+
+// @internal (undocumented)
+export function isPlaybook(record: MemoryRecord): boolean;
 
 // @public
 type JsonObject = {
@@ -1511,6 +1530,13 @@ interface MemoryCompactionReport {
 }
 
 // @public
+export type MemoryCopyLeft = (erased: {
+    readonly id: string;
+    readonly content?: string;
+    readonly owner: MemoryScopeIdentity;
+}) => string | undefined | Promise<string | undefined>;
+
+// @public
 interface MemoryDeleteOptions extends MemoryStoreMutationOptions, MemoryIdentityOptions, MemoryAllTenantsOption {
 }
 
@@ -1577,6 +1603,14 @@ export interface MemoryDoctorReport {
 
 // @public
 export type MemoryDoctorSeverity = "info" | "warning" | "error";
+
+// @public
+export interface MemoryErasureUnfinished {
+    readonly reason: string;
+    readonly recordDeleted: boolean;
+    // (undocumented)
+    readonly recordId: string;
+}
 
 // @public
 interface MemoryEvent {
@@ -2347,6 +2381,7 @@ export class OmegaMemoryMcpServer {
 
 // @public
 export interface OmegaMemoryMcpServerOptions {
+    readonly copyLeft?: MemoryCopyLeft;
     readonly defaultTenant?: LivingTenantBinding;
     readonly maxContentBytes?: number;
     readonly maxHttpBodyBytes?: number;
@@ -2414,6 +2449,19 @@ export interface OutcomeFeedbackEvent {
     readonly recordId: string;
     // (undocumented)
     readonly timestamp?: string;
+}
+
+// @public
+export interface OwnedMemoryErasure {
+    readonly erased: boolean;
+    readonly reason?: string;
+    readonly recordDeleted: boolean;
+    // (undocumented)
+    readonly recordId: string;
+    // (undocumented)
+    readonly remoteDetail?: string;
+    readonly remoteResidual?: boolean;
+    readonly verified: boolean;
 }
 
 // @public
@@ -2501,6 +2549,12 @@ export interface PlaybookLifecycleSweepResult {
     // (undocumented)
     readonly protocol: typeof OMEGA_LIVING_OUTCOME_FEEDBACK_PROTOCOL;
 }
+
+// @internal
+export function playbooksMadeOf(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
+
+// @internal
+export function playbooksOfUsers(stored: readonly MemoryRecord[], going: readonly MemoryRecord[]): readonly MemoryRecord[];
 
 // @public
 export interface PlaybookUtilityMetrics {
@@ -2973,12 +3027,12 @@ export interface SupermemoryForgetInput {
 export interface SupermemoryForgetResult {
     // (undocumented)
     readonly containerTag: string;
-    // (undocumented)
-    readonly cryptographicErasure: true;
-    // (undocumented)
+    readonly cryptographicErasure: boolean;
     readonly erased: boolean;
-    // (undocumented)
     readonly erasedCount: number;
+    readonly reason?: string;
+    readonly unfinished?: readonly MemoryErasureUnfinished[];
+    readonly verified?: boolean;
 }
 
 // @public

@@ -13,7 +13,7 @@ import {
 } from "./execution-composition-attestation.js";
 import { ProviderRegistry } from "./models.js";
 import { ToolRegistry } from "./tools.js";
-import type { AgentSpec, ModelProvider } from "./types.js";
+import type { AgentSpec, JsonObject, ModelProvider, ToolDefinition } from "./types.js";
 
 const LOCAL_SURFACE = {
   surfaceName: "fixture-local",
@@ -21,7 +21,7 @@ const LOCAL_SURFACE = {
   transportMode: "fixture-transport/v1"
 } as const;
 
-function fixtureController() {
+function fixtureController(tool: Partial<ToolDefinition> = {}) {
   const provider: ModelProvider = {
     id: "fixture-model",
     supports: ["text"],
@@ -42,7 +42,8 @@ function fixtureController() {
       readOnly: true,
       approval: { mode: "never", reason: "Hermetic fixture." }
     },
-    execute: () => ({ ok: true })
+    execute: () => ({ ok: true }),
+    ...tool
   });
   return createCanonicalAgentController({
     runtimeOptions: {
@@ -180,6 +181,88 @@ describe("execution composition attestation", () => {
       mountedToolNames: ["fixture_read"],
       modelRoute: { apiKey: "must-not-enter-evidence" }
     })).toThrow(/secret-bearing key/);
+  });
+
+  describe("the arguments that a tool takes", () => {
+    const seal = (inputSchema: JsonObject, more: Partial<ToolDefinition> = {}, route: JsonObject = {}) => {
+      return createCanonicalOmegaExecutionCompositionAttestation({
+        controller: fixtureController({ inputSchema, ...more }), agent: fixtureAgent(), mountedToolNames: ["fixture_read"], executionId: "names", surface: LOCAL_SURFACE,
+        modelRoute: route, memoryContext: {}, societyDeclaration: {}, sandboxIdentity: {}, rsi: { enabled: false, state: {} }
+      });
+    };
+    const NAMES = ["api_key", "apiKey", "access_token", "accessToken", "auth", "authorization", "credential", "secret", "password", "cookie", "header", "headers", "env", "environment", "PASSWORD"];
+    const text = { type: "string" };
+    const places: Record<string, (name: string) => JsonObject> = {
+      "an argument": (name) => ({ type: "object", properties: { [name]: text }, required: [name] }),
+      "one inside another": (name) => ({ properties: { call: { type: "object", properties: { [name]: { type: "object", additionalProperties: text } } } } }),
+      "a list of objects": (name) => ({ properties: { calls: { type: "array", items: { properties: { [name]: text } } } } }),
+      "a choice": (name) => ({ anyOf: [{ properties: { [name]: text } }, { oneOf: [{ allOf: [{ properties: { [name]: text } }] }] }] }),
+      "a definition": (name) => ({ $defs: { [name]: text }, definitions: { [name]: { properties: { [name]: text } } } }),
+      "what depends on it": (name) => ({ dependentRequired: { [name]: ["url"] }, dependentSchemas: { [name]: { required: ["url"] } }, dependencies: { [name]: ["url"] } }),
+      "a pattern": (name) => ({ patternProperties: { [name]: text }, if: { properties: { [name]: { const: "on" } } }, then: { required: [name] } }),
+      "an argument with ordinary values": (name) => ({ properties: { [name]: { description: `The ${name}`, default: "", enum: ["production", "eu-west-1a", "client_credentials_v2"], examples: ["YOUR_API_KEY", "<token>", "${API_KEY}", "session=abc123"] } } }),
+      "arguments named as parts of a schema": (name) => ({ properties: { properties: { properties: { [name]: text } }, default: { properties: { [name]: text } }, enum: { properties: { [name]: text } } } }),
+      "a mark of its own": (name) => ({ properties: { value: { ...text, [name]: true } } })
+    };
+    it.each(Object.keys(places))("may have any name: %s", (place) => {
+      for (const name of NAMES) expect(() => seal(places[place]!(name)), name).not.toThrow();
+    });
+
+    it("may have the headers and settings that a connector names as a default", () => {
+      expect(() => seal({ properties: {
+        headers: { type: "object", default: { "Content-Type": "application/json", Accept: "application/vnd.github.v3+json", Authorization: "", "X-Api-Key": "YOUR_API_KEY" } },
+        environment: { default: "production-us-east-1" }, env: { default: { NODE_ENV: "production", TOKEN: "${TOKEN}" } }
+      } })).not.toThrow();
+    });
+
+    // Made up, and put together here so that no scanner takes them for real ones.
+    const KEY = ["sk", "ant", "api03", "a1B2".repeat(24)].join("-");
+    const UNKNOWN = "correct-horse-battery-9";
+    it.each<[string, JsonObject]>([
+      ["a default", { properties: { api_key: { default: KEY } } }],
+      ["a const", { properties: { password: { const: KEY } } }],
+      ["a header", { properties: { headers: { default: { Authorization: `Bearer ${KEY}` } } } }],
+      ["a header with a name of its own", { properties: { headers: { default: { "X-Shop": [KEY] } } } }],
+      ["deep inside", { properties: { a: { anyOf: [{ items: { properties: { headers: { properties: { other: { default: KEY } } } } } }] } } }],
+      ["a value of another argument", { properties: { request: { default: { headers: { Authorization: KEY } } } } }]
+    ])("may not bring a known key along that a call gets by itself: %s", (_, schema) => {
+      expect(() => seal(schema)).toThrow(/^execution composition rejects secret-bearing key tool\.fixture_read\.inputSchema\.properties\./);
+      try { seal(schema); } catch (error) { expect(String(error)).not.toContain("a1B2a1B2"); }
+    });
+
+    it.each<[string, JsonObject]>([
+      ["a default of no known form", { properties: { password: { default: UNKNOWN }, credential: { default: "550e8400-e29b-41d4-a716-446655440000" } } }],
+      ["a choice", { properties: { access_token: { enum: ["none", KEY] } } }],
+      ["an example", { properties: { secret: { examples: [KEY], example: KEY } } }],
+      ["a description", { properties: { password: { title: "Password", description: `Such as ${KEY}` } } }],
+      ["a default below another name", { properties: { url: { default: KEY } } }],
+      ["a part that no schema knows", { properties: { url: { ...text, secret: UNKNOWN } } }]
+    ])("may hold what is not certain to be one: %s", (_, schema) => {
+      expect(() => seal(schema)).not.toThrow();
+    });
+
+    it("and those of its result, which a connected tool brings along in its annotations", () => {
+      const result = (outputSchema: JsonObject) => ({ annotations: { provenance: { kind: "mcp" as const }, metadata: { mcpName: "x", outputSchema } } });
+      for (const place of Object.values(places)) for (const name of NAMES) expect(() => seal({}, result(place(name))), name).not.toThrow();
+      expect(() => seal({}, result({ properties: { headers: { default: { Authorization: KEY } } } }))).toThrow(/annotations\.metadata\.outputSchema\.properties\.headers\.default\.Authorization \(below "headers"\)$/);
+      expect(() => seal({}, { annotations: { metadata: { outputSchema: {}, headers: {} } } })).toThrow(/annotations\.metadata\.headers$/);
+      const hints = (mcpAnnotations: JsonObject) => ({ annotations: { metadata: { mcpAnnotations } } });
+      expect(() => seal({}, hints({ title: "x", headers: {}, password: "no" }))).not.toThrow();
+      expect(() => seal({}, hints({ headers: { Authorization: KEY } }))).toThrow(/annotations\.metadata\.mcpAnnotations\.headers\.Authorization \(below "headers"\)$/);
+      const of = (name: string) => seal({}, result({ properties: { [name]: text } })).composition.tools.inventoryHash;
+      expect(of("headers")).not.toBe(of("env"));
+    });
+
+    it("are the only place where such a name passes", () => {
+      expect(() => seal({}, {}, { headers: {} })).toThrow(/secret-bearing key modelRoute\.headers/);
+      expect(() => seal({}, { annotations: { headers: {} } as unknown as NonNullable<ToolDefinition["annotations"]> })).toThrow(/secret-bearing key tool\.fixture_read\.annotations\.headers/);
+    });
+
+    it("still change the seal", () => {
+      const of = (name: string) => seal({ properties: { [name]: text } }).composition.tools.inventoryHash;
+      expect(of("headers")).not.toBe(of("env"));
+      expect(of("headers")).toBe(of("headers"));
+    });
   });
 
   it("rejects tampering and labels direct runtime bypasses without a parity composition", () => {

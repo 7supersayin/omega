@@ -110,32 +110,33 @@ export const KNOWN_CHAT_COMMANDS: ReadonlySet<string> = new Set(
     ...words(`
   ? about acceptance access accessibility actions activity add add-dir address after after-turn again agent agents
   allowed-tools android animation answer app approve apps architect archive ask attach audit auth autofix-pr autonomy backend
-  background bashes batch bg billing blame blocked blockers branch browser btw bug cancel cancel-task capabilities capability
-  cd changelog channel channels cheatsheet checkpoint chrome claude-api clear cloud cls cockpit code code-review color
+  background bashes batch bg billing blame blocked blockers branch browser btw budget bug build cancel cancel-task capabilities capability
+  cd changelog channel channels cheatsheet checkpoint checkpoint-fresh chrome claims claude-api clear cloud cls cockpit code code-review color
   commands commit compact compat components compress config connect connections connectors context continue continue-task copy
   copy-context correct cost credits daily-driver dashboard debug debug-config deep-research delegate delete desktop details
-  diff disable docs doctor dogfood dogfood-tty dream drop effort enable eval evidence every evolve exit experimental export
+  diff disable docs doctor dogfood dogfood-tty dream drop editor effort enable eval evidence every evolve exit experimental export
   extensions extra-usage fast feature features feedback fewer-permission-prompts find first-task focus forge forged forget
   fork framework get-started getstarted git glance goal handoff handover hardware-cursor health heapdump help history home hooks ide image ime
-  import indicator init insights install-github-app install-slack-app instructions ios keybindings keymap keys last last-reply
+  import indicator init insights install-github-app install-slack-app instructions ios keybindings keymap keys language last last-reply
   learn learned left links lint load loading login logout loop ls m1 m1-blockers m1-progress m1-release map map-refresh manage mcp memories
-  memory mention menu merge-task messaging messaging-setup messaging-status migrate mobile mode model models modelswitch
+  memory mention menu merge-task message-box messaging messaging-setup messaging-status migrate mobile mode model models modelswitch
   motion new next next-step notifications notify-status now offload onboard onboarding output-style overview parity passes
   paste pause perm-profile permission-mode permission-profile permissions personality pin plan platforms plugin plugins
-  powerup pr-comments pr_comments presence privacy privacy-settings proactive processes profile profiles progress project-instructions
+  powerup pr pr-comments pr_comments presence privacy privacy-settings proactive processes profile profiles progress project-instructions
   prompts provider providers ps q queue queued quickstart quit radio raw rc read-only readiness readonly realtime recall
   recap recipe redo regenerate release release-notes release-status reliability reload-plugins reload-skills remaining
-  remember remote remote-control remote-env remotes rename report-bug rerun reset resources response restart-chat resume
+  remember remote remote-control remote-env remotes rename report-bug rerun reset resources response restart restart-chat resume
   resume-task retry retry-start review review-comments rewind rollback route routes routines routing rules run
-  run-skill-generator safety sandbox sandbox-add-read-dir save schedule schedules scripts scroll-speed search secret
+  run-skill-generator run-summary safety sandbox sandbox-add-read-dir save schedule schedules scripts scroll-speed search secret
   security-review send-held sessions settings setup setup-bedrock setup-vertex share shell-setup ship shortcuts side signin
   signout simplify skills skin society society-config society-mode society-settings society_mode societyconfig societymode
-  spinner start start-here stats status statusline steer stickers stop stop-task style subscribe summary talk task task-tree
+  spinner start start-here state stats status statusline steer steps stickers stop stop-task style subscribe summary talk task task-tree team
   tasks team-onboarding teleport terminal-setup test theme think title today todo todos token tokens tools tour tp traces
   trajectdb transcript trust tty-check tui turn-queue ultraplan ultrareview unarchive undo unpin upgrade usage usage-credits
   verbose verbosity verify vim voice web-setup webhooks whatsnew why wiring workflow workflow-approve workflow-mode workflows
   working yolo
 `),
+    "add-dir --write",
   ].map((name) => `/${name}`),
 );
 
@@ -150,12 +151,12 @@ export const KNOWN_TERMINALS = words(`
 /** The words public model ids are made of: families, makers, sizes and variants. */
 const MODEL_WORDS = words(`
   claude opus sonnet haiku fable instant gpt chatgpt oss codex sol terra astra luna davinci
-  gemini gemma flash pro ultra nano mini lite deepseek chat reasoner coder prover qwen qwq qvq max plus turbo long vl omni
+  gemini gemma flash flashx pro ultra nano mini lite deepseek chat reasoner coder prover qwen qwq qvq max plus turbo long vl omni
   audio kimi moonshot moonshotai glm zai org minimax minimaxai mistral mistralai mixtral ministral magistral codestral
   devstral pixtral large medium small tiny llama meta maverick scout guard grok xai fast code build command cohere aya north
   jamba labs nova amazon micro premier titan phi microsoft nemotron nvidia super sonar perplexity deep research reasoning
   solar upstage hcx hyperclova clova sarvam yi ernie hunyuan tencent seed doubao bytedance step stepfun granite ibm olmo
-  allenai tulu smollm falcon exaone dbrx hermes nousresearch dolphin starcoder codellama internlm baichuan big pickle duo
+  allenai ai tulu smollm falcon exaone dbrx hermes nousresearch dolphin starcoder codellama internlm baichuan big pickle duo
   omega default echo local model azure deployment
   free preview latest exp experimental beta instruct base it thinking non high low xhigh minimal search realtime transcribe
   tts image vision embedding customtools live versatile distill hf awq gptq gguf mlx quant bit bf fp int

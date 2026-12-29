@@ -23,6 +23,11 @@ export const LANGGRAPH_ERROR_DETAILS: Readonly<Record<string, string>> = Object.
   thread_busy: "Thread is busy with a run. Wait for it to finish or choose a different multitask strategy.",
   thread_exists: "Thread already exists.",
   run_not_cancellable: "Run is not cancellable.",
+  // Keys of ours, for the refusal of an answer whose question does not wait (mount.ts answerRefusal).
+  interrupt_already_answered: "This question has been answered already; another one waits. Nothing ran. Read the thread's state and answer the question that waits by its interrupt id.",
+  interrupt_not_pending: "No question with this interrupt id waits. Nothing ran. Read the thread's state and answer the question that waits by its interrupt id.",
+  // Only for a run start that names a checkpoint: there the code has this one reason (see mount.ts).
+  checkpoint_not_forkable: "This thread cannot start a run from an earlier checkpoint. Send the run without a checkpoint to go on from the newest state. To go on from that checkpoint, call update_state with its checkpoint_id first, if the graph takes state updates, and then start the run without a checkpoint.",
   agent_messages_before_answer: "Cannot edit agent messages at a checkpoint before the agent answered. Call updateState with the message id and type from getState, without asNode or checkpoint.",
   idempotency_conflict: "Idempotency key was already used with a different request.",
   idempotency_in_flight: "A request with this idempotency key is still in progress.",
@@ -1143,7 +1148,8 @@ const RUN_STATUS: Readonly<Record<string, string>> = {
 export function langgraphRunStatus(run: { readonly status: string; readonly policy?: { readonly cancellationReason?: string } | undefined }): string {
   if (run.status !== "cancelled") return Object.hasOwn(RUN_STATUS, run.status) ? RUN_STATUS[run.status]! : "error";
   const reason = run.policy !== undefined && Object.hasOwn(run.policy, "cancellationReason") ? run.policy.cancellationReason : undefined;
-  return reason === undefined || reason === "interrupted" ? "interrupted" : "error";
+  // A run another run of its thread carries on for keeps the word it had while it waited: nothing went wrong in it.
+  return reason === undefined || reason === "interrupted" || reason === "superseded" ? "interrupted" : "error";
 }
 const THREAD_STATUS: Readonly<Record<string, string>> = { idle: "idle", busy: "busy", waiting: "interrupted", paused: "interrupted", interrupted: "error", error: "error" };
 /** Studio thread status → LangGraph's (idle | busy | interrupted | error). */
@@ -1330,6 +1336,21 @@ const numberOf = (value: unknown): number | undefined => typeof value === "numbe
 
 /** The fixed text of every wire frame that reports a failed step or run. */
 const RUN_FAILED_MESSAGE = "The run failed.";
+
+/** What the Python bridge says (adapters/langgraph.py) of a run without an input that has nothing to go on from: on a thread without a state, and without a thread. */
+export const NOTHING_TO_GO_ON_FROM: readonly string[] = Object.freeze([
+  "This thread has no state to go on from; send an input", "Adapter execution failed: TypeError: Expected the graph's native JSON state input"
+]);
+/**
+ * A failed run's error as LangGraph names it: its own `EmptyInputError` for a run without an input that had nothing to go on from, else
+ * the one fixed text. Nothing of a stored text is sent.
+ */
+export function langgraphRunFailure(run: unknown): { readonly error: string; readonly message: string } {
+  const output = isObject(run) ? own(run, "output") : undefined, steps = isObject(run) ? own(run, "steps") : undefined;
+  const first: unknown = Array.isArray(steps) ? steps[0] : undefined;
+  return isObject(output) && NOTHING_TO_GO_ON_FROM.includes(own(output, "error") as string) && isObject(first) && own(first, "input") === null
+    ? { error: "EmptyInputError", message: "Received no input for __start__" } : { error: "RunError", message: RUN_FAILED_MESSAGE };
+}
 
 /**
  * The only error class names a wire frame may carry. A failed step's stored text names its class before the first colon
@@ -1885,4 +1906,38 @@ function langgraphGoto(value: unknown): LangGraphGoto | readonly LangGraphGoto[]
 function stateUpdateNamespace(value: unknown): string | undefined {
   const namespace = isObject(value) ? own(value, "checkpoint_ns") : undefined;
   return typeof namespace === "string" && namespace !== "" && namespace.length <= 1024 ? namespace : undefined;
+}
+
+// Declared last so the lines above keep their numbers (docs cite them).
+/** The fewest listed runs a filtered run list reads in its first round (see langgraphFilteredRunPage). */
+export const RUN_PAGE_READ_CHUNK = 25;
+/**
+ * The page of a run list whose status the mount filters itself (langgraphRunListPostFilter), reading the listed rows in order
+ * and only until the page is full. A row's LangGraph status is the status its own read answers (`read`), as when every row is
+ * read at once, so the page is the same: the rows whose read has `filter.status`, in list order, from `offset` up to
+ * `offset + limit`. A filter with no status (a run list has one only with `limit` 0) keeps every row read.
+ *
+ * - A page with `limit` 0 reads no row.
+ * - Rows are read in at most 2 rounds, each round at once. The first reads what the page needs (`offset + limit` rows), and at
+ *   least RUN_PAGE_READ_CHUNK. A list no more than twice that long is read in that one round, as when every row is read at
+ *   once, so a short thread never pays a second round. If the first round does not fill the page, the second reads every row
+ *   left.
+ * - Rows after the round that fills the page are never read, so only a list longer than twice the first round reads fewer
+ *   rows, and a status no row has reads every row (in 1 round, or 2 for a longer list).
+ * - A run list is never sorted by the mount: a filter with `sort` (a thread search's) is refused.
+ */
+export async function langgraphFilteredRunPage<R>(rows: readonly R[], filter: LangGraphPostFilter, read: (row: R) => Promise<Json>): Promise<readonly Json[]> {
+  if (Object.hasOwn(filter, "sort") && filter.sort !== undefined) throw new TypeError("A run list page is not sorted");
+  if (filter.limit <= 0) return [];
+  const status = Object.hasOwn(filter, "status") ? filter.status : undefined;
+  const need = filter.offset + filter.limit;
+  const first = Math.max(need, RUN_PAGE_READ_CHUNK);
+  const matched: Json[] = [];
+  for (const round of rows.length <= 2 * first ? [rows] : [rows.slice(0, first), rows.slice(first)]) {
+    if (matched.length >= need) break;
+    for (const item of await Promise.all(round.map(read))) {
+      if (status === undefined || Object.hasOwn(item, "status") && item.status === status) matched.push(item);
+    }
+  }
+  return matched.slice(filter.offset, need);
 }

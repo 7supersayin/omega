@@ -8,6 +8,7 @@ import {
   transcriptPeekLines
 } from "./session-search.js";
 import { TURN_INTERRUPTED_NO_REPLY_MARKER } from "./turn-history-markers.js";
+import { frameTurnSteer } from "./steer-delivery.js";
 
 const AGENT: AgentSpec = {
   id: "omega-chat",
@@ -92,6 +93,20 @@ describe("searchChatSessions (pure)", () => {
       role: "user"
     });
     expect(hit.matches[0]!.snippet).toContain("tokenizer");
+  });
+
+  it("reads a message sent into a running turn as the person typed it", () => {
+    const content = frameTurnSteer("use blue, not red");
+    const records = [
+      record({
+        recordId: "rec",
+        sessionId: "chat-a",
+        createdAt: "2026-07-03T10:00:00Z",
+        transcript: [{ role: "user", content }],
+      }),
+    ];
+    expect(searchChatSessions(records, "blue").hits[0]!.matches[0]!.snippet).toBe("use blue, not red");
+    expect(searchChatSessions(records, "course-correction").hits).toEqual([]);
   });
 
   it("matches by session id and by title, newest session first", () => {

@@ -1,8 +1,8 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocalSandbox, MACOS_SEATBELT_EXECUTABLE, type ToolApprovalRequest } from "@omega/core";
 import { makeChatApproveTool, quickShellEscalation } from "./approval-gate.js";
 import { handleQuickShell } from "./input-workflow.js";
@@ -11,6 +11,8 @@ import { CHAT_CONFINED_DELETE_PROGRAMS, chatConfinedDeletePosture, chatSandboxPo
 import { describeApprovalFactor } from "./approval-risk-gloss.js";
 import type { ChatConfirmRequest } from "./types.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
+import { ReadRootSandbox } from "./read-root-sandbox.js";
+import { SessionToolApprovals } from "./session-tool-approvals.js";
 
 /**
  * `rm` under kernel shell confinement moves from REFUSED to ASKED EVERY TIME — on the model's tools and
@@ -143,4 +145,107 @@ describe.runIf(confinable)("confinement ACTIVE (macOS seatbelt) — rm is asked 
     )).rejects.toBeInstanceOf(ScheduleRefusedError);
     expect(existsSync(path.join(ws.root, "tmp.db"))).toBe(true);
   });
+});
+
+describe("full access with nobody to ask (a headless run) — rm runs, as the flag says", () => {
+  // A sandbox whose shell is kernel-confined, so every rm is reported as a confined delete on any platform.
+  const confined = {
+    root: "/work",
+    inspectCommand: (spawn: { command: string; args?: readonly string[] }) => /(^|[\s;&|])rm(\s|$)/u.test([spawn.command, ...(spawn.args ?? [])].join(" "))
+      ? { unresolved: [{ factor: "confined_file_delete" as const, detail: "rm in a confined shell" }] }
+      : { unresolved: [] }
+  } as unknown as LocalSandbox;
+  const headless = { stdout: { write: () => true }, oneShot: true };
+  const chain = "npm test && rm -f tmp.log && rm -rf .wip-backup";
+
+  it("full-access approves a build-and-clean-up chain without a prompt", async () => {
+    const approve = makeChatApproveTool(headless, false, confined, false, () => [], undefined, undefined, () => "full-access");
+    for (const request of [call("shell", { command: chain }), call("terminal_exec", { command: "rm", args: ["-f", "tmp.log"] })]) {
+      expect(await approve(request)).toMatchObject({ approved: true, reason: "full-access mode: action auto-approved." });
+    }
+  });
+
+  it("full-access in an interactive session still asks, once-or-deny", async () => {
+    const prompts: ChatConfirmRequest[] = [];
+    const approve = makeChatApproveTool({ confirm: async (request) => { prompts.push(request); return false; } }, true, confined, false, () => [], undefined, undefined, () => "full-access");
+    expect((await approve(call("shell", { command: chain }))).approved).toBe(false);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatchObject({ command: chain, risk: "high", grants: [] });
+  });
+
+  it("full-access refuses it when a person is at the terminal but this gate cannot ask them", async () => {
+    // `--json` typed at a terminal, and a background lane's own gate in a line-mode session.
+    const jsonAtTerminal = makeChatApproveTool({ stdout: { write: () => true }, stdinIsTty: true }, true, confined, true, () => [], undefined, undefined, () => "full-access");
+    const lane = makeChatApproveTool({ stdout: { write: () => true }, stdinIsTty: true, operatorOutOfReach: true }, false, confined, false, () => [], undefined, undefined, () => "full-access");
+    for (const approve of [jsonAtTerminal, lane]) {
+      const decision = await approve(call("shell", { command: chain }));
+      expect(decision.approved).toBe(false);
+      expect(decision.reason).toMatch(/^no_interactive_channel: /u);
+      expect((await approve(call("shell", { command: "npm test" }))).approved).toBe(true);
+    }
+  });
+
+  it("the default mode headless still refuses it, and says nobody could approve it", async () => {
+    const approve = makeChatApproveTool({ stdout: { write: () => true }, stdinIsTty: false }, true, confined, false, () => [], undefined, undefined, () => "default");
+    const decision = await approve(call("shell", { command: chain }));
+    expect(decision.approved).toBe(false);
+    expect(decision.reason).toMatch(/^no_interactive_channel: no interactive channel was available to approve/u);
+  });
+
+  it("a shell tool that is not Omega's own does not get the waiver", async () => {
+    const approve = makeChatApproveTool(headless, false, confined, false, () => [], undefined, undefined, () => "full-access");
+    const borrowed = { ...call("shell", { command: chain }), annotations: { destructive: true, risk: "high" as const, provenance: { kind: "mcp" as const, source: "srv" } } };
+    expect((await approve(borrowed)).approved).toBe(false);
+  });
+});
+
+describe.skipIf(!confinable)("a yes to a command that writes a file outside the open folder", () => {
+  it("opens exactly the file on the card, for one run", async () => {
+    // Not in a folder for temporary files, and in this person's home: other homes are closed.
+    const base = realpathSync(mkdtempSync(path.join(import.meta.dirname, "..", "..", "node_modules", "omega-opened-")));
+    const root = path.join(base, "shop");
+    mkdirSync(root);
+    vi.stubEnv("HOME", base);
+    vi.stubEnv("OMEGA_SHELL", "bash");
+    const sandbox = new ReadRootSandbox({ primaryRoot: root });
+    const run = (line: string) => sandbox.run({ command: "bash", args: ["-lc", line], timeoutMs: 60_000 });
+    const cards: ChatConfirmRequest[] = [];
+    const approve = makeChatApproveTool({
+      stdout: { write: () => true },
+      sessionToolApprovals: new SessionToolApprovals(),
+      confirm: async (request) => { cards.push(request); return true; }
+    }, true, sandbox, false, () => [], undefined, true, () => "default", () => [], () => true);
+    const besides = path.join(base, "omega-opened"), temporary = `/tmp/omega-opened-${process.pid}`;
+    const files = (place: string): readonly [string, string] => [`${place}-one.txt`, `${place}-two.txt`];
+    try {
+      expect(sandbox.describeConfinement().shell.writeConfinement).toBe("enforced"); // otherwise nothing below would say anything
+      for (const place of [besides, temporary]) {
+        const [one, two] = files(place);
+        // The shell puts the second name together, so the card cannot name it.
+        const line = `echo 1 > ${one}; name=two; echo 2 > ${place}-$name.txt`;
+        const written = (): readonly boolean[] => [one, two].map((file) => existsSync(file));
+        await run(line);
+        expect(written(), "without a yes").toEqual([false, false]);
+        if (place === temporary) {
+          const first = await approve(call("shell", { command: line }));
+          expect([first.approved, cards.length]).toEqual([false, 0]);
+          expect(first.metadata?.["reasonForModel"]).toMatch(/^Not run: write to "\$TMPDIR" .+ send the same line again/u);
+        }
+        expect((await approve(call("shell", { command: line }))).approved).toBe(true);
+        const named = cards.splice(0).map(({ detail }) => (detail ?? "").split("\n").filter((row) => row.startsWith("writes outside workspace: ")));
+        expect(named).toEqual([[`writes outside workspace: ${path.join(realpathSync(path.dirname(one)), path.basename(one))}`]]);
+        const { stderr } = await run(line);
+        expect(written(), `after the yes: ${stderr}`).toEqual([true, false]);
+        expect(readFileSync(one, "utf8")).toBe("1\n");
+        rmSync(one);
+        await run(line);
+        expect(written(), "the same line once more, without a yes").toEqual([false, false]);
+      }
+    } finally {
+      await sandbox.dispose();
+      vi.unstubAllEnvs();
+      for (const file of [besides, temporary].flatMap(files)) rmSync(file, { force: true });
+      rmSync(base, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

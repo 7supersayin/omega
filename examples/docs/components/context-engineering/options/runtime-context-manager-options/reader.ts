@@ -15,7 +15,7 @@ export const readPage = tool({
   description: "Read one page of the report.",
   inputSchema: { page: "number" },
   execute: ({ page }: { page: number }) => {
-    if (page < 1 || page > 4) throw new Error(`The report has no page ${page}.`);
+    if (page < 1 || page > 4) throw new Error("The report has only pages 1 to 4.");
     return { page, text: `Page ${page}: ${"revenue, costs and notes ".repeat(8)}` };
   }
 });
@@ -26,14 +26,14 @@ export function readerApp(
 ) {
   const trace = new InMemoryTraceSink();
   const app = createOmega({
-    providers: [createProviderFromModel("openai:gpt-4o-mini")],
+    providers: [createProviderFromModel("openai:gpt-6-luna")],
     trace,
     contextManager,
     agents: [
       agent({
         name: "Reader",
         instructions: "Read the report page by page, then summarise it.",
-        model: "openai:gpt-4o-mini",
+        model: "openai:gpt-6-luna",
         tools: [readPage, ...extraTools]
       })
     ]

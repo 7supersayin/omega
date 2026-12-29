@@ -1,4 +1,6 @@
+import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import { currentGitBranch } from "./git-branch.js";
+import { firstTaskLines, isDocumentWorkspace, readWorkspaceCensus } from "./first-task-guide.js";
 import { formatChatModelLabel } from "./session-model-label.js";
 import { chatStyle } from "./theme.js";
 import {
@@ -29,11 +31,16 @@ export interface ChatWelcomeOptions {
    */
   readonly requestedModel?: string;
   /**
-   * The launch is one turn given as an argument (ChatCommandIo.oneShot): only the brand line, since the next
-   * actions, the /resume hint and the key hints name things that cannot be typed into a chat that exits after
-   * the turn.
+   * One turn given as an argument (ChatCommandIo.oneShot): only the brand line, since nothing can be typed after it.
    */
   readonly oneShot?: boolean;
+  /**
+   * A person at a terminal reads it. The very first start shows what one can ask for; every later one only the brand line
+   * with the folder. Unset: the full text.
+   */
+  readonly person?: "first-start" | "returning";
+  /** Stdout is not a terminal: every folder gets the text 1.9.0 printed, because a script may read it. */
+  readonly script?: boolean;
 }
 
 /** Strip a leading `claude-`/vendor noise for a compact model label (display only). */
@@ -41,10 +48,12 @@ function compactModelLabel(model: string): string {
   return model.replace(/^claude-/, "").replace(/^(openai|anthropic|google|gemini)[-:]/, "");
 }
 
-/** Replace the home-dir prefix with `~` for a short, readable workspace path. */
-function shortWorkspace(workspace: string): string {
-  const home = process.env.HOME ?? "";
-  if (home.length > 0 && workspace.startsWith(home)) {
+/** Replace the home-dir prefix with `~` for a short, readable workspace path, only at a path boundary. */
+export function shortWorkspace(workspace: string, homeDir = process.env.HOME ?? ""): string {
+  const home = homeDir.replace(/[\\/]+$/u, "");
+  if (home.length === 0) return workspace;
+  if (workspace === home) return "~";
+  if (workspace.startsWith(home + "/") || workspace.startsWith(home + "\\")) {
     return `~${workspace.slice(home.length)}`;
   }
   return workspace;
@@ -61,7 +70,7 @@ export function chatWelcome(
   const s = chatStyle(options.color === true);
   const setupConfigured = options.setupConfigured === true;
   const branch = currentGitBranch(workspace);
-  const shortPath = shortWorkspace(workspace);
+  const shortPath = nameOnScreen(shortWorkspace(workspace));
 
   // Brand line: ▌ omega    model · branch
   const modelChip = options.keylessFallback === true
@@ -69,24 +78,50 @@ export function chatWelcome(
     : s.bold(formatChatModelLabel(compactModelLabel(model), options.requestedModel));
   const contextBits = [modelChip];
   if (branch !== undefined) {
-    contextBits.push(s.muted(branch));
+    contextBits.push(s.muted(nameOnScreen(branch)));
   }
   // Style the whole mark as one unit so "▌ omega" stays a contiguous (matchable) string even colored.
   const brand = `  ${s.accent(s.bold("▌ omega"))}    ${contextBits.join(s.muted(" · "))}`;
   if (options.oneShot === true) {
     return ["", brand, ""].join("\n");
   }
+  if (options.person !== undefined) {
+    // One row, as in the full chat: who it is, with which model, in which folder.
+    const place = [shortPath, ...(branch === undefined ? [] : [nameOnScreen(branch)])].join(", ");
+    const first = `${s.bold(s.accent("◆ Omega"))}${s.muted(" · ")}${modelChip}${s.muted(` · ${place}`)}`;
+    const next = (...parts: readonly (readonly [command: string, words: string])[]): string =>
+      `  ${parts.map(([command, words]) => `${s.accent(command)}${s.muted(` ${words}`)}`).join(s.muted(" · "))}`;
+    if (options.person === "returning") return ["", first, next(["/help", "shows what you can do here"], ["/exit", "leaves"]), ""].join("\n");
+    const files = readWorkspaceCensus(workspace);
+    const [asks, examples] = isDocumentWorkspace(files)
+      ? ["What do you want done?", firstTaskLines(files)]
+      : ["Write what you want done, for example:", ["explain this project", "fix a bug, or build something new"]];
+    return [
+      "",
+      first,
+      "",
+      `  ${s.bold(asks)}`,
+      ...examples.map((line) => `    ${line}`),
+      "",
+      next(...(setupConfigured ? [] : [["/getstarted", "chooses a model and sets up"] as const]), ["/help", "shows what you can do here"], ["/exit", "leaves"]),
+      "",
+    ].join("\n");
+  }
 
   // At most 4 next actions (first-screen budget ≤10 content lines, one lead action). /tour stays
   // discoverable via the first-run hint line below rather than costing a permanent row.
   const action = (cmd: string, desc: string): string =>
     `    ${s.accent("▸")} ${s.bold(cmd.padEnd(16))}${s.muted(desc)}`;
-  const actions = [
-    action("type a task…", "build · fix · explain · refactor"),
-    action("/getstarted", "pick a model + set up (first-run wizard)"),
-    action("/init", "scan this project"),
-    action("/help", "all commands")
-  ];
+  const census = options.script === true ? undefined : readWorkspaceCensus(workspace);
+  const documents = census !== undefined && isDocumentWorkspace(census);
+  const actions = documents
+    ? firstTaskLines(census).map((line) => `    ${s.accent("▸")} ${s.bold(line)}`)
+    : [
+        action("type a task…", "build · fix · explain · refactor"),
+        action("/getstarted", "pick a model + set up (first-run wizard)"),
+        action("/init", "scan this project"),
+        action("/help", "all commands")
+      ];
 
   const lines = [
     "",
@@ -96,11 +131,11 @@ export function chatWelcome(
     ...(options.workflow !== undefined
       ? [`  ${s.muted(`workflow ${formatWorkflowCockpitSummary(options.workflow)}`)}`]
       : []),
-    `  ${s.bold("What do you want to build?")}`,
+    `  ${s.bold(documents ? "What do you want done?" : "What do you want to build?")}`,
     "",
     ...actions,
     "",
-    `  ${s.dim(`session ${sessionId} · resume later with /resume`)}`,
+    ...(options.person === undefined ? [`  ${s.dim(`session ${sessionId} · resume later with /resume`)}`] : []),
     `  ${s.muted("⏎ send   ⇧⏎ newline   ⌃C stop   ⇥ complete")}`,
     ""
   ];

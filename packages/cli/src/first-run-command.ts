@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   FileAgentReleaseRegistry,
@@ -33,7 +33,7 @@ import {
   type SimulationScenario
 } from "@omega/core";
 import { checkFirstRunCredential, firstRunChecksSummary, type FirstRunCheckStatus, type FirstRunChecksSummary } from "./first-run-checks.js";
-import { chooseInitSandboxForHost } from "./init-sandbox-host.js";
+import { chooseInitSandboxForHost, isTermuxAndroid } from "./init-sandbox-host.js";
 
 export interface FirstRunCommandIo {
   readonly stdout?: {
@@ -47,6 +47,10 @@ export interface FirstRunCommandIo {
    * them (`InitCommandIo.sandboxNetworkHost`). Unset, `omega first-run status` asks this host, as `omega init` does.
    */
   readonly sandboxNetworkHost?: SandboxNetworkNoneHostInput;
+  /** Test platform seam. */
+  readonly platform?: NodeJS.Platform | string;
+  /** Test environment seam. */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 export type FirstRunArtifactState = "present" | "missing" | "invalid";
@@ -162,6 +166,8 @@ export interface FirstRunStatusResult {
   readonly lifecycle: readonly FirstRunLifecycleStageStatus[];
   readonly receipts: FirstRunReceiptSet;
   readonly frameworkCheck?: FrameworkBundleCheckResult;
+  /** In Termux on Android, what the project's sandbox mode means there. */
+  readonly termuxAndroid?: string;
 }
 
 export interface FirstRunEvidenceUpdateResult {
@@ -204,6 +210,8 @@ interface FirstRunStatusContext {
   readonly frameworkCheck?: FrameworkBundleCheckResult;
   /** The host seam for the sandbox item's network-"none" check; unset asks this host. */
   readonly sandboxNetworkHost?: SandboxNetworkNoneHostInput;
+  /** Whether the command runs in Termux on Android, where neither a local nor a docker sandbox can run. */
+  readonly termux?: boolean;
 }
 
 interface FirstRunEvidenceUpdate {
@@ -263,7 +271,8 @@ async function firstRunStatus(args: readonly string[], io: FirstRunCommandIo): P
   });
   const result = createFirstRunStatusResult({
     ...context,
-    ...(io.sandboxNetworkHost === undefined ? {} : { sandboxNetworkHost: io.sandboxNetworkHost })
+    ...(io.sandboxNetworkHost === undefined ? {} : { sandboxNetworkHost: io.sandboxNetworkHost }),
+    termux: isTermuxAndroid({ platform: io.platform ?? process.platform, env: io.env ?? process.env })
   });
   printFirstRunStatus(result, hasFlag(args, "--json"), io);
   if (hasFlag(args, "--require-complete")) {
@@ -348,6 +357,7 @@ function createFirstRunStatusResult(context: FirstRunStatusContext): FirstRunSta
   const lifecycle = evaluateFirstRunLifecycle(context.firstRun.lifecycle ?? [], items);
   const receipts = context.evidence.value?.receipts ?? emptyAgentBuilderFirstRunEvidencePacket().receipts;
   const checks = firstRunChecksSummary(items.map((item) => ({ status: item.checkStatus, label: item.label })));
+  const termuxAndroid = context.termux === true ? termuxSandboxLine(context.agent.value?.sandbox?.mode) : undefined;
   const blockedItems = checks.blockedItems;
   const completedItems = items.filter((item) => item.state === "complete").length;
   const executionCompletedItems = items.filter((item) => item.state === "complete" && item.id !== "model-credential").length;
@@ -390,7 +400,8 @@ function createFirstRunStatusResult(context: FirstRunStatusContext): FirstRunSta
     items,
     lifecycle,
     receipts,
-    ...(context.frameworkCheck === undefined ? {} : { frameworkCheck: context.frameworkCheck })
+    ...(context.frameworkCheck === undefined ? {} : { frameworkCheck: context.frameworkCheck }),
+    ...(termuxAndroid === undefined ? {} : { termuxAndroid })
   };
 }
 
@@ -650,7 +661,7 @@ function evaluateFirstRunItem(item: AgentBuilderFirstRunPostureItem, context: Fi
     return evaluateCredentialItem(item, context);
   }
   if (item.kind === "sandbox") {
-    return evaluateSandboxItem(item, context.agent, context.sandboxNetworkHost);
+    return evaluateSandboxItem(item, context.agent, context.sandboxNetworkHost, context.termux === true);
   }
   if (item.kind === "trace") {
     return evaluateTraceItem(item, context);
@@ -678,18 +689,38 @@ function evaluateCredentialItem(item: AgentBuilderFirstRunPostureItem, context: 
  */
 /** The page that says what a host that refuses a local sandbox's network "none" needs; a blocked sandbox's `next` names it. */
 export const FIRST_RUN_SANDBOX_HOST_DOCS = "https://docs.futureagi.com/docs/omega/get-started/project-structure-reference#the-launch-checklist";
+const FIRST_RUN_TERMUX_ANDROID_DOCS = "https://docs.futureagi.com/docs/omega/get-started/termux";
+/** `omega init` refuses a folder that holds a project, and its --force replaces the files, so the advice is the one setting to replace: all of it, as the docker fields are not valid with mode none. */
+const FIRST_RUN_TERMUX_FIX = `Fix: in omega.agent.json, replace "sandbox" with { "mode": "none" }. Commands then run without isolation, so do it only in a project you trust. See ${FIRST_RUN_TERMUX_ANDROID_DOCS}`;
+
+/** The one line about Termux; undefined for a sandbox that runs elsewhere, and without one. */
+function termuxSandboxLine(mode: string | undefined): string | undefined {
+  if (mode === "none") return `Termux on Android: no sandbox can run here, so commands run without isolation. See ${FIRST_RUN_TERMUX_ANDROID_DOCS}`;
+  if (mode === "local" || mode === "docker") return `Termux on Android: the ${mode} sandbox cannot run here. ${FIRST_RUN_TERMUX_FIX}`;
+  return undefined;
+}
 
 function evaluateSandboxItem(
   item: AgentBuilderFirstRunPostureItem,
   agent: JsonProbe<AgentSpec>,
-  host: SandboxNetworkNoneHostInput | undefined
+  host: SandboxNetworkNoneHostInput | undefined,
+  termux: boolean
 ): EvaluatedFirstRunItem {
   if (agent.value === undefined) {
     return statusFromItem(item, "blocked", [], [`agent spec ${agent.state}`]);
   }
   const sandbox = agent.value.sandbox;
-  if (sandbox === undefined || sandbox.mode === "none") {
+  if (sandbox === undefined || (sandbox.mode === "none" && !termux)) {
     return statusFromItem(item, "blocked", [], ["concrete sandbox policy"]);
+  }
+  if (sandbox.mode === "none") {
+    return statusFromItem(item, "ready", ["commands run without isolation"], []);
+  }
+  if (termux && (sandbox.mode === "local" || sandbox.mode === "docker")) {
+    return statusFromItem(item, "blocked", [`${sandbox.mode} sandbox policy`], [`${sandbox.mode} sandbox cannot run in Termux on Android`], {
+      next: FIRST_RUN_TERMUX_FIX,
+      changeReason: `Termux on Android cannot run the ${sandbox.mode} sandbox`
+    });
   }
   if (sandbox.mode === "docker" && !sandbox.image) {
     return statusFromItem(item, "blocked", [], ["docker sandbox image"]);
@@ -1090,6 +1121,7 @@ function printFirstRunStatus(result: FirstRunStatusResult, json: boolean, io: Fi
   writeOut(io, `First-run status: ${result.state} (${result.summary})\n`);
   writeOut(io, `Setup progress: ${result.score}%\n`);
   writeOut(io, `Recorded by omega init: ${result.recorded.summary}\n`);
+  if (result.termuxAndroid !== undefined) writeOut(io, `${result.termuxAndroid}\n`);
   if (result.nextItemId !== undefined) {
     const next = result.items.find((item) => item.id === result.nextItemId);
     writeOut(io, `Next: ${next?.label ?? result.nextItemId}\n`);
@@ -1260,7 +1292,7 @@ function artifactExists(filePath: string): boolean {
 }
 
 async function readJsonFile(filePath: string): Promise<unknown> {
-  return JSON.parse(await readFile(filePath, "utf8")) as unknown;
+  return readJsonInput(filePath, "omega first-run");
 }
 
 function isMissingFileError(error: unknown): boolean {
@@ -1394,3 +1426,6 @@ import { regExpTest, splitLiteral } from "./own-fields.js";
 
 // `omega doctor` reads `.omega/first-run.json` through the same reader (RC walk R8); exported last so the lines above stay where they are.
 export { parseFirstRunProof };
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readJsonInput } from "./run-spec-file.js";

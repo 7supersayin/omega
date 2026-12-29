@@ -6,11 +6,12 @@ const VIA_LABEL: Record<NonNullable<TuiModelOption["via"]>, string> = {
 
 /** Shared by the row renderer and its physical-row measurement. */
 export function modelPickerDetail(option: TuiModelOption): string {
+  if (option.waiting === true) return "waiting for your answer: /trust";
   const via = option.serverStatus ?? (option.via ? VIA_LABEL[option.via] : "");
   if (option.credential === "local-cli") {
     return option.serverStatus ?? `${option.defaultModel} · local claude CLI (Claude subscription)`;
   }
-  if (option.configured) return [option.defaultModel, via].filter((s) => s.length > 0).join(" · ");
+  if (option.configured) return [option.defaultModel, option.ended ?? via].filter((s) => s.length > 0).join(" · ");
   if (option.via === "local") return option.serverStatus ?? `${option.defaultModel} · no key needed · needs the server running`;
   // A service-account vendor wants a key FILE, not a nonexistent "VERTEX key".
   return option.credential === "service-account"

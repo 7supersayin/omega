@@ -14,12 +14,12 @@
  *   regression), and (d) compact TUI verification receipt summary.
  * - **`off` mode:** Verification disabled cleanly.
  */
-import { spawn } from "node:child_process";
+import { spawnForProject as spawn } from "../own-programs.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ToolResult } from "@omega/core";
-import { ownField, regExpTest } from "../own-fields.js";
+import { startCache } from "../compile-cache-folder.js"; import { ownField, regExpTest } from "../own-fields.js"; import { commandText, shellSkeleton } from "./tui/red-green-shell.js";
 import {
   persistUserChatVerifyMode,
   type ChatConfig,
@@ -84,7 +84,7 @@ const SECURITY_REFUSAL_PATTERNS: readonly RegExp[] = [
 const VERIFICATION_COMMAND_RE =
   /\b(?:vitest|jest|pytest|unittest|cargo\s+(?:test|check|clippy)|go\s+test|go\s+vet|npm\s+(?:test|run\s+(?:test|lint|typecheck|check|build))|pnpm\s+(?:test|run\s+(?:test|lint|typecheck|check|build)|exec\s+(?:vitest|tsc|eslint))|yarn\s+(?:test|lint|typecheck|build)|node\s+--test|bun\s+test|deno\s+test|tsc\b|eslint\b|ruff\b|mypy\b|flake8\b|make\s+(?:test|check)|ctest\b|rspec\b|phpunit\b|dotnet\s+test|mvn\s+test|gradle\s+test)\b/iu;
 
-const MUTATING_TOOL_NAMES = new Set([
+export const MUTATING_TOOL_NAMES: ReadonlySet<string> = new Set([
   "file_write",
   "edit_file",
   "file_delete",
@@ -151,6 +151,8 @@ export interface VerifyTreeAcceptanceCheck {
   readonly run?: () => Promise<VerifyTreeCheckExecutionResult> | VerifyTreeCheckExecutionResult;
 }
 
+export type VerifyTreeCheckStatus = "pass" | "fail" | "timeout";
+
 export interface VerifyTreeCheckExecutionResult {
   readonly passed: boolean;
   readonly exitCode?: number;
@@ -162,6 +164,8 @@ export interface VerifyTreeCheckOutcome {
   readonly id: string;
   readonly description: string;
   readonly passed: boolean;
+  /** Set for executed checks; "timeout" means exit code 124, which the bounded command runner reports on timeout. */
+  readonly status?: VerifyTreeCheckStatus;
   readonly exitCode?: number;
   readonly detail?: string;
   readonly durationMs: number;
@@ -440,7 +444,9 @@ export function extractChangedFilesFromToolResults(
     const content = result.content;
     if (content !== null && typeof content === "object" && !Array.isArray(content)) {
       const record = content as Record<string, unknown>;
-      if (MUTATING_TOOL_NAMES.has(result.name)) {
+      // A refused write settles with `ok: false` in its content: nothing was written. `editApplied` says that it was.
+      const refused = ownField(record, "ok") === false && ownField(record, "editApplied") !== true;
+      if (MUTATING_TOOL_NAMES.has(result.name) && !refused) {
         addPath(ownField(record, "path"));
         addPath(ownField(record, "filePath"));
         addPath(ownField(record, "file"));
@@ -448,7 +454,7 @@ export function extractChangedFilesFromToolResults(
         addPath(ownField(record, "destination"));
       }
       const diff = ownField(record, "diff");
-      if (diff !== null && typeof diff === "object" && !Array.isArray(diff)) {
+      if (!refused && diff !== null && typeof diff === "object" && !Array.isArray(diff)) {
         addPath(ownField(diff as Record<string, unknown>, "path"));
       }
       for (const arrayKey of ["filesChanged", "changedFiles", "modifiedFiles", "createdFiles", "committed"] as const) {
@@ -794,6 +800,13 @@ interface TurnVerificationSignal {
   readonly failedCommand?: string;
 }
 
+/** Whether a line runs more than one command, as `npm test && node server.js > log`. A `cd` in front and `2>&1` are none. */
+const hasOtherCommands = (line: string): boolean =>
+  regExpTest(
+    /&&|\|\||[;|\n]|(?<![<>&])&(?![>&])/u,
+    shellSkeleton(line).replace(/^\s*cd\s[^&;|\n]*(?:&&|;)/u, ""),
+  );
+
 function inspectTurnVerificationSignal(toolResults: readonly ToolResult[] | undefined): TurnVerificationSignal {
   if (toolResults === undefined || toolResults.length === 0) {
     return { ranAfterLastEdit: false, passed: false };
@@ -816,7 +829,6 @@ function inspectTurnVerificationSignal(toolResults: readonly ToolResult[] | unde
         ? JSON.stringify(tr.content)
         : "";
     if (!VERIFICATION_COMMAND_RE.test(raw)) continue;
-    sawVerification = true;
     const record = tr.content !== null && typeof tr.content === "object" && !Array.isArray(tr.content)
       ? (tr.content as Record<string, unknown>)
       : undefined;
@@ -824,6 +836,9 @@ function inspectTurnVerificationSignal(toolResults: readonly ToolResult[] | unde
       ? (ownField(record, "exitCode") as number)
       : undefined;
     const ok = tr.ok !== false && (exitCode === undefined || exitCode === 0);
+    // Its tests can have passed: the other command of the line failed, or nobody knows which.
+    if (!ok && hasOtherCommands(commandText(tr))) continue;
+    sawVerification = true;
     lastPassed = ok;
     if (!ok) {
       const cmd = record !== undefined && typeof ownField(record, "command") === "string"
@@ -1014,6 +1029,7 @@ export async function runFastVerifyGate(input: RunFastVerifyGateInput): Promise<
         id: "fast:test-signal",
         description: "workspace verification command passed after last edit",
         passed: false,
+        status: "fail",
         detail: `failed: ${signal.failedCommand ?? "verification command"}`,
         durationMs: 0
       });
@@ -1040,6 +1056,7 @@ export async function runFastVerifyGate(input: RunFastVerifyGateInput): Promise<
         id: "fast:test-signal",
         description: "workspace test/lint/typecheck signal observed after last edit",
         passed: true,
+        status: "pass",
         durationMs: 0
       });
     }
@@ -1143,7 +1160,7 @@ export function createRewindCheckpointDriver(store: RewindCheckpointStore): Veri
         const pos = list.findIndex((c) => c.id === checkpointId);
         if (pos < 0) return false;
         const turnsAgo = Math.max(1, list.length - pos);
-        const restored = await store.restoreRewind(turnsAgo, { dryRun: false, trimTurns: false });
+        const restored = await store.restoreRewind(turnsAgo, { dryRun: false, trimTurns: false, includeUnscoped: true });
         return restored.applied || restored.reason === "no-file-changes";
       } catch {
         return false;
@@ -1160,27 +1177,39 @@ export function executeBoundedVerifyCommand(
 ): Promise<VerifyTreeCheckExecutionResult> {
   return new Promise((resolve) => {
     const started = Date.now();
+    const ownGroup = process.platform !== "win32";
     const child = spawn(command, {
       cwd: workspaceRoot,
       shell: true,
+      // Own process group, so a timeout kills the test runner the shell started, not just the shell.
+      detached: ownGroup,
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, CI: "1", GIT_TERMINAL_PROMPT: "0" }
-    });
+    }); const ended = startCache()?.started(); // a check runs without a sandbox
     let output = "";
     const append = (chunk: Buffer): void => {
       if (output.length < 4_096) {
         output += chunk.toString("utf8").slice(0, 4_096 - output.length);
       }
     };
+    const killTree = (): void => {
+      try {
+        if (ownGroup && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch { /* already gone */ }
+    };
+    // Detached, the group misses the terminal's Ctrl-C: kill it when Omega exits first (a fatal unhandled signal skips this).
+    process.once("exit", killTree);
     let settled = false;
     const finish = (res: VerifyTreeCheckExecutionResult): void => {
       if (settled) return;
-      settled = true;
+      settled = true; ended?.(true);
       clearTimeout(timer);
+      process.removeListener("exit", killTree);
       resolve(res);
     };
     const timer = setTimeout(() => {
-      try { child.kill("SIGKILL"); } catch { /* already gone */ }
+      killTree();
       finish({
         passed: false,
         exitCode: 124,
@@ -1223,7 +1252,7 @@ export function deriveDefaultAcceptanceChecks(workspaceRoot: string): readonly V
       description: "package.json parses as valid JSON",
       run: () => {
         try {
-          const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as unknown;
+          const parsed = readJsonFileSync(pkgPath);
           const valid = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
           return { passed: valid, detail: valid ? "valid package.json" : "package.json is not a JSON object" };
         } catch (err) {
@@ -1233,6 +1262,10 @@ export function deriveDefaultAcceptanceChecks(workspaceRoot: string): readonly V
     });
   }
   return checks;
+}
+
+function statusForCheckResult(result: VerifyTreeCheckExecutionResult): VerifyTreeCheckStatus {
+  return result.passed === true ? "pass" : result.exitCode === 124 ? "timeout" : "fail";
 }
 
 async function runAcceptanceSuite(
@@ -1254,6 +1287,7 @@ async function runAcceptanceSuite(
         id: check.id,
         description: check.description,
         passed: result.passed === true,
+        status: statusForCheckResult(result),
         ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
         ...(result.detail !== undefined ? { detail: redactSensitiveText(result.detail).slice(0, 240) } : {}),
         durationMs: result.durationMs ?? Math.max(0, Date.now() - started)
@@ -1263,6 +1297,7 @@ async function runAcceptanceSuite(
         id: check.id,
         description: check.description,
         passed: false,
+        status: "fail",
         detail: redactSensitiveText(error instanceof Error ? error.message : String(error)).slice(0, 240),
         durationMs: Math.max(0, Date.now() - started)
       });
@@ -1676,3 +1711,4 @@ export function createVerifyTreeController(options: {
     }
   };
 }
+import { readJsonFileSync } from "../json-file.js";

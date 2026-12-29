@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { CHANNEL_APPROVED_FAILED } from "./channel-send.js";
+import { CHANNEL_APPROVED_FAILED, runReply } from "./channel-send.js";
 import { channelApprovalDecidedText, channelApprovalNotAllowed, channelApprovalPrompt, channelApprovalRecord, channelDecisionReason, channelDisplayName } from "./channel-approval-text.js";
 import type { WhatsAppAdapter } from "@omega/gateway";
 import { listInterrupts, resolveInterrupt, type StudioClient, type StudioInterrupt, type StudioRunView } from "@omega/studio-protocol/client";
@@ -100,7 +100,7 @@ export function createWhatsAppApprovals(options: Options) {
     }
     if (decision !== undefined && await post(client, joined, item)) return "waiting";
     if (joined.status !== "succeeded") { if (decision === undefined) return "waiting"; throw fault(); }
-    await deliverOnce(run, item, joined.output);
+    await deliverOnce(run, item, runReply(joined));
     return "delivered";
   }
 

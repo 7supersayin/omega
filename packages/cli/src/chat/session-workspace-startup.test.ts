@@ -12,7 +12,7 @@ import { chatCommand } from "../chat-command.js";
 import { chatFullscreenIgnoredNotice, chatLaunchError } from "../chat-command/tui-routing.js";
 import { resolveLearningEnabled } from "./learning-workflow.js";
 import { resolveChatUserId, resolveProjectId } from "./agent-runtime.js";
-import { chatSessionResumeCommand } from "./session-resume-command.js";
+import { goOnCommand, rememberLaunch } from "./go-on-command.js";
 import {
   createForkedSession,
   findChatSessionRecord,
@@ -79,34 +79,6 @@ describe("chat launch values", () => {
 });
 
 describe("the exit line's resume command", () => {
-  it("names this session and keeps the store location flags", () => {
-    expect(chatSessionResumeCommand([], "chat-1")).toBe("omega chat --session chat-1");
-    expect(
-      chatSessionResumeCommand(
-        [
-          "--session-store",
-          "X/store.json",
-          "--memory-store",
-          "/m/mem.json",
-          "--workspace",
-          "my ws",
-        ],
-        "chat-1",
-      ),
-    ).toBe(
-      "omega chat --session chat-1 --workspace 'my ws' --session-store X/store.json --memory-store /m/mem.json",
-    );
-  });
-
-  it("keeps the project and user flags that pick the saved record", () => {
-    expect(chatSessionResumeCommand(["--project", "acme", "--user-id", "dana"], "s1")).toBe(
-      "omega chat --session s1 --project acme --user dana",
-    );
-    expect(chatSessionResumeCommand(["--workspace-id", "acme", "--user=dana"], "s1")).toBe(
-      "omega chat --session s1 --workspace-id acme --user dana",
-    );
-  });
-
   it("reopens a --project --user session with the printed command", async () => {
     const launch = ["--project", "acme", "--user", "dana", "--session", "s1"];
     const store = openChatSessionStore(launch, dir, { notify: () => undefined });
@@ -118,7 +90,8 @@ describe("the exit line's resume command", () => {
       resolveChatUserId(launch),
     );
     await persistSessionTitle(store, record.id, "first turn");
-    const resume = chatSessionResumeCommand(launch, "s1").split(" ").slice(2);
+    rememberLaunch(launch, {});
+    const resume = goOnCommand({ session: "s1" }).command.split(" ").slice(2);
     const reopened = await resolveSessionRecord(
       openChatSessionStore(resume, dir, { notify: () => undefined }),
       agent,

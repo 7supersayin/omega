@@ -1,6 +1,6 @@
 import {
   redactSecretsInText, registerTraceEventDetailConsumer, screenToolResultSecrets,
-  traceEventDetail, type JsonObject, type JsonValue, type ModelStreamEvent, type ModelUsage, type TraceEvent
+  traceEventDetail, type JsonObject, type JsonValue, type ModelStreamEvent, type ModelUsage, type RunNoProgress, type TraceEvent
 } from "@omega/core";
 import { maskKnownSecretValuesInJson, printedErrorSecrets } from "./environment-variable-name.js";
 import { OutputMaskStream } from "./output-mask-stream.js";
@@ -101,16 +101,20 @@ const whitespace = regExpTester(/\s/);
 const maxPending = 64 * 1024;
 
 export function createEventStream(write: (line: string) => void, options: { approvals?: boolean; recordArguments?: boolean; refusalReason?: RefusalReason } = {}) {
-  let root: string | undefined, traceId: string | undefined, started = false, finished = false;
+  let root: string | undefined, traceId: string | undefined, sessionId: string | undefined, started = false, finished = false;
   let canBindRoot = true, completedBeforeTrace = false, respondedAt: string | undefined;
-  let outputTruncation: JsonObject | undefined;
+  let noProgress: JsonObject | undefined; let outputTruncation: JsonObject | undefined;
   let unregister: (() => void) | undefined;
   const starts = new Map<string, number>();
   const callPermissions = new Map<string, { readonly requestId?: string; readonly grantId?: string }>();
   let secrets: ReturnType<typeof printedErrorSecrets> | undefined;
   let masker: OutputMaskStream | undefined, pending = "", sawAwsId = false, overflow = false;
 
-  let frames = new PrivateFrameScreen();
+  let frames = new PrivateFrameScreen(), rejectedAnswer: string | undefined, heldBack = "", heldBackCut = false;
+  // The reply before was cut at the output limit: what is held back begins in the middle of a word, and is not printed.
+  let heldAfterCut = false, heldText = false;
+  // The text of the current reply, for an answer that was cut and is written again from its start: then only this reply counts.
+  let reply: string[] = [];
 
   function emit(type: string, fields: JsonObject = {}, at = new Date().toISOString(), writer = write) {
     if (!finished) writer(JSON.stringify({ protocol: "omega-events/v1", type, at, ...maskKnownSecretValuesInJson(fields, "mask") }) + "\n");
@@ -172,21 +176,28 @@ export function createEventStream(write: (line: string) => void, options: { appr
     canBindRoot = false;
   }
   function ensureStarted() {
-    if (!started) { emit("run.started"); started = true; }
+    if (!started) { emit("run.started", sessionId === undefined ? {} : { session_id: screen(sessionId) }); started = true; }
   }
-  return {
+  return { bindSession(id: string): void { sessionId = id; }, // run.started names this chat session, so a script can continue it
     beginAttempt(attempt: number): void {
       if (finished) return;
       close(); canBindRoot = true; outputTruncation = undefined;
       if (attempt > 1) { ensureStarted(); emit("run.retry", { attempt }); }
     },
+    /** The answer was rejected and a second one is asked for in a new run: the lines that follow replace `first`. */
+    askedAgain(first: string): void {
+      if (finished) return;
+      close(); canBindRoot = true; outputTruncation = undefined; rejectedAnswer = first; emit("model.retracted");
+    },
+    /** A request sent again inside the run that is going on: the same record as a new attempt, without a new run. */
+    retried(attempt: number): void { if (!finished) { ensureStarted(); emit("run.retry", { attempt }); } },
     trace(event: TraceEvent): void {
       if (finished) return;
       if (event.kind === "run.started" && root === undefined && canBindRoot) {
-        root = event.runId; traceId = event.traceId;
+        root = event.runId; traceId = event.traceId; heldAfterCut = false;
         unregister = registerTraceEventDetailConsumer(e => e.runId === root && e.traceId === traceId &&
           (e.kind === "tool.finished" || (e.kind === "tool.started" && options.recordArguments !== false)));
-        if (!started) emit("run.started", { run_id: screen(root), trace_id: screen(traceId) }, event.timestamp);
+        if (!started) emit("run.started", { ...(sessionId === undefined ? {} : { session_id: screen(sessionId) }), run_id: screen(root), trace_id: screen(traceId) }, event.timestamp);
         started = true;
       }
       if (event.runId !== root || event.traceId !== traceId) return;
@@ -194,8 +205,10 @@ export function createEventStream(write: (line: string) => void, options: { appr
       const field = (key: string) => Object.hasOwn(data, key) ? data[key] : undefined;
       const label = (key: string) => { const v = field(key); return typeof v === "string" ? screen(v) : undefined; };
       switch (kind) {
-        case "model.requested": flushResponse(); break;
-        case "model.responded":
+        case "model.requested": flushResponse(); heldBack = ""; heldText = false; reply = []; break;
+        case "model.responded": heldBack = "";
+          // A reply without text leaves a cut answer open.
+          heldAfterCut = field("hasToolCalls") !== true && (field("outputTruncated") === true || (heldAfterCut && !heldText));
           if (!completedBeforeTrace) respondedAt = timestamp;
           completedBeforeTrace = false;
           break;
@@ -224,10 +237,10 @@ export function createEventStream(write: (line: string) => void, options: { appr
             const duration = typeof ms === "number" ? ms : start !== undefined ? Date.parse(timestamp) - start : undefined;
             if (duration !== undefined && Number.isFinite(duration)) fields.duration_ms = screen(Math.max(0, duration));
             if (typeof call === "string") starts.delete(call);
-            if (d && Object.hasOwn(d, "result") && d.result !== undefined) fields.output = screen(d.result);
+            if (d && Object.hasOwn(d, "result") && d.result !== undefined) fields.output = screen(withoutScriptReason(d.result));
             const error = (d && Object.hasOwn(d, "error") ? d.error : undefined) ?? field("error");
             if (typeof error === "string") {
-              const screenedError = String(screen(error));
+              const screenedError = String(screen(withoutScriptLines(error).refusal));
               fields.error = screenedError.length > 512 ? `${screenedError.slice(0, 512)}...` : screenedError;
             }
           }
@@ -266,7 +279,7 @@ export function createEventStream(write: (line: string) => void, options: { appr
               if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) outputTruncation[key] = n;
             }
           }
-          close(); break;
+          close(); heldBack = ""; break;
         }
         case "run.failed": close(); break;
       }
@@ -274,14 +287,18 @@ export function createEventStream(write: (line: string) => void, options: { appr
     model(event: ModelStreamEvent): void {
       if (finished || root === undefined) return;
       if (event.kind === "model.stream.delta") {
-        if (typeof event.content === "string") pushText(event.content);
-        else if (Array.isArray(event.content)) for (const part of event.content) if (part.type === "text") pushText(part.text);
+        const text = contentToText(event.content);
+        reply.push(text); pushText(text);
       } else if (event.kind === "model.stream.completed") {
         flushText(); emit("model.completed");
         completedBeforeTrace = respondedAt === undefined;
         respondedAt = undefined;
       } else if (event.kind === "model.stream.retracted") {
+        const again = event.metadata?.reason === "output_truncation" && event.metadata.verdict === "replaced";
+        if (again && reply.length === 0) return; // one row for all the cut replies
         resetText(); respondedAt = undefined; emit("model.retracted");
+        if (again) { pushText(reply.join("")); flushText(); emit("model.completed"); }
+        reply = [];
       }
     },
     turn(usage?: ModelUsage, costUsd?: number): void {
@@ -296,13 +313,31 @@ export function createEventStream(write: (line: string) => void, options: { appr
         ...(typeof costUsd === "number" && Number.isFinite(costUsd) ? { cost_usd: screen(costUsd) } : {})
       });
     },
-    finish(status: "completed" | "failed" | "interrupted", output?: string, error?: string, writeFinal?: (line: string) => void): void {
+    finish(status: "completed" | "failed" | "interrupted", output?: string, error?: string, writeFinal?: (line: string) => void, structuredOutput?: JsonObject): void {
       if (finished) return;
       ensureStarted(); close();
-      emit("run.finished", { status, ...(status === "completed" && outputTruncation !== undefined ? { outputTruncation } : {}), ...(output !== undefined ? { output: screen(output) } : {}), ...(error !== undefined ? { error: screen(error) } : {}) }, undefined, writeFinal);
+      // No second answer took its place: the first one is the text of this run again.
+      if (status !== "completed" && rejectedAnswer !== undefined) { emit("model.retracted"); pushText(rejectedAnswer); flushText(); emit("model.completed"); } else if (status === "failed" && heldBack !== "" && !heldAfterCut) { pushText(heldBack); flushText(); } // broke off: no model.completed
+      emit("run.finished", { status, ...(status === "completed" && outputTruncation !== undefined ? { outputTruncation } : {}), ...(output !== undefined ? { output: screen(output) } : {}), ...(error !== undefined ? { error: screen(error) } : {}), ...(noProgress !== undefined ? { noProgress: screen(noProgress) } : {}), ...(structuredOutput !== undefined ? { structured_output: screen(structuredOutput) } : {}) }, undefined, writeFinal);
       finished = true;
     },
-    close
+    close,
+    /** Why the turn was stopped before it finished, for `run.finished`: the same field as in the `--json` record. */
+    notFinished({ message, repeatedCall }: RunNoProgress): void { noProgress = { message, ...(repeatedCall !== undefined ? { repeatedCall: { ...repeatedCall } } : {}) }; },
+    /**
+     * An answer the runtime may still send back: not printed. When the run fails while it comes, `finish` prints the
+     * last part that came. A whole draft is dropped here, because a check may have refused it.
+     */
+    heldBack(event: ModelStreamEvent): void {
+      if (event.kind === "model.stream.completed") heldBack = "";
+      if (event.kind === "model.stream.retracted") { heldBackCut = true; heldText = false; }
+      if (event.kind !== "model.stream.delta") return;
+      const text = contentToText(event.content);
+      if (text.length === 0) return;
+      heldBack = heldBackCut ? text : heldBack + text;
+      heldBackCut = false;
+      heldText ||= text.trim() !== "";
+    }
   };
 }
 
@@ -359,4 +394,15 @@ function approvalRefusalReason(data: JsonObject, refusalReason: RefusalReason | 
     return status === "rejected" || status === "expired" ? "MCP_APPROVAL_REJECTED" : "MCP_APPROVAL_REQUESTED";
   }
   return refusalReason?.(name);
+}
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { contentToText } from "./chat/utils.js";
+import { withoutScriptLines } from "./chat/approval-decline-copy.js";
+
+/** The content of a refused call without the lines its reason has for a script: `omega chat` prints those on stderr. */
+function withoutScriptReason(result: JsonValue): JsonValue {
+  if (result === null || typeof result !== "object" || Array.isArray(result)) return result;
+  const reason = Object.hasOwn(result, "reason") ? (result as JsonObject)["reason"] : undefined;
+  return typeof reason === "string" ? { ...result, reason: withoutScriptLines(reason).refusal } : result;
 }

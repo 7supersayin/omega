@@ -1120,6 +1120,21 @@ describe("setup chat surface", () => {
     }
   });
 
+  it("accepts Windows credential-store metadata with POSIX mode bits", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-setup-credentials-win32-"));
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
+    try {
+      const file = path.join(home, "connect.json");
+      writeFileSync(file, JSON.stringify({ version: 1, credentials: {} }), "utf8");
+      chmodSync(file, 0o644);
+      Object.defineProperty(process, "platform", { ...platformDescriptor, value: "win32" });
+      expect((await inspectSetupStoredCredentials({ OMEGA_HOME: home } as NodeJS.ProcessEnv)).ok).toBe(true);
+    } finally {
+      Object.defineProperty(process, "platform", platformDescriptor);
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("routes /setup bootstrap as a deterministic no-model answer-file receipt", async () => {
     vi.stubEnv("OMEGA_MAINTAINER", "1"); // OT-FIX-TUI-1-c: this view names maintainer commands only for OMEGA_MAINTAINER=1 (maintainer-gate-named-views.test.ts covers it without).
     onTestFinished(() => { vi.unstubAllEnvs(); });
@@ -1865,5 +1880,38 @@ describe("setup-required guidance for a service-account backend", () => {
     expect(auth.command).toBe("/login --json");
     expect(auth.alternatives).toContain("omega login groq --api-key");
     expect(auth.detail).toContain("credential required for groq");
+  });
+});
+
+describe("the guidance of a chat that starts without a model", () => {
+  it("asks for a provider and a model, and not for a login", () => {
+    const guidance = buildChatSetupRequiredGuidance({
+      workspaceRoot: "/repo",
+      projectId: "proj",
+      config: { setup: { completedAt: "2026-01-01T00:00:00.000Z" } } as ChatConfig,
+      backend: "openai",
+      model: "",
+      hasMcpServers: false,
+      preactionDeny: false,
+      cause: "startup-missing-model",
+      providerReady: false
+    });
+    expect(guidance.actions.provider.status).toBe("next");
+    expect(guidance.actions.auth.status).toBe("done");
+  });
+
+  it("says that setup is required when the backend takes no key", () => {
+    const guidance = buildChatSetupRequiredGuidance({
+      workspaceRoot: "/repo",
+      projectId: "proj",
+      config: { setup: { completedAt: "2026-01-01T00:00:00.000Z" } } as ChatConfig,
+      backend: "ollama",
+      model: "",
+      hasMcpServers: false,
+      preactionDeny: false,
+      cause: "startup-missing-model"
+    });
+    expect(guidance.status).toBe("setup-required");
+    expect(guidance.firstRunSummary.status).toBe("needs-provider");
   });
 });

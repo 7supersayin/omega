@@ -12,7 +12,7 @@
  */
 import type { ConnectCredential, ConnectVendor } from "../connect/store.js";
 import { RedactedSecret } from "../connect/redacted-secret.js";
-import { VENDOR_PROFILES } from "../connect/backend.js";
+import { VENDOR_PROFILES, vendorEnvApiKey } from "../connect/backend.js";
 import { API_KEY_VENDORS as CONNECT_API_KEY_VENDORS } from "../connect/vendor-argument.js";
 import { readClaudeCodeCredential, readCodexCredential, readCopilotAppsCredential, type ForeignCredentialResult } from "../connect/foreign-readers.js";
 import { CLAUDE_CODE_ROUTE_COMMAND } from "../auth-claude-routes.js";
@@ -91,7 +91,7 @@ export interface AuthActionResult {
  *   - Claude Code: its existing login can be reused read-only through `/login`.
  *   - GitHub Copilot: its editor login can be reused from the local apps.json file.
  *   - Gemini CLI: its Google login is not imported. Omega's Gemini chat reads `GEMINI_API_KEY` (Connect's
- *     `google` profile), or a Google key stored with `/login` → "Use an API key"; the line says which
+ *     `google` profile), or a Google key stored with `/login` → "Paste an API key"; the line says which
  *     applies. It names variables only, never a value.
  */
 export function foundLoginHint(agentId: string, env: Readonly<Record<string, string | undefined>> = {}): string {
@@ -105,9 +105,9 @@ export function foundLoginHint(agentId: string, env: Readonly<Record<string, str
     if ((env.GEMINI_API_KEY ?? "").trim() !== "") {
       return "GEMINI_API_KEY is set: Omega's Gemini chat (omega chat --backend google) reads it as it is; nothing to import";
     }
-    const setIt = "set GEMINI_API_KEY, or add a Google key with /login → Use an API key";
+    const setIt = "set GEMINI_API_KEY, or add a Google key with /login → Paste an API key";
     return (env.GOOGLE_API_KEY ?? "").trim() !== ""
-      ? `GOOGLE_API_KEY is set, but Omega's Gemini chat reads GEMINI_API_KEY: ${setIt}`
+      ? "GOOGLE_API_KEY is set: Omega's Gemini chat (omega chat --backend google) uses it while GEMINI_API_KEY is not set and no Google key is saved"
       : `its Google login is not imported: ${setIt}`;
   }
   return "its login is not imported";
@@ -122,7 +122,7 @@ export function importAgentsScanText(
   env: Readonly<Record<string, string | undefined>>
 ): string {
   if (installed.length === 0) {
-    return "No other agent CLIs detected on this machine (looked for Claude Code, Codex, Gemini, Cursor). Nothing to import.";
+    return "No other agent CLIs detected on this machine (looked for Claude Code, Claude Desktop, Codex, Gemini, Cursor, VS Code, Windsurf, OpenCode). Nothing to import.";
   }
   const lines = installed.map((agent) => {
     const imp = agent.importable;
@@ -134,14 +134,15 @@ export function importAgentsScanText(
     if (imp.instructions.length > 0) bits.push(`${imp.instructions.length} instruction file${imp.instructions.length === 1 ? "" : "s"}`);
     if (imp.subagents > 0) bits.push(`${imp.subagents} subagent${imp.subagents === 1 ? "" : "s"}`);
     if (imp.modelPref !== undefined) bits.push(`model: ${imp.modelPref}`);
-    return `  • ${agent.displayName} — ${bits.length > 0 ? bits.join(" · ") : "nothing importable"}`;
+    const found = bits.length > 0 ? bits.join(" · ") : agent.warnings.length > 0 ? "settings not readable" : "nothing importable";
+    return [`  • ${agent.displayName} — ${found}`, ...agent.warnings.map((warning) => `    ⚠ ${warning}`)].join("\n");
   });
   const names = AUTH_MENU_REUSABLE_LOGINS.map(reusableLoginLabel);
   const loginTrailer = names.length > 0
     ? `A ${names.join(" / ")} login is reused via /login; pick a model via /model.`
     : "Pick a model via /model.";
   return `Found ${installed.length} agent${installed.length === 1 ? "" : "s"} you already use:\n${lines.join("\n")}\n\n` +
-    "`/import agents apply` brings in the MCP servers + instructions (reversible). " + loginTrailer;
+    "`/import agents apply` brings in the MCP servers, with the keys they use, and the instructions. " + loginTrailer;
 }
 
 /**
@@ -167,7 +168,7 @@ export async function reuseExistingLogin(
     for (const candidate of offered) {
       const result = await candidate.read();
       if (result.ok && result.credential !== undefined) {
-        await deps.setCredential(result.credential);
+        await deps.setCredential(asNewSignIn(result.credential));
         return { ok: true, vendor: result.credential.vendor };
       }
       if (result.reason !== undefined) reasons.push(result.reason);
@@ -217,6 +218,8 @@ export interface StoredCredentialReader {
 /** {@link storeProviderApiKey}'s result: `notice`, when present, is shown to the user as it is. */
 export interface ApiKeyStoreResult extends AuthActionResult {
   readonly notice?: string;
+  /** The vendor refused the key: the chat asks for it again instead of going back to the menu. */
+  readonly keyRefused?: true;
 }
 
 /**
@@ -226,4 +229,80 @@ export interface ApiKeyStoreResult extends AuthActionResult {
 export function importedProviderKeysNote(tool: string, imported: readonly string[], notices: readonly string[]): string {
   const head = imported.length > 0 ? `imported ${imported.join(", ")} from ${tool} (values not shown)` : "nothing imported";
   return [head, ...notices].join(". ");
+}
+
+/** The vendor whose key prefix `key` starts with (secret-key-starts.ts), or `undefined` when the prefix does not say. */
+export function vendorOfApiKey(key: string): ConnectVendor | undefined {
+  return vendorOfKey(key) as ConnectVendor | undefined;
+}
+
+/** Why `key` can not be a whole key of `vendor`, with what to do; `undefined` when nothing speaks against it. */
+export function incompleteApiKeyNotice(vendor: string, key: string): string | undefined {
+  const v = vendor.trim().toLowerCase();
+  const reason = isApiKeyVendor(v) && key.length > 0 ? incompleteApiKeyReason(v, key) : undefined;
+  return reason === undefined ? undefined : `${reason} Nothing was saved.`;
+}
+
+/**
+ * Asks the vendor whether it accepts `key` before the chat saves it, with the same request as `omega login`. Returns
+ * the line to show when the vendor refuses the key; `undefined` when it accepts it or the check could not decide
+ * (no network, no address to check at, a key that the managed settings do not permit), in which case the key is saved as
+ * `omega login` saves it. The chat refuses a forbidden key before it asks here.
+ */
+export async function apiKeyRefusalNotice(
+  vendor: string,
+  key: string,
+  options: NonNullable<Parameters<typeof verifyVendorApiKey>[2]> & { /** The company gave no answer, so nobody knows whether the key works. */ readonly onNoAnswer?: () => void } = {}
+): Promise<string | undefined> {
+  const v = vendor.trim().toLowerCase();
+  if (!isApiKeyVendor(v) || key.trim().length === 0) return undefined;
+  if (companyKeyRefusal(options.env ?? process.env, v) !== undefined) return undefined;
+  const checked = await verifyVendorApiKey(v, key, options).catch(() => undefined);
+  if (checked?.status === "offline" && checked.isUnreachable === true) options.onNoAnswer?.();
+  if (checked?.status !== "rejected") return undefined;
+  if (checked.sentence !== undefined) return checked.sentence;
+  const why = checked.reason ?? `HTTP ${checked.httpStatus}`;
+  return `${VENDOR_PROFILES[v].label} did not accept this key (${why}). Nothing was saved. Copy the whole key and paste it again.`;
+}
+
+/**
+ * Why a key just saved for `vendor` is not the one in use: a variable or a `<vendor>.key` file is read before it
+ * (the order of `resolveConnectBackend`). `undefined` when neither exists or it holds the same key.
+ */
+export async function savedKeyNotInUseLine(vendor: string, key: string, env: NodeJS.ProcessEnv, storeDir: string): Promise<string | undefined> {
+  const v = vendor.trim().toLowerCase();
+  if (!isApiKeyVendor(v)) return undefined;
+  const line = (where: string, what: string): string => `${where} is used first. To use the new key, remove that ${what} and start omega again.`;
+  const fromEnv = vendorEnvApiKey(v, env);
+  if (fromEnv !== undefined && fromEnv.shared !== true) return fromEnv.value === key.trim() ? undefined : line(`${fromEnv.envVar} in the environment`, "variable");
+  for (const name of providerKeyFileNames(v, VENDOR_PROFILES[v].aliases ?? [])) {
+    const fromFile = await readProviderKeyFile(storeDir, name.slice(0, -".key".length));
+    if (fromFile !== undefined) return fromFile === key.trim() ? undefined : line(`The key in ${path.join(storeDir, name)}`, "file");
+  }
+  return undefined;
+}
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { vendorOfKey } from "../secret-key-starts.js";
+import path from "node:path";
+import { providerKeyFileNames, readProviderKeyFile } from "../connect/key-file.js";
+import { verifyVendorApiKey } from "../providers/live-key-check.js";
+import { companyKeyRefusal } from "../model-policy.js";
+import { incompleteApiKeyReason } from "../auth/pasted-api-key.js";
+import { asNewSignIn } from "../connect/shared-renewal.js";
+
+/** The models that the company names for this key, or undefined when it does not tell them in time. A key that was just saved is asked for once. */
+export async function modelsOfKey(vendor: string, key: string, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch): Promise<readonly string[] | undefined> {
+  const v = vendor.trim().toLowerCase();
+  // Under a test runner only a service that the test itself brings is asked.
+  if (!isApiKeyVendor(v) || (fetchImpl === fetch && env.VITEST !== undefined)) return undefined;
+  const { modelsForKey } = await import("../connect/provider-model-list.js");
+  const listed = await modelsForKey({ vendor: v, baseUrl: VENDOR_PROFILES[v].baseUrl ?? "", key }, env, fetchImpl).catch(() => undefined);
+  return listed !== undefined && listed.length > 0 ? listed : undefined;
+}
+
+/** The same for an account that somebody just signed in to: only GitHub Copilot tells such a sign-in its models. */
+export async function modelsOfSignIn(credential: ConnectCredential | undefined, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch): Promise<readonly string[] | undefined> {
+  if (credential?.vendor !== "github-copilot" || (fetchImpl === fetch && env.VITEST !== undefined)) return undefined;
+  return await (await import("../connect/copilot-models.js")).copilotModels(credential, env, fetchImpl);
 }

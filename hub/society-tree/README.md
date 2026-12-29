@@ -10,6 +10,13 @@ A society is a group of agents with a shared goal. Here the goal is to pick a wi
 omega hub run society-tree
 ```
 
+Without the Omega command line, in this folder:
+
+```bash
+npm install
+node main.mjs
+```
+
 Scripted models play the planner and the workers; the tree, the verifier, the fan-out limits and the second round are real.
 
 The summary numbers children in expansion order and lists the two vendor teams’ verdicts in charter order. The trace retains the runtime IDs and event order.
@@ -51,7 +58,7 @@ elastic: accepted=true rounds=2 peakMembers=5 peakInFlight=2
 
 ```bash
 export OPENAI_API_KEY=...
-omega hub run society-tree --live openai:gpt-4o-mini
+omega hub run society-tree --live openai:gpt-6-luna
 ```
 
 Part two's section writers run on your model. Part one stays scripted: one tree run makes up to twelve model calls, so the live run covers only the release notes, at most twelve calls.

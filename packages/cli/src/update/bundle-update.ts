@@ -14,8 +14,8 @@
  * logic is tested with no network and no real install to clobber. Nothing here writes to the credential
  * store or prints secrets; the release server is unauthenticated (public builds), sha256 is the integrity gate.
  */
-import { createHash, verify as verifySignature } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -131,6 +131,8 @@ export async function checkBundleUpdate(input: {
   const nodeMajor = seams.nodeMajor ?? runningNodeMajor();
   const githubMode = isGitHubReleasesSource(baseUrl, channel);
   const probeUrl = githubMode ? githubChecksumsUrl(baseUrl) : manifestUrl;
+  const pinned = pinnedReleaseKey(env);
+  if (pinned.kind === "unusable") return { kind: "error", reason: pinned.reason, manifestUrl: probeUrl, baseUrl };
 
   let raw: string;
   try {
@@ -148,15 +150,14 @@ export async function checkBundleUpdate(input: {
 
   // Note on checksum origin: latest.json / SHA256SUMS.txt is fetched over HTTPS from the release origin.
   // When OMEGA_RELEASE_PUBLIC_KEY (Ed25519 PEM) is configured, require a valid detached .sig before trusting sha256.
-  const pinnedPublicKeyPem = env["OMEGA_RELEASE_PUBLIC_KEY"]?.trim();
-  if (pinnedPublicKeyPem) {
+  if (pinned.kind === "key") {
     try {
       const sigRes = await fetchImpl(`${probeUrl}.sig`, { signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS) });
       if (!isAllowedResponseUrl(sigRes.url) || !sigRes.ok) {
         return { kind: "error", reason: `manifest signature check failed: HTTP ${sigRes.status} for ${probeUrl}.sig`, manifestUrl: probeUrl, baseUrl };
       }
       const sigBytes = new Uint8Array(await sigRes.arrayBuffer());
-      const ok = verifySignature(null, Buffer.from(raw, "utf8"), pinnedPublicKeyPem, Buffer.from(sigBytes));
+      const ok = verifyReleaseSignature(Buffer.from(raw, "utf8"), sigBytes, pinned.key);
       if (!ok) {
         return { kind: "error", reason: "manifest Ed25519 signature verification failed", manifestUrl: probeUrl, baseUrl };
       }
@@ -200,8 +201,14 @@ export async function performBundleUpdate(input: {
   readonly currentVersion: string;
   readonly installDir: string;
   readonly confirmed: boolean;
-  /** Optional version to skip during automatic updates (e.g. a version the user explicitly rolled back from). */
-  readonly skipVersion?: string;
+  /** Did the user roll back from this version? An update that runs by itself does not install it again. */
+  readonly isSkipped?: (version: string) => boolean;
+  /** Asked right before the swap: false replaces nothing and keeps the verified download for the next run. */
+  readonly mayReplace?: () => Promise<boolean>;
+  /** The longest that the whole download may take (an hour when it is not given). */
+  readonly downloadLimitMs?: number;
+  /** How far the download is, for a person who waits. */
+  readonly onDownload?: DownloadProgress;
   readonly env?: NodeJS.ProcessEnv;
   readonly seams?: BundleUpdateSeams;
 }): Promise<BundleUpdateOutcome> {
@@ -229,7 +236,7 @@ export async function performBundleUpdate(input: {
     return { kind: "node-too-old", remoteVersion: plan.remoteVersion, requiredNode: plan.requiredNode, haveNode: plan.haveNode };
   }
   // plan.kind === "update-available"
-  if (input.skipVersion !== undefined && plan.manifest.version === input.skipVersion) {
+  if (input.isSkipped?.(plan.manifest.version) === true) {
     return { kind: "up-to-date", currentVersion: input.currentVersion, remoteVersion: plan.manifest.version };
   }
   if (!input.confirmed) {
@@ -242,18 +249,21 @@ export async function performBundleUpdate(input: {
   const writeTempTarball = seams.writeTempTarball ?? defaultWriteTempTarball;
   const applySwap = seams.applySwap ?? defaultApplySwap;
 
-  let bytes: Uint8Array;
-  try {
-    const response = await fetchImpl(manifest.url, { signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS * 8) });
-    if (!isAllowedResponseUrl(response.url)) {
-      return { kind: "error", reason: "download refused: redirected to non-https release URL" };
+  // A run that could not replace the install yet left its download beside it. The published digest decides again.
+  const kept = path.join(path.dirname(input.installDir), ".cli.download.tgz");
+  let bytes: Uint8Array | undefined = await readFile(kept).catch(() => undefined);
+  if (bytes === undefined || verifyTarballSha(manifest.sha256, computeSha256(bytes)).kind === "sha-mismatch") {
+    try {
+      const limits = { silenceMs: DOWNLOAD_SILENCE_MS, wholeMs: input.downloadLimitMs ?? DOWNLOAD_LIMIT_MS };
+      const loaded = await loadWhole((signal) => fetchImpl(manifest.url, { signal }), limits, (response) => {
+        if (!isAllowedResponseUrl(response.url)) return "download refused: redirected to non-https release URL";
+        return response.ok ? undefined : `download failed: HTTP ${response.status} for ${manifest.url}`;
+      }, input.onDownload);
+      if (typeof loaded === "string") return { kind: "error", reason: loaded };
+      bytes = loaded;
+    } catch (error) {
+      return { kind: "error", reason: maskCaughtErrorText(error, `download failed: ${(error as Error).message}`) };
     }
-    if (!response.ok) {
-      return { kind: "error", reason: `download failed: HTTP ${response.status} for ${manifest.url}` };
-    }
-    bytes = new Uint8Array(await response.arrayBuffer());
-  } catch (error) {
-    return { kind: "error", reason: maskCaughtErrorText(error, `download failed: ${(error as Error).message}`) };
   }
 
   const verdict = verifyTarballSha(manifest.sha256, computeSha256(bytes));
@@ -272,6 +282,10 @@ export async function performBundleUpdate(input: {
 
   let report: SwapReport | void;
   try {
+    if (input.mayReplace !== undefined && !(await input.mayReplace())) {
+      await writeFile(kept, bytes, { mode: 0o600 }).catch(() => undefined);
+      return { kind: "error", reason: "another omega runs from this install" };
+    }
     report = await applySwap({ tarballPath, installDir: input.installDir, version: manifest.version });
   } catch (error) {
     return { kind: "error", reason: maskCaughtErrorText(error, `install swap failed: ${(error as Error).message}`) };
@@ -280,6 +294,7 @@ export async function performBundleUpdate(input: {
       await rm(path.dirname(tarballPath), { recursive: true, force: true }).catch(() => undefined);
     }
   }
+  await rm(kept, { force: true }).catch(() => undefined);
   const warnings = report?.warnings ?? [];
   return { kind: "swapped", fromVersion: input.currentVersion, toVersion: manifest.version, ...(warnings.length > 0 ? { warnings } : {}) };
 }
@@ -348,5 +363,7 @@ function defaultApplySwap(args: { readonly tarballPath: string; readonly install
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { DOWNLOAD_LIMIT_MS, DOWNLOAD_SILENCE_MS, loadWhole, type DownloadProgress } from "./slow-download.js";
+import { pinnedReleaseKey, verifyReleaseSignature } from "./release-signature.js";
 import { maskCaughtErrorText, maskEchoedSpan } from "../environment-variable-name.js";
 import { githubChecksumsUrl, githubDownloadBaseUrl, isGitHubReleasesSource, parseGitHubChecksumsManifest } from "./github-release-source.js";

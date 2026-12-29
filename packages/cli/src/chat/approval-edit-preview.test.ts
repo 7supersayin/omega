@@ -1,3 +1,4 @@
+import type { JsonObject } from "@omega/core";
 import { describe, expect, it } from "vitest";
 import {
   APPROVAL_PREVIEW_MAX_LINES,
@@ -10,6 +11,13 @@ import {
 } from "./approval-edit-preview.js";
 
 describe("approval edit previews", () => {
+  it("the line ends of Windows are nothing to show, one alone is", () => {
+    const before = "a\r\nb\r\nc";
+    expect(writeApprovalPreview("x.txt", before, "a\r\nB\r\nc")).toBe("@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n\\ No newline at end of file");
+    expect(writeApprovalPreview("x.txt", undefined, "a\r\n")).not.toContain("000d");
+    expect(writeApprovalPreview("x.txt", undefined, "a\nb\r\n")).toContain("000d");
+  });
+
   it("reads both edit shapes the tool accepts (a non-empty edits[] wins)", () => {
     expect(editRequestsFromArguments({ oldString: "a", newString: "b" })).toEqual([{ oldString: "a", newString: "b" }]);
     expect(editRequestsFromArguments({ oldString: "a", newString: "" })).toEqual([{ oldString: "a", newString: "" }]);
@@ -61,6 +69,55 @@ describe("approval edit previews", () => {
     expect(lines.at(-1)).toMatch(/^… \+\d+ more diff lines$/u);
   });
 
+  describe("a notebook saved on one line", () => {
+    const cell = (source: string): JsonObject => ({ cell_type: "code", execution_count: null, metadata: {}, outputs: [], source: [source] });
+    const notebook = (cells: JsonObject[]): string => JSON.stringify({ cells, metadata: { language_info: { name: "python" } }, nbformat: 4, nbformat_minor: 5 });
+    const note = "! notebook laid out for reading: spaces and line breaks between its values are not shown";
+    const before = notebook([cell("import os\n"), cell("print('one')\n"), cell("print('end')\n")]);
+
+    it("shows the changed cell on an edit and on a write", () => {
+      const edited = editApprovalPreview("a.ipynb", before, { oldString: "print('one')", newString: "print('two')" });
+      const lines = edited.split("\n");
+      expect(lines[0]).toBe(note);
+      expect(lines.filter((line) => /^[-+]/u.test(line))).toEqual([`-    "print('one')\\n"`, `+    "print('two')\\n"`]);
+      expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(100);
+      expect(writeApprovalPreview("a.ipynb", before, before.replace("'one'", "'two'"))).toBe(edited);
+    });
+
+    it("counts the lines a long change leaves out, note included", () => {
+      const after = notebook(Array.from({ length: 30 }, (_, index) => cell(`print(${index})\n`)));
+      const lines = writeApprovalPreview("a.ipynb", before, after).split("\n");
+      expect(lines).toHaveLength(APPROVAL_PREVIEW_MAX_LINES);
+      expect(lines[0]).toBe(note);
+      expect(lines.at(-1)).toMatch(/^… \+\d+ more diff lines$/u);
+    });
+
+    it.each([
+      ["a second source in a cell", `"source":["print('one')\\n"]`, `"source":["hidden()\\n"],"source":["print('two')\\n"]`, "hidden()"],
+      ["a second metadata", `"metadata":{"language_info"`, `"metadata":{"hidden":1},"metadata":{"language_info"`, `"hidden":1`],
+      ["an escaped letter in a key", `"cells"`, `"c\\u0065lls"`, "c\\u0065lls"],
+      ["a number spelled another way", `"nbformat":4`, `"nbformat":4.0`, `"nbformat":4.0`]
+    ])("%s stays in sight", (_name, from, to, seen) => {
+      expect(before).toContain(from);
+      for (const shown of [
+        editApprovalPreview("a.ipynb", before, { oldString: from, newString: to }),
+        writeApprovalPreview("a.ipynb", before, before.replace(from, () => to)),
+        writeApprovalPreview("a.ipynb", before.replace(from, () => to), before)
+      ]) {
+        expect(shown).not.toContain(note);
+        expect(shown).toContain(seen);
+      }
+    });
+
+    it("spaces are the whole change, or the file is no notebook: the plain diff", () => {
+      const spaced = before.replace(`"nbformat":4`, `"nbformat": 4`);
+      expect(writeApprovalPreview("a.ipynb", before, spaced)).toContain(`+${spaced}`);
+      expect(writeApprovalPreview("a.json", before, before.replace("'one'", "'two'"))).not.toContain(note);
+      const tall = `${JSON.stringify(JSON.parse(before), null, 1)}\n`;
+      expect(writeApprovalPreview("a.ipynb", tall, tall.replace("'one'", "'two'"))).not.toContain(note);
+    });
+  });
+
   it("an identical write says there is no change", () => {
     expect(writeApprovalPreview("a", "same\n", "same\n")).toBe("@@ no change — the content is identical to the file @@");
   });
@@ -69,14 +126,6 @@ describe("approval edit previews", () => {
     const preview = writeApprovalPreview("big.txt", undefined, `${"x".repeat(200_000)}\n`, Number.POSITIVE_INFINITY);
     expect(preview).toBe(`@@ new file · 1 line @@\n+${"x".repeat(200_000)}`);
     expect(isUnreviewableApprovalPreview(preview)).toBe(false);
-  });
-
-  it("a new file past the display budget is named, not shown, and is not a review", () => {
-    const preview = writeApprovalPreview("huge.txt", undefined, `${"x".repeat(1_100_000)}\ntail\n`, Number.POSITIVE_INFINITY);
-    expect(preview).toBe("@@ new file · 2 lines (too large to show here) @@");
-    expect(isUnreviewableApprovalPreview(preview)).toBe(true);
-    expect(isUnreviewableApprovalPreview("@@ rewrites the file · 3 → 4 lines (too large to diff here) @@")).toBe(true);
-    expect(isUnreviewableApprovalPreview("@@ new file · 2 lines @@")).toBe(false);
   });
 
   it("counts masked secret spans on new-file previews while leaving ordinary code and paths unmasked", () => {

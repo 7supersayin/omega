@@ -5,8 +5,13 @@
  * they're unit-testable without Ink; the `Markdown` component turns these into `<Box>`/`<Text>`.
  */
 
-import { encodeInline, inlineReferenceLinks, normalizeLinkLabel, paintedInlineText, paintedSpanText, parseInline, type InlineSpan } from "./inline-markdown.js";
-import { scanInlineMath, type MathSourceSegment } from "./math-format.js";
+import { inlineReferenceLinks, normalizeLinkLabel } from "./inline-markdown.js";
+import { cellWidth, cutToCells, frameSigns, lettersOf, lineAcross } from "../cell-width.js";
+import { partsOfDiff } from "../diff-lines.js";
+import { sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";
+import { SHORT_TEXT, placeFinder, replaceEach } from "../../forward-match.js";
+import { INLINE_MARKS } from "./inline-marks.js";
+import { parseBlockMathAt, withPlainFormulas } from "./math-format.js";
 
 export type TableAlign = "left" | "center" | "right";
 
@@ -69,9 +74,14 @@ export function parseTableAt(lines: readonly string[], start: number): ParsedTab
   return { headers, align, rows, next: i };
 }
 
-/** Strip inline markdown markers (code, emphasis, escapes; links as `label (url)`) so table column widths match rendered cells. */
+/** The text of bold or italic words with code in them, as in **`/cost`**: the backticks are markers there, too. */
+export function withoutCodeMarks(text: string): string {
+  return text.replace(/`([^`]+)`/g, "$1");
+}
+
+/** Strip inline markdown markers (`code`, **bold**, *italic*) so table column widths match rendered cells. */
 export function visibleInlineText(s: string): string {
-  return paintedInlineText(s);
+  return s.replace(INLINE_MARKS, (_m, code, bold, italic, struck) => code ?? withoutCodeMarks(bold ?? italic ?? struck ?? ""));
 }
 
 const LINK_DEF_RE = /^ {0,3}\[((?:[^\]\\]|\\.)+)\]:\s*(?:<([^>\s]+)>|(\S+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$/;
@@ -113,76 +123,36 @@ export function resolveLinkReferences(lines: readonly string[]): string[] {
 }
 
 const ANSI_STRIP_RE = /(?:\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][\s\S]*?(?:\u0007|\u001b\\)|\u009b[0-?]*[ -/]*[@-~])/g;
-const GRAPHEME_SEGMENTER = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
-  ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-  : undefined;
-const EMOJI_PICTOGRAPHIC_RE = /\p{Extended_Pictographic}/u;
-const ZERO_WIDTH_CLUSTER_RE = /^[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]+$/u;
-const COMBINING_ONLY_RE = /^\p{Mark}+$/u;
 
-function isWideCodePoint(cp: number): boolean {
-  return (
-    (cp >= 0x1100 && cp <= 0x115f) ||
-    cp === 0x2329 || cp === 0x232a ||
-    (cp >= 0x2e80 && cp <= 0x303e) ||
-    (cp >= 0x3040 && cp <= 0x3247) ||
-    (cp >= 0x3250 && cp <= 0x4dbf) ||
-    (cp >= 0x4e00 && cp <= 0xa4c6) ||
-    (cp >= 0xa960 && cp <= 0xa97c) ||
-    (cp >= 0xac00 && cp <= 0xd7a3) ||
-    (cp >= 0xf900 && cp <= 0xfaff) ||
-    (cp >= 0xfe10 && cp <= 0xfe19) ||
-    (cp >= 0xfe30 && cp <= 0xfe6b) ||
-    (cp >= 0xff01 && cp <= 0xff60) ||
-    (cp >= 0xffe0 && cp <= 0xffe6) ||
-    (cp >= 0x1b000 && cp <= 0x1b001) ||
-    (cp >= 0x1f200 && cp <= 0x1f251) ||
-    (cp >= 0x20000 && cp <= 0x3fffd)
-  );
+/** Whether the escape sequence at a place can end: a terminal link needs its end mark. */
+function escapeCheck(text: string): (start: number) => boolean {
+  const linkEnd = placeFinder(text, /\u0007|\u001b\\/g);
+  return (start) => !text.startsWith("\u001b]", start) || linkEnd(start + 2) < text.length;
 }
 
-function splitGraphemes(text: string): string[] {
-  if (text.length === 0) return [];
-  if (GRAPHEME_SEGMENTER === undefined) return [...text];
-  const out: string[] = [];
-  for (const seg of GRAPHEME_SEGMENTER.segment(text)) {
-    out.push(seg.segment);
-  }
-  return out;
+/** `text.replace(ANSI_STRIP_RE, "")` for a long text with terminal links. */
+function stripLongAnsi(text: string): string {
+  return replaceEach(text, ANSI_STRIP_RE, /\u001b[[\]]|\u009b/g, escapeCheck, "");
 }
 
-function graphemeDisplayWidth(cluster: string): number {
-  if (cluster.length === 0 || ZERO_WIDTH_CLUSTER_RE.test(cluster) || COMBINING_ONLY_RE.test(cluster)) {
-    return 0;
-  }
-  // Emoji presentation / ZWJ sequences / regional indicator flags render 2 columns wide in Unicode 11 terminals.
-  if (cluster.includes("\u200d") || cluster.includes("\ufe0f") || EMOJI_PICTOGRAPHIC_RE.test(cluster)) {
-    // Text presentation selector (FE0E) narrows emoji to 1 cell.
-    if (cluster.includes("\ufe0e") && !cluster.includes("\ufe0f")) return 1;
-    return 2;
-  }
-  const cp = cluster.codePointAt(0) ?? 0;
-  if (cp >= 0x1f1e6 && cp <= 0x1f1ff) return 2;
-  if (isWideCodePoint(cp)) return 2;
-  return 1;
-}
-
-/** Terminal display column width of `text` (CJK/Fullwidth = 2, Emoji/ZWJ clusters = 2, combining/ANSI = 0). */
+/** Terminal columns of `text`, by the one measure of the chat (cell-width.ts); escape sequences take none. */
 export function terminalDisplayWidth(text: string): number {
   if (text.length === 0) return 0;
-  const clean = text.includes("\u001b") || text.includes("\u009b") ? text.replace(ANSI_STRIP_RE, "") : text;
+  let clean = text;
+  if (text.includes("\u001b") || text.includes("\u009b")) {
+    clean = text.length < SHORT_TEXT || !text.includes("\u001b]")
+      ? text.replace(ANSI_STRIP_RE, "")
+      : stripLongAnsi(text);
+  }
   // Fast ASCII path.
   let ascii = true;
   for (let i = 0; i < clean.length; i += 1) {
     const c = clean.charCodeAt(i);
     if (c < 0x20 || c > 0x7e) { ascii = false; break; }
   }
+  // An escape sequence without an end is text, but string-width would look for that end again at each of them.
   if (ascii) return clean.length;
-  let width = 0;
-  for (const cluster of splitGraphemes(clean)) {
-    width += graphemeDisplayWidth(cluster);
-  }
-  return width;
+  return cellWidth(/[\u001b\u009b]/u.test(clean) ? clean.replace(/[\u001b\u009b]/gu, "") : clean);
 }
 
 /** Pad `s` to `width` terminal columns per alignment (used by the component to lay out cells). */
@@ -198,13 +168,22 @@ export function padCell(s: string, width: number, align: TableAlign): string {
   return s + " ".repeat(pad);
 }
 
+const CELL_BREAK_RE = /[ \t]*<br\s*\/?>[ \t]*/giu;
+const hasCellBreak = (s: string): boolean => /<br\s*\/?>/iu.test(s);
+
+/** Natural display width of one table cell, measuring each `<br>`-separated sub-line separately. */
+function cellDisplayWidth(cell: string): number {
+  if (!hasCellBreak(cell)) return terminalDisplayWidth(visibleInlineText(cell));
+  return cellMarkers(cell).text.split("\n").reduce((most, line) => Math.max(most, terminalDisplayWidth(line)), 0);
+}
+
 /** Column widths = max display cell width across header + body, per column. */
 export function tableColumnWidths(table: ParsedTable): number[] {
   const cols = table.headers.length;
-  const widths = table.headers.map((h) => terminalDisplayWidth(visibleInlineText(h)));
+  const widths = table.headers.map(cellDisplayWidth);
   for (const row of table.rows) {
     for (let c = 0; c < cols; c += 1) {
-      widths[c] = Math.max(widths[c] ?? 0, terminalDisplayWidth(visibleInlineText(row[c] ?? "")));
+      widths[c] = Math.max(widths[c] ?? 0, cellDisplayWidth(row[c] ?? ""));
     }
   }
   return widths;
@@ -297,36 +276,44 @@ function diffLineKindAt(lines: readonly string[], i: number): DiffLineKind {
 /**
  * Annotate unified-diff lines with old/new gutter line numbers (ST9b), tracking the counters across
  * `@@` hunk headers: context lines advance both, additions advance new, deletions advance old, and
- * headers/hunks/meta carry no numbers. Pure + testable.
+ * headers/hunks/meta carry no numbers. Only a hunk header says where the lines stand in their file: lines without one
+ * in front of them, as a model writes them, get no numbers. Pure + testable.
  */
 export function annotateDiffLines(lines: readonly string[]): DiffAnnotatedLine[] {
-  // Line numbers are unknown until a hunk header gives them; rows before it get a blank gutter.
-  let numbered = false;
-  let oldNo = 0;
-  let newNo = 0;
+  // Until a hunk says where it stands no number is known: a diff in an answer often has none.
+  let oldNo: number | undefined;
+  let newNo: number | undefined;
+  const next = (number: number | undefined): number | undefined => (number === undefined ? undefined : number + 1);
+  const numbered = (row: DiffAnnotatedLine, numbers: { readonly oldNo?: number | undefined; readonly newNo?: number | undefined }): DiffAnnotatedLine => ({
+    ...row,
+    ...(numbers.oldNo === undefined ? {} : { oldNo: numbers.oldNo }),
+    ...(numbers.newNo === undefined ? {} : { newNo: numbers.newNo })
+  });
   const out: DiffAnnotatedLine[] = [];
+  const parts = partsOfDiff(lines);
   for (let i = 0; i < lines.length; i += 1) {
     const text = lines[i]!;
-    const kind = diffLineKindAt(lines, i);
+    const part = parts[i]!;
+    const kind = part === "outside" ? diffLineKindAt(lines, i) : part === "end" ? "meta" : part;
     if (kind === "hunk") {
       const m = HUNK_RE.exec(text);
-      if (m) { oldNo = Number.parseInt(m[1]!, 10); newNo = Number.parseInt(m[2]!, 10); numbered = true; }
+      oldNo = m === null ? undefined : Number.parseInt(m[1]!, 10);
+      newNo = m === null ? undefined : Number.parseInt(m[2]!, 10);
       out.push({ text, kind });
       continue;
     }
-    if ((kind === "add" || kind === "del" || kind === "context") && !numbered) {
-      out.push({ text, kind });
-    } else if (kind === "add") {
-      out.push({ text, kind, newNo });
-      newNo += 1;
+    if (kind === "add") {
+      out.push(numbered({ text, kind }, { newNo }));
+      newNo = next(newNo);
     } else if (kind === "del") {
-      out.push({ text, kind, oldNo });
-      oldNo += 1;
+      out.push(numbered({ text, kind }, { oldNo }));
+      oldNo = next(oldNo);
     } else if (kind === "context") {
-      out.push({ text, kind, oldNo, newNo });
-      oldNo += 1;
-      newNo += 1;
+      out.push(numbered({ text, kind }, { oldNo, newNo }));
+      oldNo = next(oldNo);
+      newNo = next(newNo);
     } else {
+      if (kind === "header") oldNo = newNo = undefined; // another file begins
       out.push({ text, kind }); // header / meta — no line numbers
     }
   }
@@ -433,8 +420,14 @@ export function summarizeDiff(text: string): DiffSummary {
   const start = (path: string): Mut => { const f: Mut = { path, state: "edited", added: 0, removed: 0 }; files.push(f); return f; };
 
   const lines = text.split("\n");
+  const parts = partsOfDiff(lines);
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
+    if (parts[i] !== "outside") {
+      if (cur !== undefined && parts[i] === "add") cur.added += 1;
+      if (cur !== undefined && parts[i] === "del") cur.removed += 1;
+      continue;
+    }
     if (line.startsWith("diff --git")) {
       const m = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
       cur = start(m !== null ? stripDiffPath(m[2]!) : "");
@@ -498,7 +491,7 @@ export interface ParsedListItem {
   readonly kind: ListItemKind;
   /** Leading indent in columns (tabs count as 2) — drives nesting under the parent item. */
   readonly indent: number;
-  /** Display marker, e.g. `• `, `3. `, `☑ `, `☐ `. */
+  /** Display marker, e.g. `• `, `3  `, `10 `, `☑ `, `☐ `. The words after 9 and after 10 begin in the same column, also while the list is being written. */
   readonly marker: string;
   /** Only present for `kind === "task"`. */
   readonly checked?: boolean;
@@ -528,7 +521,7 @@ export function parseListItem(line: string): ParsedListItem | null {
   }
   const numbered = NUMBERED_ITEM_RE.exec(line);
   if (numbered !== null) {
-    return { kind: "numbered", indent: indentColumns(numbered[1] ?? ""), marker: `${numbered[2] ?? ""}. `, text: numbered[3] ?? "" };
+    return { kind: "numbered", indent: indentColumns(numbered[1] ?? ""), marker: `${(numbered[2] ?? "").padEnd(2)} `, text: numbered[3] ?? "" };
   }
   return null;
 }
@@ -589,14 +582,121 @@ export function parseQuote(line: string): { readonly depth: number; readonly tex
   return depth > 0 ? { depth, text: rest } : null;
 }
 
-const WRAP_LEAD_RE = /^((?:\u001B\[[0-9;]*m|\u001B\]8;;[^\u0007]*\u0007)*) /;
+// ── Pictures in an answer ───────────────────────────────────────────────────
+
+/** Part of a line that holds a picture: prose as written, or a picture as its one line of text. */
+export interface PictureSegment {
+  readonly kind: "text" | "picture";
+  readonly text: string;
+  /** Where the picture is, as the answer says it. */
+  readonly source?: string;
+}
+
+// A picture's path, with one level of brackets as in `plot (1).png`.
+const PICTURE_PATH = String.raw`((?:[^()]|\([^()]*\))+)`;
+// In order: inline code (a picture in backticks stays code), a picture that is a link's label, a picture, and a
+// `data:` picture whose closing bracket has not arrived.
+const PICTURE_RE = new RegExp([
+  "`[^`]+`",
+  String.raw`\[!\[([^\]]*)\]\(${PICTURE_PATH}\)\]\(([^)]+)\)`,
+  String.raw`!\[([^\]]*)\]\(${PICTURE_PATH}\)`,
+  String.raw`!\[([^\]]*)\]\((data:[^)]*)$`,
+].join("|"), "giu");
+/** A longer description or path keeps this much of its start and end; no terminal row is as wide. */
+const PICTURE_SOURCE_KEEP = 1024;
+/** Below this many cells for both, only the path is shown; below the second number, without the word `image`. */
+const PICTURE_BOTH_MIN = 12;
+const PICTURE_WORD_MIN = 16;
 
 /**
- * An Ink `<Transform>` callback for wrapped prose: Ink wraps with `trim: false`, so the space a row
- * broke at starts the next row. Drop it on every row but the first, past any leading style codes.
+ * Splits a line of an answer at its pictures, or returns undefined when it holds none. A picture becomes one line
+ * of text, at most `width` cells wide, with its description and its path as written. The path is only text: no
+ * file is opened or looked at. The chat window gives its own `words` for a picture (picture-row.ts); the line chat and scripts keep these.
  */
-export function trimWrapLead(line: string, index: number): string {
-  return index > 0 ? line.replace(WRAP_LEAD_RE, "$1") : line;
+export function splitPictures(source: string, width: number, words: PictureWords = pictureText): readonly PictureSegment[] | undefined {
+  if (!source.includes("![")) return undefined;
+  const line = sanitizeExternalTerminalText(source); // an escape sequence can hold a bracket
+  const segments: PictureSegment[] = [];
+  let last = 0;
+  let pictures = 0;
+  const prose = (text: string): void => {
+    if (text.trim().length > 0) segments.push({ kind: "text", text: text.trim() });
+  };
+  for (const match of line.matchAll(PICTURE_RE)) {
+    const written = match[2] ?? match[5] ?? match[7];
+    if (written === undefined) continue; // inline code
+    prose(line.slice(last, match.index));
+    segments.push({ kind: "picture", text: words(match[1] ?? match[4] ?? match[6] ?? "", written, width), source: written });
+    const link = match[3];
+    if (link !== undefined) prose(`[${link}](${link})`);
+    last = match.index + match[0].length;
+    pictures += 1;
+  }
+  if (pictures === 0) return undefined;
+  prose(line.slice(last));
+  return segments;
+}
+
+/** A picture in one row of at most `width` cells. */
+export type PictureWords = (description: string, source: string, width: number) => string;
+
+/** `[image: description · path]` on one line, at most `width` cells; the path keeps its start and its end. */
+function pictureText(description: string, source: string, width: number): string {
+  const room = Math.max(1, Math.floor(width));
+  const name = pictureWords(description).replace(/\s+/gu, " ").trim() || "untitled";
+  const written = pictureWords(source).trim();
+  const data = /^data:[^,]*/iu.exec(written);
+  const where = data === null ? written : `${elideMiddle(data[0], 40)},…`;
+  if (room < PICTURE_WORD_MIN) return clipLabel(`[${elideMiddle(where, Math.max(1, room - 2))}]`, room);
+  const free = room - terminalDisplayWidth("[image:  · ]");
+  if (free < PICTURE_BOTH_MIN) {
+    return `[image: ${elideMiddle(where, room - terminalDisplayWidth("[image: ]"))}]`;
+  }
+  const shownName = clipLabel(name, Math.max(Math.floor(free / 2), free - terminalDisplayWidth(where)));
+  return `[image: ${shownName} · ${elideMiddle(where, free - terminalDisplayWidth(shownName))}]`;
+}
+
+/** Text without control, formatting or unpaired characters, on one line. */
+function pictureWords(text: string): string {
+  const kept = text.length <= 2 * PICTURE_SOURCE_KEEP
+    ? text
+    : `${text.slice(0, PICTURE_SOURCE_KEEP)}…${text.slice(-PICTURE_SOURCE_KEEP)}`;
+  return sanitizeExternalTerminalText(kept).replace(/[\t\n]/gu, " ").replace(/[\p{Cf}\p{Cs}]/gu, "");
+}
+
+/** `text` in at most `width` cells, cut in the middle: a third for its start, the rest for its end. */
+function elideMiddle(text: string, width: number): string {
+  if (terminalDisplayWidth(text) <= width) return text;
+  if (width <= 1) return "…";
+  const clusters = lettersOf(text);
+  const take = (from: readonly string[], cells: number): string[] => {
+    const out: string[] = [];
+    let used = 0;
+    for (const cluster of from) {
+      used += cellWidth(cluster);
+      if (used > cells) break;
+      out.push(cluster);
+    }
+    return out;
+  };
+  const head = take(clusters, Math.floor((width - 1) / 3)).join("");
+  const tail = take([...clusters].reverse(), width - 1 - terminalDisplayWidth(head)).reverse().join("");
+  return `${head}…${tail}`;
+}
+
+/**
+ * The table with its formulas in plain signs and each picture as its one line of text, no wider than an equal share of the table, so the layout
+ * below never has to wrap it. A cell's text is still read as inline markdown, so markers that would restyle the
+ * picture's text are left out.
+ */
+function tableWithPictureText(table: ParsedTable, width: number, words?: PictureWords): ParsedTable {
+  const columns = Math.max(1, table.headers.length);
+  const share = Math.max(MIN_WRAP_COL, Math.floor((width - SLIM_SEP.length * (columns - 1)) / columns));
+  const literal = (text: string): string =>
+    visibleInlineText(text) === text && !/\$.*\$|\]\(/u.test(text) ? text : text.replace(/[*`$]/gu, "").replaceAll("](", "] (");
+  const cell = (text: string): string => splitPictures(text, share, words)
+    ?.map((segment) => segment.kind === "picture" ? literal(segment.text) : withPlainFormulas(segment.text)).join(" ") ?? withPlainFormulas(text);
+  return { ...table, headers: table.headers.map(cell), rows: table.rows.map((row) => row.map(cell)) };
 }
 
 // ── CommonMark fenced code block helpers ─────────────────────────────────────
@@ -638,6 +738,151 @@ export function isMatchingFenceClose(line: string, opener: Pick<FenceOpener, "ma
     if (trimmed[i] !== opener.marker) return false;
   }
   return true;
+}
+
+/** Box-drawing and block characters: a line of a diagram. */
+export const BOX_DRAWING_RE = /[─-▟]/u;
+
+/**
+ * The empty rows of a fenced block in the place of its two fence lines: one where the text stands right against it, none where the source
+ * has an empty line there already. Nothing else marks a block of code, so that it is copied as it is.
+ */
+export function codeBlockGaps(lines: readonly string[], start: number, end: number): { readonly before: 0 | 1; readonly after: 0 | 1 } {
+  const isText = (line: string | undefined): boolean => line !== undefined && line.trim() !== "";
+  return { before: start > 0 && isText(lines[start - 1]) ? 1 : 0, after: end < lines.length && isText(lines[end]) ? 1 : 0 };
+}
+
+/**
+ * Whether the long lines of a fenced block wrap. A box-drawing diagram must not tear, so its long lines are cut instead. `Markdown`
+ * paints by this rule and the live row budget (live-viewport.ts) counts by it.
+ */
+export function codeLinesWrap(body: readonly string[]): boolean {
+  return !body.some((line) => BOX_DRAWING_RE.test(line));
+}
+
+/** A quotation and a formula of its own row stand so many columns further in than the words around them. */
+export const SET_IN = 4;
+
+/** Where the rest of a long line of code goes on: two columns further in than the line began, and never past the middle. */
+export const codeHang = (line: string, room: number): number =>
+  Math.min(line.length - line.trimStart().length + 2, Math.floor(room / 2));
+
+/** A change in a fenced block: its lines with their numbers, and the cells that the numbers take before each line. */
+export function numberedDiff(body: readonly string[]): { readonly lines: readonly DiffAnnotatedLine[]; readonly digits: number; readonly cells: number } {
+  const lines = annotateDiffLines(body);
+  const most = lines.reduce((m, a) => Math.max(m, a.oldNo ?? -1, a.newNo ?? -1), -1);
+  const digits = most < 0 ? 0 : Math.max(2, String(most).length); // 0: no line says where it stands
+  return { lines, digits, cells: digits === 0 ? 0 : 2 * digits + 3 };
+}
+
+export const isDiffFence = (info: string): boolean => info === "diff" || info === "patch";
+
+/** A line of code as it stands in its panel: a tab would leave a hole in the fill. */
+export const codeWithoutTabs = (line: string): string => line.replaceAll("\t", "    ");
+
+/**
+ * The file that a fenced block belongs to, when the model wrote its name behind the marks: `js src/cart.js`, `ts title="a.ts"`, `src/a.ts`.
+ * It stands above the lines. What language it is, one sees.
+ */
+export function codeFile(info: string): string | undefined {
+  const name = /(?:^|[\s"'=:{])((?:[\w.@~-]*\/)*[\w@~-][\w.@~-]*\.[a-z][a-z0-9]{0,9})(?=$|[\s"'},])/iu.exec(info)?.[1];
+  return name === undefined ? undefined : cutToCells(name, 64);
+}
+
+const CODE_LANGUAGE_LABELS: Readonly<Record<string, string>> = {
+  js: "JavaScript", javascript: "JavaScript", mjs: "JavaScript", cjs: "JavaScript",
+  ts: "TypeScript", typescript: "TypeScript", mts: "TypeScript", cts: "TypeScript",
+  tsx: "TSX", jsx: "JSX",
+  py: "Python", python: "Python", python3: "Python",
+  sh: "Command", bash: "Command", zsh: "Command", shell: "Command", fish: "Command", console: "Command",
+  json: "JSON", jsonc: "JSON", json5: "JSON",
+  go: "Go", golang: "Go", rs: "Rust", rust: "Rust",
+  sql: "SQL", postgres: "SQL", postgresql: "SQL", sqlite: "SQL", mysql: "SQL",
+  html: "HTML", htm: "HTML", css: "CSS", scss: "SCSS", sass: "SCSS",
+  yaml: "YAML", yml: "YAML", toml: "TOML", md: "Markdown", markdown: "Markdown",
+  c: "C", cpp: "C++", "c++": "C++", cc: "C++", cxx: "C++", hpp: "C++",
+  cs: "C#", csharp: "C#", "c#": "C#",
+  java: "Java", kt: "Kotlin", kotlin: "Kotlin", swift: "Swift",
+  rb: "Ruby", ruby: "Ruby", php: "PHP", xml: "XML", svg: "XML",
+  graphql: "GraphQL", gql: "GraphQL",
+  dockerfile: "Dockerfile", docker: "Dockerfile", makefile: "Makefile", make: "Makefile",
+  lua: "Lua", zig: "Zig", elixir: "Elixir", ex: "Elixir", r: "R",
+};
+
+/** Readable label for a fenced code block language (`js` → `JavaScript`, `bash` → `Command`), when no file name stands above it. */
+export function codeLanguageLabel(info: string): string | undefined {
+  const raw = info.trim().split(/[\s{:]/u, 1)[0]?.toLowerCase() ?? "";
+  if (raw === "" || isDiffFence(raw)) return undefined;
+  if (/^python3(?:\.\d+)*$/u.test(raw)) return "Python";
+  return Object.hasOwn(CODE_LANGUAGE_LABELS, raw) ? CODE_LANGUAGE_LABELS[raw] : undefined;
+}
+
+const HEADING_LINE = /^\s{0,3}#{1,6}\s/u;
+/** Only the sign of a heading or of a point: without the blank behind it, it would be something else. */
+const ONLY_A_SIGN = /^\s*(?:#{1,6}|[-*+>]|\d+[.)])(?:\s+\[[ xX]\])?$/u;
+/** A blank at the end of a line that fills its row would be an empty row of its own. */
+const withoutLastBlanks = (line: string): string => {
+  const words = line.trimEnd();
+  return words === line || ONLY_A_SIGN.test(words) ? line : words;
+};
+
+/**
+ * The lines of an answer with even room between its parts: never two empty lines in a row, none at the start and at the end, one before a
+ * heading and round a table, and none between a heading and the words, the list or the table that belong to it. Code stays as it is, and a line of
+ * words has no blank at its end. What is written
+ * later changes nothing above it, so an answer is laid out alike while it grows and when it is finished. Doing it twice changes nothing.
+ */
+export function withEvenGaps(lines: readonly string[]): readonly string[] {
+  const out: string[] = [];
+  const isBlank = (line: string | undefined): boolean => line === undefined || line.trim() === "";
+  const isRule = (line: string | undefined): boolean => line !== undefined && isThematicBreak(line);
+  const gap = (): void => {
+    if (out.length > 0 && !isBlank(out.at(-1)) && !isRule(out.at(-1))) out.push("");
+  };
+  let fence: FenceOpener | null = null;
+  let tableEnds = -1;
+  for (let at = 0; at < lines.length; at += 1) {
+    const line = lines[at]!;
+    if (fence !== null) {
+      out.push(line);
+      if (isMatchingFenceClose(line, fence)) fence = null;
+      continue;
+    }
+    fence = parseFenceOpen(line);
+    if (fence !== null) {
+      out.push(line);
+      continue;
+    }
+    if (isBlank(line)) {
+      if (HEADING_LINE.test(out.at(-1) ?? "")) {
+        let next = at + 1;
+        while (next < lines.length && isBlank(lines[next])) next += 1;
+        const isApart = next >= lines.length || parseFenceOpen(lines[next]!) !== null || HEADING_LINE.test(lines[next]!);
+        if (!isApart) continue;
+      }
+      gap();
+      continue;
+    }
+    const formula = parseBlockMathAt(lines, at);
+    if (formula !== null) {
+      out.push(...lines.slice(at, formula.next));
+      at = formula.next - 1;
+      continue;
+    }
+    if (isRule(line)) {
+      // It is one more empty row: after the end of what stands above it.
+      if (out.length === 0) continue;
+      gap();
+      if (!isRule(out.at(-1))) out.push(line);
+      continue;
+    }
+    const table = at < tableEnds ? null : parseTableAt(lines, at);
+    if (table !== null) tableEnds = table.next;
+    if ((table !== null && !HEADING_LINE.test(out.at(-1) ?? "")) || at === tableEnds || HEADING_LINE.test(line)) gap();
+    out.push(withoutLastBlanks(line));
+  }
+  if (fence === null) while (out.length > 0 && (isBlank(out.at(-1)) || isRule(out.at(-1)))) out.pop();
+  return out;
 }
 
 // ── ```md fence unwrap (W2-14) ──────────────────────────────────────────────
@@ -727,119 +972,8 @@ const SLIM_SEP = "│";
 /** Narrowest a wrapped column may get — below this per-word wrapping degenerates. */
 const MIN_WRAP_COL = 5;
 
-/**
- * Word-wrap one cell's text to `width` terminal columns; wide CJK/emoji tokens break cleanly on grapheme
- * boundaries. Never drops content. Inline markdown is wrapped on its painted text and each line is
- * re-encoded, so a style cut by a line break is closed and re-opened rather than split raw.
- */
+/** Word-wrap one cell's text to `width` terminal columns; wide CJK/emoji tokens break cleanly on grapheme boundaries. Never drops content. */
 export function wrapCellText(text: string, width: number): string[] {
-  const segs = scanInlineMath(text);
-  if (segs.every((s) => s.kind === "text") && paintedInlineText(text) === text) return wrapPlainCellText(text, width);
-  return wrapStyledCellText(segs, width);
-}
-
-/** One wrap unit: a parsed inline span of a prose segment, or an inline `$…$` formula kept verbatim. */
-type CellUnit =
-  | { readonly kind: "text"; readonly seg: number; readonly span: InlineSpan }
-  | { readonly kind: "math"; readonly seg: number; readonly source: string };
-
-interface CellAtom {
-  readonly g: string;
-  readonly w: number;
-  /** Index of the unit the atom belongs to. */
-  readonly span: number;
-  readonly breakable: boolean;
-}
-
-/**
- * Math is split out first (as the renderer does) so formulas are never parsed as emphasis or escaped;
- * each formula is one unbreakable atom re-emitted as its source.
- */
-function wrapStyledCellText(segs: readonly MathSourceSegment[], width: number): string[] {
-  const w = Math.max(1, width);
-  const units: CellUnit[] = [];
-  segs.forEach((seg, k) => {
-    if (seg.kind === "math") units.push({ kind: "math", seg: k, source: seg.source });
-    else for (const span of parseInline(seg.value)) units.push({ kind: "text", seg: k, span });
-  });
-  const atoms: CellAtom[] = [];
-  units.forEach((unit, si) => {
-    if (unit.kind === "math") {
-      atoms.push({ g: unit.source, w: terminalDisplayWidth(unit.source), span: si, breakable: false });
-      return;
-    }
-    const span = unit.span;
-    const painted = paintedSpanText(span);
-    // A link that fits one line stays whole; a longer one may break at its spaces.
-    const glued = span.link !== undefined && terminalDisplayWidth(painted) <= w;
-    for (const g of splitGraphemes(painted)) {
-      atoms.push({ g, w: graphemeDisplayWidth(g), span: si, breakable: !glued && /^\s+$/u.test(g) });
-    }
-  });
-  const words: { readonly gap: number; readonly atoms: CellAtom[] }[] = [];
-  let gap = -1;
-  let word: CellAtom[] = [];
-  for (const a of atoms) {
-    if (!a.breakable) { word.push(a); continue; }
-    if (word.length > 0) { words.push({ gap, atoms: word }); word = []; gap = -1; }
-    if (gap < 0) gap = a.span;
-  }
-  if (word.length > 0) words.push({ gap, atoms: word });
-  const widthOf = (xs: readonly CellAtom[]): number => xs.reduce((n, a) => n + a.w, 0);
-  const lines: CellAtom[][] = [];
-  let line: CellAtom[] = [];
-  let lineWidth = 0;
-  for (const wd of words) {
-    let tok = wd.atoms;
-    while (widthOf(tok) > w) {
-      if (line.length > 0) { lines.push(line); line = []; lineWidth = 0; }
-      let sliceW = 0;
-      let taken = 0;
-      for (const a of tok) {
-        if (taken > 0 && sliceW + a.w > w) break;
-        sliceW += a.w;
-        taken += 1;
-        if (sliceW >= w) break;
-      }
-      lines.push(tok.slice(0, Math.max(1, taken)));
-      tok = tok.slice(Math.max(1, taken));
-    }
-    const tokW = widthOf(tok);
-    if (line.length === 0) { line = tok; lineWidth = tokW; }
-    else if (lineWidth + 1 + tokW <= w) {
-      line = [...line, { g: " ", w: 1, span: wd.gap < 0 ? (tok[0]?.span ?? 0) : wd.gap, breakable: true }, ...tok];
-      lineWidth += 1 + tokW;
-    } else { lines.push(line); line = tok; lineWidth = tokW; }
-  }
-  if (line.length > 0) lines.push(line);
-  if (lines.length === 0) return [""];
-  return lines.map((ln) => {
-    let encoded = "";
-    let out: InlineSpan[] = [];
-    let outSeg = -1;
-    const flushText = (): void => { encoded += encodeInline(out); out = []; };
-    let k = 0;
-    while (k < ln.length) {
-      const si = ln[k]!.span;
-      let piece = "";
-      while (k < ln.length && ln[k]!.span === si) { piece += ln[k]!.g; k += 1; }
-      const unit = units[si]!;
-      if (unit.kind === "math") {
-        flushText();
-        encoded += piece === unit.source ? piece : encodeInline([{ text: piece }]);
-        continue;
-      }
-      if (unit.seg !== outSeg) { flushText(); outSeg = unit.seg; }
-      const span = unit.span;
-      if (span.link === undefined || piece === paintedSpanText(span)) out.push(span.link === undefined ? { ...span, text: piece } : span);
-      else out.push({ text: piece, ...(span.bold ? { bold: true } : {}), ...(span.italic ? { italic: true } : {}), ...(span.strike ? { strike: true } : {}) });
-    }
-    flushText();
-    return encoded;
-  });
-}
-
-function wrapPlainCellText(text: string, width: number): string[] {
   const w = Math.max(1, width);
   const out: string[] = [];
   let line = "";
@@ -848,12 +982,12 @@ function wrapPlainCellText(text: string, width: number): string[] {
     let tok = word;
     while (terminalDisplayWidth(tok) > w) {
       if (line.length > 0) { out.push(line); line = ""; lineWidth = 0; }
-      const clusters = splitGraphemes(tok);
+      const clusters = lettersOf(tok);
       let slice = "";
       let sliceW = 0;
       let taken = 0;
       for (const cl of clusters) {
-        const cw = graphemeDisplayWidth(cl);
+        const cw = cellWidth(cl);
         if (taken > 0 && sliceW + cw > w) break;
         slice += cl;
         sliceW += cw;
@@ -872,56 +1006,139 @@ function wrapPlainCellText(text: string, width: number): string[] {
   return out.length > 0 ? out : [""];
 }
 
-/** Clip a label to `width` terminal columns with an ellipsis (transpose KEY column only — data cells never truncate). */
-function clipLabel(s: string, width: number): string {
-  if (terminalDisplayWidth(s) <= width) return s;
-  if (width <= 1) return "…";
-  const target = width - 1;
-  let out = "";
-  let used = 0;
-  for (const cl of splitGraphemes(s)) {
-    const cw = graphemeDisplayWidth(cl);
-    if (used + cw > target) break;
-    out += cl;
-    used += cw;
+/** The text of a cell as {@link visibleInlineText} gives it, with non-code `<br>` tags turned into newlines, and per-character markers. */
+function cellMarkers(source: string): { readonly text: string; readonly markers: readonly string[] } {
+  let text = "";
+  const markers: string[] = [];
+  const add = (part: string, marker: string): void => {
+    text += part;
+    for (let i = 0; i < part.length; i += 1) markers.push(marker);
+  };
+  const addText = (part: string, marker: string): void =>
+    add(hasCellBreak(part) ? part.replace(CELL_BREAK_RE, "\n") : part, marker);
+  let last = 0;
+  for (const match of source.matchAll(INLINE_MARKS)) {
+    addText(source.slice(last, match.index), "");
+    if (match[1] !== undefined) add(match[1], "`");
+    else {
+      const marker = match[2] !== undefined ? "**" : match[3] !== undefined ? "*" : "~~";
+      (match[2] ?? match[3] ?? match[4] ?? "").split(/`([^`]+)`/u).forEach((part, k) => {
+        if (k % 2 === 0) addText(part, marker);
+        else add(part, marker === "*" ? "`" : `${marker}\``);
+      });
+    }
+    last = match.index + match[0].length;
   }
-  return `${out}…`;
+  addText(source.slice(last), "");
+  return { text, markers };
 }
 
+/** `text` with its markers: `markerAt` names the one of each of its characters. A space at the end of a style is left plain, as a marker has to touch a word. */
+function withMarkers(text: string, markerAt: (unit: string, index: number) => string): string {
+  const units = text.split("");
+  const markers = units.map(markerAt);
+  const closed = (marker: string): string => (marker.length > 1 && marker.endsWith("`") ? `\`${marker.slice(0, -1)}` : marker);
+  let out = "";
+  let open = "";
+  units.forEach((unit, index) => {
+    const own = markers[index] ?? "";
+    const marker = unit === " " && (markers[index - 1] !== own || markers[index + 1] !== own) ? "" : own;
+    if (marker !== open) out += closed(open) + marker;
+    open = marker;
+    out += unit;
+  });
+  return out + closed(open);
+}
+
+/**
+ * The lines of a cell, each with its own markers. The text is broken as it reads on screen; bold, italic or code that
+ * goes on in the next line is closed at the end of a line and opened again in the next. Half a pair is no marker.
+ */
+function wrapMarkedSpan(text: string, markers: readonly string[], width: number): string[] {
+  let at = 0;
+  const skipSpace = (): void => {
+    while (at < text.length && /\s/u.test(text[at]!)) at += 1;
+  };
+  return wrapCellText(text, width).map((line) => {
+    skipSpace();
+    return withMarkers(line, (unit) => {
+      const marker = markers[at] ?? "";
+      if (unit === " ") skipSpace();
+      else at += 1;
+      return marker;
+    });
+  });
+}
+
+function wrapStyledCell(source: string, width: number): string[] {
+  const { text, markers } = cellMarkers(source);
+  if (!text.includes("\n")) return wrapMarkedSpan(text, markers, width);
+  const out: string[] = [];
+  let offset = 0;
+  for (const part of text.split("\n")) {
+    out.push(...wrapMarkedSpan(part, markers.slice(offset, offset + part.length), width));
+    offset += part.length + 1;
+  }
+  return out;
+}
+
+/** A table's key clipped to `width` cells; what is left of it keeps its style. */
+function clipStyledLabel(source: string, width: number): string {
+  const { text, markers } = cellMarkers(source);
+  const flat = text.replaceAll("\n", " ");
+  const clipped = clipLabel(flat, width);
+  return clipped === text ? source : withMarkers(clipped, (_unit, index) => markers[index] ?? "");
+}
+
+/** Clip a label to `width` terminal columns with an ellipsis (transpose KEY column only — data cells never truncate). */
+function clipLabel(s: string, width: number): string {
+  return cutToCells(s, Math.max(1, width));
+}
+
+/** Takes width from the widest column until all of them have `budget` cells together; the cells wrap inside their column. */
+function squeezed(natural: readonly number[], budget: number): number[] {
+  const widths = [...natural];
+  let total = widths.reduce((a, b) => a + b, 0);
+  while (total > budget) {
+    let widest = 0;
+    for (let i = 1; i < widths.length; i += 1) { if ((widths[i] ?? 0) > (widths[widest] ?? 0)) widest = i; }
+    if ((widths[widest] ?? 0) <= MIN_WRAP_COL) break;
+    widths[widest] = (widths[widest] ?? 0) - 1;
+    total -= 1;
+  }
+  return widths;
+}
+
+/** A frame round a table whose cells wrap: only in a window with room for it, and with columns that still read. */
+const FRAMED_WRAP = { window: 60, column: 12 } as const;
+
 /** Pick the width strategy: natural fits → compact separators fit → wrapped columns fit → transpose. */
-function pickTableStrategy(table: ParsedTable, maxWidth: number): { strategy: TableLayoutStrategy; widths: number[] } {
+function pickTableStrategy(table: ParsedTable, maxWidth: number, mayFrame = true): { strategy: TableLayoutStrategy; widths: number[]; framed?: true } {
   const natural = tableColumnWidths(table);
   const n = natural.length;
   const sum = natural.reduce((a, b) => a + b, 0);
+  const inFrame = mayFrame ? maxWidth - WIDE_SEP.length * (n - 1) - 4 : -1;
+  if (sum <= inFrame) return { strategy: "natural", widths: natural, framed: true };
   if (sum + WIDE_SEP.length * (n - 1) <= maxWidth) return { strategy: "natural", widths: natural };
   if (sum + SLIM_SEP.length * (n - 1) <= maxWidth) return { strategy: "shrink", widths: natural };
-  if (n * MIN_WRAP_COL + SLIM_SEP.length * (n - 1) <= maxWidth) {
-    // Greedily take width from the widest column until the grid fits; cells wrap inside their column.
-    const budget = maxWidth - SLIM_SEP.length * (n - 1);
-    const widths = [...natural];
-    let total = sum;
-    while (total > budget) {
-      let widest = 0;
-      for (let i = 1; i < n; i += 1) { if ((widths[i] ?? 0) > (widths[widest] ?? 0)) widest = i; }
-      if ((widths[widest] ?? 0) <= MIN_WRAP_COL) break;
-      widths[widest] = (widths[widest] ?? 0) - 1;
-      total -= 1;
-    }
-    return { strategy: "wrap", widths };
-  }
+  if (maxWidth >= FRAMED_WRAP.window && inFrame >= n * FRAMED_WRAP.column) return { strategy: "wrap", widths: squeezed(natural, inFrame), framed: true };
+  if (n * MIN_WRAP_COL + SLIM_SEP.length * (n - 1) <= maxWidth) return { strategy: "wrap", widths: squeezed(natural, maxWidth - SLIM_SEP.length * (n - 1)) };
   return { strategy: "transpose", widths: natural };
 }
 
 /** Lay out the header/rule/rows grid (natural, shrink and wrap share this; wrap wraps cell text). */
 function gridTableLines(table: ParsedTable, widths: readonly number[], sep: string, junction: string, wrap: boolean): TableLine[] {
   const emitRow = (cells: readonly string[], kind: TableSegmentKind): TableLine[] => {
-    const cellLines = widths.map((w, c) => (wrap ? wrapCellText(cells[c] ?? "", w) : [cells[c] ?? ""]));
+    const cellLines = widths.map((w, c) => {
+      const raw = cells[c] ?? "";
+      return wrap || hasCellBreak(raw) ? wrapStyledCell(raw, w) : [raw];
+    });
     const height = cellLines.reduce((m, ls) => Math.max(m, ls.length), 1);
     const out: TableLine[] = [];
     for (let k = 0; k < height; k += 1) {
       const segments: TableSegment[] = [];
       widths.forEach((w, c) => {
-        if (c > 0) segments.push({ text: sep, kind: "border" });
+        if (c > 0) segments.push({ text: frameSigns(sep), kind: "border" });
         segments.push({ text: padCell(cellLines[c]?.[k] ?? "", w, table.align[c] ?? "left"), kind });
       });
       out.push({ segments });
@@ -929,9 +1146,23 @@ function gridTableLines(table: ParsedTable, widths: readonly number[], sep: stri
     return out;
   };
   const lines: TableLine[] = emitRow(table.headers, "header");
-  lines.push({ segments: [{ text: widths.map((w) => "─".repeat(w)).join(junction), kind: "border" }] });
+  lines.push({ segments: [{ text: frameSigns(widths.map((w) => "─".repeat(w)).join(junction)), kind: "border" }] });
   for (const row of table.rows) lines.push(...emitRow(row, "cell"));
   return lines;
+}
+
+/** The grid in a rounded frame. Where a cell goes over more lines, a line stands between the rows too. */
+function framedTableLines(table: ParsedTable, widths: readonly number[], wrap: boolean): TableLine[] {
+  const rule = (left: string, junction: string, right: string): TableLine =>
+    ({ segments: [{ text: frameSigns(left + widths.map((w) => "─".repeat(w + 2)).join(junction) + right), kind: "border" }] });
+  const rows = (part: ParsedTable): TableLine[] => gridTableLines(part, widths, WIDE_SEP, "─┼─", wrap)
+    .map((line) => ({ segments: [{ text: frameSigns("│ "), kind: "border" }, ...line.segments, { text: frameSigns(" │"), kind: "border" }] }));
+  const head = rows({ ...table, rows: [] }).slice(0, -1);
+  const body = table.rows.map((row) => rows({ ...table, headers: row, rows: [] }).slice(0, -1)
+    .map((line): TableLine => ({ segments: line.segments.map((s) => (s.kind === "header" ? { ...s, kind: "cell" } : s)) })));
+  const between = rule("├", "┼", "┤");
+  const tall = body.some((lines) => lines.length > 1);
+  return [rule("╭", "┬", "╮"), ...head, between, ...body.flatMap((lines, k) => (tall && k > 0 ? [between, ...lines] : lines)), rule("╰", "┴", "╯")];
 }
 
 /** Lay out an over-wide table as key/value records: one `header │ value` line per column, per row. */
@@ -944,14 +1175,14 @@ function transposeTableLines(table: ParsedTable, maxWidth: number): TableLine[] 
   const records = table.rows.length > 0 ? table.rows : [table.headers.map(() => "")];
   const lines: TableLine[] = [];
   records.forEach((row, ri) => {
-    if (ri > 0) lines.push({ segments: [{ text: "─".repeat(ruleWidth), kind: "border" }] });
+    if (ri > 0) lines.push({ segments: [{ text: lineAcross(ruleWidth), kind: "border" }] });
     table.headers.forEach((header, c) => {
-      const valueLines = wrapCellText(row[c] ?? "", valueWidth);
+      const valueLines = wrapStyledCell(row[c] ?? "", valueWidth);
       valueLines.forEach((value, k) => {
         lines.push({
           segments: [
-            { text: k === 0 ? padCell(clipLabel(header, keyWidth), keyWidth, "left") : " ".repeat(keyWidth), kind: "header" },
-            { text: WIDE_SEP, kind: "border" },
+            { text: k === 0 ? padCell(clipStyledLabel(header, keyWidth), keyWidth, "left") : " ".repeat(keyWidth), kind: "header" },
+            { text: frameSigns(WIDE_SEP), kind: "border" },
             { text: value, kind: "cell" }
           ]
         });
@@ -969,13 +1200,136 @@ function transposeTableLines(table: ParsedTable, maxWidth: number): TableLine[] 
  * grid is still feasible; else `transpose` (each row becomes `header │ value` lines with a rule
  * between records). Data cells are never truncated in any strategy. Pure + testable.
  */
-export function renderTableLines(table: ParsedTable, maxWidth: number): TableLayoutResult {
+export function renderTableLines(source: ParsedTable, maxWidth: number, words?: PictureWords): TableLayoutResult {
   const w = Math.max(20, Math.floor(maxWidth));
-  const { strategy, widths } = pickTableStrategy(table, w);
+  const table = tableWithPictureText(source, w, words);
+  const { strategy, widths, framed } = pickTableStrategy(table, w);
+  if (framed) return { strategy, lines: framedTableLines(table, widths, strategy === "wrap") };
   if (strategy === "natural") return { strategy, lines: gridTableLines(table, widths, WIDE_SEP, "─┼─", false) };
   if (strategy === "shrink") return { strategy, lines: gridTableLines(table, widths, SLIM_SEP, "┼", false) };
   if (strategy === "wrap") return { strategy, lines: gridTableLines(table, widths, SLIM_SEP, "┼", true) };
   return { strategy, lines: transposeTableLines(table, w) };
+}
+
+/** The table of an answer that is printed: without a frame. */
+export function printedTableLines(source: ParsedTable, maxWidth: number): readonly TableLine[] {
+  const w = Math.max(20, Math.floor(maxWidth));
+  const table = tableWithPictureText(source, w);
+  const { strategy, widths } = pickTableStrategy(table, w, false);
+  if (strategy === "natural") return gridTableLines(table, widths, WIDE_SEP, "─┼─", false);
+  if (strategy === "transpose") return transposeTableLines(table, w);
+  return gridTableLines(table, widths, SLIM_SEP, "┼", strategy === "wrap");
+}
+
+// ── The table of an answer ──────────────────────────────────────────────────
+
+/** Between two columns. */
+const COLUMN_GAP = 3;
+/** A column of words is folded down to this many cells and no further. */
+const LEAST_COLUMN = 12;
+/** With less room a table that does not fit stands as entries at once: folded columns do not read there. */
+const FOLDS_FROM = 72;
+/** A number with its unit: `9`, `1,840 ms`, `$0.41`, `-12 %`, `3.2x`. */
+const NUMBER_CELL = /^[~≈<>≤≥±+\-−–]{0,2}\s?[$€£¥]?\s?\d[\d.,’' ]*\s?(?:%|[a-zµ°]{1,4}(?:\/[a-z]{1,3})?|[$€£¥])?$/iu;
+
+/** One row of the screen. */
+export interface LaidRow {
+  /** It holds the names of the columns. */
+  readonly isHead: boolean;
+  /** `title`: what an entry is about. `name`: what one of its values is. `gap`: blanks. */
+  readonly pieces: readonly { readonly text: string; readonly kind: "head" | "title" | "name" | "cell" | "gap" }[];
+}
+export interface LaidTable {
+  readonly rows: readonly LaidRow[];
+  /** Of the words, from the first column to the end of the last one; undefined for entries, which take all the room. */
+  readonly cells: number | undefined;
+}
+
+/** Numbers stand under each other at the right, also where the model did not say so. The first row decides, so that nothing moves with a later one. */
+function columnAlign(table: ParsedTable): readonly TableAlign[] {
+  return table.headers.map((_, c) => {
+    const said = table.align[c] ?? "left";
+    return said === "left" && c > 0 && NUMBER_CELL.test(visibleInlineText(table.rows[0]?.[c] ?? "")) ? "right" : said;
+  });
+}
+
+const blanks = (cells: number): LaidRow["pieces"][number] => ({ text: " ".repeat(Math.max(0, cells)), kind: "gap" });
+
+/**
+ * A table without a grid, as wide as its words: the names, then the rows, numbers at the right. Where it does not fit, the longest column
+ * of words folds; where that does not read, each row becomes an entry, its first cell as a title and below it name and value. Nothing is cut
+ * and no column is lost. Counted and drawn by this alone.
+ */
+export function layTable(source: ParsedTable, room: number, words?: PictureWords): LaidTable {
+  const width = Math.max(1, Math.floor(room));
+  const table = tableWithPictureText(source, width, words);
+  const align = columnAlign(table);
+  const natural = tableColumnWidths(table);
+  const gaps = COLUMN_GAP * (natural.length - 1);
+  const widths = [...natural];
+  const total = (): number => widths.reduce((sum, cells) => sum + cells, gaps);
+  if (total() > width && (width >= FOLDS_FROM || widths.length === 1)) {
+    while (total() > width) {
+      let widest = -1;
+      widths.forEach((cells, c) => {
+        if ((align[c] !== "right" || widths.length === 1) && cells > LEAST_COLUMN && cells > (widths[widest] ?? 0)) widest = c;
+      });
+      if (widest < 0) break;
+      widths[widest] = widths[widest]! - 1;
+    }
+  }
+  if (total() > width) return { rows: entriesOf(table, width), cells: undefined };
+  const folds = total() < natural.reduce((sum, cells) => sum + cells, gaps);
+  const rowsOf = (cells: readonly string[], isHead: boolean): LaidRow[] => {
+    const folded = widths.map((cell, c) => {
+      const raw = cells[c] ?? "";
+      return folds || hasCellBreak(raw) ? wrapStyledCell(raw, cell) : [raw];
+    });
+    const height = Math.max(...folded.map((lines) => lines.length));
+    return Array.from({ length: height }, (_, k) => ({
+      isHead,
+      pieces: widths.flatMap((cell, c) => [
+        ...(c === 0 ? [] : [blanks(COLUMN_GAP)]),
+        { text: padCell(folded[c]![k] ?? "", cell, align[c] ?? "left"), kind: isHead ? "head" as const : "cell" as const }
+      ])
+    }));
+  };
+  const rows = [...rowsOf(table.headers, true)];
+  let isTall = false;
+  let tallest = 1;
+  table.rows.forEach((cells, index) => {
+    const laid = rowsOf(cells, false);
+    if (laid.length > tallest) tallest = laid.length;
+    // A row that goes over more lines has room round it, or nobody sees where the next one begins.
+    if (index > 0 && (isTall || laid.length > 1)) rows.push({ isHead: false, pieces: [blanks(total())] });
+    isTall = laid.length > 1;
+    rows.push(...laid);
+  });
+  // A multi-column table squeezed so thin that a cell wraps into 3+ rows reads much better as stacked entries.
+  if (folds && widths.length > 2 && tallest >= 3) return { rows: entriesOf(table, width), cells: undefined };
+  return { rows, cells: total() };
+}
+
+/** Each row of a table as an entry. */
+function entriesOf(table: ParsedTable, width: number): readonly LaidRow[] {
+  const names = table.headers.slice(1);
+  if (table.rows.length === 0) return table.headers.flatMap((name) => wrapStyledCell(name, width).map((text) => ({ isHead: true, pieces: [{ text, kind: "head" as const }] })));
+  const widest = names.reduce((cells, name) => Math.max(cells, cellDisplayWidth(name)), 1);
+  const at = Math.min(widest + COLUMN_GAP, Math.max(COLUMN_GAP + 1, Math.floor(width / 2)));
+  return table.rows.flatMap((cells, index) => {
+    const title = (cells[0] ?? "").trim() === "" ? table.headers[0] ?? "" : cells[0]!;
+    const rows: LaidRow[] = index === 0 ? [] : [{ isHead: false, pieces: [blanks(1)] }];
+    rows.push(...wrapStyledCell(title, width).map((text): LaidRow => ({ isHead: false, pieces: [{ text, kind: "title" }] })));
+    names.forEach((name, c) => {
+      const value = cells[c + 1] ?? "";
+      if (value.trim() === "") return;
+      const said = wrapStyledCell(name, at - COLUMN_GAP);
+      const values = wrapStyledCell(value, width - at);
+      for (let k = 0; k < Math.max(said.length, values.length); k += 1)
+        rows.push({ isHead: false, pieces: [{ text: padCell(said[k] ?? "", at, "left"), kind: "name" }, { text: values[k] ?? "", kind: "cell" }] });
+    });
+    return rows;
+  });
 }
 
 /**

@@ -1,11 +1,11 @@
 // A checkpoint's state as callers read it: without `gotoRuns` and `gotoRun`, the list a thread command's goto leaves for the runner to
-// schedule the goto's nodes as extra tasks and the marker its run line carries. They are scheduling input, not state a graph holds, so no
-// read model shows them.
+// schedule the goto's nodes as extra tasks and the marker its run line carries, and without `approvalEarlierIds`, the ids an open approval
+// had before. They are the runner's own notes, not state a graph holds, so no read model shows them.
 import type { JsonValue } from "@omega/studio-protocol";
 
 export function publicCheckpointState<T extends JsonValue | undefined | null>(state: T): T {
-  if (typeof state !== "object" || state === null || Array.isArray(state) || !(Object.hasOwn(state, "gotoRuns") || Object.hasOwn(state, "gotoRun"))) return state;
-  const { gotoRuns: _list, gotoRun: _marker, ...rest } = state as Record<string, JsonValue>;
+  if (typeof state !== "object" || state === null || Array.isArray(state) || !["gotoRuns", "gotoRun", "approvalEarlierIds"].some((key) => Object.hasOwn(state, key))) return state;
+  const { gotoRuns: _list, gotoRun: _marker, approvalEarlierIds: _ids, ...rest } = state as Record<string, JsonValue>;
   return rest as T;
 }
 

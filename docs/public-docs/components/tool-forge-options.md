@@ -610,7 +610,7 @@ This is not isolation: a forged body shares your process's thread and memory, an
 
 <details><summary>Source</summary>
 
-The context, its options, its report and the JSON envelope (`packages/core/src/forged-context.ts:1-44`, `packages/core/src/forged-context.ts:190-271`), the one compile behind every in-process path (`packages/core/src/forge-compile.ts:28-58`), node's flags in the sandbox (`packages/core/src/forge-sandbox-runtime.ts:50`, `packages/core/src/forge-sandbox-runtime.ts:144`, `packages/core/src/forge-sandbox-runtime.ts:246-249`; for a team-written tool, `packages/cli/src/chat/forged-tools.ts:227`), and what a node that rejects `--no-expose-wasm` gets: the `--jitless` check, or the refusal (`packages/core/src/forge-sandbox-runtime.ts:348-410`). A team-written tool's permission model, without `--allow-child-process`, or none on an older node: `packages/cli/src/chat/forged-tools.ts:114-120`, `packages/cli/src/chat/forged-tools.ts:146-159` and, for a test, `packages/cli/src/chat/forged-tools.ts:219`. `packages/core/src/forged-tool-context.test.ts` runs a forged body through each path, and checks that a forged body lacks each name this section lists; `packages/cli/src/chat/forged-tools-confinement.test.ts` checks that a team-written tool cannot start a process.
+The context, its options, its report and the JSON envelope (`packages/core/src/forged-context.ts:1-44`, `packages/core/src/forged-context.ts:190-271`), the one compile behind every in-process path (`packages/core/src/forge-compile.ts:28-58`), node's flags in the sandbox (`packages/core/src/forge-sandbox-runtime.ts:50`, `packages/core/src/forge-sandbox-runtime.ts:156`, `packages/core/src/forge-sandbox-runtime.ts:259-262`; for a team-written tool, `packages/cli/src/chat/forged-tools.ts:241`), and what a node that rejects `--no-expose-wasm` gets: the `--jitless` check, or the refusal (`packages/core/src/forge-sandbox-runtime.ts:361-472`). A team-written tool's permission model, without `--allow-child-process`, or none on an older node: `packages/cli/src/chat/forged-tools.ts:118-124`, `packages/cli/src/chat/forged-tools.ts:152-166` and, for a test, `packages/cli/src/chat/forged-tools.ts:234`. `packages/core/src/forged-tool-context.test.ts` runs a forged body through each path, and checks that a forged body lacks each name this section lists; `packages/cli/src/chat/forged-tools-confinement.test.ts` checks that a team-written tool cannot start a process.
 
 </details>
 
@@ -936,7 +936,7 @@ What an instance learns stays in memory: pass the same instance to every run tha
 
 <details><summary>Source</summary>
 
-The options (`packages/core/src/runtime-tool-skill.ts:64-140`); outcomes, recall and the summary (`packages/core/src/runtime-tool-skill.ts:324-536`); hints from a failure and a success, and the learned values (`packages/core/src/runtime-tool-skill.ts:586-644`, `packages/core/src/runtime-tool-skill.ts:724-751`); the hint text (`packages/core/src/runtime-tool-skill.ts:809-837`). The clock and id ports (`packages/core/src/runtime-tool-skill.ts:361-362`); only the id is called (`packages/core/src/tool-skill.ts:348`, `packages/core/src/runtime-tool-skill.ts:715`). The runtime asks with the agent's `tools` list and reports each call (`packages/core/src/runtime.ts:5127-5141`, `packages/core/src/runtime.ts:9482-9495`), with the arguments as one JSON-like object of sorted, JSON-encoded names and values, `{"name":value,...}` (`packages/core/src/runtime.ts:11570-11584`). The repeat check (`packages/core/src/tool-skill.ts:259-373`).
+The options (`packages/core/src/runtime-tool-skill.ts:64-140`); outcomes, recall and the summary (`packages/core/src/runtime-tool-skill.ts:324-536`); hints from a failure and a success, and the learned values (`packages/core/src/runtime-tool-skill.ts:586-644`, `packages/core/src/runtime-tool-skill.ts:724-751`); the hint text (`packages/core/src/runtime-tool-skill.ts:809-837`). The clock and id ports (`packages/core/src/runtime-tool-skill.ts:361-362`); only the id is called (`packages/core/src/tool-skill.ts:348`, `packages/core/src/runtime-tool-skill.ts:715`). The runtime asks with the agent's `tools` list and reports each call (`packages/core/src/runtime.ts:5188-5204`, `packages/core/src/runtime.ts:9659-9672`), with the arguments as one JSON-like object of sorted, JSON-encoded names and values, `{"name":value,...}` (`packages/core/src/runtime.ts:11766-11780`). The repeat check (`packages/core/src/tool-skill.ts:259-373`).
 
 </details>
 
@@ -1246,7 +1246,7 @@ The flaky tool reaches each case in two of three runs: refused when every run mu
 
 <details><summary>Source</summary>
 
-`admitToolByEmpowerment` (`packages/core/src/capability-admission.ts:20-76`); the measurement (`packages/core/src/capability-empowerment.ts:30-137`); the governed gate, its receipt and its ledger write (`packages/core/src/harness-os/promotion/tool-admission.ts:62-392`); the forge's use of it (`packages/core/src/forge-governed-admission.ts:38-131`, `packages/core/src/runtime-tool-forge.ts:1259-1307`); the default plan (`packages/core/src/forge-probe-plan-default.ts:83-123`); the ledger (`packages/core/src/harness-os/runtime/promotion-ledger.ts:90-196`).
+`admitToolByEmpowerment` (`packages/core/src/capability-admission.ts:20-76`); the measurement (`packages/core/src/capability-empowerment.ts:30-137`); the governed gate, its receipt and its ledger write (`packages/core/src/harness-os/promotion/tool-admission.ts:62-392`); the forge's use of it (`packages/core/src/forge-governed-admission.ts:38-131`, `packages/core/src/runtime-tool-forge.ts:1259-1307`); the default plan (`packages/core/src/forge-probe-plan-default.ts:83-123`); the ledger (`packages/core/src/harness-os/runtime/promotion-ledger.ts:91-200`).
 
 </details>
 
@@ -1678,7 +1678,7 @@ next decision: use
 
 <details><summary>Source</summary>
 
-`packages/core/src/build-loop.ts:96-291`; the library and chaining (`packages/core/src/tool-composition.ts:67-105`, `packages/core/src/tool-composition.ts:202-316`, `packages/core/src/tool-composition.ts:441-684`, `packages/core/src/tool-composition.ts:755-814`); a composed tool's annotations and the checks each step goes through (`packages/core/src/attached-tool-annotations.ts:52-101`, `packages/core/src/nested-tool-call.ts:82-97`, `packages/core/src/nested-tool-call.ts:168-293`).
+`packages/core/src/build-loop.ts:96-291`; the library and chaining (`packages/core/src/tool-composition.ts:67-105`, `packages/core/src/tool-composition.ts:202-316`, `packages/core/src/tool-composition.ts:441-684`, `packages/core/src/tool-composition.ts:755-814`); a composed tool's annotations and the checks each step goes through (`packages/core/src/attached-tool-annotations.ts:52-100`, `packages/core/src/nested-tool-call.ts:83-100`, `packages/core/src/nested-tool-call.ts:171-300`).
 
 </details>
 
@@ -1735,7 +1735,7 @@ open_incident              -> forge
 
 <details><summary>Source</summary>
 
-`packages/core/src/build-loop.ts:220-291`; `packages/core/src/tool-composition.ts:629-684`, `packages/core/src/tool-composition.ts:755-814`; the suggestion is `packages/core/src/runtime.ts:9021-9051`.
+`packages/core/src/build-loop.ts:220-291`; `packages/core/src/tool-composition.ts:629-684`, `packages/core/src/tool-composition.ts:755-814`; the suggestion is `packages/core/src/runtime.ts:9194-9224`.
 
 </details>
 
@@ -1914,7 +1914,7 @@ tool_search({ names: ["open_incident"] }): {"ok":true,"query":"","count":1,"resu
 
 <details><summary>Source</summary>
 
-`packages/cli/src/chat/help-text.ts:57-61`, `packages/cli/src/chat/omega-runtime.ts:464-466`, `packages/cli/src/chat/omega-runtime.ts:1062-1108`, `packages/cli/src/chat/chat-forge-wiring.ts:325-446`, `packages/cli/src/chat/forge-surface.ts:222-231`, `packages/cli/src/code-worker-chat-runtime.ts:295-316`, `packages/cli/src/code-worker-chat-runtime.ts:461-465`, `packages/cli/src/code-worker-chat-runtime.ts:541-564`, `packages/cli/src/code-worker-tool-forge.ts:79-130`, `packages/cli/src/forge-embedder-consent.ts:53-66`, `packages/cli/src/code-worker-forged-tool-approval.ts:62-212`, `packages/cli/src/code-worker-chat-runtime.ts:1734-1738`, `packages/cli/src/code-worker-chat-runtime.ts:1750-1761`, `packages/cli/src/chat/forge-sandbox.ts:79-93`, `packages/cli/src/chat/forge-sandbox.ts:7-66`, `packages/cli/src/chat/forge-governed-wiring.ts:30-105`, `packages/cli/src/chat/tui/slash.ts:141`, `packages/cli/src/chat/forged-tools.ts:1-28`, `packages/cli/src/chat/forged-tools-store.ts:1-16`, `packages/cli/src/chat/forged-tools-store.ts:54-93`, `packages/cli/src/chat/forged-tool-tests.ts:1-123` (the budget refusal at `:147-153`).
+`packages/cli/src/chat/help-text.ts:67-71`, `packages/cli/src/chat/omega-runtime.ts:487-489`, `packages/cli/src/chat/omega-runtime.ts:1212-1258`, `packages/cli/src/chat/chat-forge-wiring.ts:322-443`, `packages/cli/src/chat/forge-surface.ts:222-231`, `packages/cli/src/code-worker-chat-runtime.ts:297-318`, `packages/cli/src/code-worker-chat-runtime.ts:463-467`, `packages/cli/src/code-worker-chat-runtime.ts:543-566`, `packages/cli/src/code-worker-tool-forge.ts:79-130`, `packages/cli/src/forge-embedder-consent.ts:54-69`, `packages/cli/src/code-worker-forged-tool-approval.ts:62-212`, `packages/cli/src/code-worker-chat-runtime.ts:1740-1744`, `packages/cli/src/code-worker-chat-runtime.ts:1756-1767`, `packages/cli/src/chat/forge-sandbox.ts:87-101`, `packages/cli/src/chat/forge-sandbox.ts:8-74`, `packages/cli/src/chat/forge-governed-wiring.ts:30-105`, `packages/cli/src/chat/tui/slash.ts:182`, `packages/cli/src/chat/forged-tools.ts:1-30`, `packages/cli/src/chat/forged-tools-store.ts:1-16`, `packages/cli/src/chat/forged-tools-store.ts:67-113`, `packages/cli/src/chat/forged-tool-tests.ts:1-123` (the budget refusal at `:147-153`).
 
 </details>
 

@@ -3,11 +3,24 @@
 // namespace: bridgeReplayCheckpointId), never by inferring the bridge's native head. Every bridge refusal or failure
 // (busy, too large, unsupported, invalid rows, transport) leaves the response as it was: no `native`, no new status.
 import { BRIDGE_ENTRY_KIND, bridgeReplayCheckpointId, type BridgeNativeThreadState, type BridgeThreadHistoryApp } from "@omega/studio-adapter-bridge";
-import type { StudioCheckpoint, StudioCheckpointState, StudioLangGraphThreadState, StudioRunView } from "@omega/studio-protocol";
+import type { JsonObject } from "@omega/core";
+import { isJsonObject, StudioProtocolError, type StudioCheckpoint, type StudioCheckpointState, type StudioLangGraphThreadState, type StudioRunView } from "@omega/studio-protocol";
 import type { StudioServerState } from "../routes/route.js";
 
 /** The most native rows one history page reads (the bridge's own bound). */
 const NATIVE_PAGE_LIMIT = 100;
+
+/**
+ * What the graph of a bridge thread holds at its checkpoint `sdk`, or in a subgraph's namespace at the newest one; undefined where it
+ * cannot be read. The values are as they are: whoever answers with them leaves the masking to the reply.
+ */
+export async function bridgeValuesAt(app: BridgeThreadHistoryApp | undefined, threadId: string, sdk: string | undefined, checkpointNs?: string): Promise<JsonObject | undefined> {
+  const history = await app?.readBridgeHistory?.(threadId, NATIVE_PAGE_LIMIT, checkpointNs);
+  if (history?.status === "busy") throw new StudioProtocolError("thread_busy", "The bridge thread is busy", 409, { threadId });
+  const rows = history?.status === "ok" ? history.checkpoints : [];
+  const values = (checkpointNs === undefined ? rows.find((row) => row.checkpoint_id === sdk) : rows[0])?.values;
+  return isJsonObject(values) ? values : undefined;
+}
 
 interface NativeThread { readonly id: string; readonly entryId: string | null }
 

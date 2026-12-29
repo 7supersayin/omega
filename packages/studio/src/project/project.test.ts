@@ -69,10 +69,11 @@ describe("Studio project loading", () => {
     expect(byId.get("nodeps")!.loadError).toEqual({
       code: "missing_dependency",
       message: 'Entry "nodeps" needs the package "@omega-fixture/not-installed", which is not installed in this project (imported from ./nodeps.mjs).',
-      hint: "Install it (for example `pnpm add @omega-fixture/not-installed` or `npm install @omega-fixture/not-installed`), then restart omega dev."
+      hint: "Install it (for example `pnpm add @omega-fixture/not-installed` or `npm install @omega-fixture/not-installed`), then save the file again or restart omega dev."
     });
     expect(byId.get("badpath")!.loadError!.message).toContain("imports ./missing-helper.mjs, which does not exist");
-    expect(byId.get("throws")!.loadError!.message).toContain("TypeError: boom at load");
+    expect(byId.get("throws")!.loadError!.message).toMatch(/^Entry "throws": importing \.\/throws\.mjs failed: TypeError(?: \(\.\/throws\.mjs:1\))?$/);
+    expect(byId.get("throws")!.loadError!.hint).toContain("run `node ./throws.mjs`");
     expect(byId.get("noexport")!.loadError!.hint).toBe("It exports `workflow`.");
     expect(byId.get("mismatch")!.loadError!.message).toBe('Entry "mismatch" is declared as a agent, but ./good.mjs#workflow is a workflow.');
     expect(loaded).toMatchObject({ name: "demo", source: "manifest", root: dir });
@@ -134,7 +135,7 @@ describe("Studio project loading", () => {
     // An unreadable env file is named as the manifest declares it; no value is (the manifest comment says so).
     expect(loaded.entries[3]!.loadError!.message).toBe("omega.studio.json env file .env.missing does not exist.");
     expect(JSON.stringify(loaded.entries.map((entry) => entry.loadError))).not.toMatch(/from-project-file|from-manifest|something-else/);
-    expect([...loaded.secretValues].sort()).toStrictEqual(["from-manifest", "from-project-file", "something-else"]);
+    expect([...loaded.secretValues].sort()).toStrictEqual(["from-manifest", "from-project-file", "from-shell", "something-else"]);
   });
 
   it("names every env value (an entry's too) to beforeImport before any entry module is imported; a throw there imports nothing", async () => {
@@ -158,7 +159,7 @@ describe("Studio project loading", () => {
   it("a manifest that is not valid JSON is named without the excerpt JSON.parse quotes (it may hold an env value)", async () => {
     const invalidEnvValue = ["sk", "unquoted", "1234567890"].join("-");
     const dir = await project({ "omega.studio.json": `{ "env": { "STUDIO_TEST_KEY": ${invalidEnvValue} }, "entries": [] }` });
-    expect(() => discoverStudioProject(dir)).toThrow(/^\.\/omega\.studio\.json is not valid JSON: JSON Unexpected character$/);
+    expect(() => discoverStudioProject(dir)).toThrow(/^\.\/omega\.studio\.json is not valid JSON: JSON Unexpected character at line 1 column 31$/);
   });
 
   it("--workflow is a one-entry project named after its workflow", async () => {
@@ -180,7 +181,7 @@ describe("Studio project loading", () => {
     expect(loaded.entries[0]?.loadError?.hint).toContain("pnpm add @future-agi/omega-core");
     expect(loaded.entries[0]?.loadError?.hint).toContain("omega init");
     expect(loaded.entries[0]?.loadError?.hint).toContain("@omega/core");
-    expect(loaded.entries[0]?.loadError?.hint).toContain("then restart omega dev.");
+    expect(loaded.entries[0]?.loadError?.hint).toContain("then save the file again or restart omega dev.");
   });
 
   it("parses dotenv files the usual way", () => {

@@ -22,7 +22,8 @@
  * that route serves the Codex model list (connect/codex-models.ts), which the picker reads from the Codex
  * CLI's own cache each time it opens. A Claude sign-in token is never used; Anthropic lists only with an
  * API key. When OPENAI_BASE_URL or ANTHROPIC_BASE_URL sends the key to another host, that provider's
- * listing is skipped rather than sending the key to a host the chat does not use.
+ * listing is skipped rather than sending the key to a host the chat does not use. So is the listing of a provider whose
+ * key the managed settings do not permit.
  *
  * "New": a model id a refresh adds to a list that source has answered before. The first answer from
  * each source is a baseline (a provider's endpoint also lists years-old ids, and the bundled snapshot is
@@ -32,21 +33,40 @@
  */
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { normalizeOpenAIBaseUrl } from "@omega/core";
+import { hasUnfilledPart } from "./configured-endpoint.js";
+import {
+  baseUrlCharacterProblem,
+  baseUrlProblem,
+  isModelHidden,
+  loadModelRegistry,
+  overlayModelsForVendor,
+} from "./model-registry-overlay.js";
 import { readProviderKeyFile } from "./key-file.js";
-import { probeLocalServer } from "./local-server-probe.js";
 import {
   MODELS_DEV_VENDOR_MAP,
   MODEL_LIST_CACHE_FILE,
   NEW_MODEL_MARK_MS,
-  VENDOR_MODEL_CAP,
   catalogModelIdsForVendor,
   loadModelsDevCatalog,
   sanitizeFirstSeen,
+  sanitizeProviderListedLimits,
   sanitizeVendorLists,
   setProviderListedModels,
+  type ProviderListedModelLimits,
   type VendorCatalog,
 } from "./models-dev.js";
 import { ollamaHostBaseUrl } from "./ollama-host.js";
+import {
+  MODEL_LIST_FETCH_TIMEOUT_MS,
+  PROVIDER_LIST_VENDORS,
+  type ProviderListVendor,
+  dataModels,
+  failureReason,
+  getJson,
+  listProviderModels,
+  modelListOffline,
+} from "./provider-model-list.js";
 import {
   OmegaConnectStore,
   connectHomeDir,
@@ -54,40 +74,14 @@ import {
   type ConnectVendor,
 } from "./store.js";
 import { VENDOR_PROFILES, anthropicBaseUrlFromEnv, vendorEnvApiKey } from "./vendor-metadata.js";
+import { companyKeyRefusal } from "../model-policy.js";
+import { onlySharedKeySet } from "../startup-fast-path.js";
 
 /** A refresh at full-screen chat launch runs at most this often (6 hours). */
 export const MODEL_LIST_REFRESH_TTL_MS = 6 * 60 * 60 * 1000;
 
-/** Each provider request gives up after this long, so a hung endpoint never holds a refresh. */
-export const MODEL_LIST_FETCH_TIMEOUT_MS = 6000;
-
-/** The providers whose own model-listing endpoint a refresh asks. */
-export const PROVIDER_LIST_VENDORS = [
-  "openai",
-  "openrouter",
-  "google",
-  "anthropic",
-  "ollama",
-] as const;
-export type ProviderListVendor = (typeof PROVIDER_LIST_VENDORS)[number];
-
 /** One source a refresh asks: models.dev or a provider's own endpoint. */
 export type ModelListSource = "models.dev" | ProviderListVendor;
-
-/** The listing endpoints (the Ollama address comes from OLLAMA_HOST; see local-server-probe.ts). */
-export const PROVIDER_MODEL_LIST_URLS = {
-  openai: "https://api.openai.com/v1/models",
-  openrouter: "https://openrouter.ai/api/v1/models",
-  google: "https://generativelanguage.googleapis.com/v1beta/models",
-  anthropic: "https://api.anthropic.com/v1/models",
-} as const;
-
-/** How many pages a paginated listing (Gemini, Anthropic) may take before it stops. */
-const MAX_LIST_PAGES = 5;
-
-/** OpenAI ids that are not chat models (embeddings, speech, images, moderation, legacy completions). */
-const OPENAI_NON_CHAT_RE =
-  /(?:embedding|moderation|whisper|transcribe|tts|dall-e|gpt-image|chatgpt-image|sora|realtime|babbage|davinci)/iu;
 
 /** What one source did in a refresh. `reason` is an HTTP status, a timeout or why it was skipped: never a body or a key. */
 export interface ModelListSourceResult {
@@ -111,6 +105,7 @@ export interface ModelListRefreshResult {
   /** Model ids this refresh added, per vendor (only from sources that had answered before). */
   readonly added: Readonly<Partial<Record<ConnectVendor, readonly string[]>>>;
   readonly addedCount: number;
+  readonly custom?: readonly { readonly id: string; readonly loaded?: number; readonly added?: number; readonly error?: string }[];
   readonly sources: readonly ModelListSourceResult[];
   /** When the lists in use were last checked against the network (ms epoch), if ever. */
   readonly checkedAt?: number;
@@ -141,16 +136,13 @@ interface ModelListCache {
   readonly checkedAt: number;
   /** The last list each provider's endpoint returned. A failed provider keeps its previous entry. */
   readonly providers: Partial<Record<ConnectVendor, readonly string[]>>;
+  /** Context/output limits the provider reported for each model, when its listing includes them. */
+  readonly limits: ProviderListedModelLimits;
   /** Sources that have answered at least once (their next answer can mark models new). */
   readonly baselined: readonly ModelListSource[];
   /** When a refresh first added each id, per vendor; entries older than the mark window are dropped. */
   readonly firstSeen: Partial<Record<ConnectVendor, Readonly<Record<string, number>>>>;
 }
-
-/** Whether a provider answered, and with which ids. */
-type Settled =
-  | { readonly ok: true; readonly models: readonly string[] }
-  | { readonly ok: false; readonly reason: string };
 
 /** Whether a source answered, and how many ids it listed. */
 type SourceOutcome =
@@ -164,14 +156,6 @@ type ListingPlan =
 
 /** Refreshes run one at a time, so a manual refresh never races the launch refresh's cache write. */
 let queue: Promise<unknown> = Promise.resolve();
-
-/**
- * True when OMEGA_OFFLINE=1 or OMEGA_MODELS_DEV_REFRESH=0: no model-list request of any kind, the same
- * switches the models.dev catalog has always honored.
- */
-export function modelListOffline(env: NodeJS.ProcessEnv): boolean {
-  return env.OMEGA_OFFLINE === "1" || env.OMEGA_MODELS_DEV_REFRESH === "0";
-}
 
 /**
  * Refresh the model list, or load the cached one when no request is due. NEVER throws; a total failure
@@ -198,7 +182,7 @@ async function runRefresh(options: RefreshModelListOptions): Promise<ModelListRe
   // Land what is already on disk first (no network): the models.dev cache and the provider lists. This
   // is also the "before" list a refresh compares against.
   await loadModelsDevCatalog({ env, cacheDir: dir, fetch: cacheOnlyFetch });
-  setProviderListedModels(cache?.providers ?? {}, firstSeen);
+  setProviderListedModels(cache?.providers ?? {}, firstSeen, cache?.limits ?? {});
 
   if (modelListOffline(env)) {
     return { status: "offline", added: {}, addedCount: 0, sources: [], ...checked(cache) };
@@ -227,7 +211,10 @@ async function runRefresh(options: RefreshModelListOptions): Promise<ModelListRe
 
   const plans = await planProviderListings(env, dir, trigger);
   // Every source in parallel; each settles on its own and none can reject (both callees never throw).
-  const [modelsDev, providerResults] = await Promise.all([
+  const [custom, modelsDev, providerResults] = await Promise.all([
+    trigger === "manual"
+      ? refreshAllCustomProviders(env, fetchImpl, timeoutMs)
+      : [],
     refreshModelsDev(env, dir, fetchImpl),
     Promise.all(
       plans.map(async ({ vendor, plan }) => ({
@@ -244,6 +231,7 @@ async function runRefresh(options: RefreshModelListOptions): Promise<ModelListRe
   const providers: Partial<Record<ConnectVendor, readonly string[]>> = {
     ...(cache?.providers ?? {}),
   };
+  const limits: ProviderListedModelLimits = { ...(cache?.limits ?? {}) };
   const sources: ModelListSourceResult[] = [];
   const baselined = new Set(baselinedBefore);
   sources.push(sourceResult("models.dev", modelsDev.outcome, baselinedBefore));
@@ -264,10 +252,11 @@ async function runRefresh(options: RefreshModelListOptions): Promise<ModelListRe
     );
     if (settled.ok) {
       providers[vendor] = settled.models;
+      if (settled.limits !== undefined) limits[vendor] = settled.limits;
       baselined.add(vendor);
     }
   }
-  setProviderListedModels(providers, firstSeen);
+  setProviderListedModels(providers, firstSeen, limits);
 
   // "New": in the list now, not before, and named by a source that had answered before.
   const stamp = now();
@@ -295,17 +284,18 @@ async function runRefresh(options: RefreshModelListOptions): Promise<ModelListRe
       ...Object.fromEntries(fresh.map((id) => [id, stamp])),
     };
   }
-  setProviderListedModels(providers, nextFirstSeen);
+  setProviderListedModels(providers, nextFirstSeen, limits);
 
-  const anyOk = sources.some((source) => source.status === "ok");
+  const anyOk = custom.some(entry => !entry.error) || sources.some((source) => source.status === "ok");
   await writeModelListCache(dir, {
     version: 1,
     checkedAt: stamp,
     providers,
+    limits,
     baselined: [...baselined].sort(),
     firstSeen: nextFirstSeen,
   });
-  return { status: anyOk ? "refreshed" : "failed", added, addedCount, sources, checkedAt: stamp };
+  return { status: anyOk ? "refreshed" : "failed", added, addedCount, sources, ...(custom.length ? { custom } : {}), checkedAt: stamp };
 }
 
 /** Load the cached lists into memory without any request (for `omega models` and tests). Never throws. */
@@ -323,6 +313,7 @@ export async function loadCachedModelList(
     setProviderListedModels(
       cache?.providers ?? {},
       pruneFirstSeen(cache?.firstSeen ?? {}, (options.now ?? Date.now)()),
+      cache?.limits ?? {},
     );
   } catch {
     // the catalog alone stands
@@ -389,16 +380,20 @@ async function planProviderListings(
   dir: string,
   trigger: "startup" | "manual",
 ): Promise<readonly { readonly vendor: ProviderListVendor; readonly plan: ListingPlan }[]> {
-  let config: ConnectConfig | undefined;
-  try {
-    config = await new OmegaConnectStore({ env, dir }).load();
-  } catch {
+  const homes = dir === connectHomeDir(env) ? keyHomes(env) : { own: dir, base: dir, profile: "" };
+  const configs = new Map<string, ConnectConfig | undefined>();
+  for (const home of new Set([homes.own, homes.base])) {
     // An unreadable store (loose permissions, malformed) lists nothing from it; env keys and key files still count.
+    configs.set(home, await new OmegaConnectStore({ env, dir: home }).load().catch(() => undefined));
   }
   const out: { vendor: ProviderListVendor; plan: ListingPlan }[] = [];
   for (const vendor of PROVIDER_LIST_VENDORS) {
-    const plan = await planProviderListing(vendor, env, dir, config, trigger);
-    if (plan.kind !== "absent") out.push({ vendor, plan });
+    const home = keyHomeOf(vendor, homes); // the key that a chat sends to this provider asks for its list too
+    const plan = await planProviderListing(vendor, env, home, configs.get(home), trigger);
+    const reason =
+      plan.kind === "list" && plan.key !== undefined ? companyKeyRefusal(env, vendor) : undefined;
+    if (reason !== undefined) out.push({ vendor, plan: { kind: "skip", reason } });
+    else if (plan.kind !== "absent") out.push({ vendor, plan });
   }
   return out;
 }
@@ -411,10 +406,10 @@ async function planProviderListing(
   trigger: "startup" | "manual",
 ): Promise<ListingPlan> {
   const stored = config?.credentials[vendor];
-  if (vendor === "ollama") {
-    // Keyless and local: asked when configured (a stored entry or OLLAMA_HOST), and on every manual refresh.
-    // A manual refresh also asks an unconfigured local server, and says nothing when none is running.
-    if (stored !== undefined || ollamaHostBaseUrl(env) !== undefined) return { kind: "list" };
+  if (vendor === "ollama" || vendor === "lmstudio") {
+    // Keyless and local: ask when configured, and on every manual refresh so a newly started local
+    // server can teach Omega its installed models and context limits.
+    if (stored !== undefined || (vendor === "ollama" && ollamaHostBaseUrl(env) !== undefined)) return { kind: "list" };
     return trigger === "manual" ? { kind: "list", optional: true } : { kind: "absent" };
   }
   const fileKey = async (): Promise<string | undefined> =>
@@ -460,183 +455,14 @@ async function planProviderListing(
       ? { kind: "skip", reason: "a Claude sign-in token is never used; add an Anthropic API key" }
       : { kind: "list", key };
   }
-  const key = vendorEnvApiKey(vendor, env)?.value ?? (await fileKey()) ?? storedKey;
-  return key !== undefined ? { kind: "list", key } : { kind: "absent" };
-}
-
-/** Ask one provider's endpoint for its model ids. Never throws. */
-export async function listProviderModels(
-  vendor: ProviderListVendor,
-  key: string | undefined,
-  env: NodeJS.ProcessEnv,
-  fetchImpl: typeof fetch,
-  timeoutMs: number = MODEL_LIST_FETCH_TIMEOUT_MS,
-): Promise<Settled> {
-  try {
-    switch (vendor) {
-      case "ollama": {
-        const probe = await probeLocalServer("ollama", {
-          env,
-          fetch: fetchImpl,
-          timeoutMs: Math.min(timeoutMs, 2000),
-        });
-        if (!probe.running) return { ok: false, reason: "not running" };
-        if (!probe.listed) {
-          const status = Object.hasOwn(probe, "status") ? probe.status : undefined;
-          const reason = status !== undefined ? `HTTP ${status}` : "unreadable answer";
-          return { ok: false, reason };
-        }
-        return { ok: true, models: capped(probe.models) };
-      }
-      case "openrouter": {
-        const body = await getJson(fetchImpl, PROVIDER_MODEL_LIST_URLS.openrouter, {}, timeoutMs);
-        return body.ok ? idsFrom(dataIds(body.value)) : body;
-      }
-      case "openai": {
-        if (key === undefined) return { ok: false, reason: "no API key" };
-        const body = await getJson(
-          fetchImpl,
-          PROVIDER_MODEL_LIST_URLS.openai,
-          { authorization: `Bearer ${key}` },
-          timeoutMs,
-        );
-        return body.ok
-          ? idsFrom(dataIds(body.value)?.filter((id) => !OPENAI_NON_CHAT_RE.test(id)))
-          : body;
-      }
-      case "google": {
-        if (key === undefined) return { ok: false, reason: "no API key" };
-        const ids: string[] = [];
-        let pageToken: string | undefined;
-        for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
-          const url = `${PROVIDER_MODEL_LIST_URLS.google}?pageSize=1000${pageToken !== undefined ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
-          const body = await getJson(fetchImpl, url, { "x-goog-api-key": key }, timeoutMs);
-          if (!body.ok) return body;
-          const parsed = geminiPage(body.value);
-          if (parsed === undefined) return { ok: false, reason: "unreadable answer" };
-          ids.push(...parsed.ids);
-          pageToken = parsed.nextPageToken;
-          if (pageToken === undefined) break;
-        }
-        return idsFrom(ids);
-      }
-      case "anthropic": {
-        if (key === undefined) return { ok: false, reason: "no API key" };
-        const ids: string[] = [];
-        let afterId: string | undefined;
-        for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
-          const url = `${PROVIDER_MODEL_LIST_URLS.anthropic}?limit=1000${afterId !== undefined ? `&after_id=${encodeURIComponent(afterId)}` : ""}`;
-          const body = await getJson(
-            fetchImpl,
-            url,
-            { "x-api-key": key, "anthropic-version": "2023-06-01" },
-            timeoutMs,
-          );
-          if (!body.ok) return body;
-          const pageIds = dataIds(body.value);
-          if (pageIds === undefined) return { ok: false, reason: "unreadable answer" };
-          ids.push(...pageIds);
-          const record = body.value as { has_more?: unknown; last_id?: unknown };
-          afterId =
-            record.has_more === true && typeof record.last_id === "string"
-              ? record.last_id
-              : undefined;
-          if (afterId === undefined) break;
-        }
-        return idsFrom(ids);
-      }
-    }
-  } catch (error) {
-    return { ok: false, reason: failureReason(error) };
-  }
-}
-
-/** GET a JSON body with a timeout, refusing redirects (a key never follows one to another host). */
-async function getJson(
-  fetchImpl: typeof fetch,
-  url: string,
-  headers: Readonly<Record<string, string>>,
-  timeoutMs: number,
-): Promise<
-  { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly reason: string }
-> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(url, {
-      method: "GET",
-      headers: { accept: "application/json", ...headers },
-      redirect: "error",
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      return { ok: false, reason: `HTTP ${response.status}` };
-    }
-    try {
-      return { ok: true, value: (await response.json()) as unknown };
-    } catch {
-      return { ok: false, reason: "unreadable answer" };
-    }
-  } catch (error) {
-    return { ok: false, reason: controller.signal.aborted ? "timed out" : failureReason(error) };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** `data[].id` of an OpenAI-style list body, or undefined when the body is not one. */
-function dataIds(body: unknown): readonly string[] | undefined {
-  const data =
-    body !== null && typeof body === "object" ? (body as { data?: unknown }).data : undefined;
-  if (!Array.isArray(data)) return undefined;
-  return data.flatMap((row) => {
-    const id = row !== null && typeof row === "object" ? (row as { id?: unknown }).id : undefined;
-    return typeof id === "string" && id.trim().length > 0 ? [id.trim()] : [];
-  });
-}
-
-/** One page of Gemini's models.list: the ids that generate content (`models/` stripped), and the next page token. */
-function geminiPage(
-  body: unknown,
-): { readonly ids: readonly string[]; readonly nextPageToken?: string } | undefined {
-  if (body === null || typeof body !== "object") return undefined;
-  const record = body as { models?: unknown; nextPageToken?: unknown };
-  if (record.models !== undefined && !Array.isArray(record.models)) return undefined;
-  const ids = (Array.isArray(record.models) ? record.models : []).flatMap((row) => {
-    if (row === null || typeof row !== "object") return [];
-    const entry = row as { name?: unknown; supportedGenerationMethods?: unknown };
-    const methods = Array.isArray(entry.supportedGenerationMethods)
-      ? entry.supportedGenerationMethods
-      : undefined;
-    if (methods !== undefined && !methods.includes("generateContent")) return [];
-    return typeof entry.name === "string" && entry.name.trim().length > 0
-      ? [entry.name.trim().replace(/^models\//u, "")]
-      : [];
-  });
-  const next =
-    typeof record.nextPageToken === "string" && record.nextPageToken.length > 0
-      ? record.nextPageToken
-      : undefined;
-  return next !== undefined ? { ids, nextPageToken: next } : { ids };
-}
-
-/** Sorted (the HTTP endpoints return no useful order), deduplicated and capped like the catalog. */
-function idsFrom(ids: readonly string[] | undefined): Settled {
-  return ids === undefined
-    ? { ok: false, reason: "unreadable answer" }
-    : { ok: true, models: capped([...ids].sort()) };
-}
-
-/** Model ids deduplicated, in order, at most {@link VENDOR_MODEL_CAP} of them (whole ids, never a cut string). */
-function capped(ids: readonly string[]): readonly string[] {
-  return [...new Set(ids)].slice(0, VENDOR_MODEL_CAP);
-}
-
-/** A short, value-free reason for a failed request (never the error message, which may echo a URL). */
-function failureReason(error: unknown): string {
-  const name =
-    error !== null && typeof error === "object" ? (error as { name?: unknown }).name : undefined;
-  return name === "TimeoutError" || name === "AbortError" ? "timed out" : "network error";
+  const fromEnv = vendorEnvApiKey(vendor, env);
+  const key = (fromEnv?.shared === true ? undefined : fromEnv?.value) ?? (await fileKey()) ?? storedKey;
+  if (key !== undefined) return { kind: "list", key };
+  // GOOGLE_API_KEY may be for another service: sent only when asked, and when nothing else is connected.
+  if (fromEnv === undefined || trigger !== "manual") return { kind: "absent" };
+  if (onlySharedKeySet(env)) return { kind: "list", key: fromEnv.value };
+  const own = VENDOR_PROFILES[vendor].apiKeyEnv;
+  return { kind: "skip", reason: `${fromEnv.envVar} may be for another service; set ${own} to include it` };
 }
 
 function sourceResult(
@@ -684,6 +510,89 @@ function pruneFirstSeen(
 
 const SOURCES: readonly ModelListSource[] = ["models.dev", ...PROVIDER_LIST_VENDORS];
 
+/** Refresh a single custom provider defined in providers.json, enforcing URL policy and overlay/hide merging. */
+export async function refreshFileCustomProvider(
+  def: import("../chat/custom-providers/types.js").CustomProviderDef,
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+  options?: { readonly explicit?: boolean },
+): Promise<{ readonly id: string; readonly loaded?: number; readonly added?: number; readonly error?: string } | undefined> {
+  const explicit = options?.explicit === true;
+  const baseUrl = def.baseUrl;
+  if (baseUrl === undefined || hasUnfilledPart(baseUrl)) {
+    return explicit ? { id: def.id, error: `Not refreshing ${def.id}: its baseUrl is missing or incomplete.` } : undefined;
+  }
+  const key = def.keyless === true ? undefined : env[def.apiKeyEnv]?.trim();
+  if (def.keyless !== true && !key) {
+    return explicit ? { id: def.id, error: `Not refreshing ${def.id}: $${def.apiKeyEnv} is not set.` } : undefined;
+  }
+  const refusal = companyKeyRefusal(env, def.id, { address: baseUrl, added: true });
+  if (refusal !== undefined) return { id: def.id, error: `Not refreshing ${def.id}: ${refusal}` };
+  // Enforce the HTTPS-or-loopback policy before sending credentials to any custom provider endpoint.
+  const urlRefusal = baseUrlCharacterProblem(baseUrl) ?? baseUrlProblem(baseUrl);
+  if (urlRefusal !== undefined) return { id: def.id, error: `Not refreshing ${def.id}: ${urlRefusal}` };
+  const trimmed = baseUrl.replace(/\/+$/u, "");
+  const url =
+    def.kind === "anthropic"
+      ? `${trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`}/models?limit=1000`
+      : `${normalizeOpenAIBaseUrl(baseUrl)}/models`;
+  const headers: Record<string, string> =
+    def.kind === "anthropic"
+      ? { ...(key ? { "x-api-key": key } : {}), "anthropic-version": "2023-06-01" }
+      : key
+        ? { authorization: `Bearer ${key}` }
+        : {};
+  const body = await getJson(fetchImpl, url, headers, timeoutMs);
+  if (!body.ok) {
+    return { id: def.id, error: `Could not refresh ${def.id} (${body.reason}); kept its previous list.` };
+  }
+  const rows = dataModels(body.value);
+  if (rows === undefined) {
+    return { id: def.id, error: `Could not refresh ${def.id} (unreadable answer); kept its previous list.` };
+  }
+  const { rememberModelsOfAccount, rememberedModelsOfAccount } = await import("../chat/tui/model-catalog.js");
+  const registry = loadModelRegistry({ env });
+  const overlayIds = overlayModelsForVendor(def.id, registry).map((model) => model.id);
+  const hasHides = registry.hide.length > 0 || registry.models.some((model) => model.hidden === true);
+  const visible = (ids: readonly string[]): readonly string[] =>
+    hasHides ? ids.filter((id) => !isModelHidden(def.id, id, registry)) : ids;
+  const discovered = rows.map((row) => row.id);
+  const previous = new Set([
+    def.defaultModel,
+    ...def.models,
+    ...overlayIds,
+    ...(rememberedModelsOfAccount(def.id) ?? []),
+  ]);
+  const added = visible(discovered).filter((id) => !previous.has(id)).length;
+  const merged = visible(
+    [...new Set([...discovered, def.defaultModel, ...def.models, ...overlayIds])].filter((id) => id.length > 0),
+  );
+  rememberModelsOfAccount(def.id, merged);
+  return { id: def.id, loaded: discovered.length, added };
+}
+
+/** Refresh connected custom providers: authoritative providers.json first, then non-shadowed models.json entries. */
+async function refreshAllCustomProviders(
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<readonly { readonly id: string; readonly loaded?: number; readonly added?: number; readonly error?: string }[]> {
+  const { loadCustomProviders: loadCustomProvidersFile } = await import("../chat/custom-providers/load.js");
+  const allFileProviders = loadCustomProvidersFile(env);
+  // providers.json wins over same-ID entries in models.json (matching custom-providers/with-overlay.ts).
+  const shadowedIds = new Set(allFileProviders.map((def) => def.id.toLowerCase()));
+  const fileResults = await Promise.all(
+    allFileProviders.map((def) => refreshFileCustomProvider(def, env, fetchImpl, timeoutMs)),
+  );
+  const overlayResults = await import("../models-registry-command.js")
+    .then(({ refreshCustomModelProviders }) =>
+      refreshCustomModelProviders({ env, fetch: fetchImpl, timeoutMs }, undefined, shadowedIds),
+    )
+    .catch(() => [{ id: "custom", error: "Check models.json and try again." }]);
+  return [...fileResults.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined), ...overlayResults];
+}
+
 async function readModelListCache(dir: string): Promise<ModelListCache | undefined> {
   try {
     const parsed = JSON.parse(
@@ -695,6 +604,7 @@ async function readModelListCache(dir: string): Promise<ModelListCache | undefin
       version: 1,
       checkedAt: parsed.checkedAt,
       providers: sanitizeVendorLists(parsed.providers),
+      limits: sanitizeProviderListedLimits(parsed.limits),
       baselined: Array.isArray(parsed.baselined)
         ? SOURCES.filter((source) => (parsed.baselined as unknown[]).includes(source))
         : [],
@@ -745,6 +655,7 @@ export function formatModelListRefresh(result: ModelListRefreshResult): string {
         : "model list updated: +0 new",
     );
   }
+  for (const item of result.custom ?? []) lines.push(item.error ?? `Loaded ${item.loaded} models from ${item.id}`);
   const parts = result.sources.map((source) => {
     if (source.status === "ok") return `${source.source} ok`;
     if (source.status === "skipped")
@@ -763,30 +674,4 @@ export function formatModelListRefresh(result: ModelListRefreshResult): string {
   return lines.join("\n");
 }
 
-/** `omega models refresh [--json]`: refresh now and print the result. Exit 0, 1 when every source failed, 2 on a usage error. */
-export async function modelsRefreshCommand(
-  args: readonly string[],
-  io: {
-    readonly stdout?: { write(chunk: string): void };
-    readonly stderr?: { write(chunk: string): void };
-    readonly env?: Readonly<Record<string, string | undefined>>;
-  } = {},
-): Promise<number> {
-  const unknown = args.filter((arg) => arg !== "--json");
-  if (unknown.length > 0) {
-    (io.stderr ?? process.stderr).write(
-      `omega models refresh: unknown argument ${unknown[0]}. Usage: omega models refresh [--json]\n`,
-    );
-    return 2;
-  }
-  const result = await refreshModelList({
-    trigger: "manual",
-    ...(io.env !== undefined ? { env: io.env as NodeJS.ProcessEnv } : {}),
-  });
-  (io.stdout ?? process.stdout).write(
-    args.includes("--json")
-      ? `${JSON.stringify(result, null, 2)}\n`
-      : `${formatModelListRefresh(result)}\n`,
-  );
-  return result.status === "failed" ? 1 : 0;
-}
+import { keyHomeOf, keyHomes } from "../chat/key-homes.js";

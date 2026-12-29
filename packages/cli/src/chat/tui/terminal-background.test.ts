@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -19,7 +20,7 @@ import {
   resolveTerminalBackground,
   shouldQueryTerminalBackground,
   terminalProfileKey,
-  typeaheadFromQueryBuffer,
+  typedDuringQuery,
   type TerminalBackground,
   type TerminalBackgroundIo,
 } from "./terminal-background.js";
@@ -32,7 +33,10 @@ import {
   neutralTuiTheme,
   resolveTuiTheme,
   setAutoThemeBackground,
+  readableOnThisTerminal as drawn,
 } from "./theme.js";
+import { surfacesOn } from "./readable-palette.js";
+import { USUAL_PAGE } from "./theme-tokens.js";
 
 /** A scriptable tty: replies with `reply` after each write of the OSC-11 query (sync by default). */
 function fakeIo(reply: string | undefined, options: { isTTY?: boolean; chunks?: readonly string[] } = {}) {
@@ -248,20 +252,19 @@ describe("`auto` theme resolves truthfully from the registered background (W2-11
   afterEach(() => setAutoThemeBackground(undefined));
 
   it("light background → the light palette; dark → the default palette; undetected → the neutral palette (X02)", () => {
-    expect(resolveTuiTheme("auto")).toBe(neutralTuiTheme); // nothing registered yet
+    expect(resolveTuiTheme("auto")).toBe(drawn(neutralTuiTheme)); // nothing registered yet
     setAutoThemeBackground("light");
-    expect(resolveTuiTheme("auto")).toBe(lightTuiTheme);
+    expect(resolveTuiTheme("auto")).toBe(drawn(lightTuiTheme));
     expect(detectedAutoThemeBackground()).toBe("light");
     setAutoThemeBackground("dark");
-    expect(resolveTuiTheme("auto")).toBe(defaultTuiTheme);
+    expect(resolveTuiTheme("auto")).toBe(drawn(defaultTuiTheme));
   });
-  it("only `auto` changes palette with the detection — an explicit pick keeps its hues and loses only a fill drawn for the other ground", () => {
+  it("only `auto` changes palette with the detection — an explicit pick keeps its hues, in a lightness that reads, and loses a fill drawn for the other ground", () => {
     setAutoThemeBackground("light");
-    expect(resolveTuiTheme("dark").accent).toBe(defaultTuiTheme.accent);
-    expect(resolveTuiTheme("dark").muted).toBe(defaultTuiTheme.muted);
+    expect(resolveTuiTheme("dark")).toBe(drawn(defaultTuiTheme)); // the same blue and greys, dark enough for a light window
     expect(resolveTuiTheme("dark").panel).toBeUndefined();
     expect(resolveTuiTheme("color")).toBe(resolveTuiTheme("dark"));
-    expect(resolveTuiTheme("light")).toBe(lightTuiTheme);
+    expect(resolveTuiTheme("light")).toBe(drawn(lightTuiTheme));
   });
 });
 
@@ -294,6 +297,34 @@ describe("X12 — the DA1 sentinel bounds the OSC-11 query (ROB-07)", () => {
   it("on the timeout, an OSC 11 answer already received is kept (the DA1 reply was slower)", async () => {
     const { io } = fakeIo(WHITE);
     await expect(queryTerminalBackground(io, 20)).resolves.toMatchObject({ background: "light" });
+  });
+  it("an answer that came while the process was busy past the bound is read, not taken for a silent terminal", async () => {
+    // A real socket: the answer comes as input, which the event loop reads after the timers that became due meanwhile.
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const far = new Promise<Socket>((resolve) => server.once("connection", resolve));
+    const input = connect((server.address() as AddressInfo).port, "127.0.0.1");
+    await new Promise<void>((resolve) => input.once("connect", resolve));
+    const terminal = await far;
+    try {
+      const io: TerminalBackgroundIo = {
+        isTTY: true,
+        write: () => {
+          terminal.write(WHITE + DA1_REPLY);
+          for (const until = performance.now() + 100; performance.now() < until; ); // a start that keeps the process busy
+        },
+        subscribe: (listener) => {
+          const onData = (chunk: Buffer): void => listener(chunk.toString("latin1"));
+          input.on("data", onData);
+          return () => input.off("data", onData);
+        },
+      };
+      await expect(queryTerminalBackground(io, 5)).resolves.toMatchObject({ background: "light" });
+    } finally {
+      input.destroy();
+      terminal.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
   it("findDa1Response finds a complete DA1 reply and nothing else", () => {
     expect(findDa1Response(`${WHITE}${DA1_REPLY}`)).toBe(WHITE.length);
@@ -348,7 +379,7 @@ describe("TERM=dumb or a stream that is not a terminal never asks and never wait
   function launchStreams(stdinTTY: boolean, stdoutTTY: boolean) {
     const writes: string[] = [];
     const stdin = Object.assign(new EventEmitter(), {
-      isTTY: stdinTTY, isRaw: false, setRawMode: () => stdin, pause: () => stdin,
+      isTTY: stdinTTY, isRaw: false, setRawMode: () => stdin, resume: () => stdin, pause: () => stdin,
     });
     const stdout = { isTTY: stdoutTTY, write: (data: string) => { writes.push(data); return true; } };
     return { stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream, writes };
@@ -416,7 +447,7 @@ describe("ruling 272 — an explicitly chosen theme wins whether or not detectio
   ) {
     vi.useFakeTimers();
     const writes: string[] = [];
-    const stdin = Object.assign(new EventEmitter(), { isTTY: true, isRaw: false, setRawMode: () => stdin, pause: () => stdin });
+    const stdin = Object.assign(new EventEmitter(), { isTTY: true, isRaw: false, setRawMode: () => stdin, resume: () => stdin, pause: () => stdin });
     const stdout = {
       isTTY: true,
       write: (data: string) => {
@@ -442,28 +473,28 @@ describe("ruling 272 — an explicitly chosen theme wins whether or not detectio
     ["a terminal that answers nothing", { TERM: "xterm-256color" }, 1],
     ["TERM=dumb, which is never asked", { TERM: "dumb" }, 0],
   ])("%s: nothing is registered, and a saved dark, light or forge theme is drawn in full, card fill included", async (_label, env, queries) => {
-    for (const [saved, palette, fill] of [["dark", defaultTuiTheme, "#171717"], ["color", defaultTuiTheme, "#171717"], ["light", lightTuiTheme, "#f7f7f7"],
+    for (const [saved, palette, fill] of [["dark", defaultTuiTheme, surfacesOn(USUAL_PAGE.dark, "dark").surface], ["color", defaultTuiTheme, surfacesOn(USUAL_PAGE.dark, "dark").surface], ["light", lightTuiTheme, surfacesOn(USUAL_PAGE.light, "light").surface],
       ["forge", forgeTuiTheme, "#1a1612"]] as const) { // forge: its dark version unless the background is known to be light
       const { resolved, writes } = await launchRegisters(env as NodeJS.ProcessEnv, saved, undefined);
       expect(writes.filter((w) => w.includes(OSC11_QUERY)), saved).toHaveLength(queries);
       expect(resolved.source, saved).toBe("default");
       expect(detectedAutoThemeBackground(), saved).toBeUndefined();
-      expect(resolveTuiTheme(saved), saved).toBe(palette); // was the panel-less copy
+      expect(resolveTuiTheme(saved), saved).toBe(drawn(palette)); // was the panel-less copy
       expect(resolveTuiTheme(saved).panel, saved).toBe(fill);
     }
   });
   it("control: with no theme chosen and no answer, `auto` keeps the neutral fallback, with no fill", async () => {
     for (const env of [{ TERM: "xterm-256color" }, { TERM: "dumb" }]) {
       await launchRegisters(env as NodeJS.ProcessEnv, undefined, undefined);
-      expect(resolveTuiTheme("auto"), env.TERM).toBe(neutralTuiTheme);
+      expect(resolveTuiTheme("auto"), env.TERM).toBe(drawn(neutralTuiTheme));
       expect(resolveTuiTheme("auto").panel, env.TERM).toBeUndefined();
     }
   });
   it("control: with no theme chosen, a light or dark answer chooses the palette, as before", async () => {
     await launchRegisters({ TERM: "xterm-256color" }, undefined, "\x1b]11;rgb:ffff/ffff/ffff\x1b\\");
-    expect(resolveTuiTheme("auto")).toBe(lightTuiTheme);
+    expect(resolveTuiTheme("auto")).toBe(drawn(lightTuiTheme));
     await launchRegisters({ TERM: "xterm-256color" }, undefined, "\x1b]11;rgb:0000/0000/0000\x1b\\");
-    expect(resolveTuiTheme("auto")).toBe(defaultTuiTheme);
+    expect(resolveTuiTheme("auto")).toBe(drawn(defaultTuiTheme));
   });
   // The docs say "drawn in full when nothing says which background the terminal has", not "when the terminal does not
   // answer": COLORFGBG, an earlier measurement for this terminal and OMEGA_TUI_BACKGROUND still name the background.
@@ -478,19 +509,19 @@ describe("ruling 272 — an explicitly chosen theme wins whether or not detectio
     expect(writes.filter((w) => w.includes(OSC11_QUERY))).toHaveLength(queries);
     expect(resolved).toEqual({ background: "light", source });
     expect(detectedAutoThemeBackground()).toBe("light");
-    const { panel: _fill, ...darkHues } = defaultTuiTheme;
-    expect(resolveTuiTheme("dark")).toStrictEqual(darkHues); // its hues, no fill: a dark fill would hide the dark text
+    expect(resolveTuiTheme("dark")).toBe(drawn(defaultTuiTheme)); // its hues, no fill: a dark fill would hide the dark text
+    expect(resolveTuiTheme("dark").panel).toBeUndefined();
     expect(resolveTuiTheme("nebula").panel).toBeUndefined();
-    expect(resolveTuiTheme("forge")).toBe(forgeLightTuiTheme); // detection still switches forge
-    expect(resolveTuiTheme("light")).toBe(lightTuiTheme); // a theme drawn for this ground is drawn in full
+    expect(resolveTuiTheme("forge")).toBe(drawn(forgeLightTuiTheme)); // detection still switches forge
+    expect(resolveTuiTheme("light")).toBe(drawn(lightTuiTheme)); // a theme drawn for this ground is drawn in full
   });
   it("the terminal answers nothing, but COLORFGBG says dark: a chosen light theme leaves out its fill, and forge is the dark forge in full", async () => {
     const { resolved } = await launchRegisters({ TERM: "xterm-256color", COLORFGBG: "15;0" }, "light", undefined);
     expect(resolved).toEqual({ background: "dark", source: "colorfgbg" });
-    const { panel: _fill, ...lightHues } = lightTuiTheme;
-    expect(resolveTuiTheme("light")).toStrictEqual(lightHues);
-    expect(resolveTuiTheme("forge")).toBe(forgeTuiTheme);
-    expect(resolveTuiTheme("dark")).toBe(defaultTuiTheme);
+    expect(resolveTuiTheme("light")).toBe(drawn(lightTuiTheme));
+    expect(resolveTuiTheme("light").panel).toBeUndefined();
+    expect(resolveTuiTheme("forge")).toBe(drawn(forgeTuiTheme));
+    expect(resolveTuiTheme("dark")).toBe(drawn(defaultTuiTheme));
   });
   it("NO_COLOR still never asks, whatever theme is saved (the App then opens plain)", async () => {
     const { writes } = await launchRegisters({ TERM: "xterm-256color", NO_COLOR: "1" }, "dark", "\x1b]11;rgb:ffff/ffff/ffff\x1b\\");
@@ -516,6 +547,7 @@ describe("nodeTerminalBackgroundIo (adapter surface)", () => {
       isTTY: true, isRaw,
       setRawMode(mode: boolean) { modes.push(mode); stdin.isRaw = mode; return stdin; },
       pause() { paused = true; return stdin; },
+      resume() { paused = false; return stdin; },
     });
     return { stdin, modes, paused: () => paused };
   };
@@ -531,6 +563,13 @@ describe("nodeTerminalBackgroundIo (adapter surface)", () => {
     expect(tty.stdin.listenerCount("data")).toBe(0);
   });
 
+  it("reads a stdin an earlier question paused, so the launch does not run dry", () => {
+    const tty = ttyStdin(false);
+    tty.stdin.pause();
+    nodeTerminalBackgroundIo(tty.stdin as unknown as NodeJS.ReadStream, ttyStdout).subscribe(() => {});
+    expect(tty.paused()).toBe(false);
+  });
+
   it("does not touch the mode of a stdin that was already raw", () => {
     const tty = ttyStdin(true);
     const detach = nodeTerminalBackgroundIo(tty.stdin as unknown as NodeJS.ReadStream, ttyStdout).subscribe(() => {});
@@ -541,82 +580,50 @@ describe("nodeTerminalBackgroundIo (adapter surface)", () => {
   });
 });
 
-describe("typing during the background query reaches the chat, as text only", () => {
-  const DA1_REPLY = "\x1b[?62;22c";
-  const WHITE = "\x1b]11;rgb:ffff/ffff/ffff\x1b\\";
-  /** A fake io that records what the query hands back for Ink. */
-  function unreadIo(chunks: readonly string[]) {
-    const base = fakeIo(undefined, { chunks });
-    const unread: string[] = [];
-    const io: TerminalBackgroundIo = { ...base.io, unread: (text) => { unread.push(text); } };
-    return { io, unread };
+describe("text typed while the terminal is asked for its background", () => {
+  const reply = "\x1b]11;rgb:0000/0000/0000\x07\x1b[?62;22c";
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Ask over a real stream, type `chunks` meanwhile, then read the terminal the way Ink does. */
+  async function askWhileTyping(chunks: readonly string[]) {
+    vi.useFakeTimers();
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode: () => stdin });
+    const stdout = { isTTY: true, write: () => true };
+    const pending = queryTerminalBackground(nodeTerminalBackgroundIo(stdin as unknown as NodeJS.ReadStream, stdout as unknown as NodeJS.WriteStream));
+    for (const chunk of chunks) stdin.write(Buffer.from(chunk, "utf8"));
+    await vi.advanceTimersByTimeAsync(OSC11_DEFAULT_TIMEOUT_MS);
+    const measured = await pending;
+    stdin.write("later\r");
+    stdin.setEncoding("utf8");
+    let read = "";
+    for (let chunk: string | null; (chunk = stdin.read() as string | null) !== null;) read += chunk;
+    return { measured, read };
   }
 
-  it("hands back what was typed before, between and after the replies, without the replies", async () => {
-    const { io, unread } = unreadIo(["fix the", " tests", WHITE, "!", DA1_REPLY]);
-    await expect(queryTerminalBackground(io, 10_000)).resolves.toMatchObject({ background: "light" });
-    expect(unread).toEqual(["fix the tests!"]);
+  it.each([
+    ["a terminal that answers nothing", ["explain this repo\n"], undefined],
+    ["a terminal that answers after the text", ["explain this repo\n", reply], "dark"],
+    ["a terminal that answers inside the text", ["explain ", reply + "this repo\n"], "dark"],
+  ] as const)("%s: the next reader gets the text first, without the answer", async (_label, chunks, background) => {
+    const { measured, read } = await askWhileTyping(chunks);
+    expect(measured?.background).toBe(background);
+    // Read up to the DA1 answer; what comes in that same chunk is typed text too.
+    expect(read).toBe("explain this repo\nlater\r");
   });
 
-  it("hands back nothing when only the replies arrived", async () => {
-    const { io, unread } = unreadIo([WHITE + DA1_REPLY]);
-    await queryTerminalBackground(io, 10_000);
-    expect(unread).toEqual([]);
+  it("keeps characters outside ASCII and several lines", async () => {
+    expect((await askWhileTyping(["où est l’erreur ?\n", "日本語\n"])).read).toBe("où est l’erreur ?\n日本語\nlater\r");
   });
 
-  it("never hands back keys: line breaks, arrows, Esc and control bytes are dropped, so typeahead cannot answer a card", () => {
-    expect(typeaheadFromQueryBuffer("ok\r")).toBe("ok");
-    expect(typeaheadFromQueryBuffer("a\nb\tc")).toBe("abc");
-    expect(typeaheadFromQueryBuffer("\x1b[A\r")).toBe("");
-    expect(typeaheadFromQueryBuffer("\x1b")).toBe("");
-    expect(typeaheadFromQueryBuffer("x\x03y\x7f")).toBe("xy");
-    expect(typeaheadFromQueryBuffer(`${WHITE}hi${DA1_REPLY}`)).toBe("hi");
+  it.each([
+    ["Backspace takes one character", "fix thé\x7fe bug\r", "fix the bug\r"],
+    ["arrow, function and Alt keys are left out", "\x1b[Afix \x1bOP\x1b[1;5Cit\x03\r", "fix it\r"],
+    ["an unfinished answer is left out", "fix it\n\x1b]11;rgb:ffff/ff", "fix it\n"],
+  ])("%s", (_label, bytes, typed) => {
+    expect(typedDuringQuery(Buffer.from(bytes, "utf8").toString("latin1"))).toBe(typed);
   });
 
-  it("drops an unfinished reply cut off by the timeout", async () => {
-    expect(typeaheadFromQueryBuffer("go\x1b]11;rgb:ffff/ff")).toBe("go");
-    expect(typeaheadFromQueryBuffer("go\x1b[?62;2")).toBe("go");
-    const { io, unread } = unreadIo(["go", "\x1b]11;rgb:ffff/ff"]);
-    await queryTerminalBackground(io, 20);
-    expect(unread).toEqual(["go"]);
-  });
-
-  it("keeps UTF-8 bytes, which the node adapter reads as latin1, unchanged", () => {
-    const latin1 = Buffer.from("é 漢字 🙂", "utf8").toString("latin1");
-    expect(Buffer.from(typeaheadFromQueryBuffer(latin1), "latin1").toString("utf8")).toBe("é 漢字 🙂");
-  });
-
-  it("on a real stream, the typed bytes are read back first through 'readable', as Ink reads", async () => {
-    const stream = Object.assign(new PassThrough(), { isTTY: true, isRaw: true, setRawMode() { return stream; } });
-    const io = nodeTerminalBackgroundIo(stream as unknown as NodeJS.ReadStream, { isTTY: true, write: () => true } as unknown as NodeJS.WriteStream);
-    const seen: string[] = [];
-    const detach = io.subscribe((chunk) => { seen.push(chunk); });
-    stream.write(Buffer.from("fix é", "utf8"));
-    await new Promise((resolve) => setImmediate(resolve));
-    detach();
-    io.unread?.(typeaheadFromQueryBuffer(seen.join("")));
-    stream.write("later");
-    const read = await new Promise<string>((resolve) => {
-      stream.once("readable", () => {
-        let out = "";
-        let chunk: Buffer | null;
-        while ((chunk = stream.read() as Buffer | null) !== null) out += chunk.toString("utf8");
-        resolve(out);
-      });
-    });
-    expect(read).toBe("fix élater");
-  });
-
-  it("the node adapter puts the typed bytes back on stdin for Ink to read", () => {
-    const pushed: Buffer[] = [];
-    const stdin = Object.assign(new EventEmitter(), {
-      isTTY: true, isRaw: true,
-      setRawMode() { return stdin; },
-      pause() { return stdin; },
-      unshift(chunk: Buffer) { pushed.push(chunk); },
-    });
-    const io = nodeTerminalBackgroundIo(stdin as unknown as NodeJS.ReadStream, { isTTY: true, write: () => true } as unknown as NodeJS.WriteStream);
-    io.unread?.(Buffer.from("é", "utf8").toString("latin1"));
-    expect(pushed.map((b) => b.toString("utf8"))).toEqual(["é"]);
+  it.each(["\r", "\n\n", "y", "1\r", " \r", "\x1b[A\r", "\x1b[A \r", reply])("a lone key is not a message, so nothing answers the first card unseen: %j", async (bytes) => {
+    expect((await askWhileTyping([bytes])).read).toBe("later\r");
   });
 });

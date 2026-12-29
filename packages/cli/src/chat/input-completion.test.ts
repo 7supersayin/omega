@@ -10,13 +10,16 @@ import {
 import { createReadlineCompleter } from "./input-source.js";
 import {
   activeMentionToken,
+  completeFoundPaths,
   completeMentionPath,
   completeMentionPathEntries,
   completeMentionPathFromEntries,
   completeSlashCommand,
-  countMentionPathMatches,
   createChatCompletionSource,
-  listMentionPathEntries
+  listMentionPathEntries,
+  markedMention,
+  mentionRows,
+  splitMentionPath
 } from "./input-completion.js";
 import { resolveFileMentions } from "./input-workflow.js";
 import { chatSandboxPolicy } from "./sandbox-policy.js";
@@ -45,7 +48,7 @@ describe("chat input completion", () => {
     const complete = createChatCompletionSource({
       commandNames: ["/help", "/health", "/handoff"]
     });
-    await expect(complete("/he")).resolves.toEqual([["/health", "/help"], "/he"]);
+    await expect(complete("/he")).resolves.toEqual([["/help", "/health"], "/he"]); // the everyday commands first, as in the menu of /
   });
 
   it("completes bridge slash subcommands when their parent command is available", () => {
@@ -367,6 +370,22 @@ describe("chat input completion", () => {
     expect(completeSlashCommand("/memory s", ["/memo"])).toEqual([[], "/memory s"]);
   });
 
+  it("offers learned skills in the shared @ completion source", async () => {
+    const complete = createChatCompletionSource({
+      commandNames: [],
+      skillMentionNames: ["repo-scanner", "formatter"]
+    });
+
+    await expect(complete("inspect @rep")).resolves.toEqual([
+      ["@repo-scanner"],
+      "@rep"
+    ]);
+    await expect(complete("inspect @")).resolves.toEqual([
+      ["@formatter", "@repo-scanner"],
+      "@"
+    ]);
+  });
+
   it("completes path arguments for context slash commands through typed entries", async () => {
     const listedDirs: string[] = [];
     const complete = createChatCompletionSource({
@@ -584,6 +603,8 @@ describe("chat input completion", () => {
   });
 
   it("adapts async completion sources for readline and fails closed", async () => {
+    const plain = createReadlineCompleter(async (input) => [["@a.js", "@b\u009bc.js", "@d\u202ee.js"], input]);
+    expect(await new Promise((resolve) => plain("@", (_error, result) => resolve(result)))).toEqual([["@a.js"], "@"]);
     const complete = createReadlineCompleter(async (input) => [["/help"], input]);
     await expect(readlineComplete(complete, "/he")).resolves.toEqual([["/help"], "/he"]);
 
@@ -605,6 +626,32 @@ describe("chat input completion", () => {
       [],
       "@src/index.ts:0"
     ]);
+  });
+
+  it("completes GitHub-style #L ranges and preserves them for submission", async () => {
+    const listFiles = listFilesFromTree({ ".": ["src"], src: ["index.ts"] });
+    await expect(completeMentionPath("inspect @src/in#L42-L58", listFiles)).resolves.toEqual([
+      ["@src/index.ts#L42-L58"],
+      "@src/in#L42-L58"
+    ]);
+    await expect(completeMentionPath("inspect @src/in#L42", listFiles)).resolves.toEqual([
+      ["@src/index.ts#L42"],
+      "@src/in#L42"
+    ]);
+
+    const root = mkdtempSync(path.join(tmpdir(), "omega-mention-range-"));
+    try {
+      writeFileSync(path.join(root, "notes.md"), Array.from({ length: 60 }, (_, i) => `line-${i + 1}`).join("\n"));
+      const sandbox = new LocalSandbox(chatSandboxPolicy(root));
+      const resolved = await resolveFileMentions("inspect @notes.md#L42-L58", sandbox);
+      expect(resolved.input).toContain('<file path="notes.md" lines="42-58">');
+      expect(resolved.input).toContain("line-42");
+      expect(resolved.input).toContain("line-58");
+      expect(resolved.input).not.toContain("line-41");
+      expect(resolved.input).not.toContain("line-59");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -668,6 +715,29 @@ describe("@-mention completion → submit round-trip (anti-theater, I4)", () => 
       const prompt = "Originally posted by @Hardy7cc in https://github.com/pytest-dev/pytest.";
       await expect(resolveFileMentions(prompt, sandbox)).resolves.toEqual({ input: prompt, notices: [] });
 
+      // `npx -y @scope/name` names a package: no "could not include …" note, while the same words without npx still get one.
+      for (const install of [
+        "/mcp add memory npx -y @modelcontextprotocol/server-memory",
+        "run `npm i @scope/pkg` please",
+        "npm install -D typescript @types/node @scope/pkg",
+        "pnpm dlx @scope/pkg",
+      ]) {
+        await expect(resolveFileMentions(install, sandbox)).resolves.toEqual({ input: install, notices: [] });
+      }
+      // The same words in a sentence: a file that is not there is reported, or the person believes it was sent.
+      for (const [sentence, notes] of [
+        ["npm test fails, look at @src/none.ts", 1],
+        ["npm test fails, look at @src/none.ts and @src/helper", 2],
+        ["npx vitest fails, look at @src/helper", 1],
+        ["npm install fails, look at @src/helper", 1],
+        ["npm install fails look at @src/none.ts", 1],
+        ["npm install breaks in @src/helper", 1],
+        ["npx @src/none.ts", 1],
+      ] as const) {
+        expect((await resolveFileMentions(sentence, sandbox)).notices, sentence).toHaveLength(notes);
+      }
+      expect((await resolveFileMentions("read @scope/pkg", sandbox)).notices).toHaveLength(1);
+      expect((await resolveFileMentions("use npm test, then\nread @scope/pkg", sandbox)).notices).toHaveLength(1);
       const missingPath = await resolveFileMentions("inspect @src/missing.ts", sandbox);
       expect(missingPath.input).toBe("inspect @src/missing.ts");
       expect(missingPath.notices).toHaveLength(1);
@@ -675,6 +745,60 @@ describe("@-mention completion → submit round-trip (anti-theater, I4)", () => 
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  describe("the rows of the @ list", () => {
+    const file = (name: string) => ({ name, kind: "file" as const });
+    const leftOut = (name: string) => ({ ...file(name), isLast: true });
+    const made = (name: string) => ({ ...file(name), changedAt: 1 });
+    type Rows = Parameters<typeof mentionRows>[2];
+    const rows = (text: string, entries: Rows, found: Rows, skills: readonly string[] = []) => {
+      const mention = activeMentionToken(text)!;
+      const all = mentionRows(mention, { dir: splitMentionPath(mention.path).dir, entries }, found, skills);
+      return { all: [...all], mark: markedMention(text, all) };
+    };
+
+    it("a file that git leaves out is offered, and Enter does not take it before one has moved there", () => {
+      const maria = rows("@maria", [], [leftOut("vendor/doctrine/MariaDBPlatform.php")]);
+      expect(maria).toEqual({ all: ["@vendor/doctrine/MariaDBPlatform.php"], mark: -1 });
+      expect(rows("@types/node", [leftOut("node.d.ts")], [leftOut("dist/types/node.d.ts")]).mark).toBe(-1);
+      const { all } = maria;
+      expect([0, 1, 5].map((moved) => markedMention("@maria", Object.assign(all, { offers: 0 }), moved))).toEqual([-1, 0, 0]);
+      // The rows of the folder before say nothing about this one.
+      expect([...mentionRows(activeMentionToken("@src/a")!, { dir: ".", entries: [file("a.js")] }, [], [])]).toEqual([]);
+    });
+
+    it("what git keeps and what this chat made is marked, and stands before what is only offered", () => {
+      expect(rows("@cart", [leftOut("cart-old/")], [made("out/cart.csv"), file("src/cart.js"), leftOut("dist/cart.js")], ["@cart-review"])).toEqual({
+        all: ["@out/cart.csv", "@src/cart.js", "@cart-review", "@cart-old/", "@dist/cart.js"],
+        mark: 0
+      });
+      // The folder says that git leaves the file out, and the search knows that this chat made it.
+      expect(rows("@out/sa", [leftOut("sales.png")], [made("out/sales.png")])).toEqual({ all: ["@out/sales.png"], mark: 0 });
+    });
+
+    it("a folder that git leaves out is gone into when its whole name was typed", () => {
+      const dist = { name: "dist", kind: "directory" as const, isLast: true };
+      expect(rows("@dist", [dist], [dist])).toEqual({ all: ["@dist/"], mark: 0 });
+      expect(rows("@dis", [dist], [dist]).mark).toBe(-1);
+    });
+
+    it("what is exactly what was typed stands first, and a skill before a file that fits only without the dash", () => {
+      const near = file("src/codeReview.ts");
+      expect(rows("@code-review", [], [near], ["@code-review"])).toEqual({ all: ["@code-review", "@src/codeReview.ts"], mark: 0 });
+      expect(rows("@code-rev", [], [near], ["@code-review"]).all).toEqual(["@code-review", "@src/codeReview.ts"]);
+      expect(rows("@code-review", [], [file("docs/code-review.md")], ["@code-review"]).all[0]).toBe("@code-review");
+      expect(rows("@code", [], [near], ["@code-review"]).all).toEqual(["@src/codeReview.ts", "@code-review"]);
+      // A name with a dash is a person as often as a file.
+      expect(rows("@john-smith", [], [file("src/johnSmith.ts")])).toEqual({ all: ["@src/johnSmith.ts"], mark: -1 });
+      expect(rows("@refund-mail", [], [file("src/refund-mail.ts")]).mark).toBe(0);
+    });
+
+    it("a box that knows only the rows of the folder and of the search gets none that are only offered", () => {
+      const mention = activeMentionToken("@john-smith")!;
+      expect(completeFoundPaths(mention, [file("src/johnSmith.ts"), leftOut("dist/john-smith.js"), made("out/john-smith.md")])).toEqual(["@out/john-smith.md"]);
+      expect(completeMentionPathEntries(activeMentionToken("@")!, [leftOut("dist"), file("a.js")])[0]).toEqual(["@a.js"]);
+    });
   });
 
   // The completion path (activeMentionToken + completeMentionPathEntries) and the SUBMIT path
@@ -719,39 +843,19 @@ describe("@-mentions of paths with spaces, the capped list and line counts", () 
     }
   };
 
-  it("quotes a path with a space, and the quoted mention is included on send", async () => {
+  // The menu rows stay plain; the menu quotes the row it inserts (mentionInMessage).
+  it("reads a quoted path with a space, and the quoted mention is included on send", async () => {
     await withRoot(async (root, sandbox) => {
       mkdirSync(path.join(root, "my dir"));
       writeFileSync(path.join(root, "my dir", "space file.txt"), "spaced-marker\n");
-      const listFiles = (rel: string): Promise<readonly string[]> => sandbox.listFiles(rel);
-
-      const [dirs] = completeMentionPathEntries(activeMentionToken("read @my")!, await listMentionPathEntries(".", listFiles));
-      expect(dirs).toEqual(['@"my dir/']);
-      const inner = activeMentionToken(`read ${dirs[0]}sp`)!;
+      const inner = activeMentionToken('read @"my dir/sp')!;
       expect(inner).toMatchObject({ token: '@"my dir/sp', path: "my dir/sp", quoted: true, completable: true });
-      const [files] = completeMentionPathEntries(inner, await listMentionPathEntries("my dir", listFiles));
-      expect(files).toEqual(['@"my dir/space file.txt"']);
 
-      const resolved = await resolveFileMentions(`read ${files[0]} please`, sandbox);
+      const resolved = await resolveFileMentions('read @"my dir/space file.txt" please', sandbox);
       expect(resolved.input).toContain('<file path="my dir/space file.txt">');
       expect(resolved.input).toContain("spaced-marker");
       expect(resolved.notices.some((n) => n.includes("included my dir/space file.txt"))).toBe(true);
     });
-  });
-
-  it("reports a quoted mention it cannot read instead of skipping it", async () => {
-    await withRoot(async (_root, sandbox) => {
-      const resolved = await resolveFileMentions('read @"no such file"', sandbox);
-      expect(resolved.notices).toHaveLength(1);
-      expect(resolved.notices[0]).toContain("could not include no such file");
-    });
-  });
-
-  it("counts every match, not only the capped candidates", () => {
-    const entries = Array.from({ length: 100 }, (_, i) => ({ name: `f${i}`, kind: "file" as const }));
-    const mention = activeMentionToken("@f")!;
-    expect(completeMentionPathEntries(mention, entries)[0]).toHaveLength(60);
-    expect(countMentionPathMatches(mention, entries)).toBe(100);
   });
 
   it("does not call a file with a final newline truncated when it has exactly the line limit", async () => {

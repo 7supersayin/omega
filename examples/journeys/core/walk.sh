@@ -67,26 +67,28 @@ echo "what is in notes.txt?" | OMEGA_TRACE_FILE=.omega/trace.json omega chat --b
 expect_in "$work/chat-line.txt" "◦ read notes.txt" "the reply shows the tool call"
 expect_in "$work/chat-line.txt" "→ 1 line" "the tool's result: one line read"
 expect_in "$work/chat-line.txt" "notes.txt says: hello" "the final answer"
-expect_in "$work/chat-line.txt" "session saved — resume: omega chat --session " "the session is saved"
+expect_in "$work/chat-line.txt" "session saved — resume: omega chat --continue" "the session is saved"
 
 step "4. The full-screen chat under a pty: the trust card, accepted"
 mkdir -p "$HOME/proj-tui"
 echo hello > "$HOME/proj-tui/notes.txt"
 node "$here/pty-walk.mjs" accept "$HOME/proj-tui" "$work/chat-tui-accept.txt" || fail "full-screen chat, trust accepted"
-expect_in "$work/chat-tui-accept.txt" "New directory — trust check" "the trust card shows in an untrusted folder"
-expect_in "$work/chat-tui-accept.txt" "Directory trusted for this session (nothing saved)" "↑ then Enter trusts it for this session"
-expect_in "$work/chat-tui-accept.txt" "Read · notes.txt" "the tool card"
+expect_in "$work/chat-tui-accept.txt" "Do you trust the folder proj-tui?" "the question comes in a folder without an answer"
+expect_in "$HOME/.omega/directory-trust/decisions.json" '"decision": "trusted"' "Enter trusts it, also next time"
+expect_in "$work/chat-tui-accept.txt" "folder: $HOME/proj-tui" "/status names the folder"
+expect_in "$work/chat-tui-accept.txt" "Read notes.txt" "the row of the finished step"
 expect_in "$work/chat-tui-accept.txt" "notes.txt says: hello" "the final answer"
 printf '   note: the full-screen chat writes no trace file; step 5/6 opens the line-mode trace of step 3\n'
 
-step "4b. The trust card, refused (run reduced): a read-only tool still runs"
+step "4b. The trust card, answered with not now: a read-only tool still runs"
 mkdir -p "$HOME/proj-reduced"
 echo hello > "$HOME/proj-reduced/notes.txt"
-node "$here/pty-walk.mjs" reduced "$HOME/proj-reduced" "$work/chat-tui-reduced.txt" || fail "full-screen chat, run reduced"
-expect_in "$work/chat-tui-reduced.txt" "Running reduced for this session (nothing saved)" "run reduced is said and nothing is saved"
+node "$here/pty-walk.mjs" reduced "$HOME/proj-reduced" "$work/chat-tui-reduced.txt" || fail "full-screen chat, not now"
+expect_in "$work/chat-tui-reduced.txt" "before changing files and before most commands" "what holds is said in plain words"
+expect_in "$work/chat-tui-reduced.txt" "folder not trusted" "the line under the message box says it"
 expect_in "$work/chat-tui-reduced.txt" "notes.txt says: hello" "file_read only reads, so it runs without asking"
-[ ! -e "$HOME/.omega/directory-trust/decisions.json" ] || fail "a session-only answer saved a trust decision"
-printf '   ok: no trust decision saved for a session-only answer\n'
+[ -e "$HOME/.omega/directory-trust/decisions.json" ] || fail "the answer of the trust card was not saved"
+printf '   ok: the answers of the trust card are saved\n'
 
 step "5/6. omega runs, and the run's trace with its tool step"
 cd "$HOME/proj"

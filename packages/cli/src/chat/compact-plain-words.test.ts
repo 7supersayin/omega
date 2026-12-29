@@ -14,7 +14,6 @@ vi.mock("@omega/browser-tools-provider", async (importOriginal) => {
 });
 import { InMemoryDurableRunStore, InMemoryMemoryStore, type Message, type ModelProvider, type ModelRequest, type ModelResponse, type ModelStreamEvent } from "@omega/core";
 import { chatCommand } from "../chat-command.js";
-import { ANTI_STALE_SUMMARY_FRAMING } from "./auto-compaction.js";
 
 // the human /compact, /compact --dry-run, automatic fold, /context and resume output speak
 // in user terms. Brief: "rewrite each in user terms or drop it: what was folded (N earlier turns), what stays
@@ -28,6 +27,8 @@ const INTERNAL_TERMS = [
   "summarize=", "keep=", "total=", "status      :", "boundary", "safety", "keep recent", "estimate    :",
   "transcript tokens", "model summary call", "→"
 ];
+/** Words that the report about a summary does not use either. "Compacting 3 earlier turns ..." above it is another line. */
+const NOT_IN_THE_REPORT = ["fold", "turn", "route", "details=", "ctx%", "reference only", "compacted", "/compact:"];
 const ROUTE_AND_MODE_WORDS = /(?<![\w/-])(?:elastic|organisms?|society|societies|direct|auto)(?![\w-])/iu;
 
 const text = (message: Message): string => typeof message.content === "string" ? message.content
@@ -78,6 +79,12 @@ function expectPlain(block: string): void {
   expect(block, block).not.toMatch(ROUTE_AND_MODE_WORDS);
 }
 
+function expectPlainReport(block: string): void {
+  expectPlain(block);
+  const report = block.split(/^session \S+ ended/mu)[0]!.split("\n").filter((line) => !line.includes("Compacting")).join("\n");
+  for (const term of NOT_IN_THE_REPORT) expect(report, `${term}\n${report}`).not.toContain(term);
+}
+
 describe("/compact, /context and resume speak in plain words", () => {
   let parent: string;
   let workspace: string;
@@ -107,20 +114,21 @@ describe("/compact, /context and resume speak in plain words", () => {
     expect(provider.summaryRequests.length, all).toBe(1);
     const block = afterLastTurn(all);
     expect(block).toMatch(/Compacting 3 earlier turns \(~\d+ tokens\)\.\.\./);
-    expect(block).toContain("/compact: folded 3 earlier turns into a summary; the last turn stays as written.");
+    expect(block).toContain("The first 3 messages of this chat are summed up now, the last one stays as it is.");
     expect(block).toMatch(/The conversation went from about \d+ to about \d+ tokens\./);
-    expect(block).toContain(`/history shows the summary (${ANTI_STALE_SUMMARY_FRAMING}) and the turns after it.`);
-    expectPlain(block);
+    expect(block).toContain("/history shows the summary and the messages after it.");
+    expectPlainReport(block);
   }, 60_000);
 
   it("/compact --dry-run previews the fold in plain words", async () => {
     // brief: "interpret `--keep-recent <n>` as n TURNS": the 2 turns `--keep-recent 4` kept as 4 messages.
     const all = await run(new FoldProvider(SUMMARY), [...TURNS, "/compact --dry-run --keep-recent 2"]);
     const block = afterLastTurn(all);
-    expect(block).toContain("/compact preview: would fold 2 earlier turns into a summary and keep the last 2 turns as written.");
-    expect(block).toMatch(/The conversation is about \d+ tokens\. Nothing was folded and no model was asked\./);
-    expect(block).toContain("Next: /compact folds it · /compact --keep-recent 3 keeps more");
-    expectPlain(block);
+    expect(block).toContain("/compact would sum up the first 2 messages of this chat and leave the last 2 as they are.");
+    expect(block).toMatch(/The conversation is about \d+ tokens\. Nothing was changed, and no model was asked\./);
+    // The hint keeps one more turn than the plan keeps.
+    expect(block).toContain("Next: /compact does it · /compact --keep-recent 3 leaves more as it is");
+    expectPlainReport(block);
   }, 60_000);
 
   it("a fold that keeps nothing says why in plain words, with no token bookkeeping", async () => {
@@ -129,10 +137,10 @@ describe("/compact, /context and resume speak in plain words", () => {
     const all = await run(provider, [...TURNS, "onyx fold"], []);
     expect(provider.summaryRequests.length, all).toBe(1);
     const block = all.slice(all.indexOf("Compacting"));
-    expect(block).toContain("compact: nothing folded — the conversation stays as it was");
+    expect(block).toContain("Nothing was summed up, the chat stays as it was.");
     expect(block).toContain("Why: the summary came back empty — try /compact again or switch model");
     expect(block).toContain("Next: /compact tries again · /context shows the conversation size");
-    expectPlain(block.replace("compact: nothing folded — the conversation stays as it was", ""));
+    expectPlainReport(block);
   }, 60_000);
 
   it("an automatic fold prints the same plain receipt", async () => {
@@ -140,9 +148,9 @@ describe("/compact, /context and resume speak in plain words", () => {
     const all = await run(provider, [...TURNS, "onyx fold"], []);
     expect(provider.summaryRequests.length, all).toBe(1);
     const block = all.slice(all.indexOf("Compacting"));
-    expect(block).toMatch(/\/compact: folded \d+ earlier turns into a summary; the last (?:turn stays|\d+ turns stay) as written\./);
+    expect(block).toMatch(/The first \d+ messages of this chat are summed up now, the last (?:one stays as it is|\d+ stay as they are)\./);
     expect(block).toMatch(/The conversation went from about \d+ to about \d+ tokens\./);
-    expectPlain(block.slice(0, block.indexOf("/history shows")));
+    expectPlainReport(block.slice(0, block.indexOf("/history shows")));
   }, 60_000);
 
   it("/context after a fold names the summary in plain words, and the last-turn line names no route internals", async () => {
@@ -157,9 +165,9 @@ describe("/compact, /context and resume speak in plain words", () => {
 
   it("/resume after a fold names no route internals", async () => {
     const all = await run(new FoldProvider(SUMMARY), [...TURNS, "/compact --keep-recent 2", "/resume onyx-plain"]);
-    const block = all.slice(all.lastIndexOf("Restored "));
-    expect(block, all).toContain("Restored ");
-    expectPlain(block.split("\n").filter((line) => /last turn|workflow|turns/i.test(line)).join("\n"));
+    const block = all.slice(all.lastIndexOf("Your chat is loaded again: "));
+    expect(block, all).toContain("Your chat is loaded again: 2 messages answered, 2 summarized.");
+    expectPlain(block.split("\n").filter((line) => /last turn|workflow|loaded/i.test(line)).join("\n"));
   }, 60_000);
 });
 
@@ -246,14 +254,16 @@ describe("--json output keeps its bytes (pin)", () => {
   // ones recorded at f5865e08. Recorded at e5a6cbd9 (fold tip 7c2d6226) with the time and workspace path masked.
   // SCRIPT asks for `--keep-recent 1` (turns), so the two /compact hashes moved; KEEP_RECENT_2_PIN holds the ones
   // recorded above, and the cell below checks each receipt is those bytes with `"keepRecent":2` in place of `"keepRecent":1`.
+  // Both `landed` hashes moved once more with ranked-recall.ts: /compact asked the model two times which notes to use before
+  // it asked for the summary, and `summaryUsage` counted all three requests. Nothing else in the line changed.
   const PIN = {
     dryRun: "8f70acc7801594d18b226393fd4e289d5f721fa55f6d7e75d28f56e508d0e44a",
-    landed: "36f8fbce144201f82bdea76a16ed0ff3c8128691ceb7df8841b05d276c435774",
+    landed: "7befdd3268b4a98d12015fb4e3b95d3fa83d22eb431a0d85d801a4cfcab8217f",
     contextHistory: "1c223ccdc1c2053e13e11452038d3dee6c006ee44c3e29044716d0941ba1834a"
   };
   const KEEP_RECENT_2_PIN = {
     dryRun: "1de247bdc08560ef619bf954c8b29f45b5b34255d9b3c0008798dd7d4ecc63a3",
-    landed: "7c25b51321fc6af9d708982388f9840c72e67abec572422932132a73b8a66254"
+    landed: "989417b7edce87373d12252badad955b48a5df12adb7bb7ad19816913515e110"
   };
 
   it("/compact --dry-run --json, /compact --json and /context --json print the same bytes", async () => {
@@ -262,12 +272,15 @@ describe("--json output keeps its bytes (pin)", () => {
     expect(pinned(lines), lines.join("\n")).toEqual(PIN);
     const asKeepRecent2 = (line: string): string => sha(line.replace("\"keepRecent\":1", "\"keepRecent\":2"));
     expect({ dryRun: asKeepRecent2(asRecordedNext(lines[0]!)), landed: asKeepRecent2(lines[1]!) }, lines.join("\n")).toEqual(KEEP_RECENT_2_PIN);
+    // One request: the summary. FoldProvider reports 5,694 input tokens for each.
+    const { summaryUsage } = (JSON.parse(lines[1]!) as { compact: { summaryUsage: { inputTokens: number } } }).compact;
+    expect(summaryUsage.inputTokens).toBe(5694);
   }, 60_000);
 
   it("the --json lines carry none of the plain-word phrases the human screens print", async () => {
     const lines = await jsonLines(new FoldProvider(SUMMARY), SCRIPT);
     expect(lines.length).toBe(3);
-    const phrases = ["earlier turn", "as written", "/compact: folded", "Nothing was folded", "/compact preview:", "The conversation went from", "/history shows"];
+    const phrases = ["summed up", "sum up", "as they are", "Nothing was changed", "The conversation went from", "/history shows"];
     for (const line of lines) for (const phrase of phrases) expect(line, phrase).not.toContain(phrase);
   }, 60_000);
 

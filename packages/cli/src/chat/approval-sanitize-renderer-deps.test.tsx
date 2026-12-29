@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { cellsAtMost } from "ink";
 import { approvalCellWidth, wrapApprovalPaint, wrapApprovalText } from "./tui/components/approval-card-text.js";
 import stringWidth from "string-width";
 import { styledCharsFromTokens, tokenize } from "@alcalzone/ansi-tokenize";
@@ -11,6 +12,7 @@ import { cleanup, render } from "ink-testing-library";
 import { Profiler } from "react";
 import { Terminal } from "@xterm/headless";
 import { ApprovalOverlay } from "./tui/components/ApprovalOverlay.js";
+import { QUESTION_OVER_WINDOW_MS } from "./tui/consent-gesture.js";
 import { defaultTuiTheme } from "./tui/theme.js";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -68,6 +70,23 @@ it("AS4-DEPS-WRAP-IDENTITY", async () => {
 });
 
 
+it("AS4-DEPS-WRAP-UNEVEN: the renderer keeps every card row whose width depends on the terminal", async () => {
+  const cli = createRequire(import.meta.url);
+  const build = dirname(cli.resolve("ink"));
+  const wrap = await import(pathToFileURL(join(build, "wrap-text.js")).href) as {
+    default: (text: string, width: number, mode: "wrap") => string;
+  };
+  for (const sample of ["नमस्ते दुनिया यह एक लंबी पंक्ति है ".repeat(6), "👨‍👩‍👧 ❤️ 👍🏽 👩🏽‍💻 ".repeat(12), "a\u00adb ก็ำ ".repeat(20)]) {
+    for (const width of [20, 33, 113]) {
+      const rows = wrapApprovalPaint(sample, width);
+      expect(rows.join("")).toBe(sample);
+      for (const row of rows) {
+        expect(cellsAtMost(row)).toBeLessThanOrEqual(width);
+        expect(wrap.default(row, width, "wrap")).toBe(row);
+      }
+    }
+  }
+});
 it("AS4C-PAINT-UNITS", async () => {
   for (const point of [0x1100, 0x1112, 0xa960, 0xa97c, 0xac00]) {
     const glyph = String.fromCodePoint(point);
@@ -109,14 +128,22 @@ it("AS4C-GESTURE-FRAME", async () => {
   try {
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
     view.stdin.write(String.fromCodePoint(27));
-    await vi.waitFor(() => expect((view.lastFrame() ?? "").includes("that key was not used"),
-      "AS4C-GESTURE-FRAME: handover notice is painted").toBe(true));
-    const at = performance.now(); const before = commits.length;
+    await vi.waitFor(() => expect((view.lastFrame() ?? "").includes("too early"),
+      "AS4C-GESTURE-FRAME: the early key is answered with a notice").toBe(true));
+    expect(decided).toEqual([]);
+    await new Promise<void>((resolve) => setTimeout(resolve, QUESTION_OVER_WINDOW_MS));
+    // The mark and the choice behind it are two texts, each with its own colour.
+    const marks = (choice: string): boolean => (view.lastFrame() ?? "").split(new RegExp(`${String.fromCodePoint(27)}\\[[0-9;]*m`, "gu")).join("")
+      .split("\n").some((row) => row.replace(/^ *You +/u, "").trim() === `❯ ${choice}`);
+    expect(marks("Yes"), "AS4C-GESTURE-FRAME: the card marks yes for a change in the folder").toBe(true);
     view.stdin.write(String.fromCodePoint(27) + "[B");
+    await vi.waitFor(() => expect(marks("No") && !marks("Yes"), "AS4C-GESTURE-FRAME: down marks no, and nothing else").toBe(true));
+    const at = performance.now(); const before = commits.length;
+    view.stdin.write(String.fromCodePoint(27) + "[A");
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
-    const onceAt50 = (view.lastFrame() ?? "").includes("⏎ once");
-    await vi.waitFor(() => expect((view.lastFrame() ?? "").includes("⏎ once"),
-      "AS4C-GESTURE-FRAME: chosen option reaches the footer").toBe(true));
+    const onceAt50 = marks("Yes");
+    await vi.waitFor(() => expect(marks("Yes") && !marks("No"),
+      "AS4C-GESTURE-FRAME: chosen option is marked on the card").toBe(true));
     console.info("APPROVAL_SANITIZE_4C " + JSON.stringify({ id: "AS4C-GESTURE-FRAME", onceAt50,
       elapsed: performance.now() - at, commits: commits.slice(before).map((commit) => ({ msAfterKey: commit.at - at, duration: commit.duration })) }));
     view.stdin.write(String.fromCodePoint(13));

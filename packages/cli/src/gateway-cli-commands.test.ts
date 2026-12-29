@@ -108,7 +108,7 @@ describe("Omega CLI product login, credits, auto-gateway routing & 0600 auth.jso
           plan: "pro",
           balanceUsd,
           monthlySpendUsd,
-          topUpUrl: "https://app.futureagi.com/billing/credits",
+          topUpUrl: "https://app.futureagi.com/dashboard/settings/billing",
           gatewayUrl: baseUrl
         });
         return;
@@ -129,7 +129,7 @@ describe("Omega CLI product login, credits, auto-gateway routing & 0600 auth.jso
           currency: "USD",
           balanceUsd,
           monthlySpendUsd,
-          topUpUrl: "https://app.futureagi.com/billing/credits",
+          topUpUrl: "https://app.futureagi.com/dashboard/settings/billing",
           transactions: [
             {
               id: "tx_1",
@@ -154,7 +154,7 @@ describe("Omega CLI product login, credits, auto-gateway routing & 0600 auth.jso
               message: "Insufficient Future AGI Gateway credits.",
               balanceUsd: 0,
               requiredUsd: 0.0015,
-              topUpUrl: "https://app.futureagi.com/billing/credits"
+              topUpUrl: "https://app.futureagi.com/dashboard/settings/billing"
             },
             { "x-fi-credits-remaining": "0.000000" }
           );
@@ -212,9 +212,30 @@ describe("Omega CLI product login, credits, auto-gateway routing & 0600 auth.jso
     // `--device` is a vendor OAuth flag when a BYOK vendor or `--oauth` is given.
     expect(shouldRouteToGatewayLogin(["openai", "--oauth", "--device", "--accept-subscription-terms"])).toBe(false);
     expect(shouldRouteToGatewayLogin(["xai", "--device"])).toBe(false);
+    expect(shouldRouteToGatewayLogin(["chatgpt", "--device"])).toBe(false);
+    expect(shouldRouteToGatewayLogin(["--chatgpt", "--device"])).toBe(false);
     expect(shouldRouteToGatewayLogin(["--openai", "--oauth", "--device"])).toBe(false);
     expect(shouldRouteToGatewayLogin(["--openai", "--device"])).toBe(false);
     expect(shouldRouteToGatewayLogin(["future-agi", "--device"])).toBe(true);
+    // `--vendor` too: a provider's key never goes to the gateway, also when the name is unknown or mistyped.
+    for (const vendor of [["--vendor=openai"], ["--vendor", "openai"], ["--vendor=chatgpt"], ["--vendor=nosuch"], ["--vendor", "nosuch"], ["--vendor="], ["opneai"], ["claude-code"], ["--claude-code"]]) {
+      for (const way of [["--device"], ["--api-key", "test-placeholder"], ["--api-key=test-placeholder"]]) {
+        expect(shouldRouteToGatewayLogin([...vendor, ...way]), [...vendor, ...way].join(" ")).toBe(false);
+      }
+    }
+    // Wherever the name stands, and also when it is a mistyped everyday name.
+    for (const args of [["openai"], ["opneai"], ["--opneai"], ["--json", "openai"], ["--device", "openai"], ["--vendor", "opneai"], ["--vendor", "openai"], ["--yes", "opneai"], ["chatgtp"], ["snowflak"]]) {
+      expect(shouldRouteToGatewayLogin(["--api-key", "test-placeholder", ...args]), args.join(" ")).toBe(false);
+      expect(shouldRouteToGatewayLogin([...args, "--api-key", "test-placeholder"]), args.join(" ")).toBe(false);
+    }
+    // No flag of a login is taken for a mistyped name, and neither is a flag's value.
+    for (const flag of ["--json", "--device", "--yes", "--no-open", "--default", "--set-default", "--headless", "--browser", "--pair", "--adc", "--help"]) {
+      expect(shouldRouteToGatewayLogin([flag, "--api-key", "test-placeholder"]), flag).toBe(true);
+    }
+    expect(shouldRouteToGatewayLogin(["--org", "groq", "--api-key", "test-placeholder"])).toBe(true);
+    for (const gateway of [["--vendor=gateway"], ["--vendor", "FutureAGI"], ["my-team"]]) {
+      expect(shouldRouteToGatewayLogin([...gateway, "--api-key", "test-placeholder"]), gateway.join(" ")).toBe(true);
+    }
   });
 
   it("completes device login -> 0600 auth.json -> whoami -> credits -> auto-gateway turn -> 402 -> logout with 0 leaked secrets", async () => {
@@ -260,7 +281,7 @@ describe("Omega CLI product login, credits, auto-gateway routing & 0600 auth.jso
     expect(await gatewayCreditsCommand(["--json"], { stdout: credOut.stream, env })).toBe(0);
     const credJson = JSON.parse(credOut.text()) as { balanceUsd: number; topUpUrl: string };
     expect(credJson.balanceUsd).toBe(12.5);
-    expect(credJson.topUpUrl).toBe("https://app.futureagi.com/billing/credits");
+    expect(credJson.topUpUrl).toBe("https://app.futureagi.com/dashboard/settings/billing");
 
     // 4. Automatic Gateway provider routing + live X-FI-Cost-USD & X-FI-Credits-Remaining header parsing
     resetGatewayBillingSnapshot(12.5);
@@ -311,7 +332,7 @@ describe("Omega CLI product login, credits, auto-gateway routing & 0600 auth.jso
       expect(caught.code).toBe("insufficient_credits");
       expect(caught.balanceUsd).toBe(0);
       expect(caught.requiredUsd).toBe(0.0015);
-      expect(caught.topUpUrl).toBe("https://app.futureagi.com/billing/credits");
+      expect(caught.topUpUrl).toBe("https://app.futureagi.com/dashboard/settings/billing");
     }
 
     // 6. API key login never echoes secret
@@ -359,6 +380,8 @@ describe("Omega CLI product login, credits, auto-gateway routing & 0600 auth.jso
             org_id: "org_rel_42",
             allowed_models: ["openai/gpt-4o-mini"],
             credits: { balance_usd: 42.75, balance_micros: 42_750_000 },
+            monthlyConsoleAllowanceUsdCents: 5000,
+            monthly_spend_limit_usd: 80,
             budget: { limit_usd: 100, period: "monthly", currency: "USD", hard: true }
           }
         });
@@ -392,18 +415,22 @@ describe("Omega CLI product login, credits, auto-gateway routing & 0600 auth.jso
       // 2. omega whoami --json resolves live info from GET /v1/key
       const whoOut = captureOut();
       expect(await gatewayWhoamiCommand(["--json"], { stdout: whoOut.stream, env })).toBe(0);
-      const whoJson = JSON.parse(whoOut.text()) as { authenticated: boolean; org: { id: string }; balanceUsd: number; plan: string };
+      const whoJson = JSON.parse(whoOut.text()) as { authenticated: boolean; org: { id: string }; balanceUsd: number; plan: string; monthlyLimitUsd?: number; monthlyLimitSource?: string };
       expect(whoJson.authenticated).toBe(true);
       expect(whoJson.org.id).toBe("org_rel_42");
       expect(whoJson.balanceUsd).toBe(42.75);
+      expect(whoJson.monthlyLimitUsd).toBe(50);
+      expect(whoJson.monthlyLimitSource).toBe("plan allowance");
       expect(whoJson.plan).toBe("managed");
 
       // 3. omega credits --json falls back cleanly from 404 /v1/billing/credits -> GET /v1/key
       const credOut = captureOut();
       expect(await gatewayCreditsCommand(["--json"], { stdout: credOut.stream, env })).toBe(0);
-      const credJson = JSON.parse(credOut.text()) as { orgId: string; balanceUsd: number; currency: string };
+      const credJson = JSON.parse(credOut.text()) as { orgId: string; balanceUsd: number; currency: string; monthlyLimitUsd?: number; monthlyLimitSource?: string };
       expect(credJson.orgId).toBe("org_rel_42");
       expect(credJson.balanceUsd).toBe(42.75);
+      expect(credJson.monthlyLimitUsd).toBe(50);
+      expect(credJson.monthlyLimitSource).toBe("plan allowance");
       expect(credJson.currency).toBe("USD");
 
       // 4. AGENTCC_API_KEY + OMEGA_GATEWAY_URL work for whoami & credits even without ~/.omega/auth.json

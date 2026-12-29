@@ -55,13 +55,13 @@ const lookupOrder = tool({
 const support = {
   name: "Support",
   instructions: "Answer in one sentence. Use lookup_order for order questions.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: [lookupOrder]
 };
 
 export const BUDGET: OmegaSpendBudgetPolicy = {
   maxRunUsd: 0.05, // (1)
-  priceTable: { "openai:gpt-4o-mini": { inputPerMillionUsd: 5, outputPerMillionUsd: 20 } } // (2)
+  priceTable: { "openai:gpt-6-luna": { inputPerMillionUsd: 5, outputPerMillionUsd: 20 } } // (2)
 };
 ```
 
@@ -114,7 +114,7 @@ export function addUsage(total: ModelUsage, usage: ModelUsage | undefined): Mode
 
 <details><summary>Source</summary>
 
-`RunOutput.usage` (`packages/core/src/types.ts:1647-1648`) and how a run sums its calls, field by field (`packages/core/src/runtime.ts:4041-4052`). A priced call's usage gets `costUsd` (`packages/core/src/spend-budget.ts:1417-1431`). A budget with neither limit is refused (`packages/core/src/spend-budget.ts:1506-1508`), and so is a call to a model the table does not price (`packages/core/src/spend-budget.ts:1017-1025`). The output tokens a call reserves before it is sent (`packages/core/src/spend-budget.ts:1476-1500`).
+`RunOutput.usage` (`packages/core/src/types.ts:1673-1674`) and how a run sums its calls, field by field (`packages/core/src/runtime.ts:4051-4062`). A priced call's usage gets `costUsd` (`packages/core/src/spend-budget.ts:1534-1548`). A budget with neither limit is refused (`packages/core/src/spend-budget.ts:1625-1627`), and so is a call to a model the table does not price (`packages/core/src/spend-budget.ts:1069-1077`). The output tokens a call reserves before it is sent (`packages/core/src/spend-budget.ts:1595-1619`).
 
 </details>
 
@@ -144,7 +144,7 @@ Which fields appear depends on the vendor:
 
 <details><summary>Source</summary>
 
-A run adds a call's input, output and reasoning tokens when the reply has no total (`packages/core/src/runtime.ts:12221-12225`). Chat Completions, Responses and Anthropic usage normalization (`packages/core/src/models.ts:8738-8805`); Bedrock cache counts added to input usage (`packages/core/src/bedrock-converse-answer.ts:192-218`); Gemini reasoning and cache count normalization (`packages/core/src/vertex-gemini-stream.ts:804-830`).
+A run adds a call's input, output and reasoning tokens when the reply has no total (`packages/core/src/runtime.ts:12418-12422`). Chat Completions, Responses and Anthropic usage normalization (`packages/core/src/models.ts:8842-8909`); Bedrock cache counts added to input usage (`packages/core/src/bedrock-converse-answer.ts:192-218`); Gemini reasoning and cache count normalization (`packages/core/src/vertex-gemini-stream.ts:804-830`).
 
 </details>
 
@@ -159,7 +159,7 @@ A run that throws, such as a cancelled run, returns no `usage`, although its ear
 export async function countWithALedger(questions: readonly string[]) {
   const ledger = createSpendBudgetLedger({ id: "support-usage", policy: BUDGET });
   const model = createSpendBudgetedModelProvider(
-    createProviderFromModel("openai:gpt-4o-mini"),
+    createProviderFromModel("openai:gpt-6-luna"),
     ledger // (1)
   );
   for (const question of questions) {
@@ -182,7 +182,7 @@ When the second call of a run fails with a 500, the ledger holds the first call 
 
 <details><summary>Source</summary>
 
-A failed call settled at its reservation (`packages/core/src/spend-budget.ts:936-948`). The chat prices a turn by its route's billing, then from `OMEGA_MODEL_LIST_PRICES`, and a turn with no price has none (`packages/cli/src/chat/turn-cost.ts:124-163`, `packages/cli/src/chat/turn-cost.ts:56-122`, `packages/core/src/model-list-prices.ts:105-260`).
+A failed call settled at its reservation (`packages/core/src/spend-budget.ts:986-998`). The chat prices a turn by its route's billing, then from `OMEGA_MODEL_LIST_PRICES`, and a turn with no price has none (`packages/cli/src/chat/turn-cost.ts:333-404`, `packages/cli/src/chat/turn-cost.ts:154-321`, `packages/core/src/model-list-prices.ts:113-294`).
 
 </details>
 
@@ -195,7 +195,7 @@ A failed call settled at its reservation (`packages/core/src/spend-budget.ts:936
 
 <details><summary>Source</summary>
 
-The built-in price table (`packages/core/src/spend-budget.ts:109-127`).
+The built-in price table (`packages/core/src/spend-budget.ts:110-128`).
 
 </details>
 

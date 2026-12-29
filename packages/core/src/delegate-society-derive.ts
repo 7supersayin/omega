@@ -14,6 +14,7 @@ import type { NodeResult } from "./society-tree.js";
 import type { SocietyCandidate, SocietyRole } from "./society-emergence.js";
 import type { SOCIETY_FAILURE_ARTIFACT_MARKERS } from "./society-runtime.js";
 import type { JsonObject } from "./types.js";
+import { ownField } from "./own-fields.js";
 
 /**
  * Derive a candidate roster from the role list. Each role becomes one
@@ -122,7 +123,8 @@ function memberFailure(content: unknown, subtaskId: string, memberId: string): s
  *
  * A member whose work threw still sends a response (its artifact is the runtime's failure marker), so
  * it is listed with status "failed" and the error it reported, never as "succeeded". Every other
- * response is "succeeded".
+ * response is "succeeded". A member the host did not start because its task includes writing
+ * (`MemberWriteRefusedError`) also has `refused: true`.
  */
 export function completedMemberResults(root: NodeResult): JsonObject[] {
   const results = new Map<string, JsonObject>();
@@ -137,7 +139,7 @@ export function completedMemberResults(root: NodeResult): JsonObject[] {
       const error = memberFailure(message.content, subtaskId, memberId);
       results.set(key, error === undefined
         ? { societyId, memberId, subtaskId, status: "succeeded" }
-        : { societyId, memberId, subtaskId, status: "failed", error });
+        : { societyId, memberId, subtaskId, status: "failed", error, ...(ownField(message.metadata, "refused") === true ? { refused: true } : {}) });
     }
     for (const child of node.subResults.values()) visit(child);
   };

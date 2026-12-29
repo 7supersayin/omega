@@ -46,6 +46,8 @@ const UNFIT_ROSTER = [
 let dir: string;
 let home: string;
 let files: Record<string, string>;
+// The elastic members' tool runtime is imported on the first elastic run: load it once, outside any test's time limit.
+beforeAll(() => import("./society/member-copies-runtime.js"), 120_000);
 beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), "omega-society-cli-"));
   home = await mkdtemp(path.join(tmpdir(), "omega-society-home-"));
@@ -167,12 +169,15 @@ describe("SURF-09 omega society run (s1-society-run)", () => {
     expect(report.terminatedBy).toBe("the assembled answer read as working notes, not a final answer");
   });
 
-  it("--route elastic runs runElasticSocietyChatTurn: its members are lanes of the goal, with no roles", async () => {
+  it("--route elastic runs runElasticSocietyChatTurn: its members are lanes of the goal, and roles holds their parts", async () => {
     const model = scriptedModel(() => ANSWER);
     const c = cap({ resolveModel: model.resolveModel });
     expect(await societyCommand(["run", "--goal", "Compare two rate limiters", "--route", "elastic", "--model", "x:y", "--json"], c.io)).toBe(0);
     const report = JSON.parse(c.out()) as RunReport;
-    expect(report).toMatchObject({ route: "elastic", roles: [], deliverable: true, terminatedBy: null });
+    expect(report).toMatchObject({ route: "elastic", deliverable: true, terminatedBy: null });
+    // Elastic roles were always empty; they are now each member's part of the goal.
+    expect(report.roles.length).toBeGreaterThanOrEqual(1);
+    expect(report.roles.every((role) => role.trim().length > 0)).toBe(true);
     expect(report.members.length).toBeGreaterThanOrEqual(1);
     expect(report.members.every((member) => /^member \d+\/\d+$/u.test(member.role) && /^elastic-\d+-\d+$/u.test(member.id))).toBe(true);
     expect(report.result).toContain("token bucket");
@@ -221,8 +226,8 @@ describe("SURF-09 omega society run (s1-society-run)", () => {
   it("checks --route, --max-agents and --max-output-tokens before it resolves a model", async () => {
     for (const [args, message] of [
       [["--route", "mesh"], /--route must be fixed, elastic or tree, not "mesh"/u],
-      [["--max-agents", "0"], /--max-agents needs a whole number from 1 to 5 on --route fixed \(.*\), not "0"/u],
-      [["--route", "elastic", "--max-agents", "33"], /--max-agents needs a whole number from 1 to 32 on --route elastic, not "33"/u],
+      [["--max-agents", "-1"], /--max-agents needs a whole number of at least 1, or unlimited \(also 0\) for no member limit, not "-1"/u],
+      [["--route", "elastic", "--max-agents", "many"], /--max-agents needs a whole number of at least 1, or unlimited \(also 0\) for no member limit, not "many"/u],
       [["--max-output-tokens", "lots"], /--max-output-tokens needs a whole number of tokens/u]
     ] as const) {
       const model = scriptedModel(() => ANSWER);
@@ -316,7 +321,7 @@ describe("SURF-09 the family is in the help (s1-a8-help, s1-help-all)", () => {
     const output = await runCli(["help", "society"]);
     expect(output).toMatch(/^omega society <subcommand> \[options\]\n/u);
     expect(output).toContain("\n  run       Run a society of agents on a goal, through the runners omega chat uses.\n");
-    expect(output).toContain("\nomega society run --goal <text> [--route <route>] [--model <vendor:model>] [--max-agents <n>] [--max-seconds <n>]");
+    expect(output).toContain("\nomega society run --goal <text> [--route <route>] [--model <vendor:model>] [--max-agents <n>] [--max-depth <n>] [--max-seconds <n>]");
     expect(output).not.toContain("terminal-first agent framework");
   }, 60_000);
 
@@ -373,5 +378,46 @@ describe("EMG-15 omega society form (emerge-cli-society-form-roles)", () => {
       .toEqual({ fitScore: 10, rationale: "Matched writes" });
     expect(scoreCapabilityFit({ name: "critic", description: "reviews the plan" }, { id: "c1", name: "Critic", capabilities: "reviews plans" }).rationale)
       .toBe("Matched critic, reviews, plans (role named like the candidate)");
+  });
+});
+
+describe("society run at a terminal", () => {
+  const GOAL = "Recommend a rate-limiting policy for the public API";
+  const atTerminal = (extra: Partial<SocietyCommandIo> = {}) => {
+    let raw = "";
+    const stderr = { isTTY: true, columns: 100, rows: 30, write: (chunk: string) => { raw += chunk; return true; } };
+    const model = scriptedModel(() => "Use a token bucket.");
+    const { io, out } = cap({ env: { ...freshEnv(), TERM: "xterm-256color" }, resolveModel: model.resolveModel, ...extra });
+    return { io: { ...io, stderr } as unknown as SocietyCommandIo, out, raw: () => raw };
+  };
+
+  it("shows the agents in rows that change in place, and then only the result", async () => {
+    const { io, out, raw } = atTerminal();
+    Object.assign(io.stdout as object, { isTTY: true });
+    expect(await societyCommand(["run", "--goal", GOAL, "--route", "fixed", "--model", "scripted"], io)).toBe(0);
+    expect(raw()).toContain("Up to 5 agents will work on this. Agents cost more than Omega alone.");
+    expect(raw()).toMatch(/\d agents? worked and Omega wrote the answer in/u);
+    expect(raw()).not.toContain("[society]");
+    expect(out()).not.toContain("Society run  [route");
+    expect(out().trim()).not.toBe("");
+  });
+
+  it("keeps the whole report on a stdout that goes somewhere else", async () => {
+    const { io, out, raw } = atTerminal();
+    expect(await societyCommand(["run", "--goal", GOAL, "--route", "fixed", "--model", "scripted"], io)).toBe(0);
+    expect(raw()).toContain("wrote the answer in");
+    expect(out()).toMatch(/^Society run {2}\[route: fixed\]\n/u);
+    expect(out()).toMatch(/\n {2}Usage {7}: \d+ input tokens/u);
+  });
+
+  it.each([
+    ["--json", ["--json"], {}],
+    ["CI", [], { CI: "true" }],
+    ["a dumb terminal", [], { TERM: "dumb" }],
+  ])("moves nothing with %s", async (_, flags, env) => {
+    const { io, raw } = atTerminal({ env: { ...freshEnv(), TERM: "xterm-256color", ...env } });
+    expect(await societyCommand(["run", "--goal", GOAL, "--route", "fixed", "--model", "scripted", ...flags], io)).toBe(0);
+    expect(raw()).not.toContain("\u001b");
+    if (flags.length === 0) expect(raw()).toMatch(/^ {2}\[society\] .* started: /mu);
   });
 });

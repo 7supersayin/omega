@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { agentStepRecord, joinedRecords, STOPPED_LINE, stoppedSteps } from "../../../fixtures/agent-step-record.js";
 import { channelRefusal, channelRefusalReplies } from "../../../fixtures/channel-refusal.js";
 import { maskKnownCredentialValues } from "@omega/core";
 import { WHATSAPP_GRAPH_API_VERSION } from "@omega/gateway";
@@ -62,7 +63,7 @@ async function serve(auth: ServeAuthHandlers = {}, channel: Partial<Config> = {}
   const threads: Thread[] = [], runs: Run[] = [], held: Array<() => void> = [];
   const threadCreates = new Map<string, Thread>();
   let threadSequence = 0;
-  const state = { coreFailure: undefined as Awaited<ReturnType<typeof channelRefusal>> | undefined, draining: false, stopped: false, hold: false, sendStatus: 200, sendScript: [] as number[], readStatus: 200, readBody: undefined as unknown, throwRead: false, readHold: undefined as Promise<void> | undefined, malformedSend: false, throwSend: false, output: "Hello, Ada", mismatch: false, status: "succeeded",
+  const state = { steps: [] as unknown[], coreFailure: undefined as Awaited<ReturnType<typeof channelRefusal>> | undefined, draining: false, stopped: false, hold: false, sendStatus: 200, sendScript: [] as number[], readStatus: 200, readBody: undefined as unknown, throwRead: false, readHold: undefined as Promise<void> | undefined, malformedSend: false, throwSend: false, output: "Hello, Ada", mismatch: false, status: "succeeded",
     lookupStatus: 200, disconnectLookup: false, foreignNotFound: false, inboxMaxItems: undefined as number | undefined, createFailures: 0 };
   const boundAuth = bindThreadResourceAuth(auth, { records: { threads: {
     get: (id: string) => threads.find(thread => thread.id === id), linkOf: (id: string) => runs.find(run => run.id === id)
@@ -106,7 +107,7 @@ async function serve(auth: ServeAuthHandlers = {}, channel: Partial<Config> = {}
       const join = /^\/studio\/v1\/runs\/([^/]+)\/join$/.exec(url.pathname);
       if (join) {
         const run = runs.find(r => r.id === join[1]);
-        const answer = () => reply({ ...run, status: state.status, output: state.output, ...state.coreFailure, ...(state.mismatch ? { threadId: "foreign" } : {}) });
+        const answer = () => reply({ steps: state.steps, ...run, status: state.status, output: state.output, ...state.coreFailure, ...(state.mismatch ? { threadId: "foreign" } : {}) });
         if (state.hold) held.push(answer); else answer(); return;
       }
       // No approval is pending or resolved for these runs.
@@ -371,6 +372,21 @@ describe("deployed WhatsApp channel", () => {
   it("marks empty successful output delivered without an invalid platform send", async () => {
     const f = await serve({}, {}, true); f.state.output = ""; await f.post(); await f.settle();
     const calls = f.seen.length; await f.restart(); await f.post(); await f.settle(); expect(f.posts).toEqual([]); expect(f.seen).toHaveLength(calls);
+  });
+  it("sends the answer of an agent step's record, and nothing when it has no text", async () => {
+    const f = await serve({}, {}, true); (f.state as { output: unknown }).output = agentStepRecord("Hello, Ada"); await f.post(); await f.settle();
+    expect(f.posts).toHaveLength(1); expect(JSON.stringify(f.posts[0])).toContain("Hello, Ada"); expect(JSON.stringify(f.posts[0])).not.toContain("_internal");
+    const empty = await serve({}, {}, true); (empty.state as { output: unknown }).output = agentStepRecord(""); await empty.post(); await empty.settle();
+    expect(empty.runs).toHaveLength(1); expect(empty.posts).toEqual([]);
+  });
+  it("says that the agent was stopped when the output is only its text", async () => {
+    const f = await serve({}, {}, true); f.state.output = "Let me look."; f.state.steps = stoppedSteps("Let me look."); await f.post(); await f.settle();
+    expect(f.posts.map(sent => sent.body.text)).toEqual([expect.objectContaining({ body: `Let me look.\n\n${STOPPED_LINE}` })]);
+  });
+  it("sends joined agent answers in one message, each under its agent", async () => {
+    const f = await serve({}, {}, true); (f.state as { output: unknown }).output = joinedRecords(); await f.post(); await f.settle();
+    expect(f.posts).toHaveLength(1);
+    expect(JSON.stringify(f.posts[0])).toContain(JSON.stringify("*price_check*\n\nPlan A costs\n\nCut at the model's output limit.\n\n*legal*\n\nBoth are legal.").slice(1, -1));
   });
   it("rejects new draining ingress but finishes admitted jobs during close grace", async () => {
     let entered!: () => void, release!: () => void;

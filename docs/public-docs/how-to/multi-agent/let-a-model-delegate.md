@@ -68,7 +68,7 @@ export const lanes = [
 <!-- include: examples/docs/how-to/multi-agent/hma1/let-a-model-delegate.ts#L40-L46 -->
 ```ts
   const delegate = createDelegateSocietyTool({
-    workerProvider: createProviderFromModel("openai:gpt-4o-mini"), // (1)
+    workerProvider: createProviderFromModel("openai:gpt-6-luna"), // (1)
     decompositionProvider: createMockDecompositionProvider(lanes), // (2)
     defaultDepth: 0, // (3)
     maxPeerRounds: 0, askMember: false,
@@ -91,11 +91,11 @@ The lead is an ordinary agent on a `createOmega` app. Whether it delegates is it
     id: "lead",
     name: "Plans lead",
     instructions: "Answer plan questions. Delegate work with independent parts to the society.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: [delegate] // (1)
   });
   const app = createOmega({
-    providers: [createProviderFromModel("openai:gpt-4o-mini")],
+    providers: [createProviderFromModel("openai:gpt-6-luna")],
     agents: [lead], approveTool: async (request) => ({ approved: request.toolName === "delegate_to_society" }) // (2)
   });
   const result = await app.run("lead", question);
@@ -124,7 +124,7 @@ The lead is an ordinary agent on a `createOmega` app. Whether it delegates is it
 
 <details><summary>Source</summary>
 
-The tool, its defaults and its bounds (`packages/core/src/delegate-society-tool.ts:484-560`): the default depth of 2 (`packages/core/src/delegate-society-tool.ts:190`), the depth bound of 3 (`packages/core/src/delegate-society-tool.ts:124`) and the concurrency bound of 32 (`packages/core/src/fan-out-limits.ts:48`). Its description (`packages/core/src/delegate-society-tool.ts:585-588`), and the society it builds from the options (`packages/core/src/delegate-society-tool.ts:784-842`). Without a `decompositionProvider` the worker model plans (`packages/core/src/society-runtime.ts:3046-3050`); without a usable plan, the fallback lanes (`packages/core/src/society-runtime.ts:3343-3396`). `executionSucceeded` (`packages/core/src/delegate-society-tool.ts:978-985`).
+The tool, its defaults and its bounds (`packages/core/src/delegate-society-tool.ts:494-570`): the default depth of 2 (`packages/core/src/delegate-society-tool.ts:198`), the depth bound of 3 (`packages/core/src/delegate-society-tool.ts:126`) and the concurrency bound of 32 (`packages/core/src/fan-out-limits.ts:48`). Its description (`packages/core/src/delegate-society-tool.ts:597-600`), and the society it builds from the options (`packages/core/src/delegate-society-tool.ts:819-886`). Without a `decompositionProvider` the worker model plans (`packages/core/src/society-runtime.ts:3156-3160`); without a usable plan, the fallback lanes (`packages/core/src/society-runtime.ts:3455-3508`). `executionSucceeded` (`packages/core/src/delegate-society-tool.ts:1026-1047`).
 
 </details>
 
@@ -154,7 +154,7 @@ When a lane's model call fails, the tool still returns: `executionSucceeded` is 
 
 <details><summary>Source</summary>
 
-The `answerConstraint` (`packages/core/src/delegate-society-tool.ts:1000-1041`). The notice (`packages/core/src/society-answer-qualification.ts:389-391`), prepended to the final answer (`packages/core/src/runtime.ts:9745-9747`).
+The `answerConstraint` (`packages/core/src/delegate-society-tool.ts:1062-1108`). The notice (`packages/core/src/society-answer-qualification.ts:468-470`), prepended to the final answer (`packages/core/src/runtime.ts:9923-9925`).
 
 </details>
 
@@ -168,7 +168,7 @@ Admission is on by default: lanes a call lists in `children` are admitted or ref
 ```ts
 export function admittedTool() {
   return createDelegateSocietyTool({
-    workerProvider: createProviderFromModel("openai:gpt-4o-mini"),
+    workerProvider: createProviderFromModel("openai:gpt-6-luna"),
     fanOutAdmission: true, // (1)
     memberWorkspaceIsolation: "read-only-lanes", // (2)
     termination: { maxWallClockMs: 300_000 }
@@ -184,7 +184,7 @@ The test sends four proposals through a lead: a `single` lane and an uncheckable
 
 <details><summary>Source</summary>
 
-The fan-out input (`packages/core/src/delegate-society-tool.ts:1186-1255`). Admission: a single lane (`packages/core/src/delegate-society-tool.ts:1382-1392`), an uncheckable criterion (`packages/core/src/delegate-society-tool.ts:1417-1424`), and the one-delegation limit (`packages/core/src/delegate-society-tool.ts:659-666`). `memberWorkspaceIsolation` (`packages/core/src/delegate-society-tool.ts:298-311`).
+The fan-out input (`packages/core/src/delegate-society-tool.ts:1275-1348`). Admission: a single lane (`packages/core/src/delegate-society-tool.ts:1510-1520`), an uncheckable criterion (`packages/core/src/delegate-society-tool.ts:1545-1552`), and the one-delegation limit (`packages/core/src/delegate-society-tool.ts:681-688`). `memberWorkspaceIsolation` (`packages/core/src/delegate-society-tool.ts:306-321`).
 
 </details>
 
@@ -212,7 +212,7 @@ node --import tsx examples/docs/how-to/multi-agent/hma1/let-a-model-delegate.ts
 ## If something goes wrong
 
 - [Societies and subagents](../../help/troubleshooting/societies-and-subagents.md): a delegation fails or does not start.
-- [DelegateSocietyOptions](../../orchestration/society-options.md#delegatesocietyoptions): the tool throws a `TypeError` when it is built with a `defaultDepth` outside 0 to 3 or a `maxConcurrentSubtasks` outside 1 to 32.
+- [DelegateSocietyOptions](../../orchestration/society-options.md#delegatesocietyoptions): the tool throws a `TypeError` when it is built with a `defaultDepth` outside 0 to 3 or a `maxConcurrentSubtasks` below 1 or fractional.
 
 ## Related
 

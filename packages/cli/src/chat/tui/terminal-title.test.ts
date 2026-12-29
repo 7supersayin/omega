@@ -10,15 +10,15 @@ import {
   composeTerminalTitle,
   createTerminalTitle,
   deriveTaskHeading,
-  holdTerminalTitle,
-  repaintTerminalTitle,
+  chatNameOfTitle,
+  chatOwnsTerminalTitle,
   sanitizeTitleText,
   silenceTerminalTitle,
   terminalTitleEnabled,
   terminalTitleSequence,
   type TerminalTitle,
 } from "./terminal-title.js";
-import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
+import type { ChatTuiController, TuiAccessQuestion, TuiApprovalRequest, TuiEventHandlers, TuiStatus } from "./types.js";
 
 const ESC = "\u001b";
 const BEL = "\u0007";
@@ -179,6 +179,12 @@ describe("sanitizeTitleText and terminalTitleSequence", () => {
     expect(sanitizeTitleText("\u0000a\u0007b\u007f")).toBe("ab");
   });
 
+  it("strips zero-width format characters (ZWSP/ZWNJ/ZWJ/BOM) from OSC-0 title payloads", () => {
+    const zw = "omega · physics\u200b\u200c\u200d\ufeff";
+    expect(sanitizeTitleText(zw)).toBe("omega · physics");
+    expect(terminalTitleSequence(zw)).toBe(`${ESC}]0;omega · physics${BEL}`);
+  });
+
   it("never lets a hostile string end the OSC early or start another sequence", () => {
     for (const hostile of HOSTILE) {
       for (const text of [hostile, `omega · ${hostile} task`, `${hostile}${hostile}`]) {
@@ -187,19 +193,24 @@ describe("sanitizeTitleText and terminalTitleSequence", () => {
         expect(payload, JSON.stringify(text)).not.toContain(ESC);
         expect(sequence.split(ESC).length - 1).toBe(1);
         expect(sequence.split(BEL).length - 1).toBe(1);
-        expect(composeTerminalTitle({ label: text, busy: true })).not.toMatch(UNSAFE);
+        expect(composeTerminalTitle({ label: text, state: "works" })).not.toMatch(UNSAFE);
       }
     }
   });
 });
 
 describe("composeTerminalTitle", () => {
-  it("reads omega, then omega · label, with the busy marker in front", () => {
+  it("reads omega, then omega · label, and with a state its sign and the name", () => {
     expect(composeTerminalTitle({})).toBe("omega");
     expect(composeTerminalTitle({ label: "" })).toBe("omega");
     expect(composeTerminalTitle({ label: "work" })).toBe("omega · work");
-    expect(composeTerminalTitle({ label: "work", busy: true })).toBe(
-      `${TERMINAL_TITLE_BUSY_MARKER}omega · work`,
+    expect(composeTerminalTitle({ label: "work", state: "works" })).toBe("● work");
+    expect(composeTerminalTitle({ label: "work", state: "asks" })).toBe("needs you: work");
+    expect(composeTerminalTitle({ label: "work", state: "done" })).toBe("✓ work");
+    expect(composeTerminalTitle({ label: "work", state: "failed" })).toBe("✗ work");
+    expect(composeTerminalTitle({ state: "works" })).toBe("● omega");
+    expect(composeTerminalTitle({ label: "work", backgroundAttention: { needsYou: 1, readyToReview: 2, working: 0, waitingOnAgents: 0, failed: 0, landed: 0 } })).toBe(
+      "omega · work · 1 needs you · 2 ready to review",
     );
   });
 
@@ -286,6 +297,7 @@ describe("createTerminalTitle", () => {
     expect(h.writes).toEqual([`${TERMINAL_TITLE_PUSH}${ESC}]0;omega · work${BEL}`]);
     h.advance(5_000);
     h.title.noteSubmitted("can you fix the flaky login test?");
+    h.advance(200);
     expect(h.titles().at(-1)).toBe("omega · fix the flaky login test");
     // Later messages keep the heading.
     h.advance(5_000);
@@ -298,17 +310,18 @@ describe("createTerminalTitle", () => {
     h.title.open();
     h.advance(5_000);
     h.title.noteSubmitted("run the test suite");
-    expect(h.writes).toHaveLength(2);
+    expect(h.writes).toHaveLength(1);
+    h.advance(20);
     h.title.noteBusy(true);
+    // The name and the sign come together: no title without the sign in between.
+    expect(h.titles()).toEqual(["omega · work", "● run the test suite"]);
+    h.title.noteBusy(false);
     expect(h.writes).toHaveLength(2); // within a second of the last write
     h.advance(999);
     expect(h.writes).toHaveLength(2);
     h.advance(1);
-    expect(h.titles().at(-1)).toBe(`${TERMINAL_TITLE_BUSY_MARKER}omega · run the test suite`);
-    h.advance(3_000);
-    h.title.noteBusy(false);
     expect(h.titles().at(-1)).toBe("omega · run the test suite");
-    expect(h.writes).toHaveLength(4);
+    expect(h.writes).toHaveLength(3);
   });
 
   it("coalesces a flapping busy flag into the state it ends on", () => {
@@ -327,7 +340,7 @@ describe("createTerminalTitle", () => {
     h.title.noteBusy(false);
     h.title.noteBusy(true);
     h.advance(2_000);
-    expect(h.titles()).toEqual(["omega · work", `${TERMINAL_TITLE_BUSY_MARKER}omega · work`]);
+    expect(h.titles()).toEqual(["omega · work", "● work"]);
   });
 
   it("resets the heading on /new, /reset, /resume and /clear, and ignores other commands and shell lines", () => {
@@ -350,8 +363,10 @@ describe("createTerminalTitle", () => {
   it("waits for a message that names something", () => {
     const h = harness();
     h.title.open();
-    h.title.noteSubmitted("hi");
-    expect(h.title.current()).toBe("omega · work");
+    for (const text of ["hi", "go on", "Continue, please!", "yes", "thanks", "继续"]) {
+      h.title.noteSubmitted(text);
+      expect(h.title.current()).toBe("omega · work");
+    }
     h.title.noteSubmitted("rename the config loader");
     expect(h.title.current()).toBe("omega · rename the config loader");
   });
@@ -374,33 +389,41 @@ describe("createTerminalTitle", () => {
     expect(h.titles()).toEqual(["omega"]);
   });
 
-  it("leaves a notification's title alone until the notifier hands it back", () => {
+  it("keeps the name, and says in front of it what the chat does", () => {
     const h = harness();
     h.title.open();
-    expect(repaintTerminalTitle()).toBe(true);
-    const before = h.writes.length;
-    holdTerminalTitle();
-    h.advance(2_000);
-    h.title.noteBusy(true);
-    h.title.noteSessionTitle("Release prep");
-    h.advance(5_000);
-    expect(h.writes).toHaveLength(before);
-    expect(repaintTerminalTitle()).toBe(true);
-    expect(h.titles().at(-1)).toBe(`${TERMINAL_TITLE_BUSY_MARKER}omega · Release prep`);
+    const after = (step: () => void): string | undefined => {
+      h.advance(2_000);
+      step();
+      h.advance(2_000);
+      return h.titles().at(-1);
+    };
+    expect(after(() => h.title.noteSubmitted("fix the login page"))).toBe("omega · fix the login page");
+    expect(after(() => h.title.noteBusy(true))).toBe("● fix the login page");
+    expect(after(() => h.title.noteQuestion("a1", true))).toBe("needs you: fix the login page");
+    // Two questions wait: the answer to one is not the answer to both.
+    expect(after(() => h.title.noteQuestion("a2", true))).toBe("needs you: fix the login page");
+    expect(after(() => h.title.noteQuestion("a1", false))).toBe("needs you: fix the login page");
+    expect(after(() => h.title.noteQuestion("a2", false))).toBe("● fix the login page");
+    expect(after(() => (h.title.noteTurnEnd("done"), h.title.noteBusy(false)))).toBe("✓ fix the login page");
+    // A command changes nothing about what is done, and a new name keeps the sign.
+    expect(after(() => h.title.noteSubmitted("/status"))).toBe("✓ fix the login page");
+    expect(after(() => h.title.noteSessionTitle("Release prep"))).toBe("✓ Release prep");
+    // The next message is not done because the one before was.
+    expect(after(() => h.title.noteSubmitted("and the docs"))).toBe("omega · Release prep");
+    expect(after(() => (h.title.noteTurnEnd("failed"), h.title.noteBusy(false)))).toBe("✗ Release prep");
+    expect(after(() => h.title.noteTurnEnd(undefined))).toBe("omega · Release prep");
+    h.title.noteTurnEnd("done");
+    h.title.noteSessionTitle(undefined);
+    expect(after(() => h.title.noteSubmitted("/clear"))).toBe("omega · work");
   });
 
-  it("takes the title back from a notification when the user sends the next line", () => {
+  it("masks a key in a name that was typed by hand", () => {
     const h = harness();
     h.title.open();
-    const before = h.writes.length;
-    holdTerminalTitle();
-    h.advance(2_000);
-    h.title.noteBusy(true);
-    expect(h.writes).toHaveLength(before);
-    h.title.noteSubmitted("deploy the preview");
-    h.advance(5_000);
-    expect(h.writes.length).toBeGreaterThan(before);
-    expect(h.titles().at(-1)).toBe(`${TERMINAL_TITLE_BUSY_MARKER}omega · deploy the preview`);
+    h.title.noteSessionTitle("deploy with sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
+    expect(h.title.current()).not.toContain("AbCdEfGhIjKlMnOpQrStUvWxYz");
+    expect(h.title.name()).toContain("deploy with");
   });
 
   it("restores the terminal's title on close and writes nothing after", () => {
@@ -414,10 +437,10 @@ describe("createTerminalTitle", () => {
     const before = h.writes.length;
     h.title.noteSubmitted("anything");
     h.title.noteBusy(true);
-    h.title.repaint();
+    h.title.noteQuestion("a1", true);
     h.advance(5_000);
     // The closed title still owns the terminal's title: the notifier's hand-back is swallowed, not a blank title.
-    expect(repaintTerminalTitle()).toBe(true);
+    expect(chatOwnsTerminalTitle()).toBe(true);
     expect(h.title.isOpen()).toBe(false);
     expect(h.writes).toHaveLength(before);
     h.title.close((sequence) => {
@@ -473,36 +496,19 @@ describe("notify.ts and the chat's title", () => {
     expect(spy[1]).toContain(`${ESC}]0;✶ Omega — done${BEL}`);
   }, 60_000);
 
-  it("while the chat runs, a notification holds the tab and the hand-back repaints the task title", () => {
+  it("while the chat runs, a notification leaves the title alone and names the same chat", () => {
     const h = harness();
     h.title.open();
     h.title.noteSubmitted("fix the login page");
     const before = h.writes.length;
-    const notified: string[] = [];
-    notifyTerminal(DONE, (sequence) => {
-      notified.push(sequence);
-    });
-    expect(notified[0]).toContain(`${ESC}]0;✶ Omega — done${BEL}`);
-    h.advance(2_000);
-    h.title.noteBusy(true);
-    h.advance(2_000);
+    const out: string[] = [];
+    const write = (sequence: string): void => {
+      out.push(sequence);
+    };
+    notifyTerminal({ ...DONE, message: "Omega needs approval: npm test", bell: true }, write);
+    resetTerminalTitle(write);
+    expect(out).toEqual([`${ESC}]9;fix the login page · Omega needs approval: npm test${BEL}${BEL}`]);
     expect(h.writes).toHaveLength(before);
-    const reset: string[] = [];
-    resetTerminalTitle((sequence) => {
-      reset.push(sequence);
-    });
-    expect(reset).toEqual([]);
-    expect(h.titles().at(-1)).toBe(`${TERMINAL_TITLE_BUSY_MARKER}omega · fix the login page`);
-  });
-
-  it("the next line the user sends releases a hold the notifier never handed back", () => {
-    const h = harness();
-    h.title.open();
-    h.advance(2_000);
-    notifyTerminal(DONE, () => {});
-    h.title.noteSubmitted("/model");
-    // The title had not changed, but the notification's replaced it on screen: it is written again.
-    expect(h.titles()).toEqual(["omega · work", "omega · work"]);
   });
 
   it("after the exit restore, a late notification writes no title and no blank reset", () => {
@@ -535,7 +541,7 @@ describe("notify.ts and the chat's title", () => {
     // A chat that opens a title later in the process owns it again.
     const h = harness();
     h.title.open();
-    expect(repaintTerminalTitle()).toBe(true);
+    expect(chatNameOfTitle()).toBe("work");
     expect(h.titles().at(-1)).toBe("omega · work");
   });
 });
@@ -600,7 +606,7 @@ describe("attachTerminalTitle", () => {
     expect(h.title.current()).toBe("omega · fix the flaky login test");
     fake.handlers().onStatus({ busy: true });
     expect(statuses).toEqual([{ busy: true }]);
-    expect(h.title.current()).toBe(`${TERMINAL_TITLE_BUSY_MARKER}omega · fix the flaky login test`);
+    expect(h.title.current()).toBe("● fix the flaky login test");
     fake.setSessionTitle("Release prep");
     fake.handlers().onStatus({ busy: false });
     expect(h.title.current()).toBe("omega · Release prep");
@@ -615,6 +621,114 @@ describe("attachTerminalTitle", () => {
     fake.controller.noteViewCleared?.();
     expect(fake.dispatched).toEqual(["/new", "(view cleared)"]);
     expect(h.title.current()).toBe("omega · work");
+  });
+
+  it("names a chat that is opened again by its first message, at once", async () => {
+    const h = harness();
+    const fake = fakeController();
+    let chat: { id: string; first?: string } | undefined;
+    fake.controller.openChat = () => (chat === undefined ? undefined : { id: chat.id, firstMessage: () => chat?.first });
+    attachTerminalTitle(fake.controller, h.title);
+    h.title.open();
+    await fake.controller.start({ onStatus() {} } as unknown as TuiEventHandlers);
+    const frame = (): string => {
+      fake.handlers().onStatus({ turn: 1 });
+      return h.title.current();
+    };
+    expect(frame()).toBe("omega · work");
+    chat = { id: "a", first: "can you fix the flaky login test?" };
+    expect(frame()).toBe("omega · fix the flaky login test");
+    // The next message does not rename it.
+    fake.controller.submit("and now the weather");
+    expect(frame()).toBe("omega · fix the flaky login test");
+    // Another chat, by the command or from the list, has its own name, also when its messages come after its id.
+    fake.controller.dispatchSlash?.("/resume 2");
+    chat = { id: "b" };
+    expect(frame()).toBe("omega · work");
+    chat = { id: "b", first: "add retries to the webhook sender" };
+    expect(frame()).toBe("omega · add retries to the webhook sender");
+    // Chosen again it is still the same chat.
+    fake.controller.dispatchSlash?.("/resume 1");
+    expect(frame()).toBe("omega · add retries to the webhook sender");
+    // After the screen was emptied the next message names the tab, and no status frame brings the old name back.
+    fake.controller.noteViewCleared?.();
+    expect(frame()).toBe("omega · work");
+    fake.controller.submit("rename the config loader");
+    expect(frame()).toBe("omega · rename the config loader");
+    // A new chat has none until something is said, also while the old one is still open for a moment.
+    fake.controller.dispatchSlash?.("/new");
+    expect(frame()).toBe("omega · work");
+    chat = { id: "c" };
+    expect(frame()).toBe("omega · work");
+    fake.controller.submit("write the release notes");
+    chat = { id: "c", first: "write the release notes, with what the program adds to a message" };
+    expect(frame()).toBe("omega · write the release notes");
+    // A name given by hand wins.
+    fake.setSessionTitle("Release prep");
+    chat = { id: "d", first: "something else" };
+    expect(frame()).toBe("omega · Release prep");
+  });
+
+  it("names the chat that a command opened when the command is done, without a status frame", async () => {
+    const h = harness();
+    const fake = fakeController();
+    let first: string | undefined;
+    fake.controller.openChat = () => ({ id: first === undefined ? "a" : "b", firstMessage: () => first });
+    fake.controller.dispatchSlash = async () => {
+      await Promise.resolve();
+      first = "add retries to the webhook sender";
+    };
+    attachTerminalTitle(fake.controller, h.title);
+    h.title.open();
+    await fake.controller.start({ onStatus() {} } as unknown as TuiEventHandlers);
+    await fake.controller.dispatchSlash?.("/resume 2");
+    await Promise.resolve();
+    expect(h.title.current()).toBe("omega · add retries to the webhook sender");
+  });
+
+  it("names what waits for the person, and how a message ended", async () => {
+    const h = harness();
+    const fake = fakeController();
+    const answers: unknown[][] = [];
+    fake.controller.resolveApproval = (...answer) => {
+      answers.push(answer);
+    };
+    attachTerminalTitle(fake.controller, h.title);
+    h.title.open();
+    const seen: string[] = [];
+    await fake.controller.start({
+      onStatus() {},
+      onApproval: (request: TuiApprovalRequest) => seen.push(`asked ${request.id}`),
+      onApprovalResolved: (id: string) => seen.push(`gone ${id}`),
+      onAccessQuestion: (question: TuiAccessQuestion | undefined) => seen.push(question === undefined ? "connected" : "sign-in ended"),
+    } as unknown as TuiEventHandlers);
+    fake.controller.submit("fix the login page");
+    const app = fake.handlers();
+    app.onStatus({ busy: true });
+    app.onApproval({ id: "a1" } as TuiApprovalRequest);
+    expect(h.title.current()).toBe("needs you: fix the login page");
+    fake.controller.resolveApproval("a1", "once", undefined, "and the test");
+    expect(answers).toEqual([["a1", "once", undefined, "and the test"]]);
+    expect(h.title.current()).toBe("● fix the login page");
+    // One that ends without an answer, as when a helper is stopped.
+    app.onApproval({ id: "a2" } as TuiApprovalRequest);
+    app.onApprovalResolved?.("a2");
+    expect(h.title.current()).toBe("● fix the login page");
+    app.onAccessQuestion?.({} as TuiAccessQuestion);
+    expect(h.title.current()).toBe("needs you: fix the login page");
+    app.onAccessQuestion?.(undefined);
+    expect(seen).toEqual(["asked a1", "asked a2", "gone a2", "sign-in ended", "connected"]);
+    app.onStatus({ busy: false, settledTurn: true, turnEnd: "done" });
+    expect(h.title.current()).toBe("✓ fix the login page");
+    // The frames of a command say nothing about a message.
+    app.onStatus({ busy: true });
+    app.onStatus({ busy: false, settledTurn: true });
+    expect(h.title.current()).toBe("✓ fix the login page");
+    fake.controller.submit("and the docs");
+    app.onStatus({ busy: true });
+    void fake.controller.interrupt();
+    app.onStatus({ busy: false, statusLabel: "interrupted" });
+    expect(h.title.current()).toBe("omega · fix the login page");
   });
 
   it("gives a controller without its own view-clear hook one", () => {

@@ -9,8 +9,10 @@ import {
   FAST_BOOT_ALLOWED_BOOL_FLAGS,
   FAST_BOOT_ALLOWED_VALUE_FLAGS,
   hasOnlyFastBootAllowedArgs,
+  startupFailureText,
   tryRunFastChatTui,
 } from "./fast-boot.js";
+import { formatTuiStartupException } from "./turn-error-copy.js";
 
 const tempDirs: string[] = [];
 
@@ -61,8 +63,8 @@ describe("fast-boot strict flag allowlist and chatCommand parity", () => {
       ["--spend-warn"],
       ["--provider", "openai"],
       ["--moodel", "gpt-5"],
-      ["--continue"],
-      ["--session", "sess-1"],
+      ["--continue", "fix the login"],
+      ["--session"],
       ["--permission-profile", "strict"],
       ["--trust-directory", "trusted"],
       ["--full-access"],
@@ -109,6 +111,71 @@ describe("fast-boot strict flag allowlist and chatCommand parity", () => {
     }
   });
 
+  it("leaves a launch with prompt text after -- to chatCommand", async () => {
+    let booted = false;
+    const renderBoot = async (): Promise<number> => { booted = true; return 0; };
+    expect(await tryRunFastChatTui(["--", "--workspace=x"], { env: {}, stdinIsTty: true, renderBoot })).toBe(false);
+    // chatCommand also names the flags a launch passes over.
+    expect(await tryRunFastChatTui(["--demo", "--workspace=x"], { env: {}, stdinIsTty: true, renderBoot })).toBe(false);
+    expect(booted).toBe(false);
+  });
+
+  it("reads --backend=<name> and --model=<id> like the two-word form, not as no backend at all", async () => {
+    const home = makeTempDir("omega-fb-equals-");
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      OMEGA_HOME: path.join(home, ".omega"),
+    };
+    delete env["OMEGA_MANAGED_SETTINGS_PATH"];
+    delete env["OMEGA_MANAGED_POLICY_CACHE_PATH"];
+    let seen: readonly string[] = [];
+    await tryRunFastChatTui(["--backend=openai", "--model=gpt-4o-mini"], {
+      env,
+      stdinIsTty: true,
+      markOwnsProcess: () => undefined,
+      startUpdateNotice: () => undefined,
+      renderBoot: async (args) => {
+        seen = args;
+        return 0;
+      },
+    });
+    expect(seen).toEqual(["--backend", "openai", "--model", "gpt-4o-mini"]);
+  });
+
+  it("shows the endpoint the person added on the first frame when no provider is saved", async () => {
+    const home = makeTempDir("omega-fb-endpoint-");
+    const omegaHome = path.join(home, ".omega");
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, OMEGA_HOME: omegaHome };
+    delete env["OMEGA_MANAGED_SETTINGS_PATH"];
+    delete env["OMEGA_MANAGED_POLICY_CACHE_PATH"];
+    mkdirSync(omegaHome, { recursive: true });
+    const seedFor = async (providers: unknown): Promise<unknown> => {
+      writeFileSync(path.join(omegaHome, "models.json"), JSON.stringify({ version: 1, providers }));
+      let seen: unknown;
+      await tryRunFastChatTui([], {
+        env,
+        stdinIsTty: true,
+        markOwnsProcess: () => undefined,
+        startUpdateNotice: () => undefined,
+        renderBoot: async (_args, { backend, model }) => {
+          seen = { backend, model };
+          return 0;
+        },
+      });
+      return seen;
+    };
+    const endpoint = { baseUrl: "http://127.0.0.1:4010/v1", defaultModel: "small.gguf" };
+    expect(await seedFor({ "local-4010": { ...endpoint, auth: { none: true } } })).toEqual({
+      backend: "local-4010",
+      model: "small.gguf",
+    });
+    const none = { backend: undefined, model: "echo" };
+    expect(await seedFor({ "local-4010": { ...endpoint, auth: { env: "NOT_SET_KEY" } } })).toEqual(none);
+    expect(await seedFor(null)).toEqual(none);
+    expect(await seedFor([1])).toEqual(none);
+  });
+
   it("accounts for every flag in CHAT_TUI_VALUE_FLAGS and CHAT_TUI_BOOL_FLAGS", async () => {
     const home = makeTempDir("omega-fb-all-");
     const env: NodeJS.ProcessEnv = {
@@ -120,7 +187,7 @@ describe("fast-boot strict flag allowlist and chatCommand parity", () => {
     delete env["OMEGA_MANAGED_POLICY_CACHE_PATH"];
 
     for (const flag of CHAT_TUI_VALUE_FLAGS) {
-      if (FAST_BOOT_ALLOWED_VALUE_FLAGS.has(flag)) continue;
+      if (FAST_BOOT_ALLOWED_VALUE_FLAGS.has(flag) || flag === "--session") continue; // --session: first-screen-checked.test.tsx
       expect(hasOnlyFastBootAllowedArgs([flag, "val"]), flag).toBe(false);
       const handled = await tryRunFastChatTui([flag, "val"], {
         env,
@@ -131,7 +198,7 @@ describe("fast-boot strict flag allowlist and chatCommand parity", () => {
     }
 
     for (const flag of CHAT_TUI_BOOL_FLAGS) {
-      if (FAST_BOOT_ALLOWED_BOOL_FLAGS.has(flag)) continue;
+      if (FAST_BOOT_ALLOWED_BOOL_FLAGS.has(flag) || flag === "--continue") continue; // --continue: first-screen-checked.test.tsx
       expect(hasOnlyFastBootAllowedArgs([flag]), flag).toBe(false);
       const handled = await tryRunFastChatTui([flag], {
         env,
@@ -206,6 +273,7 @@ describe("fast-boot strict flag allowlist and chatCommand parity", () => {
       ["--demo", "--fullscreen", "--plain", "--no-onboarding", "--workspace", workspace],
       ["--backend", "openai", "--model", "gpt-5", "--workspace", workspace],
       ["--model", "openai:gpt-5", "--workspace", workspace],
+      ["--backend=openai", "--model=gpt-5", "--workspace", workspace],
     ]) {
       const handled = await tryRunFastChatTui(args, {
         env,
@@ -222,7 +290,9 @@ describe("fast-boot strict flag allowlist and chatCommand parity", () => {
     }
 
     expect(commandOwnsProcess()).toBe(true);
-    expect(notices).toHaveLength(4);
+    expect(notices).toHaveLength(5);
+    expect(launches[4]).toEqual(launches[2]);
+    expect(notices[4]).toEqual(notices[2]);
     expect(notices[0]?.workspaceRoot).toBe(path.resolve(workspace));
     expect(launches[3]).toContain("--backend");
     expect(launches[3]).toContain("openai");
@@ -253,5 +323,29 @@ describe("fast-boot strict flag allowlist and chatCommand parity", () => {
     expect(await chatCommand(["--max-budget-usd", "abc"], io)).toBe(2);
     expect(await chatCommand(["--backend", "nosuchvendor"], io)).toBe(2);
     expect(outChunks.join("")).toContain("it has no backend");
+  });
+});
+
+describe("startupFailureText", () => {
+  it("says what turn-error-copy says about the failure", async () => {
+    const error = new Error("EACCES: permission denied, open 'config.json'");
+    expect(await startupFailureText(error)).toBe(formatTuiStartupException(error));
+  });
+
+  it("still answers when omega's own files cannot be loaded, with the error's code and none of its text", async () => {
+    const missing = Object.assign(new Error("Cannot find module '/home/user/omega/dist/core.js'"), {
+      code: "ERR_MODULE_NOT_FOUND",
+    });
+    const cannotLoad = async (): Promise<never> => {
+      throw missing;
+    };
+    const text = await startupFailureText(missing, cannotLoad);
+    expect(text).toContain("could not load its own files");
+    expect(text).toContain("details: ERR_MODULE_NOT_FOUND");
+    expect(text).toContain("[TUI-STARTUP-002]");
+    expect(text).not.toContain("/home/user");
+    for (const other of ["a string", undefined, { code: "not a code /home/user" }]) {
+      expect(await startupFailureText(other, cannotLoad)).not.toContain("details:");
+    }
   });
 });

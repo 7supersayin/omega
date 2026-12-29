@@ -52,7 +52,10 @@ export interface AtomicChunkIngestResult {
   readonly records: readonly MemoryRecord[];
 }
 
-const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
+let sentences: Intl.Segmenter | undefined;
+/** Made when it is first needed: the first one of a process takes Node 10 ms, and most starts split no text into sentences. */
+const sentenceSegmenter = (): Intl.Segmenter =>
+  (sentences ??= new Intl.Segmenter("en", { granularity: "sentence" }));
 
 const LISTED_ABBREVIATION =
   /(?:\.\.|\b(?:dr|mr|mrs|ms|mx|prof|rev|gen|lt|sgt|capt|sen|rep|no|sr|jr|st|vs|etc|fig|inc|ltd|dept|approx|pres|supt|brig|insp|sept|corp|univ|assoc|col|gov|adm|maj|cpl|pvt|hon|ave|blvd|rd|bldg|mt|ft))\.$/iu;
@@ -87,7 +90,7 @@ function splitLineIntoSentences(line: string, lineStart: number): Array<{ text: 
   const trimmedEndLen = line.trimEnd().length;
   let segStart = 0;
 
-  for (const { index, segment } of sentenceSegmenter.segment(line)) {
+  for (const { index, segment } of sentenceSegmenter().segment(line)) {
     const partEnd = index + segment.trimEnd().length;
     const part = line.slice(segStart, partEnd);
     const remaining = line.slice(partEnd);

@@ -10,6 +10,13 @@ A weekly feedback digest as an Omega workflow. A map step summarizes ten feedbac
 omega hub run summarize-feedback
 ```
 
+Without the Omega command line, in this folder:
+
+```bash
+npm install
+node main.ts
+```
+
 A scripted model plays both the summarizer and the digest writer, including one summary that is too long and is repaired on the second try. The workflow, the fan-out limit, the validation and the citation check are real.
 
 It prints:
@@ -39,7 +46,7 @@ cites an unknown note: 0; leaves a note out: 0
 
 ```bash
 export OPENAI_API_KEY=...
-omega hub run summarize-feedback --live openai:gpt-4o-mini
+omega hub run summarize-feedback --live openai:gpt-6-luna
 ```
 
 Your model summarizes and writes the digest. A live run makes about twelve model calls (ten summaries, one digest, and any repairs); the cap is thirty, billed to your account.

@@ -1,5 +1,5 @@
 /**
- * W4-06 — composer undo/redo: the pure two-stack edit history behind `⌃Z` (undo) and `⌃_` (redo).
+ * W4-06 — composer undo/redo: the pure two-stack edit history behind `⌃⇧Z` (undo) and `⌃_` (redo).
  *
  * Every value-changing keystroke {@link record}s the state that existed BEFORE it onto the `past`
  * stack (a fresh edit clears the `future` redo stack — the classic linear-history rule). {@link undo}
@@ -9,14 +9,18 @@
  *
  * A snapshot carries `{value, cursor}` so a restore parks the caret where it was. Because a paste
  * collapses into ONE keystroke (W1-13), it is recorded — and therefore undone/redone — as a single
- * atomic step: `⌃Z` removes the whole `[pasted N lines — sent in full]` token, never char-by-char.
+ * atomic step: `⌃⇧Z` removes the whole `[N pasted lines]` token, never char-by-char.
  */
+
+import type { CollapsedPaste } from "./paste-collapse.js";
 
 /** A point-in-time composer state. */
 export interface ComposerSnapshot {
   readonly value: string;
   /** Caret index into `value` (0..length). */
   readonly cursor: number;
+  /** The payloads behind the paste tokens in `value`. */
+  readonly pastes?: readonly CollapsedPaste[] | undefined;
 }
 
 /** Immutable undo/redo history. Both stacks are oldest→newest; the top (last element) is the target. */

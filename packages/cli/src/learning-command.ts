@@ -1,5 +1,5 @@
 import { LEARNING_COMMANDS, renderFamilyHelp } from "./family-command-lines.js";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   ContinualLearningEngine,
@@ -8,7 +8,6 @@ import {
   FileLearningRunbookStore,
   FileLearningSkillStore,
   FileLearningStore,
-  FileMemoryStore,
   FileRegressionPackStore,
   FileTraceSink,
   FileWorkflowCommunicationPolicyStore,
@@ -60,6 +59,7 @@ import {
   type TraceLearningFeedbackOptions,
   type TraceLearningTrendOptions
 } from "@omega/core";
+import { openNamedMemoryFile } from "./project-memory-store.js";
 import { withEvalRegistry } from "./eval-registry-store.js"; import { DEFAULT_LEARNING_REVIEW_STORE, DEFAULT_LEARNING_RUNBOOK_STORE, DEFAULT_LEARNING_SKILL_STORE } from "./skill-inventory.js";
 
 export interface LearningCommandIo {
@@ -447,7 +447,7 @@ async function materializeLearningPlan(args: string[], io: LearningCommandIo): P
 
   const evalStorePath = valueAfter(args, "--eval-store") ?? DEFAULT_EVAL_STORE;
   const regressionStorePath = valueAfter(args, "--regression-store") ?? DEFAULT_REGRESSION_STORE;
-  const plan = parseLearningArtifactPlan(JSON.parse(await readFile(planPath, "utf8")) as unknown);
+  const plan = parseLearningArtifactPlan(await readJsonInput(planPath, "omega learning"));
   const selectedKinds = valuesAfter(args, "--kind").map(parseLearningArtifactKind);
   const materialization = await withEvalRegistry(evalStorePath, async (evalRegistry) =>
     materializeLearningArtifactPlan(plan, compactMaterializationOptions({
@@ -499,7 +499,7 @@ async function queueLearningReviews(args: string[], io: LearningCommandIo): Prom
     throw new Error("Usage: omega learning queue-reviews <materialization.json>");
   }
   const reviewStorePath = valueAfter(args, "--review-store") ?? DEFAULT_REVIEW_STORE;
-  const materialization = parseLearningArtifactMaterialization(JSON.parse(await readFile(materializationPath, "utf8")) as unknown);
+  const materialization = parseLearningArtifactMaterialization(await readJsonInput(materializationPath, "omega learning"));
   const selectedArtifactKinds = valuesAfter(args, "--artifact-kind").map(parseLearningArtifactMaterializedKind);
   const store = new FileLearningArtifactReviewStore(reviewStorePath);
   const reviews = await queueLearningArtifactReviews(materialization, store, {
@@ -592,7 +592,7 @@ async function applyLearningReview(args: string[], io: LearningCommandIo): Promi
     evalRegistry,
     regressionPackStore: new FileRegressionPackStore(regressionStorePath),
     runbookStore: new FileLearningRunbookStore(runbookStorePath),
-    memoryStore: new FileMemoryStore(memoryStorePath),
+    memoryStore: openNamedMemoryFile(memoryStorePath),
     releaseChecklistStore: new FileLearningReleaseChecklistStore(releaseChecklistStorePath),
     learningSkillStore: new FileLearningSkillStore(skillStorePath),
     workflowCommunicationPolicyStore: new FileWorkflowCommunicationPolicyStore(workflowCommunicationPolicyStorePath),
@@ -909,7 +909,7 @@ function learningFeedbackCaptureCommandJson(input: {
 }
 
 async function readAgentSpec(specPath: string): Promise<AgentSpec> {
-  const parsed = JSON.parse(await readFile(specPath, "utf8")) as unknown;
+  const parsed = await readJsonInput(specPath, "omega learning");
   return parseAgentSpec(parsed);
 }
 
@@ -1332,3 +1332,6 @@ const LEARNING_REVIEW_APPLY_VALUE_FLAGS = [
   "--reviewer-id",
   "--notes"
 ];
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readJsonInput } from "./run-spec-file.js";

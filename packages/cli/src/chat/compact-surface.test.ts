@@ -7,11 +7,11 @@ import {
   formatCompactStaleHistoryError,
   landCompactionOnLiveHistory,
   parseCompactArgs,
+  splitCompactionTurns,
   type ChatCompactArgs,
   type ChatCompactReceipt
 } from "./compact-surface.js";
 import { commandMatches } from "../chat-slash-registry.js";
-import { ANTI_STALE_SUMMARY_FRAMING } from "./auto-compaction.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 import type { ContextCompactionPlan, Message } from "@omega/core";
 
@@ -108,6 +108,33 @@ describe("instruction file compaction focus", () => {
   it("prefers explicit focus and preserves the baseline prompt when no section applies", () => {
     expect(buildCompactPrompt("Track approvals", sources)).toBe(buildCompactPrompt("Track approvals"));
     expect(buildCompactPrompt("", [{ included: true, content: "# Compact instructions\n\n# Unrelated\nAlder" }])).toBe(buildCompactPrompt(""));
+  });
+});
+
+describe("compaction chunking", () => {
+  it("splits only at user turns and keeps a whole tool turn together", () => {
+    const messages: Message[] = [
+      { role: "user", content: "first" },
+      { role: "assistant", content: "", toolCalls: [{ id: "call-1", name: "read", arguments: {} }] },
+      { role: "tool", toolCallId: "call-1", content: "first result" },
+      { role: "user", content: "second" },
+      { role: "assistant", content: "second answer" },
+      { role: "user", content: "third" }
+    ];
+    const chunks = splitCompactionTurns(messages, (candidate) => !candidate.some((message) => message.content === "second answer"));
+    expect(chunks).toHaveLength(3);
+    expect(chunks[0]).toEqual(messages.slice(0, 3));
+    expect(chunks[1]).toEqual(messages.slice(3, 5));
+    expect(chunks[2]).toEqual(messages.slice(5));
+  });
+
+  it("does not split a single oversized turn into an orphaned tool result", () => {
+    const messages: Message[] = [
+      { role: "user", content: "task" },
+      { role: "assistant", content: "", toolCalls: [{ id: "call-1", name: "read", arguments: {} }] },
+      { role: "tool", toolCallId: "call-1", content: "large result" }
+    ];
+    expect(splitCompactionTurns(messages, () => false)).toEqual([messages]);
   });
 });
 
@@ -289,7 +316,8 @@ describe("compact chat surface", () => {
 
     await human.command.run("/compact --dry-run", undefined as never);
 
-    expect(human.out.text()).toContain("last turn   : needs setup: next action Inspect /compact --dry-run --json before claiming compacted context readiness.");
+    expect(human.out.text()).toContain("/compact would sum up");
+    expect(human.out.text()).not.toMatch(/last turn|needs setup/u);
 
     const invalid = compactSurface({ workflowReceipt: receipt });
 
@@ -522,20 +550,27 @@ describe("W2-01 folded turn range in the compact receipt", () => {
     expect(receipt.folded).toBeUndefined();
   });
 
+  it("shows the summary model and priced helper cost on a real fold", () => {
+    const base = receiptFor("compacted");
+    const receipt: ChatCompactReceipt = {
+      ...base,
+      summaryUsage: { inputTokens: 10, outputTokens: 5, costUsd: 0.0012 },
+      runtime: { ...base.runtime, summaryModel: "gpt-4o-mini" }
+    };
+    expect(formatCompactReceipt(receipt, false)).toContain("Summary model: gpt-4o-mini · $0.0012");
+  });
+
   it("renders the range: forecast wording on a dry-run, anti-stale framing on a real fold", () => {
     const planned = formatCompactReceipt(receiptFor("planned"), false);
-    expect(planned).toContain("would fold");
     // S5 brief: "/compact, its receipt line and the resume line count TURNS ... not messages, in human output".
     // brief: "rewrite each in user terms or drop it: what was folded (N earlier turns), what stays (last K turns),
     // the size before and after in one plain clause ... No internal names ... field names (summaryUsage, input=)".
-    expect(planned).toContain("would fold 2 earlier turns into a summary");
-    expect(planned).toContain("Nothing was folded");
+    expect(planned).toContain("/compact would sum up the first 2 messages of this chat");
+    expect(planned).toContain("Nothing was changed");
 
     const compacted = formatCompactReceipt(receiptFor("compacted"), false);
-    expect(compacted).toContain("folded");
-    expect(compacted).toContain("folded 2 earlier turns into a summary");
+    expect(compacted).toContain("The first 2 messages of this chat are summed up now");
     expect(compacted).not.toContain("4 messages");
-    expect(compacted).toContain(ANTI_STALE_SUMMARY_FRAMING);
 
     const json = JSON.parse(formatCompactReceipt(receiptFor("compacted"), true)) as {
       compact: { folded?: { messages: number; fromTurn?: number; toTurn?: number } };

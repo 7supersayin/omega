@@ -35,7 +35,7 @@ let runs = 0;
 export function gatewayEnv({ home, log, updates, extra = {} }) {
   const env = { ...process.env, HOME: home, OMEGA_NO_UPDATE_CHECK: "1", TELEGRAM_BOT_TOKEN: "123456:FAKE-TOKEN" };
   for (const name of ["GOOGLE_APPLICATION_CREDENTIALS", "OMEGA_VERTEX_SA", "OMEGA_VERTEX_CREDS", "TELEGRAM_ALLOWED_USERS", "OMEGA_LIVE_VERTEX", "OMEGA_HOME", "OMEGA_PROFILE", "OMEGA_BRAIN_DIR"]) delete env[name];
-  return { ...env, FAKE_TELEGRAM_LOG: log, FAKE_TELEGRAM_UPDATES: JSON.stringify(updates), ...extra };
+  return { ...env, FAKE_TELEGRAM_LOG: log, FAKE_TELEGRAM_UPDATES: JSON.stringify(updates), FAKE_TELEGRAM_FIRST_MESSAGE_ID: String(runs * 100 - 90), ...extra };
 }
 
 // 2. Start the bot, wait until it has handled every queued message (the CLI prints one line per
@@ -60,7 +60,7 @@ export async function runTelegramBot({ args, updates = [], extraEnv = {}, timeou
   const closed = new Promise((resolveClose) => child.on("close", (code, signal) => resolveClose({ code, signal })));
 
   // Not anchored to a line start: a turn that ran a tool can end with a terminal notification on the same line.
-  const handled = () => (stdout.match(/ {2}(↳ replied to|· ignored a message from|✗ turn error)/g) ?? []).length;
+  const handled = () => (stdout.match(/ {2}(↳ replied to|· ignored a message from|· skipped a message from|✗ turn error)/g) ?? []).length;
   const answered = () => readJsonLines(log).filter((entry) => entry.method === "sendMessage").length;
   const replied = () => (stdout.match(/ {2}↳ replied to/g) ?? []).length;
   let stopped = false;
@@ -110,7 +110,7 @@ export function runDmBot() {
 const isPureSystemReminder = (content) =>
   typeof content === "string" && /^\s*<system-reminder>[\s\S]*<\/system-reminder>\s*$/u.test(content);
 const stripSystemReminder = (content) =>
-  typeof content === "string" ? content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "") : content;
+  typeof content === "string" ? content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "").replace(/^What you did for the earlier messages of this chat [\s\S]*?\n\n/u, "") : content;
 const logicalMessages = (body) =>
   body.messages.filter((message) => !(message.role === "user" && isPureSystemReminder(message.content)));
 const userMessages = (body) =>
@@ -169,7 +169,7 @@ export async function runGroupWithTwoUsers() {
     ] });
     const firstRequests = model.requests.length;
     const restarted = await runTelegramBot({ args, extraEnv, root: first.root, updates: [
-      { from: 43, chat: GROUP, text: "and mine?" },
+      { from: 43, chat: GROUP, text: "and what is mine?" },
       { from: 42, text: "hello in private" },
       { from: 43, chat: GROUP, text: "/sessions" }
     ] });

@@ -64,7 +64,7 @@ const writer = {
   name: "Release-notes writer",
   instructions: "Write the release-notes section for the package: a '## <package>' line, " +
     "then the changes as bullets.",
-  model: "openai:gpt-4o-mini"
+  model: "openai:gpt-6-luna"
 };
 
 export async function writeSection(unit: ParallelUnit): Promise<string> {
@@ -137,7 +137,7 @@ Each round calls `decomposeParallel`, runs the units, calls `collaborate`, then 
 
 <details><summary>Source</summary>
 
-The loop, its defaults and its stop conditions (`packages/core/src/elastic-society.ts:241-495`); the concurrency limit (`packages/core/src/elastic-society.ts:186-203`); a failed member (`packages/core/src/elastic-society.ts:309-425`).
+The loop, its defaults and its stop conditions (`packages/core/src/elastic-society.ts:241-551`); the concurrency limit (`packages/core/src/elastic-society.ts:186-203`); a failed member (`packages/core/src/elastic-society.ts:309-481`).
 
 </details>
 
@@ -184,7 +184,7 @@ When each part needs a team that plans and checks its own work, use `runSocietyT
 
 <details><summary>Source</summary>
 
-`runSocietyTree` (`packages/core/src/society-tree.ts:2016-2025`); child teams before their parent, at the same time (`packages/core/src/society-tree.ts:1400-1435`); `verifyNode` and the helper charter that carries the reason (`packages/core/src/society-tree.ts:537-555`, `packages/core/src/society-tree.ts:1700-1741`).
+`runSocietyTree` (`packages/core/src/society-tree.ts:2445-2454`); child teams before their parent, at the same time (`packages/core/src/society-tree.ts:1780-1815`); `verifyNode` and the helper charter that carries the reason (`packages/core/src/society-tree.ts:908-926`, `packages/core/src/society-tree.ts:2122-2163`).
 
 </details>
 
@@ -205,7 +205,7 @@ More errors are listed under [Societies and subagents](../../help/troubleshootin
 
 <details><summary>Source</summary>
 
-`minMembers` and `workspace` (`packages/core/src/elastic-society.ts:44-52`, `packages/core/src/elastic-society.ts:118-128`), and the units a `minMembers` round repeats (`packages/core/src/elastic-society.ts:293-300`); rounds run back to back, with no delay (`packages/core/src/elastic-society.ts:263-492`); the deadline, the breaker and the units past `maxMembers`, each tested in `examples/docs/how-to/multi-agent/hma2/elastic-workers.test.ts:73-146`.
+`minMembers` and `workspace` (`packages/core/src/elastic-society.ts:44-52`, `packages/core/src/elastic-society.ts:118-128`), and the units a `minMembers` round repeats (`packages/core/src/elastic-society.ts:293-300`); rounds run back to back, with no delay (`packages/core/src/elastic-society.ts:263-548`); the deadline, the breaker and the units past `maxMembers`, each tested in `examples/docs/how-to/multi-agent/hma2/elastic-workers.test.ts:73-146`.
 
 </details>
 

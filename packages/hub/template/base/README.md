@@ -10,13 +10,20 @@
 omega hub run {{id}}
 ```
 
+Without the Omega command line, in this folder:
+
+```bash
+npm install
+node main.ts
+```
+
 A scripted model plays the LLM, so the run needs no key and no network.
 
 ## Run it with your key
 
 ```bash
 export OPENAI_API_KEY=...
-omega hub run {{id}} --live openai:gpt-4o-mini
+omega hub run {{id}} --live openai:gpt-6-luna
 ```
 
 The run makes at most two model calls, billed to your account.

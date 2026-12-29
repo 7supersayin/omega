@@ -35,6 +35,7 @@ import {
   formatWorkflowCockpitSummary,
   type ChatWorkflowCockpitSummary
 } from "./workflow-cockpit-summary.js";
+import { firstTaskLines, isDocumentWorkspace, readWorkspaceCensus } from "./first-task-guide.js";
 import { workflowLaneApprovalLabel } from "./workflow-lane-approval-label.js";
 import { workflowLaneSettledSteps } from "./workflow-lane-progress.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
@@ -42,6 +43,7 @@ import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 export interface WorkflowGuideSlashCommandInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
+  readonly workspaceRoot?: string;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
   readonly getSavedWorkflows?: () => readonly SavedWorkflowDescriptor[];
   readonly getBackgroundTasks?: () => readonly ChatBackgroundTask[];
@@ -75,7 +77,7 @@ export interface ChatWorkflowDiffReviewLoop {
 
 export interface ChatWorkflowGuide {
   readonly protocol: "omega-chat-workflow-guide/v0";
-  readonly id: "context-to-diff" | "m1-acceptance";
+  readonly id: "context-to-diff" | "first-task" | "m1-acceptance";
   readonly title: string;
   readonly modelTurn: false;
   readonly safety: {
@@ -87,6 +89,7 @@ export interface ChatWorkflowGuide {
     readonly modelTurn: false;
   };
   readonly steps: readonly ChatWorkflowGuideStep[];
+  readonly starterTasks?: readonly string[];
   readonly reviewLoop?: ChatWorkflowDiffReviewLoop;
   readonly setupCommandReference?: ChatSetupCommandReference;
   readonly releasePackageSequence?: ChatSetupReleasePackageSequenceReference;
@@ -153,7 +156,6 @@ export interface ChatWorkflowsReceipt {
     readonly modelTurn: false;
   };
 }
-
 
 const CONTEXT_TO_DIFF_REVIEW_LOOP: ChatWorkflowDiffReviewLoop = {
   protocol: "omega-chat-workflow-diff-review-loop/v0",
@@ -235,6 +237,44 @@ const CONTEXT_TO_DIFF_GUIDE: ChatWorkflowGuide = {
   ],
   next: "/workflow context-diff --json"
 };
+
+function makeFirstTaskGuide(starterTasks: readonly string[]): ChatWorkflowGuide {
+  return {
+    protocol: "omega-chat-workflow-guide/v0",
+    id: "first-task",
+    title: "First task: turn this folder into a useful result",
+    modelTurn: false,
+    safety: {
+      commandOnlyGuide: true,
+      writes: false,
+      startsServer: false,
+      readsSecrets: false,
+      liveNetwork: false,
+      modelTurn: false
+    },
+    starterTasks,
+    steps: starterTasks.map((task, index) => ({
+      id: `starter-${index + 1}`,
+      title: task,
+      intent: "choose a useful outcome from the files already in this folder",
+      commands: ["/add <file>", "/code <task>", "/diff --json"],
+      evidence: ["the selected files", "a plan before the first change", "a reviewable diff"],
+      safety: ["show the plan first", "no file writes until reviewed"]
+    })),
+    acceptance: [
+      "The three starter tasks are based on the bounded top-level file census.",
+      "Each task shows the plan before any change.",
+      "This guide is command-only and never starts a model turn, server, network probe, secret read, or file write."
+    ],
+    next: "/first-task"
+  };
+}
+
+/** A folder of documents gets starter tasks for its files; a code repo and every other folder get the coding guide. */
+function firstTaskGuideForWorkspace(workspaceRoot: string | undefined): ChatWorkflowGuide {
+  const census = workspaceRoot === undefined ? undefined : readWorkspaceCensus(workspaceRoot);
+  return isDocumentWorkspace(census) ? makeFirstTaskGuide(firstTaskLines(census)) : CONTEXT_TO_DIFF_GUIDE;
+}
 
 const M1_ACCEPTANCE_GUIDE: ChatWorkflowGuide = {
   protocol: "omega-chat-workflow-guide/v0",
@@ -359,7 +399,10 @@ export function createWorkflowGuideSlashCommand<Ctx>(
         writeOut(input.io, formatWorkflowGuideList(parsed.json, workflowCockpit));
         return;
       }
-      writeOut(input.io, formatWorkflowGuide(getWorkflowGuide(parsed.guideId), parsed.json, workflowCockpit));
+      const guide = parsed.guideId === "first-task"
+        ? firstTaskGuideForWorkspace(input.workspaceRoot)
+        : getWorkflowGuide(parsed.guideId);
+      writeOut(input.io, formatWorkflowGuide(guide, parsed.json, workflowCockpit));
     }
   };
 }
@@ -407,6 +450,9 @@ export function formatWorkflowGuide(guide: ChatWorkflowGuide, json: boolean, wor
     "    steps:",
     // OT-FIX-TUI-1-c: without OMEGA_MAINTAINER=1 the human guide leaves out every maintainer command (the steps'
     // commands and checks, the release sequence, verify and next); --json keeps them.
+    ...(guide.starterTasks !== undefined
+      ? ["    starter tasks:", ...guide.starterTasks.map((task) => `       ${task}`)]
+      : []),
     ...guide.steps.flatMap((step, index) => [
       `    ${index + 1}. ${step.id} - ${step.title}`,
       `       intent    ${step.intent}`,
@@ -487,7 +533,7 @@ function formatSavedWorkflowHelp(): string {
     "           $OMEGA_HOME/workflows/<name>.workflow.json (default ~/.omega),",
     "           as the JSON that `omega workflow run` accepts; /exit and start",
     "           omega chat again to register /<name>",
-    "  Run      /<name> [input] prints \"Started background workflow bg-1: ...\"",
+    "  Run      /<name> [input] starts it in the background; /tasks has its id",
     "  Follow   /task bg-1 shows steps and errors; /tasks lists every task",
     "  Approve  /workflow-approve bg-1 [--reject --reason <why>] decides one wait;",
     "           with several waits, /task bg-1 lists them: add --approval <id>",
@@ -640,13 +686,21 @@ function parseWorkflowGuideArgs(
     positional.push(arg.toLowerCase());
   }
   if (positional.length === 0) {
-    return { ok: true, json, list: false, guideId: token === "/acceptance" ? "m1-acceptance" : "context-to-diff" };
+    return {
+      ok: true,
+      json,
+      list: false,
+      guideId: token === "/acceptance" ? "m1-acceptance" : token === "/first-task" ? "first-task" : "context-to-diff"
+    };
   }
   if (positional.length === 1 && ["list", "ls"].includes(positional[0]!)) {
     return { ok: true, json, list: true, guideId: "context-to-diff" };
   }
   if (positional.length === 1 && (WORKFLOW_GUIDE_ALIASES.contextToDiff as readonly string[]).includes(positional[0]!)) {
     return { ok: true, json, list: false, guideId: "context-to-diff" };
+  }
+  if (positional.length === 1 && (WORKFLOW_GUIDE_ALIASES.firstTask as readonly string[]).includes(positional[0]!)) {
+    return { ok: true, json, list: false, guideId: "first-task" };
   }
   if (positional.length === 1 && (WORKFLOW_GUIDE_ALIASES.m1Acceptance as readonly string[]).includes(positional[0]!)) {
     return { ok: true, json, list: false, guideId: "m1-acceptance" };

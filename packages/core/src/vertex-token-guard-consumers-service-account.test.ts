@@ -6,6 +6,7 @@ import { createOmegaGoogleSpeechProvider } from "./speech-google.js";
 import type { ModelRequest } from "./types.js";
 import { createVertexAnthropicProvider } from "./vertex-anthropic-chat.js";
 import type { ServiceAccount } from "./vertex-auth.js";
+import { createVertexGeminiImageProvider } from "./vertex-gemini-image.js";
 import { createVertexImagenProvider } from "./vertex-imagen.js";
 import { resetSentBearerTokensForTests } from "./vertex-token-guard.js";
 import { createVertexTtsProvider } from "./vertex-tts.js";
@@ -45,6 +46,8 @@ const CONSUMERS: [string, Consumer][] = [
     createOmegaGoogleSpeechProvider({ serviceAccount: ACCOUNT, project: "p", fetch: fetchImpl }).synthesize({ text: "a" })],
   ["createVertexVectorSearchFetchTransport", (fetchImpl) =>
     createVertexVectorSearchFetchTransport({ serviceAccount: ACCOUNT, fetch: fetchImpl }).request("GET", "https://vector.test/v1/indexes/i")],
+  ["createVertexGeminiImageProvider", (fetchImpl) =>
+    createVertexGeminiImageProvider({ serviceAccount: ACCOUNT, project: "p", fetch: fetchImpl }).generateImages("a")],
   ["createVertexImagenProvider", (fetchImpl) =>
     createVertexImagenProvider({ serviceAccount: ACCOUNT, project: "p", location: "us-central1", model: "imagen-4.0-generate-001", fetch: fetchImpl }).generateImages("a")],
   ["createVertexTtsProvider", (fetchImpl) =>

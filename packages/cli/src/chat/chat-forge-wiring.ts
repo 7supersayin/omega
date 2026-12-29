@@ -21,8 +21,8 @@
  *   repair (`attachToolSearch`).
  * - `/forge` reads `chatForgeStatusOf(forge)`.
  */
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync, mkdirSync } from "node:fs"; import { readPlainFileSync } from "../plain-file.js";
+import { AsyncScope } from "../async-scope.js";
 import type { ChatForgeRepairRecorder } from "./chat-forge-receipts.js";
 import { chatForgeNameRefusal, type ChatForgeNameRegistry } from "./chat-forge-name-guard.js";
 import { ChatForgeHealthLedger, createNamedChatImproveTool } from "./chat-forge-health.js";
@@ -57,6 +57,7 @@ import {
 } from "@omega/core";
 import { resolveForgeEmbedder } from "../forge-embedder-consent.js";
 import { directoryTrustAllowsRelaxations } from "./directory-trust.js";
+import { resolveChatStateDirectory } from "./state-directory.js";
 import { chatForgeGovernedRequested, resolveChatForgeGovernedAdmission } from "./forge-governed-wiring.js";
 import { chatForgeSandboxOptions, resolveChatForgeInProcess } from "./forge-sandbox.js";
 import { workspaceOmegaStoresTrusted } from "./scheduler-store.js";
@@ -91,11 +92,7 @@ export function resolveChatForgedToolStorePath(
   if (value !== undefined && value.trim().length > 0 && !value.startsWith("--")) {
     return { path: path.resolve(workspaceRoot, value.trim()), explicit: true };
   }
-  const chatStateDir = env.OMEGA_CHAT_STATE_DIR?.trim();
-  if (chatStateDir !== undefined && chatStateDir.length > 0) {
-    return { path: path.join(path.resolve(chatStateDir), CHAT_FORGED_TOOL_STORE_FILE), explicit: false };
-  }
-  return { path: path.join(workspaceRoot, ".omega", CHAT_FORGED_TOOL_STORE_FILE), explicit: false };
+  return { path: path.join(resolveChatStateDirectory(workspaceRoot, env), CHAT_FORGED_TOOL_STORE_FILE), explicit: false };
 }
 
 /** The policy every tool the chat's forge attaches asks under (see `attachedToolAnnotations` in core). */
@@ -166,7 +163,7 @@ export class SessionForgedRecordsStore implements ForgedToolStore {
 /** The names of the forge's saved, unretired records in `filePath`, read only (nothing is moved or written); [] when unreadable. */
 export function readChatForgedToolNames(filePath: string): readonly string[] {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+    const parsed: unknown = JSON.parse(readPlainFileSync(filePath).toString("utf8"));
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(isForgeRecordJson).map(forgedToolRecordFromJson)
       .filter((r): r is ForgedToolRecord => r !== undefined && r.retired !== true).map((r) => r.name).sort();
@@ -179,7 +176,7 @@ export function readChatForgedToolNames(filePath: string): readonly string[] {
 function isVersionedStoreFile(filePath: string): boolean {
   if (!existsSync(filePath)) return false;
   try {
-    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+    const parsed: unknown = JSON.parse(readPlainFileSync(filePath).toString("utf8"));
     return isJsonObject(parsed) && Array.isArray(parsed["versions"]);
   } catch {
     return false;
@@ -191,7 +188,7 @@ export class ChatRuntimeToolForge extends RuntimeToolForge {
   recordRepair: ChatForgeRepairRecorder | undefined;
   hasStoredTool: ((name: string) => boolean) | undefined;
   nameRegistry: ChatForgeNameRegistry | undefined;
-  private readonly forging = new AsyncLocalStorage<boolean>(); // Per-call suppression, never a shared concurrent mode flag.
+  private readonly forging = new AsyncScope<boolean>(); // Per-call suppression, never a shared concurrent mode flag.
   override async forge(input: ToolForgeInput): Promise<ToolForgeResult> {
     const refusal = chatForgeNameRefusal(this, this.nameRegistry, input.capability); if (refusal !== undefined) return refusal;
     const result = await this.forging.run(true, () => super.forge(input));

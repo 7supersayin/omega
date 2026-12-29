@@ -56,8 +56,9 @@ export async function loadProjectAuth(projectPath: string, env?: NodeJS.ProcessE
     }
     const manifestFile = await realpath(manifest);
     check(inside(root, manifestFile) && (await stat(manifestFile)).isFile());
-    const parsed = parseStudioProjectManifest(JSON.parse(await readFile(manifestFile, "utf8")));
-    const declaration = parsed.auth;
+    const parsed = parseStudioProjectManifest(JSON.parse(decodeProjectText(await readFile(manifestFile))));
+    // `auth` without a path says only whether callers may run for others (run-caller.ts).
+    const declaration = parsed.auth?.path === undefined ? undefined : { ...parsed.auth, path: parsed.auth.path };
     // Only a manifest that names the root langgraph.json runs its auth.path.
     const langGraph = parsed.foreignSources?.some(source => source.format === "langgraph" && path.resolve(root, source.path) === path.join(root, "langgraph.json"))
       ? importedLangGraphAuth(root) : undefined;
@@ -118,3 +119,6 @@ export async function loadProjectAuth(projectPath: string, env?: NodeJS.ProcessE
       ...(storePolicy === undefined ? {} : { storePolicy }) };
   } catch (error) { throw error instanceof LayoutHRefusal ? error : new Error(ERROR); }
 }
+
+// Imported last (imports are hoisted) so the cited line numbers above are unchanged.
+import { decodeProjectText } from "../../project-text.js";

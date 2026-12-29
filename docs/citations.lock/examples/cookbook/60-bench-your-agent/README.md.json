@@ -4,7 +4,7 @@
   "docs": {
     "examples/cookbook/60-bench-your-agent/README.md": {
       "packages/agent-harness/src/agent/contract.ts:109-140": [{ "text": "export interface AgentTaskResult {", "sha": "958e1d411f93" }],
-      "packages/agent-harness/src/agent/contract.ts:245": [{ "text": "export type AgentRunner = (task: AgentTaskInput) => Promise<AgentTaskResult>;", "sha": "2e7fe20b926c" }],
+      "packages/agent-harness/src/agent/contract.ts:247": [{ "text": "export type AgentRunner = (task: AgentTaskInput) => Promise<AgentTaskResult>;", "sha": "2e7fe20b926c" }],
       "packages/agent-harness/src/agent/contract.ts:61-106": [{ "text": "export interface AgentTaskInput {", "sha": "85ae715440b8" }],
       "packages/agent-harness/src/agent/provider.ts:37": [{ "text": "export const DEFAULT_MODEL_SPEC = \"vertex:gemini-3.5-flash\";", "sha": "1110747e240e" }],
       "packages/agent-harness/src/bench/adapters/smoke/adapter.ts:27-102": [{ "text": "const TASKS: readonly SmokeTask[] = [", "sha": "28e18d25b281" }],
@@ -20,7 +20,7 @@
       "packages/agent-harness/src/bench/score.ts:46-84": [{ "text": "export async function scoreRun(run: BenchRunResult): Promise<ScoredRun> {", "sha": "9b0d5f35bcbe" }],
       "packages/agent-harness/src/cli.ts:286-303": [{ "text": "const run = await runBench(adapter, handle.runTask, config, {", "sha": "60cb829ef432" }],
       "packages/bench/src/work-agent-evals/metrics.ts:145-190": [{ "text": "// --- metric 4: reliability pass^k -----------------------------------------------------------------", "sha": "7227bae9c5e3" }],
-      "packages/core/src/runtime.ts:6136-6200": [{ "text": "if (settlement.decision.status === \"block\") {", "sha": "4c13b3f38148" }],
+      "packages/core/src/runtime.ts:6229-6316": [{ "text": "if (settlement.decision.status === \"block\") {", "sha": "0865d0df4e0d" }],
       "packages/core/src/testing/live-model.ts:185-190": [{ "text": "export function liveOrScripted(options: LiveOrScriptedOptions): ScriptedModel | CallBudgetedModel {", "sha": "816392c11e38" }]
     }
   }

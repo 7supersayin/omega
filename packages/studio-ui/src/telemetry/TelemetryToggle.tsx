@@ -46,6 +46,7 @@ export function TelemetryToggle({ client = studioTelemetry }: TelemetryTogglePro
     try {
       const updated = await client.setEnabled(nextWanted);
       setStatus(updated);
+      if (nextWanted && !updated.userEnabled) setProblem("Still off: a settings file of yours or of this project turns it off, or cannot be read.");
       if (updated.enabled && updated.configured) {
         client.capture("studio_feature_used", { feature: "telemetry_toggle", action: nextWanted ? "enable" : "disable" });
       }
@@ -69,7 +70,7 @@ export function TelemetryToggle({ client = studioTelemetry }: TelemetryTogglePro
           onChange={() => { void onToggle(); }}
           data-testid="telemetry-toggle"
         />
-        <span>Share anonymous usage &amp; scrubbed crash reports</span>
+        <span>Share usage &amp; scrubbed crash reports</span>
       </label>
       <p className="muted" data-testid="telemetry-privacy-note">
         Saved to <code>~/.omega/telemetry.json</code>. Never sends prompts, traces, file contents, paths, secrets, or personal data.

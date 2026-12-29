@@ -58,7 +58,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/06-streaming-agent/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/06-streaming-agent/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/06-streaming-agent/index.mjs
 ```
 
@@ -117,7 +117,7 @@ The event kinds you meet here:
 
 <details><summary>Source</summary>
 
-The `run` option: `packages/core/src/framework.ts:2894-2901`. The handler's context: `packages/core/src/runtime.ts:1100-1109`, with the run's ids from `RuntimeContext` (`packages/core/src/types.ts:1684-1710`). The runtime streams, traces each event and awaits the handler: `packages/core/src/runtime.ts:10643-10676`, and the next event is read only after that (`packages/core/src/streaming.ts:264-266`). The event kinds: `packages/core/src/types.ts:729-753`.
+The `run` option: `packages/core/src/framework.ts:2894-2901`. The handler's context: `packages/core/src/runtime.ts:1098-1107`, with the run's ids from `RuntimeContext` (`packages/core/src/types.ts:1710-1736`). The runtime streams, traces each event and awaits the handler: `packages/core/src/runtime.ts:10831-10864`, and the next event is read only after that (`packages/core/src/streaming.ts:264-266`). The event kinds: `packages/core/src/types.ts:735-759`.
 
 </details>
 
@@ -245,7 +245,7 @@ export async function streamOnce(provider, prompt, onEvent) {
 
 <details><summary>Source</summary>
 
-`streaming: "required"` refuses a provider without `stream()`: `packages/core/src/runtime.ts:10499-10501`. The request-level zero budget: `packages/core/src/vertex-gemini-stream.ts:408-411`. `onModelStreamEvent` follows routed handoffs: `packages/core/src/framework.ts:658-664`, `packages/core/src/framework.ts:1922-1927`.
+`streaming: "required"` refuses a provider without `stream()`: `packages/core/src/runtime.ts:10686-10688`. The request-level zero budget: `packages/core/src/vertex-gemini-stream.ts:408-411`. `onModelStreamEvent` follows routed handoffs: `packages/core/src/framework.ts:658-664`, `packages/core/src/framework.ts:1922-1927`.
 
 </details>
 

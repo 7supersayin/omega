@@ -1,21 +1,22 @@
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { modelRowsForVendor } from "../chat/tui/model-catalog.js";
+import { modelRowsForVendor, rememberedModelsOfAccount, resetModelsOfAccount } from "../chat/tui/model-catalog.js";
 import { forgetLocalServerProbes } from "./local-server-probe.js";
 import {
   MODEL_LIST_REFRESH_TTL_MS,
   formatModelListRefresh,
   loadCachedModelList,
-  modelsRefreshCommand,
   refreshModelList,
 } from "./model-list-refresh.js";
+import { modelsRefreshCommand } from "../models-refresh-command.js";
 import {
   MODEL_LIST_CACHE_FILE,
   NEW_MODEL_MARK_MS,
   catalogModelIdsForVendor,
   isNewCatalogModel,
+  providerListedLimits,
   resetModelsDevRefreshCache,
   resetProviderListedModels,
 } from "./models-dev.js";
@@ -42,7 +43,7 @@ interface Lists {
     { models: Record<string, { cost?: { input: number; output: number } }> }
   >;
   openai?: readonly string[];
-  openrouter?: readonly string[];
+  openrouter?: readonly (string | { id: string; context_length?: number })[];
   google?: readonly { name: string; methods?: readonly string[] }[];
   anthropic?: readonly string[];
   ollama?: readonly string[];
@@ -79,7 +80,7 @@ function fakeNetwork(lists: Lists): { fetch: typeof fetch; calls: Call[] } {
     if (url.startsWith("https://api.openai.com/v1/models"))
       return respond(200, { data: (lists.openai ?? []).map((id) => ({ id })) });
     if (url.startsWith("https://openrouter.ai/api/v1/models"))
-      return respond(200, { data: (lists.openrouter ?? []).map((id) => ({ id })) });
+      return respond(200, { data: (lists.openrouter ?? []).map((model) => typeof model === "string" ? { id: model } : model) });
     if (url.startsWith("https://generativelanguage.googleapis.com/v1beta/models")) {
       return respond(200, {
         models: (lists.google ?? []).map((m) => ({
@@ -106,10 +107,345 @@ function home(): string {
 afterEach(() => {
   resetModelsDevRefreshCache();
   resetProviderListedModels();
+  resetModelsOfAccount();
   forgetLocalServerProbes();
 });
 
 describe("refreshModelList: merge", () => {
+  it("refreshes a saved proxy only on manual requests and keeps edits to rediscovered models", async () => {
+    const dir = home();
+    try {
+      const baseUrl = "http://127.0.0.1:8317/v1";
+      const file = path.join(dir, "models.json");
+      const model = { id: "alpha", provider: "localproxy", defaultEffort: "low", pinned: true };
+      writeFileSync(file, JSON.stringify({
+        providers: { localproxy: { baseUrl, auth: { env: "LOCAL_PROXY_KEY" } } }, models: [model],
+      }));
+      const net = fakeNetwork({});
+      const env = { OMEGA_HOME: dir, LOCAL_PROXY_KEY: "fixture-proxy-key" };
+      let reads = 0;
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        if (String(url) !== baseUrl + "/models") return net.fetch(url, init);
+        reads++;
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-proxy-key");
+        return Response.json({ data: [{ id: "alpha" }, { id: "beta" }] });
+      };
+      await refreshModelList({ env, fetch, trigger: "startup" });
+      expect(reads).toBe(0);
+      const result = await refreshModelList({ env, fetch, trigger: "manual" });
+      expect(reads).toBe(1);
+      expect(formatModelListRefresh(result)).toContain("Loaded 2 models from localproxy");
+      expect(JSON.parse(readFileSync(file, "utf8")).models).toEqual([model, { provider: "localproxy", id: "beta" }]);
+      expect(JSON.stringify(net.calls)).not.toContain(env.LOCAL_PROXY_KEY);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("manual refresh also discovers connected OpenAI-compatible and Anthropic proxies from providers.json", async () => {
+    const dir = home();
+    try {
+      writeFileSync(
+        path.join(dir, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "oai-proxy",
+              label: "OpenAI Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "OAI_PROXY_KEY",
+              defaultModel: "local-coder-70b",
+              models: ["local-coder-70b"],
+            },
+            {
+              id: "ant-proxy",
+              label: "Anthropic Proxy",
+              kind: "anthropic",
+              baseUrl: "http://127.0.0.1:8318",
+              apiKeyEnv: "ANT_PROXY_KEY",
+              defaultModel: "claude-proxy-opus",
+              models: ["claude-proxy-opus"],
+            },
+            {
+              id: "offline-proxy",
+              label: "Unconnected Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8319/v1",
+              apiKeyEnv: "UNSET_PROXY_KEY",
+              defaultModel: "never-asked",
+            },
+          ],
+        }),
+      );
+      const net = fakeNetwork({});
+      const env = {
+        OMEGA_HOME: dir,
+        OAI_PROXY_KEY: "fixture-oai-proxy-key",
+        ANT_PROXY_KEY: "fixture-ant-proxy-key",
+      };
+      const askedUrls: string[] = [];
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        const href = String(url);
+        if (href === "http://127.0.0.1:8317/v1/models") {
+          askedUrls.push(href);
+          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-oai-proxy-key");
+          return Response.json({ data: [{ id: "local-coder-70b" }, { id: "my-tuned-coder-v2" }] });
+        }
+        if (href === "http://127.0.0.1:8318/v1/models?limit=1000") {
+          askedUrls.push(href);
+          expect(new Headers(init?.headers).get("x-api-key")).toBe("fixture-ant-proxy-key");
+          expect(new Headers(init?.headers).get("anthropic-version")).toBe("2023-06-01");
+          return Response.json({ data: [{ id: "claude-proxy-opus" }, { id: "custom-pro-1" }] });
+        }
+        return net.fetch(url, init);
+      };
+      await refreshModelList({ env, fetch, trigger: "startup" });
+      expect(askedUrls).toEqual([]);
+      const result = await refreshModelList({ env, fetch, trigger: "manual" });
+      expect(askedUrls).toEqual([
+        "http://127.0.0.1:8317/v1/models",
+        "http://127.0.0.1:8318/v1/models?limit=1000",
+      ]);
+      const formatted = formatModelListRefresh(result);
+      expect(formatted).toContain("Loaded 2 models from oai-proxy");
+      expect(formatted).toContain("Loaded 2 models from ant-proxy");
+      expect(formatted).not.toContain("offline-proxy");
+      expect(formatted).not.toContain(env.OAI_PROXY_KEY);
+      expect(formatted).not.toContain(env.ANT_PROXY_KEY);
+      expect(modelRowsForVendor("oai-proxy", "local-coder-70b", undefined, undefined, undefined, env).map((r) => r.id)).toContain(
+        "my-tuned-coder-v2",
+      );
+      expect(modelRowsForVendor("ant-proxy", "claude-proxy-opus", undefined, undefined, undefined, env).map((r) => r.id)).toContain(
+        "custom-pro-1",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses non-loopback plaintext http:// custom providers in providers.json before sending API keys", async () => {
+    const dir = home();
+    try {
+      writeFileSync(
+        path.join(dir, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "plain-oai",
+              label: "Plaintext OAI",
+              kind: "openai-compatible",
+              baseUrl: "http://proxy.example.test/v1",
+              apiKeyEnv: "PLAIN_OAI_KEY",
+              defaultModel: "m1",
+            },
+            {
+              id: "plain-ant",
+              label: "Plaintext Anthropic",
+              kind: "anthropic",
+              baseUrl: "http://192.168.1.50:8318",
+              apiKeyEnv: "PLAIN_ANT_KEY",
+              defaultModel: "m2",
+            },
+            {
+              id: "secure-oai",
+              label: "HTTPS OAI",
+              kind: "openai-compatible",
+              baseUrl: "https://secure.example.test/v1",
+              apiKeyEnv: "SECURE_OAI_KEY",
+              defaultModel: "m3",
+            },
+          ],
+        }),
+      );
+      const net = fakeNetwork({});
+      const env = {
+        OMEGA_HOME: dir,
+        PLAIN_OAI_KEY: "sk-plaintext-oai-secret",
+        PLAIN_ANT_KEY: "sk-plaintext-ant-secret",
+        SECURE_OAI_KEY: "sk-secure-oai-secret",
+      };
+      const askedUrls: string[] = [];
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        const href = String(url);
+        if (href.includes("example.test") || href.includes("192.168.1.50")) {
+          askedUrls.push(href);
+          return Response.json({ data: [{ id: "m3" }, { id: "m4" }] });
+        }
+        return net.fetch(url, init);
+      };
+      const result = await refreshModelList({ env, fetch, trigger: "manual" });
+      expect(askedUrls).toEqual(["https://secure.example.test/v1/models"]);
+      const formatted = formatModelListRefresh(result);
+      expect(formatted).toContain("Not refreshing plain-oai:");
+      expect(formatted).toContain("Not refreshing plain-ant:");
+      expect(formatted).toContain("must use https://");
+      expect(formatted).toContain("Loaded 2 models from secure-oai");
+      expect(formatted).not.toContain(env.PLAIN_OAI_KEY);
+      expect(formatted).not.toContain(env.PLAIN_ANT_KEY);
+      expect(formatted).not.toContain(env.SECURE_OAI_KEY);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refreshes authoritative providers.json entries first and skips same-ID models.json overlay entries shadowed by providers.json", async () => {
+    const dir = home();
+    try {
+      writeFileSync(
+        path.join(dir, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "shared-proxy",
+              label: "Authoritative Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "SHARED_FILE_KEY",
+              defaultModel: "file-base",
+            },
+            {
+              id: "shadowed-offline",
+              label: "Unconnected File Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8318/v1",
+              apiKeyEnv: "UNSET_FILE_KEY",
+              defaultModel: "offline-base",
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        path.join(dir, "models.json"),
+        JSON.stringify({
+          providers: {
+            "shared-proxy": {
+              baseUrl: "http://127.0.0.1:9991/v1",
+              auth: "none",
+            },
+            "shadowed-offline": {
+              baseUrl: "http://127.0.0.1:9992/v1",
+              auth: "none",
+            },
+            "overlay-only": {
+              baseUrl: "http://127.0.0.1:8320/v1",
+              auth: "none",
+            },
+          },
+        }),
+      );
+      const net = fakeNetwork({});
+      const env = { OMEGA_HOME: dir, SHARED_FILE_KEY: "file-secret-key" };
+      const askedUrls: string[] = [];
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        const href = String(url);
+        if (href.startsWith("http://127.0.0.1:")) {
+          askedUrls.push(href);
+          if (href === "http://127.0.0.1:8317/v1/models") {
+            return Response.json({ data: [{ id: "file-base" }, { id: "file-discovered" }] });
+          }
+          if (href === "http://127.0.0.1:8320/v1/models") {
+            return Response.json({ data: [{ id: "overlay-model" }] });
+          }
+          throw new Error(`shadowed models.json provider must not be fetched: ${href}`);
+        }
+        return net.fetch(url, init);
+      };
+      const result = await refreshModelList({ env, fetch, trigger: "manual" });
+      expect(askedUrls).toEqual([
+        "http://127.0.0.1:8317/v1/models",
+        "http://127.0.0.1:8320/v1/models",
+      ]);
+      expect(result.custom?.map((entry) => entry.id)).toEqual(["shared-proxy", "overlay-only"]);
+      expect(modelRowsForVendor("shared-proxy", "file-base", undefined, undefined, undefined, env).map((r) => r.id)).toContain(
+        "file-discovered",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("merges discovered providers.json models with models.json overlay additions and preserves hide filtering", async () => {
+    const dir = home();
+    try {
+      writeFileSync(
+        path.join(dir, "providers.json"),
+        JSON.stringify({
+          providers: [
+            {
+              id: "my-proxy",
+              label: "My Proxy",
+              kind: "openai-compatible",
+              baseUrl: "http://127.0.0.1:8317/v1",
+              apiKeyEnv: "MY_PROXY_KEY",
+              defaultModel: "base-1",
+              models: ["base-1"],
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        path.join(dir, "models.json"),
+        JSON.stringify({
+          models: [
+            { provider: "my-proxy", id: "overlay-added" },
+            { provider: "my-proxy", id: "overlay-hidden", hidden: true },
+          ],
+          hide: ["my-proxy/hidden-by-glob"],
+        }),
+      );
+      const net = fakeNetwork({});
+      const env = { OMEGA_HOME: dir, MY_PROXY_KEY: "proxy-key" };
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        if (String(url) === "http://127.0.0.1:8317/v1/models") {
+          return Response.json({
+            data: [
+              { id: "base-1" },
+              { id: "discovered-1" },
+              { id: "overlay-hidden" },
+              { id: "hidden-by-glob" },
+            ],
+          });
+        }
+        return net.fetch(url, init);
+      };
+      const result = await refreshModelList({ env, fetch, trigger: "manual" });
+      expect(result.custom).toEqual([{ id: "my-proxy", loaded: 4, added: 1 }]);
+      expect(rememberedModelsOfAccount("my-proxy")).toEqual(["base-1", "discovered-1", "overlay-added"]);
+      const rowIds = modelRowsForVendor("my-proxy", "base-1", undefined, undefined, undefined, env).map((r) => r.id);
+      expect(rowIds).toContain("base-1");
+      expect(rowIds).toContain("discovered-1");
+      expect(rowIds).toContain("overlay-added");
+      expect(rowIds).not.toContain("overlay-hidden");
+      expect(rowIds).not.toContain("hidden-by-glob");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps provider-reported context limits with the model-list cache", async () => {
+    const dir = home();
+    const net = fakeNetwork({
+      openrouter: [{ id: "vendor/live-window", context_length: 262_144 }]
+    });
+    await refreshModelList({
+      env: { OPENROUTER_API_KEY: KEYS.OPENROUTER_API_KEY },
+      fetch: net.fetch,
+      homeDir: dir,
+      now: () => 1_000,
+      trigger: "manual"
+    });
+
+    expect(providerListedLimits("openrouter", "vendor/live-window")?.contextTokens).toEqual({
+      value: 262_144,
+      source: "provider"
+    });
+    const cache = JSON.parse(readFileSync(path.join(dir, MODEL_LIST_CACHE_FILE), "utf8")) as {
+      limits?: { openrouter?: { "vendor/live-window"?: { contextTokens?: { value?: number } } } };
+    };
+    expect(cache.limits?.openrouter?.["vendor/live-window"]?.contextTokens?.value).toBe(262_144);
+  });
+
   it("merges models.dev with each connected provider's own list, and the first answers are a baseline", async () => {
     const dir = home();
     const net = fakeNetwork({

@@ -69,7 +69,7 @@ export async function main() {
     {
       name: "Release bot",
       instructions: "Deploy what you are asked to, then report what happened.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [deploy]
     },
     "Deploy 2.4.0 to staging and to prod.",
@@ -117,10 +117,10 @@ See [Answer an approval over HTTP](../deploy/answer-an-approval.md#approve-or-re
 
 <details><summary>Source</summary>
 
-- `packages/core/src/runtime.ts:11842-11863`
-- `packages/core/src/runtime.ts:9471-9481`
-- `packages/core/src/runtime.ts:8245-8252`
-- `packages/core/src/workflow.ts:3881-3912`
+- `packages/core/src/runtime.ts:12036-12060`
+- `packages/core/src/runtime.ts:9648-9658`
+- `packages/core/src/runtime.ts:8418-8425`
+- `packages/core/src/workflow.ts:3884-3915`
 - `packages/studio/src/interrupts/decision.ts:31-34`
 - `packages/studio/src/interrupts/routes.ts:157-170`
 - `examples/docs/components/approvals-and-hitl/reject-result.ts`
@@ -172,7 +172,7 @@ Annotations you did not write come from importers. OpenAPI POST, PUT, PATCH and 
 
 <details><summary>Source</summary>
 
-`toolApprovalReason` applies the tool policy and risk checks; a tool with no annotations requires no approval by default, but `unannotatedTools: "ask"` requests approval and `approvalRequired` can add a host requirement (`packages/core/src/runtime.ts:11726-11759`, `packages/core/src/runtime.ts:1852-1870`, `packages/core/src/runtime.ts:10847-10849`). The OpenAPI importer requires approval for methods other than GET, HEAD and OPTIONS (`packages/core/src/openapi.ts:2069-2077`).
+`toolApprovalReason` applies the tool policy and risk checks; a tool with no annotations requires no approval by default, but `unannotatedTools: "ask"` requests approval and `approvalRequired` can add a host requirement (`packages/core/src/runtime.ts:11919-11952`, `packages/core/src/runtime.ts:1856-1874`, `packages/core/src/runtime.ts:11039-11041`). The OpenAPI importer requires approval for methods other than GET, HEAD and OPTIONS (`packages/core/src/openapi.ts:2070-2078`).
 
 </details>
 
@@ -212,7 +212,7 @@ export async function main(queue: ReturnType<typeof createReviewQueue>, signal?:
     {
       name: "Payables agent",
       instructions: "Pay suppliers when asked.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [wireMoney]
     },
     "Pay Acme $1,200.",
@@ -258,13 +258,24 @@ If approval pauses again, save the new payload. It carries [the previous offer l
 
 <details><summary>Source</summary>
 
-Runtime options: `packages/core/src/runtime.ts:1427-1430`. Resume test: `packages/core/src/tool-withdrawal-nested.test.ts:313-326`. The runtime rechecks availability (`packages/core/src/runtime.ts:4778-4809`) and adds the notice for prior offers (`packages/core/src/runtime.ts:4916-4920`). On an approval error, the catch checks cancellation and rethrows the original error if checkpoint processing succeeds (`packages/core/src/runtime.ts:7686-7691`); the callback and abort-aware await are in `packages/core/src/runtime.ts:7605-7648`.
+Runtime options: `packages/core/src/runtime.ts:1429-1432`. Resume test: `packages/core/src/tool-withdrawal-nested.test.ts:313-326`. The runtime rechecks availability (`packages/core/src/runtime.ts:4836-4867`) and adds the notice for prior offers (`packages/core/src/runtime.ts:4976-4980`). On an approval error, the catch checks cancellation and rethrows the original error if checkpoint processing succeeds (`packages/core/src/runtime.ts:7838-7843`); the callback and abort-aware await are in `packages/core/src/runtime.ts:7754-7800`.
 
 </details>
 
+### When a helper agent waits
+
+An agent used as a tool (`createAgentTool`) or asked with `ask_agent` can wait for a person too, when the run that calls it has a durable `journal` or itself waits inside another agent. An agent tool with `memoryMode: "stateless"` cannot wait. After the approval it goes on where it stopped. The calls that finished before the wait do not run again: their results are saved with the wait, and the agent's model reads them. When you changed one of these calls, or answered it yourself, the model is told so as it is without a wait.
+
+- **Saved with the wait:** the result or failure of each finished call, with its `artifacts`, `media` and `metadata`, and what the call added to `guardrails`, `memoriesWritten` and `learningItems`. All of it is as JSON has it, so a date is its text.
+- **Masked:** secrets, and values under a name such as `token`, unless `redactToolResultSecrets` is `false`. `metadata.secretsMasked: true` marks a result, memory or learning item that misses something.
+- **After a guardrail:** a result that a guardrail redacted or withheld is saved as the model read it, without its artifacts and metadata. A memory or learning item of that call is saved without its text, tags and metadata; its store has it whole under the same id.
+- **Left out:** a result, or a field of a result, memory or learning item, that JSON cannot hold, such as a BigInt. A wait of `ask_agent` holds 256 KiB in all. What does not fit is left out: first artifacts, media and the text of memories and learning items, then whole results, each time the largest first. A call whose result is left out does not run again: the model reads which one it is, unless the agent's own journal has the result.
+
+A wait that an earlier version of Omega saved does not say which calls ran, so the agent's `journal` does. A call that the journal does not answer and that may already have run does not run again, not even one that you have just approved: the model reads a failed result that names the tool and says to check what it changed.
+
 ## Edit a call before it runs
 
-A handler can approve a call with other arguments: it returns `arguments` with `approved: true`. The runtime checks them against the tool's input schema, runs the call with them, and tells the model what ran:
+A handler can approve a call with other arguments: it returns `arguments` with `approved: true`. The runtime checks them against the tool's input schema, runs the call with them, and tells the model what ran. It says so in the call's tool message, shown below, and in a note of its own behind the turn's results, which starts `[Omega's note, typed by nobody]`:
 
 <!-- include: examples/docs/components/approvals-and-hitl/edit-a-call.ts#L15-L38 -->
 ```ts
@@ -284,7 +295,7 @@ export async function main(approveTool: ToolApprovalHandler = freezeProd) {
     {
       name: "Release bot",
       instructions: "Deploy what you are asked to, then report what happened.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [deploy]
     },
     "Deploy 2.4.0 to prod.",
@@ -314,7 +325,7 @@ The call ran on staging, and the model reported the edit. See [ToolApprovalDecis
 
 <details><summary>Source</summary>
 
-The handler gets a copy of the call's arguments (`packages/core/src/runtime.ts:10891`). The decision is kept, and an edit checked against the schema, by `settleApprovalDecision` (`packages/core/src/approval-arguments.ts:54-78`), called at `packages/core/src/runtime.ts:10997`; the trace's edit fields are added at `packages/core/src/runtime.ts:11011-11023`. A `beforeTool` middleware edits the call before approval (`packages/core/src/runtime.ts:7211-7225`). The tool loop runs the edited call (`packages/core/src/runtime.ts:7749-7751`) and gives it to `afterTool` (`packages/core/src/runtime.ts:8464-8496`), marks its result (`packages/core/src/runtime.ts:8501`, `packages/core/src/approval-arguments.ts:108-127`) and builds what the model reads (`packages/core/src/runtime.ts:8579-8583`, `packages/core/src/approval-arguments.ts:133-144`). The Future AGI exporter reads the arguments of `tool.started` (`packages/core/src/futureagi-spans.ts:323`).
+The handler gets a copy of the call's arguments (`packages/core/src/runtime.ts:11085`). The decision is kept, and an edit checked against the schema, by `settleApprovalDecision` (`packages/core/src/approval-arguments.ts:54-78`), called at `packages/core/src/runtime.ts:11191`; the trace's edit fields are added at `packages/core/src/runtime.ts:11207-11219`. A `beforeTool` middleware edits the call before approval (`packages/core/src/runtime.ts:7351-7365`). The tool loop runs the edited call (`packages/core/src/runtime.ts:7901-7903`) and gives it to `afterTool` (`packages/core/src/runtime.ts:8637-8669`), marks its result (`packages/core/src/runtime.ts:8674`, `packages/core/src/approval-arguments.ts:108-127`) and builds what the model reads (`packages/core/src/runtime.ts:8752-8756`, `packages/core/src/approval-arguments.ts:133-144`). The Future AGI exporter reads the arguments of `tool.started` (`packages/core/src/futureagi-spans.ts:325`).
 
 </details>
 
@@ -366,7 +377,7 @@ One approval card is not covered: the card for a tool that is not a shell tool (
 
 <details><summary>Source</summary>
 
-The terminal card's cut, notice, Ctrl-O and labels (`packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:897-900`, `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:743-752`, `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:406-408`) and its preview budget (`packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:89`). The line-mode card's `command` row (`packages/cli/src/chat/approval-gate.ts:2564`, `packages/cli/src/chat/approval-gate.ts:2556-2559`, `packages/cli/src/chat/approval-gate.ts:2580-2581`, `packages/cli/src/chat/approval-gate.ts:2588-2603`). A background lane's card text (`packages/cli/src/chat/tui/live-controller.ts:6671-6674`). `omega web`'s auto-approval and refusal (`packages/cli/src/web-approval-gate.ts:117-122`). The non-shell tool card's preview (`packages/cli/src/chat/approval-gate.ts:1432-1439`, `packages/cli/src/chat/approval-gate.ts:2730-2744`, `packages/cli/src/chat/approval-gate.ts:2566`, `packages/cli/src/chat/tui/components/approval-card-layout.ts:259-262`, `packages/cli/src/chat/tui/components/approval-card-layout.ts:292-320`, `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:937-944`, `packages/cli/src/chat/approval-gate.ts:1577-1632`, `packages/cli/src/chat/approval-gate.ts:1647-1657`). A managed agent's approval request (`packages/core/src/harness-os/managed/agent-loop/approval-bridge.ts:51-57`, `packages/core/src/harness-os/managed/approval-action.ts:43-53`, `packages/core/src/harness-os/managed/types.ts:962-975`) and the terminal card a workspace's approval opens (`packages/cli/src/chat/tui/managed-controller.ts:603-614`, `packages/cli/src/chat/tui/workspace-events.ts:145-159`). The managed run's approval event (`packages/core/src/runtime.ts:11781-11791`). The notice and label (`packages/core/src/worker-command-approval.ts:410-431`).
+The terminal card's cut, notice, Ctrl-O and labels (`packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:1262-1265`, `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:1185-1191`, `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:468-470`) and its preview budget (`packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:100`). The line-mode card's `command` row (`packages/cli/src/chat/approval-gate.ts:3132`, `packages/cli/src/chat/approval-gate.ts:3119-3122`, `packages/cli/src/chat/approval-gate.ts:3154-3155`, `packages/cli/src/chat/approval-gate.ts:3162-3177`). A background lane's card text (`packages/cli/src/chat/tui/live-controller.ts:5999-6002`). `omega web`'s auto-approval and refusal (`packages/cli/src/web-approval-gate.ts:138-143`). The non-shell tool card's preview (`packages/cli/src/chat/approval-gate.ts:1851-1861`, `packages/cli/src/chat/approval-gate.ts:3299-3313`, `packages/cli/src/chat/approval-gate.ts:3134`, `packages/cli/src/chat/tui/components/approval-card-layout.ts:308-311`, `packages/cli/src/chat/tui/components/approval-card-layout.ts:341-370`, `packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:1441-1453`, `packages/cli/src/chat/approval-gate.ts:2017-2072`, `packages/cli/src/chat/approval-gate.ts:2087-2097`). A managed agent's approval request (`packages/core/src/harness-os/managed/agent-loop/approval-bridge.ts:59-65`, `packages/core/src/harness-os/managed/approval-action.ts:43-53`, `packages/core/src/harness-os/managed/types.ts:968-981`) and the terminal card a workspace's approval opens (`packages/cli/src/chat/tui/managed-controller.ts:779-790`, `packages/cli/src/chat/tui/workspace-events.ts:145-159`). The managed run's approval event (`packages/core/src/runtime.ts:11978-11988`). The notice and label (`packages/core/src/worker-command-approval.ts:1036-1057`).
 
 </details>
 
@@ -379,7 +390,7 @@ The terminal card's cut, notice, Ctrl-O and labels (`packages/cli/src/chat/tui/c
 
 <details><summary>Source</summary>
 
-`app.run` asks `approveHandoff` about a route whose policy sets `requireApproval`, and holds it without an approval (`packages/core/src/framework.ts:2007-2008`, `packages/core/src/framework.ts:2018-2024`, `packages/core/src/framework.ts:8279-8335`). `approvalStep` adds an `approval` node (`packages/core/src/framework.ts:4307-4317`). `omega permissions watch` reads the prompt stream of a personal-process server (`packages/cli/src/permissions-command.ts:94-122`).
+`app.run` asks `approveHandoff` about a route whose policy sets `requireApproval`, and holds it without an approval (`packages/core/src/framework.ts:2007-2008`, `packages/core/src/framework.ts:2018-2024`, `packages/core/src/framework.ts:8279-8335`). `approvalStep` adds an `approval` node (`packages/core/src/framework.ts:4307-4317`). `omega permissions watch` reads the prompt stream of a personal-process server (`packages/cli/src/permissions-command.ts:95-132`).
 
 </details>
 
@@ -398,6 +409,8 @@ The terminal card's cut, notice, Ctrl-O and labels (`packages/cli/src/chat/tui/c
 | The run's context is a Proxy that answers its `userId`, `workspaceId`, `sessionId` or `agent` only through its `get` trap (even with the value `Object.prototype` holds there), or `Object.prototype` holds a Proxy trap's name | The controller throws `The run context is a Proxy …`. Through the approval handler the run rejects; a guarded tool returns `ok: false` |
 | `decide` approves a stored request whose user, workspace, agent or session, or a folded-in caller's session, is such a Proxy answer | It throws and records nothing (a store that returns only the updated request that way leaves it approved, with no grant) |
 | `decide` gets a decision with no `approved` of its own while `Object.prototype` holds one | It throws `The permission decision holds no approved of its own, …` and records nothing |
+| `approved` is not a boolean, for example text from a form post | Text that says yes (`"yes"`, `"on"`, `"true"`) approves and text that says no (`"no"`, `"off"`, `"false"`) refuses. For any other value `approveTool` refuses the call, and `decide` throws and records nothing. Both ask for `approved: true` or `approved: false` |
+| `approveTool` returns `true`, text or nothing instead of an object | The run throws `The approval handler returned …, so the tool did not run.` and says what to return |
 | The run's context holds no `agent` of its own | The controller throws `The run context holds no agent of its own, …`. Through the approval handler the run rejects; a guarded tool returns `ok: false` |
 | `decide` gets a stored request with no `status` of its own, or one only a Proxy's trap answers | It throws `Permission request <id> holds no status of its own; decide refuses it.` and records nothing |
 | A personal process's permission sync gets a request the listings refuse | That request gets one `permission.refused` event that names it and the reason; the other requests sync |

@@ -274,7 +274,7 @@ export interface OmegaToolDefinitionInput<TInput extends JsonObject = JsonObject
    * one-item array for an array of that item, or an object map of property shorthands, which becomes an
    * object schema with every key required and no additional properties. A map with a JSON Schema keyword key
    * (`type`, `items`, ...) is read as a finished schema; `{ $params: map }` reads `map` as parameter names.
-   * When absent, the tool takes an empty object
+   * A Zod schema goes in `schema`, not here. When absent, the tool takes an empty object
    * (`{ type: "object", properties: {}, additionalProperties: false }`).
    */
   readonly inputSchema?: OmegaJsonSchemaShorthand;
@@ -320,7 +320,7 @@ export interface DefineAgentOptions extends DefineAgentToolAccessOption {
   /** System instructions. When `output` is set, its contract is appended to them. */
   readonly instructions: string;
   /**
-   * Id of the model provider that serves the agent, for example `"openai:gpt-4o-mini"`. `runAgent`
+   * Id of the model provider that serves the agent, for example `"openai:gpt-6-luna"`. `runAgent`
    * builds the provider from a `vendor:model` id when no `providers` are given; `createOmega` needs the
    * provider registered.
    *
@@ -374,11 +374,11 @@ export interface DefineAgentOptions extends DefineAgentToolAccessOption {
   readonly promptCaching?: boolean;
   /**
    * Opts out of the defaults the provider `runAgent` builds from this agent's model string turns on:
-   * `{ serverTools: false, serviceTier: false, promptCacheTtl: false, contextManagement: false, reasoningSummary: false }`,
-   * or `false` for all of them. Kept on the returned agent, not copied to the spec. `runAgent`'s own `providerDefaults`
-   * takes its place when set, and both are ignored when `providers` or `providerFromModel` is given. For a provider
-   * your app registers, set `providerDefaults` on that provider; the agent-level setting applies to providers Omega
-   * builds from a model string.
+   * `{ serverTools: false, promptCacheTtl: false, contextManagement: false, reasoningSummary: false }`, or `false` for all of
+   * them; `serviceTier: "priority"` asks for OpenAI's faster, higher-priced tier. Kept on the returned agent, not copied to
+   * the spec. `runAgent`'s own `providerDefaults` takes its place when set, and both are ignored when `providers` or
+   * `providerFromModel` is given. For a provider your app registers, set `providerDefaults` on that provider; the
+   * agent-level setting applies to providers Omega builds from a model string.
    */
   readonly providerDefaults?: ProviderDefaultsOptOut | false;
   /**
@@ -1802,7 +1802,7 @@ export class OmegaApp {
   registerAgent(item: OmegaAgentLike): this {
     const normalized = normalizeAgentLike(item); assertAskPolicy(normalized.spec.id, ownField(normalized.spec, "askPolicy")); // an object or absent (ask-agent-app.ts)
     finiteRuntimeLimit(normalized.spec.toolConcurrency ?? 1, "agent.toolConcurrency");
-    const agentTools = uniqueToolDefinitions(normalized.tools, `agent ${normalized.spec.id}`);
+    const agentTools = uniqueToolDefinitions(normalized.tools?.map((given) => standardSchemaToolRead(given, this.tools)), `agent ${normalized.spec.id}`);
     for (const toolDefinition of agentTools) {
       checkRegisteredTool(toolDefinition, false); // as a fresh registration would, even when the name is held
       const existing = this.tools.get(toolDefinition.name);
@@ -1835,7 +1835,7 @@ export class OmegaApp {
 
   /**
    * Returns the spec of the agent with this id, or of the default agent when no id is given. Throws
-   * `Unknown agent: <id>` for an unknown id and `No default agent registered.` when there is none.
+   * `Unknown agent: <id>` for an unknown id (with the right id when it is an agent's name) and `No default agent registered.` when there is none.
    */
   getAgent(id?: AgentId): AgentSpec {
     const agentId = id ?? this.defaultAgentId;
@@ -1844,7 +1844,7 @@ export class OmegaApp {
     }
     const spec = this.agents.get(agentId);
     if (!spec) {
-      throw new Error(`Unknown agent: ${agentId}`);
+      throw new Error(unknownAgentMessage(agentId, this.agents.values()));
     }
     return spec;
   }
@@ -1902,7 +1902,7 @@ export class OmegaApp {
     // maxToolCalls counts per hop and the hops share the journal.
     const runtimeRunOptions = runtimeRunOptionsFrom(plan.options);
     return withSessionRun(sessionRunGate(this.threadMutations, this.threadStore, plan.input), ownField(plan.input, "sessionId"), async () => {
-      const input = this.threadStore === undefined ? plan.input : await this.threadInput(plan.input);
+      const input = withFinishedTurns(this.threadStore === undefined ? plan.input : await this.threadInput(plan.input), this.runtime.tools);
       // every hop of one app run shares one prompt-injection taint (run-injection-taint.ts), whatever its contextMode.
       const routed = await withRunInjectionChain(() => this.routeHandoffs(plan, agent, input, resumedRequest, runtimeRunOptions,
         (hop, hopInput, options) => runAsRegisteredAgent(this, hop.id, () => this.controller.run(askAgentRunSpec(this, hop), hopInput, options))));
@@ -2303,7 +2303,7 @@ export class OmegaApp {
       };
     return withSessionRun(tool ? undefined : sessionRunGate(this.threadMutations, this.threadStore, plan.input), ownField(plan.input, "sessionId"), async () => {
       // Strategy "tool" keeps no thread; the thread records only the final turn of a routed call.
-      const input = tool || this.threadStore === undefined ? plan.input : await this.threadInput(plan.input);
+      const input = withFinishedTurns(tool || this.threadStore === undefined ? plan.input : await this.threadInput(plan.input), this.runtime.tools);
       const routed = await withRunInjectionChain(() => this.routeHandoffs(plan, agent, input, resumedRequest, runtimeRunOptions, dispatch)); // one taint across the hops
       const run = withHandoffMetadata(routed.output, routed);
       let result: OmegaStructuredRunResult<TOutput> | OmegaStructuredRawRunResult<TOutput>;
@@ -2916,8 +2916,8 @@ export interface RunAgentOptions extends Omit<OmegaAppOptions, "agents" | "defau
   readonly providerFromModel?: (model: string) => ModelProvider;
   /**
    * Opts out of the defaults the provider `runAgent` builds from a model string turns on:
-   * `{ serverTools: false, serviceTier: false, promptCacheTtl: false, contextManagement: false, reasoningSummary: false }`.
-   * `false` turns every one of them off. It is passed to {@link createProviderFromModel} as `providerDefaults`, takes the
+   * `{ serverTools: false, promptCacheTtl: false, contextManagement: false, reasoningSummary: false }`. `false` turns every one
+   * of them off; `serviceTier: "priority"` asks for OpenAI's faster, higher-priced tier. It is passed to {@link createProviderFromModel}, takes the
    * place of the agent's own `providerDefaults`, and is ignored when `providers` or `providerFromModel` is given.
    */
   readonly providerDefaults?: ProviderDefaultsOptOut | false;
@@ -2945,11 +2945,11 @@ function defaultProviderFromModel(modelSpec: string, providerDefaults?: Provider
  * semantics, fewer concepts.
  *
  * Zero-config models: if no `providers` are given and the agent's model is a `vendor:model` string
- * (e.g. `"openai:gpt-4o-mini"`), the provider is inferred via {@link createProviderFromModel} (key
+ * (e.g. `"openai:gpt-6-luna"`), the provider is inferred via {@link createProviderFromModel} (key
  * from the vendor's env var). So the smallest working idiom is just `tool` + `runAgent`:
  *
  * ```ts
- * await runAgent({ name: "Math", instructions: "Use the add tool.", model: "openai:gpt-4o-mini", tools: [add] }, "27 + 15?");
+ * await runAgent({ name: "Math", instructions: "Use the add tool.", model: "openai:gpt-6-luna", tools: [add] }, "27 + 15?");
  * ```
  *
  * For multi-agent apps, handoff routing, or reuse, use `createOmega`.
@@ -3359,7 +3359,7 @@ export function agent(options: DefineAgentOptions): OmegaAgent {
  * feedback, and transforms reach `execute`. The model sees only `inputSchema`, never the Standard Schema
  * or its transformed output. Leave `inputSchema` out and `tool()` derives it from the schema: the input
  * side of the library's Standard JSON Schema support (`~standard.jsonSchema.input`), else its output side,
- * else a `toJSONSchema()` method on the schema. An explicit `inputSchema` is used unchanged.
+ * else a `toJSONSchema()` method on the schema. An explicit `inputSchema` is used unchanged, one made with `z.toJSONSchema()` too. A Standard Schema given as `inputSchema`, the field other libraries use, is read as `schema`; one that its library cannot write as JSON Schema is used as it is, unchecked, with a warning.
  *
  * @typeParam TInput - The schema's output, or a JSON object for a tool without `schema`.
  * @typeParam TOutput - The JSON value `execute` returns.
@@ -3407,10 +3407,10 @@ export function tool(
   definition: OmegaToolDefinitionInput | StandardSchemaToolDefinitionInput<unknown, JsonValue>
 ): ToolDefinition {
   // Only an own, real Standard Schema selects this path: `schema: undefined` from a spread stays a plain tool.
-  if (Object.hasOwn(definition, "schema") && isStandardSchema((definition as { readonly schema?: unknown }).schema)) {
-    const standard = definition as StandardSchemaToolDefinitionInput<unknown, JsonValue>;
-    const { schema, inputSchema, ...rest } = standard;
-    return defineTool({
+  const standard = standardSchemaInOwnField(definition as StandardSchemaToolDefinitionInput<unknown, JsonValue>);
+  if (Object.hasOwn(standard, "schema") && isStandardSchema(standard.schema)) {
+    const { schema, inputSchema, ...rest } = standard; const fromInputSchema = schema !== ownField(definition, "schema");
+    const checked = defineTool({
       ...rest,
       inputSchema: inputSchema ?? toolInputJsonSchema(schema),
       async execute(input, context) {
@@ -3419,11 +3419,11 @@ export function tool(
         const validation = await validateWithStandardSchema(schema, args);
         if (!validation.ok) throw new ToolInputValidationError(standard.name, validation.errors.join("; "));
         context.signal?.throwIfAborted();
-        return standard.execute(validation.value, context);
+        return standard.execute(fromInputSchema ? withCallId(validation.value, _callId) : validation.value, context);
       }
-    });
+    }); return standard === definition ? checked : toolThatRuns((definition as ToolDefinition).execute, checked);
   }
-  const { schema: _absent, ...plain } = definition as OmegaToolDefinitionInput & { readonly schema?: unknown };
+  const { schema: _absent, ...plain } = definition as OmegaToolDefinitionInput & { readonly schema?: unknown }; warnToolParameters(plain);
   return defineTool({
     ...plain,
     inputSchema: plain.inputSchema !== undefined
@@ -5110,14 +5110,14 @@ function normalizeRunCall(
   third?: OmegaAppRunOptions
 ): { readonly agentId?: AgentId; readonly input: RunInput; readonly options?: OmegaAppRunOptions } {
   if (second === undefined || isRunOptions(second)) {
-    const options = second as OmegaAppRunOptions | undefined;
+    const options = second as OmegaAppRunOptions | undefined; if (options !== undefined) warnAppOptionsOnRun(options);
     return ownCopy({ // no prototype: the run reads plan.agentId and plan.options, which no inherited value may supply
       ...(options !== undefined && ownField(options, "agentId") !== undefined ? { agentId: ownField(options, "agentId")! } : {}), // its own agent only
       input: runInputFromValue(first as OmegaRunValue, options),
       ...(options !== undefined ? { options } : {})
     });
   }
-
+  if (isObject(second) && !("input" in second)) throw unknownRunOptions(second); if (third !== undefined && third !== null) warnAppOptionsOnRun(third);
   return ownCopy({
     agentId: String(first),
     input: runInputFromValue(second, third),
@@ -5216,7 +5216,7 @@ function handoffHopHistory(
     if (content !== undefined && content.length > 0) history.push({ role: "assistant", content });
     return filter === undefined ? history : filter(history);
   }
-  const history = messages.filter((message) => message.role !== "system");
+  const history = withoutTurnRecallBlocks(messages.filter((message) => message.role !== "system"));
   if (previousHop === undefined) return filter === undefined ? history : filter(history);
   let index = history.length - 1;
   while (index >= 0 && !(history[index]?.role === "user" && history[index]?.content === previousHop.input)) index -= 1;
@@ -5550,7 +5550,7 @@ function normalizeTools(value: OmegaAppOptions["tools"], validateToolInput?: boo
   }
   const registry = new ToolRegistry({ validateInput: validateToolInput !== false });
   for (const toolDefinition of value ?? []) {
-    registerToolOnce(registry, toolDefinition);
+    registerToolOnce(registry, standardSchemaToolRead(toolDefinition));
   }
   return registry;
 }
@@ -8602,7 +8602,7 @@ interface RunAgentOptionParts {
  * model.
  */
 function runAgentOptionParts(options: RunAgentOptions): RunAgentOptionParts {
-  const runOptions = restrictingField(options, "run", RUN_AGENT_OPTIONS);
+  warnRunOptionsOnAgent(options); const runOptions = restrictingField(options, "run", RUN_AGENT_OPTIONS);
   const providerFromModel = restrictingField(options, "providerFromModel", RUN_AGENT_OPTIONS);
   const providerDefaults = ownField(options, "providerDefaults") as ProviderDefaultsOptOut | false | undefined;
   const appOptions: Omit<RunAgentOptions, "run" | "providerFromModel" | "providerDefaults"> = { ...options };
@@ -9376,3 +9376,142 @@ function resolveGatewayToolResultImageBridgeOptions(providerOptions: Record<stri
   if (providerOptions.toolResultImageBridge !== undefined || configuredEnv.OMEGA_TOOL_RESULT_IMAGES === "off" || !gatewayRouteReadsImages(resolvedModel)) return providerOptions;
   return { ...providerOptions, toolResultImageBridge: "user-message" as const };
 }
+// Declared last so the lines above keep their numbers (docs cite them).
+/**
+ * A full hop's carried turns as `MemoryPolicy.recallPlacement: "system"` leaves them. The `"turn"`
+ * placement puts the run's `<recalled-memory>` block at the start of its input user turn
+ * (`placeRecalledMemoryInTurn` in runtime.ts), so a user turn that opens with that block loses it,
+ * and a user turn that is only the block (a fresh start's reseed of a single-shot run) is dropped.
+ * The next agent then gets the source agent's recall neither in its system message nor in its
+ * history, and a previous hop's task matches `previousHop.input` again. Every other message is
+ * kept as the same object, so a transcript with no such block crosses as before. A local copy of
+ * the runtime's reader: framework.ts imports runtime.js for types only, and an export from
+ * runtime.ts would become a package root export.
+ */
+function withoutTurnRecallBlocks(messages: readonly Message[]): Message[] {
+  return messages.flatMap((message): Message[] => {
+    if (message.role !== "user") return [message];
+    const { content } = message;
+    if (typeof content === "string") {
+      const rest = textAfterTurnRecallBlock(content);
+      if (rest === undefined) return [message];
+      const blockOnly = rest === "" && content.endsWith(TURN_RECALL_BLOCK_CLOSE);
+      return blockOnly ? [] : [{ ...message, content: rest }];
+    }
+    const head = content[0];
+    if (head === undefined || head.type !== "text" || textAfterTurnRecallBlock(head.text) !== "") {
+      return [message];
+    }
+    return content.length === 1 ? [] : [{ ...message, content: content.slice(1) }];
+  });
+}
+
+const TURN_RECALL_BLOCK_OPEN = "<recalled-memory>\n";
+const TURN_RECALL_BLOCK_CLOSE = "\n</recalled-memory>";
+
+/**
+ * The text after a leading `<recalled-memory>` block, read as `textAfterRecalledMemoryBlock` in
+ * conversation-request.ts reads it: `""` for the block alone, the rest for `<block>\n\n<text>`, and `undefined`
+ * for any other text. The first closing tag ends the block, since the block escapes any closing
+ * tag inside it.
+ */
+function textAfterTurnRecallBlock(text: string): string | undefined {
+  if (!text.startsWith(TURN_RECALL_BLOCK_OPEN)) return undefined;
+  const end = text.indexOf(TURN_RECALL_BLOCK_CLOSE);
+  if (end < 0) return undefined;
+  const after = text.slice(end + TURN_RECALL_BLOCK_CLOSE.length);
+  return after === "" ? "" : after.startsWith("\n\n") ? after.slice(2) : undefined;
+}
+
+/**
+ * Whether an `inputSchema` is the schema object of a library (Zod, Valibot, ArkType) and not a JSON Schema. The plain object
+ * `z.toJSONSchema(schema)` returns also carries the library's `~standard`, hidden: it is a JSON Schema and used as given,
+ * with every limit the program added and every field it removed.
+ */
+function isLibrarySchema(value: unknown): value is OmegaStandardSchemaV1 {
+  if (!isStandardSchema(value)) return false;
+  if (!isOrdinaryObject(value) || Object.values(value).some((field) => typeof field === "function")) return true;
+  return Object.keys(value).includes("~standard") && !isJsonSchemaObject(value as unknown as JsonObject);
+}
+
+/** Whether `value` is an object without a class or base object, of this realm or another. */
+function isOrdinaryObject(value: unknown): value is object {
+  if (typeof value !== "object" || value === null) return false;
+  const base: unknown = Object.getPrototypeOf(value);
+  return base === null || Object.getPrototypeOf(base) === null;
+}
+
+/**
+ * A tool definition with its Standard Schema in `schema`. One found in `inputSchema` moves there, or, next to a `schema`,
+ * gives the JSON Schema the model sees. Read as a shorthand map, it used to show the model the library's inner fields and
+ * to let every argument through unchecked.
+ */
+function standardSchemaInOwnField<TInput, TOutput extends JsonValue>(
+  definition: StandardSchemaToolDefinitionInput<TInput, TOutput>
+): StandardSchemaToolDefinitionInput<TInput, TOutput> {
+  const given: unknown = ownField(definition, "inputSchema");
+  if (!isLibrarySchema(given)) return definition;
+  const hasSchema = Object.hasOwn(definition, "schema") && isStandardSchema(definition.schema);
+  try {
+    const inputSchema = toolInputJsonSchema(given);
+    return { ...definition, inputSchema, ...(hasSchema ? {} : { schema: given as OmegaStandardSchemaV1<unknown, TInput> }) };
+  } catch (error) {
+    // The library cannot write it as JSON Schema (a Zod date, Valibot alone): read as 1.9 did, where that gave a tool.
+    if (!hasSchema) {
+      try { jsonSchema(given as unknown as JsonObject); } catch { throw error; }
+    }
+    warnToolSchema(definition);
+    return definition;
+  }
+}
+
+/** The checked arguments of a tool whose schema stood in `inputSchema`, with the call's id, which `execute` gets for every `inputSchema`. */
+function withCallId(value: unknown, callId: JsonValue | undefined): unknown {
+  return callId !== undefined && isOrdinaryObject(value) && !Object.hasOwn(value, "callId") ? ownCopy({ ...value, callId }) : value;
+}
+
+/**
+ * A tool given as a plain object with a Zod or other Standard Schema in `inputSchema`, read as {@link tool} reads it. Only
+ * `inputSchema` and `execute` are new: every other field, its approval mark first, is read from the given object each time,
+ * so one set later counts too. Every other tool is returned as it is, also an instance of a class and a Proxy, whose fields
+ * can depend on the object itself. An object `registry` holds is not read a second time, so the agents of an app share one
+ * tool and an `execute` the program puts on it counts for all of them.
+ */
+function standardSchemaToolRead(given: ToolDefinition, registry?: ToolRegistry): ToolDefinition {
+  if (!isOrdinaryObject(given) || utilTypes.isProxy(given) || !isLibrarySchema(ownField(given, "inputSchema"))) return given;
+  const { name, description, inputSchema } = given;
+  const held = registry?.get(name);
+  if (held !== undefined && givenTool(held) === given && readInputSchemas.get(held) === inputSchema) return held;
+  try {
+    toolInputJsonSchema(inputSchema as unknown as OmegaStandardSchemaV1);
+  } catch {
+    warnToolSchema(given);
+    return given; // the library gives no JSON Schema (a Zod date, Zod 3): registered as given, as before
+  }
+  const checked = tool({
+    name, description, inputSchema, ...(Object.hasOwn(given, "schema") ? { schema: (given as { readonly schema?: unknown }).schema } : {}),
+    execute: (input: JsonObject, context: ToolExecutionContext) => given.execute(withCallId(input, context.toolCallId) as JsonObject, context)
+  } as OmegaToolDefinitionInput);
+  const fields = Object.getOwnPropertyDescriptors(given) as Record<PropertyKey, PropertyDescriptor>;
+  for (const key of Reflect.ownKeys(fields)) {
+    if (key === "returnsCommand") continue; // counts only as a data property (tool-returns-command.ts)
+    fields[key] = {
+      configurable: true, enumerable: fields[key]!.enumerable === true,
+      get: () => (given as unknown as Record<PropertyKey, unknown>)[key],
+      set: (value: unknown) => { (given as unknown as Record<PropertyKey, unknown>)[key] = value; }
+    };
+  }
+  const read = Object.create(given, {
+    ...fields,
+    inputSchema: { value: checked.inputSchema, enumerable: true, writable: true, configurable: true },
+    execute: { value: checked.execute, enumerable: true, writable: true, configurable: true }
+  }) as ToolDefinition;
+  readInputSchemas.set(read, inputSchema);
+  return toolThatRuns(given.execute, read, given);
+}
+/** The `inputSchema` of the given object at the time a tool was read from it. */
+const readInputSchemas = new WeakMap<ToolDefinition, unknown>();
+import { types as utilTypes } from "node:util";
+import { givenTool, toolThatRuns } from "./framework-tool-registration.js"; import { withFinishedTurns } from "./context-dropped-digest.js";
+import { unknownAgentMessage, unknownRunOptions } from "./run-call-problems.js";
+import { warnAppOptionsOnRun, warnRunOptionsOnAgent, warnToolParameters, warnToolSchema } from "./ignored-options.js";

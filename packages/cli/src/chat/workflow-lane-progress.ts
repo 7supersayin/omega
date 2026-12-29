@@ -1,5 +1,6 @@
 import type { AgentWorkflow, AgentWorkflowStreamEvent } from "@omega/core";
 import { workflowLaneApprovalLabel } from "./workflow-lane-approval-label.js";
+import type { SocietyWorkState } from "../society/contract.js";
 import type {
   ChatBackgroundWorkflowRunRef,
   ChatWorkflowLaneProgress,
@@ -73,10 +74,12 @@ export function reduceWorkflowLaneProgress(
     return { ...progress, steps: [...progress.steps, added], updatedAt: event.timestamp };
   }
   const steps = progress.steps.slice();
-  const current = steps[index] as ChatWorkflowLaneStep;
+  const { reason: _before, ...current } = steps[index] as ChatWorkflowLaneStep;
+  const reason = state === "failed" ? endReasonOfWords(event.error ?? event.step?.error) : undefined;
   steps[index] = {
     ...current,
     state,
+    ...(reason !== undefined ? { reason } : {}),
     ...(attempts !== undefined ? { attempts } : {}),
   };
   return { ...progress, steps, updatedAt: event.timestamp };
@@ -97,7 +100,7 @@ export function formatWorkflowLaneProgress(
     lines.push(`  run: ${ref.runId}`);
   }
   for (const step of steps) {
-    lines.push(`  ${STATE_MARKERS[step.state]} ${stepName(step)}${step.kind !== undefined ? ` [${step.kind}]` : ""} ${step.state}${attemptsSuffix(step)}`);
+    lines.push(`  ${STATE_MARKERS[step.state]} ${stepName(step)}${step.kind !== undefined ? ` [${step.kind}]` : ""} ${stateWords(step)}${attemptsSuffix(step)}`);
   }
   for (const approval of ref.approvals ?? []) {
     lines.push(`  approval ${workflowLaneApprovalLabel(approval, options.displayApprovalText)}${approval.reason !== undefined && approval.reason.length > 0 ? `: ${oneLine(approval.reason)}` : ""}`);
@@ -120,7 +123,7 @@ export function formatWorkflowLaneStepNotice(input: {
   if (input.step === undefined) {
     return `${input.taskId} ${input.ref.command}: workflow ${input.ref.phase}${count}`;
   }
-  const notice = `${input.taskId} ${input.ref.command}: step ${stepName(input.step)} ${input.step.state}${attemptsSuffix(input.step)}${count}`;
+  const notice = `${input.taskId} ${input.ref.command}: step ${stepName(input.step)} ${stateWords(input.step)}${attemptsSuffix(input.step)}${count}`;
   if (input.denials === undefined) return notice;
   const { count: deniedCount, labels } = input.denials;
   const shown = [...labels].slice(0, 4);
@@ -137,6 +140,20 @@ const STATE_MARKERS: Readonly<Record<ChatWorkflowLaneStepState, string>> = {
   failed: "x",
   skipped: "-",
 };
+
+/** Canonical state used when a workflow row is projected onto the society board. */
+export function workflowLaneState(step: Pick<ChatWorkflowLaneStep, "state">, detail?: string): SocietyWorkState {
+  if (/\btime(?:d)?[ -]?out\b|deadline|maxWallClockMs/i.test(detail ?? "")) return "timed_out";
+  switch (step.state) {
+    case "pending": return "not_begun";
+    case "running":
+    case "retrying":
+    case "waiting": return "running";
+    case "done":
+    case "skipped": return "succeeded";
+    case "failed": return "failed";
+  }
+}
 
 function stepStateForEvent(event: AgentWorkflowStreamEvent): ChatWorkflowLaneStepState | undefined {
   switch (event.kind) {
@@ -180,6 +197,8 @@ function settledCount(steps: readonly ChatWorkflowLaneStep[]): number {
   return steps.filter((step) => step.state === "done" || step.state === "skipped").length;
 }
 
+const stateWords = ({ state, reason }: ChatWorkflowLaneStep): string => (state === "failed" && reason !== undefined ? childStatusWords({ state, reason }) : state);
+
 function stepName(step: ChatWorkflowLaneStep): string {
   return oneLine(step.label !== undefined && step.label.length > 0 ? step.label : step.nodeId);
 }
@@ -198,3 +217,4 @@ function clipText(value: string): string {
   const text = oneLine(value);
   return text.length > MAX_LANE_TEXT ? text.slice(0, MAX_LANE_TEXT) : text;
 }
+import { childStatusWords, endReasonOfWords } from "./child-status.js";

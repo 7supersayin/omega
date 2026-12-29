@@ -10,6 +10,13 @@ The goal is the total of purchase order PO-7. A model estimates it, and the tree
 omega hub run verified-task-tree
 ```
 
+Without the Omega command line, in this folder:
+
+```bash
+npm install
+node main.mjs
+```
+
 A scripted model plays the estimator. The tree, the certificates and the organs are real.
 
 It prints:
@@ -35,7 +42,7 @@ reviewer judged 7 verdicts; audit saw 14 lifecycle points
 
 ```bash
 export OPENAI_API_KEY=...
-omega hub run verified-task-tree --live openai:gpt-4o-mini
+omega hub run verified-task-tree --live openai:gpt-6-luna
 ```
 
 The estimator runs on your model, capped at six calls (two attempts). If your model gets the total right, the root verifies at once and nothing is decomposed.

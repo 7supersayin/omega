@@ -1,10 +1,12 @@
 // Watching a project for changes: one concern. A recursive `fs.watch` on the project directory (Node 22.13+
 // on every platform) collects changed files, ignores what is not the project's own code (dependencies, VCS
-// data, Studio's own store and key files, build output, editor scratch files), and after a quiet period
+// data, Studio's own store and key files, databases and memory files the project writes while it runs, build output,
+// editor scratch files), and after a quiet period
 // hands the batch over once. Changes that arrive while a batch is being handled wait for the next one. Given `since`
 // (when the worker began loading the project), a file last changed before it is no change: the file system may still
 // report, after the watch began, files written just before omega dev started (a fresh copy or checkout), and the
-// worker already loaded them as they are.
+// worker already loaded them as they are. The file that this process's own output goes to (`omega dev > studio.txt`,
+// `nohup omega dev &`) is no change either: each reload prints a line, and that line would start the next reload.
 //
 // On Linux, Node's recursive watch follows each file it found, by its inode: a save that replaces the file (written
 // beside it, then renamed over it, as Studio's code editor and many editors save) is seen once, and the file is then
@@ -14,8 +16,9 @@
 // files (REARM_OVERLAP_MS), so there is no moment when nothing watches: a change made while the watch is opened again is
 // reported by one of them (twice is one change: the batch is a set).
 
-import { realpathSync, statSync, watch, type FSWatcher } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, readdirSync, realpathSync, statSync, watch, type FSWatcher, type Stats } from "node:fs";
 import path from "node:path";
+import { studioLinkedPackages } from "../project/workspace-root.js";
 
 export const DEFAULT_WATCH_DEBOUNCE_MS = 200;
 /** How long after a change's last event the Linux watch is opened again (watchStudioProject). */
@@ -29,8 +32,8 @@ const COARSE_STAMP_MS = 2_000;
 const IGNORED_DIRECTORIES = new Set([
   "node_modules", ".git", ".hg", ".svn", ".omega", "dist", "build", "coverage", ".turbo", ".next", ".cache", ".vite", "out"
 ]);
-/** Editor, tool and OS scratch files (`sed -i` writes `.!<pid>!<name>` beside the file it edits). */
-const IGNORED_FILE = /(^\.#|^#.*#$|~$|\.swp$|\.swx$|\.tmp$|\.DS_Store$|^\.~lock|\.log$|^\.![0-9]+!|^\.[^.]+\.sw[a-p]$|\.crswap$)/;
+/** Editor, tool and OS scratch files (`sed -i` writes `.!<pid>!<name>` beside the file it edits, a new memory key a `.omega-rights-<hex>`), logs, and what `nohup` writes. */
+const IGNORED_FILE = /(^\.#|^#.*#$|~$|\.swp$|\.swx$|\.tmp$|\.DS_Store$|^\.~lock|\.log$|^nohup\.out$|^\.![0-9]+!|^\.[^.]+\.sw[a-p]$|\.crswap$|^\.omega-rights-[0-9a-f]+$)/;
 
 export interface StudioWatchOptions {
   readonly root: string;
@@ -76,8 +79,29 @@ export function changedSince(stats: { readonly mtimeMs: number; readonly ctimeMs
   return Math.max(stats.mtimeMs, stats.ctimeMs) >= since - (coarse ? COARSE_STAMP_MS : 0);
 }
 
-function statsOf(file: string): { mtimeMs: number; ctimeMs: number } | undefined {
+function statsOf(file: string): Stats | undefined {
   try { return statSync(file); } catch { return undefined; }
+}
+
+/**
+ * A test for paths (relative to `root`) that are the file one of `descriptors` writes to: this process's standard output
+ * and error. The file is known by its device and inode, so by any name and through any link.
+ */
+export function ownOutputFiles(root: string, descriptors: readonly number[] = [1, 2]): (relative: string) => boolean {
+  const outputs = new Set<string>();
+  for (const descriptor of descriptors) {
+    try {
+      const stats = fstatSync(descriptor, { bigint: true });
+      if (stats.isFile()) outputs.add(`${stats.dev}:${stats.ino}`);
+    } catch { /* closed: nothing is written there */ }
+  }
+  return (relative) => {
+    if (outputs.size === 0) return false;
+    try {
+      const stats = statSync(path.join(root, relative), { bigint: true });
+      return outputs.has(`${stats.dev}:${stats.ino}`);
+    } catch { return false; }
+  };
 }
 
 /** SQLite writes these beside a database file while it is open. */
@@ -103,16 +127,72 @@ export function studioOwnFiles(root: string, files: readonly (string | undefined
   return (relative) => own.has(relative);
 }
 
-/** A path as given (made absolute) and with its directory's symlinks resolved, when that directory exists. */
-function variants(file: string): string[] {
-  const absolute = path.resolve(file);
-  try { return [...new Set([absolute, path.join(realpathSync(path.dirname(absolute)), path.basename(absolute))])]; }
-  catch { return [absolute]; }
+/** Files that only a `FileMemoryStore` in use has beside it. */
+const MEMORY_SIDECARS = [".selection-dispatch.lock", ".tombstones.json", ".reads.jsonl"];
+const CODE_FILE = /\.([cm]?[jt]sx?|py)$/;
+
+/** True for a SQLite database, by its first bytes, and for a journal of one, by its name. */
+function isDatabase(file: string): boolean {
+  if (/-(journal|wal|shm)$/.test(file)) return true;
+  let opened: number | undefined;
+  try {
+    if (!statSync(file).isFile()) return false;
+    opened = openSync(file, "r");
+    const head = Buffer.alloc(15);
+    return readSync(opened, head, 0, head.length, 0) === head.length && head.toString("latin1") === "SQLite format 3";
+  } catch { return false; } finally { if (opened !== undefined) closeSync(opened); }
 }
 
+/**
+ * `files` without the stores the project's own agents write while they run (a SQLite database, a `FileMemoryStore`, and
+ * the files each keeps beside it): their data is not code, and a reload for it would come after every turn. A memory
+ * store is known by a file it keeps beside it, there now or among the changes (some are removed again after the write).
+ */
+function withoutStoresInUse(root: string, files: readonly string[]): string[] {
+  const folders = new Map<string, readonly string[]>();
+  const storesIn = (folder: string): readonly string[] => {
+    const known = folders.get(folder);
+    if (known !== undefined) return known;
+    let names = files.filter((file) => path.posix.dirname(file) === folder).map((file) => path.posix.basename(file));
+    try { names = [...names, ...readdirSync(path.join(root, folder))]; } catch { /* gone: the changes alone tell */ }
+    const stores = names.flatMap((name) => MEMORY_SIDECARS.filter((sidecar) => name.length > sidecar.length && name.endsWith(sidecar)).map((sidecar) => name.slice(0, -sidecar.length)));
+    folders.set(folder, stores);
+    return stores;
+  };
+  return files.filter((file) => {
+    const name = path.posix.basename(file);
+    if (CODE_FILE.test(name)) return true;
+    return !storesIn(path.posix.dirname(file)).some((store) => name === store || name.startsWith(`${store}.`)) && !isDatabase(path.join(root, file));
+  });
+}
+
+/**
+ * A path as given (made absolute) and with its directory's symlinks and short Windows names resolved, when that directory
+ * exists. The two lookups are apart: the native one fails on some Windows drives.
+ */
+function variants(file: string): string[] {
+  const absolute = path.resolve(file);
+  const [folder, name] = [path.dirname(absolute), path.basename(absolute)];
+  return [...new Set([absolute, path.join(canonical(folder, realpathSync), name), path.join(canonical(folder), name)])];
+}
+
+/** Watches the project, and with it the packages of its workspace that it uses. */
 export function watchStudioProject(options: StudioWatchOptions): StudioProjectWatcher {
+  return watchFolder(options, linkedPackages(options.root));
+}
+
+function linkedPackages(root: string): readonly string[] {
+  try { return studioLinkedPackages(canonical(root)); } catch { return []; }
+}
+
+function canonical(folder: string, resolve: (folder: string) => string = realpathSync.native): string {
+  try { return resolve(folder); } catch { return folder; }
+}
+
+function watchFolder(options: StudioWatchOptions, packages: readonly string[]): StudioProjectWatcher {
   const debounceMs = options.debounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS;
   const isOwn = studioOwnFiles(options.root, options.ignoredFiles ?? []);
+  const isOutput = ownOutputFiles(options.root);
   const pending = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let handling: Promise<void> | undefined;
@@ -121,8 +201,10 @@ export function watchStudioProject(options: StudioWatchOptions): StudioProjectWa
     timer = undefined;
     if (closed || pending.size === 0) return;
     if (handling !== undefined) { schedule(); return; }
-    const files = [...pending].sort();
+    // Asked after the quiet period, when the files a store writes beside itself are among the changes.
+    const files = withoutStoresInUse(options.root, [...pending].sort());
     pending.clear();
+    if (files.length === 0) return;
     handling = Promise.resolve().then(() => options.onChange(files)).catch(() => undefined).finally(() => { handling = undefined; });
   };
   const schedule = () => {
@@ -132,11 +214,15 @@ export function watchStudioProject(options: StudioWatchOptions): StudioProjectWa
   };
   const rearm = options.rearm ?? process.platform === "linux";
   const open = (): FSWatcher => {
-    const opened = watch(options.root, { recursive: true, persistent: false }, (_event, filename) => {
+    const opened = watch(options.root, { recursive: true, persistent: false }, (event, filename) => {
       if (closed || filename === null) return;
       const relative = String(filename).split(path.sep).join("/");
-      if (isIgnoredProjectPath(relative) || isOwn(relative) || options.ignore?.(relative) === true) return;
-      if (options.since !== undefined && !changedSince(statsOf(path.join(options.root, String(filename))), options.since)) return;
+      if (isIgnoredProjectPath(relative) || isOwn(relative) || options.ignore?.(relative) === true || isOutput(relative)) return;
+      const stats = statsOf(path.join(options.root, String(filename)));
+      // Windows also reports the folder of a file that came or went, Studio's own files included. The file has an event of its
+      // own, and a folder that came or went is a "rename".
+      if (event === "change" && stats?.isDirectory() === true) return;
+      if (options.since !== undefined && !changedSince(stats, options.since)) return;
       pending.add(relative);
       schedule();
       if (rearm) armAgain();
@@ -145,6 +231,19 @@ export function watchStudioProject(options: StudioWatchOptions): StudioProjectWa
     return opened;
   };
   let watcher = open();
+  const project = canonical(options.root); // The packages are real paths, so their files are named from the project's own.
+  const linked = packages.map((folder) => {
+    const fromProject = (file: string): string => path.relative(project, path.join(folder, file)).split(path.sep).join("/");
+    return watchFolder({
+      root: folder, debounceMs: 0, rearm, ignore: (file) => options.ignore?.(fromProject(file)) === true,
+      ...(options.since === undefined ? {} : { since: options.since }),
+      ...(options.ignoredFiles === undefined ? {} : { ignoredFiles: options.ignoredFiles }),
+      onChange: (files) => {
+        for (const file of files) pending.add(fromProject(file));
+        schedule();
+      }
+    }, []);
+  });
   /** Watches opened again over, each closed once the one after it has had REARM_OVERLAP_MS to find the files. */
   const retiring = new Map<FSWatcher, ReturnType<typeof setTimeout>>();
   // Opened again once the burst of events for this change is over (a rename reports several at once): the new watch
@@ -171,6 +270,7 @@ export function watchStudioProject(options: StudioWatchOptions): StudioProjectWa
       for (const [old, retire] of retiring) { clearTimeout(retire); old.close(); }
       retiring.clear();
       watcher.close();
+      for (const other of linked) other.close();
     }
   };
 }

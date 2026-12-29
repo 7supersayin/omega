@@ -9,6 +9,8 @@ export type { BrowserWorkspaceBinding } from "./workspace-binding.js";
 export type { TrustedBrowserAttachment, TrustedBrowserAttachRequest, TrustedBrowserAttachResolver } from "./trusted-browser-attachment.js";
 export * from "./traject-hook.js";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { AsyncScope } from "./async-scope.js";
+import { BROWSER_CLOSE_LIMIT_MS, browserAnswers, closeLimit, endOfLaunchedProcess, watchForSilence } from "./browser-close-limit.js";
 import { withBackgroundNetworkingOff } from "./chromium-background-networking.js";
 import { hostCalls, modelToolCalls, runtimeCalls } from "./denial-callers.js";
 import { createHmac, randomBytes, type Hmac } from "node:crypto";
@@ -64,7 +66,7 @@ async function loadPlaywright(): Promise<PlaywrightModule> {
         { cause: error }
       );
     }
-    throw error;
+    throw new Error(`Playwright, which the browser tools need, does not load. Repair it with \`npm i -g @future-agi/omega\`. It is installed, but: ${error instanceof Error ? error.message.split("\n", 1)[0] : String(error)}`, { cause: error });
   }
 }
 import {
@@ -84,6 +86,7 @@ import { acquireCdpEndpointScope, resolveCdpEndpointKey, type CdpEndpointScope }
 import { environmentEgressProxies } from "./egress-proxy-upstream.js";
 import { WEBKIT_WEBRTC_REFUSAL } from "./webrtc-boundary.js";
 import { LAUNCH_ARGS_ATTESTATION_TYPE_ERROR, attachedChromiumRefusal, attestedLaunchArgs } from "./attached-chromium-boundary.js";
+import { firstPageLimit, untilBrowserEnds } from "./browser-start-limit.js";
 import { BrowserTabManager, normalizeNavUrl, type BrowserTabDescriptor } from "./browser-tab-manager.js";
 import {
   OMEGA_BROWSER_DOM_QUERY_MAX_FIELD_CHARS,
@@ -158,7 +161,7 @@ import { credentialSafeUrlOriginAndPath, type CredentialSafeUrlProjection } from
 import {
   OMEGA_BROWSER_SECRET_FIELD_ACTION_ERROR, OMEGA_BROWSER_SECRET_FIELD_DISABLED_ERROR, OMEGA_BROWSER_SECRET_FIELD_HIDDEN_ERROR, OMEGA_BROWSER_SECRET_FIELD_KIND_ERROR,
   OMEGA_BROWSER_SECRET_FIELD_ORIGIN_ERROR, OMEGA_BROWSER_SECRET_FILL_ERROR, OMEGA_BROWSER_SECRET_MOVED_ERROR, OMEGA_BROWSER_SECRETS_UNAVAILABLE_ERROR,
-  checkedSecretName, clearSecrets, configureSecrets, maskCutEnd, rememberSecret, resolveSecretValue, scrubSecrets, scrubbedError, secretMarker, secretsEnabled, withSecretMask,
+  PageChangedWhileMaskedError, SecretShownElsewhereError, checkedSecretName, clearSecrets, configureSecrets, maskCutEnd, rememberSecret, resolveSecretValue, scrubSecrets, scrubbedError, secretMarker, secretsEnabled, withSecretMask,
   type OmegaBrowserSecretResolver, type OmegaBrowserTotpOptions, type OmegaBrowserTypeSecretInput
 } from "./secret-by-name.js";
 export type { OmegaBrowserSecretRequest, OmegaBrowserSecretResolver, OmegaBrowserTotpOptions, OmegaBrowserTypeSecretInput } from "./secret-by-name.js";
@@ -731,6 +734,8 @@ export type OmegaBrowserOpenInput = JsonObject & {
   readonly waitUntil?: OmegaBrowserWaitUntil;
   readonly timeoutMs?: number;
   readonly includeScreenshot?: boolean;
+  /** Opt in to choosing a non-tracking consent option when a common cookie wall is present. */
+  readonly dismissConsent?: boolean;
 };
 
 export type OmegaBrowserClickInput = JsonObject & {
@@ -974,11 +979,23 @@ export interface OmegaBrowserAgentTab extends JsonObject {
   readonly url: string;
   readonly active: boolean;
 }
+/** A phase of a browser call that its timing is measured in. */
+export type OmegaBrowserTimingPhase = "navigation" | "interaction" | "snapshot" | "screenshot" | "tab_settle";
+
+/** Timing measured at the browser adapter boundary so slow calls explain themselves in model output and the TUI. */
+export interface OmegaBrowserTiming extends JsonObject {
+  readonly durationMs: number;
+  readonly slowestPhase: OmegaBrowserTimingPhase;
+  readonly slowestPhaseMs: number;
+  readonly phases: Readonly<Partial<Record<OmegaBrowserTimingPhase, number>>>;
+}
 
 export interface OmegaBrowserToolResult extends JsonObject {
   readonly protocol: typeof OMEGA_BROWSER_TOOL_RESULT_PROTOCOL;
   readonly providerId: string;
   readonly action: "open" | "click" | "type" | "fill_form" | "type_secret" | "handle_dialog" | "upload_file" | "snapshot" | "scroll" | "press_key" | "hover" | "drag" | "select" | "wait" | "navigate";
+  /** Monotonic adapter timing; phases identify whether navigation, interaction, or observation dominated. */
+  readonly timing?: OmegaBrowserTiming;
   readonly dialog?: OmegaBrowserNativeDialog;
   readonly dialogOutcome?: { readonly id: string; readonly status: "accepted" | "dismissed" };
   readonly url: string;
@@ -1082,7 +1099,9 @@ export interface OmegaBrowserToolResult extends JsonObject {
     | "execution_settled"
     | "invalid_media_type"
     /** A host (the agent harness's default browser) withheld the screenshot because a frame of the page is outside its reach. */
-    | "frame_outside_default_reach";
+    | "frame_outside_default_reach"
+    /** The provider withheld the screenshot: a frame shows a secret it typed, outside the origin it was typed on (`secret_outside_origin`), or a frame of the page kept changing, or could not be masked, while a typed secret was masked (`page_changed`). */
+    | "secret_outside_origin" | "page_changed";
   /** Why the host withheld the screenshot, in words the model can read. */
   readonly screenshotMediaOmissionDetail?: string;
   readonly evidence: JsonObject;
@@ -1159,6 +1178,69 @@ interface BrowserSessionSnapshotOptions {
 
 /** How long after an action a tab it opened still counts as the action's, and how long a click waits for it. */
 const NEW_TAB_ACTION_WINDOW_MS = 250;
+
+function browserTimingPhase(toolName: string): OmegaBrowserTimingPhase {
+  const leaf = toolName.toLowerCase().split(/__|:/u).at(-1) ?? toolName.toLowerCase();
+  if (leaf === "browser_open" || leaf === "browser_navigate") return "navigation";
+  if (leaf === "browser_snapshot" || leaf === "browser_activate_tab" || leaf === "browser_dom_query" ||
+    leaf === "browser_table_aggregate" || leaf === "browser_read_record" || leaf === "browser_links" ||
+    leaf === "browser_console_messages" || leaf === "browser_network_requests" || leaf === "browser_list_tabs") {
+    return "snapshot";
+  }
+  return "interaction";
+}
+
+function roundedTimingMs(value: number): number {
+  return Math.max(0, Math.round(value));
+}
+
+function browserTimingFromPhases(
+  durationMs: number,
+  phases: Partial<Record<OmegaBrowserTimingPhase, number>>,
+): OmegaBrowserTiming {
+  const normalized = Object.fromEntries(
+    Object.entries(phases)
+      .filter((entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] > 0)
+      .map(([phase, value]) => [phase, roundedTimingMs(value)]),
+  ) as Partial<Record<OmegaBrowserTimingPhase, number>>;
+  const entries = Object.entries(normalized) as [OmegaBrowserTimingPhase, number][];
+  const [slowestPhase, slowestPhaseMs] = entries.sort((left, right) => right[1] - left[1])[0] ?? ["interaction", 0];
+  return {
+    durationMs: roundedTimingMs(durationMs),
+    slowestPhase,
+    slowestPhaseMs,
+    phases: normalized,
+  };
+}
+
+function withBrowserTiming<T extends JsonObject>(toolName: string, result: T, durationMs: number): T {
+  const existing = result["timing"];
+  const nested = typeof existing === "object" && existing !== null && !Array.isArray(existing)
+    ? existing as Partial<OmegaBrowserTiming>
+    : undefined;
+  const phases: Partial<Record<OmegaBrowserTimingPhase, number>> = {
+    ...(nested?.phases ?? {}),
+  };
+  const nestedDuration = typeof nested?.durationMs === "number" && Number.isFinite(nested.durationMs)
+    ? nested.durationMs
+    : 0;
+  const remainder = Math.max(0, durationMs - nestedDuration);
+  const phase = browserTimingPhase(toolName);
+  phases[phase] = (phases[phase] ?? 0) + remainder;
+  // Timing goes first: a content scan that reads fields in order then sees the small timing object
+  // before a large text field, so a bounded scan of the text still completes.
+  const { timing: _previous, ...rest } = result;
+  return {
+    timing: browserTimingFromPhases(durationMs, phases),
+    ...rest,
+  } as unknown as T;
+}
+
+async function timedBrowserOperation<T extends JsonObject>(toolName: string, operation: () => Promise<T>): Promise<T> {
+  const startedAt = performance.now();
+  const result = await operation();
+  return withBrowserTiming(toolName, result, performance.now() - startedAt);
+}
 
 /**
  * One Playwright browser session driven by the `browser_*` tools: open a URL, read a snapshot of the
@@ -1269,7 +1351,7 @@ export class OmegaPlaywrightBrowserToolsProvider {
   /** The address of the last navigation of each tab that failed or was refused: what a chrome-error document stands for. */
   private readonly navigationTargets = new WeakMap<object, string>();
   /** The window of the tool call this async chain belongs to; a nested provider call joins it instead of opening its own. */
-  private readonly denialWindows = new AsyncLocalStorage<DenialWindow>();
+  private readonly denialWindows = new AsyncScope<DenialWindow>();
   private activeOriginPolicyKey: string | undefined;
   /** CDP sessions that force an adopted Chromium context to bypass pre-existing service workers. */
   private readonly serviceWorkerBypassSessions = new Set<CDPSession>();
@@ -1350,6 +1432,12 @@ export class OmegaPlaywrightBrowserToolsProvider {
   private attachmentConnecting: Promise<Page> | undefined;
   /** Close is a barrier too: no new admission until the pending client has been disconnected. */
   private closing: Promise<void> | undefined;
+  /** The tab of a call that was stopped is being closed: the next call starts after that, in a new browser when this one hangs. */
+  private stopping: Promise<void> | undefined;
+  /** Set while a browser is being started: gives that start up, for a close that waited its full time. */
+  private giveUpStart: (() => void) | undefined;
+  /** The open browser gave no answer for the whole limit: closing it waits no second time. */
+  private foundSilent = false;
   /** Phase 4: the loopback noVNC endpoint of the attached container, surfaced by {@link vncEndpoint}. */
   private readonly vncEndpointConfig: { readonly host: string; readonly novncPort: number; readonly cdpPort?: number } | undefined;
   /** Phase 5: the PER-SESSION container endpoint resolver; when set, `getPage` attaches per bound session. */
@@ -1525,7 +1613,15 @@ export class OmegaPlaywrightBrowserToolsProvider {
     // (`HeadlessChrome` UA, `navigator.webdriver`, `--enable-automation`) and reputation-based defenses answer
     // with a challenge page instead of the site — measured as the dominant browser-family failure. Caller
     // options are spread LAST throughout, so an explicit launch/context choice always wins.
-    this.launchOptions = { ...humanBrowsingLaunchOptions(this.engine), ...(options.launchOptions ?? {}) };
+    const requestedLaunchOptions = options.launchOptions ?? {};
+    const sandboxArgs = this.engine === "chromium" ? chromiumSandboxArgs() : [];
+    this.launchOptions = {
+      ...humanBrowsingLaunchOptions(this.engine),
+      ...requestedLaunchOptions,
+      ...(sandboxArgs.length > 0
+        ? { args: [...(requestedLaunchOptions.args ?? humanBrowsingLaunchOptions(this.engine).args ?? []), ...sandboxArgs] }
+        : {})
+    };
     // Default to a roomy 1280×800 viewport (Playwright's default is a smaller 1280×720) so the live take-over
     // screencast has a crisp, large source to render in the panel. A caller-supplied viewport always wins.
     this.contextOptions = {
@@ -1643,6 +1739,9 @@ export class OmegaPlaywrightBrowserToolsProvider {
     // search engine's 418 "Unexpected error" page reads like an ordinary outage). It is available here and
     // nowhere later, so it is carried into the snapshot rather than re-derived.
     this.lastNavigationStatus = typeof response?.status === "function" ? response.status() : undefined;
+    if (input.dismissConsent === true && this.currentNativeDialog() === undefined) {
+      await this.dismissCommonConsent(page);
+    }
     if (this.currentNativeDialog() === undefined) await this.raceNativeDialog(this.settleAntiBotChallenge(page, this.lastNavigationStatus));
     this.pendingRepetitionNotice = openRepetitionNotice;
     this.releaseContentHolds(replaced);
@@ -1657,6 +1756,36 @@ export class OmegaPlaywrightBrowserToolsProvider {
     const status = this.lastNavigationStatus;
     this.lastNavigationStatus = undefined;
     return status;
+  }
+
+  /**
+   * Dismiss only common non-essential consent controls when the caller explicitly opts in.
+   * No accept/allow-all control is ever selected, and an unrecognized wall is left for the
+   * model or operator to inspect rather than guessed at.
+   */
+  private async dismissCommonConsent(page: Page): Promise<void> {
+    const roots = [
+      '[role="dialog"]',
+      '[aria-modal="true"]',
+      '[id*="cookie" i]',
+      '[class*="cookie" i]',
+      '[id*="consent" i]',
+      '[class*="consent" i]',
+      '[id*="privacy" i]',
+      '[class*="privacy" i]',
+    ];
+    const labels = ["Reject non-essential", "Reject all", "Only necessary", "Necessary only"];
+    const selectors = roots.flatMap((root) => labels.flatMap((label) => [
+      `${root} button:has-text("${label}")`,
+      `${root} [role="button"]:has-text("${label}")`,
+      `${root} a:has-text("${label}")`,
+    ]));
+    for (const selector of selectors) {
+      const target = page.locator(selector).first();
+      if (!(await target.isVisible({ timeout: 500 }).catch(() => false))) continue;
+      await target.click({ timeout: 1_000 }).catch(() => undefined);
+      return;
+    }
   }
 
   /**
@@ -2669,10 +2798,13 @@ export class OmegaPlaywrightBrowserToolsProvider {
     signal?.throwIfAborted();
     if (signal === undefined) return this.withOriginPolicyDenial(operation, navigation, { page });
     let closing: Promise<void> | undefined;
+    let stopWatching: (() => void) | undefined;
     const abort = (): void => {
+      // A browser that hangs closes no tab either: then its process ends, and this call and the next one do not wait for it.
+      stopWatching = this.endWhenSilent();
       // Closing a CDP client alone leaves remote actions running. Close THIS action's tab, never
       // whichever tab/session the provider may now point at, and never the shared browser/context.
-      closing = page.close({ runBeforeUnload: false }).catch(() => undefined);
+      closing = this.stopping = page.close({ runBeforeUnload: false }).catch(() => undefined);
     };
     signal.addEventListener("abort", abort, { once: true });
     try {
@@ -2680,6 +2812,7 @@ export class OmegaPlaywrightBrowserToolsProvider {
     } finally {
       signal.removeEventListener("abort", abort);
       await closing;
+      stopWatching?.();
       signal.throwIfAborted();
     }
   }
@@ -4279,6 +4412,9 @@ export class OmegaPlaywrightBrowserToolsProvider {
 
   private async captureSnapshot(options: BrowserSessionSnapshotOptions): Promise<OmegaBrowserToolResult> {
     const generation = this.admitModelObservation();
+    const snapshotStartedAt = performance.now();
+    let screenshotMs = 0;
+    let tabSettleMs = 0;
     const observed = async <T>(pending: Promise<T>): Promise<T> => {
       const outcome = await this.raceNativeDialog(pending.then(value => ({ value })));
       this.assertModelPixelPublication(generation);
@@ -4371,9 +4507,14 @@ export class OmegaPlaywrightBrowserToolsProvider {
     this.pendingRepetitionNotice = undefined;
     const repetitionNotice = challengeRepetition ?? pendingRepetition;
     const includeScreenshot = options.includeScreenshot ?? this.includeScreenshots;
+    const screenshotStartedAt = performance.now();
     const screenshot = includeScreenshot ? await observed(this.screenshot(page)) : undefined;
+    screenshotMs = includeScreenshot ? performance.now() - screenshotStartedAt : 0;
+    const tabSettleStartedAt = performance.now();
     if (this.tabManager !== undefined) await observed(this.tabManager.ready());
+    tabSettleMs = performance.now() - tabSettleStartedAt;
     const tabs = agentTabDescriptors(this.permittedTabs());
+    const snapshotDurationMs = Math.max(0, performance.now() - snapshotStartedAt - screenshotMs - tabSettleMs);
     this.assertModelPixelPublication(generation);
     const originPolicyDenials = this.consumeOriginPolicyDenials();
     const originPolicyCounts = this.lastEvidenceCounts;
@@ -4381,6 +4522,11 @@ export class OmegaPlaywrightBrowserToolsProvider {
       protocol: OMEGA_BROWSER_TOOL_RESULT_PROTOCOL,
       providerId: this.id,
       action: options.action,
+      timing: browserTimingFromPhases(snapshotDurationMs + screenshotMs + tabSettleMs, {
+        snapshot: snapshotDurationMs,
+        ...(screenshotMs > 0 ? { screenshot: screenshotMs } : {}),
+        ...(tabSettleMs > 0 ? { tab_settle: tabSettleMs } : {}),
+      }),
       url,
       title,
       textPreview,
@@ -4425,6 +4571,10 @@ export class OmegaPlaywrightBrowserToolsProvider {
         screenshotDeliveredAsMedia: false,
         screenshotMediaOmitted: true,
         screenshotMediaOmissionReason: "capture_too_large"
+      } : screenshot?.withheld !== undefined ? {
+        screenshotDeliveredAsMedia: false,
+        screenshotMediaOmitted: true,
+        screenshotMediaOmissionReason: screenshot.withheld,
       } : {}),
       evidence: compact({
         url,
@@ -4460,7 +4610,8 @@ export class OmegaPlaywrightBrowserToolsProvider {
 
   /**
    * Closes the browser and its tabs. A browser attached over CDP is disconnected, and its pages are
-   * left open.
+   * left open. A browser that hangs is not waited for longer than a few seconds: the process this
+   * provider started is then ended, with its children, and the next use starts a new one.
    */
   async close(): Promise<void> {
     if (this.closing !== undefined) return this.closing;
@@ -4471,7 +4622,47 @@ export class OmegaPlaywrightBrowserToolsProvider {
   }
 
   private async closeProvider(): Promise<void> {
+    const limit = closeLimit(() => {
+      this.giveUpStart?.();
+      return this.letGoOfHungBrowser();
+    }, this.foundSilent ? 0 : BROWSER_CLOSE_LIMIT_MS);
+    try {
+      await this.closeWithin(limit.passed);
+    } finally {
+      limit.stop();
+    }
+  }
+
+  /** Ends the browser process this provider started. A browser it only attached to is disconnected and lives on. */
+  private async letGoOfHungBrowser(): Promise<void> {
+    const end = this.connectedOverCdp || this.browser !== this.launchedBrowser ? undefined : endOfLaunchedProcess(this.launchedBrowser);
+    if (end !== undefined) await end();
+    else if (this.connectedOverCdp) await this.browser?.close().catch(() => undefined);
+  }
+
+  /**
+   * Watches the open browser from now on, for a caller that is about to leave it: when it no longer answers at all, it is let go of as
+   * in {@link close}, and every call that waited for it fails. One that is only slow is waited for. Returns the call that ends the watch.
+   */
+  endWhenSilent(): () => void {
+    return watchForSilence(() => this.context, () => { void this.letGoOfHungBrowser().catch(() => undefined); });
+  }
+
+  /**
+   * Whether the open browser answers within this time; true when none is open. For someone who leaves and does not want to wait: after a
+   * `false` the next {@link close} ends the browser at once.
+   */
+  async answers(withinMs: number): Promise<boolean> {
+    const context = this.context;
+    const answered = await browserAnswers(context, withinMs);
+    if (!answered && this.context === context) this.foundSilent = true;
+    return answered;
+  }
+
+  /** The close itself. After `passed` nothing is waited for any more, and the provider is ready for a new browser. */
+  private async closeWithin(passed: Promise<void>): Promise<void> {
     const adoptedOverCdp = this.connectedOverCdp;
+    const orPassed = (work: Promise<void> | undefined): Promise<void> => Promise.race([Promise.resolve(work).catch(() => undefined), passed]);
     // Admission is closed before this task runs. Invalidate qualified/persistent admission before
     // draining the common materialization promise, including direct session-affine storage reads.
     if (this.attachOnly) {
@@ -4493,16 +4684,16 @@ export class OmegaPlaywrightBrowserToolsProvider {
     this.disposePageLogs?.();
     this.tabManager?.dispose();
     this.tabManager = undefined;
-    await this.clearCdpOriginBoundaries();
-    await this.clearServiceWorkerBypasses();
+    await orPassed(this.clearCdpOriginBoundaries());
+    await orPassed(this.clearServiceWorkerBypasses());
     if (this.connectedOverCdp) {
       // Attached to a container's Chromium over CDP: DISCONNECT the client (browser.close() drops the CDP
       // connection) but NEVER close the adopted context/pages — the container keeps its login + stays alive for
       // reconnect. Closing the context here would tear down the very page the human's VNC view is rendering.
-      await this.browser?.close().catch(() => undefined);
+      await orPassed(this.browser?.close());
     } else {
-      await this.context?.close().catch(() => undefined);
-      await this.browser?.close().catch(() => undefined);
+      await orPassed(this.context?.close());
+      await orPassed(this.browser?.close());
     }
     this.letGoOfCdpEndpointScope();
     await this.closeOriginPolicyProxy();
@@ -4833,7 +5024,7 @@ export class OmegaPlaywrightBrowserToolsProvider {
     }
     const shot = await this.raceNativeDialog(this.screenshot(this.page, { context: false }));
     this.assertModelPixelPublication(generation);
-    if (shot === undefined) return undefined;
+    if (shot === undefined || shot.withheld !== undefined) return undefined;
     return {
       // Session capture already refuses `truncated: true` before persisting bytes. Return an empty
       // payload for that branch so no caller can accidentally treat an encoded prefix as a PNG.
@@ -4991,7 +5182,14 @@ export class OmegaPlaywrightBrowserToolsProvider {
     if (context === undefined) {
       return undefined;
     }
-    const state = await context.storageState();
+    let stopWatching = (): void => {};
+    const silent = new Promise<never>((_, reject) => {
+      stopWatching = watchForSilence(() => context, () => {
+        this.foundSilent = this.context === context;
+        reject(new Error(`The browser did not answer for ${BROWSER_CLOSE_LIMIT_MS / 1_000} seconds, so its cookies and local storage could not be read.`));
+      });
+    });
+    const state = await Promise.race([context.storageState(), silent]).finally(() => stopWatching());
     return { ...state, cookies: state.cookies.filter((cookie) => !isStorageSeedCookie(cookie)) };
   }
 
@@ -5091,6 +5289,8 @@ export class OmegaPlaywrightBrowserToolsProvider {
    */
   private wireBackingDisconnect(): void {
     this.intentionallyClosing = false;
+    this.foundSilent = false;
+    const browser = this.browser;
     // A dead browser's egress proxy serves nothing, yet it would listen on loopback until the next launch or
     // close(): stop it with the browser. Only this launch's proxy; a later launch's own proxy is left alone.
     const egressProxy = this.originPolicyProxy;
@@ -5099,7 +5299,8 @@ export class OmegaPlaywrightBrowserToolsProvider {
     const died = (): void => {
       if (egressProxy !== undefined && this.originPolicyProxy === egressProxy) void this.closeOriginPolicyProxy();
       if (scopeRelease !== undefined && this.releaseCdpEndpointScope === scopeRelease) this.letGoOfCdpEndpointScope();
-      this.handleBackingDisconnect();
+      // A browser that was left behind may end only after a new one was started: that one stays.
+      if (this.browser === undefined || this.browser === browser) this.handleBackingDisconnect();
     };
     this.browser?.on("disconnected", died);
     this.context?.on("close", died);
@@ -5615,6 +5816,12 @@ export class OmegaPlaywrightBrowserToolsProvider {
   /** Authoritative admission for every page-producing path, including storageState's direct call. */
   private async getSessionPage(): Promise<Page> {
     if (this.closing !== undefined) throw new BrowserCdpAttachError(undefined);
+    const stopping = this.stopping;
+    if (stopping !== undefined) {
+      await stopping;
+      if (this.stopping === stopping) this.stopping = undefined;
+      return this.getSessionPage();
+    }
     if (this.attachmentConnecting !== undefined) {
       await this.attachmentConnecting;
       // Re-evaluate binding, policy and close after the previous materialization settles.
@@ -5623,7 +5830,7 @@ export class OmegaPlaywrightBrowserToolsProvider {
     // Publish the barrier before invoking a resolver or any other embedder callback.
     const connecting = Promise.resolve().then(() => {
       if (this.closing !== undefined) throw new BrowserCdpAttachError(undefined);
-      return this.getLegacyPage();
+      return this.getLegacyPage().then((page) => this.inOpenTab(page));
     });
     this.attachmentConnecting = connecting;
     try {
@@ -5634,6 +5841,16 @@ export class OmegaPlaywrightBrowserToolsProvider {
     } finally {
       if (this.attachmentConnecting === connecting) this.attachmentConnecting = undefined;
     }
+  }
+
+  /**
+   * A call that was stopped takes its tab with it, and a page can close itself. When that was the only tab, the browser goes on in a new
+   * one: in the same context, so with the same logins and under the same rules. Only a browser that this provider started.
+   */
+  private async inOpenTab(page: Page): Promise<Page> {
+    if (!pageIsClosed(page) || this.tabManager === undefined || this.browser === undefined || this.browser !== this.launchedBrowser) return page;
+    if (this.tabManager.activePage() === undefined) await this.tabManager.openTab();
+    return this.page ?? page;
   }
 
   private async getLegacyPage(): Promise<Page> {
@@ -5820,6 +6037,25 @@ export class OmegaPlaywrightBrowserToolsProvider {
     return this.engine === "chromium" ? { ...options, args: withBackgroundNetworkingOff(options.args) } : options;
   }
 
+  /** The browser that is being started, or an error once a close has given it up. One that comes after that is ended at once. */
+  private async startUnlessClosed(starting: Promise<Browser>): Promise<Browser> {
+    let givenUp = false;
+    const tooLate = new Promise<never>((_, reject) => {
+      this.giveUpStart = () => {
+        givenUp = true;
+        reject(new Error("The browser was closed while it was starting."));
+      };
+    });
+    void starting.then(async (browser) => {
+      if (givenUp) await (endOfLaunchedProcess(browser) ?? (() => browser.close()))();
+    }).catch(() => undefined);
+    try {
+      return await Promise.race([starting, tooLate]);
+    } finally {
+      this.giveUpStart = undefined;
+    }
+  }
+
   /** Launch a fresh in-process browser (the container-tier fail-closed fallback + the default non-container path). */
   private async launchInProcess(
     injectedStorageState?: unknown,
@@ -5845,42 +6081,58 @@ export class OmegaPlaywrightBrowserToolsProvider {
       ? undefined
       : await this.startOriginPolicyProxy(originPolicy, originPolicySessionId);
     try {
-      this.browser = await browserType.launch({
+      this.browser = await this.startUnlessClosed(browserType.launch({
         headless: this.headless,
         ...(discoveredChromiumExecutable !== undefined
           ? { executablePath: discoveredChromiumExecutable }
           : {}),
         ...(egressProxy === undefined ? this.launchOptions : this.withQuietChromium(boundaryLaunchOptions(this.engine, this.launchOptions, egressProxy.browser)))
-      });
+      }));
       this.launchedBrowser = this.browser;
     } catch (error) {
       await this.closeOriginPolicyProxy();
-      throw error;
+      throw withoutLaunchLog(error, this.engine);
     }
     this.connectedOverCdp = false;
+    const browser = this.browser;
+    // Nobody else looks after this browser before its first page is open: when it hangs, this call and every later one would wait for ever.
+    const over = firstPageLimit(() => { void this.letGoOfHungBrowser().catch(() => undefined); });
     try {
-      const contextOptions =
-        injectedStorageState !== undefined
-          ? { ...this.contextOptions, storageState: injectedStorageState as NonNullable<BrowserContextOptions["storageState"]> }
-          : this.contextOptions;
-      this.context = await this.browser.newContext({
-        // The headless product token is restated to the ordinary one for THIS live build; a caller-supplied
-        // `userAgent` in `contextOptions` wins because it is spread after.
-        ...this.humanUserAgentOption(this.browser),
-        ...contextOptions,
-        // Playwright routes do not see service-worker-handled requests. Fresh policy-bound contexts therefore block
-        // service workers outright; adopted CDP contexts receive the additional Network.setBypassServiceWorker guard.
-        ...(originPolicy !== undefined ? { serviceWorkers: "block" as const } : {}),
-        // Every request of its pages, each redirect hop included, goes through the context's egress proxy.
-        ...(egressProxy !== undefined ? { proxy: egressProxy.context } : {})
-      });
-      await this.applyHumanBrowsingProfile(this.context);
-      await this.installOriginBoundary(this.context, originPolicy, originPolicySessionId);
-      return await this.wireTabManagerAndAdopt(false);
+      return await untilBrowserEnds(browser, this.openFirstPage(browser, injectedStorageState, originPolicy, originPolicySessionId, egressProxy));
     } catch (error) {
       await this.teardownConnection();
       throw error;
+    } finally {
+      over();
     }
+  }
+
+  /** The context of a browser that was just launched, with its rules, and its first page. */
+  private async openFirstPage(
+    browser: Browser,
+    injectedStorageState: unknown,
+    originPolicy: BrowserAllowedOriginPolicy | undefined,
+    originPolicySessionId: string | undefined,
+    egressProxy: { readonly context: NonNullable<LaunchOptions["proxy"]> } | undefined
+  ): Promise<Page> {
+    const contextOptions =
+      injectedStorageState !== undefined
+        ? { ...this.contextOptions, storageState: injectedStorageState as NonNullable<BrowserContextOptions["storageState"]> }
+        : this.contextOptions;
+    this.context = await browser.newContext({
+      // The headless product token is restated to the ordinary one for THIS live build; a caller-supplied
+      // `userAgent` in `contextOptions` wins because it is spread after.
+      ...this.humanUserAgentOption(browser),
+      ...contextOptions,
+      // Playwright routes do not see service-worker-handled requests. Fresh policy-bound contexts therefore block
+      // service workers outright; adopted CDP contexts receive the additional Network.setBypassServiceWorker guard.
+      ...(originPolicy !== undefined ? { serviceWorkers: "block" as const } : {}),
+      // Every request of its pages, each redirect hop included, goes through the context's egress proxy.
+      ...(egressProxy !== undefined ? { proxy: egressProxy.context } : {})
+    });
+    await this.applyHumanBrowsingProfile(this.context);
+    await this.installOriginBoundary(this.context, originPolicy, originPolicySessionId);
+    return await this.wireTabManagerAndAdopt(false);
   }
 
   /**
@@ -6000,6 +6252,16 @@ export class OmegaPlaywrightBrowserToolsProvider {
    * take-over, so a rebind never races a live human window).
    */
   private async teardownConnection(): Promise<void> {
+    const limit = closeLimit(() => this.letGoOfHungBrowser());
+    try {
+      await this.teardownWithin(limit.passed);
+    } finally {
+      limit.stop();
+    }
+  }
+
+  private async teardownWithin(passed: Promise<void>): Promise<void> {
+    const orPassed = (work: Promise<void> | undefined): Promise<void> => Promise.race([Promise.resolve(work).catch(() => undefined), passed]);
     // A DELIBERATE disconnect (session rebind), not a crash — suppress the disconnect-listener fire (the fresh
     // attach re-arms + re-clears the guard in wireBackingDisconnect).
     this.intentionallyClosing = true;
@@ -6011,11 +6273,11 @@ export class OmegaPlaywrightBrowserToolsProvider {
     this.disposePageLogs?.();
     this.tabManager?.dispose();
     this.tabManager = undefined;
-    await this.clearCdpOriginBoundaries();
-    await this.clearServiceWorkerBypasses();
-    await this.stopScreencast().catch(() => undefined);
-    await this.stopReporter().catch(() => undefined);
-    await this.browser?.close().catch(() => undefined);
+    await orPassed(this.clearCdpOriginBoundaries());
+    await orPassed(this.clearServiceWorkerBypasses());
+    await orPassed(this.stopScreencast());
+    await orPassed(this.stopReporter());
+    await orPassed(this.browser?.close());
     this.letGoOfCdpEndpointScope();
     await this.closeOriginPolicyProxy();
     this.page = undefined;
@@ -6036,6 +6298,8 @@ export class OmegaPlaywrightBrowserToolsProvider {
     readonly context?: { readonly base64: string; readonly bytes: number };
     readonly contextOmitted?: "capture_too_large" | "capture_failed";
     readonly contextBytes?: number;
+    /** Set, with no image, when a frame shows a typed secret outside the origin it was typed on, or the page kept changing while a typed secret was masked. */
+    readonly withheld?: "secret_outside_origin" | "page_changed";
   }> {
     const generation = this.admitModelObservation();
     // The full-page context is captured first and the viewport shot last, so the viewport image the x/y
@@ -6057,7 +6321,14 @@ export class OmegaPlaywrightBrowserToolsProvider {
     }
     // The viewport image is the one x/y refer to, exactly as before full-page context existed.
     const viewportOptions: PageScreenshotOptions = { type: "png", fullPage: false, scale: "css" };
-    const bytes = await withSecretMask(this, page, (extra) => page.screenshot({ ...viewportOptions, ...extra }));
+    let bytes: Buffer;
+    try {
+      bytes = await withSecretMask(this, page, (extra) => page.screenshot({ ...viewportOptions, ...extra }));
+    } catch (error) {
+      if (!(error instanceof SecretShownElsewhereError) && !(error instanceof PageChangedWhileMaskedError)) throw error;
+      this.assertModelPixelPublication(generation);
+      return { bytes: 0, truncated: false, withheld: error instanceof PageChangedWhileMaskedError ? "page_changed" : "secret_outside_origin" };
+    }
     this.assertModelPixelPublication(generation);
     const truncated = bytes.byteLength > this.maxScreenshotBytes;
     // A viewport image over the cap is not sent, so its context image is not either.
@@ -6127,7 +6398,7 @@ export class OmegaPlaywrightBrowserToolsProvider {
       if (fieldState === "action") throw new Error(OMEGA_BROWSER_SECRET_FIELD_ACTION_ERROR);
       if (fieldState !== "ok") throw new Error(OMEGA_BROWSER_SECRET_FIELD_KIND_ERROR);
       // A page the content screen holds (on this page or in any of its frames) is asked about before the value is resolved.
-      const findingOf = async (): Promise<Finding | undefined> => consequentialFinding(await consequentialFactsOf(bound), "form-field");
+      const findingOf = async (): Promise<Finding | undefined> => consequentialFinding(this, await consequentialFactsOf(bound), "form-field");
       const reasonOf = async (): Promise<string | undefined> => (await findingOf())?.reason;
       const approvedFinding = await findingOf();
       const approvedReason = approvedFinding?.reason;
@@ -6140,7 +6411,7 @@ export class OmegaPlaywrightBrowserToolsProvider {
       // A refusal that landed while the host decided fails the call before the secret is resolved, and again before it is filled.
       this.assertDenialWindow();
       const value = await resolveSecretValue(this, name, pageOrigin);
-      rememberSecret(this, name, value);
+      rememberSecret(this, name, value, pageOrigin);
       signal?.throwIfAborted();
       this.assertDenialWindow();
       let unchanged = false;
@@ -6268,6 +6539,11 @@ export function createOmegaPlaywrightBrowserToolsProvider(
   return new OmegaPlaywrightBrowserToolsProvider(options);
 }
 
+/** Chromium flags required when Omega is launched as root, where the user namespace sandbox cannot initialize. */
+export function chromiumSandboxArgs(uid: number | undefined = process.getuid?.()): readonly string[] {
+  return uid === 0 ? ["--no-sandbox", "--disable-setuid-sandbox"] : [];
+}
+
 interface ChromiumExecutableResolutionOptions {
   readonly bundledPath?: string;
   readonly platform?: string;
@@ -6343,8 +6619,8 @@ export function resolveChromiumExecutablePath(
  * Capability probe: true iff Playwright's bundled Chromium or a supported installed system browser
  * is present. The workspace browser loader uses this for truthful capability discovery. Never throws.
  */
-export function chromiumExecutableAvailable(): boolean {
-  return resolveChromiumExecutablePath() !== undefined;
+export function chromiumExecutableAvailable(): boolean { // Playwright is loaded only when the two cheap looks do not settle it.
+  return systemChromiumExecutableCandidates(process.platform, process.env).some((candidate) => fsExistsSync(candidate)) || (playwrightChromiumInstalled() ?? resolveChromiumExecutablePath() !== undefined);
 }
 
 /** The narrow context face {@link injectPersistedStorageState} drives (a Playwright `BrowserContext` satisfies it). */
@@ -6575,9 +6851,11 @@ function buildBrowserToolDefinitions(
     screenshotDetail: ImageDetail = "auto",
   ): Promise<R> => {
     context.signal?.throwIfAborted();
+    const startedAt = performance.now();
     const generation = provider.modelPixelGeneration?.();
     const pending = operation(context.signal) as unknown as Promise<OmegaBrowserToolResult>; // a result without screenshot passes as is
-    const result = toolName === undefined ? await pending : await withInteractionRecovery(toolName, pending, context.signal);
+    const rawResult = toolName === undefined ? await pending : await withInteractionRecovery(toolName, pending, context.signal);
+    const result = withBrowserTiming(toolName ?? `browser_${rawResult.action}`, rawResult, performance.now() - startedAt);
     context.signal?.throwIfAborted();
     if (result.screenshot !== undefined) provider.assertModelPixelPublication?.(generation);
     if (result.screenshot === undefined || context.emitMedia === undefined) {
@@ -6711,13 +6989,15 @@ function buildBrowserToolDefinitions(
       description: "List permitted tabs in this browser session, including popups and tabs in the background. Use browser_activate_tab with a returned id to switch to one.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: annotationsForBrowserTool("browser_list_tabs", "List browser tabs", true),
-      async execute() {
-        const generation = provider.modelPixelGeneration?.();
-        provider.assertModelPixelPublication?.(generation);
-        if (provider.listTabs === undefined) throw new Error("Not available in this deployment");
-        const tabs = await provider.listTabs();
-        provider.assertModelPixelPublication?.(generation);
-        return { tabs: agentTabDescriptors(tabs) };
+      execute() {
+        return timedBrowserOperation("browser_list_tabs", async () => {
+          const generation = provider.modelPixelGeneration?.();
+          provider.assertModelPixelPublication?.(generation);
+          if (provider.listTabs === undefined) throw new Error("Not available in this deployment");
+          const tabs = await provider.listTabs();
+          provider.assertModelPixelPublication?.(generation);
+          return { tabs: agentTabDescriptors(tabs) };
+        });
       },
     }),
     defineTool<{ id: string; includeScreenshot?: boolean }, OmegaBrowserToolResult>({
@@ -6756,18 +7036,20 @@ function buildBrowserToolDefinitions(
         additionalProperties: false,
       },
       annotations: annotationsForBrowserTool("browser_close_tab", "Close browser tab", false),
-      async execute(input) {
-        // Fail closed: the model path needs the closing method AND the pixel-publication fence. A source without
-        // either is refused; it never falls through to the unchecked human close.
-        if (provider.listTabs === undefined || provider.closeTabForModel === undefined || provider.modelPixelGeneration === undefined || provider.assertModelPixelPublication === undefined) {
-          throw new Error("Not available in this deployment");
-        }
-        const generation = provider.modelPixelGeneration();
-        provider.assertModelPixelPublication(generation);
-        const id = requiredString(input, "id");
-        const tabs = await provider.closeTabForModel(id, generation);
-        provider.assertModelPixelPublication(generation);
-        return { tabs: agentTabDescriptors(tabs) };
+      execute(input) {
+        return timedBrowserOperation("browser_close_tab", async () => {
+          // Fail closed: the model path needs the closing method AND the pixel-publication fence. A source without
+          // either is refused; it never falls through to the unchecked human close.
+          if (provider.listTabs === undefined || provider.closeTabForModel === undefined || provider.modelPixelGeneration === undefined || provider.assertModelPixelPublication === undefined) {
+            throw new Error("Not available in this deployment");
+          }
+          const generation = provider.modelPixelGeneration();
+          provider.assertModelPixelPublication(generation);
+          const id = requiredString(input, "id");
+          const tabs = await provider.closeTabForModel(id, generation);
+          provider.assertModelPixelPublication(generation);
+          return { tabs: agentTabDescriptors(tabs) };
+        });
       },
     }),
     defineTool<OmegaBrowserOpenInput, OmegaBrowserToolResult>({
@@ -7030,7 +7312,9 @@ function buildBrowserToolDefinitions(
         // Bypasses `deliver` (it never returns a screenshot), so the recovery wrapper is applied
         // directly — a DOM query that matches nothing is exactly the failure that needs to tell the
         // model what IS on the page.
-        return withInteractionRecovery("browser_dom_query", provider.domQuery(input));
+        return timedBrowserOperation("browser_dom_query", () =>
+          withInteractionRecovery("browser_dom_query", provider.domQuery!(input)),
+        );
       },
     }),
     defineTool<OmegaBrowserTableAggregateInput, OmegaBrowserTableAggregateResult>({
@@ -7106,17 +7390,19 @@ function buildBrowserToolDefinitions(
         additionalProperties: false,
       },
       annotations: annotationsForBrowserTool("browser_table_aggregate", "Aggregate browser table", true),
-      async execute(input) {
-        if (provider.aggregateTable !== undefined) return provider.aggregateTable(input);
-        const snapshot = await provider.snapshot({
-          action: "snapshot",
-          includeScreenshot: false,
-          includeAccessibilitySnapshot: false,
-          maxTextChars: 20_000,
-          maxVisibleTableRows: MAX_AGGREGATE_VISIBLE_TABLE_ROWS,
-          trackSemanticProgress: false,
+      execute(input) {
+        return timedBrowserOperation("browser_table_aggregate", async () => {
+          if (provider.aggregateTable !== undefined) return provider.aggregateTable(input);
+          const snapshot = await provider.snapshot({
+            action: "snapshot",
+            includeScreenshot: false,
+            includeAccessibilitySnapshot: false,
+            maxTextChars: 20_000,
+            maxVisibleTableRows: MAX_AGGREGATE_VISIBLE_TABLE_ROWS,
+            trackSemanticProgress: false,
+          });
+          return aggregateBrowserTable(snapshot, input);
         });
-        return aggregateBrowserTable(snapshot, input);
       },
     }),
     defineTool<OmegaBrowserReadRecordInput, OmegaBrowserReadRecordResult>({
@@ -7148,7 +7434,7 @@ function buildBrowserToolDefinitions(
         if (provider.readRecord === undefined) {
           throw new Error("browser_read_record is unavailable from the injected browser provider.");
         }
-        return provider.readRecord(input);
+        return timedBrowserOperation("browser_read_record", () => provider.readRecord!(input));
       },
     }),
     defineTool<OmegaBrowserLinksInput, OmegaBrowserLinksResult>({
@@ -7177,7 +7463,7 @@ function buildBrowserToolDefinitions(
         if (provider.siteLinks === undefined) {
           throw new Error("browser_links is unavailable from the injected browser provider.");
         }
-        return provider.siteLinks(input);
+        return timedBrowserOperation("browser_links", () => provider.siteLinks!(input));
       },
     }),
     defineTool<OmegaBrowserConsoleMessagesInput, OmegaBrowserConsoleMessagesResult>({
@@ -7199,7 +7485,7 @@ function buildBrowserToolDefinitions(
         if (provider.consoleMessages === undefined) {
           throw new Error("browser_console_messages is unavailable from the injected browser provider.");
         }
-        return provider.consoleMessages(input);
+        return timedBrowserOperation("browser_console_messages", () => provider.consoleMessages!(input));
       },
     }),
     defineTool<OmegaBrowserNetworkRequestsInput, OmegaBrowserNetworkRequestsResult>({
@@ -7223,7 +7509,7 @@ function buildBrowserToolDefinitions(
         if (provider.networkRequests === undefined) {
           throw new Error("browser_network_requests is unavailable from the injected browser provider.");
         }
-        return provider.networkRequests(input);
+        return timedBrowserOperation("browser_network_requests", () => provider.networkRequests!(input));
       },
     }),
     defineTool<OmegaBrowserScrollInput, OmegaBrowserToolResult>({
@@ -7537,7 +7823,7 @@ const DENIED_ORIGIN_INVALID = "Browser denied origins must be exact credential-f
 
 /** The host of a URL without the trailing dots that name the same host (`example.com.`). */
 function hostWithoutTrailingDot(hostname: string): string {
-  return hostname.replace(/\.+$/u, "");
+  return hostname.replace(/(?<!\.)\.+$/u, "");
 }
 
 /** The origin of an http(s) URL with its host free of trailing dots; undefined for any other scheme. */
@@ -9403,7 +9689,7 @@ export function sanitizeCredentialSafeHtml(html: string, projectUrl: CredentialS
    * grammar the splitter already cites; it is not a list of names.
    */
   const isUrlCandidateDescriptor = (descriptor: string): boolean =>
-    descriptor === "" || /^(?:\d+w|\d*\.?\d+x|\d+h)(?:\s+(?:\d+w|\d*\.?\d+x|\d+h))*$/u.test(descriptor);
+    descriptor === "" || /^(?:\d+[wh]|(?:\d+(?:\.\d+)?|\.\d+)x)(?:\s+(?:\d+[wh]|(?:\d+(?:\.\d+)?|\.\d+)x))*$/u.test(descriptor);
   /**
    * Split a `srcset`/`imagesrcset` value the way the HTML candidate parser does: skip whitespace and
    * commas, take the run of non-whitespace as the URL, and treat a comma as a separator only where it
@@ -9422,7 +9708,7 @@ export function sanitizeCredentialSafeHtml(html: string, projectUrl: CredentialS
       while (index < value.length && !/\s/u.test(value.charAt(index))) index += 1;
       const run = value.slice(urlStart, index);
       if (run.endsWith(",")) {
-        candidates.push({ url: run.replace(/,+$/u, ""), descriptor: "" });
+        candidates.push({ url: run.replace(/(?<!,),+$/u, ""), descriptor: "" });
         continue;
       }
       const descriptorStart = index;
@@ -9546,13 +9832,13 @@ function unquoteSnapshotPropertyValue(value: string): string | undefined {
  */
 export function credentialSafeAccessibilitySnapshot(value: string, baseUrl?: string): string {
   return value.split("\n").flatMap((rawLine) => {
-    const urlProperty = /^(\s*-\s*\/url:)\s*(.*)$/u.exec(rawLine);
+    const urlProperty = /^(\s*-\s*\/url:)\s*(?!\s)(.*)$/u.exec(rawLine);
     if (urlProperty !== null) {
       const href = unquoteSnapshotPropertyValue(urlProperty[2] ?? "");
       const safe = href === undefined ? undefined : credentialSafeUrlOriginAndPath(href, baseUrl);
       return safe === undefined ? [] : [`${urlProperty[1]} ${safe}`];
     }
-    const valueAttribute = rawLine.search(/\s+\[value=/iu);
+    const valueAttribute = rawLine.search(/(?<!\s)\s+\[value=/iu);
     const line = valueAttribute >= 0 ? rawLine.slice(0, valueAttribute) : rawLine;
     if (!/^\s*-\s*(?:textbox|searchbox|combobox|spinbutton)\b/iu.test(line)) return [line];
     const lastAttribute = line.lastIndexOf("]");
@@ -9806,7 +10092,7 @@ import {
 } from "./consequential-action.js";
 export { BROWSER_CONSEQUENTIAL_WORDS, consequentialReason, type BrowserConsequentialKind, type BrowserConsequentialMode, type BrowserConsequentialRequest, type BrowserTargetFacts, type OmegaBrowserConsequentialOptions } from "./consequential-action.js";
 
-const consequentialSettings = new WeakMap<object, { readonly confirm: ((request: BrowserConsequentialRequest) => boolean | Promise<boolean>) | undefined; readonly on: boolean }>();
+const consequentialSettings = new WeakMap<object, { readonly confirm: ((request: BrowserConsequentialRequest) => boolean | Promise<boolean>) | undefined; readonly on: boolean }>(); const stepRules = new WeakMap<object, () => StepRule | undefined>();
 
 /**
  * Reads the options once, at construction, from the options object itself (an inherited property is not an
@@ -9828,11 +10114,11 @@ type Finding = { readonly reason: string; readonly kinds: readonly BrowserConseq
 /** The mode may depend on the facts (what a key activates); `undefined` means the call is not consequential. */
 type ConsequentialModeOf = BrowserConsequentialMode | ((facts: BrowserTargetFacts) => BrowserConsequentialMode | undefined);
 
-function consequentialFinding(read: ConsequentialRead, mode: ConsequentialModeOf): Finding | undefined {
+function consequentialFinding(provider: object, read: ConsequentialRead, mode: ConsequentialModeOf): Finding | undefined {
   if (read === undefined) return undefined;
   if (read === "unchecked") return { reason: BROWSER_TARGET_UNCHECKED_REASON, kinds: ["unchecked"] };
   const resolved = typeof mode === "function" ? mode(read) : mode;
-  return resolved === undefined ? undefined : consequentialReason(read, resolved);
+  return resolved === undefined ? undefined : consequentialReason(read, resolved) ?? foundByRule(provider, read, resolved);
 }
 
 /** Puts one question to the host's approver; refuses when there is no approver or it does not answer `true`. */
@@ -9865,10 +10151,10 @@ async function requireConsequentialApproval(
 ): Promise<void> {
   const settings = consequentialSettings.get(provider);
   if (settings === undefined || !settings.on) return;
-  const found = consequentialFinding(await read(), mode);
+  const found = consequentialFinding(provider, await read(), mode);
   if (found === undefined) return;
   await askConsequential(provider, page, tool, found);
-  const again = consequentialFinding(await read(), mode);
+  const again = consequentialFinding(provider, await read(), mode);
   if (again?.reason !== found.reason) throw new Error(`${tool} was not done: the target changed while it was being approved; nothing was done.`);
 }
 
@@ -9917,7 +10203,7 @@ async function consequentialKey(provider: object, page: Page, key: string): Prom
     if (keyChordMovesFocus(key)) await requireConsequentialQuestion(provider, page, "browser_press_key");
     else await requireConsequentialApproval(provider, page, "browser_press_key", () => consequentialFactsOfFocus(page), (facts) => modeOfKeys(facts, enter, space));
   }
-  return key;
+  if (!enter && !space && stepRules.get(provider)?.() !== undefined) await requireConsequentialApproval(provider, page, "browser_press_key", async () => ((await consequentialFactsOfFocus(page)) === "unchecked" ? "unchecked" : undefined)); return key;
 }
 
 /** Asks the host about a call whose Enter or Space would follow a key that moves focus: every time, with the one fixed reason. */
@@ -9965,11 +10251,11 @@ async function consequentialTypeOn(provider: object, page: Page, target: Locator
     gate.approved.add(BROWSER_FOCUS_MOVES_REASON);
     return gate;
   }
-  const found = consequentialFinding(await consequentialFocusedTarget(target, timeout), (facts) => modeOfKeys(facts, sends.enter, sends.space));
+  const found = consequentialFinding(provider, await consequentialFocusedTarget(target, timeout), (facts) => modeOfKeys(facts, sends.enter, sends.space));
   if (found === undefined) return gate;
   await askConsequential(provider, page, "browser_type", found);
   gate.approved.add(found.reason);
-  const again = consequentialFinding(await consequentialFocusedTarget(target, timeout), (facts) => modeOfKeys(facts, sends.enter, sends.space));
+  const again = consequentialFinding(provider, await consequentialFocusedTarget(target, timeout), (facts) => modeOfKeys(facts, sends.enter, sends.space));
   if (again?.reason !== found.reason) throw new Error("browser_type was not done: the target changed while it was being approved; nothing was done.");
   return gate;
 }
@@ -9993,13 +10279,13 @@ async function consequentialTypeAgain(gate: TypeGate, keys: { readonly enter: bo
     if (seen !== "unchecked" && seen.kind !== "facts") throw moved();
     return seen === "unchecked" ? "unchecked" : seen.facts;
   };
-  const found = consequentialFinding(await readFocus(), (facts) => modeOfKeys(facts, keys.enter, keys.space));
+  const found = consequentialFinding(gate.provider, await readFocus(), (facts) => modeOfKeys(facts, keys.enter, keys.space));
   if (found === undefined || gate.approved.has(found.reason)) return;
   await askConsequential(gate.provider, gate.page, "browser_type", found);
   gate.approved.add(found.reason);
   // The host's decision can take seconds: read focus again after it, so a page that moved focus while the
   // person was deciding does not get the key.
-  const again = consequentialFinding(await readFocus(), (facts) => modeOfKeys(facts, keys.enter, keys.space));
+  const again = consequentialFinding(gate.provider, await readFocus(), (facts) => modeOfKeys(facts, keys.enter, keys.space));
   if (again?.reason !== found.reason) throw moved();
 }
 
@@ -10064,14 +10350,14 @@ async function requireConsequentialFill(
       continue;
     }
     judged.add(index);
-    add(consequentialFinding(await consequentialFactsOf(target), "form-field"));
+    add(consequentialFinding(provider, await consequentialFactsOf(target), "form-field"));
   }
   if (input.submit !== undefined) {
     try {
       const resolved = (resolve as (target: unknown, label: string) => never)(input.submit, "browser_fill_form submit");
       const { locator: submit, description } = locatorFromClickInput(page, resolved);
       await assertClickTargetMatches(submit, description, (resolved as { ref?: string }).ref, "browser_fill_form submit");
-      add(consequentialFinding(await consequentialFactsOf(submit), "control"));
+      add(consequentialFinding(provider, await consequentialFactsOf(submit), "control"));
     } catch {
       // Not there now: checked right before its click.
     }
@@ -10093,20 +10379,20 @@ async function requireConsequentialFill(
 async function requireConsequentialLateField(provider: object, page: Page, field: Locator, approved: ApprovedFill): Promise<void> {
   const settings = consequentialSettings.get(provider);
   if (settings === undefined || !settings.on) return;
-  const found = consequentialFinding(await consequentialFactsOf(field), "form-field");
+  const found = consequentialFinding(provider, await consequentialFactsOf(field), "form-field");
   if (found === undefined || found.reason.split("; ").every((part) => approved.parts.has(part))) return;
   await askConsequential(provider, page, "browser_fill_form", found);
-  const again = consequentialFinding(await consequentialFactsOf(field), "form-field");
+  const again = consequentialFinding(provider, await consequentialFactsOf(field), "form-field");
   if (again?.reason !== found.reason) throw new Error("the target changed while it was being approved");
   for (const part of found.reason.split("; ")) approved.parts.add(part);
 }
 async function requireConsequentialSubmit(provider: object, page: Page, submit: Locator, approved: ApprovedFill): Promise<void> {
   const settings = consequentialSettings.get(provider);
   if (settings === undefined || !settings.on) return;
-  const found = consequentialFinding(await consequentialFactsOf(submit), "control");
+  const found = consequentialFinding(provider, await consequentialFactsOf(submit), "control");
   if (found === undefined || found.reason.split("; ").every((part) => approved.parts.has(part))) return;
   await askConsequential(provider, page, "browser_fill_form", found);
-  const again = consequentialFinding(await consequentialFactsOf(submit), "control");
+  const again = consequentialFinding(provider, await consequentialFactsOf(submit), "control");
   if (again?.reason !== found.reason) throw new Error("browser_fill_form was not done: the target changed while it was being approved; nothing was done.");
 }
 
@@ -10765,6 +11051,14 @@ export function browserToolsReadiness(options: BrowserToolsReadinessOptions = {}
   const systemBrowser = systemChromiumExecutableCandidates(options.platform ?? process.platform, options.env ?? process.env)
     .find((candidate) => exists(candidate));
   const system = systemBrowser !== undefined ? { systemBrowser } : {};
+  if (options.resolve === undefined) {
+    // The same answer without loading Playwright, where its files and its browser folder settle it.
+    const program = playwrightChromiumProgram();
+    const version = program === undefined ? undefined : playwrightAsPublished();
+    if (version !== undefined) {
+      return { playwrightVersion: version, ...(program && exists(program) ? { chromiumExecutable: program } : {}), ...system };
+    }
+  }
   let playwrightVersion: string;
   let playwright: { readonly chromium?: { executablePath?: () => string } };
   try {
@@ -10784,3 +11078,36 @@ export function browserToolsReadiness(options: BrowserToolsReadinessOptions = {}
   }
   return { playwrightVersion, ...(chromiumExecutable !== undefined ? { chromiumExecutable } : {}), ...system };
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { withoutLaunchLog } from "./browser-launch-failure.js";
+import { playwrightAsPublished } from "./playwright-as-published.js";
+import { playwrightChromiumInstalled, playwrightChromiumProgram } from "./playwright-chromium-installed.js";
+
+// The chat's own look at a page Omega made (packages/cli/src/chat/page-look.ts) works on the browser page itself. Only a browser
+// with `allowedOrigins` hands it out, so what is opened there reaches no more than it was given. No method, so no public name.
+Object.defineProperty(OmegaPlaywrightBrowserToolsProvider.prototype, Symbol.for("omega.browser-tools.closed-page"), {
+  value: async function (this: OmegaPlaywrightBrowserToolsProvider): Promise<Page> {
+    if (this["allowedOrigins"] === undefined) throw new Error("The page is handed out only with allowedOrigins.");
+    return await this["getPage"]();
+  }
+});
+
+/**
+ * A rule of the chat's own for the step that runs now, beside the built-in one: why this target is asked about too, or
+ * `undefined`. `mode` is what the step does with it. There is none while a person was asked about the step itself. With a
+ * rule a key whose focus cannot be read, such as one in a frame, is asked about whatever key it is.
+ */
+type StepRule = (facts: BrowserTargetFacts, mode: BrowserConsequentialMode) => string | undefined;
+
+function foundByRule(provider: object, facts: BrowserTargetFacts, mode: BrowserConsequentialMode): Finding | undefined {
+  const reason = mode === "form-field" ? undefined : stepRules.get(provider)?.()?.(facts, mode);
+  return reason === undefined ? undefined : { reason, kinds: ["name"] };
+}
+
+// The chat hands its rule in here: no name of the public API.
+Object.defineProperty(OmegaPlaywrightBrowserToolsProvider.prototype, Symbol.for("omega.browser-tools.step-rule"), {
+  value(this: object, rule: () => StepRule | undefined): void {
+    stepRules.set(this, rule);
+  },
+});

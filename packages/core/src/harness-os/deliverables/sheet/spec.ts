@@ -36,7 +36,7 @@ const SHEET_AGENT: AgentSpec = {
 /**
  * Generate + normalize a {@link SheetSpec} from a brief using the injected provider. Throws {@link SheetError}
  * `generation_failed` when neither the reply nor the one repair reply holds JSON, and `invalid_spec` when the normalized
- * workbook has no populated sheet (so callers never receive an empty spreadsheet).
+ * workbook has no sheet left. A sheet without rows is kept only when the reply itself names what is missing.
  */
 export async function generateSheetSpec(
   provider: GeminiPort,
@@ -80,7 +80,7 @@ export async function generateSheetSpec(
   }
 
   const spec = normalizeSheetSpec(parsed, {
-    input: { prompt, ...(input.sheetType !== undefined ? { sheetType: input.sheetType } : {}) },
+    input: { ...input, prompt },
     generator: providerId(provider)
   });
   if (spec.sheets.length === 0) {
@@ -129,7 +129,7 @@ export function extractJsonObject(text: string): JsonObject | undefined {
 }
 
 function stripCodeFence(text: string): string {
-  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  const fence = /```(?:json)?\s*(?!\s)([\s\S]*?)```/i.exec(text);
   return fence !== null ? fence[1]!.trim() : text.trim();
 }
 

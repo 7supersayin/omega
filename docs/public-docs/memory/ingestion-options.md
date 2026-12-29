@@ -360,7 +360,7 @@ export async function main() {
 
 - **A refused chunk** refuses the whole document with `MEMING_WRITE_BLOCKED`, whose `details` name the `chunkIndex` and the detectors in `blockedBy`. With the defaults, a detected secret pattern is refused.
 - **A refusal changes nothing in the store.** The screen runs before the replace step, so the earlier version of the document stays.
-- **The store screens again on `put`.** With `writeGate: false` here and a store that screens, a chunk the store refuses throws `MemoryWriteBlockedError`. The chunks this ingest already stored are erased and the earlier version stays, because the earlier version is erased only after every new chunk is stored. To store chunks as given, build the store with `writeGate: false` too.
+- **The store screens again on `put`.** With `writeGate: false` here and a store that screens, a chunk the store refuses throws `MemoryWriteBlockedError` and the earlier version stays, because the earlier version is erased only after every new chunk is stored. A `FileMemoryStore` whose `put` is not wrapped writes the whole document at once, so stores none of it. With `atomicRecords`, a store with an `automaticRecordLimit`, or any other store, the chunks this ingest already stored are erased. To store chunks as given, build the store with `writeGate: false` too.
 - **A chunk with a finding that is not refused** is extracted and stored as the redacted copy, with the findings under `metadata.memoryGuard`. Personal data is masked this way by default, and secrets too under `blockOn: { secrets: false }`.
 - **A masked chunk is reported.** The receipt's `masked` names the chunks (`chunk 0`, `chunk 3`), the kinds masked, such as `pii.email`, and the settings that keep personal data, but in no case the values. It covers this screen and the store's.
 - **A clean chunk** is stored exactly as without a gate.
@@ -511,7 +511,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The options are declared at `packages/memory/src/ingest/pipeline.ts:84-133`. The replace step is `packages/memory/src/ingest/pipeline.ts:314-321` and `packages/memory/src/ingest/pipeline.ts:376`, with the rollback of a `put` that throws at `packages/memory/src/ingest/pipeline.ts:584-597`, the ontology default `packages/memory/src/ingest/pipeline.ts:242`, and the cascade call with `modelStage` `packages/memory/src/ingest/pipeline.ts:939-946`. The `writeGate` screen runs at `packages/memory/src/ingest/pipeline.ts:247-250`, before the replace step, and is `packages/memory/src/ingest/write-screen.ts:37-65`; its behaviour is tested in `packages/memory/src/memory-ingest-write-gate.test.ts`.
+The options are declared at `packages/memory/src/ingest/pipeline.ts:84-133`. The replace step is `packages/memory/src/ingest/pipeline.ts:964-971` and `packages/memory/src/ingest/pipeline.ts:1042`, with the one write of a `FileMemoryStore` at `packages/memory/src/ingest/pipeline.ts:1502-1541` and `packages/memory/src/stores/memory.ts:18551-18563`, the rollback of a `put` that throws on any other store at `packages/memory/src/ingest/pipeline.ts:1257-1270`, the ontology default `packages/memory/src/ingest/pipeline.ts:883`, and the cascade call with `modelStage` `packages/memory/src/ingest/pipeline.ts:939-946`. The `writeGate` screen runs at `packages/memory/src/ingest/pipeline.ts:888-891`, before the replace step, and is `packages/memory/src/ingest/write-screen.ts:37-65`; its behaviour is tested in `packages/memory/src/memory-ingest-write-gate.test.ts`.
 
 </details>
 
@@ -1302,7 +1302,7 @@ export async function main(): Promise<unknown> {
 
 <details><summary>Source</summary>
 
-The options and defaults are at `packages/memory/src/ingest/connector-crawl.ts:62-115`, the scope type at `packages/memory/src/ingest/crawl-policy.ts:234-262`. `crawlSite` applies them at `packages/memory/src/ingest/connector-crawl.ts:188-322`: seeds at `:166-172`, `robots.txt` at `:189-213`, scope at `:230-239`, the delay at `:241-243` and the cap at `:221` and `:295-299`. `crawlPuller` passes `boilerplate` at `packages/memory/src/ingest/connector-crawl.ts:384`.
+The options and defaults are at `packages/memory/src/ingest/connector-crawl.ts:73-126`, the scope type at `packages/memory/src/ingest/crawl-policy.ts:285-313`. `crawlSite` applies them at `packages/memory/src/ingest/connector-crawl.ts:199-356`: seeds at `:177-183`, `robots.txt` at `:200-224`, scope at `:244-253`, the delay at `:255-257` and the cap at `:232` and `:315-319`. `crawlPuller` passes `boilerplate` at `packages/memory/src/ingest/connector-crawl.ts:423`.
 
 </details>
 
@@ -1394,7 +1394,7 @@ The [robots example above](#being-a-good-citizen-respectrobots-and-useragent) pr
 
 <details><summary>Source</summary>
 
-`RobotsPolicy`, `parseRobots` and `robotsAllows` are at `packages/memory/src/ingest/crawl-policy.ts:96-231`.
+`RobotsPolicy`, `parseRobots` and `robotsAllows` are at `packages/memory/src/ingest/crawl-policy.ts:112-282`.
 
 </details>
 
@@ -1413,7 +1413,7 @@ The [robots example above](#being-a-good-citizen-respectrobots-and-useragent) pr
 - `userAgent`: set it to the crawl's `userAgent`, so the site sees the name its `robots.txt` rules were matched against.
 - `timeoutMs`: a slow request is aborted with an `AbortError`, which the crawl records as a failed fetch.
 - `maxBytes`: a long page is cut after it has been read, so it bounds what is parsed, not what is downloaded.
-- `headers` are added to every request and can override the defaults.
+- `headers` are added to every request and can override the defaults. After a redirect to another host, only `accept`, `accept-language`, `range` and `user-agent` are still sent.
 
 <!-- include: examples/docs/memory/ingestion/options/http-crawl-fetch/transport.ts#L5-L22 -->
 ```ts
@@ -1445,7 +1445,7 @@ export async function main(site: string) {
 
 <details><summary>Source</summary>
 
-`httpCrawlFetch` and its defaults are at `packages/memory/src/ingest/connector-crawl.ts:481-545`.
+`httpCrawlFetch` and its defaults are at `packages/memory/src/ingest/connector-crawl.ts:520-584`.
 
 </details>
 

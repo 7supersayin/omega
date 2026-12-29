@@ -164,14 +164,17 @@ The URL check is answered directly. The message gets `202 accepted` at once and 
 
 The same registration behind `node:http`, ready to deploy behind HTTPS at the request URL you gave Slack. Set `SLACK_SIGNING_SECRET` and `SLACK_BOT_TOKEN`:
 
-<!-- include: examples/docs/integrations/channels/slack-server.ts#L3-L37 -->
+<!-- include: examples/docs/integrations/channels/slack-server.ts#L3-L40 -->
 ```ts
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import { SLACK_PLATFORM } from "@omega/gateway";
 import { createSlackWebhook } from "./slack.ts";
 
 const MAX_BODY_BYTES = 1_000_000;
+
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
 
 export async function main(env = process.env) {
   const registry = createSlackWebhook(
@@ -212,7 +215,7 @@ The test starts it on a loopback port and checks the URL check, a signed message
 
 <details><summary>Source</summary>
 
-The registry answers every status itself (`packages/gateway/src/webhook-registry.ts:274-330`). With the default `ackFirst`, an exception from `authorize`, `gate`, `resolveAccount` or `sessionKey` happens after the 202: it goes to `onDeliveryError`, or to `console.error` without one, and does not reject `handle`. With `ackFirst: false` it rejects `handle` (`packages/gateway/src/runner.ts:140-187`), which the server answers with 500.
+The registry answers every status itself (`packages/gateway/src/webhook-registry.ts:286-343`). With the default `ackFirst`, an exception from `authorize`, `gate`, `resolveAccount` or `sessionKey` happens after the 202: it goes to `onDeliveryError`, or to `console.error` without one, and does not reject `handle`. With `ackFirst: false` it rejects `handle` (`packages/gateway/src/runner.ts:257-303`), which the server answers with 500.
 
 </details>
 
@@ -266,9 +269,9 @@ SLACK_BOT_TOKEN=xoxb-... SLACK_TEST_CHANNEL_ID=C0... \
 
 ## Acknowledge first, then answer
 
-Slack's Events API expects a 200 within three seconds and sends the event again when it does not get one. The registry already answers first. For an entry with an `adapter`, `ackFirst` defaults to `true`: once the signature and the decoder pass, it answers `202 { "ok": true, "status": "accepted" }` and runs the turn and the reply in the background.
+Slack's Events API expects a 200 within three seconds and otherwise sends the event again. The registry already answers first. For an entry with an `adapter`, `ackFirst` defaults to `true`: once the signature and the decoder pass, it answers `202 { "ok": true, "status": "accepted" }` and runs the turn and the reply in the background.
 
-- **A crash loses the message.** Slack was told 202 and will not resend. A crash, deploy, kill or serverless freeze before the turn ends leaves it unanswered; nothing is queued. If you cannot lose one, set `ackFirst: false` and answer within three seconds, or put a durable queue in front.
+- **A crash loses the message.** So does a deploy, kill or serverless freeze before the turn ends: Slack was told 202 and will not resend. If you cannot lose one, set `ackFirst: false` when the agent answers within three seconds. A slower agent needs a durable queue, since Slack's retry during the turn gets `duplicate`.
 - **The answer is not the outcome.** A stranger, a redelivery and a failed post all get 202. Read the runner's `onEvent` (`duplicate`, `denied`, `error`) and the registry's `onDeliveryError`; without one, a failure goes to `console.error` (without the message text).
 - **Await `registry.settled()`** before exit. At 256 turns in flight (`maxInFlight`) a delivery gets `503 overloaded`, and Slack retries it.
 
@@ -276,7 +279,7 @@ With `ackFirst: false` the request waits for the reply and the answer carries th
 
 <details><summary>Source</summary>
 
-The early answer and the cap are in `packages/gateway/src/webhook-registry.ts:229-232`; the background job reports failures with `reportError` (`packages/gateway/src/webhook-registry.ts:191-201`) and `settled()` waits for it (`packages/gateway/src/webhook-registry.ts:341-345`). A repeated message id is refused by the runner (`packages/gateway/src/runner.ts:144-159`).
+The early answer and the cap are in `packages/gateway/src/webhook-registry.ts:234-237`; the background job reports failures with `reportError` (`packages/gateway/src/webhook-registry.ts:192-206`) and `settled()` waits for it (`packages/gateway/src/webhook-registry.ts:354-358`). A repeated message id is refused by the runner (`packages/gateway/src/runner.ts:260-275`).
 
 </details>
 

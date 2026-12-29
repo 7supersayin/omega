@@ -27,13 +27,13 @@ pnpm --filter @omega/cli bundle
 mkdir -p /tmp/omega-pack
 cd packages/cli/dist-bundle && npm pack --pack-destination /tmp/omega-pack && cd -
 export HOME=$(mktemp -d)
-npm i -g --prefix ~/omega-user /tmp/omega-pack/omega-cli-1.9.0.tgz
+npm i -g --prefix ~/omega-user /tmp/omega-pack/omega-cli-1.16.0.tgz
 export PATH=~/omega-user/bin:$PATH
 omega --version
 omega --help
 ```
 
-- **What you see:** `npm pack` prints `omega-cli-1.9.0.tgz`, which it writes to `/tmp/omega-pack/`. `omega --version` prints `1.9.0`, and `omega --help` lists `omega chat` under "Getting started".
+- **What you see:** `npm pack` prints `omega-cli-1.16.0.tgz`, which it writes to `/tmp/omega-pack/`. `omega --version` prints `1.16.0`, and `omega --help` lists `omega chat` under "Getting started".
 - **If it fails:** `npm pack` stops with `ENOENT` when the `--pack-destination` folder is missing, so run the `mkdir -p /tmp/omega-pack` line first. Pack `dist-bundle/`, not `packages/cli`. A tarball of `packages/cli` holds `workspace:*` dependencies, so `npm i -g` stops with `EUNSUPPORTEDPROTOCOL`. A build error is covered in [Install and build](../../../docs/public-docs/help/troubleshooting/install-and-build.md).
 - **Source:** the bundle step, `packages/cli/scripts/bundle.mjs`; the install it mirrors, `install.sh`.
 
@@ -55,7 +55,7 @@ mkdir ~/proj && cd ~/proj && echo hello > notes.txt
 echo "what is in notes.txt?" | OMEGA_TRACE_FILE=.omega/trace.json omega chat --backend gateway
 ```
 
-- **What you see:** under `omega`, the tool call `◦ read notes.txt`, its result `→ 1 line`, then the answer `notes.txt says: hello`. The session ends with `session saved — resume: omega chat --session <id>`. With `OMEGA_TRACE_FILE` set, this line-mode chat writes its trace to `.omega/trace.json`, which step 5 opens. The full-screen chat in step 4 writes no trace file.
+- **What you see:** under `omega`, the tool call `◦ read notes.txt`, its result `→ 1 line`, then the answer `notes.txt says: hello`. The session ends with `session saved — resume: omega chat --continue`. With `OMEGA_TRACE_FILE` set, this line-mode chat writes its trace to `.omega/trace.json`, which step 5 opens. The full-screen chat in step 4 writes no trace file.
 - **If it fails:** with `OMEGA_MODEL_BASE_URL` unset, the chat names it and says to `/exit`, set it and start `omega chat` again. Line mode asks no trust question, so pass `--trust-directory reduced` in a folder you did not write.
 - **Source:** the line-mode tool cards, `packages/cli/src/chat/stream-records.ts`; the trust rules, [Sandbox and safety](../../../docs/public-docs/chat/sandbox-and-safety.md#directory-trust).
 
@@ -66,8 +66,8 @@ mkdir ~/proj-tui && cd ~/proj-tui && echo hello > notes.txt
 omega chat --backend gateway
 ```
 
-- **What you see:** the card `New directory — trust check`, which opens on **run reduced**. Press Enter to keep the session reduced (`Running reduced for this session (nothing saved)`), or press ↑ then Enter to trust the folder for this session (`Directory trusted for this session (nothing saved)`). Ask `what is in notes.txt?`: a `Read · notes.txt` card shows `hello`, then the answer.
-- **If it fails:** if the trust card does not appear, check that you are in an interactive terminal and check for a saved decision with `omega permissions trust-directory status` (`/trust reset` forgets a saved trust; for a saved reduced choice, use `/trust` or start in a fresh folder), then re-run `omega chat --backend gateway`. If you picked the wrong choice, type `/trust` inside chat, move to the row you want with ↑/↓, then press Enter; or `/exit` and re-run `omega chat --backend gateway` since session-only answers save nothing. In reduced mode, `file_read` only reads, so it still runs; shell commands and network tools ask first.
+- **What you see:** the question `Do you trust the folder`, with the folder's name, which opens on **Yes**. Press Enter to trust the folder, or press ↓ then Enter to keep the session reduced (the chat starts with `Omega asks before it changes anything here.`). The answer is kept, and `/status` says which it is. Ask `what is in notes.txt?`: the answer comes, with the row `✓ Read notes.txt`; Ctrl+O shows what was read.
+- **If it fails:** if the question does not appear, check that you are in an interactive terminal and check for a saved decision with `omega permissions trust-directory status` (`/trust reset` forgets a saved trust; for a saved reduced choice, use `/trust` or start in a fresh folder), then re-run `omega chat --backend gateway`. If you picked the wrong choice, type `/trust` inside chat, move to the answer you want with ↑/↓, then press Enter; the new answer is kept. In reduced mode, `file_read` only reads, so it still runs; shell commands and network tools ask first.
 - **Source:** the card, `packages/cli/src/chat/directory-trust.ts`; the walk's pseudo-terminal driver, `examples/journeys/core/pty-walk.mjs`.
 
 ### 5. omega runs, and the run's trace

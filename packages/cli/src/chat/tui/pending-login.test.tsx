@@ -8,7 +8,7 @@ import {
 } from "./oauth-login-wait.js";
 import {
   NO_PENDING_LOGIN_LINE,
-  formatLoginCancelledLine,
+  LOGIN_STOPPED,
   formatLoginClock,
   formatLoginTimedOutLine,
   formatPendingLoginStatus,
@@ -86,20 +86,15 @@ describe("the waiting-login status line", () => {
 
 describe("the lines a stopped login leaves", () => {
   it("a cancel says what stopped and that nothing was stored", () => {
-    expect(formatLoginCancelledLine(CHATGPT)).toBe(
-      "ChatGPT (OpenAI) browser login cancelled — closed the sign-in listener; nothing was stored.",
-    );
-    expect(formatLoginCancelledLine(COPILOT)).toBe(
-      "GitHub Copilot device sign-in cancelled — stopped waiting for the code; nothing was stored.",
-    );
+    expect(LOGIN_STOPPED).toBe("Stopped. Nothing was changed.");
   });
 
   it("a timeout says how long it waited and why it gave up", () => {
     expect(formatLoginTimedOutLine(CHATGPT, OAUTH_BROWSER_LOGIN_TIMEOUT_MS)).toBe(
-      "ChatGPT (OpenAI) browser login timed out after 5:00 — the browser never called back; nothing was stored.",
+      "Nobody signed in within 5 minutes. Nothing was changed.",
     );
     expect(formatLoginTimedOutLine(COPILOT)).toBe(
-      "GitHub Copilot device sign-in timed out — the device code was not approved in time; nothing was stored.",
+      "The code ran out before somebody signed in with it. Nothing was changed.",
     );
   });
 });

@@ -37,7 +37,7 @@ Turn an OpenAPI document into agent tools, one per operation, that call the HTTP
 
 <details><summary>Source</summary>
 
-Only local references are resolved (`packages/core/src/openapi.ts:1128-1157`). Parameters are read for the path, query, header and cookie locations (`packages/core/src/openapi.ts:1041-1064`); the body's content type is chosen at `packages/core/src/openapi.ts:1243-1249` and the body serialised at `packages/core/src/openapi.ts:1506-1537`. Each scheme type's credential is applied at `packages/core/src/openapi.ts:926-965`. Retries default to one attempt (`packages/core/src/openapi.ts:2003-2013`), and an operation is paginated only when a policy is given (`packages/core/src/openapi.ts:2015-2063`).
+Only local references are resolved (`packages/core/src/openapi.ts:1129-1158`). Parameters are read for the path, query, header and cookie locations (`packages/core/src/openapi.ts:1042-1065`); the body's content type is chosen at `packages/core/src/openapi.ts:1244-1250` and the body serialised at `packages/core/src/openapi.ts:1507-1538`. Each scheme type's credential is applied at `packages/core/src/openapi.ts:927-966`. Retries default to one attempt (`packages/core/src/openapi.ts:2004-2014`), and an operation is paginated only when a policy is given (`packages/core/src/openapi.ts:2016-2064`).
 
 </details>
 
@@ -138,7 +138,7 @@ export async function main(baseUrl = "https://shop.example.com/v1") {
     {
       name: "Order desk",
       instructions: "Look orders up with getOrder, then answer in one sentence.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools
     },
     "Where is order A-2?"
@@ -168,7 +168,7 @@ The model called `getOrder` with `{ "path": { "id": "A-2" } }`. It is a `GET`, s
 
 <details><summary>Source</summary>
 
-`apiTools` calls `importOpenApiTools` (`packages/core/src/framework.ts:3467-3469`), which reads the document's first server when there is no `baseUrl` (`packages/core/src/openapi.ts:306-327`, `packages/core/src/openapi.ts:1967-1993`) and makes one tool per operation (`packages/core/src/openapi.ts:329-367`). A call builds the request and returns `{ status, ok, headers, body }` (`packages/core/src/openapi.ts:514-615`).
+`apiTools` calls `importOpenApiTools` (`packages/core/src/framework.ts:3467-3469`), which reads the document's first server when there is no `baseUrl` (`packages/core/src/openapi.ts:306-327`, `packages/core/src/openapi.ts:1968-1994`) and makes one tool per operation (`packages/core/src/openapi.ts:329-367`). A call builds the request and returns `{ status, ok, headers, body }` (`packages/core/src/openapi.ts:515-616`).
 
 </details>
 
@@ -187,11 +187,11 @@ The risk and approval policy come from the method:
 | `POST`, `PUT`, `PATCH` | `medium` | `always` | yes, on every call |
 | `DELETE` | `high` | `always` | yes, on every call |
 
-An operation's `x-omega-risk` or `x-risk` extension can only raise its risk: `dailyReport` above is `medium`. Every tool is marked open-world with the data class `external-api`, and records the operation in its provenance. To let a write you trust run unasked, give it `approval: { mode: "never" }` with `classifyOperation` ([below](#includeoperation-and-classifyoperation)).
+An operation's `x-omega-risk` or `x-risk` can only raise its risk: `dailyReport` above is `medium`. An unknown word counts as `critical`. Every tool is open-world with the data class `external-api`, and its provenance records the operation. To let a trusted write run unasked, give it `approval: { mode: "never" }` with `classifyOperation` ([below](#includeoperation-and-classifyoperation)).
 
 <details><summary>Source</summary>
 
-The annotations are set at `packages/core/src/openapi.ts:378-421`, the input schema at `packages/core/src/openapi.ts:466-512`, and the name rule at `packages/core/src/openapi.ts:1998-2001`. The risk rules are `packages/core/src/openapi.ts:2065-2089` and the reserved headers `packages/core/src/openapi.ts:1889-1908`. Unknown keys are refused at `packages/core/src/openapi.ts:1880-1887`, response headers are redacted at `packages/core/src/openapi.ts:1336-1352`, and the body is parsed at `packages/core/src/openapi.ts:1251-1276`.
+The annotations are set at `packages/core/src/openapi.ts:378-422`, the input schema at `packages/core/src/openapi.ts:467-513`, and the name rule at `packages/core/src/openapi.ts:1999-2002`. The risk rules are `packages/core/src/openapi.ts:2066-2090` and the reserved headers `packages/core/src/openapi.ts:1890-1909`. Unknown keys are refused at `packages/core/src/openapi.ts:1881-1888`, response headers are redacted at `packages/core/src/openapi.ts:1337-1353`, and the body is parsed at `packages/core/src/openapi.ts:1252-1277`.
 
 </details>
 
@@ -380,7 +380,7 @@ An operation that lists several security alternatives uses the first one whose c
 
 <details><summary>Source</summary>
 
-The server URL and its variables are resolved at `packages/core/src/openapi.ts:1967-1993`, and the absolute-URL check is `packages/core/src/openapi.ts:1498-1504`. Default headers come first, then header parameters, then credentials (`packages/core/src/openapi.ts:548-570`). Credentials are resolved at `packages/core/src/openapi.ts:868-924` and `packages/core/src/openapi.ts:967-986`, applied per scheme type at `packages/core/src/openapi.ts:926-965` with the prefix rule at `packages/core/src/openapi.ts:1022-1039`, and read from the run's metadata at `packages/core/src/openapi.ts:988-1020`, which the runtime passes to tools and not to the provider (`packages/core/src/runtime.ts:454-479`).
+The server URL and its variables are resolved at `packages/core/src/openapi.ts:1968-1994`, and the absolute-URL check is `packages/core/src/openapi.ts:1499-1505`. Default headers come first, then header parameters, then credentials (`packages/core/src/openapi.ts:549-571`). Credentials are resolved at `packages/core/src/openapi.ts:869-925` and `packages/core/src/openapi.ts:968-987`, applied per scheme type at `packages/core/src/openapi.ts:927-966` with the prefix rule at `packages/core/src/openapi.ts:1023-1040`, and read from the run's metadata at `packages/core/src/openapi.ts:989-1021`, which the runtime passes to tools and not to the provider (`packages/core/src/runtime.ts:452-477`).
 
 </details>
 
@@ -416,7 +416,7 @@ export async function main(baseUrl: string, context: ToolExecutionContext) {
 
 <details><summary>Source</summary>
 
-The defaults are `packages/core/src/openapi.ts:319-321`. Text is read up to the cap and summarised at `packages/core/src/openapi.ts:1778-1878`, binary at `packages/core/src/openapi.ts:1611-1732`, and the binary content types are listed at `packages/core/src/openapi.ts:1924-1957`. The per-request timer is `packages/core/src/openapi.ts:703-739`.
+The defaults are `packages/core/src/openapi.ts:319-321`. Text is read up to the cap and summarised at `packages/core/src/openapi.ts:1779-1879`, binary at `packages/core/src/openapi.ts:1612-1733`, and the binary content types are listed at `packages/core/src/openapi.ts:1925-1958`. The per-request timer is `packages/core/src/openapi.ts:704-740`.
 
 </details>
 
@@ -496,7 +496,7 @@ export async function main(baseUrl: string, context: ToolExecutionContext) {
 
 <details><summary>Source</summary>
 
-The policy's defaults are `packages/core/src/openapi.ts:2003-2013`. The retry loop, which returns the error response when retries run out, is `packages/core/src/openapi.ts:696-760`, and the delay, with `Retry-After`, is `packages/core/src/openapi.ts:806-818` and `packages/core/src/openapi.ts:2151-2164`.
+The policy's defaults are `packages/core/src/openapi.ts:2004-2014`. The retry loop, which returns the error response when retries run out, is `packages/core/src/openapi.ts:697-761`, and the delay, with `Retry-After`, is `packages/core/src/openapi.ts:807-819` and `packages/core/src/openapi.ts:2144-2157`.
 
 </details>
 
@@ -579,7 +579,7 @@ A page that fails fails the whole call, and the pages fetched before it are not 
 
 <details><summary>Source</summary>
 
-The policy is chosen and normalised at `packages/core/src/openapi.ts:2015-2063`, only for read methods. The next request is found at `packages/core/src/openapi.ts:1354-1380` and kept under the base URL at `packages/core/src/openapi.ts:1402-1411`, and the pages are joined at `packages/core/src/openapi.ts:618-694`.
+The policy is chosen and normalised at `packages/core/src/openapi.ts:2016-2064`, only for read methods. The next request is found at `packages/core/src/openapi.ts:1355-1381` and kept under the base URL at `packages/core/src/openapi.ts:1403-1412`, and the pages are joined at `packages/core/src/openapi.ts:619-695`.
 
 </details>
 
@@ -655,7 +655,7 @@ status      low    never   external-api
 
 <details><summary>Source</summary>
 
-The operation details are built and `includeOperation` is applied at `packages/core/src/openapi.ts:348-359`; `classifyOperation` replaces the risk, approval and data classes at `packages/core/src/openapi.ts:384-395`.
+The operation details are built and `includeOperation` is applied at `packages/core/src/openapi.ts:348-359`; `classifyOperation` replaces the risk, approval and data classes at `packages/core/src/openapi.ts:384-396`.
 
 </details>
 
@@ -686,7 +686,7 @@ export async function main(baseUrl: string, context: ToolExecutionContext) {
 
 <details><summary>Source</summary>
 
-The `fetch` in use is fixed when the tools are built (`packages/core/src/openapi.ts:326`) and called for every attempt (`packages/core/src/openapi.ts:712`).
+The `fetch` in use is fixed when the tools are built (`packages/core/src/openapi.ts:326`) and called for every attempt (`packages/core/src/openapi.ts:713`).
 
 </details>
 
@@ -702,7 +702,7 @@ The `fetch` in use is fixed when the tools are built (`packages/core/src/openapi
 
 <details><summary>Source</summary>
 
-Every write gets an `always` policy (`packages/core/src/openapi.ts:2069-2089`), and a response outside 2xx fails the call unless `httpErrors` is `"return"` (`packages/core/src/openapi.ts:428-437`). A `$ref` that does not start with `#/` throws (`packages/core/src/openapi.ts:1135-1137`). The document is a parsed object (`packages/core/src/openapi.ts:306`), and parameters outside the path, query, header and cookie locations are dropped (`packages/core/src/openapi.ts:1047-1051`, `packages/core/src/openapi.ts:2099-2101`). Credentials are applied as given, with no token flow (`packages/core/src/openapi.ts:926-965`). The body is read whole, up to the caps, before the result returns (`packages/core/src/openapi.ts:599-605`).
+Every write gets an `always` policy (`packages/core/src/openapi.ts:2070-2090`), and a response outside 2xx fails the call unless `httpErrors` is `"return"` (`packages/core/src/openapi.ts:429-438`). A `$ref` that does not start with `#/` throws (`packages/core/src/openapi.ts:1136-1138`). The document is a parsed object (`packages/core/src/openapi.ts:306`), and parameters outside the path, query, header and cookie locations are dropped (`packages/core/src/openapi.ts:1048-1052`, `packages/core/src/openapi.ts:2100-2102`). Credentials are applied as given, with no token flow (`packages/core/src/openapi.ts:927-966`). The body is read whole, up to the caps, before the result returns (`packages/core/src/openapi.ts:600-606`).
 
 </details>
 

@@ -5,20 +5,20 @@
 
 Production Omega agent server (omega serve) for a Studio project, and the project bundle, local Docker and control-plane deploy behind omega deploy.
 
-Publication receipt: `@future-agi/omega-agent-server@1.9.0` at `https://registry.npmjs.org/` (2026-12-21T05:39:12.192Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
+Publication receipt: `@future-agi/omega-agent-server@1.16.0` at `https://registry.npmjs.org/` (2026-12-29T05:00:47.934Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
 
 ```sh
 npm config set @future-agi:registry https://registry.npmjs.org/
-npm install @future-agi/omega-agent-server@1.9.0
+npm install @future-agi/omega-agent-server@1.16.0
 ```
 
 ## Entry points
 
 | Import path | Summary | Source | Built file | Values |
 | --- | --- | --- | --- | --- |
-| `@omega/agent-server` | packages/agent-server: the production `omega serve` (a Studio project behind a bearer token, health and graceful shutdown) and the pieces behind `omega deploy` (a deterministic project bundle, the local Docker deployer and the control-plane client with its wire contract). | `packages/agent-server/src/index.ts` | `packages/agent-server/dist/index.js` | 227 |
+| `@omega/agent-server` | packages/agent-server: the production `omega serve` (a Studio project behind a bearer token, health and graceful shutdown) and the pieces behind `omega deploy` (a deterministic project bundle, the local Docker deployer and the control-plane client with its wire contract). | `packages/agent-server/src/index.ts` | `packages/agent-server/dist/index.js` | 229 |
 | `@omega/agent-server/deploy-client` | A typed client for a control plane that speaks `omega-deploy/1`: one concern, the calls under {base}/workspace/deployments and what they answer. | `packages/agent-server/src/deploy/client.ts` | `packages/agent-server/dist/deploy/client.js` | 18 |
-| `@omega/agent-server/acp` | Omega Agent Client Protocol (ACP) Server — JSON-RPC 2.0 over stdio. | `packages/agent-server/src/acp-server.ts` | `packages/agent-server/dist/acp-server.js` | 9 |
+| `@omega/agent-server/acp` | Omega Agent Client Protocol (ACP) Server — JSON-RPC 2.0 over stdio. | `packages/agent-server/src/acp-server.ts` | `packages/agent-server/dist/acp-server.js` | 13 |
 
 ## `@omega/agent-server` value exports
 
@@ -159,6 +159,7 @@ npm install @future-agi/omega-agent-server@1.9.0
 | `isProcessControlName` | function | A process name (above), compared case-insensitively. | `packages/agent-server/src/deploy/environment-name.ts` |
 | `isServeTokenDigest` | function | — | `packages/agent-server/src/serve/token.ts` |
 | `isUncarriedSettingName` | function | A setting name (above) env-set settings are never carried as, compared case-insensitively. | `packages/agent-server/src/deploy/environment-name.ts` |
+| `leaveOutOfBundles` | function | Adds a credential that this run signs in with, by its parts, the secret one last. | `packages/agent-server/src/deploy/bundle-credentials.ts` |
 | `linkOmegaPackages` | function | Every @omega package in the staged store, linked at the top of node_modules when it is not already, and @omega/core linked under each published core name too, so a core-only project that imports one loads the runtime's own core. | `packages/agent-server/src/deploy/runtime-image.ts` |
 | `listDeploymentSizesWithFallback` | function | Read live deployment sizes from the control plane (`GET sizes?includeGpu=1`), falling back cleanly to the bundled catalog when offline or unavailable. | `packages/agent-server/src/deploy/client.ts` |
 | `localActorKnownName` | function | The plain-words name of an actor Omega itself records (this CLI, the deployment token, a signed-in user, the platform service, a dispatch credential, or a revision-control copy of one), or undefined for free text a stop request sent as its `by`. | `packages/agent-server/src/deploy/local-docker-events.ts` |
@@ -243,6 +244,7 @@ npm install @future-agi/omega-agent-server@1.9.0
 | `tokenFileOf` | function | — | `packages/agent-server/src/deploy/local-record.ts` |
 | `waitForHealth` | function | — | `packages/agent-server/src/deploy/health-wait.ts` |
 | `withBundleAllowedSecretFiles` | function | Runs `operation` with the given project-relative paths explicitly allowed past bundle content secret scanning. | `packages/agent-server/src/deploy/bundle-secret-files.ts` |
+| `withBundleCredentials` | function | Runs `operation` with these credentials left out of every project that it packs. | `packages/agent-server/src/deploy/bundle-credentials.ts` |
 | `withBundleSecretFiles` | function | Runs `operation` with the given credential files left out of every project check and bundle it performs. | `packages/agent-server/src/deploy/bundle-secret-files.ts` |
 | `withLocalRecordLocked` | function | One read of a deployment's record, taken under its lifecycle lock (withLocalLifecycle, as a deploy or an env change takes it), handed to `run`, which proves and answers from THAT read (refuseUnprovenLiveEnvChange and localDockerEnv with `record`). | `packages/agent-server/src/deploy/local-record.ts` |
 | `withReleaseBinding` | function | A revision entry naming the release command the record will hold once this entry is written (`command`; undefined for none) as its `releaseCommandSha256`, which withSecretsMac then binds. | `packages/agent-server/src/deploy/local-revision-mac.ts` |
@@ -282,10 +284,14 @@ npm install @future-agi/omega-agent-server@1.9.0
 | `ACP_ERROR_CODES` | const | — | `packages/agent-server/src/acp-server.ts` |
 | `ACP_MAX_FRAME_BYTES` | const | — | `packages/agent-server/src/acp-server.ts` |
 | `ACP_PROTOCOL_VERSION` | const | — | `packages/agent-server/src/acp-server.ts` |
+| `ACP_READ_ONLY_WORKSPACE_TOOL_NAMES` | const | The first ACP workspace slice is deliberately read-only. | `packages/agent-server/src/acp-server.ts` |
 | `AcpServer` | class | Full JSON-RPC 2.0 ACP Server over arbitrary Readable/Writable streams (typically stdio). | `packages/agent-server/src/acp-server.ts` |
 | `createDefaultAcpBackend` | function | Default deterministic echo ACP backend used for offline unit tests or when `--echo-test` is requested. | `packages/agent-server/src/acp-server.ts` |
 | `createOmegaAcpBackend` | function | Real Omega agent ACP backend backed by a configured `ModelProvider`. | `packages/agent-server/src/acp-server.ts` |
+| `defaultAcpSessionDirectory` | function | The per-user directory `omega acp` keeps its sessions in: `$OMEGA_HOME/acp-sessions` or `~/.omega/acp-sessions`. | `packages/agent-server/src/acp-server.ts` |
 | `extractPromptText` | function | — | `packages/agent-server/src/acp-server.ts` |
+| `installAcpStdioGuard` | function | Keep protocol frames on stdout while routing accidental application output to stderr. | `packages/agent-server/src/acp-server.ts` |
+| `promptBlocksToContent` | function | Convert ACP prompt blocks to the multimodal content shape understood by model providers. | `packages/agent-server/src/acp-server.ts` |
 | `resolveOmegaAcpProvider` | function | Resolve a real `ModelProvider` from explicit options, environment variables (`OMEGA_MODEL_BASE_URL` + `OMEGA_MODEL_API_KEY`, `OPENAI_BASE_URL` + `OPENAI_API_KEY`, `OMEGA_MODEL`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `OMEGA_API_KEY`), or `~/.omega/connect.json`. | `packages/agent-server/src/acp-server.ts` |
 | `startStdioAcpServer` | function | Convenience launcher for stdio ACP usage (`node dist/acp-server.js`). | `packages/agent-server/src/acp-server.ts` |
 

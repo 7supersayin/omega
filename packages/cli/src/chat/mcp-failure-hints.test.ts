@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  classifyMcpFailure,
-  mcpFailureCatalogHintFor,
-  mcpPlaceholderEnvKeys
-} from "./mcp-failure-hints.js";
+import { classifyMcpFailure, mcpFailureCatalogHintFor, mcpPlaceholderEnvKeys, mcpOwnEnvKeys } from "./mcp-failure-hints.js";
 
 const stdio = (name: string, extra: Partial<Parameters<typeof classifyMcpFailure>[0]> = {}) => ({
   name,
@@ -90,6 +86,19 @@ describe("classifyMcpFailure — the note IS the fix", () => {
     );
   });
 
+  it("needs-oauth: Slack's own server lets no new program in, and that is not the person's fault", () => {
+    const at = (url: string) => classifyMcpFailure({ name: "chat", url, placeholderEnvKeys: [] }, "MCP HTTP request failed with status 401", {}).headline;
+    expect(at("https://mcp.slack.com/mcp")).toContain("lets in only programs that Slack knows, and Omega is not one of them yet. That is no mistake of yours.");
+    expect(at("https://mcp.linear.app/mcp")).toContain("omega mcp login chat");
+  });
+
+  it("spawn-missing: says what brings the program that a server's page starts it with", () => {
+    const hint = classifyMcpFailure({ name: "time", command: "uvx", placeholderEnvKeys: [] }, "spawn uvx ENOENT", {});
+    expect(hint.headline).toContain("it comes with uv (https://docs.astral.sh/uv): install that, then /mcp reconnect time");
+    const odd = classifyMcpFailure({ name: "x", command: "constructor", placeholderEnvKeys: [] }, "spawn constructor ENOENT", {});
+    expect(odd.headline).toContain("· install it, then");
+  });
+
   it("spawn-missing beats needs-key: the binary must exist before any key matters", () => {
     const hint = classifyMcpFailure(
       { name: "gh", command: "gh-mcp", placeholderEnvKeys: ["GITHUB_TOKEN"] },
@@ -118,14 +127,64 @@ describe("classifyMcpFailure — the note IS the fix", () => {
     );
     expect(hint.kind).toBe("needs-key");
     expect(hint.headline).toContain("rejected its credential");
-    expect(hint.headline).toContain("/mcp key NOTION_TOKEN");
+    // The shell's value goes before a saved one, so /mcp key could not put it right.
+    expect(hint.headline).toContain("NOTION_TOKEN may be wrong or expired · it comes from your shell");
+    expect(hint.headline).not.toContain("/mcp key");
     expect(hint.note).not.toContain("tok-value");
+  });
+
+  it("rejected credential: a key in the server's own settings goes before all others and is changed there", () => {
+    const env = { NOTION_TOKEN: "made-up", SHOP: "${SHOP}", EMPTY: "" };
+    expect(mcpOwnEnvKeys(env)).toEqual(["NOTION_TOKEN"]);
+    const own = { name: "notion", command: "npx", placeholderEnvKeys: [], ownEnvKeys: mcpOwnEnvKeys(env) };
+    for (const surface of ["interactive", "line"] as const) {
+      const refused = classifyMcpFailure(own, "MCP HTTP 401: Unauthorized", { NOTION_TOKEN: "another" }, mcpFailureCatalogHintFor("notion"), undefined, surface);
+      expect(refused.headline).toContain("NOTION_TOKEN may be wrong or expired · it stands in this server's own settings.");
+      expect(refused.headline).toContain("omega mcp remove notion");
+      expect(refused.headline).not.toMatch(/\/mcp key|from your shell/);
+    }
+    const stopped = classifyMcpFailure(own, "MCP stdio server exited with code 1 signal null", {}, mcpFailureCatalogHintFor("notion"));
+    expect(stopped.headline).not.toContain("needs its key");
+  });
+
+  it("rejected credential: a key that was saved here is updated with /mcp key", () => {
+    const hint = classifyMcpFailure(stdio("notion", { placeholderEnvKeys: ["NOTION_TOKEN"] }), "MCP HTTP 401: Unauthorized", {}, undefined, new Set(["NOTION_TOKEN"]));
+    expect(hint.kind).toBe("needs-key");
+    expect(hint.headline).toContain("/mcp key NOTION_TOKEN");
+    expect(hint.headline).not.toContain("your shell");
   });
 
   it("rejected credential without a known var falls back to reconnect guidance", () => {
     const hint = classifyMcpFailure(stdio("mystery"), "403 Forbidden", {});
     expect(hint.kind).toBe("needs-key");
     expect(hint.headline).toContain("/mcp reconnect mystery");
+  });
+
+  it("needs-oauth: a remote server that answers 401 to an entry with no key leads to the sign-in", () => {
+    const remote = { name: "docs", url: "https://docs.example/mcp", placeholderEnvKeys: [] };
+    const failed = "MCP HTTP request failed with status 401.";
+    const chat = classifyMcpFailure(remote, failed, {});
+    expect(chat.kind).toBe("needs-oauth");
+    expect(chat.headline).toContain("needs you to sign in — run: omega mcp login docs, then /mcp reconnect docs");
+    expect(chat.details).toBe("    details: MCP server 'docs' unavailable: MCP HTTP request failed with status 401.");
+    const line = classifyMcpFailure(remote, failed, {}, undefined, undefined, "line");
+    expect(line.headline).toContain("omega mcp login docs, then start the chat again");
+    expect(line.headline).not.toContain("/mcp");
+
+    // The entry's own sign-in ran out: the client says only this, also when the entry sends other headers.
+    expect(classifyMcpFailure({ ...remote, headerNames: ["X-Team"] }, "Unauthorized", {}).kind).toBe("needs-oauth");
+    // A key in a header was refused, a 403 and a key variable are not a missing sign-in.
+    expect(classifyMcpFailure({ ...remote, headerNames: ["X-API-Key"] }, failed, {}).headline).toContain("rejected its credential");
+    expect(classifyMcpFailure(remote, "MCP HTTP request failed with status 403.", {}).kind).toBe("needs-key");
+    expect(classifyMcpFailure({ ...remote, authTokenEnv: "DOCS_KEY" }, failed, { DOCS_KEY: "k" }).headline).toContain("DOCS_KEY may be wrong or expired");
+  });
+
+  it("a remote entry without a key is not asked for the key of the recipe with its name", () => {
+    const linear = { name: "linear", url: "https://mcp.example/mcp", placeholderEnvKeys: [] };
+    const recipe = { auth: "api_key" as const, requiresEnv: ["LINEAR_API_KEY"] };
+    expect(classifyMcpFailure(linear, "MCP HTTP request failed with status 401.", {}, recipe).headline).toContain("omega mcp login linear");
+    expect(classifyMcpFailure(linear, "MCP HTTP request timed out.", {}, recipe).kind).toBe("timeout");
+    expect(classifyMcpFailure({ ...linear, authTokenEnv: "LINEAR_API_KEY" }, "MCP HTTP request failed with status 401.", {}, recipe).headline).toContain("set LINEAR_API_KEY");
   });
 
   it("timeout: names the wait and the retry", () => {
@@ -135,6 +194,12 @@ describe("classifyMcpFailure — the note IS the fix", () => {
     expect(hint.headline).toContain("/mcp reconnect api");
   });
 
+  it("timeout at chat start of a local server: says it may still be downloading and what waits longer", () => {
+    const raw = 'MCP server "files" startup timed out after 30000ms.';
+    expect(classifyMcpFailure(stdio("files"), raw, {}).headline).toContain("a first start can still be downloading: omega mcp test files waits longer");
+    expect(classifyMcpFailure({ name: "web", url: "https://mcp.example/mcp", placeholderEnvKeys: [] }, raw, {}).headline).toContain("check it is up and reachable");
+  });
+
   it("not-mcp: an http endpoint answering with HTML/404 points at the endpoint path", () => {
     const hint = classifyMcpFailure(
       { name: "web", url: "https://example.com/api", placeholderEnvKeys: [] },
@@ -142,8 +207,23 @@ describe("classifyMcpFailure — the note IS the fix", () => {
       {}
     );
     expect(hint.kind).toBe("not-mcp");
-    expect(hint.headline).toContain("https://example.com/api");
-    expect(hint.headline).toContain("not with MCP");
+    expect(hint.headline).toBe(
+      '  ⚠ MCP "web" — https://example.com answered, but not with MCP (wrong endpoint path?) · check its address (omega mcp get web) and fix it, then /mcp reconnect web'
+    );
+  });
+
+  it.each([
+    "MCP HTTP response has an unsupported content type.",
+    "MCP HTTP request failed with status 404.",
+    "MCP HTTP request failed with status 405."
+  ])("not-mcp never shows a key in the server's address: %s", (raw) => {
+    for (const url of ["https://h.example/mcp?exaApiKey=SECRETKEY1111111111", "https://h.example/s/SECRETKEY1111111111/mcp", "https://me:SECRETKEY1111111111@h.example/mcp", "SECRETKEY1111111111"]) {
+      for (const surface of ["interactive", "line"] as const) {
+        const hint = classifyMcpFailure({ name: "web", url, placeholderEnvKeys: [] }, raw, {}, undefined, undefined, surface);
+        expect(hint.kind).toBe("not-mcp");
+        expect(JSON.stringify(hint)).not.toContain("SECRETKEY");
+      }
+    }
   });
 
   it("not-mcp is http-only: a stdio parse error stays a plain fallback", () => {
@@ -156,6 +236,34 @@ describe("classifyMcpFailure — the note IS the fix", () => {
     expect(hint.kind).toBe("unavailable");
     expect(hint.headline).toBe('  ⚠ MCP "broken" failed to connect · /mcp reconnect broken retries without a restart');
     expect(hint.details).toBe("    details: MCP server 'broken' unavailable: connection refused");
+  });
+
+  it("credential-store: an unreadable token file names the path and repair action", () => {
+    const raw = 'MCP credential store is unreadable at "/tmp/omega/mcp-tokens.json"; fix its permissions or remove the file, then sign in again.';
+    const hint = classifyMcpFailure(stdio("notion"), raw, {});
+    expect(hint.kind).toBe("credential-store");
+    expect(hint.headline).toContain("/tmp/omega/mcp-tokens.json");
+    expect(hint.headline).toContain("fix its permissions or remove the file");
+    expect(hint.headline).toContain("/mcp reconnect notion");
+    expect(hint.details).toContain("MCP server 'notion' unavailable:");
+    const windows = classifyMcpFailure(stdio("notion"), "MCP credential store is unreadable: Windows did not decrypt it.", {});
+    expect(windows.kind).toBe("credential-store");
+    expect(windows.headline).toContain("Windows did not decrypt it.");
+  });
+
+  it.each([
+    ["MCP HTTP request failed with status 410.", "unavailable", "is no longer at this address (410)"],
+    ["MCP HTTP request failed with status 429.", "unavailable", "too many requests right now (429)"],
+    ["MCP HTTP request failed with status 503.", "unavailable", "a problem of its own right now (503)"],
+    ["MCP HTTP request failed.", "unavailable", "could not be reached — check its address (omega mcp get docs) and your network"],
+    ["MCP HTTP response has an unsupported content type.", "not-mcp", "answered, but not with MCP"],
+    ["MCP HTTP request failed with status 418.", "unavailable", "failed to connect"]
+  ])("a remote server's %s names what is wrong", (raw, kind, words) => {
+    const hint = classifyMcpFailure({ name: "docs", url: "https://docs.example/mcp", placeholderEnvKeys: [] }, raw, {}, undefined, undefined, "line");
+    expect(hint.kind).toBe(kind);
+    expect(hint.headline).toContain('  ⚠ MCP "docs" ');
+    expect(hint.headline).toContain(words);
+    expect(hint.details).toBe(`    details: MCP server 'docs' unavailable: ${raw}`);
   });
 
   it("details tail stays capped at 120 chars of raw error", () => {

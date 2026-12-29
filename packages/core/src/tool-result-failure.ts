@@ -1,3 +1,4 @@
+import { markRefusedResult } from "./sandbox-refusal.js";
 import type { ToolResult } from "./types.js";
 
 // The value a tool body threw, for a failure the tool registry returned as a result. Kept off the result itself,
@@ -22,8 +23,20 @@ const raisedResultErrors = new WeakMap<ToolResult, { readonly raised: string; re
  */
 export function recordToolResultFailure(result: ToolResult, error: unknown, mask?: (error: unknown) => string): void {
   toolResultFailures.set(result, error);
+  markRefusedResult(result, error);
   const raised = mask === undefined ? undefined : raisedToolErrorMessage(error);
   if (raised !== undefined) raisedResultErrors.set(result, { raised: mask!(raised), screened: result.error });
+}
+
+/**
+ * @internal `copy`, a copy of `result` that only adds what the runtime notes, keeps what the registry recorded for
+ * `result`: the thrown value and the raised text are found by the result itself.
+ */
+export function carryToolResultFailure(result: ToolResult, copy: ToolResult): ToolResult {
+  if (toolResultFailures.has(result)) toolResultFailures.set(copy, toolResultFailures.get(result));
+  const raised = raisedResultErrors.get(result);
+  if (raised !== undefined) raisedResultErrors.set(copy, raised);
+  return copy;
 }
 
 /** @internal What the tool body threw for a returned failure; undefined for any other result. */
@@ -89,4 +102,9 @@ export function toolResultModelError(result: ToolResult): string | undefined {
 /** @internal The error text of a kept result as a model may read it: the screened text when the run kept the raised one. */
 export function modelBoundToolError(result: ToolResult): string | undefined {
   return toolResultModelError(result) ?? result.error;
+}
+
+/** @internal Remember the error text the model read of `kept`, a kept result that was saved and read back. */
+export function restoreToolResultModelError(kept: ToolResult, screened: string): void {
+  if (kept.error !== undefined) modelBoundErrors.set(kept, { raised: kept.error, screened });
 }

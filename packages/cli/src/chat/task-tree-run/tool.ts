@@ -19,11 +19,11 @@ export function createTaskTreeRunTool(
 ): ToolDefinition<TaskTreeRunToolInput, JsonValue> {
   return {
     name: "run_task_tree",
-    description:
+    description: STARTS_AGENTS +
       "One-call path for a new complex Omega chat task: plan a generic dependency tree, dispatch ready " +
       "background lanes, optionally wait briefly for fast lanes, and drive ready direct coordinator nodes and " +
       "society nodes through the bounded task-tree driver when possible. Returns preflightAudit from organism_entry snapshots when " +
-      "present. Does not re-plan, merge, or claim verification.",
+      "present. Does not re-plan, merge, or claim verification. The plan has 2 to 8 steps with one agent each, whatever number is asked for: many agents side by side (\"use 200 agents\", a swarm) are `delegate_to_society`.",
     inputSchema: {
       type: "object",
       properties: {
@@ -57,9 +57,9 @@ export function createTaskTreeRunTool(
           description: taskTreeRouteSchemaDescription("drive"),
         },
         nodeId: { type: "string", description: "Optional node id matching the selected route: direct for direct coordinator nodes, elastic/society for society nodes." },
-        maxMembers: { type: "number", description: "Maximum elastic members. Defaults to 6, capped at 8." },
-        maxConcurrent: { type: "number", description: "Maximum concurrent elastic members. Defaults to 3, capped at 6." },
-        depth: { type: "number", description: "Optional delegated-society recursion depth, capped at 4." },
+        maxMembers: { type: "number", description: "How many members the team of one step may have. No limit: ask for as many as the step has parts. When not set, 6." },
+        maxConcurrent: { type: "number", description: AGENTS_AT_ONCE },
+        depth: { type: "number", description: "Optional delegated-society recursion depth, up to delegate_to_society's own limit." },
         roles: {
           type: "array",
           items: { type: "string" },
@@ -70,7 +70,7 @@ export function createTaskTreeRunTool(
           items: { type: "string" },
           description:
             "Optional delegated-society independent root teams to seed in parallel. " +
-            "Use for isolated or merge-gated branches; capped at 4.",
+            "Use for isolated or merge-gated branches. Every named team runs.",
         },
       },
       required: ["task"],
@@ -90,6 +90,8 @@ export function createTaskTreeRunTool(
       provenance: { kind: "local", source: "@omega/cli/chat/task-tree-run-tool" },
     }),
     async execute(rawInput, context): Promise<JsonValue> {
+      const other = insteadOfAPlan(context?.toolCallId);
+      if (other !== undefined && options.manyAgentsElsewhere?.() === true) return other;
       const parsed = parseTaskTreeRunInput(rawInput, options.defaultMaxLaunches, options.workspaceRoot);
       if (!parsed.ok) {
         return { ok: false, error: parsed.error };
@@ -118,3 +120,8 @@ export function createTaskTreeRunTool(
     },
   };
 }
+
+// Imported last (imports are hoisted), so the lines above keep their numbers (docs cite them).
+import { insteadOfAPlan } from "../many-agents-wish.js";
+import { STARTS_AGENTS } from "../tool-surface.js";
+import { AGENTS_AT_ONCE } from "../task-tree-elastic/input.js";

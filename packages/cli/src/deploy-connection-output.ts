@@ -1,10 +1,11 @@
 // Shared presentation for the two control-plane CLI paths; never display credential contents.
 import { readFileSync } from "node:fs";
+import { leaveOutOfBundles } from "@omega/agent-server";
 import type { DeployArgs } from "./deploy-command.js";
 import { ownField, splitLiteral } from "./own-fields.js";
 
 export function readControlPlaneToken(file: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
-  if (file === undefined) { const supplied = environmentCredential(env, "OMEGA_CONTROL_PLANE_TOKEN"); if (supplied !== undefined) return supplied; throw new Error("--control-plane needs --token-file or OMEGA_CONTROL_PLANE_TOKEN."); } let token: string;
+  if (file === undefined) { const supplied = environmentCredential(env, "OMEGA_CONTROL_PLANE_TOKEN"); if (supplied !== undefined) { leaveOutOfBundles(supplied); return supplied; } throw new Error("--control-plane needs --token-file or OMEGA_CONTROL_PLANE_TOKEN."); } let token: string;
   try { token = readFileSync(file, "utf8").trim(); }
   catch (error) {
     const missing = error !== null && typeof error === "object" && ownField(error as NodeJS.ErrnoException, "code") === "ENOENT";
@@ -13,6 +14,7 @@ export function readControlPlaneToken(file: string | undefined, env: NodeJS.Proc
       : `Could not read --token-file ${file}: not readable. Pass the file that holds the control plane's token.`);
   }
   if (token === "") throw new Error(`Could not read --token-file ${file}: file is empty. Pass the file that holds the control plane's token.`);
+  leaveOutOfBundles(token);
   return token;
 }
 

@@ -120,11 +120,11 @@ A run takes a `SubagentProfile`, which says how to launch the worker, and a `Sub
 
 An external run's time limit is its own `timeoutMs`, else the profile's, else the runner's `defaultTimeoutMs`, which is 120,000 ms unless you set it. A supervised session uses the same precedence, including its configured runner's `defaultTimeoutMs`. The profile's `allowedTools` and `memoryScope` are recorded on the trace; Omega cannot enforce them on a foreign program.
 
-Two caps limit a run's subagents, and both are on by default. `maxDepth` (default 3) limits how deep spawns nest. A subagent started by a subagent is depth 2. `maxConcurrent` (default 20) limits the subagent sessions live at once for one root run. Pass either to `new SubagentSupervisor({ maxDepth, maxConcurrent })`, or to `createSubagentSpawnTool` and `createSubagentTools`; `Infinity` turns a cap off. A spawn past a cap is not run. It is recorded as a refused subagent, and the parent run continues. [Subagent options](subagents-options.md#subagentsupervisoroptions) has the fields and the refusal codes.
+Two caps limit a run's subagents, and both are on by default. `maxDepth` (default 3) limits how deep spawns nest. A subagent started by a subagent is depth 2. `maxConcurrent` (default 20) limits the subagent sessions live at once for one root run; a session that still runs from an earlier turn of the same chat counts too. Pass either to `new SubagentSupervisor({ maxDepth, maxConcurrent })`, or to `createSubagentSpawnTool` and `createSubagentTools`; `Infinity` turns a cap off. A spawn past a cap is not run. It is recorded as a refused subagent, and the parent run continues. [Subagent options](subagents-options.md#subagentsupervisoroptions) has the fields and the refusal codes.
 
 <details><summary>Source</summary>
 
-The limit of a run (`packages/core/src/subagents.ts:991-1009`) and of a session (`packages/core/src/subagents.ts:735-737`); `createShellSubagentProfile` (`packages/core/src/subagents.ts:1210-1236`).
+The limit of a run (`packages/core/src/subagents.ts:1073-1091`) and of a session (`packages/core/src/subagents.ts:811-813`); `createShellSubagentProfile` (`packages/core/src/subagents.ts:1302-1328`).
 
 </details>
 
@@ -137,6 +137,8 @@ A `SubagentSupervisor` records runs as sessions in its configured store; without
 - `start()` records a `running` session and returns at once, and `wait(id)` resolves when the session ends.
 - `cancel(id, reason)` stops the program.
 - A `FileSubagentSessionStore` keeps every session in one file that another process, or `omega subagent replay`, can read.
+
+A session that an agent starts in a turn goes on after a turn that ended well, until its program ends or its time limit passes. A turn that is stopped, fails or meets a limit ends the sessions it started. In the next turns of the chat the session tools find it by its id, also when each turn makes its supervisor anew. A host that erases a chat, or its folder, ends the chat's sessions first: `cancel(id)` and `wait(id)` for each one of `list()` whose `parent.sessionId` is the chat's. Omega Studio, in `omega dev` and `omega serve`, does this when a chat is deleted, and when the deployment is stopped together with its running work. In `omega dev` a saved project file loads the project again, which ends them too, so a session there must not write into a folder that `omega dev` watches.
 
 Give `start()` a `trace` and the session's events go there, a spawn refused by `maxDepth` or `maxConcurrent` as one `subagent.refused` event with its code and message. The `subagent_spawn` and `subagent_session_start` tools take the same sink as their `trace` option. When the sink is the app's own, Omega Studio shows a run's sessions under the run's ⋯ > Subagents as a tree: each session's status, task, profile and duration, its own spawns under it, and a refused spawn with its message.
 
@@ -199,7 +201,7 @@ A status change, such as `succeeded` to `cancelled`, is a `critical` change: it 
 
 <details><summary>Source</summary>
 
-The status mapping (`packages/core/src/subagents.ts:1077-1084`); `SubagentSupervisor` (`packages/core/src/subagents.ts:642-798`); the comparison and its timing default (`packages/core/src/subagents.ts:1754-1969`).
+The status mapping (`packages/core/src/subagents.ts:1159-1166`); `SubagentSupervisor` (`packages/core/src/subagents.ts:717-876`); the comparison and its timing default (`packages/core/src/subagents.ts:1846-2061`).
 
 </details>
 
@@ -207,13 +209,13 @@ For subagent controls in Omega Studio, see [Subagents in Omega Studio](subagents
 
 ## The sandbox and your environment
 
-The sandbox decides what the worker sees. `new LocalSandbox(root)`, like `new LocalSandbox({ mode: "local", root, inheritEnv: false })`, passes only `PATH`, `HOME`, the temp-directory variables and the profile's `env`. `inheritEnv: true` passes your whole environment through, API keys included. Neither confines what the program reads, writes or connects to; see [Sandbox](../components/sandbox.md).
+The sandbox decides what the worker sees. `new LocalSandbox(root)`, like `new LocalSandbox({ mode: "local", root, inheritEnv: false })`, passes only `PATH`, `HOME`, the temp-directory variables and the profile's `env`. `inheritEnv: true` passes your environment through, except the provider credentials Omega knows; any other secret in it goes along. Neither confines what the program reads, writes or connects to; see [Sandbox](../components/sandbox.md).
 
 The CLI paths on this page (`subagent run`, `delegated-work run`, `adapter-run`, `mailbox-run`, `dispatch-run` and `worker-pool`) start the worker from a minimal environment: `PATH`, `HOME`, the temp-directory, locale and terminal variables, and any `--env KEY=value`. `--pass-env NAME` (repeatable) copies one more host variable, such as the worker's API key; `--inherit-env` passes the whole host environment, as releases before this one did. Before a session is saved to `.omega/subagent-sessions.json`, secret values in its free text are replaced with `[redacted]`: the task, the worker's stdout and stderr, the summary, the error and cancel reason, and their previews. The worker's command and arguments lose only secrets of 8 or more characters. Nothing else is rewritten: ids, timestamps, statuses, the working directory and `metadata` (session, supervisor, mailbox, plan and work-item ids, and the workspace path) stay as they are. A value is secret when a part of its variable's name ends in `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIALS`, `AUTH` or similar (`ANTHROPIC_API_KEY` and `DB_PASSWORD` do, `MAX_TOKENS` does not). A value that reached the worker, through `--inherit-env`, `--pass-env`, `--env` or a manifest's `envVarRefs`, is redacted however short it is; other host values are redacted from 8 characters. Names whose part ends in `SESSION` count only from 8 characters, because short ones are ids and flags.
 
 <details><summary>Source</summary>
 
-The policy is `packages/cli/src/subagent-env-policy.ts:23-39`; the secret names and the values redacted are `packages/cli/src/subagent-env-policy.ts:41-102`, the fields the record redaction touches are `packages/cli/src/subagent-env-policy.ts:104-142`, and the redacting store is `packages/cli/src/subagent-env-policy.ts:166-191`. The commands use them at `packages/cli/src/subagent-command.ts:68-74`, `packages/cli/src/delegated-work-run-command.ts:429-431`, `packages/cli/src/delegated-work-mailbox-run-command.ts:333-335` and `packages/cli/src/delegated-work-adapter-command.ts:171-173`. Verified by `packages/cli/src/subagent-env-policy.test.ts`.
+The policy is `packages/cli/src/subagent-env-policy.ts:23-39`; the secret names and the values redacted are `packages/cli/src/subagent-env-policy.ts:41-102`, the fields the record redaction touches are `packages/cli/src/subagent-env-policy.ts:104-142`, and the redacting store is `packages/cli/src/subagent-env-policy.ts:166-191`. The commands use them at `packages/cli/src/subagent-command.ts:69-75`, `packages/cli/src/delegated-work-run-command.ts:430-432`, `packages/cli/src/delegated-work-mailbox-run-command.ts:335-337` and `packages/cli/src/delegated-work-adapter-command.ts:172-174`. Verified by `packages/cli/src/subagent-env-policy.test.ts`.
 
 </details>
 
@@ -237,7 +239,7 @@ export async function main() {
     {
       name: "Lead",
       instructions: "Have the reviewer check each diff, then report its verdict.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [spawn],
       sandbox: { mode: "local", root, inheritEnv: false } // (2)
     },
@@ -275,7 +277,7 @@ The model asked for two spawns: one through the reviewer profile, and one with a
 
 <details><summary>Source</summary>
 
-The tool, its annotations and its default approval policy (`packages/core/src/subagents.ts:1114-1185`); how a call becomes a profile (`packages/core/src/subagents.ts:2456-2493`).
+The tool, its annotations and its default approval policy (`packages/core/src/subagents.ts:1197-1277`); how a call becomes a profile (`packages/core/src/subagents.ts:2548-2585`).
 
 </details>
 
@@ -299,16 +301,16 @@ Every flag is in the [CLI reference](../reference/cli.md#omega-subagent).
 | Command | What it does |
 | --- | --- |
 | `omega agent-mailbox open --objective "…" --participant <role>:<agent-id> …` | Opens a session. Its policy flags are enforced: `--max-pending N` refuses a send past N queued deliveries, `--allowed-intent` (repeatable) refuses any other intent, `--claim-lease-ms` is a claim's lease when it sets no `--lease-ms`, `--max-attempts N` dead-letters a delivery after N claims, and `--require-ack` refuses `close` and `archive` while a delivery owes its acknowledgement. |
-| `omega agent-mailbox send <sessionId> --from <id> --to <id> --intent <intent> --content "…"` | Queues a delivery. A lead delegates with `--intent delegation`; a worker reports with `--intent status`. |
-| `omega agent-mailbox claim <sessionId> --to <id> [--claimer <id>] [--lease-ms N]` | Hands the next delivery to a worker under a lease: `--lease-ms`, else the session's `--claim-lease-ms`, else 300,000 ms. |
-| `omega agent-mailbox ack <deliveryId> --by <id> [--status …] [--evidence-ref …]` | Closes a delivery: `received`, `handled`, `declined`, `blocked` or `failed`. |
+| `omega agent-mailbox send <sessionId> --from <id> --to <id> --intent <intent> --content "…" [--caller <id>]` | Queues a delivery. A lead delegates with `--intent delegation`; a worker reports with `--intent status`. |
+| `omega agent-mailbox claim <sessionId> --to <id> [--claimer <id>] [--caller <id>] [--lease-ms N]` | Hands the next delivery to a worker under a lease: `--lease-ms`, else the session's `--claim-lease-ms`, else 300,000 ms. |
+| `omega agent-mailbox ack <deliveryId> --by <id> [--caller <id>] [--status …] [--evidence-ref …]` | Closes a delivery: `received`, `handled`, `declined`, `blocked` or `failed`. |
 | `omega agent-mailbox deliveries`, `omega agent-mailbox delivery`, `omega agent-mailbox list`, `omega agent-mailbox get`, `omega agent-mailbox close` | Read and close. |
 
 From code, `FileAgentMailboxStore` reads and writes the same file, and `InMemoryAgentMailboxStore` keeps a mailbox in one process. [Agent mailbox options](agent-mailbox-options.md) documents every field of their sessions, deliveries, claims and acknowledgements, with a tested example of each.
 
 <details><summary>Source</summary>
 
-The default store (`packages/cli/src/agent-mailbox-command.ts:423`), the lease (`packages/core/src/agent-mailbox.ts:1025`) and the session policy's default lease (`packages/core/src/agent-mailbox-policy.ts:245-251`).
+The default store (`packages/cli/src/agent-mailbox-command.ts:424`), the lease (`packages/core/src/agent-mailbox.ts:1025`) and the session policy's default lease (`packages/core/src/agent-mailbox-policy.ts:245-251`).
 
 </details>
 

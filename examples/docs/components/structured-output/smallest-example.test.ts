@@ -27,7 +27,7 @@ test("runJson returns the parsed, validated value, and asks OpenAI to enforce th
   assert.deepEqual(result.validation.passed, true);
   assert.equal(result.run.content, TICKET_JSON);
   assert.deepEqual(log.mock.calls.map((call) => call.arguments), [[TICKET_JSON]]);
-  assert.deepEqual(Object.keys(requests[0]!.body).sort(), ["input", "instructions", "model", "service_tier", "stream", "text"]);
+  assert.deepEqual(Object.keys(requests[0]!.body).sort(), ["input", "instructions", "model", "stream", "text"]);
   assert.deepEqual(requests[0]!.body.text, {
     format: { type: "json_schema", name: "ticket-triage", schema: JSON.parse(WIRE_SCHEMA), strict: true }
   });
@@ -42,7 +42,7 @@ test("the output script prints the value", async (t) => {
 
 test("the model sees the contract appended to the instructions, with the exact schema runJson checks", async () => {
   assert.equal((await modelView()).join("\n"), [
-    "request 1: gpt-4o-mini",
+    "request 1: gpt-6-luna",
     "system: Classify the support ticket. Priority 1 is the most urgent.",
     "",
     "Structured output contract:",

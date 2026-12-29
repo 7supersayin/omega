@@ -8,7 +8,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { walk } from "./files.mjs";
+import { checkFiles, walk } from "./files.mjs";
+import { readManifest } from "./manifest.mjs";
 import { KINDS, MANIFEST_FILE, PLACEHOLDER_AUTHOR, todayUtc } from "./schema.mjs";
 
 export const TEMPLATE_ROOT = fileURLToPath(new URL("../template/", import.meta.url));
@@ -46,13 +47,18 @@ export function scaffoldFiles({ id, kind = "agent", author = PLACEHOLDER_AUTHOR,
 export function remixFiles(sourceDir, { id, author = PLACEHOLDER_AUTHOR, added = todayUtc(), remixOf, fields = {} }) {
   const manifestPath = path.join(sourceDir, MANIFEST_FILE);
   if (!existsSync(manifestPath)) throw new Error(`${sourceDir} has no ${MANIFEST_FILE}`);
-  const source = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const { manifest: source, findings } = readManifest(sourceDir);
+  if (source === null) throw new Error(`${manifestPath}: ${findings[0].message}`);
   const { featured, hidden, source: sourceFolder, ...rest } = source;
   if (typeof sourceFolder === "string") throw new Error(sourceBackedRefusal(typeof source.id === "string" ? source.id : path.basename(sourceDir), sourceFolder));
   const manifest = { ...rest, id, remix_of: remixOf ?? source.id, added, author: { github: author, kind: "community" }, ...fields };
   if (Array.isArray(manifest.models?.live)) manifest.models = { ...manifest.models, live: manifest.models.live.map(({ checked, ...item }) => item) };
   const castRel = typeof source.demo?.cast === "string" ? source.demo.cast : "demo.cast";
-  const files = walk(sourceDir).files.filter((file) => file.rel !== castRel && file.rel !== MANIFEST_FILE).map((file) => ({ rel: file.rel, content: readFileSync(file.abs) }));
+  // A remix is installed and started like a copy: what `omega hub add` refuses in a file does not come along here either.
+  const walked = walk(sourceDir);
+  const [bad] = checkFiles(walked, ".", { published: true, top: true });
+  if (bad) throw new Error(`${bad.message}. Nothing was written.`);
+  const files = walked.files.filter((file) => file.rel !== castRel && file.rel !== MANIFEST_FILE).map((file) => ({ rel: file.rel, content: readFileSync(file.abs) }));
   return [{ rel: MANIFEST_FILE, content: `${JSON.stringify(manifest, null, 2)}\n` }, ...files];
 }
 

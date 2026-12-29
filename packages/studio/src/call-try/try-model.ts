@@ -14,7 +14,7 @@
 import { createProviderFromModel, describeModelRoute, type AgentSpec, type Message, type ModelProvider, type ModelToolSchema, type ModelUsage } from "@omega/core";
 import type { StudioCallTryResult } from "@omega/studio-protocol";
 import { createExactValueRedactor, type StudioRedactor } from "../http/redaction.js";
-import { checkStudioKey, KEY_CHECK_MS } from "../keys/key-check.js";
+import { checkStudioKey, KEY_CHECK_MS } from "../keys/key-check.js"; import { refusedKeyFile } from "../keys/vertex-key-file.js";
 import {
   CORE_ONE_KEY_ROUTE_AVAILABLE, ONE_KEY_MESSAGES, ONE_KEY_PROVIDER, isStudioNoCredentialError, oneKeyManagedFailureWords, oneKeySecretValues, oneKeySetValue, oneKeyTryRoute,
   studioVendorCredentialRefusal
@@ -153,7 +153,7 @@ async function providerOf(
   if (!model.includes(":")) return undefined;
   // Route off and the vendor's credential absent: no provider, rather than a keyless one whose call goes to the vendor.
   const noCredential = studioVendorCredentialRefusal(model, env, oneKeyRoute);
-  if (noCredential !== undefined) return { kind: "refused", message: noCredential };
+  if (noCredential !== undefined) return { kind: "refused", message: noCredential }; const refusedFile = refusedKeyFile(model, env); if (refusedFile !== undefined) return { kind: "refused", message: refusedFile };
   // Route on: Core's own leg (gateway when only the one key is set and the catalogue lists the model). Route off: the direct leg.
   const routeOptions = { env, ...(oneKeyRoute ? {} : { oneKey: false as const }) };
   const provider = createProviderFromModel(model, { ...routeOptions, ...(fetch === undefined ? {} : { fetch }) });

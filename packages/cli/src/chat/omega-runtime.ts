@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { AsyncScope } from "../async-scope.js";
 import {
   RuntimeToolForge,
   agentAnswerRefusesTask,
@@ -10,6 +10,7 @@ import {
   conversationFactWriterFromProvider,
   type ConversationParticipant,
   OMEGA_ADVERSARIAL_VERIFY_PROTOCOL,
+  type AdversarialVerifyInput, type AdversarialVerifyResult, type ModelRequest,
   type AdversarialVerifyRuntimeOptions,
   type AgentSpec,
   type CanonicalResolvedRuntimeValue,
@@ -40,8 +41,6 @@ import {
 } from "@omega/agent-harness/agent";
 import { isConversationalTurn } from "../society/engagement-gate.js";
 import type { ChatCommandIo } from "./types.js";
-import { createFileMoveUndoMiddleware } from "./approval-file-move.js";
-import { createApprovedFileEditMiddleware } from "./approval-file-edit-pin.js";
 import { hasFlag } from "./utils.js"; import { withGatewayRunBilling } from "./gateway-billed-cost.js"; import { countsAsReadOnlyTool } from "./approval-tool-source.js";
 import { resolveForgeEmbedder } from "../forge-embedder-consent.js";
 import { chatForgeApprovalRequired, chatForgeSandboxOptions, chatForgeStartupNotice } from "./forge-sandbox.js"; import { chatRuntimeApproveTool, type ReducedRunStopLatch } from "./reduced-run-stop.js";
@@ -56,19 +55,21 @@ import {
 } from "./workflow-runtime-provider.js";
 import { resolveChatToolSurface, type ChatToolSurface } from "./tool-surface.js";
 import {
-  CHAT_VERIFY_ELIGIBILITY_POLICY_ID,
+  LOOKED_AT_RUNS, looksWhenAsked, CHAT_VERIFY_ELIGIBILITY_POLICY_ID,
   CHAT_VERIFY_RETRIES_DEFAULT,
   CHAT_VERIFY_TURN_REVIEW_POLICY_ID,
   chatRunClaimsEffects,
+  chatRunOnlyLooked,
   chatTurnReviewEvidence,
   resolveChatVerifyRetries,
   type ChatTurnCompletionEvidenceRun,
   type ChatTurnReview,
-  type ChatTurnReviewSource,
+  type ChatTurnReviewSource, hasWorkToCheck, needsNoCheck,
 } from "./interactive-verification.js";
+import { startLookClock, type LookClock } from "./look-clock.js"; import { detectGoalOutcome } from "./goal-loop.js"; import { contentToText } from "./utils.js"; import { maskKnownSecretValues } from "../environment-variable-name.js"; import { CHAT_LOOKS_POLICY_ID, FINDING_AGENT, FINDING_INSTRUCTIONS, findingPrompt, hasMadeSomething, type LookFor, lookNoteOf, sendsBack, staysWithThePerson, type LookNote, waitsForAYes } from "./look-verdict.js"; import { endInPlainWords } from "./team-notice.js"; import { lastPartOf, onlySaysWhatChanged, SEND_BACK, sendBackWords, withWhatChanged, type RefusedAnswer } from "./refused-answer.js"; import { onlyAsked } from "./only-asked.js"; import { namedWaitMs } from "./asked-wait.js"; import { isQuotaError } from "./auth-error-hint.js"; import { regExpTester } from "../own-fields.js";
 import { chatBenchmarkAssembly } from "./completion-audit-posture.js";
 import {
-  chatSkepticInstructions,
+  chatSkepticInstructions, chatSkepticPrompt,
   chatSkepticRequestEffort,
   resolveChatSkepticEffort,
 } from "./skeptic-posture.js";
@@ -78,6 +79,8 @@ import path from "node:path"; import { chatForgeGovernedWithoutForgeWarning, cre
 import { bindChatForgeReceipts } from "./chat-forge-receipts.js";
 import { createOrchestrationRefusalStopMiddleware } from "./orchestration-script-refusal-stop.js";
 import { ORCHESTRATION_SCRIPT_TOOL_NAME } from "./orchestration-script-tool.js";
+import { builtInToolIdentity, SOCIETY_ASK_MEMBER_TOOL, SOCIETY_DELEGATE_TO_MEMBER_TOOL } from "@omega/core";
+import { cardFactsMiddleware, type CardFacts } from "./card-facts.js"; import { CHAT_AGENT_ID } from "./agent-runtime.js"; import { omegaWrote } from "./request-lines.js"; import { createMadePages, type OnPageLook, withPagesSeen } from "./made-pages.js"; import { homePathMiddleware } from "./home-path.js"; import { copyPathMiddleware } from "./in-the-copy.js"; import { writingCollisionMiddleware } from "./active-writing-claims.js"; import { outsideFileMiddleware } from "./outside-file-write.js"; import type { OutsideFiles } from "./outside-files.js";
 export interface ChatOmegaRuntimeOptions extends ChatForgeHostOptions {
   readonly args: readonly string[];
   readonly cfgArgs: readonly string[];
@@ -92,9 +95,11 @@ export interface ChatOmegaRuntimeOptions extends ChatForgeHostOptions {
    * core tool surface always sends them; every other non-core tool in `tools` is deferred.
    */
   readonly alwaysVisibleToolNames?: readonly string[];
+  /** Active writing-swarm file claims to prevent main-chat edits from colliding with a beside writing swarm. */
+  readonly writingClaims?: import("./active-writing-claims.js").ActiveWritingClaims;
   /** True for non-interactive one-shot headless chat invocations (enables minimal-entropy lean ACI). */
-  readonly oneShot?: boolean;
-  readonly memory: MemoryStore;
+  readonly oneShot?: boolean; /** A person types this chat, so no word of a message loads agent tools. */ readonly personAtTerminal?: boolean;
+  readonly memory: MemoryStore; /** The same store for the runs, which search it by themselves: without what the chat gives them already (few-facts.ts). */ readonly memoryOfRuns?: MemoryStore;
   /**
    * Host-selected conversational fact profile. No flag/env fallback and no implicit paid provider:
    * the host supplies its already-budgeted provider, output cap and deadline. Absent means old chat.
@@ -107,7 +112,12 @@ export interface ChatOmegaRuntimeOptions extends ChatForgeHostOptions {
     readonly timeoutMs: number;
     readonly participants?: readonly ConversationParticipant[];
   };
-  readonly approveTool: ToolApprovalHandler;
+  /** The permission profile in use now and whether somebody can answer, where `io` does not say it: the full screen. */ readonly ownRules?: { readonly profile: () => import("./permission-profiles.js").PermissionProfile | undefined; readonly canAsk: () => boolean };
+  readonly approveTool: ToolApprovalHandler; /** Told of each page that is opened before the chat says "done" (made-pages.ts). */ readonly onPageLook?: OnPageLook; /** The line for the person about a page that nobody saw (made-pages.ts). */ readonly onPageUnseen?: (line: string, isToCheck?: boolean) => void;
+  /** What the approval cards have to know of the chat, fed while it runs (card-facts.ts). */
+  readonly cardFacts?: () => CardFacts;
+  /** The files outside the open folder that the person allowed; the runtime writes them in place of the file tools. */
+  readonly outsideFiles?: () => OutsideFiles;
   /** The runtime's `approvalRequired` posture, normally from `chatApprovalPosture(...)`: plan mode sends every writer
    *  to `approveTool`, and a reduced directory every tool that reaches the network. */
   readonly approvalRequired?: OmegaRuntimeOptions["approvalRequired"];
@@ -134,9 +144,16 @@ export interface ChatOmegaRuntimeOptions extends ChatForgeHostOptions {
    * (`chatBenchmarkAssembly`), whose verifier contract is exact.
    */
   readonly turnReview?: ChatTurnReviewSource;
+  /**
+   * The surface shows an answer that the second model refused (refused-answer.ts): asked for each refusal, with the
+   * run it belongs to; `true` says that the person will see it. Ignored on a benchmark assembly.
+   */
+  readonly onAnswerRefused?: (run: ChatTurnCompletionEvidenceRun | undefined, refused: RefusedAnswer) => boolean;
+  /** A check of the run's finished answer asks its model now; what this returns is called when it has judged. */
+  readonly onAnswerCheck?: (run: ChatTurnCompletionEvidenceRun | undefined) => (() => void) | undefined; /** Whether a round of `/goal run` is on: its answers get a second look. */ readonly isGoalRound?: () => boolean;
   readonly isTty: boolean;
   readonly json: boolean;
-  readonly io: ChatCommandIo;
+  readonly io: ChatCommandIo; /** The chat answers other people: the owner's rules stay out of the second look at an answer, and the model asks in words. */ readonly answersOthers?: boolean;
 }
 
 /** A factory whose return type proves it can stage a disposable verifier workspace. */
@@ -442,6 +459,10 @@ export function buildLocalSurfaceOrgans(options: {
    */
   readonly skepticEffort?: ChatNativeReasoningEffort;
   readonly compactSkepticVerdict?: boolean;
+  /** See {@link createChatModelSkepticVerifier}. */
+  readonly onRefused?: (refused: RefusedAnswer) => boolean; /** See {@link createChatModelSkepticVerifier}. */ readonly getPagesSeen?: () => string | undefined; readonly getRules?: () => Promise<string>;
+  /** See {@link createChatModelSkepticVerifier}. */
+  readonly onCheck?: () => (() => void) | undefined; /** See {@link createChatModelSkepticVerifier}. */ readonly endsInTime?: boolean; readonly namesKind?: boolean; readonly lookFor?: (task: string) => LookFor | undefined;
 }): OrganWiring {
   const getProvider = options.getProvider ?? ((): ModelProvider => options.provider);
   return {
@@ -457,8 +478,10 @@ export function buildLocalSurfaceOrgans(options: {
       model: options.model,
       maxRetries: options.verifyRetries ?? resolveChatVerifyRetries(options.env ?? process.env),
       ...(options.getTurnReview !== undefined ? { getTurnReview: options.getTurnReview } : {}),
+      ...(options.onRefused !== undefined ? { onRefused: options.onRefused } : {}), ...(options.getPagesSeen !== undefined ? { getPagesSeen: options.getPagesSeen } : {}), ...(options.getRules !== undefined ? { getRules: options.getRules } : {}),
+      ...(options.onCheck !== undefined ? { onCheck: options.onCheck } : {}),
       ...(options.skepticEffort !== undefined ? { reasoningEffort: options.skepticEffort } : {}),
-      ...(options.compactSkepticVerdict === true ? { compactVerdict: true } : {})
+      ...(options.compactSkepticVerdict === true ? { compactVerdict: true } : {}), ...(options.endsInTime === true ? { endsInTime: true } : {}), ...(options.namesKind === true ? { namesKind: true } : {}), ...(options.lookFor !== undefined ? { lookFor: options.lookFor } : {})
     })
   };
 }
@@ -553,6 +576,21 @@ function chatSkepticVerifierUnavailable(providerId: string): boolean {
   return providerId === OFFLINE_ECHO_PROVIDER_ID;
 }
 
+/** The check's call failed, or its reply held no judgement: nobody has looked at the answer. */
+const gaveNoJudgement = (verdict: AdversarialVerifyResult): boolean => verdict.verificationUnavailable === "verifier_judgement";
+/** One look: its verdict, and what its flaw is about. */
+interface Looked { readonly verdict: AdversarialVerifyResult; readonly note: LookNote }
+/** Nobody asked for a look: the answer stands, and nothing is said about a check. */ const NOBODY_ASKED: AdversarialVerifyResult = { protocol: OMEGA_ADVERSARIAL_VERIFY_PROTOCOL, verdict: "uncertain", accept: true, verificationUnavailable: "verifiable_contract" };
+/** The look was dropped: the answer stands, unverified, as where no look can run (the echo stub below). */
+const NOBODY_LOOKED: AdversarialVerifyResult = { protocol: OMEGA_ADVERSARIAL_VERIFY_PROTOCOL, verdict: "uncertain", accept: true, verificationUnavailable: "verifier_judgement" };
+
+/** A limit holds for every request of this model. Asked again at once, it only refuses again. */
+const namesALimit = regExpTester(/\b429\b|\brate[ _-]?limit|\btoo many requests\b/iu);
+const isAtItsLimit = (error: unknown): boolean => {
+  const words = error instanceof Error ? error.message : String(error ?? "");
+  return namedWaitMs(error) > 0 || isQuotaError(words) || namesALimit(words);
+};
+
 /** Exported for the conversational-abstention regression below; construction is unchanged. */
 export function createChatModelSkepticVerifier(options: {
   readonly provider: ModelProvider;
@@ -569,7 +607,14 @@ export function createChatModelSkepticVerifier(options: {
    */
   readonly reasoningEffort?: ChatNativeReasoningEffort;
   /** Ask for the verdict and flaw lines only (skeptic-posture.ts). Absent ⇒ the role line alone, as before. */
-  readonly compactVerdict?: boolean;
+  readonly compactVerdict?: boolean; /** What Omega itself saw of the pages it opened (made-pages.ts); it stands behind the evidence. */ readonly getPagesSeen?: () => string | undefined; /** The person's rules: an answer that keeps to one is not sent back for it. */ readonly getRules?: () => Promise<string>;
+  /**
+   * Given by a surface that shows a refused answer to a person (refused-answer.ts): `true` says that it will. The agent is
+   * then told that the person has its answer on the screen.
+   */
+  readonly onRefused?: (refused: RefusedAnswer) => boolean;
+  /** Called when the check asks its model; what it returns is called when the check has ended, however it ended. */
+  readonly onCheck?: () => (() => void) | undefined; /** A look that says nothing for 20 seconds is dropped, and the answer stands (look-clock.ts). */ readonly endsInTime?: boolean; /** A small question after a flaw says what it is about, and that decides what becomes of the answer (look-verdict.ts). */ readonly namesKind?: boolean; /** What a look at the answer to these words is for (look-verdict.ts). Absent: each answer that claims work gets one. */ readonly lookFor?: (task: string) => LookFor | undefined;
 }): AdversarialVerifyRuntimeOptions {
   const alphaConfig = alphaAdversarialVerifyConfig();
   const skeptic = createDynamicChatProviderAgentSpec({
@@ -579,31 +624,139 @@ export function createChatModelSkepticVerifier(options: {
     model: options.model,
     sandbox: { mode: "none" }
   }, options.getProvider);
-  const generateVerdictText = async (prompt: string): Promise<string> => {
-    const signal = options.getRunSignal();
-    // Read per call: `/model` and `/login` rebind the provider this skeptic asks.
-    const reasoningEffort = chatSkepticRequestEffort(options.reasoningEffort, options.provider.id);
-    const response = await options.provider.generate({
-      agent: skeptic,
+  const sorter = createDynamicChatProviderAgentSpec({ ...FINDING_AGENT, instructions: FINDING_INSTRUCTIONS, model: options.model, sandbox: { mode: "none" } }, options.getProvider);
+  const requestFor = (agent: typeof skeptic, prompt: string, clock: LookClock | undefined): ModelRequest => {
+    const signal = clock?.signal ?? options.getRunSignal();
+    return {
+      agent,
       messages: [
-        { role: "system", content: skeptic.instructions },
+        { role: "system", content: agent.instructions },
         { role: "user", content: prompt }
       ],
       tools: [],
       modalities: ["text"],
-      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
       ...(signal !== undefined ? { signal } : {})
-    });
+    };
+  };
+  const ask = async (agent: typeof skeptic, prompt: string, clock: LookClock | undefined): Promise<string> => {
+    // Read per call: `/model` and `/login` rebind the provider this skeptic asks.
+    const reasoningEffort = chatSkepticRequestEffort(options.reasoningEffort, options.provider.id);
+    const response = await options.provider.generate({ ...requestFor(agent, prompt, clock), ...(reasoningEffort !== undefined ? { reasoningEffort } : {}) });
     // Missing content is no reply: "" takes core's failed-call path, where the string "null" would
     // be parsed as a reply without a verdict (core reads a bare "null" as no reply too).
     if (typeof response.content === "string") return response.content;
     return response.content == null ? "" : JSON.stringify(response.content);
   };
+  /** The same question the way the chat's own requests go: streamed, and with no effort of its own. */
+  const askLikeTheChat = async (agent: typeof skeptic, prompt: string, clock: LookClock | undefined): Promise<string> => {
+    if (options.provider.stream === undefined) return ask(agent, prompt, clock);
+    let text = "";
+    for await (const event of options.provider.stream(requestFor(agent, prompt, clock))) {
+      const whole = event.kind === "model.stream.completed" ? event.response?.content : undefined;
+      if (typeof whole === "string" && whole !== "") text = whole;
+      else if (event.kind === "model.stream.delta" && typeof event.content === "string") text += event.content;
+      if (text !== "") clock?.heard();
+    }
+    return text;
+  };
   const onError = alphaConfig.onError ?? "block";
-  const modelVerifier = createModelAdversarialVerifier({ generate: generateVerdictText, onError });
+  /** What a flaw is about. When this question goes wrong, nothing is known of it. */
+  const about = async (input: AdversarialVerifyInput, { accept, refutation }: AdversarialVerifyResult, clock: LookClock | undefined, way: typeof ask): Promise<LookNote> => {
+    if (options.namesKind !== true || accept || refutation === undefined) return {};
+    clock?.heard();
+    try {
+      const reply = way(sorter, maskKnownSecretValues(findingPrompt(input.task, input.claimedSolution, refutation)), clock);
+      return lookNoteOf(await (clock === undefined ? reply : clock.within(reply)));
+    } catch {
+      return {};
+    }
+  };
+  /** The runs in which only that way brought a judgement: the check's own form is not tried there again. */
+  const onlyLikeTheChat = new WeakSet<AbortSignal>();
+  /** The runs in which a look has found something: there a later look that is late does not end in silence. */
+  const hasFound = new WeakSet<AbortSignal>();
+  /** The refused answer that the person has on the screen, for each run. */
+  const onScreen = new WeakMap<AbortSignal, string>();
+  /**
+   * One check. When it gave no judgement after its tries, the same question goes once more the way the chat's own requests
+   * go. That way has just answered in this turn, so a provider that refuses only the check's own form answers it. When that
+   * gives none either, nobody has looked: the answer goes out with the line that says so. The agent is not sent back, as
+   * nothing was found.
+   */
+  const check = async (input: AdversarialVerifyInput, clock: LookClock | undefined): Promise<Looked> => {
+    const worded = (prompt: string): string => options.compactVerdict === true ? chatSkepticPrompt(input.task, prompt, input.evidence) : prompt;
+    const heard = (reply: Promise<string>): Promise<string> => clock === undefined ? reply : clock.within(reply);
+    let failure: unknown;
+    const generate = async (prompt: string): Promise<string> => {
+      try {
+        return await heard(ask(skeptic, worded(prompt), clock));
+      } catch (error) {
+        failure = error;
+        throw error;
+      }
+    };
+    const run = options.getRunSignal();
+    const first = run !== undefined && onlyLikeTheChat.has(run) ? undefined
+      : await createModelAdversarialVerifier({ generate, onError }).verify(input);
+    /** What was found before stands until a look has gone over it: core then shows it again, or says that nobody has looked. */
+    const dropped = (noJudgement: AdversarialVerifyResult): Looked =>
+      ({ verdict: run !== undefined && hasFound.has(run) ? { ...noJudgement, repair: "none" } : NOBODY_LOOKED, note: {} });
+    const judged = async (verdict: AdversarialVerifyResult, way: typeof ask): Promise<Looked> => {
+      if (run !== undefined && !verdict.accept) hasFound.add(run);
+      return { verdict, note: await about(input, verdict, clock, way) };
+    };
+    if (first !== undefined && !gaveNoJudgement(first)) return await judged(first, ask);
+    if (first !== undefined && clock?.isLate() === true) return dropped(first);
+    const isOver = run?.aborted === true || isAtItsLimit(failure);
+    const verdict = first !== undefined && isOver ? first
+      : await createModelAdversarialVerifier({ generate: (prompt) => heard(askLikeTheChat(skeptic, worded(prompt), clock)), onError }).verify(input);
+    if (gaveNoJudgement(verdict)) return clock?.isLate() === true ? dropped(verdict) : { verdict: { ...verdict, repair: "none" }, note: {} };
+    if (run !== undefined) onlyLikeTheChat.add(run);
+    return await judged(verdict, askLikeTheChat);
+  };
+  /** The goal ends on this look, so one that could not be done is done once more. */
+  const saidCheck = async (given: AdversarialVerifyInput): Promise<Looked> => {
+    const looked = await oneCheck(given);
+    const isForAGoal = options.lookFor?.(given.task) !== undefined && detectGoalOutcome(given.claimedSolution) === "met";
+    return isForAGoal && gaveNoJudgement(looked.verdict) && options.getRunSignal()?.aborted !== true ? await oneCheck(given) : looked;
+  };
+  const oneCheck = async (asked: AdversarialVerifyInput): Promise<Looked> => {
+    const rules = (await options.getRules?.().catch(() => "")) ?? "";
+    const given = rules === "" ? asked : { ...asked, task: `${asked.task}\n\n${rules}` };
+    const run = options.getRunSignal(), before = run === undefined ? undefined : onScreen.get(run);
+    // A last answer that only says what changed is read with the one above it, as the person reads it.
+    const input = options.namesKind === true && before !== undefined && onlySaysWhatChanged(given.claimedSolution, before)
+      ? { ...given, claimedSolution: withWhatChanged(before, given.claimedSolution) } : given;
+    const hasEnded = options.onCheck?.();
+    const clock = options.endsInTime === true ? startLookClock(options.getRunSignal()) : undefined;
+    try {
+      return await check(input, clock);
+    } finally {
+      clock?.stop();
+      hasEnded?.();
+    }
+  };
+  /**
+   * What becomes of the answer. A flaw that stays with the person ends the turn here (look-verdict.ts). Another one can send
+   * the agent back: the surface gets the answer, and the agent hears that the person has it. Somebody who only wants to
+   * be told something gets the whole answer on the screen again, so that happens once: what is found in the new one is no news for them.
+   */
+  const handOver = (input: AdversarialVerifyInput, looked: Looked, review: ChatTurnReview | undefined): AdversarialVerifyResult => {
+    const { verdict, note } = looked, answer = input.claimedSolution;
+    if (verdict.accept || verdict.verificationUnavailable !== undefined || verdict.refutation === undefined) return verdict;
+    const madeSomething = hasMadeSomething(input.toolCalls, review), run = options.getRunSignal();
+    const onlyTells = options.namesKind === true && note.kind !== "test" && (note.onlyTells ?? !madeSomething);
+    const isToldAgain = onlyTells && run !== undefined && onScreen.has(run);
+    if (options.namesKind === true && (isToldAgain || !sendsBack(note, answer, madeSomething, review))) return staysWithThePerson(verdict, note, madeSomething && !isToldAgain);
+    const isShown = options.onRefused?.({ answer: lastPartOf(input), flaw: verdict.refutation }) === true; // the parts before it stand on the screen already
+    if (isShown && run !== undefined && !onlySaysWhatChanged(answer, onScreen.get(run))) onScreen.set(run, answer);
+    return isShown
+      ? Object.assign({}, verdict, { [SEND_BACK]: sendBackWords(verdict.refutation, !onlyTells) })
+      : verdict;
+  };
   return {
     verifier: {
-      async verify(input) {
+      async verify(given) { const input = withPagesSeen(given, options.getPagesSeen);
         // The skeptic is a MODEL asked to refute a claim. Under the echo stub there is no model:
         // the stub replays the skeptic prompt verbatim, so the parser reads the prompt's own
         // `VERDICT: CORRECT | VERDICT: WRONG | VERDICT: UNCERTAIN` legend and its literal
@@ -656,10 +809,10 @@ export function createChatModelSkepticVerifier(options: {
         // classifier reads a request that OPENS with a WH-word as a question even when it also orders
         // work ("why does the test fail? fix the bug"), and red→green then skipped the gates and the
         // critic too: the turn got no review at all. An effectful run whose surface reports red→green
-        // evidence did state a contract — a failing test it claims to have fixed — so it is judged.
-        // Without that evidence the abstention is exactly as before (its gates and critic still run).
+        // evidence did state a contract — a failing test it claims to have fixed — so it is judged, and so is
+        // one that changed code ("that is wrong, it should return 5"). Any other one is abstained from as before.
         // The review is read only for an effectful run, so a read-only question never computes a diff.
-        const claimsEffects = chatRunClaimsEffects(input.toolCalls, input.approvalRejections);
+        const claimsEffects = chatRunClaimsEffects(input.toolCalls, input.approvalRejections); const lookFor = options.lookFor?.(input.task), isAsked = lookFor === "asked" || (lookFor === "goal" && detectGoalOutcome(input.claimedSolution) === "met"); if (options.lookFor !== undefined && (claimsEffects ? lookFor === undefined : lookFor === "asked" && waitsForAYes(input.claimedSolution))) return NOBODY_ASKED;
         let review: ChatTurnReview | undefined;
         let reviewRead = false;
         const readReview = async (): Promise<ChatTurnReview | undefined> => {
@@ -675,9 +828,18 @@ export function createChatModelSkepticVerifier(options: {
           return review;
         };
         if (
-          isConversationalTurn(input.task) &&
-          !(claimsEffects && (await readReview())?.evidence?.kind === "red-green")
+          !isAsked && onlyAsked(input) &&
+          !(claimsEffects && hasWorkToCheck(await readReview()))
         ) {
+          return {
+            protocol: OMEGA_ADVERSARIAL_VERIFY_PROTOCOL,
+            verdict: "uncertain",
+            accept: true,
+            verificationUnavailable: "verifiable_contract"
+          };
+        }
+        // "undo that" is not checked: the person wants the state from before.
+        if (claimsEffects && needsNoCheck(await readReview())) {
           return {
             protocol: OMEGA_ADVERSARIAL_VERIFY_PROTOCOL,
             verdict: "uncertain",
@@ -706,7 +868,7 @@ export function createChatModelSkepticVerifier(options: {
         // prose itself — which is how a looked-up answer got argued with for 30 s. Decided on the
         // runtime's own dispatch record (`input.toolCalls`), never on the answer's wording; a run
         // with no record at all is still checked. Typed, so the receipt says `abstained`.
-        if (!claimsEffects) {
+        if (!isAsked && (!claimsEffects || chatRunOnlyLooked(input.toolCalls, await readReview()))) {
           return {
             protocol: OMEGA_ADVERSARIAL_VERIFY_PROTOCOL,
             verdict: "uncertain",
@@ -717,36 +879,18 @@ export function createChatModelSkepticVerifier(options: {
         // TUI-RR pace — RED→GREEN NEVER REMOVES THE SKEPTIC. Red→green is read from command lines,
         // and three review rounds each found a new way to fake it (a flaky red, `-v` meaning
         // --version, a missing pytest module exiting 1, a deleted snapshot directory, …). So it only
-        // buys SPEED: the TUI skips its completion gates and — only once this skeptic has actually
-        // judged the run (a `verified` or `refuted` receipt) — its fresh-context critic; here the
-        // skeptic runs ONCE with no repair round, an objection delivered as the one-line caveat
+        // buys SPEED: the TUI skips its completion gates, and here the skeptic runs ONCE with no
+        // repair round, an objection delivered as the one-line caveat
         // (`repair: "none"` + `deliver_refuted`), never a re-drive. Without the evidence the repair
         // budget is unchanged. Either way the skeptic sees the turn's reproducer commands and the
         // workspace diff since the turn began, with a test-tampering checklist (core prompt),
         // because the transcript evidence keeps each tool observation to a short excerpt.
         const turnReview = await readReview();
-        if (turnReview === undefined) return await modelVerifier.verify(input);
+        if (turnReview === undefined) return handOver(input, await saidCheck(input), undefined);
         const turnEvidence = chatTurnReviewEvidence(turnReview);
-        if (turnReview.evidence?.kind !== "red-green") return await modelVerifier.verify({ ...input, turnEvidence });
-        const verdict = await modelVerifier.verify({ ...input, turnEvidence });
-        // A skeptic whose model call FAILED never looked at the diff. Delivering that as a one-pass
-        // "errored (fail-closed)" caveat would leave the red→green turn unreviewed, so it is typed as
-        // what it is — no judgement — and the TUI, reading the `abstained` receipt, runs the
-        // fresh-context critic instead (turn-progress-guard.ts). Without red→green a failed call keeps
-        // its repair budget (above); when the final check fails too, core delivers the answer
-        // `abstained` with `retries`, and the surfaces show rule 3's caveat for it.
-        // Read from the verdict: core types a call that threw and a reply with no text alike as
-        // `verifier_judgement`, so an empty reply cannot go out as a one-pass refutation, which would
-        // also count as judged and waive the TUI's critic.
-        if (verdict.verificationUnavailable === "verifier_judgement") {
-          return {
-            protocol: OMEGA_ADVERSARIAL_VERIFY_PROTOCOL,
-            verdict: "uncertain",
-            accept: true,
-            verificationUnavailable: "verifier_judgement"
-          };
-        }
-        return verdict.accept ? verdict : { ...verdict, repair: "none" };
+        if (turnReview.evidence?.kind !== "red-green") return handOver(input, await saidCheck({ ...input, turnEvidence }), turnReview);
+        const { verdict, note } = await saidCheck({ ...input, turnEvidence });
+        return verdict.accept ? verdict : options.namesKind === true && verdict.verificationUnavailable === undefined ? staysWithThePerson(verdict, note, hasMadeSomething(input.toolCalls, turnReview)) : { ...verdict, repair: "none" };
       }
     },
     // Interactive, not release: a small repair budget and, when it runs out, the answer is delivered
@@ -767,13 +911,13 @@ export function createChatModelSkepticVerifier(options: {
  */
 function bindChatRuntimeRunSignal(
   app: ReturnType<typeof createOmega>,
-  activeRunSignal: AsyncLocalStorage<AbortSignal | undefined>,
-  activeRunIdentity: AsyncLocalStorage<ChatTurnCompletionEvidenceRun | undefined>,
+  activeRunSignal: AsyncScope<AbortSignal | undefined>,
+  activeRunIdentity: AsyncScope<ChatTurnCompletionEvidenceRun | undefined>,
 ): void {
   const runtime = app.runtime;
   const run = runtime.run.bind(runtime);
   runtime.run = ((agent, input, runOptions) => activeRunSignal.run(
-    input.signal,
+    input.signal ?? runOptions?.signal, // both chat surfaces pass theirs in the run options
     () => activeRunIdentity.run(
       { input, signal: input.signal ?? runOptions?.signal },
       () => withGatewayRunBilling(() => run(agent, input, runOptions)), // each run's gateway calls priced as its own
@@ -802,7 +946,7 @@ export function createModelSkepticOrganConfigOverrides(options: {
    * skeptic that runs is part of the fingerprinted controller; absent ⇒ the config is as before.
    */
   readonly skepticEffort?: ChatNativeReasoningEffort;
-  readonly compactSkepticVerdict?: boolean;
+  readonly compactSkepticVerdict?: boolean; /** Only a goal's answer, and one whose check was asked for, is looked at. */ readonly looksWhenAsked?: boolean;
 }): Readonly<Record<string, CanonicalResolvedRuntimeValue>> {
   const alphaConfig = alphaAdversarialVerifyConfig();
   return Object.freeze({
@@ -815,7 +959,7 @@ export function createModelSkepticOrganConfigOverrides(options: {
         ? CHAT_VERIFY_TURN_REVIEW_POLICY_ID
         : CHAT_VERIFY_ELIGIBILITY_POLICY_ID,
       ...(options.skepticEffort !== undefined ? { reasoningEffort: options.skepticEffort } : {}),
-      ...(options.compactSkepticVerdict === true ? { verdictFormat: "compact" } : {})
+      ...(options.compactSkepticVerdict === true ? { verdictFormat: "compact" } : {}), ...(options.looksWhenAsked === true ? { looks: CHAT_LOOKS_POLICY_ID } : {})
     },
     ...(options.forgeEnabled
       ? { toolForgeEngine: { enabled: true, source: "chat-flag" } }
@@ -931,14 +1075,14 @@ function createModelSkepticResolvedRuntimeManifest(options: {
   readonly memoryMode: string;
   readonly policyMode: string;
   readonly verifyRetries: number;
-  readonly turnReview: boolean;
+  readonly turnReview: boolean; readonly looksWhenAsked: boolean;
   readonly skepticEffort?: ChatNativeReasoningEffort;
   readonly compactSkepticVerdict?: boolean;
 }) {
   const overrides = createModelSkepticOrganConfigOverrides({
     forgeEnabled: options.forgeEnabled,
     maxRetries: options.verifyRetries,
-    turnReview: options.turnReview,
+    turnReview: options.turnReview, looksWhenAsked: options.looksWhenAsked,
     ...(options.skepticEffort !== undefined ? { skepticEffort: options.skepticEffort } : {}),
     ...(options.compactSkepticVerdict === true ? { compactSkepticVerdict: true } : {})
   });
@@ -968,13 +1112,14 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
   if (options.unboundedTurns === true && options.cfgArgs.includes("--max-turns")) {
     throw new Error("Terminal-Bench release mode prohibits --max-turns; its run must remain unbounded.");
   }
-  const chatMaxTurns = resolveChatMaxTurns(options.cfgArgs, CHAT_ALPHA_PARITY_PROFILE.maxTurns);
-  const activeRunSignal = new AsyncLocalStorage<AbortSignal | undefined>();
-  const activeRunIdentity = new AsyncLocalStorage<ChatTurnCompletionEvidenceRun | undefined>();
+  const chatMaxTurns = resolveChatMaxTurns(options.cfgArgs, CHAT_ALPHA_PARITY_PROFILE.maxTurns); holdToolCallsToRules(options.io.env ?? process.env, { hasGate: true, ...(options.ownRules ?? { profile: () => options.io.getPermissionProfile?.(), canAsk: () => (options.io.confirm === undefined ? options.isTty && !options.json && options.io.oneShot !== true : options.io.oneShot !== true && options.io.nobodyAnswers !== true) }) });
+  const activeRunSignal = new AsyncScope<AbortSignal | undefined>();
+  const activeRunIdentity = new AsyncScope<ChatTurnCompletionEvidenceRun | undefined>();
   // THE benchmark predicate (completion-audit-posture.ts), shared with the completion audit. A
   // benchmark assembly's verifier contract is exact, so a turn review never reaches its skeptic.
   const benchmarkAssembly = chatBenchmarkAssembly(options);
   const turnReview = benchmarkAssembly === undefined ? options.turnReview : undefined;
+  const onAnswerRefused = benchmarkAssembly === undefined ? options.onAnswerRefused : undefined; const { onAnswerCheck } = options;
   const trustedExecutedVerifierEligibilityGoals = new WeakMap<RunInput, string>();
   const bindExecutedVerifierEligibilityGoal = <T extends RunInput>(input: T, originalTask: string): T => {
     const normalized = originalTask.trim();
@@ -994,14 +1139,14 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
     env: options.io.env ?? process.env
   });
   const flagshipOrgans = surfaceOrganPostureIsFlagship(chatOrganPosture);
-  const flagshipWiring = flagshipOrgans
+  const buildOrgans = (): OrganWiring => flagshipOrgans
     ? buildChatFlagshipOrgans({
         provider: organProvider,
         env: options.io.env ?? process.env,
         ...(options.isTty ? {} : { skipUnreadMetacognition: true, toolSkillCautionsOnly: true }),
         ...(options.io.fetch !== undefined ? { fetchImpl: options.io.fetch } : {})
       })
-    : {};
+    : {}; const flagshipWiring = buildOrgans();
   // The completion GATE is resolved separately from cognition — see
   // `resolveChatAdversarialVerifierArmed`. Every other slot is now identical on every assembly.
   const verifierArmed = resolveChatAdversarialVerifierArmed({
@@ -1033,6 +1178,7 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
         };
       })()
     : {};
+  const lookedAt = interactiveSkepticPosture.compactSkepticVerdict === true ? looksWhenAsked(options.io.env ?? process.env, () => options.isGoalRound?.() === true || LOOKED_AT_RUNS.has(activeRunIdentity.getStore()?.input as RunInput)) : {};
   const baseRuntimeWiring: OrganWiring = !flagshipOrgans
     ? {}
     : executedVerifierSandboxAvailable
@@ -1044,11 +1190,15 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
             getRunSignal: () => activeRunSignal.getStore(),
             model: options.model,
             env: options.io.env ?? process.env,
-            verifyRetries: chatVerifyRetries,
-            ...interactiveSkepticPosture,
+            verifyRetries: chatVerifyRetries, getPagesSeen: () => madePages?.seen(), getRules: async () => forgeWorkspace === undefined || options.answersOthers === true ? "" : rulesSection(await rulesHere({ env: options.io.env ?? process.env, workspaceRoot: forgeWorkspace, whose: resolveChatUserId(options.args) })),
+            ...interactiveSkepticPosture, endsInTime: interactiveSkepticPosture.compactSkepticVerdict === true, namesKind: interactiveSkepticPosture.compactSkepticVerdict === true,
             ...(turnReview !== undefined
               ? { getTurnReview: () => turnReview(activeRunIdentity.getStore()) }
               : {}),
+            ...(onAnswerRefused !== undefined
+              ? { onRefused: (refused: RefusedAnswer) => onAnswerRefused(activeRunIdentity.getStore(), refused) }
+              : {}),
+            ...(onAnswerCheck !== undefined ? { onCheck: () => onAnswerCheck(activeRunIdentity.getStore()) } : {}), ...lookedAt,
             ...(options.io.fetch !== undefined ? { fetchImpl: options.io.fetch } : {})
           })
         // Cognition intact, gate declared off. `adversarialVerify` is dropped rather than left in
@@ -1134,7 +1284,7 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
         memoryMode: chatMemoryManifestMode(options.memory),
         policyMode: preactionDeny ? "pre-action" : "none",
         verifyRetries: chatVerifyRetries,
-        turnReview: turnReview !== undefined,
+        turnReview: turnReview !== undefined, looksWhenAsked: lookedAt.lookFor !== undefined,
         ...interactiveSkepticPosture
       })
     : undefined;
@@ -1227,7 +1377,7 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
   const toolSurface = resolveChatToolSurface({
     env: options.io.env ?? process.env,
     tools: options.tools,
-    ...(options.oneShot === true ? { oneShot: true } : {}),
+    ...(options.oneShot === true ? { oneShot: true } : {}), ...(options.personAtTerminal === true ? { personAtTerminal: true } : {}), ...(options.answersOthers === true ? { asksInWords: true } : {}),
     ...(options.alwaysVisibleToolNames !== undefined
       ? { alwaysVisibleToolNames: options.alwaysVisibleToolNames }
       : {}),
@@ -1241,14 +1391,22 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
   const rewindCheckpoints = forgeWorkspace !== undefined && benchmarkAssembly === undefined
     ? (options.rewindCheckpoints ?? createRewindCheckpointStore({ workspaceRoot: forgeWorkspace }))
     : options.rewindCheckpoints;
+  const env = options.io.env ?? process.env, isOwnTool = (name: string): boolean => options.tools.some((tool) => tool.name === name && builtInToolIdentity(ownField(tool, "annotations")) === name);
+  const isFetchedPage = (call: ToolCall, result?: unknown): boolean => forgeWorkspace !== undefined && isOwnTool(call.name) && readsFetchedPage(call, forgeWorkspace, { env, allowCidrs: loadChatConfig(forgeWorkspace, env).webFetch?.allowCidrs }, result);
   const untrustedTurnRead = options.tools.some((tool) => tool.name === "remember")
     ? createUntrustedTurnReadTracker(options.tools, {
-        excludedAgentIds: CHAT_INTERNAL_HELPER_AGENT_IDS
+        excludedAgentIds: CHAT_INTERNAL_HELPER_AGENT_IDS, isFetchedPage, ...(options.trustAllowsAutoApprovals === undefined ? {} : { isTrusted: options.trustAllowsAutoApprovals }), ...(forgeWorkspace !== undefined ? { isOwnText: (call: ToolCall, result: unknown) => isOfTheFolder(call, forgeWorkspace, result) } : {})
       })
     : undefined;
+  const editHistory = forgeWorkspace !== undefined && benchmarkAssembly === undefined && options.editHistory !== undefined
+    ? createEditHistoryMiddleware({ workspaceRoot: forgeWorkspace, history: options.editHistory, tools: options.tools })
+    : undefined, filesSeen = editHistory === undefined ? undefined : createFilesSeenMiddleware({ workspaceRoot: forgeWorkspace!, history: options.editHistory!, tools: options.tools });
+  const madePages = forgeWorkspace !== undefined && benchmarkAssembly === undefined ? createMadePages({ workspaceRoot: forgeWorkspace, isTrusted: options.trustAllowsAutoApprovals ?? (() => true), onLook: options.onPageLook, onUnseen: options.onPageUnseen, wish: () => contentToText(activeRunIdentity.getStore()?.input.input ?? "") }) : undefined; const cardFacts = ownField(options, "cardFacts"), outsideFiles = ownField(options, "outsideFiles");
   const runtimeMiddleware: RuntimeMiddleware[] = [
-    ...(benchmarkAssembly === undefined ? [createFileMoveUndoMiddleware()] : []), // an approved file_move overwrite reaches /undo only once it ran
-    ...(benchmarkAssembly === undefined ? [createApprovedFileEditMiddleware()] : []), // an approved file_write reaches /undo only once it landed (approval-file-edit-pin.ts)
+    ...(editHistory !== undefined ? [editHistory.first, filesSeen!.first] : []), // stays the first: see createEditHistoryMiddleware
+    // Before everything that reads the arguments of a call.
+    ...(forgeWorkspace !== undefined ? [homePathMiddleware(options.tools, forgeWorkspace), copyPathMiddleware(options.tools)] : []),
+    ...(forgeWorkspace !== undefined && options.writingClaims !== undefined ? [writingCollisionMiddleware(options.writingClaims, forgeWorkspace)] : []), ...(editHistory === undefined ? [] : [insertAsEditMiddleware({ tools: options.tools, workspaceRoot: forgeWorkspace!, undoStack: options.editHistory!.undoStack })]),
     ...(untrustedTurnRead !== undefined ? [untrustedTurnRead.middleware] : []),
     ...(options.tools.some((tool) => tool.name === ORCHESTRATION_SCRIPT_TOOL_NAME) ? [createOrchestrationRefusalStopMiddleware()] : []), // a script refused for a reason a retry cannot change ends the repair loop
     ...(forgeWorkspace !== undefined && benchmarkAssembly === undefined
@@ -1259,24 +1417,17 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
               workspaceRoot: forgeWorkspace,
               env: options.io.env ?? process.env,
               excludedAgentIds: CHAT_INTERNAL_HELPER_AGENT_IDS,
-              onAudit: (audit) => {
-                options.onLifecycleHookAudit?.(audit);
-                if (audit.errors !== undefined && audit.errors.length > 0) {
-                  const key = audit.errors.join("\n");
-                  if (!seenHookWarnings.has(key)) {
-                    seenHookWarnings.add(key);
-                    const summary = audit.errors.join("; ");
-                    const detail = audit.skipped === "invalid_config"
-                      ? `⚠ .omega/hooks.json invalid (no hooks loaded): ${summary}\n`
-                      : `⚠ .omega/hooks.json has invalid entries (valid hooks still active; skipped invalid): ${summary}\n`;
-                    options.io.stdout?.write(detail);
-                  }
-                }
+              onAudit: (audit, failures) => {
+                // The chat command owns the user-facing warning sink. Keeping this middleware
+                // observer-only prevents the same invalid-config warning from being printed twice.
+                options.onLifecycleHookAudit?.(audit, failures);
               }
             });
           })()
         ]
       : []),
+    // Behind everything that adds to a request, so that it sees all of it.
+    ...(cardFacts === undefined ? [] : [cardFactsMiddleware(cardFacts, (name) => isOwnTool(name) || (ASKS_A_MEMBER.has(name) && !options.tools.some((tool) => tool.name === name)), (id) => CHAT_INTERNAL_HELPER_AGENT_IDS.has(id), isFetchedPage, (id) => id !== CHAT_AGENT_ID, forgeWorkspace)]),
     ...(rewindCheckpoints !== undefined && benchmarkAssembly === undefined
       ? [
           createRewindCheckpointMiddleware({
@@ -1285,9 +1436,11 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
             excludedAgentIds: CHAT_INTERNAL_HELPER_AGENT_IDS
           })
         ]
-      : [])
+      : []),
+    ...(madePages !== undefined ? [madePages.middleware] : []), ...(editHistory !== undefined ? [filesSeen!.last, editHistory.last] : []), // stays the last that runs beside a tool
+    ...(outsideFiles !== undefined ? [outsideFileMiddleware(outsideFiles)] : []) // writes in place of a file tool
   ];
-  const approvalOptions = chatApprovalOptions(options); const reducedRunStop: ReducedRunStopLatch = {}; const app = createOmega({
+  const approvalOptions = chatApprovalOptions(options); const reducedRunStop: ReducedRunStopLatch = {}; const trifectaEgress = untrustedTurnRead === undefined ? undefined : trifectaEgressGate(options.permissionMode ?? (() => "default"), untrustedTurnRead, options.reducedRunStop === undefined ? undefined : options.io); const gateApproveTool = approvalOptions.approveTool === undefined || trifectaEgress === undefined ? approvalOptions.approveTool : trifectaEgress.approveTool(approvalOptions.approveTool); const app = createOmega({ // core reads a tool's own approval policy (shell, terminal_exec) before approvalRequired, so the handler adds the trifecta reason
     ...runtimeWiring,
     ...(forgeWiring === undefined ? {} : {
       toolForgeEngine: forgeWiring.forge,
@@ -1313,7 +1466,7 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
         }
       : {}),
     ...(runtimeMiddleware.length > 0 ? { middleware: runtimeMiddleware } : {}),
-    memory: options.memory, ...runContextRepairPolicyOptions(resolveRunContextRepairPolicies(options.args), options.args), // promoted context repair policies; --context-store
+    memory: options.memoryOfRuns ?? options.memory, ...runContextRepairPolicyOptions(resolveRunContextRepairPolicies(options.args), options.args), // promoted context repair policies; --context-store
     ...(conversationFacts === undefined ? {} : {
       conversationFactWriter: conversationFactWriterFromProvider(conversationFacts.provider, { maxOutputTokens: conversationFacts.maxOutputTokens }),
       conversationFactTimeoutMs: conversationFacts.timeoutMs,
@@ -1322,8 +1475,12 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
     // A key a user pastes or a tool prints must not reach memory, nor the model's next turn, unmasked.
     memoryWriteGate: true,
     redactToolResultSecrets: true,
-    ...(approvalOptions.approveTool === undefined ? {} : { approveTool: chatRuntimeApproveTool({ ...options, approveTool: forgeWiring?.approveTool(approvalOptions.approveTool) ?? approvalOptions.approveTool }, toolForgeEngine, reducedRunStop) }),
-    ...chatForgeApprovalRequired(untrustedTurnRead !== undefined ? firstApprovalRequirement(forgeWiring?.approvalRequired(approvalOptions.approvalRequired) ?? approvalOptions.approvalRequired, rememberSupersessionApprovalRequirement(untrustedTurnRead.hasUntrustedTurnRead)) : (forgeWiring?.approvalRequired(approvalOptions.approvalRequired) ?? approvalOptions.approvalRequired), options.trustAllowsAutoApprovals, toolForgeEngine),
+    ...(gateApproveTool === undefined ? {} : { approveTool: chatRuntimeApproveTool({ ...options, approveTool: forgeWiring?.approveTool(gateApproveTool) ?? gateApproveTool }, toolForgeEngine, reducedRunStop) }),
+    ...chatForgeApprovalRequired(untrustedTurnRead !== undefined ? firstApprovalRequirement(
+      forgeWiring?.approvalRequired(approvalOptions.approvalRequired) ?? approvalOptions.approvalRequired,
+      rememberSupersessionApprovalRequirement(untrustedTurnRead.hasUntrustedTurnRead, untrustedTurnRead.hasOutsideText),
+      trifectaEgress?.approvalRequired ?? (() => undefined), // for a tool with no policy of its own (web_fetch); the approve handler covers the rest
+    ) : (forgeWiring?.approvalRequired(approvalOptions.approvalRequired) ?? approvalOptions.approvalRequired), options.trustAllowsAutoApprovals, toolForgeEngine),
     trace: options.trace,
     maxTurns: chatMaxTurns,
     ...(options.unboundedTurns === true ? { unboundedTurns: true } : {}),
@@ -1340,11 +1497,11 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
     },
     ...(preActionAuthorizer !== undefined ? { preActionAuthorizer } : {})
   });
-  bindChatRuntimeRunSignal(app, activeRunSignal, activeRunIdentity);
+  bindChatRuntimeRunSignal(app, activeRunSignal, activeRunIdentity); remembersCalls(app.runtime, buildOrgans); endWithAnAnswer(app.runtime); if (benchmarkAssembly === undefined) keepWhatIsTold(app.runtime, options.io.env); if (options.json !== true && benchmarkAssembly === undefined) endInPlainWords(app.runtime);
   if (rewindCheckpoints !== undefined) {
     bindRewindCheckpointStoreToApp(app, rewindCheckpoints);
   }
-  bindChatToolSurfaceToRegistry(app.runtime.providers, toolSurface);
+  bindChatToolSurfaceToRegistry(app.runtime.providers, toolSurface); if (untrustedTurnRead !== undefined) { bindOutsideTextToApp(app, untrustedTurnRead); bindReadsToApp(app, untrustedTurnRead); }
   if (forgeWiring !== undefined) forgeWiring.forge.nameRegistry = app.runtime.tools; forgeWiring?.attachToolSearch(options.forgeHost?.toolSearch);
   const capabilityManifest = createRuntimeCapabilityManifest(app, options.tools, flagshipOrgans);
   for (const tool of [...options.tools, ...app.runtime.tools.list()]) {
@@ -1380,6 +1537,9 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
   };
 }
 
+/** The tools a team gives its members beside the chat's own: another helper of this chat answers them. */
+const ASKS_A_MEMBER: ReadonlySet<string> = new Set([SOCIETY_ASK_MEMBER_TOOL, SOCIETY_DELEGATE_TO_MEMBER_TOOL]);
+
 /**
  * The composition every agent-spec rebuild passes through: the alpha completion contract on a flagship
  * assembly, then — on an assembly that is not a benchmark and whose chat skeptic is armed — the
@@ -1392,9 +1552,11 @@ function composeChatAgentInstructions(options: {
   const completion = options.flagshipOrgans
     ? CHAT_ALPHA_PARITY_COMPOSITION.composeInstructions
     : (instructions: string): string => instructions;
-  return options.interactive
+  const compose = options.interactive
     ? (instructions: string): string => appendInteractiveWorkStyle(completion(instructions))
     : completion;
+  omegaWrote(compose(""));
+  return compose;
 }
 
 function createRuntimeCapabilityManifest(
@@ -1442,7 +1604,7 @@ import type { RuntimeMiddleware } from "@omega/core";
 import { ownCopy, ownField } from "../own-fields.js";
 import {
   createChatLifecycleHooksMiddleware,
-  type LifecycleHookAuditRecord
+  type LifecycleHookAuditObserver
 } from "./lifecycle-hooks.js";
 import {
   bindRewindCheckpointStoreToApp,
@@ -1450,14 +1612,15 @@ import {
   createRewindCheckpointStore,
   type RewindCheckpointStore
 } from "./rewind-checkpoints.js";
-import { createUntrustedTurnReadTracker, rememberSupersessionApprovalRequirement } from "./approval-gate.js";
+import { createEditHistoryMiddleware, type ChatEditHistory } from "./edit-history-recorder.js"; import { createFilesSeenMiddleware } from "./files-seen.js"; import { insertAsEditMiddleware } from "./insert-as-edit.js";
+import { createUntrustedTurnReadTracker, rememberSupersessionApprovalRequirement, trifectaEgressGate } from "./approval-gate.js";
 import { firstApprovalRequirement } from "./unattended-trust-gate.js";
 
 const CHAT_INTERNAL_HELPER_AGENT_IDS: ReadonlySet<string> = new Set([
   "chat-metacognition-monitor",
   "chat-forage-relevance",
   "chat-forge-codegen",
-  "chat-model-skeptic-verifier",
+  "chat-model-skeptic-verifier", FINDING_AGENT.id,
   "harness-forge-codegen",
   "harness-adversarial-verifier"
 ]);
@@ -1465,8 +1628,10 @@ const CHAT_INTERNAL_HELPER_AGENT_IDS: ReadonlySet<string> = new Set([
 export interface ChatOmegaRuntimeOptions {
   /** Optional shared rewind file-checkpoint store; created automatically when a workspace root is available. */
   readonly rewindCheckpoints?: RewindCheckpointStore;
+  /** What /undo and /redo can take back; filled as Omega's file tools run. */
+  readonly editHistory?: ChatEditHistory;
   /** Optional observer for `.omega/hooks.json` lifecycle hook audit records. */
-  readonly onLifecycleHookAudit?: (audit: LifecycleHookAuditRecord) => void;
+  readonly onLifecycleHookAudit?: LifecycleHookAuditObserver;
 }
 
 export interface ChatOmegaRuntime {
@@ -1477,9 +1642,15 @@ export interface ChatOmegaRuntime {
 /** The chat's approval options, read once into a null-prototype snapshot so absent keys stay absent in wrappers. */
 function chatApprovalOptions(options: ChatOmegaRuntimeOptions): Pick<OmegaRuntimeOptions, "approveTool" | "approvalRequired"> {
   const approveTool = ownField(options, "approveTool");
-  const approvalRequired = ownField(options, "approvalRequired");
+  const given = ownField(options, "approvalRequired"), cardFacts = ownField(options, "cardFacts");
+  const approvalRequired = cardFacts === undefined ? given : firstApprovalRequirement(given, webIsOverRequirement(cardFacts));
   return ownCopy({
     ...(approveTool !== undefined ? { approveTool } : {}),
     ...(approvalRequired !== undefined ? { approvalRequired } : {})
   });
 }
+
+// Imported last so the lines above keep their numbers.
+import { webIsOverRequirement } from "./web-yes.js"; import { keepWhatIsTold } from "./kept-files.js"; import { endWithAnAnswer } from "./last-answer.js"; import { remembersCalls } from "./forget-calls.js"; import { bindOutsideTextToApp, bindReadsToApp } from "./outside-text-of-chat.js"; import { isOfTheFolder } from "./own-text.js"; import { holdToolCallsToRules } from "./tool-rules-in-force.js";
+import type { ToolCall } from "@omega/core"; import { loadChatConfig } from "./config.js"; import { readsFetchedPage } from "./fetched-page-read.js";
+import { rulesHere, rulesSection } from "./rules.js"; import { resolveChatUserId } from "./agent-runtime.js";

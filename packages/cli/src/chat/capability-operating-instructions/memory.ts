@@ -18,5 +18,7 @@ export function memoryCapabilityInstructions(input: CapabilityInstructionInput):
     "Use `recall` for specific remembered content, `remember` only for durable user/project facts the user wants " +
     "kept, and `forget` only for explicit erasure requests; do not infer memory state from prose when " +
     "`memory_status` is available.",
+    "When the user asks what you remember, answer concisely and naturally — saved preferences first, then " +
+    "relevant past project work — without repeating internal verification checks, status tags, or tool metadata.",
   ];
 }

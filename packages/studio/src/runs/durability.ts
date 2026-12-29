@@ -33,10 +33,13 @@ export interface StudioStoredRunPolicy extends StudioRunPolicy, StudioRunStreamO
   readonly keptStamp?: Readonly<Record<string, string>>;
   /** Internal handle principal recorded at admission; omitted from public policy views. */
   readonly askPrincipal?: string;
+  /** Who signed in to start the run, for its tools, also when another server takes it over while it waits; omitted from public policy views. */
+  readonly signedIn?: { readonly kind: "user" | "dispatch"; readonly id: string };
   /** Studio selected (or will select at dispatch) the checkpoint in the input's `threadState` metadata. */
   readonly threadStateSeeded?: true;
   /** Busy enqueue captures thread checkpoint state at dispatch, not admission. */
   readonly seedFromThreadState?: true;
+  /** Why a run that waited could not start when it was its turn: no thread state to begin from, or its entry does not load any more. */
   readonly threadStateError?: { readonly code: string; readonly message: string };
   /** Who started the run, stamped once at its start (threads/run-starter.ts); never copied to a fork, a Run again or a replay. */
   readonly startedBy?: StudioRunStarter; /** Who stopped the run first (markStopped): stored only, a policy read (`get`) leaves it out. */ readonly stoppedBy?: RunRecordControl;

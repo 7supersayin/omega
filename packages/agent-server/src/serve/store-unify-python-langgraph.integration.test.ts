@@ -489,7 +489,7 @@ describe.skipIf(!ready)("store-unify: one LangGraph Store for a Python project t
       const rows: Seed[] = [1, 2, 3].map(n => ({ namespace: ["users", "u1"], key: `row-${n}`, value: { n } }));
       await withServer(TWO, async f => {
         await f.run("counter", { op: "write", tag: "t1" });
-        await expect(f.second()).rejects.toThrow(/in use by another live server/);
+        await expect(f.second()).rejects.toThrow(/^Another omega serve is using this store: .+ --store <file>\.$/);
         await f.call("GET", item(["users", "u1"], "row-1"));
         await settled(f, []);
         const answers = await Promise.all(["row-1", "row-2", "row-3"].map(key => f.call("GET", item(["users", "u1"], key))));

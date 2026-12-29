@@ -1,6 +1,9 @@
-import { Box, Text, useInput } from "ink";
+import { Box, Text, type Key } from "ink";
 import { useMemo, useRef, useState } from "react";
+import { cellRows, cellWidth } from "../../cell-width.js";
 import type { WithTheme } from "../types.js";
+import { useLiveState } from "../live-state.js";
+import { usePickerInput, type PickerKeyOutcome } from "../picker-input.js";
 import { sanitizeStrayPromptText } from "../terminal-input.js";
 import {
   validateElicitationValues,
@@ -9,11 +12,20 @@ import {
   type ElicitationRequest,
   type ElicitationValidationError
 } from "../../elicitation.js";
+import { SEND_HINT } from "./choice-hint.js";
+import { rolesOf } from "../theme.js";
+import { wrapWords } from "./approval-card-text.js";
+import { cardWordsWidth } from "./surface/card-words.js";
+import { ChoiceRow } from "./surface/ChoiceRow.js";
+import { QuestionCard } from "./surface/QuestionCard.js";
+import { deleteLastWord } from "./PickList.js";
+import { HintRow, Row } from "./surface/index.js";
+import { consentShortcutsArmed } from "../consent-gesture.js";
+import { usePromptClock } from "./use-shown-ms.js"; import { nextPressCounts, wasPressedAgain } from "../terminal-input-guard.js";
 
 /**
- * W3-02 — the native Ink form an MCP server's `elicitation/create` request renders as. Reuses the
- * ApprovalOverlay grammar (double border, warn accent, panel fill, dim key hints) so an elicitation
- * feels like the same governed prompt: it does NOT fork that overlay, it mirrors its shape.
+ * W3-02 — the native Ink form an MCP server's `elicitation/create` request renders as. It has
+ * the form of every other question: a title, the lines, one hint.
  *
  * The same request is also queued durably (see `elicitation.ts`), so answering here and answering
  * out-of-band via `omega permissions` are two doors to one record. Enter submits (validated); Esc
@@ -25,6 +37,11 @@ import {
  * text goes back to the composer draft, Enter is refused with a visible line, and the first Tab /
  * arrow gives the form the keys without moving anything (the consent-gesture rule the approval and
  * trust prompts already follow). Esc, Ctrl-C and Ctrl-D are explicit and work at once.
+ *
+ * Enter submits what was typed, also when it came in the same read as the text or before the form was
+ * drawn again. A pasted block never submits: its line breaks become spaces, and it only fills a field
+ * that takes text. The one paste that cannot be told from typing is a single line with a break at its
+ * end, in a terminal without bracketed paste.
  */
 
 interface FormKey {
@@ -46,6 +63,8 @@ export type ElicitationFormAction =
   | { readonly kind: "moveField"; readonly delta: -1 | 1 }
   | { readonly kind: "append"; readonly ch: string }
   | { readonly kind: "backspace" }
+  | { readonly kind: "clear" }
+  | { readonly kind: "deleteWord" }
   | { readonly kind: "toggleBool" }
   | { readonly kind: "cycleEnum"; readonly delta: -1 | 1 }
   | { readonly kind: "submit" }
@@ -64,6 +83,11 @@ export type ElicitationFormAction =
 const TEXT_RUN = /^[^\x00-\x1f\x7f]+$/;
 const NUMERIC_RUN = /^[0-9.\-]+$/;
 
+/** The text of a chunk. A terminal sends the line breaks of a paste as CR, which the sanitizer drops as no text. */
+function pastedLines(ch: string): string | undefined {
+  return sanitizeStrayPromptText(ch.replace(/\r\n?/g, "\n"));
+}
+
 /**
  * Pure key dispatch — exported so the keystroke matrix is testable without Ink/stdin. `activeKind`
  * is the highlighted field's kind (undefined ⇒ a zero-field confirm, where only submit/decline/cancel
@@ -81,7 +105,7 @@ export function elicitationFormAction(
     if (key.return) return { kind: "refuse" };
     if (key.upArrow || key.downArrow || key.tab || key.leftArrow || key.rightArrow) return { kind: "arm" };
     if (key.ctrl || key.meta) return { kind: "noop" };
-    const spoken = sanitizeStrayPromptText(ch);
+    const spoken = pastedLines(ch);
     return spoken !== undefined ? { kind: "stray", text: spoken } : { kind: "noop" };
   }
   if (key.return) return { kind: "submit" };
@@ -98,10 +122,12 @@ export function elicitationFormAction(
   }
   if (activeKind === undefined) return { kind: "noop" }; // zero-field confirm: nothing to type
   if (key.backspace || key.delete) return { kind: "backspace" };
+  if (key.ctrl && ch.toLowerCase() === "u") return { kind: "clear" };
+  if (key.ctrl && ch.toLowerCase() === "w") return { kind: "deleteWord" };
   if (!key.ctrl && !key.meta && ch.length > 0) {
     // A paste arrives with its bracketed-paste markers as separate printable chunks and may carry
     // line breaks; neither belongs in a one-line field.
-    const text = sanitizeStrayPromptText(ch)?.replace(/[\r\n\t]+/g, " ");
+    const text = pastedLines(ch)?.replace(/[\r\n]+$/, "").replace(/[\r\n\t]+/g, " ");
     const allowed = text !== undefined &&
       (activeKind === "number" || activeKind === "integer" ? NUMERIC_RUN.test(text) : TEXT_RUN.test(text));
     if (allowed) return { kind: "append", ch: text };
@@ -148,52 +174,59 @@ export interface ElicitationFormProps extends WithTheme {
   readonly columns?: number;
 }
 
-function wrap(line: string, width: number): string[] {
-  if (line.length <= width) return [line];
-  const out: string[] = [];
-  let rest = line;
-  while (rest.length > width) {
-    out.push(rest.slice(0, width));
-    rest = rest.slice(width);
-  }
-  if (rest.length > 0) out.push(rest);
-  return out;
-}
-
 function displayValue(field: ElicitationField, value: string | boolean): string {
   if (field.kind === "boolean") return value === true ? "[x] yes" : "[ ] no";
   const str = typeof value === "string" ? value : String(value);
   if (field.kind === "enum") {
     const label = field.options?.find((option) => option.value === str)?.label ?? str;
-    return str.length > 0 ? `‹ ${label} ›` : "‹ choose ›";
+    return str.length > 0 ? `‹ ${printableName(label)} ›` : "‹ choose ›";
   }
-  return str.length > 0 ? str : "(empty)";
+  return str.length > 0 ? laidOutLine(str) : "(empty)";
 }
 
 /** The MCP elicitation form. Thin shell: all keystroke/validation logic is the pure exports above. */
 export function ElicitationForm({ theme, request, onSubmit, onDecline, onCancel, onStrayInput, waitingCount = 0, columns = 80 }: ElicitationFormProps) {
   const { fields, serverName, message } = request;
-  const [values, setValues] = useState<Record<string, string | boolean>>(() => initialElicitationValues(fields));
-  const [active, setActive] = useState(0);
+  // Live state: Enter, Tab and Space must act on what the keys before them did, drawn or not.
+  const [values, setValues, readValues] = useLiveState(useMemo(() => initialElicitationValues(fields), [fields]));
+  const [active, setActive, readActive] = useLiveState(0);
   const [errors, setErrors] = useState<readonly ElicitationValidationError[]>([]);
   // A ref, not state: an arming Tab and the Enter right behind it can land inside one commit.
   const armedRef = useRef(false);
   const [armed, setArmed] = useState(false);
   const [refused, setRefused] = useState(false);
+  /** False while the form is as it came: an Enter then accepts what only the server wrote. */
+  const editedRef = useRef(false);
+  const [unread, setUnread] = useState(false);
+  const clock = usePromptClock(`${serverName} ${message}`);
+  const edit = (next: Parameters<typeof setValues>[0]): void => {
+    editedRef.current = true;
+    setUnread(false);
+    setValues(next);
+  };
 
-  const inner = Math.max(20, columns - 8);
-  const messageLines = useMemo(() => message.split("\n").flatMap((l) => wrap(l, inner)), [message, inner]);
+  const inner = cardWordsWidth(columns);
+  const roles = rolesOf(theme);
+  const messageLines = useMemo(() => message.split("\n").flatMap((l) => wrapWords(printableName(l), inner)), [message, inner]);
   const errorFor = (name: string): string | undefined => errors.find((error) => error.field === name)?.message;
 
-  useInput((ch, key) => {
-    const field = fields[active];
+  /** One answer per request: a key behind it in the same read must not answer again. */
+  const answeredRef = useRef(false);
+  const answer = (give: () => void): PickerKeyOutcome => {
+    answeredRef.current = true;
+    give();
+    return "closed";
+  };
+
+  const press = (ch: string, key: Key): PickerKeyOutcome => {
+    const field = fields[readActive()];
     const action = elicitationFormAction(ch, key, field?.kind, armedRef.current);
     switch (action.kind) {
       case "arm":
         armedRef.current = true;
         setArmed(true);
         setRefused(false);
-        return;
+        return "drop"; // an Enter in the same read is older than the first look at the armed form
       case "refuse":
         setRefused(true);
         return;
@@ -201,96 +234,128 @@ export function ElicitationForm({ theme, request, onSubmit, onDecline, onCancel,
         onStrayInput?.(action.text);
         return;
       case "cancel":
-        onCancel();
-        return;
+        return answer(onCancel);
       case "decline":
-        onDecline();
-        return;
+        return answer(onDecline);
       case "submit": {
-        const validation = validateElicitationValues(fields, values as ElicitationRawValues);
-        if (validation.ok) {
-          onSubmit(validation.content);
-        } else {
-          setErrors(validation.errors);
+        const validation = validateElicitationValues(fields, readValues() as ElicitationRawValues);
+        if (validation.ok && !editedRef.current && !consentShortcutsArmed({ shownMs: clock.shownMs(), keyHeld: clock.keyHeld(), again: wasPressedAgain() })) {
+          nextPressCounts();
+          setUnread(true);
+          return "drop";
         }
-        return;
+        if (validation.ok) return answer(() => onSubmit(validation.content));
+        setErrors(validation.errors);
+        return "drop";
       }
       case "moveField":
         if (fields.length > 0) setActive((s) => Math.min(Math.max(0, s + action.delta), fields.length - 1));
         return;
       case "toggleBool":
-        if (field !== undefined) setValues((v) => ({ ...v, [field.name]: !(v[field.name] === true) }));
+        if (field !== undefined) edit((v) => ({ ...v, [field.name]: !(v[field.name] === true) }));
         return;
       case "cycleEnum":
-        if (field !== undefined) setValues((v) => ({ ...v, [field.name]: cycleEnumValue(field, String(v[field.name] ?? ""), action.delta) }));
+        if (field !== undefined) edit((v) => ({ ...v, [field.name]: cycleEnumValue(field, String(v[field.name] ?? ""), action.delta) }));
         return;
       case "append":
-        if (field !== undefined) setValues((v) => ({ ...v, [field.name]: `${typeof v[field.name] === "string" ? v[field.name] : ""}${action.ch}` }));
+        if (field !== undefined) edit((v) => ({ ...v, [field.name]: `${typeof v[field.name] === "string" ? v[field.name] : ""}${action.ch}` }));
         return;
       case "backspace":
-        if (field !== undefined) setValues((v) => ({ ...v, [field.name]: String(v[field.name] ?? "").slice(0, -1) }));
+        if (field !== undefined) edit((v) => ({ ...v, [field.name]: String(v[field.name] ?? "").slice(0, -1) }));
+        return;
+      case "clear":
+        if (field !== undefined) edit((v) => ({ ...v, [field.name]: "" }));
+        return;
+      case "deleteWord":
+        if (field !== undefined) edit((v) => ({ ...v, [field.name]: deleteLastWord(String(v[field.name] ?? "")) }));
         return;
       default:
         return;
     }
-  });
+  };
+  const takesText = (): boolean => {
+    const kind = fields[readActive()]?.kind;
+    return kind !== undefined && kind !== "boolean" && kind !== "enum";
+  };
 
+  usePickerInput((ch, key, pasted) => {
+    if (answeredRef.current) return "closed";
+    if (pasted) return !armedRef.current || takesText() ? press(ch, key) : "for-message";
+    const typed = !key.ctrl && !key.meta && !key.tab && Array.from(ch).length > 1;
+    // Text in front of the first Tab was meant for the draft, and so was that Tab: only a leading one arms.
+    if (!typed || (!armedRef.current && !ch.startsWith("\t"))) return press(ch, key);
+    for (const part of ch.split(/(\t)/u)) {
+      if (part === "\t") press("", { ...key, tab: true });
+      else if (takesText()) { if (part.length > 0) press(part, key); }
+      else for (const one of part) press(one, key); // each space is a key of a yes/no or a choice
+    }
+  }, { breaksAreText: () => true });
+
+  const said = (text: string, color: string) => <Text color={color}>{text}</Text>;
+  const nameOf = (field: ElicitationField): string => `${consentText(field.title)}${field.required ? " (needed)" : ""}`;
+  /** Where the answers begin, behind the longest name; undefined where they need a row of their own. */
+  const widest = fields.reduce((most, field) => Math.max(most, cellWidth(nameOf(field))), 0) + 2;
+  const answersAt = widest <= inner / 2 ? widest : undefined;
+  const fieldRows = (field: ElicitationField, isMarked: boolean) => {
+    const takesLetters = field.kind === "string" || field.kind === "number" || field.kind === "integer";
+    const value = `${displayValue(field, values[field.name] ?? "")}${isMarked && takesLetters ? "▍" : ""}`;
+    const look = { theme, isMarked, hasKeys: armed };
+    if (answersAt === undefined)
+      return [
+        <ChoiceRow key="name" {...look} rows={cellRows(nameOf(field), inner - 2)} />,
+        ...cellRows(value, inner - 4).map((row, i) => <Row key={`value-${i}`} theme={theme} pieces={[{ at: 4, words: row, tone: isMarked ? "bright" : "muted" }]} />)
+      ];
+    const [first = "", ...rest] = cellRows(value, inner - answersAt);
+    return [
+      <ChoiceRow key="name" {...look} rows={[nameOf(field)]} more={first} moreAt={answersAt} />,
+      ...rest.map((row, i) => <Row key={`value-${i}`} theme={theme} pieces={[{ at: answersAt, words: row, tone: isMarked ? "bright" : "muted" }]} />)
+    ];
+  };
+  const { hasSurfaces } = roles;
   return (
-    <Box borderStyle="double" borderColor={theme.warn} backgroundColor={theme.panel} flexDirection="column" paddingX={1}>
-      <Text>
-        <Text bold color={theme.warn}>{`⚠ MCP server "${serverName}" needs your input`}</Text>
-        <Text color={theme.dim}>{" · queued · answerable via omega permissions"}</Text>
-      </Text>
-      {waitingCount > 0 ? <Text color={theme.dim}>{`${waitingCount} more waiting after this one`}</Text> : null}
-      {!armed ? (
-        <Text color={refused ? theme.warn : theme.muted}>
-          {refused
-            ? "you were typing, so Enter did not answer — press Tab to give this form the keys"
-            : "press Tab to answer · anything you type now stays in your draft"}
-        </Text>
-      ) : null}
+    <Box flexDirection="column" marginTop={1}>
+      <QuestionCard theme={theme} columns={columns} head={wrapWords(`The connector "${consentText(serverName, CONSENT_NAME_MAX)}" asks you`, inner)}>
+        {waitingCount > 0 ? said(`${waitingCount} more ${waitingCount === 1 ? "waits" : "wait"} behind this one`, roles.muted) : null}
+        {!armed
+          ? said(
+              refused
+                ? "You were typing, so Enter sent nothing. Press Down to answer."
+                : "Press Down to answer. What you type now stays in your message.",
+              refused ? roles.waits : roles.muted
+            )
+          : null}
+        {unread ? said("Nothing is sent yet: read it, then press Enter again.", roles.waits) : null}
 
-      <Box flexDirection="column" marginTop={1}>
-        {messageLines.map((line, i) => (
-          <Text key={i} color={theme.text}>{line.length > 0 ? line : " "}</Text>
-        ))}
-      </Box>
-
-      {fields.length === 0 ? (
-        <Box marginTop={1}>
-          <Text color={theme.muted}>{armed ? "no fields — enter to allow · ctrl-d to decline" : "no fields — tab, then enter to allow · ctrl-d to decline"}</Text>
+        <Box flexDirection="column" marginTop={!hasSurfaces || waitingCount > 0 || !armed || unread ? 1 : 0}>
+          {messageLines.map((line, i) => (
+            <Text key={i} color={roles.text}>{line.length > 0 ? line : " "}</Text>
+          ))}
         </Box>
-      ) : (
+
         <Box flexDirection="column" marginTop={1}>
-          {fields.map((field, i) => {
-            const focused = i === active;
-            const err = errorFor(field.name);
-            return (
-              <Box key={field.name} flexDirection="column">
-                <Text>
-                  <Text color={focused ? theme.warn : theme.muted}>{focused ? "› " : "  "}</Text>
-                  <Text color={focused ? theme.text : theme.muted} bold={focused}>{field.title}</Text>
-                  <Text color={theme.dim}>{field.required ? " *" : ""}</Text>
-                  <Text color={theme.dim}>{"  "}</Text>
-                  <Text color={focused ? theme.accent : theme.muted}>{displayValue(field, values[field.name] ?? "")}</Text>
-                  {focused && (field.kind === "string" || field.kind === "number" || field.kind === "integer") ? (
-                    <Text color={theme.accent}>{"▍"}</Text>
-                  ) : null}
-                </Text>
-                {focused && field.description !== undefined ? (
-                  <Text color={theme.dim}>{`    ${field.description}`}</Text>
-                ) : null}
-                {err !== undefined ? <Text color={theme.danger}>{`    ${err}`}</Text> : null}
-              </Box>
-            );
-          })}
+          {fields.length === 0
+            ? said("It wants a yes and nothing else.", roles.muted)
+            : fields.map((field, i) => {
+                const focused = i === active;
+                const err = errorFor(field.name);
+                return (
+                  <Box key={field.name} flexDirection="column">
+                    {fieldRows(field, focused)}
+                    {focused && field.description !== undefined ? said(`    ${printableName(field.description)}`, roles.dim) : null}
+                    {focused && armed && (field.kind === "boolean" || field.kind === "enum") ? said("    Right changes it", roles.muted) : null}
+                    {err !== undefined ? said(`    ${printableName(err)}`, roles.bad) : null}
+                  </Box>
+                );
+              })}
         </Box>
-      )}
 
-      <Box marginTop={1} flexDirection="column">
-        <Text color={theme.dim}>{"↑/↓ field · type to edit · ←/→ or space toggle · enter submit"}</Text>
-        <Text color={theme.dim}>{"esc/ctrl-c cancel · ctrl-d decline · this exchange is recorded in the permission queue"}</Text>
-      </Box>
+        <Box marginTop={1}>
+          <HintRow theme={theme} hints={[SEND_HINT]} />
+        </Box>
+      </QuestionCard>
     </Box>
   );
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { CONSENT_NAME_MAX, consentText, laidOutLine, printableName } from "../../../consent-text.js";

@@ -1,6 +1,7 @@
 import { loadWorkspaceLifecycleHooks } from "./lifecycle-hooks.js";
 import { ownField } from "../own-fields.js";
 import { DESIGNER_THEME_IDS } from "./tui/themes.js";
+import { SKILL_FILE_ROOTS, skillFileRootLabel } from "./skill-files.js";
 
 /** Live status of one configured or connected MCP server for TUI self-awareness. */
 export interface OmegaTuiSelfAwarenessMcpServer {
@@ -16,6 +17,8 @@ export interface OmegaTuiSelfAwarenessHooks {
   readonly events: readonly string[];
   /** Count of validation errors for entries the loader skipped while the valid hooks stay active. */
   readonly invalidEntries?: number;
+  /** Hooks that came into the project after the person's yes to it: they do not run until there is an answer about them. */
+  readonly waiting?: number;
 }
 
 /**
@@ -218,8 +221,10 @@ export function inspectTuiSelfAwarenessHooks(
   if (!loaded.ok && loaded.partial !== true) {
     return { status: "invalid", totalHooks: 0, events: [] };
   }
+  const waits = loaded.review?.waiting.length ?? 0;
+  const waiting = waits > 0 ? { waiting: waits } : {};
   if (loaded.totalHooks === 0 || loaded.hooksByEvent === undefined) {
-    return { status: "none", totalHooks: 0, events: [] };
+    return { status: "none", totalHooks: 0, events: [], ...waiting };
   }
   const events = [...loaded.hooksByEvent.entries()]
     .filter(([, hooks]) => hooks.length > 0)
@@ -229,6 +234,7 @@ export function inspectTuiSelfAwarenessHooks(
     totalHooks: loaded.totalHooks,
     events,
     ...(loaded.partial === true ? { invalidEntries: loaded.errors?.length ?? 0 } : {}),
+    ...waiting,
   };
 }
 
@@ -390,8 +396,10 @@ function formatHooksCompact(hooks: OmegaTuiSelfAwarenessHooks | undefined): stri
 
 function formatHooksDetailed(hooks: OmegaTuiSelfAwarenessHooks | undefined, hasHooksCmd: boolean): string {
   const cmdHint = hasHooksCmd ? " (`/hooks`)" : "";
+  const waits = hooks?.waiting ?? 0;
+  const waiting = waits > 0 ? `${waits} in \`.omega/hooks.json\` that came later and do not run until the person says yes to ${waits === 1 ? "it" : "them"} (\`/trust\`)` : "";
   if (hooks === undefined || hooks.status === "none") {
-    return `none configured in \`.omega/hooks.json\`${cmdHint}`;
+    return waiting !== "" ? `none active; ${waiting}${cmdHint}` : `none configured in \`.omega/hooks.json\`${cmdHint}`;
   }
   if (hooks.status === "untrusted") {
     return `withheld until workspace is trusted (\`/trust\`, \`.omega/hooks.json\`)${cmdHint}`;
@@ -402,7 +410,7 @@ function formatHooksDetailed(hooks: OmegaTuiSelfAwarenessHooks | undefined, hasH
   const skipped = hooks.invalidEntries !== undefined && hooks.invalidEntries > 0
     ? `; ${hooks.invalidEntries} validation error${hooks.invalidEntries === 1 ? "" : "s"}, those entries skipped`
     : "";
-  return `${hooks.totalHooks} active (${hooks.events.join(", ")}) from \`.omega/hooks.json\`${skipped}${cmdHint}`;
+  return `${hooks.totalHooks} active (${hooks.events.join(", ")}) from \`.omega/hooks.json\`${skipped}${waiting !== "" ? `; ${waiting}` : ""}${cmdHint}`;
 }
 
 function formatSkillsCompact(input: OmegaTuiSelfAwarenessInput): string {
@@ -634,7 +642,7 @@ export function renderOmegaTuiSelfAwareness(
     `- **Coding, Shell & Workspace:** ${activeCodingTools.length > 0 ? `mounted coding tools (${activeCodingTools.join(", ")})` : "workspace file, search, and shell tools"} with approval posture \`${input.permissionMode ?? "default"}\`; git diffs, undo/redo, and checkpoints${codingCmds.length > 0 ? `: ${codingCmds.join(" ")}` : ""}; \`!cmd\` runs governed quick-shell commands.${verifyDetail !== undefined ? ` **Verification & Rollback:** ${verifyDetail}.` : ""}`,
     `- **Slash Commands & Interactive Controls:** ${registered.size} registered command${registered.size === 1 ? "" : "s"} live in this session — controls: ${controlCmds.join(" ") || "/help"}; coding: ${codingCmds.join(" ") || "none"}; memory/plans: ${memoryPlanCmds.join(" ") || "none"}; teams: ${teamCmds.join(" ") || "none"}; integrations: ${integrationCmds.join(" ") || "none"}${extCmds.length > 0 ? `; workspace extensions: ${formatBoundedList(extCmds, 6)}` : ""}.${input.surface === "tui" ? " Shortcuts: `/` command menu, `@` attach file, `Ctrl+P` palette, `Ctrl+T` transcript pager, `Ctrl+S` steer running turn, `Esc` interrupt (`Esc Esc` edit last message), `Shift+Tab` cycle approval mode, `/keys` & `/keymap`." : ""}`,
     `- **Model, Themes & CLI Maintenance:** active model is \`${input.model ?? "session default"}\`; ${modelSwitchClause}; ${themeClause}; update the CLI with \`omega update\` (or \`omega update --check\`) and roll back an update with \`omega update rollback\`.`,
-    `- **Memory, Skills, Hooks & Plans:** memory=${memText};${trajectDetail !== undefined ? ` **TrajectDB:** ${trajectDetail};` : ""} instructions: ${instrText}; skills: ${formatSkillsDetailed(input, registered.has("/skills"))} (auto-discovered from \`.agents/skills\`, \`.omega/skills\`, \`~/.omega/skills\`); hooks: ${formatHooksDetailed(input.hooks, registered.has("/hooks"))}; planning & compaction${intersectCommands(registered, ["/plan", "/compact"]).length > 0 ? ` (${intersectCommands(registered, ["/plan", "/compact"]).join(", ")})` : ""}.`,
+    `- **Memory, Skills, Hooks & Plans:** memory=${memText};${trajectDetail !== undefined ? ` **TrajectDB:** ${trajectDetail};` : ""} instructions: ${instrText}; skills: ${formatSkillsDetailed(input, registered.has("/skills"))} (auto-discovered from ${SKILL_FILE_ROOTS.map(skillFileRootLabel).map((root) => `\`${root}\``).join(", ")}); hooks: ${formatHooksDetailed(input.hooks, registered.has("/hooks"))}; planning & compaction${intersectCommands(registered, ["/plan", "/compact"]).length > 0 ? ` (${intersectCommands(registered, ["/plan", "/compact"]).join(", ")})` : ""}.`,
     `- **Multi-Agent Subagents & Teams:** parallel background lanes, society teams, and task trees are ${teamDetail}${teamCmds.length > 0 ? `; commands: ${teamCmds.join(" ")}` : ""}.`,
     `- **MCP, Browser, Sandboxes & Deployments:** MCP: ${formatMcpDetailed(input, registered)}; sandbox: ${sandboxMode}${registered.has("/sandbox") ? " (`/sandbox`, `/permissions`)" : ""}; web search/fetch: ${formatWebSearchFetchDetailed(activeSet, deferredSet)}; browser: ${formatBrowserDetailed(input, activeSet, deferredSet, registered.has("/browser"))}; desktop/computer use: ${formatComputerUseDetailed(activeSet, deferredSet)}${evalAndDeployParts.length > 0 ? `; ${evalAndDeployParts.join("; ")}` : ""}.`,
     "- **Honesty Rule:** Answer capability, model, theme, and CLI usage questions directly and strictly from this live session state — do not search project files or guess commands for Omega's own features. Always distinguish what is mounted right now vs loadable on demand via `tool_search` vs unconfigured, trust-gated (`/trust`), or requiring approval. Never invent slash commands or claim unmounted tools/integrations are active.",

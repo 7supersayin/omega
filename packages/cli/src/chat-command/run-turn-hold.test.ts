@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SHOWN_BEFORE_CHECK } from "../chat/answer-check-wait.js";
+import { createRefusedAnswers, type RefusedAnswers } from "../chat/refused-answer.js";
+import { renderRefusedAnswer } from "../chat/turn-output.js";
 import {
   InMemoryTraceSink,
   OmegaRuntime,
@@ -11,6 +14,7 @@ import {
 } from "@omega/core";
 import { createChatActiveTurnActivity } from "../chat/active-turn-activity.js";
 import { emptyChatActiveTurnQueueSnapshot } from "../chat/active-turn-command-queue.js";
+import { holdAnswer } from "../chat/held-answer.js";
 import * as turnRuntime from "./run-turn.js";
 
 interface TurnTrace {
@@ -72,7 +76,7 @@ describe("held-stream turn activity", () => {
     const controller = new AbortController(), model = vi.fn();
     const turn = await turnRuntime.runChatCommandTurnRuntime({
       ...options, ...capture(80, true), json: true, controller,
-      eventStream: { beginAttempt: vi.fn(), trace: vi.fn(), model, close: vi.fn() },
+      eventStream: { beginAttempt: vi.fn(), retried: vi.fn(), askedAgain: vi.fn(), trace: vi.fn(), model, heldBack: vi.fn(), close: vi.fn() },
       run: async hooks => {
         hooks.onTraceEvent(traceEvent("trace", "run", "run.started", {}));
         hooks.onModelStreamEvent({ kind: "model.stream.delta", content: "private draft" },
@@ -86,7 +90,7 @@ describe("held-stream turn activity", () => {
   });
 
   it("does not project late callbacks from a failed attempt sharing the retry's run ID", async () => {
-    const eventStream = { beginAttempt: vi.fn(), trace: vi.fn(), model: vi.fn(), close: vi.fn() };
+    const eventStream = { beginAttempt: vi.fn(), retried: vi.fn(), askedAgain: vi.fn(), trace: vi.fn(), model: vi.fn(), heldBack: vi.fn(), close: vi.fn() };
     let first: turnRuntime.ChatCommandTurnRuntimeHooks | undefined;
     const context = { runId: "run", streaming: true };
     const turn = await turnRuntime.runChatCommandTurnRuntime({
@@ -194,7 +198,7 @@ describe("held-stream turn activity", () => {
         expect(line.length).toBeLessThanOrEqual(columns);
         expect(line).toContain("Ctrl-C, /stop, or /cancel to interrupt");
       }
-      expect(out.text().match(/Check objected; starting a repair round\./g)).toHaveLength(1);
+      expect(out.text().match(/Checking the answer once more\./g)).toHaveLength(1);
       const waitingAt = out.text().indexOf("[queued] turn 1 queued: waiting for model");
       expect(waitingAt).toBeGreaterThanOrEqual(0);
       expect(out.text().indexOf("[running] turn 1 thinking")).toBeGreaterThan(waitingAt);
@@ -203,6 +207,186 @@ describe("held-stream turn activity", () => {
       checkRelease.forEach((gate) => gate.resolve());
       await running;
       out.activity.stop();
+    }
+  });
+
+  it.each([
+    { how: "was cut and other words come", reason: "output_truncation", tries: ["Made 3 files, and", "Made 3 files."], goesOn: true },
+    { how: "was cut and the same words come, twice", reason: "output_truncation", tries: ["Made 3 files, and", "Made 3 files, and", "Made 3 files, and"], goesOn: true },
+    { how: "named a file that is not there", reason: "completion_contract_unmet", tries: ["See a.html.", "I have made a.html now."], goesOn: true },
+    { how: "was refused, which has a line of its own", reason: "adversarial_verify_refuted", tries: ["Made 3 files.", "Made 4 files."], goesOn: false },
+  ])("an answer that stands there before its check and $how: each once, on rows of their own", async ({ reason, tries, goesOn }) => {
+    const out = capture(180);
+    const refusedAnswers = createRefusedAnswers(() => undefined);
+    const turn = await turnRuntime.runChatCommandTurnRuntime({
+      ...options, ...out, json: false, controller: new AbortController(), refusedAnswers,
+      run: async (hooks) => {
+        const context = { runId: "run", streaming: true, provisional: true };
+        hooks.onTraceEvent(traceEvent("trace", "run", "run.started", {}));
+        for (const [index, content] of tries.entries()) {
+          hooks.onTraceEvent(traceEvent("trace", "run", "model.requested", { turn: index }));
+          hooks.onModelStreamEvent({ kind: "model.stream.started" }, context);
+          hooks.onModelStreamEvent({ kind: "model.stream.delta", content }, context);
+          hooks.onModelStreamEvent({ kind: "model.stream.completed", response: { content } }, context);
+          if (index < tries.length - 1) hooks.onModelStreamEvent({ kind: "model.stream.retracted", metadata: { reason, verdict: "x" } }, context);
+        }
+        return result;
+      },
+    });
+    out.activity.stop();
+    const text = out.text(), last = tries.at(-1)!, isSame = last === tries[0];
+    expect(text.split(tries[0]!), "the first, once").toHaveLength(tries[0] !== last && last.startsWith(tries[0]!) ? 3 : 2);
+    expect(text).not.toMatch(/↻|goes on|went on/u);
+    if (!isSame && goesOn) {
+      const rows = text.split("\n");
+      const first = rows.findIndex((row) => row.includes(tries[0]!));
+      const next = rows.findIndex((row, index) => index > first && row.includes(last));
+      expect(next, "a row of its own").toBeGreaterThan(first);
+      expect(rows[next - 1], "behind an empty one").toBe("");
+    }
+    expect(refusedAnswers.isPrinted(last), "the end of the turn does not print it again").toBe(true);
+    const told = refusedAnswers.takeRows().map(({ content }) => String(content).split("\n\n")[0]);
+    expect(told, "the next message knows what stands there").toEqual(goesOn ? [tries[0]] : []);
+    expect(turn.streamed).toBe(isSame ? "" : last);
+  });
+
+  it("a one-shot without a person gets the same bytes as ever when its answer is sent back", async () => {
+    const out = capture(180, true);
+    const turn = await turnRuntime.runChatCommandTurnRuntime({
+      ...options, ...out, json: false, controller: new AbortController(),
+      run: async (hooks) => {
+        hooks.onTraceEvent(traceEvent("trace", "run", "run.started", {}));
+        const context = { runId: "run", streaming: true, provisional: true };
+        for (const content of ["Run ./test to see them.", "nothing more"]) {
+          hooks.onModelStreamEvent({ kind: "model.stream.started" }, context);
+          hooks.onModelStreamEvent({ kind: "model.stream.delta", content }, context);
+          hooks.onModelStreamEvent({ kind: "model.stream.completed", response: { content } }, context);
+        }
+        return result;
+      },
+    });
+    expect(out.text()).toContain("Run ./test to see them.nothing more");
+    expect(turn.streamed).toBe("Run ./test to see them.nothing more");
+  });
+
+  it("prints an answer while it is written when its check comes afterwards, and never a second time", async () => {
+    const three = "Made 3 files.", four = "Made 4 files.";
+    for (const course of [[three, four], [three, three], [three, three, four], [three, four, three, four]]) {
+      const out = capture(180);
+      const refusedAnswers: RefusedAnswers = createRefusedAnswers((refused) =>
+        renderRefusedAnswer(out.io, refused, false, refusedAnswers.isPrinted(refused.answer)));
+      const answers = [...course];
+      let duringCheck = "";
+      let checks = 0;
+      const trace = traceAdapter(new InMemoryTraceSink());
+      const runtime = new OmegaRuntime({
+        autoTracing: false, trace,
+        providers: new ProviderRegistry().register({
+          id: "live-fixture",
+          supports: ["text"],
+          generate: async () => ({ content: "unused" }),
+          async *stream(): AsyncIterable<ModelStreamEvent> {
+            const content = answers.shift()!;
+            yield { kind: "model.stream.started" };
+            for (const part of content.split(/(?= )/u)) yield { kind: "model.stream.delta", content: part };
+            yield { kind: "model.stream.completed", response: { content } };
+          },
+        }),
+        adversarialVerify: {
+          maxRetries: course.length - 1,
+          exhaustion: "deliver_refuted",
+          verifier: { verify: async ({ claimedSolution }) => {
+            checks += 1;
+            if (checks === course.length) return { protocol: OMEGA_ADVERSARIAL_VERIFY_PROTOCOL, verdict: "likely_correct" as const, accept: true };
+            if (checks === 1) duringCheck = out.text();
+            refusedAnswers.refused({ answer: claimedSolution, flaw: "one is missing" });
+            return { protocol: OMEGA_ADVERSARIAL_VERIFY_PROTOCOL, verdict: "likely_wrong" as const, accept: false, refutation: "one is missing" };
+          } },
+        },
+      });
+      const turn = await turnRuntime.runChatCommandTurnRuntime({
+        ...options, ...out, json: false, controller: new AbortController(), refusedAnswers,
+        run: (hooks) => trace.run(hooks.onTraceEvent, () => runtime.run(
+          { id: "agent", name: "Fixture", model: "live-fixture", instructions: "Answer.", tools: [] },
+          { input: "make files", sessionId: "session" },
+          { ...hooks, ...SHOWN_BEFORE_CHECK },
+        )),
+      });
+      out.activity.stop();
+      expect(turn.runError).toBeUndefined();
+      expect(checks).toBe(course.length);
+      expect(duringCheck, "the answer stands there before its check is over").toContain("Made 3 files.\n");
+      // Each answer once, with what was found below it. One that is the same as the one above it is not printed again.
+      const last = course.at(-1)!, isOther = (answer: string, at: number) => answer !== course[at - 1];
+      const found = "A second look sees this differently: one is missing.";
+      const expected = course.flatMap((answer, at) => (!isOther(answer, at) ? [] : at === course.length - 1 ? [answer] : [answer, found]));
+      expect(out.text().match(/Made \d files\.|A second look sees this differently: one is missing\./gu), course.join(" ")).toEqual(expected);
+      const isSame = !isOther(last, course.length - 1);
+      expect(refusedAnswers.onScreen(), "Omega stays with it only when it is this one").toBe(course.at(-2));
+      expect(refusedAnswers.isPrinted(last), "the end of the turn prints it only when nobody has").toBe(!isSame);
+      expect(turn.streamed).toBe(isSame ? "" : last);
+    }
+  });
+
+  it("shows a refused answer before the repair round, in place of the line that says another check follows", async () => {
+    for (const isShown of [true, false]) {
+      const out = capture(180);
+      const seen: unknown[] = [];
+      await turnRuntime.runChatCommandTurnRuntime({
+        ...options, ...out, json: false, controller: new AbortController(),
+        refusedAnswers: { newTurn: () => undefined, onScreen: () => undefined, printed: () => undefined, wentOn: () => undefined, observe: (event) => { seen.push(event.data); return isShown; } },
+        run: async (hooks) => {
+          const event = (kind: string, data: object) => hooks.onTraceEvent({ kind, runId: "r", traceId: "t", data } as never);
+          event("model.adversarial_verify.refuted", { turn: 0, exhausted: false, refutation: "no" });
+          event("model.requested", { turn: 1 });
+          event("model.adversarial_verify.refuted", { turn: 1, exhausted: true, refutation: "no" });
+          return result;
+        },
+      });
+      out.activity.stop();
+      expect(seen).toEqual([{ turn: 0, exhausted: false, refutation: "no" }]);
+      expect(out.text().includes("Checking the answer once more.")).toBe(!isShown);
+    }
+  });
+
+  it("does not write a last answer that is the refused one above it, and writes any other one", async () => {
+    for (const [end, printed] of [["ne.", ""], ["ne!", "Done!"]] as const) {
+      const refusedAnswers = createRefusedAnswers(() => undefined);
+      const out = capture(180);
+      const turn = await turnRuntime.runChatCommandTurnRuntime({
+        ...options, ...out, json: false, controller: new AbortController(), refusedAnswers,
+        run: async (hooks) => {
+          refusedAnswers.refused({ answer: "Done.", flaw: "no" });
+          hooks.onTraceEvent({ kind: "model.adversarial_verify.refuted", runId: "r", traceId: "t", data: { turn: 0, exhausted: false, refutation: "no" } } as never);
+          hooks.onModelStreamEvent({ kind: "model.stream.started" });
+          for (const content of ["Do", end]) hooks.onModelStreamEvent({ kind: "model.stream.delta", content });
+          hooks.onModelStreamEvent({ kind: "model.stream.completed" });
+          return result;
+        },
+      });
+      out.activity.stop();
+      expect(turn.streamed).toBe(printed);
+      expect(out.text().includes("Do")).toBe(printed !== "");
+    }
+  });
+
+  it("shows the same refused answer again in the next turn", async () => {
+    const shown: string[] = [];
+    const refusedAnswers = createRefusedAnswers(({ answer }) => { shown.push(answer); });
+    for (const turn of [1, 2]) {
+      const out = capture(180);
+      await turnRuntime.runChatCommandTurnRuntime({
+        ...options, ...out, json: false, controller: new AbortController(), refusedAnswers,
+        run: async (hooks) => {
+          for (const round of [0, 1]) {
+            refusedAnswers.refused({ answer: "Done.", flaw: "no" });
+            hooks.onTraceEvent({ kind: "model.adversarial_verify.refuted", runId: "r", traceId: "t", data: { turn: round, exhausted: false, refutation: "no" } } as never);
+          }
+          return result;
+        },
+      });
+      out.activity.stop();
+      expect(shown).toHaveLength(turn);
     }
   });
 
@@ -244,6 +428,34 @@ describe("held-stream turn activity", () => {
         },
       });
       expect(completed.runError).toBeUndefined();
+    } finally { out.activity.stop(); }
+  });
+
+  it.each([
+    { how: "a reply that stalled", metadata: { code: "MODEL_STREAM_STALLED", status: "sent again" }, printed: "First. Last." },
+    { how: "a reply the runtime changed", metadata: { reason: "canonical_response_changed", verdict: "replaced" }, printed: "First. Draft. Last." },
+    { how: "a reply that wrote it all again", metadata: { reason: "output_truncation", verdict: "replaced" }, printed: "Draft. Last." },
+  ])("keeps the right text of a held answer after $how is withdrawn", async ({ metadata, printed }) => {
+    const out = capture();
+    const held = holdAnswer(out.io);
+    try {
+      const completed = await turnRuntime.runChatCommandTurnRuntime({
+        ...options, ...out, io: held.io, held, json: false, controller: new AbortController(),
+        run: async (hooks) => {
+          const say = (content: string) => hooks.onModelStreamEvent({ kind: "model.stream.delta", content }, { runId: "run" });
+          hooks.onTraceEvent(traceEvent("trace", "run", "model.requested", { turn: 0 }));
+          say("First. ");
+          hooks.onTraceEvent(traceEvent("trace", "run", "model.requested", { turn: 1 }));
+          say("Draft. ");
+          hooks.onModelStreamEvent({ kind: "model.stream.retracted", metadata }, { runId: "run" });
+          say("Last.");
+          return result;
+        },
+      });
+      expect(completed.runError).toBeUndefined();
+      const before = out.text();
+      held.accept();
+      expect(out.text().slice(before.length)).toBe(printed);
     } finally { out.activity.stop(); }
   });
 

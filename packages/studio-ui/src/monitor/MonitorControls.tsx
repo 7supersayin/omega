@@ -100,7 +100,7 @@ export function MonitorControls({ query, onChange, now, busy, narrow = false, sp
   };
   const input: CSSProperties = {
     minHeight: height, boxSizing: "border-box", width: "100%", minWidth: 0, padding: "0 10px",
-    border: "1px solid var(--border)", borderRadius: "var(--radius)", backgroundColor: "var(--surface)", fontSize: 13
+    border: "1px solid var(--border)", borderRadius: "var(--radius)", backgroundColor: "var(--surface-2)", fontSize: 13
   };
   const invalid = (field: Field) => draft.message?.field === field;
   const described = (field: Field) => invalid(field) ? MESSAGE_ID : undefined;
@@ -120,7 +120,7 @@ export function MonitorControls({ query, onChange, now, busy, narrow = false, sp
             <RadioButtons labelId="monitor-range-label" testId="monitor-range" items={MONITOR_RANGES} checked={range?.id}
               choose={(id) => ask(monitorPresetQuery(query, id, at))} height={height}>
               {range === undefined && <span data-testid="monitor-range-custom" style={{ minHeight: height, display: "inline-flex", alignItems: "center", padding: "0 10px", boxSizing: "border-box",
-                background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 4, fontSize: 13, fontWeight: 500, color: "var(--text)", boxShadow: "var(--ds-shadow-raised)" }}>Custom</span>}
+                fontSize: 13, fontWeight: 600, color: "var(--bright)" }}>Custom</span>}
             </RadioButtons>
           </Labelled>
           <Labelled label={`From (${fieldClock})`} narrow={narrow} wide>
@@ -154,7 +154,7 @@ export function MonitorControls({ query, onChange, now, busy, narrow = false, sp
           )}
         </div>
       </div>
-      {localWindowNote !== undefined && <p data-testid="monitor-local-days" className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>{localWindowNote}</p>}
+      {localWindowNote !== undefined && <p data-testid="monitor-local-days" className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>{localWindowNote}</p>}
     </div>
   );
 }

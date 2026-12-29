@@ -1,6 +1,6 @@
 import { isAuthUserFieldName } from "./sensitive-field-names.js";
 import { createHash } from "node:crypto";
-import { redactFindings, scanSecretsAndPii, type GuardFinding } from "@omega/memory/guards";
+import { redactFindings, SECRET_AND_PII_DETECTORS, type GuardFinding } from "@omega/memory/guards"; import { ANY_KEY, KEY_BEHIND_A_WORD, KEY_START, KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
 import type { JsonObject, JsonValue } from "./types.js";
 
 /**
@@ -53,7 +53,7 @@ const SECRET_VALUE_SHAPES: readonly SecretValueShape[] = Object.freeze([
   // PEM private-key block, whole.
   { shape: "private-key", pattern: /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z ]+ )?PRIVATE KEY-----/ },
   // OpenAI / Anthropic style keys: sk-..., sk-proj-..., sk-ant-... (`secretValueShape` names an `sk-ant-` match anthropic-key).
-  { shape: "openai-key", pattern: /\bsk-(?:[A-Za-z0-9]+-)*[A-Za-z0-9_]{20,}\b/ },
+  { shape: "openai-key", pattern: /\bsk-(?<!\bsk-(?:[A-Za-z0-9]+-)*?sk-)(?:[A-Za-z0-9]+-)*[A-Za-z0-9_]{20,}\b/ },
   // GitHub tokens: ghp_, gho_, ghu_, ghs_, ghr_, and fine-grained github_pat_.
   { shape: "github-token", pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/ },
   // Stripe live and restricted keys and webhook secrets.
@@ -63,7 +63,7 @@ const SECRET_VALUE_SHAPES: readonly SecretValueShape[] = Object.freeze([
   // Hugging Face, Slack and Google API keys.
   { shape: "huggingface-token", pattern: /\bhf_[A-Za-z0-9]{30,}\b/ },
   { shape: "slack-token", pattern: /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/ },
-  { shape: "google-api-key", pattern: /\bAIza[0-9A-Za-z_-]{35}\b/ },
+  { shape: "google-api-key", pattern: /\bAIza[0-9A-Za-z_-]{35}(?:\b|(?![A-Za-z0-9]))/ },
   // Keys of vendors Omega routes or integrates, by their documented prefixes: Groq, xAI, Fireworks (a body that is
   // not all lowercase, so a `fw_` identifier survives), Together, a Bedrock API key (bearer), Tavily, Pinecone,
   // E2B and Daytona. Unprefixed keys (Cohere, Brave, LiveKit) have no shape: pass their values instead.
@@ -77,16 +77,17 @@ const SECRET_VALUE_SHAPES: readonly SecretValueShape[] = Object.freeze([
   { shape: "e2b-key", pattern: /\be2b_[a-f0-9]{20,}\b/ },
   { shape: "daytona-key", pattern: /\bdtn_[a-f0-9]{20,}\b/ },
   // JSON Web Tokens: three base64url segments, the first two starting with an encoded `{"`.
-  { shape: "json-web-token", pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/ }
+  { shape: "json-web-token", pattern: /\beyJ(?<!\beyJ[A-Za-z0-9_-]*?eyJ)[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/ }
 ]);
 
 /**
- * Token shapes masked inside any string value, whatever its key: the patterns of the named shape table.
+ * Token shapes masked inside any string value, whatever its key: the patterns of the named shape table, and of the keys that are
+ * known by their beginning (secret-key-starts.ts).
  *
  * The list is frozen and its patterns are not global, so `pattern.test(text)` is stateless and safe
  * to call from your own code; `redactSecretValuesInText` builds its own global copies.
  */
-export const SECRET_VALUE_PATTERNS: readonly RegExp[] = Object.freeze(SECRET_VALUE_SHAPES.map(({ pattern }) => pattern));
+export const SECRET_VALUE_PATTERNS: readonly RegExp[] = Object.freeze([...SECRET_VALUE_SHAPES.map(({ pattern }) => pattern), ...KEY_STARTS.map(({ pattern }) => new RegExp(pattern))]);
 
 /**
  * The class of the first token shape in `text`, or undefined when none matches. Each class is a bounded provider pattern (a prefix
@@ -98,17 +99,18 @@ export const SECRET_VALUE_PATTERNS: readonly RegExp[] = Object.freeze(SECRET_VAL
  */
 export function secretValueShape(text: string): SecretShapeClass | undefined {
   for (const { shape, pattern } of SECRET_VALUE_SHAPES) {
-    const match = regExpExec(pattern, text);
+    const match = regExpExec(pattern, searchedPart(text, pattern));
     if (match === null) continue;
     return shape === "openai-key" && match[0].startsWith("sk-ant-") ? "anthropic-key" : shape;
   }
-  return undefined;
+  return KEY_STARTS.find(({ start, pattern, shape }) => shape !== undefined && text.includes(start) && regExpExec(new RegExp(pattern), text) !== null)?.shape as SecretShapeClass | undefined;
 }
 
 /** Global copies of `SECRET_VALUE_PATTERNS` for `String.replace`, which resets their `lastIndex`. */
-const GLOBAL_SECRET_VALUE_PATTERNS: readonly RegExp[] = SECRET_VALUE_PATTERNS.map(
-  (pattern) => new RegExp(pattern.source, `${pattern.flags}g`)
+const GLOBAL_SECRET_VALUE_PATTERNS: readonly RegExp[] = SECRET_VALUE_SHAPES.map(
+  ({ pattern }) => new RegExp(pattern.source, `${pattern.flags}g`)
 );
+const GLOBAL_KEY_STARTS = KEY_STARTS.map(({ start, pattern }) => ({ start, pattern: new RegExp(pattern, "g") }));
 
 /**
  * Replace every {@link SECRET_VALUE_PATTERNS} match in a string with the redaction marker.
@@ -118,9 +120,27 @@ const GLOBAL_SECRET_VALUE_PATTERNS: readonly RegExp[] = SECRET_VALUE_PATTERNS.ma
  * @returns The text with each token masked, or the same text when nothing matched.
  */
 export function redactSecretValuesInText(text: string, mode: SecretRedactionMode = "placeholder"): string {
+  const out = redactKeys(redactWholeKeys(text, WHOLE_KEYS, mode), mode);
+  const signs = regExpMatchAll(out, WRITTEN_SIGN);
+  if (signs.length === 0) return redactKeysBehindWords(out, mode);
+  // Read once more from each key on: there it stands at the beginning of a word.
+  let read = "", from = 0;
+  for (const sign of signs) {
+    const end = sign.index + sign[0].length;
+    read += redactKeys(out.slice(from, end), mode);
+    from = end;
+  }
+  return redactKeysBehindWords(read + redactKeys(out.slice(from), mode), mode);
+}
+
+function redactKeys(text: string, mode: SecretRedactionMode): string {
   let out = text;
+  const starts = new Set(regExpMatchAll(out, KEY_START).map(([start]) => start));
+  if (starts.size > 0) for (const { start, pattern } of GLOBAL_KEY_STARTS) {
+    if (starts.has(start)) out = replaceSecretShape(out, pattern, (match) => redactedSecretMarker(match, mode));
+  }
   for (const pattern of GLOBAL_SECRET_VALUE_PATTERNS) {
-    out = regExpReplace(out, pattern, (match) => redactedSecretMarker(match, mode));
+    out = replaceSecretShape(out, pattern, (match) => redactedSecretMarker(match, mode));
   }
   return out;
 }
@@ -162,7 +182,7 @@ export function isSensitiveSecretFieldName(
     || normalized === "authorization"
     || normalized === "proxyauthorization"
     || normalized === "cookie"
-    || normalized === "setcookie";
+    || normalized === "setcookie" || normalized === "cookies" || isKeyMaterialName(normalized);
 }
 
 /**
@@ -199,7 +219,7 @@ export function redactedSecretMarker(value: JsonValue, mode: SecretRedactionMode
  * destroy public structure that merely shares a name with a secret. An A2A agent
  * card declares `securitySchemes: { apiKey: { type, name, in } }` — the scheme is
  * named `apiKey` and carries no secret at all. Walking into it redacts a nested
- * `password` while leaving the declaration readable.
+ * `password` while leaving the declaration readable. A yes, a no and a count of tokens stay too.
  */
 export function redactSecretsInJsonValue(
   value: JsonValue,
@@ -212,6 +232,7 @@ export function redactSecretsInJsonValue(
   // The decoded auth user is personal data as a whole: its subtree is withheld, containers included.
   if (key !== undefined && isAuthUserFieldName(key)) return REDACTED_PLACEHOLDER;
   if (key !== undefined && isSensitiveSecretFieldName(key, additional) && isScalarLeaf(normalized)) {
+    if (holdsNoSecret(key, normalized, additional)) return normalized;
     return redactedSecretMarker(normalized, mode);
   }
   if (Array.isArray(normalized)) {
@@ -266,12 +287,27 @@ export function redactSecretsForRendering<T>(value: T, options: SecretRedactionO
   return redactSecretsInJsonValue(value as unknown as JsonValue, options) as unknown as T;
 }
 
+/**
+ * The plain form of names seen before. A chat asks about every variable of its environment several times for each message,
+ * and about the same few fields in every record that it writes.
+ */
+const plainNames = new Map<string, string>();
+const PLAIN_NAMES_KEPT = 2_000;
+const LONGEST_NAME_KEPT = 64;
+
 function normalizeFieldName(key: string): string {
-  return regExpReplace(key, /[-_\s]/g, "").toLowerCase();
+  const known = plainNames.get(key);
+  if (known !== undefined) return known;
+  const plain = regExpReplace(key, /[-_\s]/g, "").toLowerCase();
+  if (key.length <= LONGEST_NAME_KEPT) {
+    if (plainNames.size >= PLAIN_NAMES_KEPT) plainNames.clear();
+    plainNames.set(key, plain);
+  }
+  return plain;
 }
 
 /** Credentials inside a URL (`scheme://user:pass@host`); {@link redactSecretsInText} applies it with {@link redactUrlUserinfo}. */
-const URL_USERINFO_RULE = /([a-z][a-z0-9+.-]*:\/\/)([^/@\s]+)@/gi;
+const URL_USERINFO_RULE = /([a-z](?<![a-z][a-z0-9+.-]*?[a-z])[a-z0-9+.-]*:\/\/)([^/@\s]+)@/gi;
 
 // Created on first use, not while this module evaluates: the own-fields import is at the end of this file
 // (scripts/check-late-imports.mjs). Each tester is still made once, from the methods own-fields captured at load.
@@ -299,7 +335,7 @@ function redactUrlUserinfo(text: string): string {
     if (start === colon) continue;
     let end = colon + 3;
     while (end < text.length && text[end] !== "/" && text[end] !== "@" && !isWhitespace(text[end]!)) end += 1;
-    if (end === colon + 3 || text[end] !== "@") continue;
+    if (end === colon + 3 || text[end] !== "@" || isPlainUserinfo(text.slice(start, colon), text.slice(colon + 3, end))) continue;
     out += `${text.slice(kept, colon + 3)}${REDACTED_PLACEHOLDER}@`;
     kept = end + 1;
     colon = end;
@@ -314,7 +350,7 @@ function redactUrlUserinfo(text: string): string {
  */
 export const SECRET_TEXT_REDACTION_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [URL_USERINFO_RULE, `$1${REDACTED_PLACEHOLDER}@`],
-  [/(Authorization:\s*)(Bearer|Basic)\s+\S+/gi, `$1$2 ${REDACTED_PLACEHOLDER}`],
+  [/(Authorization:\s*)(Bearer|Basic)\s+["']?[^\s"'`\\]+/gi, `$1$2 ${REDACTED_PLACEHOLDER}`],
   [/(\bBearer\s+)[A-Za-z0-9._~+/-]{16,}=*/g, `$1${REDACTED_PLACEHOLDER}`],
   [/((?:api[_-]?key|secret|token|password|passwd|access[_-]?key)=)[^&\s"']+/gi, `$1${REDACTED_PLACEHOLDER}`],
   // A bare `key=` only as a URL query parameter (Google's `?key=AIza…`), so `key=value` in prose survives.
@@ -408,9 +444,18 @@ export interface SecretTextRedactionOptions {
 /**
  * Redacts secrets inside free text: every exact value in `options.values`, then every shape in
  * {@link SECRET_TEXT_REDACTION_RULES}; last, any run of a private-key body found in the input that is still in the
- * result. Returns a new string; the input is unchanged.
+ * result. Returns a new string; the input is unchanged. A value that only stands for a secret stays: a variable, a
+ * placeholder such as `your-key-here`, a type or a look-up in code (secret-text-values.ts).
  */
 export function redactSecretsInText(text: string, options: SecretTextRedactionOptions = {}): string {
+  const rules = (part: string): string => redactByRules(part, options);
+  return isOnCard(options) ? rules(text) : withWholeValues(text, REDACTED_PLACEHOLDER, rules);
+}
+
+/** A card for a yes, where the person has to see all that the line does (shown-secrets.ts of cli). */
+const isOnCard = (options: object): boolean => ownField(options as { readonly onCard?: unknown }, "onCard") === true;
+
+function redactByRules(text: string, options: SecretTextRedactionOptions): string {
   let out = text;
   const values = [...new Set(ownField(options, "values") ?? [])]
     .filter((value) => value.length >= 8)
@@ -419,28 +464,32 @@ export function redactSecretsInText(text: string, options: SecretTextRedactionOp
     out = replaceLiteralSecret(out, value); // no String-separator Symbol.split/replace dispatch
   }
   for (const [pattern, replacement] of SECRET_TEXT_REDACTION_RULES) {
-    out = pattern === URL_USERINFO_RULE ? redactUrlUserinfo(out) : regExpReplace(out, pattern, replacement);
+    if (pattern === FIRST_KEY_RULE) out = redactWholeKeys(out, WHOLE_KEYS_IN_TEXT, "placeholder"); // A rule that keeps a name in front of the value keeps a value that only stands for the secret, too.
+    out = pattern === URL_USERINFO_RULE ? redactUrlUserinfo(out) : replaceSecretShape(out, pattern, replacement.startsWith("$1") ? maskNamedValue : replacement);
   }
   // The shared token shapes (JWT, Slack, ASIA session keys, fine-grained GitHub tokens) the rules above lack.
   out = redactSecretValuesInText(out);
   // Unprefixed credentials next to a secret-like name (`"client_secret": "..."`, `aws_secret_access_key = ...`),
   // and on a command line, after the name or flag and a space (`aws_secret_access_key <value>`, `--password <value>`).
   const named = [
-    ...scanSecretsAndPii(out).filter((finding) => finding.detector === "secret.assigned-value"),
+    ...assignedValueFindings(out),
     ...commandLineSecretFindings(out)
   ];
   if (named.length > 0) {
     const byStart = new Map(named.flatMap((finding) => (finding.span === undefined ? [] : [[finding.span.start, finding] as const])));
     out = redactFindings(out, [...byStart.values()]);
   }
+  out = maskPlacedSecrets(out, REDACTED_PLACEHOLDER);
   // passphrase= runs LAST: everything the rules above mask (a PEM block, a generated value
   // after a name, a --password argument) is masked before it, so a passphrase value read too far can only mask more,
   // never hide a credential from those rules.
-  out = regExpReplace(out, PASSPHRASE_ASSIGNMENT, `$1${REDACTED_PLACEHOLDER}`);
+  out = regExpReplace(out, PASSPHRASE_ASSIGNMENT, maskNamedValue);
   // A private key the steps above leave visible (a name rule took its BEGIN line, a known
   // value overlapped it, or it has no END line) is masked by its body, found in the INPUT. This step only replaces
   // text, so it never unmasks what the steps above masked.
-  return sweepPrivateKeyBodies(out, privateKeyBodyWindows(text));
+  out = sweepPrivateKeyBodies(out, privateKeyBodyWindows(text));
+  // Last of all: a value goes whole.
+  return isOnCard(options) ? out : maskAroundMarks(out);
 }
 
 /**
@@ -448,7 +497,7 @@ export function redactSecretsInText(text: string, options: SecretTextRedactionOp
  * a value that is itself a name is scanned again) a value: the command-line form of an assignment.
  */
 const COMMAND_LINE_SECRET = new RegExp(
-  String.raw`(?<![A-Za-z0-9_.-])(-{0,2}[A-Za-z0-9_.-]*(?:secret|passw(?:or)?d|passwd|pwd|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|credential|tokens?(?![a-z])|_tokens?)[A-Za-z0-9_.-]*)([ \t]+)` +
+  String.raw`(?<![A-Za-z0-9_.-])(-{0,2}[A-Za-z0-9_.-]{0,128}(?:secret|passw(?:or)?d|passwd|pwd|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|credential|tokens?(?![a-z])|_tokens?)[A-Za-z0-9_.-]{0,128})([ \t]+)` +
     String.raw`(?=(["']?)([A-Za-z0-9+/_.~!@#$%^&*-]{8,}={0,2})\3(?![A-Za-z0-9+/_.~!@#$%^&*=-]))`,
   "gi"
 );
@@ -464,7 +513,7 @@ function commandLineSecretFindings(text: string): GuardFinding[] {
     const [whole, name, , quote, value] = match;
     if (match.index === undefined || name === undefined || value === undefined) continue;
     const asAssignment = `${regExpReplace(name, /^-+/, "")}=${value}`;
-    if (!scanSecretsAndPii(asAssignment).some((finding) => finding.detector === "secret.assigned-value")) continue;
+    if (assignedValueFindings(asAssignment).length === 0) continue;
     const start = match.index + whole.length + (quote ?? "").length;
     findings.push({ detector: "secret.assigned-value", class: "secret", span: { start, end: start + value.length }, redactedPreview: `…(${value.length} chars)` });
   }
@@ -473,11 +522,14 @@ function commandLineSecretFindings(text: string): GuardFinding[] {
 
 // Through the RegExp.prototype methods captured at load (no-proto-reads regexp-decision). Imported last so the
 // cited lines above keep their numbers.
-import { regExpExec, regExpMatchAll, regExpReplace, regExpTester } from "./own-fields.js";
+import { regExpExec, regExpMatchAll, regExpReplace, regExpTester } from "./own-fields.js"; import { replaceSecretShape, searchedPart } from "./private-key-blocks.js";
 
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { ownField } from "./own-fields.js";
+import { isPlainUserinfo, maskAroundMarks, maskPlacedSecrets, maskValue, withWholeValues } from "./secret-text-values.js";
+
+const maskNamedValue = (match: string): string => maskValue(match, REDACTED_PLACEHOLDER);
 
 const literalApply = Reflect.apply;
 const literalIndexOf = String.prototype.indexOf;
@@ -493,4 +545,79 @@ function replaceLiteralSecret(text: string, value: string): string {
     kept = at + value.length;
   }
   return kept === 0 ? text : out + (literalApply(literalSlice, text, [kept]) as string);
+}
+
+let keyMaterialTest: ((value: string) => boolean) | undefined;
+/**
+ * Key material named by its use, on a normalized name: `privateKey`, `signing_key`, `ENCRYPTION_KEY`, `hmacKeyHex`. The
+ * name ends at the key or its encoding, so a name that only points at a key (`publicKey`, `privateKeyId`,
+ * `signingKeyPath`, `accessKeyId`) stays readable. Added at the end so the cited lines above keep their numbers.
+ */
+function isKeyMaterialName(normalized: string): boolean {
+  keyMaterialTest ??= regExpTester(/(?:private|signing|encryption|decryption|access|session|master|hmac)keys?(?:pem|der|hex|b64|base64|bytes|jwk|value|data|material)?$/);
+  return keyMaterialTest(normalized);
+}
+
+/**
+ * What `scanSecretsAndPii` finds with its assigned-value detector, without running the others (cards, emails, phone numbers,
+ * key prefixes): each detector reads the text on its own, and nothing here uses what the others find. Added at the end so the
+ * cited lines above keep their numbers.
+ */
+function assignedValueFindings(text: string): GuardFinding[] {
+  return SECRET_AND_PII_DETECTORS.filter((detector) => detector.id === "secret.assigned-value").flatMap((detector) => [...detector.scan(text)]);
+}
+
+/**
+ * A value that cannot be a secret although the built-in rules know the name of its field: `readsSecrets: false`, and a count
+ * such as `inputTokens: 1200`. Any other number may be a PIN, a one-time code or a numeric password, and `null` stays masked:
+ * it would tell that there is none. A field that the caller named is masked whatever it holds, as the caller means its value.
+ * Declared last so the lines above keep their numbers.
+ */
+function holdsNoSecret(key: string, value: JsonValue, named: readonly string[]): boolean {
+  const name = normalizeFieldName(key);
+  if (named.some((one) => normalizeFieldName(one) === name)) return false;
+  return typeof value === "boolean" || (typeof value === "number" && isCountOfTokens(name));
+}
+/** `tokens`, `totalTokens`, `cacheReadInputTokens`: what models are measured in. `backupTokens` and `otpTokens` are codes. */
+function isCountOfTokens(name: string): boolean {
+  countOfTokensTest ??= regExpTester(
+    /^(?:input|output|total|prompt|completion|cached?|read|write|creation|reasoning|thinking|max|min|context|window|budget|used|left|remaining|estimated|est|engage|limit|available|actual|billed|(?:un)?reserved?|default|target|trigger|floor|cap|current|reported|suggested|projected|saved|folded|mean|history|content|text|audio|image|prediction|accepted|rejected)*tokens$/
+  );
+  return countOfTokensTest(name);
+}
+let countOfTokensTest: ReturnType<typeof regExpTester> | undefined;
+
+const BEHIND_A_WORD = new RegExp(KEY_BEHIND_A_WORD, "g");
+/** The keys straight behind a word. Last: inside another key a piece can look like one, and all the others are masked by now. */
+function redactKeysBehindWords(text: string, mode: SecretRedactionMode): string {
+  return regExpReplace(text, BEHIND_A_WORD, (key) => redactedSecretMarker(key, mode));
+}
+
+/**
+ * Every form of a key in one pattern. A long key can hold what looks like another one (`hvs.…-hf_…`, `ya29.…-sk-…`), and a rule that
+ * reads the text for that form alone takes the piece out: what is left is no longer as long as its own form asks for, and stays
+ * readable. One pattern finds the key that begins first, whole, so it runs in front of the rules that read form by form.
+ */
+const isPrivateKeyBlock = ({ source }: RegExp): boolean => source.includes("PRIVATE KEY");
+const wholeKeys = (more: readonly RegExp[]): RegExp =>
+  new RegExp([ANY_KEY, ...[...more, ...SECRET_VALUE_PATTERNS].filter((one) => !isPrivateKeyBlock(one)).map(({ source }) => source)].join("|"), "g");
+const WHOLE_KEYS = wholeKeys([]);
+/** The rules for free text that look for a key by its form; those in front of them go by the name before a value. */
+const KEY_RULES = SECRET_TEXT_REDACTION_RULES.filter(([, replacement]) => !replacement.startsWith("$1")).map(([pattern]) => pattern);
+const FIRST_KEY_RULE = KEY_RULES[0];
+const WHOLE_KEYS_IN_TEXT = wholeKeys(KEY_RULES);
+/** Inside a key a word begins only behind such a sign. Where no form fits there, no key holds another: a quick look for every ordinary text. */
+const heldKeys = ({ source }: RegExp): ((text: string) => boolean) => regExpTester(new RegExp(`(?<=[+/.-])(?:${source})`));
+const holdsAnother = new Map([WHOLE_KEYS, WHOLE_KEYS_IN_TEXT].map((keys) => [keys, heldKeys(keys)] as const));
+function redactWholeKeys(text: string, keys: RegExp, mode: SecretRedactionMode): string {
+  if (!holdsAnother.get(keys)!(text)) return text;
+  const hide = (part: string): string => regExpReplace(part, keys, (key) => redactedSecretMarker(key, mode));
+  let read = "", from = 0;
+  // From each key behind a written sign on, as redactSecretValuesInText reads: there it stands at the beginning of a word.
+  for (const sign of regExpMatchAll(text, WRITTEN_SIGN)) {
+    const end = sign.index + sign[0].length;
+    read += hide(text.slice(from, end));
+    from = end;
+  }
+  return read + hide(text.slice(from));
 }

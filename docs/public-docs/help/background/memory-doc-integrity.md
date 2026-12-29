@@ -30,7 +30,7 @@ The memory pages under `docs/public-docs/` are checked by the docs gates, like e
 
 <details><summary>Source</summary>
 
-The memory checks stay in CI's `verify` job: `.github/workflows/ci.yml:116-120`, and in `package.json` as `check:memory-citations` and `check:memory-snippets`. The memory snippet checker's scope, classes and baseline: `docs/memory/scripts/check-snippets.mjs:1-30`.
+The memory checks stay in CI, in `verify-memory-docs`, a part of its `verify` job: `.github/workflows/ci.yml:333-337`, and in `package.json` as `check:memory-citations` and `check:memory-snippets`. The memory snippet checker's scope, classes and baseline: `docs/memory/scripts/check-snippets.mjs:1-30`.
 
 </details>
 
@@ -174,7 +174,7 @@ Full path          packages/memory/src/types.ts:61
 Short path         stores/memory.ts:8575, graph/graph.ts:5-15
 Bare file name     types.ts:449  (resolved from the section it is in)
 Continuation       (memory.ts:8575, :8255-8277)  - a second line of the file named before
-Inside a fence     -> createMemoryRecord    packages/memory/src/stores/memory.ts:8678
+Inside a fence     -> createMemoryRecord    packages/memory/src/stores/memory.ts:7715
 ```
 
 Inside a fence, only a bare `name.ext:number` counts, and a continuation counts only after a `/` or a comma. That keeps durations, ratios and times such as `10:30` in reproduced output from reading as citations.
@@ -332,7 +332,7 @@ A citation to either rule anchors and locks cleanly under a sentence that gets t
 
 <details><summary>Source</summary>
 
-The `agent` rule: `packages/memory/src/stores/memory.ts:13057-13065`. Whole-day recency: `packages/memory/src/stores/memory.ts:15123-15141`.
+The `agent` rule: `packages/memory/src/stores/memory.ts:12094-12102`. Whole-day recency: `packages/memory/src/stores/memory.ts:14160-14178`.
 
 </details>
 

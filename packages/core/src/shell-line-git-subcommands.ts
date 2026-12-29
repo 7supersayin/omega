@@ -7,7 +7,7 @@
  *     runs locally for a local or `ext::` repository;
  *   - `grep -O[<pager>]`, `rebase -x|--exec <cmd>`, `difftool|mergetool -x|--extcmd <cmd>`,
  *     `send-email --smtp-server|--to-cmd|--cc-cmd|--header-cmd <cmd>`;
- *   - `submodule foreach <cmd>`, `bisect run <cmd>`, `filter-branch --*-filter <cmd>`, `instaweb`;
+ *   - `submodule foreach <cmd>`, `bisect run <cmd>`, `filter-branch --*-filter <cmd>`, `instaweb`, `hook run <name>`;
  *   - `clone|init --template=<dir>` (the template's hooks run), `clone -c|--config KEY=VALUE`;
  *   - a `git config` write of a key git runs (`shell-line-git-config.ts`).
  * Each is `unresolvable_shell_construct` (a gate asks; a surface that cannot ask denies); a literal
@@ -82,6 +82,10 @@ export async function checkGitSubcommand(host: ShellProgramHost, words: Words, a
     return;
   }
   if (sub === "filter-branch") { await filterBranch(host, rest); return; }
+  if (sub === "hook") {
+    if (rest[0] !== "list" && rest[0] !== "-h") host.unresolve("unresolvable_shell_construct", "git starts a program of this project: a hook");
+    return;
+  }
   if (sub === "instaweb") { host.unresolve("unresolvable_shell_construct", "git instaweb starts a web server and a browser"); return; }
   if (sub === "clone") await cloneConfig(host, rest);
   const options = Object.hasOwn(LAUNCHER_OPTIONS, sub) ? LAUNCHER_OPTIONS[sub]! : undefined;
@@ -125,9 +129,12 @@ async function scanOptions(host: ShellProgramHost, args: Words, options: readonl
 }
 
 async function launcher(host: ShellProgramHost, option: LauncherOption, value: string | undefined, dynamic: boolean): Promise<void> {
-  host.unresolve("unresolvable_shell_construct", `git ${option.why}`);
+  const program = option.command ? value?.trim() ?? "" : "";
+  // The first words are what an approval card shows, so that a question about a clone says what the clone would start.
+  host.unresolve("unresolvable_shell_construct", program === "" ? `git ${option.why}`
+    : `git starts ${JSON.stringify(program.length > 200 ? `${program.slice(0, 200)}…` : program)}: ${option.why}`);
   if (dynamic) host.unresolve("unresolvable_shell_construct", "the program git would run is decided only when the line runs");
-  if (option.command && value !== undefined && value.trim().length > 0) {
+  if (program !== "") {
     await host.nestedText([value], undefined, "git runs an option's value as a command line");
   }
 }
@@ -158,16 +165,21 @@ async function filterBranch(host: ShellProgramHost, args: Words): Promise<void> 
   }
 }
 
-/** `git clone -c KEY=VALUE` / `--config KEY=VALUE` / `--config=KEY=VALUE` / `-cKEY=VALUE`. */
+/**
+ * `git clone -c KEY=VALUE` / `--config KEY=VALUE` / `--config=KEY=VALUE` / `-cKEY=VALUE`, and any abbreviation git's
+ * option parser accepts (`--conf=KEY=VALUE`, `--co KEY=VALUE`).
+ */
 async function cloneConfig(host: ShellProgramHost, args: Words): Promise<void> {
   for (let i = 0; i < args.length; i += 1) {
     const word = args[i];
-    if (word === undefined || word === "--") { if (word === "--") return; continue; }
-    if (word === "-c" || word === "--config" || (word.startsWith("--") && word.length > 3 && "--config".startsWith(word))) {
-      await gitConfigSetting(host, args[i + 1], false, "git clone -c");
-      i += 1;
-    } else if (word.startsWith("--config=")) {
-      await gitConfigSetting(host, word.slice("--config=".length), false, "git clone -c");
+    if (word === undefined) continue;
+    if (word === "--") return;
+    if (word.startsWith("--")) {
+      const eq = word.indexOf("=");
+      const name = word.slice(2, eq < 0 ? undefined : eq);
+      if (name.length === 0 || !"config".startsWith(name)) continue;
+      await gitConfigSetting(host, eq < 0 ? args[i + 1] : word.slice(eq + 1), false, "git clone -c");
+      if (eq < 0) i += 1;
     } else if (/^-[^-]/.test(word) && word.slice(1).includes("c")) {
       // `-c` bundled or attached: `-cKEY=VALUE`, `-qc KEY=VALUE`.
       const k = word.indexOf("c", 1);

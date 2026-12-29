@@ -239,9 +239,9 @@ export async function mapWithConcurrency<T, R>(
  * Recipe 49 (`examples/cookbook/49-society-tree-and-elastic-workers`) runs an elastic society keyless.
  */
 export async function runElasticSociety(options: ElasticSocietyOptions): Promise<ElasticSocietyResult> {
-  const now = options.now ?? (() => Date.now());
+  if (societyRunStartsInsideTurn(options, options.runLimiter)) return runElasticSociety(inheritedElasticOptions(options)); const now = options.now ?? (() => Date.now());
   const maxMembers = Math.max(1, options.maxMembers ?? 8);
-  const maxConcurrent = Math.max(1, Math.min(options.maxConcurrent ?? maxMembers, maxMembers));
+  const maxConcurrent = Math.max(1, Math.min(options.maxConcurrent ?? maxMembers, maxMembers)); const runLimiter = options.runLimiter ?? createLocalSocietyRunLimiter(maxConcurrent);
   const circuitBreakerRounds = Math.max(1, options.circuitBreakerRounds ?? 3);
   const circuitBreakerFailureRatio = options.circuitBreakerFailureRatio ?? 0.5;
   if (!Number.isFinite(circuitBreakerFailureRatio) || circuitBreakerFailureRatio <= 0 || circuitBreakerFailureRatio > 1) {
@@ -309,7 +309,7 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
     // FORK — solve units in PARALLEL (bounded concurrency), each isolated; a member failure is captured, not fatal.
     const roundController = new AbortController();
     let roundDeadlineExpired = false;
-    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    let clearDeadline: (() => void) | undefined;
     const onOuterAbort = () => {
       if (!roundController.signal.aborted) {
         roundController.abort(options.signal?.reason ?? new Error("aborted"));
@@ -328,12 +328,16 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
           roundController.abort(new Error("deadline"));
         }
       } else {
-        deadlineTimer = setTimeout(() => {
+        const teamClock = currentWorkClock();
+        const onRoundDeadline = () => {
           roundDeadlineExpired = true;
           if (!roundController.signal.aborted) {
             roundController.abort(new Error("deadline"));
           }
-        }, remainingMs);
+        };
+        clearDeadline = remainingMs >= TEAM_MODEL_PAUSE_MIN_MS
+          ? teamClock.after(remainingMs, onRoundDeadline)
+          : teamClock.afterWall(remainingMs, onRoundDeadline);
       }
     }
 
@@ -375,11 +379,11 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
         }
       });
 
-    let results: MemberResult[];
+    let results: MemberResult[]; const takeTurnBack = giveBackSocietyRunTurn(runLimiter); // in a member's work on this limiter: its members need that turn
     try {
       results = (await mapWithConcurrency(memberRuns, maxConcurrent, async (run, index): Promise<MemberResult | undefined> => {
         // Queued attempts are not failed or successful executions: retain only work actually started.
-        if (options.signal?.aborted === true || roundController.signal.aborted) return undefined;
+        if (options.signal?.aborted === true || roundController.signal.aborted || options.blockReason?.() !== undefined) return undefined;
         if (options.deadlineMs !== undefined && now() > options.deadlineMs) {
           roundDeadlineExpired = true;
           if (!roundController.signal.aborted) {
@@ -388,24 +392,76 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
           return undefined;
         }
         const attempt = replicate ? { attempt: run.attempt } : {};
-        let memberPromise: Promise<string>;
+        let memberPromise: Promise<string>; let finished: string | undefined; let refused = true; // until it starts: a member canceled while it waits, or whose turn came after the run stopped admitting members, never ran
         try {
-          memberPromise = Promise.resolve(
-            options.solveMember(run.unit, {
-              index,
-              total: memberRuns.length,
-              round,
-              attempt: run.attempt,
-              attempts: run.attempts,
-              signal: roundController.signal,
-            }),
-          );
+          memberPromise = runLimiter.run(() => {
+            if (options.blockReason?.() !== undefined) return Promise.resolve("");
+            refused = false;
+            const memberClock = new WorkClock("member", now);
+            const memberController = new AbortController();
+            const memberSignal = AbortSignal.any([roundController.signal, memberController.signal]);
+            memberClock.after(DEFAULT_ELASTIC_MEMBER_WORK_MS, () => {
+              if (!memberController.signal.aborted) {
+                memberController.abort(new Error(`member execution timed out after ${DEFAULT_ELASTIC_MEMBER_WORK_MS}ms`));
+              }
+            });
+            memberClock.afterWall(MAX_AGENT_WALL_CLOCK_MS, () => {
+              if (!memberController.signal.aborted) {
+                memberController.abort(new Error(`member execution exceeded hard wall-clock ceiling of ${MAX_AGENT_WALL_CLOCK_MS}ms`));
+              }
+            });
+            const cleanup = () => {
+              memberClock.stop();
+            };
+            const work = new Promise<string>((resolve, reject) => {
+              let done = false;
+              const onMemberAbort = () => {
+                if (done) return;
+                done = true;
+                reject(memberSignal.reason ?? new Error("member execution timed out"));
+              };
+              if (memberSignal.aborted) {
+                onMemberAbort();
+                return;
+              }
+              memberSignal.addEventListener("abort", onMemberAbort, { once: true });
+              let inner: Promise<string>;
+              try {
+                inner = Promise.resolve(memberClock.run(() =>
+                  options.solveMember(run.unit, {
+                    index,
+                    total: memberRuns.length,
+                    round,
+                    attempt: run.attempt,
+                    attempts: run.attempts,
+                    signal: memberSignal,
+                  }),
+                ));
+              } catch (err) {
+                memberSignal.removeEventListener("abort", onMemberAbort);
+                done = true;
+                reject(err);
+                return;
+              }
+              inner.then(
+                (v) => {
+                  memberSignal.removeEventListener("abort", onMemberAbort); if (!memberController.signal.aborted) finished = v; // also when the run was canceled in the same step
+                  if (!done) { done = true; resolve(v); }
+                },
+                (err) => {
+                  memberSignal.removeEventListener("abort", onMemberAbort);
+                  if (!done) { done = true; reject(err); }
+                },
+              );
+            });
+            return work.finally(cleanup);
+          }, roundController.signal, options.blockReason);
         } catch (e) {
           return { unit: run.unit, output: "", error: e instanceof Error ? e.message : String(e), ...attempt };
         }
-        const outcome = await raceWithRoundSignal(memberPromise);
-        if (outcome.ok) {
-          return { unit: run.unit, output: outcome.value, ...attempt };
+        const outcome = await raceWithRoundSignal(memberPromise); if (refused) return undefined;
+        if (outcome.ok || finished !== undefined) { // an answer that was given counts, whatever ended the round meanwhile
+          return { unit: run.unit, output: outcome.ok ? outcome.value : finished!, ...attempt };
         }
         if (outcome.aborted) {
           return { unit: run.unit, output: "", error: outcome.reason, ...attempt };
@@ -418,8 +474,8 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
         };
       })).filter((result): result is MemberResult => result !== undefined);
     } finally {
-      if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
-      options.signal?.removeEventListener("abort", onOuterAbort);
+      clearDeadline?.();
+      options.signal?.removeEventListener("abort", onOuterAbort); await takeTurnBack().catch(() => undefined);
     }
     // DEFECT B: a member that returns EMPTY without throwing is not a success. Counting it as one let a
     // single non-throwing empty member reset the breaker every round, permanently disarming it.
@@ -500,3 +556,39 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
 
   return { accepted, lastVerdict, rounds, peakMembers };
 }
+
+/** The run-wide member limit (society-run-limiter.ts), declared here so the cited lines above keep their numbers. */
+export interface ElasticSocietyOptions {
+  /**
+   * The run's limit on members working at once (`createSocietyRunLimiter`), shared with every society its members
+   * start. Absent, the society makes its own of `maxConcurrent`, which a society its member starts does not share;
+   * started from inside a member's work on a run-wide limiter, it takes that limiter.
+   */
+  readonly runLimiter?: SocietyRunLimiter;
+  /** Why the run admits no further member, if it does not: a member not yet started then does not start. */
+  readonly blockReason?: () => string | undefined;
+}
+
+/** An elastic society started from inside a member's work: it takes that member's run's limiter and admission. */
+function inheritedElasticOptions(options: ElasticSocietyOptions): ElasticSocietyOptions {
+  const limiter = options.runLimiter ?? currentSocietyRunLimiter();
+  const parentAdmission = currentSocietyRunAdmission();
+  return nestedSocietyRunOptions({
+    ...options,
+    ...(limiter !== undefined ? { runLimiter: limiter } : {}),
+    ...(parentAdmission !== undefined ? { blockReason: () => parentAdmission() ?? options.blockReason?.() } : {}),
+  });
+}
+
+// Imports for the run-wide member limit, at the end so the lines above do not move.
+import {
+  createLocalSocietyRunLimiter,
+  currentSocietyRunAdmission,
+  currentSocietyRunLimiter,
+  giveBackSocietyRunTurn,
+  nestedSocietyRunOptions,
+  societyRunStartsInsideTurn,
+  type SocietyRunLimiter,
+} from "./society-run-limiter.js";
+import { currentWorkClock, MAX_AGENT_WALL_CLOCK_MS, TEAM_MODEL_PAUSE_MIN_MS, WorkClock } from "./work-clock.js";
+const DEFAULT_ELASTIC_MEMBER_WORK_MS = 20 * 60_000;

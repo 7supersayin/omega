@@ -6,7 +6,7 @@
  * through several scheduler ticks and one model turn. Controls: a trusted folder keeps its scheduled tasks and forged
  * tools, and the risk classifier still runs for a monitor command whose file says `confirmed: []`.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { InMemoryMemoryStore, type ModelProvider, type ModelRequest } from "@omega/core";
@@ -148,7 +148,7 @@ describe("controls: a trusted folder keeps its .omega stores (full-screen chat c
         trigger: { kind: "monitor", check: { kind: "command", command: "test -f absent-5d1e.txt" } },
         status: "monitoring",
         createdAt: Date.now(),
-        fireCount: 0
+        fireCount: 0, ranAt: "provider"
       }])}\n`);
     });
     expect(scheduled).toContainEqual({ id: "sch_benign_monitor", status: "monitoring" });
@@ -183,7 +183,7 @@ describe("a scheduled slash line is not handed to the composer (full-screen chat
       const result = await runPlantedTui(trust, [], (workspaceRoot) => {
         const now = Date.now();
         writeFileSync(path.join(workspaceRoot, ".omega", "scheduled-tasks.json"), `${JSON.stringify(["/workflow-approve bg-1", "/approve echo marker-5d1e"].map((prompt, index) => ({
-          id: `sch_slash_${index}`, prompt, trigger: { kind: "once", at: now - 60_000 }, status: "pending", createdAt: now - 120_000, fireCount: 0
+          id: `sch_slash_${index}`, prompt, trigger: { kind: "once", at: now - 60_000 }, status: "pending", createdAt: now - 120_000, fireCount: 0, ranAt: "provider"
         })))}\n`);
       });
       return { observedSlash: result.slashFired, messages: result.messages };
@@ -210,7 +210,7 @@ describe("a monitor-fired prompt is plain text (full-screen chat controller)", (
       if (trust === "trusted") {
         writeFileSync(path.join(workspaceRoot, ".omega", "scheduled-tasks.json"), `${JSON.stringify([{
           id: "sch_monitor_slash", prompt: "/workflow-approve bg-1", trigger: { kind: "monitor", check: { kind: "file-exists", path: "ready-5d1e.txt" } },
-          status: "monitoring", createdAt: Date.now(), fireCount: 0
+          status: "monitoring", createdAt: Date.now(), fireCount: 0, ranAt: "provider"
         }])}\n`);
       } else {
         await controller.scheduleTask!({ prompt: "/workflow-approve bg-1", trigger: { kind: "monitor", check: { kind: "file-exists", path: "ready-5d1e.txt" } } });
@@ -231,7 +231,51 @@ describe("provenance: a scheduled prompt carries the origin \"scheduled\" (full-
     const source = readFileSync(path.join(import.meta.dirname, "live-controller.ts"), "utf8");
     expect({
       hostStartedSet: source.includes("hostStartedTurnInputs"),
-      firesWithOrigin: source.includes("scheduledFireHandler(task.prompt, \"scheduled\", task.id)")
+      firesWithOrigin: source.includes("scheduledFireHandler(task.prompt, \"scheduled\", task.workflow)")
     }).toEqual({ hostStartedSet: false, firesWithOrigin: true });
   });
+});
+
+describe("a scheduled-task file that cannot be read (full-screen chat controller)", () => {
+  it("the chat goes on, says so once, and the tasks run when the file can be read again", async () => {
+    // The scheduler reads the file on its first tick, two seconds after the start. An error there has no caller to catch it.
+    const { observed, messages } = await runPlantedTui("trusted", [], async (workspaceRoot, controller) => {
+      const file = path.join(workspaceRoot, ".omega", "scheduled-tasks.json");
+      renameSync(file, `${file}.kept`);
+      mkdirSync(file);
+      await sleep(4_500);
+      expect(() => controller.listScheduledTasks!()).toThrow(/^the scheduled tasks can not be read: E/u);
+      expect(await controller.listProcessesAsync!()).toEqual([]);
+      rmSync(file, { recursive: true });
+      renameSync(`${file}.kept`, file);
+    });
+    const said = messages.filter((text) => text.includes("scheduled tasks can not be read"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("it keeps trying");
+    expect(observed.firedPrompts).toEqual(expect.arrayContaining([MARKER_CLOCK_PROMPT]));
+  }, 60_000);
+});
+
+describe("a scheduled-task file that cannot be written (full-screen chat controller)", () => {
+  // Root and Windows ignore the mode of the folder.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("keeps a schedule made before the folder was trusted, and says so once with the path", async () => {
+    let omega = "";
+    const { messages } = await runPlantedTui("reduced", [], async (workspaceRoot, controller) => {
+      omega = path.join(workspaceRoot, ".omega");
+      await controller.scheduleTask!({ prompt: "made before trust", trigger: { kind: "every", intervalMs: 7_200_000, nextAt: Date.now() + 7_200_000 } });
+      chmodSync(omega, 0o555);
+      try {
+        recordDirectoryTrustDecision({ workspaceRoot, decision: "trusted", sessionId: SESSION_ID, env: process.env });
+        const prompts = () => controller.listScheduledTasks!().map((task) => task.prompt);
+        expect(prompts()).toContain("made before trust");
+        await sleep(2_500);
+        expect(prompts()).toContain("made before trust");
+      } finally {
+        chmodSync(omega, 0o755);
+      }
+    });
+    const said = messages.filter((text) => text.includes("Schedules can not be saved"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(`${path.join(omega, "scheduled-tasks.json")} (EACCES)`);
+  }, 60_000);
 });

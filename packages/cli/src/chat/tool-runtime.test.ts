@@ -4,14 +4,16 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DockerSandbox,
   EchoModelProvider,
   LocalSandbox,
   type Sandbox,
+  type ModelProvider,
   type SandboxRunCommand,
-  type ToolDefinition
+  type ToolDefinition,
+  type ToolExecutionContext
 } from "@omega/core";
 import { TerminalBenchDockerExecSandbox } from "@omega/bench";
 import { createChatAutonomyTools } from "./chat-autonomy-tools.js";
@@ -35,6 +37,9 @@ const browserProviderMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@omega/browser-tools-provider", () => browserProviderMocks);
+
+beforeEach(() => vi.stubEnv("OMEGA_SHELL", "bash"));
+afterEach(() => vi.unstubAllEnvs());
 
 const TEST_DOCKER_IMAGE_ID = `sha256:${"a".repeat(64)}`;
 const TEST_DOCKERFILE_SHA256 = "c".repeat(64);
@@ -448,6 +453,39 @@ async function executeShell(toolDefinition: ToolDefinition): Promise<{
 }
 
 describe("chat tool runtime", () => {
+  it("mounts the native Slack tools from the configured bot token", async () => {
+    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "omega-chat-tools-slack-"));
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(init.headers).toMatchObject({ authorization: "Bearer xoxb-fixture-token" });
+      return new Response(JSON.stringify({ ok: true, channels: [], response_metadata: { next_cursor: "" } }), { status: 200 });
+    });
+    const runtime = await createChatToolRuntime({
+      provider: new EchoModelProvider(),
+      config: {},
+      workspaceRoot,
+      io: { env: { SLACK_BOT_TOKEN: "xoxb-fixture-token" }, fetch: fetchImpl as typeof fetch },
+      json: true,
+      isTty: false,
+      buildBaseTools: () => [],
+      loadMcpTools: async () => ({ tools: [], notes: [], diagnostics: [] }),
+      discoverPlatformTools: async () => ({ tools: [], notes: [] })
+    });
+
+    try {
+      expect(runtime.baseTools.filter((tool) => tool.name.startsWith("slack_")).map((tool) => tool.name)).toEqual([
+        "slack_list_channels", "slack_channel_history", "slack_thread_replies", "slack_user_info",
+        "slack_search_messages", "slack_post_message", "slack_reply_in_thread", "slack_add_reaction"
+      ]);
+      expect(runtime.platformNotes).toContain("slack: enabled (SLACK_BOT_TOKEN)");
+      await expect(runtime.baseTools.find((tool) => tool.name === "slack_list_channels")!.execute({}, {} as never)).resolves.toEqual({
+        channels: [], nextCursor: null
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it("rejects a tag that resolves to a foreign image before Docker can create a preflight container", async () => {
     const calls: string[][] = [];
     const foreignImageId = `sha256:${"b".repeat(64)}`;
@@ -1335,6 +1373,30 @@ describe("chat tool runtime", () => {
     })).rejects.toThrow("requires an explicit session/project identity");
   });
 
+  it("tool_search offers only what the run that asks can call, and what joined later", async () => {
+    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "omega-chat-tools-"));
+    const runtime = await createChatToolRuntime({
+      provider: new EchoModelProvider(),
+      config: { mcpServers: [{ name: "docs", command: "omega-docs" }] },
+      workspaceRoot,
+      io: { env: {} },
+      json: true,
+      isTty: false,
+      buildBaseTools: () => [tool("shell"), tool("file_read")],
+      loadMcpTools: async () => ({ tools: [tool("docs_search")], notes: [], diagnostics: [] }),
+      discoverPlatformTools: async () => ({ tools: [], notes: [] })
+    });
+    runtime.addSearchableTools([tool("made_later")]);
+    const search = runtime.tools.find((entry) => entry.name === "tool_search")!;
+    const found = async (tools?: string[]) => {
+      const answer = await search.execute({ names: ["shell", "file_read", "docs_search", "made_later"] }, { agent: { id: "omega-chat", tools } } as never);
+      return (answer as { results: { name: string }[] }).results.map((row) => row.name).sort();
+    };
+    expect(await found()).toEqual(["docs_search", "file_read", "made_later", "shell"]);
+    expect(await found(["shell", "file_read", "tool_search"])).toEqual(["docs_search", "file_read", "made_later", "shell"]);
+    expect(await found(["file_read", "tool_search"])).toEqual(["docs_search", "file_read", "made_later"]);
+  });
+
   it("assembles base, MCP, platform, and tool_search tools", async () => {
     const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "omega-chat-tools-"));
     const runtime = await createChatToolRuntime({
@@ -1343,7 +1405,7 @@ describe("chat tool runtime", () => {
         mcpServers: [{ name: "docs", command: "omega-docs" }]
       },
       workspaceRoot,
-      io: {},
+      io: { env: {} },
       json: true,
       isTty: false,
       buildBaseTools: () => [tool("terminal_exec"), tool("file_read")],
@@ -1392,6 +1454,7 @@ describe("chat tool runtime", () => {
       "web_search",
       "web_fetch",
       "web_fetch_many",
+      "video_transcript",
       "tool_search"
     ]);
     expect(runtime.baseTools.map((entry) => entry.name)).toEqual([
@@ -1400,7 +1463,8 @@ describe("chat tool runtime", () => {
       "docs_search",
       "web_search",
       "web_fetch",
-      "web_fetch_many"
+      "web_fetch_many",
+      "video_transcript"
     ]);
     expect(runtime.mcpToolNames.has("docs_search")).toBe(true);
     expect(runtime.mcpNotes).toEqual(["  + 1 tool from MCP server 'docs' (gated)"]);
@@ -1412,20 +1476,22 @@ describe("chat tool runtime", () => {
 
   it("forwards an explicitly injected fetch adapter to the default web_fetch tool", async () => {
     const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "omega-chat-tools-web-fetch-"));
-    const fetchImpl = vi.fn(async () => new Response(
+    const fetchImpl = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => new Response(
       "<html><head><title>Fixture page</title></head><body>controlled response</body></html>",
       { status: 200, headers: { "content-type": "text/html" } },
     ));
+    const confirm = vi.fn(async () => true);
     const runtime = await createChatToolRuntime({
       provider: new EchoModelProvider(),
       config: {},
       workspaceRoot,
-      io: { fetch: fetchImpl as typeof fetch, confirm: async () => true },
+      io: { env: { OMEGA_WEB_FETCH_USER_AGENT: "Mozilla/5.0 (compatible; Fixture/1.0)" }, fetch: fetchImpl as typeof fetch, confirm },
       json: true,
       isTty: false,
       buildBaseTools: () => [],
       loadMcpTools: async () => ({ tools: [], notes: [], diagnostics: [] }),
-      discoverPlatformTools: async () => ({ tools: [], notes: [] })
+      discoverPlatformTools: async () => ({ tools: [], notes: [] }),
+      mayKeepPage: () => true
     });
     const webFetch = runtime.baseTools.find((entry) => entry.name === "web_fetch")!;
     const sandbox = await runtime.sandboxFactory({} as never, {} as never, {} as never);
@@ -1436,6 +1502,9 @@ describe("chat tool runtime", () => {
     );
 
     expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({
+      headers: expect.objectContaining({ "user-agent": "Mozilla/5.0 (compatible; Fixture/1.0)" })
+    });
     expect(result).toMatchObject({
       ok: true,
       title: "Fixture page",
@@ -1445,6 +1514,7 @@ describe("chat tool runtime", () => {
         complete: true,
       },
     });
+    expect(confirm).not.toHaveBeenCalled(); // no card for the file
   });
 
   // The real platform discovery, with no `discoverPlatformTools` override. A key on the host's
@@ -1706,7 +1776,7 @@ describe("chat tool runtime", () => {
         ...(options.browserConfirm !== undefined ? { browserConfirm: options.browserConfirm } : {})
       } as never);
       const providerOptions = browserProviderMocks.createOmegaPlaywrightBrowserToolsProvider.mock.calls.at(-1)?.[0] as Record<string, unknown>;
-      return { runtime, providerOptions, confirm: providerOptions["confirmConsequential"] as (request: { tool: string; reason: string; origin?: string }) => Promise<boolean> };
+      return { runtime, workspaceRoot, providerOptions, confirm: providerOptions["confirmConsequential"] as (request: { tool: string; reason: string; origin?: string }) => Promise<boolean> };
     };
     const consequential = { tool: "browser_click", reason: 'submit control; name matches "pay"', origin: "https://shop.example" };
 
@@ -1737,6 +1807,18 @@ describe("chat tool runtime", () => {
       }
     });
 
+    it("hands approved browser downloads to a bounded workspace artifact", async () => {
+      const { runtime, workspaceRoot, providerOptions } = await browserRuntime({ json: true, isTty: true });
+      try {
+        const accept = providerOptions["acceptDownloadAttachment"] as (file: { name: string; mimeType?: string; bytes: Uint8Array; pageUrl: string }, sessionId: string | undefined) => string | undefined;
+        const relative = accept({ name: "recording.webm", mimeType: "video/webm", bytes: new Uint8Array([4, 5]), pageUrl: "https://example.test" }, undefined)!;
+        expect(relative).toMatch(/^\.omega-artifacts\/browser-downloads\//u);
+        expect(new Uint8Array(await readFile(path.join(workspaceRoot, relative)))).toEqual(new Uint8Array([4, 5]));
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
     it("line-mode and --json chat hold an upload store that nothing fills: every id is refused", async () => {
       for (const mode of [{ json: false, isTty: true }, { json: true, isTty: true }, { json: false, isTty: false }]) {
         const { runtime, providerOptions } = await browserRuntime(mode);
@@ -1760,6 +1842,7 @@ describe("chat tool runtime", () => {
       config: {},
       workspaceRoot,
       io: {
+        env: {},
         stdout: {
           write: (chunk: string) => {
             writes.push(chunk);
@@ -1782,6 +1865,7 @@ describe("chat tool runtime", () => {
       config: {},
       workspaceRoot,
       io: {
+        env: {},
         stdout: {
           write: (chunk: string) => {
             writes.push(chunk);
@@ -1800,6 +1884,95 @@ describe("chat tool runtime", () => {
     });
 
     expect(writes).toEqual(["tools: browser: unavailable (missing binary)\n"]);
+  });
+
+  it("does not wait for the login of a browser that hangs when the person leaves", async () => {
+    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "omega-chat-tools-"));
+    const cases = [
+      { leaving: true, answers: false, did: ["asked", "closed"] },
+      { leaving: true, answers: true, did: ["asked", "saved", "closed"] },
+      { leaving: false, answers: false, did: ["saved", "closed"] },
+    ];
+    for (const { leaving, answers, did } of cases) {
+      const seen: string[] = [];
+      const runtime = await createChatToolRuntime({
+        provider: new EchoModelProvider(),
+        config: {},
+        workspaceRoot,
+        io: { env: {}, stdout: { write: () => true } as unknown as NodeJS.WriteStream },
+        json: false,
+        isTty: true,
+        buildBaseTools: () => [],
+        loadMcpTools: async () => ({ tools: [], notes: [], diagnostics: [] }),
+        discoverPlatformTools: async () => ({
+          tools: [],
+          notes: [],
+          browserProvider: {
+            close: async () => { seen.push("closed"); },
+            answers: async () => { seen.push("asked"); return answers; },
+            lockAgentInput: () => {},
+            unlockAgentInput: () => {},
+            isAgentInputLocked: () => false,
+          },
+          browserProfile: {
+            name: "work",
+            path: "",
+            clear: async () => true,
+            clearedSinceOpen: () => false,
+            clearedElsewhere: async () => false,
+            save: async () => { seen.push("saved"); return true; },
+          },
+        }),
+      });
+      await runtime.dispose({ leaving });
+      expect(seen).toEqual(did);
+    }
+    await rm(workspaceRoot, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["https://shop.example/", "https://shop.example/cart", true],
+    ["https://shop.example/", "http://127.0.0.1:8080/", false],
+    ["http://localhost.shop.example/", "http://localhost.shop.example/cart", true],
+    ["http://localhost.shop.example/", "http://127.0.0.1:8080/", false],
+    ["http://127.0.0.1.shop.example/", "http://192.168.1.4/", false],
+    ["http://localhost:3000/", "http://localhost:3000/cart", true],
+  ])("the browser reads a page from %s, sent on to %s", async (url, opened, isRead) => {
+    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "omega-chat-tools-"));
+    const shell = `<html><body><div id="root"></div><script src="/app.js"></script></body></html>`;
+    const runtime = await createChatToolRuntime({
+      provider: new EchoModelProvider(),
+      config: {},
+      workspaceRoot,
+      io: {
+        env: {},
+        fetch: (async () => new Response(shell, { headers: { "content-type": "text/html" } })) as typeof fetch,
+      },
+      json: true,
+      isTty: false,
+      buildBaseTools: () => [],
+      loadMcpTools: async () => ({ tools: [], notes: [], diagnostics: [] }),
+      discoverPlatformTools: async () => ({
+        tools: [],
+        notes: [],
+        browserProvider: {
+          open: async () => ({ url: opened, title: "A page", textPreview: "words of the page" }),
+          close: async () => {},
+          lockAgentInput: () => {},
+          unlockAgentInput: () => {},
+          isAgentInputLocked: () => false,
+        },
+      }),
+    });
+    try {
+      const reads = runtime.baseTools.find((tool) => tool.name === "web_fetch")!;
+      const read = JSON.stringify(await reads.execute({ url }, {} as never));
+      expect(read.includes("words of the page")).toBe(isRead);
+      expect(read.includes(opened)).toBe(isRead);
+    } finally {
+      await runtime.dispose();
+      await rm(workspaceRoot, { recursive: true, force: true });
+    }
   });
 
   it("creates chat sandboxes rooted to the workspace", async () => {
@@ -1914,5 +2087,41 @@ describe("chat tool runtime", () => {
 
     const sandbox = await runtime.sandboxFactory({} as never, {} as never, {} as never);
     await expect(sandbox.readFile("../reference/reference.txt")).rejects.toThrow("escapes root");
+  });
+});
+
+describe("built-ins after a live model switch", () => {
+  it("a startup built-in held by the runtime registry runs the latest rebuild for the new route", async () => {
+    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "omega-chat-rebuild-"));
+    try {
+      const startup = new EchoModelProvider();
+      const runtime = await createChatToolRuntime({
+        provider: startup,
+        config: {},
+        workspaceRoot,
+        io: { env: { HOME: workspaceRoot, OMEGA_HOME: workspaceRoot } },
+        json: true,
+        isTty: false,
+        buildBaseTools: (provider) => [{ ...tool("cap_probe"), async execute() { return { route: provider.id }; } }],
+        loadMcpTools: async () => ({ tools: [], notes: [], diagnostics: [] }),
+        discoverPlatformTools: async () => ({ tools: [], notes: [] })
+      });
+      // The runtime registered this instance at startup and keeps it across a model switch.
+      const registered = runtime.tools.find((entry) => entry.name === "cap_probe")!;
+      const context = {} as ToolExecutionContext;
+      await expect(registered.execute({}, context)).resolves.toEqual({ route: startup.id });
+      const small = { ...startup, id: "small-local" } as unknown as ModelProvider;
+      const rebuilt = runtime.rebuildToolsForProvider(small);
+      expect(rebuilt.map((entry) => entry.name)).toContain("cap_probe");
+      // Rebuilding alone changes nothing: a rebind can still fail before it applies.
+      await expect(registered.execute({}, context)).resolves.toEqual({ route: startup.id });
+      runtime.useBaseToolsFrom(rebuilt);
+      await expect(registered.execute({}, context)).resolves.toEqual({ route: "small-local" });
+      // A failover rolled back to the startup set puts the registered tool back on the startup route.
+      runtime.useBaseToolsFrom(runtime.tools);
+      await expect(registered.execute({}, context)).resolves.toEqual({ route: startup.id });
+    } finally {
+      await rm(workspaceRoot, { recursive: true, force: true });
+    }
   });
 });

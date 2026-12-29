@@ -25,8 +25,9 @@ import type { GraphRoute, PanelTab } from "../router/routes.js";
 import { panelFor, withNode, withoutPanel, withTab, stepNodeId } from "../router/selection.js";
 import { RunBar } from "../run/RunBar.js";
 import { notRunnableReason } from "../run/runnable.js";
-import { isRunContinuable, isRunExecuting } from "../run/status.js";
+import { isRunContinuable, isRunExecuting, isRunOver } from "../run/status.js";
 import { useRun } from "../run/useRun.js";
+import { useContinueGuard } from "../run/ContinueAgain.js";
 import { NoCheckpointsNote } from "../run-options/NoCheckpointsNote.js";
 import { DEFAULT_RUN_OPTIONS, runOptionsNote, runPolicyOf, type RunOptions } from "../run-options/run-options.js";
 import { STATELESS_NOTE } from "../input/stateless-words.js";
@@ -37,10 +38,18 @@ import { ThreadsRail } from "../threads/ThreadsRail.js";
 import { useReplay, useStarts } from "./replay.js";
 
 /** What one kind of folded entry brings to the shared screen. */
+export interface FoldedModel<Item, Fold> {
+  /** `runOver`: the run is over and `items` is its whole log. */
+  setItems(items: readonly Item[], runOver?: boolean): void;
+  at(position: number): Fold;
+}
+
 export interface FoldedKind<Item, Fold> {
   readonly kind: string;
   readonly useItems: (runId: string | undefined, follow: number) => { readonly items: readonly Item[]; readonly state: string };
   readonly fold: (items: readonly Item[]) => Fold;
+  /** Optional incremental model. Its `at` result must match `fold(items.slice(0, position))`. */
+  readonly createModel?: () => FoldedModel<Item, Fold>;
   /** The ids of the fold's nodes in the order the keys step through them. */
   readonly order: (fold: Fold) => readonly string[];
   /** The canvas's words: before a run, once the stream stopped, while it waits, and for a run that sent none. */
@@ -52,7 +61,7 @@ export interface FoldedKind<Item, Fold> {
     onScrub: (to: number) => void, onReplay: () => void, onStopReplay: () => void
   ) => ReactElement;
   readonly panel: (
-    id: string, fold: Fold, position: number, tab: PanelTab | undefined, selectTab: (tab: PanelTab) => void, close: () => void
+    id: string, fold: Fold, position: number, tab: PanelTab | undefined, selectTab: (tab: PanelTab) => void, close: () => void, runId?: string
   ) => ReactElement;
 }
 
@@ -92,7 +101,13 @@ export function FoldedEntryView<Item, Fold>({ route, entryId, navigate, onThread
   const count = stream.items.length;
   const replay = useReplay(count);
   const position = replay.at ?? (route.step === undefined || route.step > count ? count : route.step);
-  const shown = useMemo(() => view.fold(stream.items.slice(0, position)), [view, stream.items, position]);
+  const incremental = useMemo(() => view.createModel?.(), [view]);
+  const runOver = model !== undefined && isRunOver(model.status) && stream.state === "ended";
+  incremental?.setItems(stream.items, runOver);
+  const shown = useMemo(
+    () => incremental === undefined ? view.fold(stream.items.slice(0, position)) : incremental.at(position),
+    [incremental, view, stream.items, position, runOver],
+  );
   const selection = panelFor(route, { hasRun: runId !== undefined, readOnly: blocked !== undefined, inputOpen, stepCount: 0 });
   const scrub = (to: number) => {
     replay.stop();
@@ -119,15 +134,18 @@ export function FoldedEntryView<Item, Fold>({ route, entryId, navigate, onThread
   const stopReplay = replay.stop;
   const latestRunId = useRef(runId);
   useEffect(() => { if (latestRunId.current !== runId) { latestRunId.current = runId; stopReplay(); } }, [runId, stopReplay]);
+  // Every Continue asks first when a step that was at work starts again (run/ContinueAgain.tsx).
+  const continueGuard = useContinueGuard({ shown: model === undefined ? undefined : { runId: model.runId, status: model.status, view: model.view }, entry: undefined, graph: undefined, go: run.continueRun,
+    look: selectNode });
   useEntryKeys({
     primary: () => {
-      if (model !== undefined && isRunContinuable(model.status) && blocked === undefined) { if (!run.busy) run.continueRun(); }
+      if (model !== undefined && isRunContinuable(model.status) && blocked === undefined) { if (!run.busy) continueGuard.ask(model.runId); }
       else if (model === undefined && blocked === undefined) setInputOpen(true);
     },
     cancel: () => { if (model !== undefined && isRunExecuting(model.status)) run.cancel(); },
     step: (move) => { if (count > 0) scrub({ previous: position - 1, next: position + 1, first: 1, last: count }[move]); },
     node: (move) => { const id = stepNodeId(order, route.nodeId, move); if (id !== undefined) selectNode(id); },
-    openNode: () => undefined,
+    openNode: selectNode,
     fit: () => undefined,
     escape: () => {
       if (help) setHelp(false);
@@ -154,7 +172,7 @@ export function FoldedEntryView<Item, Fold>({ route, entryId, navigate, onThread
         <RunBar notRunnable={blocked}
           title={title} run={model} gone={run.gone} inputOpen={selection?.kind === "input"} busy={run.busy}
           reconnecting={run.reconnecting} problem={run.problem} onOpenInput={() => { go(withoutPanel(route)); setInputOpen(true); }}
-          onCancel={run.cancel} onContinue={run.continueRun} onNewRun={newRun}
+          onCancel={run.cancel} onContinue={() => { if (model !== undefined) continueGuard.ask(model.runId); }} onNewRun={newRun}
           note={<><OlderGraphNote runId={runId} status={model?.status} /><NoCheckpointsNote run={model} /></>}
           menu={<RunMenuFor items={runMenuItems(STUDIO_MENU_ITEMS, blocked !== undefined)} context={menuContext}
             queueRefused={refusedReason(connection.info, "queues:add")} />}
@@ -173,8 +191,9 @@ export function FoldedEntryView<Item, Fold>({ route, entryId, navigate, onThread
         <InputPanel selection={selection} entryId={entryId} graph={undefined} runId={runId} run={model} stepIndex={undefined} tab={route.tab}
           selectTab={(tab) => go(withTab(route, tab))} readOnly={blocked !== undefined} onRun={startRun} runNote={runNote} close={closePanel} />
       )}
-      {selection?.kind === "node" && view.panel(selection.nodeId, shown, position, route.tab, (tab) => go(withTab(route, tab)), closePanel)}
-      {help && <ShortcutsSheet close={() => setHelp(false)} />}
+      {selection?.kind === "node" && view.panel(selection.nodeId, shown, position, route.tab, (tab) => go(withTab(route, tab)), closePanel, runId)}
+      {help && <ShortcutsSheet workspace="tree" close={() => setHelp(false)} />}
+      {continueGuard.sheet}
       {optionsOpen && (
         <RunOptionsSheet value={runOptions} close={() => setOptionsOpen(false)} onDone={(next) => { setRunOptions(next); setOptionsOpen(false); }} />
       )}

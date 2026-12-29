@@ -57,6 +57,15 @@ describe("readCodexCredential (read-only reuse)", () => {
     }
   );
 
+  it("takes the ChatGPT sign-in of an earlier Codex, which wrote no auth_mode, and no tokens of a mode it does not know", async () => {
+    const file = path.join(dir, "auth.json");
+    const tokens = { access_token: "chatgpt-tok", refresh_token: "refresh-tok", account_id: "acc_1" };
+    writeFileSync(file, JSON.stringify({ OPENAI_API_KEY: null, tokens }), "utf8");
+    expect(await readCodexCredential({ authPath: file })).toMatchObject({ ok: true, credential: { vendor: "openai", authMode: "oauth" } });
+    writeFileSync(file, JSON.stringify({ auth_mode: "something-new", tokens }), "utf8");
+    expect(await readCodexCredential({ authPath: file })).toMatchObject({ ok: false });
+  });
+
   it("parses the ChatGPT account id from id_token when Codex auth has no account_id field", async () => {
     const file = path.join(dir, "auth.json");
     const idTokenPayload = Buffer.from(

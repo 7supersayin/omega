@@ -3,17 +3,19 @@
 // its checkpoints, leaving a tombstone (action `rollback`). A run executing in this server is aborted
 // cooperatively (the step in flight gets the signal and no further node starts); a run nobody executes
 // (interrupted, paused at a breakpoint, or waiting for an answer) is marked cancelled at once, and its waiting
-// core record stays claimed by the cancel so nothing can resume it later; a queued run never starts.
+// core record stays claimed by the cancel so nothing can resume it later; a queued run never starts. A run executing in
+// another server on the same store is stopped by that server, when a caller asks for it (runs/run-wishes.ts).
 // A waiting Omega Agents approval must instead be rejected in DECISION so the harness session can continue.
 
 import { claimWaitingWorkflowRun, workflowRunClaimId, releaseWorkflowRunClaim, type WorkflowRunStore } from "@omega/core";
 import { STUDIO_CANCEL_REASON, StudioProtocolError, type StudioCancelAction, type StudioRunStatus, type StudioRunView } from "@omega/studio-protocol";
+import { runRow, type StudioRunRow } from "./run-row.js";
 import type { StudioRunRegistry } from "../active-runs.js";
 import type { StudioServerState } from "../routes/route.js";
 import { readRunView } from "../threads/run-views.js";
 import { recoverInterruptedRun } from "./interrupted-recovery.js";
-import type { StudioRunIndexEntry } from "./run-index.js";
 import type { StudioRunIndexStore } from "./run-store.js";
+import { askToStopRun, type StudioRunAsker } from "./run-wishes.js";
 import { oweRollback } from "./owed-rollback.js";
 import { existingStudioScheduler } from "./schedule.js";
 import { isOmegaAgentWorkflow } from "../chat/omega-agent-admission.js";
@@ -74,7 +76,7 @@ export interface StudioCancelContext {
 
 const refuse = (message: string, details?: Record<string, unknown>) => new StudioProtocolError("run_not_cancellable", message, 409, details);
 
-function refuseWaitingOmegaAgent(entry: StudioRunIndexEntry | undefined): void {
+function refuseWaitingOmegaAgent(entry: StudioRunRow | undefined): void {
   if (entry?.status === "waiting" && isOmegaAgentWorkflow(entry.workflow)) {
     throw refuse("This Omega Agents run is waiting for approval. Reject the request in the DECISION panel instead of cancelling to keep the conversation usable.",
       { runId: entry.id, status: entry.status });
@@ -98,10 +100,12 @@ export interface StudioCancelOptions {
   /** The abort reason signalled to the attempt (a bridge rollback carries its own). */
   readonly reason?: StudioRunCancelled;
   readonly onDeadline?: (finished: Promise<void>) => void;
+  /** Who asks: a run executing in another server on this store is then stopped there. Without it such a run is refused at once. */
+  readonly asker?: StudioRunAsker;
 }
 
 export async function cancelStudioRun(ctx: StudioCancelContext, runId: string, options: StudioCancelOptions = {}): Promise<void> {
-  const { timeoutMs = CANCEL_DEADLINE_MS, assertRunning, onSignalled, onDeadline, reason = new StudioRunCancelled(runId) } = options;
+  const { timeoutMs = CANCEL_DEADLINE_MS, assertRunning, onSignalled, onDeadline, asker, reason = new StudioRunCancelled(runId) } = options;
   assertRunning?.();
   const active = ctx.registry.active.get(runId);
   if (active !== undefined) {
@@ -130,11 +134,16 @@ export async function cancelStudioRun(ctx: StudioCancelContext, runId: string, o
     await new Promise((resolve) => setImmediate(resolve));
     // A runner that stopped to wait or pause before the cancel reached it ended its attempt, not its run: the run
     // now rests with no attempt executing, so the cancel ends it below, as it would have a moment later.
-    const after = (await ctx.index.get(runId))?.status;
+    const after = (await runRow(ctx.index, runId))?.status;
     if (after === undefined || !AT_REST.includes(after)) return;
   }
-  let entry = await ctx.index.get(runId);
-  if (entry !== undefined && await recoverInterruptedRun(ctx.index, entry)) entry = await ctx.index.get(runId);
+  let entry = await runRow(ctx.index, runId);
+  if (entry !== undefined && await recoverInterruptedRun(ctx.index, entry)) entry = await runRow(ctx.index, runId);
+  if (asker !== undefined && entry?.status === "running") {
+    // Whatever became of it, the run is read again: it was stopped, ended by itself, rests now, or still runs where nobody heard.
+    if (await askToStopRun(ctx.index, entry, asker, timeoutMs, onSignalled) === "taken") throw notInTime();
+    entry = await runRow(ctx.index, runId);
+  }
   if (entry === undefined) {
     const record = await ctx.runs.get(runId);
     if (record === undefined) throw new StudioProtocolError("not_found", `run ${runId} was not found`, 404);
@@ -162,7 +171,7 @@ export async function cancelStudioRun(ctx: StudioCancelContext, runId: string, o
 
 // A waiting core record (a breakpoint pause or an open approval) is claimed for good, so no resume can
 // take it after the cancel. A record already claimed by a dead attempt of this run stays as it is.
-async function holdWaitingRecord(runs: WorkflowRunStore, runId: string): Promise<string | undefined> {
+export async function holdWaitingRecord(runs: WorkflowRunStore, runId: string): Promise<string | undefined> {
   const record = await runs.get(runId);
   if (record === undefined || record.status !== "waiting") return undefined;
   // A decision with an update holds the run while the run carrying it on starts: cancelling now would leave that run live.
@@ -179,13 +188,15 @@ async function holdWaitingRecord(runs: WorkflowRunStore, runId: string): Promise
   }
 }
 
+const notInTime = () => new StudioProtocolError("run_failed",
+  "The run did not stop within the cancel deadline; its step may ignore cancellation. It will be cancelled when that step returns.", 503);
+
 function bounded(promise: Promise<void>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     promise,
     new Promise<void>((_, reject) => {
-      timer = setTimeout(() => reject(new StudioProtocolError("run_failed",
-        "The run did not stop within the cancel deadline; its step may ignore cancellation. It will be cancelled when that step returns.", 503)), ms);
+      timer = setTimeout(() => reject(notInTime()), ms);
     })
   ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
 }
@@ -193,14 +204,15 @@ function bounded(promise: Promise<void>, ms: number): Promise<void> {
 /**
  * The cancel `/studio/v1` and the multitask strategies use: a queued run is taken out of the queue, any other
  * run is cancelled as above, and with `rollback` it is then deleted (its record, index row, event log, thread
- * link and policy) and a tombstone left. Returns the run as it was once cancelled; 409 when it ended first.
+ * link and policy) and a tombstone left. Returns the run as it was once cancelled; 409 when it ended first. With `asker` (a
+ * person's own stop, `interrupt` only) a run executing in another server on the store is stopped there; without it, refused.
  */
 export async function cancelStudioRunWith(state: StudioServerState, runId: string, action: StudioCancelAction, assertRunning?: () => void,
-  onSignalled?: () => void, options: { readonly timeoutMs?: number; readonly stoppedBy?: StudioRunStopper } = {}): Promise<StudioRunView> {
+  onSignalled?: () => void, options: { readonly timeoutMs?: number; readonly stoppedBy?: StudioRunStopper; readonly asker?: StudioRunAsker } = {}): Promise<StudioRunView> {
   let late: Promise<void> | undefined;
   // Only admission supplies this guard; explicit user cancels remain available while stopped.
   assertRunning?.();
-  const row = await state.devStore.runStore.index.get(runId);
+  const row = await runRow(state.devStore.runStore.index, runId);
   if (action === "rollback" && row !== undefined && isOmegaAgentWorkflow(row.workflow)) {
     throw refuse("Omega Agents sessions are append-only; cancel with interrupt to keep the turn", { runId });
   }
@@ -215,7 +227,7 @@ export async function cancelStudioRunWith(state: StudioServerState, runId: strin
   const release = scheduler?.holdCancellation(runId);
   try {
     // Reading a run can recover a dead owner; even that must follow the append-only refusal.
-    await readRunView(state, runId);
+    await readRunView(state, runId, "public", "row");
     const queued = await scheduler?.cancel(runId, new Date().toISOString());
     if (queued !== "cancelled") {
       // A rollback waits longer than the process's own 30 s settlement and its client's 35 s answer, so Studio
@@ -225,6 +237,7 @@ export async function cancelStudioRunWith(state: StudioServerState, runId: strin
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
         ...(assertRunning === undefined ? {} : { assertRunning }), ...(onSignalled === undefined ? {} : { onSignalled }),
         ...(bridgeRollback ? { reason: new StudioRunRollback(runId) } : {}),
+        ...(action === "interrupt" && options.asker !== undefined ? { asker: options.asker } : {}),
         ...(action === "rollback" ? { onDeadline: (finished: Promise<void>) => { late = finished; } } : {})
       });
     }
@@ -265,7 +278,7 @@ const BRIDGE_ROLLBACK_DEADLINE_MS = 45_000;
  * (waiting at an interrupt, paused) or resumed has no executing attempt whose checkpoints its process can restore
  * whole, so it is refused and kept (cancel it with interrupt instead).
  */
-function assertBridgeRollbackable(state: StudioServerState, row: StudioRunIndexEntry): void {
+function assertBridgeRollbackable(state: StudioServerState, row: StudioRunRow): void {
   if (ENDED.includes(row.status)) {
     throw refuse(`Run ${row.id} already ended (${row.status}); only a run that is running or queued can be rolled back.`, { runId: row.id, status: row.status });
   }

@@ -201,6 +201,9 @@ const ENTRY_CALLERS: Record<string, Record<string, number>> = {
  * Per file, in every package: the calls of a registry's `execute` (a receiver named `...registry` or `...Registry`),
  * the shape of a tool that runs other tools, and the code evaluated with `new Function`, the shape of a loader that
  * turns stored code into a tool. A new one changes a count. Why none is a tool run unchecked:
+ * - agent-server/src/acp-server.ts: the ACP read-only workspace agent's run of a model's call. It is a host's tool loop,
+ *   as mcp-server.ts is, not a tool that runs other tools: only a name in ACP_READ_ONLY_WORKSPACE_TOOL_NAMES runs, each
+ *   built-in tool checked `readOnly` and not `mutating` when its registry (`validateInput: true`) is built.
  * - browser-tools-provider/src/index.ts: `evaluateWithUrlProjection` composes its own collector's source for a page.
  * - core/src/forged-context.ts: the forged context's own check, before any forged code, that turning a string into code
  *   throws there. Forged code itself is compiled there as a `vm.Script` and run in that context:
@@ -227,6 +230,7 @@ const ENTRY_CALLERS: Record<string, Record<string, number>> = {
  * - cli/src/society/share-tools-sandbox.ts `const JITLESS_PROBE`, core/src/forge-sandbox-runtime.ts `const NODE_JITLESS_PROBE`
  *   and bridge-runtime-node/src/registry.mjs `const parser` (REASON_PROBE_STRING, REASON_PARSER): each pinned to its exact
  *   declaration text, and every other use of the name is an argv element (`"-e", NAME`) or an equality test against one.
+ * - studio/src/experiments/pattern-check.ts, `vm.Script` (REASON_PATTERN): in the constant source of its process.
  * The census walks the TypeScript sources of every package and the `.mjs` sources of bridge-runtime-node (WALKED_MJS). A path
  * is exempt by class only: a test file, or `*.fixture.*` (studio/src/worker/core-origin.fixture.mjs); no content exempts a file.
  * The census also counts the `node:vm` compile and eval sites: `new vm.Script`, `vm.compileFunction`, `vm.runInContext`,
@@ -242,6 +246,7 @@ const ENGINE = "cli/src/chat/orchestration-script-engine.ts";
 const FORGED = "core/src/forged-context.ts";
 const SHARE_TOOLS = "cli/src/society/share-tools-sandbox.ts";
 const FORGE_RUNTIME = "core/src/forge-sandbox-runtime.ts";
+const PATTERN_CHECK = "studio/src/experiments/pattern-check.ts";
 const REGISTRY = "bridge-runtime-node/src/registry.mjs";
 const KEY_FACTORY_CALL = "new vm.Script(ORCHESTRATION_ENGINE_FACTORY_SOURCE).runInThisContext()";
 const KEY_PARSES = "forgedBodyParses compiles only";
@@ -250,8 +255,10 @@ const REASON_FACTORY = "host-side build of the engine's session factory from a m
 const REASON_FORGED = "forged tool body compiled into the confined forged context; the host context does not run it";
 const REASON_PROBE_STRING = "constant probe `typeof WebAssembly`, passed only as an argument to a child node process";
 const REASON_PARSER = "constant parser source passed only as the `-e` argument of a child node process; it constructs a SourceTextModule to read import specifiers and does not link or evaluate it";
+const REASON_PATTERN = "the constant text `pattern.test(text)` in a process of its own, where Node's time limit holds; the pattern and the text are values of its context, never source";
 type ExecutionKey = "registry.execute" | "new Function" | typeof PINNED_PROBE | "vm.Script" | "vm.compileFunction" | "vm.runInContext" | "vm.runInNewContext" | "vm.runInThisContext" | "vm.SourceTextModule" | typeof KEY_FACTORY_CALL | typeof KEY_PARSES | typeof KEY_COMPILE | `const ${string}`;
 const EXECUTION_SITES: Record<string, Partial<Record<ExecutionKey, number>>> = {
+  "agent-server/src/acp-server.ts": { "registry.execute": 1 },
   "browser-tools-provider/src/index.ts": { "new Function": 1 },
   [FORGED]: { "new Function": 1, "const PRELUDE": 1, "const CALL": 1, "const POLL": 1, "const FORGED_CONTEXT_OPTIONS": 1, [KEY_PARSES]: 1, [KEY_COMPILE]: 1 },
   "core/src/mcp-server.ts": { "registry.execute": 2 },
@@ -261,7 +268,8 @@ const EXECUTION_SITES: Record<string, Partial<Record<ExecutionKey, number>>> = {
   [ENGINE]: { [PINNED_PROBE]: 1, "vm.Script": 2, "const ORCHESTRATION_ENGINE_FACTORY_SOURCE": 1, [KEY_FACTORY_CALL]: 1 },
   [SHARE_TOOLS]: { "const JITLESS_PROBE": 1 },
   [FORGE_RUNTIME]: { "const NODE_JITLESS_PROBE": 1 },
-  [REGISTRY]: { "const parser": 1 }
+  [REGISTRY]: { "const parser": 1 },
+  [PATTERN_CHECK]: { "vm.Script": 1 }
 };
 
 /** Why each pinned or vm entry of EXECUTION_SITES is registered, by `file key`. */
@@ -278,7 +286,8 @@ const EXECUTION_REASONS: Record<string, string> = {
   [`${FORGED} ${KEY_COMPILE}`]: REASON_FORGED,
   [`${SHARE_TOOLS} const JITLESS_PROBE`]: REASON_PROBE_STRING,
   [`${FORGE_RUNTIME} const NODE_JITLESS_PROBE`]: REASON_PROBE_STRING,
-  [`${REGISTRY} const parser`]: REASON_PARSER
+  [`${REGISTRY} const parser`]: REASON_PARSER,
+  [`${PATTERN_CHECK} vm.Script`]: REASON_PATTERN
 };
 
 const PROBE_TEXT = "process.stdout.write(typeof WebAssembly + ',' + require('node:vm').runInNewContext('typeof WebAssembly'))";

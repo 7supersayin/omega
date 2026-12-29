@@ -245,10 +245,35 @@ Deployed sample revision 9 to local Docker (replaced revision 8)
 The bundle is a deterministic tar.gz of the project: the same tree gives the same bytes. It leaves out `.omega/`, `node_modules/`, version control and secret files such as `.env`; `omega deploy bundle` and a local deploy name what they left out. A local deploy's summary names them on its `Left out` line and says what became of the project's own `.env`: `.env (may hold secrets; not sent: pass --env-file .env to send its values)` when the deploy sends no setting or secret from any source, and `(sent as secrets by --env-file, not bundled)` for a file inside the project that `--env-file` sent.
 
 - **Name:** `--name`, else one made from the project's name. A deployment name is lowercase letters, digits and dashes, starts with a letter, and has at most 40 characters.
-- **Settings:** `--env NAME=value` (repeatable) reaches the served project's environment. With `--local-docker`, a redeploy also keeps the settings set with `omega deploy env set`, and `--reset-settings` drops them (see [Settings set with env set](#settings-set-with-env-set)).
+- **Settings:** `--env NAME=value` (repeatable) reaches the served project's environment. With `--local-docker`, a redeploy also keeps the settings set with `omega deploy env set`, and `--reset-settings` drops them (see [Settings set with env set](#settings-set-with-env-set)). With `--control-plane` and `--platform`, see [Settings of the live version](#settings-of-the-live-version).
 - **Secrets:** `--secret NAME` (repeatable) sends the name only. A control plane resolves it from its own secret store; local Docker takes its value from this shell. With `--local-docker`, secret values are container environment variables (the deployment's `OMEGA_SERVE_TOKEN` there is only the token's `sha256:` digest): they are kept out of logs, status and project files, but anyone who can use the Docker socket on that host (which is root-equivalent) can read them with `docker inspect`. For secrets that are not readable from the container's configuration, deploy to a control plane (`--control-plane` or `--platform`). `--env-file <file>` is for local Docker only; a control plane takes the dotenv file `langgraph.json` `env` names, as secrets, and `--no-project-env` leaves it out. With `--local-docker`, a redeploy that passes fewer secrets than the live revision recorded drops the rest that have no kept value from the new revision for good (the secrets it passes are those of `--secret`, `--env-file` and, unless `--no-project-env`, the dotenv file `langgraph.json` `env` names), so it is confirmed before anything is listed or started: on an interactive terminal it asks `… Deploy without it? [y/N]` (anything but `y` or `yes` deploys nothing, prints `Nothing was deployed.` and exits 1); without a terminal and without `--yes` it refuses, exit 2, naming the dropped secrets, then one full command per choice, each on its own line and built from the command you ran (each argument single-quoted for the shell when it needs it): `To keep it: omega deploy --local-docker --name ux --port 18699 --secret DB_PASSWORD --secret API_KEY --release-command 'echo boom; exit 3'` and `To deploy without it: omega deploy --local-docker --name ux --port 18699 --secret DB_PASSWORD --release-command 'echo boom; exit 3' --yes` (when the record's names are withheld, the first says to run the deploy again with `--secret NAME` for each secret to keep); with `--yes` it deploys, first printing one warning naming the dropped secrets (names only, from the record), for example `Warning: API_KEY was a secret of revision 1 and is not passed now; revision 2 will run without it. Pass --secret API_KEY to keep it.` A deploy that then fails does not say it again after its failure, as the warning above already told it; only when that warning was not shown (a failure before it, or `--json`, which shows no progress) does the failure end with `Not passed to this deploy: API_KEY (a secret of revision 1). Pass --secret API_KEY to keep it.` With `--json` the result lists them as `droppedSecrets: ["API_KEY"]` (the field is absent when none was dropped); it lists only names of a proven live revision (see [Secret names come from the record](#omega-deploy-rollback)). Nine variables are the deployment's own and cannot be a setting or a secret: `OMEGA_SERVE_TOKEN`, `OMEGA_DEPLOY_NAME`, `OMEGA_DEPLOY_REVISION`, `OMEGA_RUN_EVENTS_URL`, `OMEGA_RUN_EVENTS_KEY_ID`, `OMEGA_RUN_EVENTS_SECRET_FILE`, `OMEGA_RUN_EVENTS_SECRET`, `OMEGA_PLATFORM_CREDENTIAL_DIGEST` and `OMEGA_REVISION_CONTROL_DIGEST`.
 - **Studio:** the deployment serves the Studio page unless `--no-studio` is given.
 - **Waiting:** `--timeout <seconds>` bounds the wait for the deployment to be live: 600 s with `--control-plane`, 120 s for `/health` with `--local-docker`. With `--local-docker` it is the wait for the new revision's `/health`, not the release command's limit, which is `--release-timeout` (see [A release command before traffic](#a-release-command-before-traffic)).
+
+### Settings of the live version
+
+With `--control-plane` and `--platform`, a deploy that is given no setting and no secret leaves those of the live version as they are, also what `omega deploy env set` added, and names them:
+
+<!-- verified-by: packages/cli/src/deploy-kept.test.ts -->
+```text
+  Kept from revision 2: BYHAND, TONE, WORD (secret)
+```
+
+A deploy that is given some, by `--env`, by `--secret`, by `--no-studio` or by the `env` of `langgraph.json`, replaces the whole set. It names what the live version had and the new one has not, and how to get it back:
+
+```text
+  Not passed any more, so gone now: SHOP_KEY (secret).
+  To get it back, add --secret SHOP_KEY to the same deploy, or go back to revision 2: omega deploy rollback 2 ...
+  --secret takes a value that is stored on the control plane; one that came from a .env file has to come from there again.
+```
+
+An older control plane drops the settings all the same. The command then says `This server does not keep settings between deploys.`, names what is gone, and gives the two ways back: the same deploy with `--env` and `--secret`, or a rollback. The settings of a version that never ran are not kept either.
+
+`--no-studio` holds for the deploy that names it: the next one without it serves the Studio page again.
+
+To take some away on purpose, name them: `omega deploy env unset TONE --secret WORD --control-plane <url> --token-file <path> --name <name> --yes`. With `--platform`, change them on the deployment page.
+
+Only names are printed. With `--json` the same names are in `kept`, `gone` and `notPassed`, each with the lists `settings` and `secrets`; `kept` and `gone` have the version in `fromRevision`. A field is there only when it names something.
 
 ### Kept secret values
 
@@ -352,19 +377,19 @@ Configure bridge.command in omega.studio.json per https://docs.futureagi.com/doc
 <details><summary>Source</summary>
 
 - Catalogue help and invalid arguments: `packages/cli/src/deploy-frameworks.ts:29-35`.
-- Environment selector refusal: `packages/cli/src/deploy-command.ts:529-533`; `packages/cli/src/deploy-command.ts:1285-1307`.
+- Environment selector refusal: `packages/cli/src/deploy-command.ts:531-535`; `packages/cli/src/deploy-command.ts:1287-1309`.
 
 </details>
 
 For a root config it cannot load, preflight prints `langgraph.json was not loaded: <reason> Fix: <hint>` instead of `nothing to deploy` and exits 1. Follow the printed remedy before retrying.
 
-With `--local-docker`, root JavaScript configs accept inline `env` maps and `node_version` 20 or 22, as numbers or strings. The runtime image uses Node 22. Remove `image_distro` if reported; Omega builds the image itself. If preflight refuses a dotenv path, [replace it with an inline map and pass the values separately](../../deploy/frameworks/langgraph-js.md#limits).
+With `--local-docker`, root JavaScript configs accept inline `env` maps and `node_version` 20 or 22, as numbers or strings. The runtime image uses Node 22. `image_distro` and `api_version` are accepted and not applied; Omega builds the image itself. If preflight refuses a dotenv path, [replace it with an inline map and pass the values separately](../../deploy/frameworks/langgraph-js.md#limits).
 
 With `--control-plane`, local preflight leaves `env`, `node_version` and `image_distro` to the control plane. If the control plane refuses the bundle, the CLI prints `The control plane refused the bundle (400, bundle_invalid): ...` with its reason. After deployment, the CLI prints the `Notice:` lines from the revision's build log.
 
 <details><summary>Source</summary>
 
-- Root JavaScript settings: `packages/studio/src/project/foreign-sources.ts:351-387`; `packages/studio/src/project/langgraph-json-node-settings.test.ts:80-93`.
+- Root JavaScript settings: `packages/studio/src/project/foreign-sources.ts:373-412`; `packages/studio/src/project/langgraph-json-node-settings.test.ts:80-93`.
 - Local dotenv refusal and control plane preflight: `packages/agent-server/src/deploy/project-check.ts:71-87`; `packages/agent-server/src/deploy/project-check.ts:109-111`; `packages/agent-server/src/deploy/project-check.ts:165-179`.
 
 </details>
@@ -385,7 +410,7 @@ Import reads JSON metadata only: no module execution, env-file reads or env-map 
 
 ## omega deploy bundle
 
-Writes the bundle to `--out <file>` and prints the project's name, its file count, size and sha256, what it left out and why (for example `.npmrc (may hold registry tokens)`, `.omega/ (local state)`, `node_modules/ (dependencies)`), and a `Next:` line with the `omega deploy --local-docker` command for the same project. Nothing is deployed. With `--json`: `out`, `sha256`, `contentSha256`, `files` and `excluded`.
+Writes the bundle to `--out <file>` and prints the project's name, its file count, size and sha256, what it left out and why (for example `.npmrc (may hold registry tokens)`, `.omega/ (local state)`, `node_modules/ (dependencies)`; the key file that you name with `--token-file`, an `OMEGA_…TOKEN_FILE` variable or a saved target stays out whatever its name, and so does a copy of it), and a `Next:` line with the `omega deploy --local-docker` command for the same project. Nothing is deployed. With `--json`: `out`, `sha256`, `contentSha256`, `files` and `excluded`.
 
 ## omega deploy build
 
@@ -426,7 +451,7 @@ Wrote /home/me/support-bot/.omega/deploy/dockerfile/support-bot/Dockerfile for s
   FROM            omega-serve-runtime:local
   Build it with   docker build --tag <ref> /home/me/support-bot/.omega/deploy/dockerfile/support-bot
   Runtime         omega-serve-runtime:local must be on the Docker host that builds it; omega deploy build and omega deploy --local-docker build the default runtime image there when it is missing and do not read OMEGA_RUNTIME_IMAGE (only omega deploy dockerfile and --compose do)
-  Bundle          3 files, sha256 ade5e09746918f5caad571caeb471a04167c4095e6ac25823aaaa4ad6158d247
+  Bundle          3 files, sha256 13ac5a31192a2ebbe781e4ed2fcd17be8f6663eb43d5ea46bc8d8c5de84fad71
 ```
 
 The Dockerfile is built `FROM` `--runtime-image` when you pass it, else the image `OMEGA_RUNTIME_IMAGE` names (the value `local` names `omega-serve-runtime:local`), else `omega-serve-runtime:local`. No runtime image is published, so that default is the local tag: build the Dockerfile on a Docker host that has it, which `omega deploy build` and `omega deploy --local-docker` build when it is missing. `OMEGA_RUNTIME_IMAGE` applies to `omega deploy dockerfile` (and its `--compose` files) for a Node 22 Debian project only: a project with `build.node` 24 or `build.imageDistro` `wolfi` keeps its own local runtime tag unless `--runtime-image` names another, and `omega deploy build` and `--local-docker` do not read it. A project with dependencies also gets its dependency image's Dockerfile under `dependencies/`, to build first as `<name>-deps:<key>`. That key names the runtime by its tag, where `build` uses the runtime's image ID, so only that `FROM` tag can differ.
@@ -454,7 +479,7 @@ omega deploy dockerfile --stdout
 ```text
 # Omega deployment support-bot, revision 1: a project bundle served by `omega serve`.
 FROM omega-serve-runtime:local
-LABEL org.omega.deploy.built-from="support-bot" org.omega.deploy.bundle-sha256="ade5e09746918f5caad571caeb471a04167c4095e6ac25823aaaa4ad6158d247"
+LABEL org.omega.deploy.built-from="support-bot" org.omega.deploy.bundle-sha256="13ac5a31192a2ebbe781e4ed2fcd17be8f6663eb43d5ea46bc8d8c5de84fad71"
 ADD project.tar.gz /srv/omega/app/
 COPY omega-sbom.mjs /srv/omega/sbom/collect.mjs
 USER root
@@ -480,7 +505,7 @@ With no base deployment or matching environments, status can report `No local Do
 
 <details><summary>Source</summary>
 
-- Grouped and scoped status: `packages/cli/src/deploy-command.ts:1514-1531`; `packages/cli/src/deploy-command.ts:1727-1759`; `packages/cli/src/deploy-command.ts:2565-2602`.
+- Grouped and scoped status: `packages/cli/src/deploy-command.ts:1517-1534`; `packages/cli/src/deploy-command.ts:1730-1762`; `packages/cli/src/deploy-command.ts:2572-2609`.
 - Status checks with simulated Docker: `packages/cli/src/deploy-local-environments.test.ts:69-102`.
 
 </details>
@@ -768,7 +793,7 @@ A scale serves the live revision's recorded image with its recorded settings, so
 
 <details><summary>Source</summary>
 
-- Environment selector and sizes output: `packages/cli/src/deploy-command.ts:495-517`; `packages/cli/src/deploy-command.ts:678-695`; `packages/cli/src/deploy-local-management.ts:1212-1222`.
+- Environment selector and sizes output: `packages/cli/src/deploy-command.ts:497-519`; `packages/cli/src/deploy-command.ts:680-697`; `packages/cli/src/deploy-local-management.ts:1215-1225`.
 
 </details>
 
@@ -798,8 +823,9 @@ Writes the live revision's settings to a local dotenv file, as `vercel env pull`
 - **Plain settings:** one `NAME=value` line each, sorted by name. A value is written bare when it holds only letters, digits and `_@%+:,./-`. Any other value without a `'` or a line break is written in single quotes, which every reader takes literally. A value with a `'` or a line break is double-quoted, with `\\`, `\"`, `\n`, `\r`, `\$` and `` \` `` escapes, so a shell that sources the file expands nothing.
 - **Reading it back:** `omega deploy env set --env-file <file>` reads a pulled file back to the same values: inside double quotes `--env-file` unescapes `\\`, `\"`, `\n`, `\r`, `\$` and `` \` `` (a double-quoted value in an older file that holds those sequences reads differently than it did before), and single-quoted text is taken literally.
 - **Secrets:** a secret reference is a name in the workspace's vault and its value cannot be read back, so it is listed as a comment, `# NAME=  (secret on the deployment; its value cannot be read back)`, and not given a value. A name listed as a secret reference is a secret even when the revision's settings also hold a value for it: that value is not written, printed or counted as a variable in any case.
+- **Settings without a value:** a control plane can show `[redacted]` in place of a value, and today's do so for every setting. Such a name is listed as a comment too, `# NAME=  (setting on the deployment; this control plane does not show its value)`, and the command says how many there are. `omega deploy env set` and `omega deploy` refuse a value that is exactly `[redacted]`, name the setting and send nothing.
 - **Header:** the first line is a comment naming the deployment as `--name` gave it, its live revision, the control-plane host (no credentials) and the time.
-- **Output:** `Wrote N variables (M secrets listed without values) to <file>.` With `--json`: `{ "deployment": { "id", "name" }, "file", "variables": { "count", "names" }, "secrets": { "count", "names" } }`. No value is printed, in either form or in an error.
+- **Output:** `Wrote N variables (M secrets listed without values) to <file>.` With `--json`: `{ "deployment": { "id", "name" }, "file", "variables": { "count", "names" }, "secrets": { "count", "names" }, "masked": { "count", "names" } }`; `masked` holds the settings without a value, and its count is `0` when every value was written. No value is printed, in either form or in an error.
 - **Exit codes:** `0` written; `1` the read failed, nothing is live, the control plane answered a setting that is not `NAME=text`, `--out` names a directory, or the file could not be written (nothing is left behind); `2` a usage error (a NAME argument, `--env`, `--secret` or `--idempotency-key`) or an existing file without `--yes`.
 
 It takes the same connection forms as the other `env` verbs (`--control-plane` and `--token-file`, a saved target, or a profile) and `--region`.
@@ -867,7 +893,7 @@ Profile <profile>, control plane <host>.
 
 ### Confirmation with --yes
 
-Without `--yes`, the command prints a refusal to stderr and exits `2`, before the token is read and before any request is sent (`packages/cli/src/deploy-github-rotate-secret.ts:67-69`, `packages/cli/src/deploy-confirmation.ts:5-6`, `packages/cli/src/deploy-command.ts:2308-2309`). The message says that the command replaces the deployment's GitHub webhook secret, that the old secret stops working at once and that GitHub deliveries fail their signature check before the new secret is pasted into the repository's webhook settings. On a direct connection it ends with `Repeat with --yes to confirm.`
+Without `--yes`, the command prints a refusal to stderr and exits `2`, before the token is read and before any request is sent (`packages/cli/src/deploy-github-rotate-secret.ts:67-69`, `packages/cli/src/deploy-confirmation.ts:5-6`, `packages/cli/src/deploy-command.ts:2315-2316`). The message says that the command replaces the deployment's GitHub webhook secret, that the old secret stops working at once and that GitHub deliveries fail their signature check before the new secret is pasted into the repository's webhook settings. On a direct connection it ends with `Repeat with --yes to confirm.`
 
 On a profile connection the message ends with the `Profile <profile>, control plane <host>.` line, so a wrong active profile is visible before anything changes (`packages/cli/src/deploy-profile-connection.ts:57-61`). The refusal comes after the connection and `--name` checks, so a missing `--name` or connection error is reported first (`packages/cli/src/deploy-github-rotate-secret.ts:73-79`).
 
@@ -922,8 +948,8 @@ With `--json` the command prints one JSON object with 2-space indentation (`pack
 | Code | When |
 | --- | --- |
 | `0` | The secret was rotated, or the key was a replay and nothing was rotated (`packages/cli/src/deploy-github-rotate-secret.ts:93-94`). |
-| `2` | An argument refusal (`packages/cli/src/deploy-github-rotate-secret.ts:36-42`), a connection flag or `--name` error (`packages/cli/src/deploy-github-rotate-secret.ts:75-76`), a profile rule refusal (`packages/cli/src/deploy-command.ts:2308-2309`), or a missing `--yes` (`packages/cli/src/deploy-github-rotate-secret.ts:77`, `packages/cli/src/deploy-command.ts:2308-2309`). |
-| `1` | Any other failure, including every control-plane refusal in the next table (`packages/cli/src/deploy-command.ts:2308-2309`). |
+| `2` | An argument refusal (`packages/cli/src/deploy-github-rotate-secret.ts:36-42`), a connection flag or `--name` error (`packages/cli/src/deploy-github-rotate-secret.ts:75-76`), a profile rule refusal (`packages/cli/src/deploy-command.ts:2315-2316`), or a missing `--yes` (`packages/cli/src/deploy-github-rotate-secret.ts:77`, `packages/cli/src/deploy-command.ts:2315-2316`). |
+| `1` | Any other failure, including every control-plane refusal in the next table (`packages/cli/src/deploy-command.ts:2315-2316`). |
 
 ### Errors
 
@@ -1013,7 +1039,7 @@ Against the same server, `omega deploy runs list --url` and `omega runs list --s
 - `packages/cli/src/deploy-data.ts:28`, `packages/cli/src/deploy-data.ts:46-47`: `--thread` and the routes read.
 - `packages/cli/src/deploy-data.ts:117-122`: `list` rows are `id`, `status`, `updatedAt`, `entryId` joined by two spaces; `get` prints the answer as one JSON line; the empty message.
 - `packages/cli/src/deploy-data.ts:112-114`: the message for a server without run routes.
-- `packages/studio/src/routes/runs.ts:172-205`: `limit` defaults to unbounded, and the page is `{ runs, total, nextOffset }`.
+- `packages/studio/src/routes/runs.ts:173-206`: `limit` defaults to unbounded, and the page is `{ runs, total, nextOffset }`.
 - `packages/cli/src/deploy-data.ts:133-135`: help text, `runs list`, `runs export`, `runs get`.
 
 </details>
@@ -1026,20 +1052,20 @@ This is not [`omega deploy runs`](#omega-deploy-runs). That command reads the de
 
 `omega deploy run-history --control-plane <url> --token-file <path> --name <name> [--limit <n>] [--cursor <cursor>] [--all] [--json] [--region <name>]`
 
-The usage line is `packages/cli/src/cli-main.ts:10090`. The command reads one page per request after looking the deployment up by name (`packages/cli/src/deploy-run-history.ts:87-99`). It needs no `--yes`.
+The usage line is `packages/cli/src/cli-main.ts:10138`. The command reads one page per request after looking the deployment up by name (`packages/cli/src/deploy-run-history.ts:87-99`). It needs no `--yes`.
 
 ### Flags
 
 | Flag | Value | Behaviour |
 | --- | --- | --- |
-| `--name <name>` | lowercase letters, digits and dashes, starts with a letter, at most 40 characters | Required. `--id` is refused with `--id is for omega deploy events.` and exit 2 (`packages/cli/src/deploy-audit-events.ts:51`). The name rule is at `packages/cli/src/deploy-command.ts:893` and `packages/cli/src/deploy-list.ts:97-102`. |
+| `--name <name>` | lowercase letters, digits and dashes, starts with a letter, at most 40 characters | Required. `--id` is refused with `--id is for omega deploy events.` and exit 2 (`packages/cli/src/deploy-audit-events.ts:51`). The name rule is at `packages/cli/src/deploy-command.ts:895` and `packages/cli/src/deploy-list.ts:97-102`. |
 | `--limit <n>` | whole number, 1 to 200 | Runs per page. Digits only: `0`, `201`, `-1`, `1.5` and `ten` are refused (`packages/cli/src/deploy-run-history.ts:22-29`). Without `--limit` the request carries no limit and the control plane picks the page size; the client documents 50 as that default (`packages/cli/src/deploy-run-history.ts:82`, `packages/agent-server/src/deploy/deployment-runs.ts:43`). With `--all` and no `--limit`, each page asks for 200 (`packages/cli/src/deploy-run-history.ts:81-82`). `--limit` is shared with `omega deploy events`, where it means something else (`packages/cli/src/deploy-audit-events.ts:43-46`). |
-| `--cursor <cursor>` | 1 to 512 characters | The cursor a previous page printed after `More runs:`. It is sent exactly as given (`packages/cli/src/deploy-run-history.ts:31-37`). A value that starts with `--` must be written as `--cursor=<value>` (`packages/cli/src/deploy-command.ts:621-628`). With `--all`, reading starts at this cursor (`packages/cli/src/deploy-run-history.ts:91`). |
+| `--cursor <cursor>` | 1 to 512 characters | The cursor a previous page printed after `More runs:`. It is sent exactly as given (`packages/cli/src/deploy-run-history.ts:31-37`). A value that starts with `--` must be written as `--cursor=<value>` (`packages/cli/src/deploy-command.ts:623-630`). With `--all`, reading starts at this cursor (`packages/cli/src/deploy-run-history.ts:91`). |
 | `--all` | none | Follows the next-page cursors and prints once every page has arrived. It stops after fifty pages or 10000 runs, whichever comes first (`packages/cli/src/deploy-run-history.ts:18-20`, `packages/cli/src/deploy-run-history.ts:96-99`). |
 | `--json` | none | Prints the result as JSON instead of text (`packages/cli/src/deploy-list.ts:61-64`). |
 | `--region <name>` | name | Sends the requests to that region's control plane (`packages/cli/src/deploy-list.ts:49-50`). |
-| `--control-plane <url>`, `--token-file <path>` | URL, path | The control plane and its token. Without a token file, `OMEGA_CONTROL_PLANE_TOKEN` is used (`packages/cli/src/deploy-connection-output.ts:6-7`). When no flag selects a control plane, `run-history` falls back to the active profile (`packages/cli/src/deploy-profile-connection.ts:20-23`). |
-| `--timeout <seconds>` | whole number, 1 or more | The request timeout. The default is 30 seconds (`packages/cli/src/deploy-command.ts:2993-2998`, `packages/cli/src/deploy-list.ts:20`, `packages/cli/src/deploy-list.ts:48`). |
+| `--control-plane <url>`, `--token-file <path>` | URL, path | The control plane and its token. Without a token file, `OMEGA_CONTROL_PLANE_TOKEN` is used (`packages/cli/src/deploy-connection-output.ts:7-8`). When no flag selects a control plane, `run-history` falls back to the active profile (`packages/cli/src/deploy-profile-connection.ts:20-23`). |
+| `--timeout <seconds>` | whole number, 1 or more | The request timeout. The default is 30 seconds (`packages/cli/src/deploy-command.ts:3002-3007`, `packages/cli/src/deploy-list.ts:20`, `packages/cli/src/deploy-list.ts:48`). |
 
 `--cursor` and `--all` are refused on any other command with `--cursor is for omega deploy run-history.` or `--all is for omega deploy run-history.` (`packages/cli/src/deploy-run-history.ts:51-53`).
 
@@ -1095,8 +1121,8 @@ The parser keeps only these fields. A `schemaVersion` other than `omega-workspac
 | Code | When |
 | --- | --- |
 | `0` | The page or pages printed. An empty index also exits 0 (`packages/cli/src/deploy-run-history.ts:103-104`). |
-| `1` | A request failed, a response was invalid, no deployment has that name, `--name` is missing or malformed, or another connection problem that is not a usage error under `2` (`packages/cli/src/deploy-command.ts:893`, `packages/cli/src/deploy-command.ts:2308-2309`). |
-| `2` | `--limit` or `--cursor` is out of range, `--cursor` or `--all` was used with another command, or `--id` was given; also the region, platform and profile-token-file usage errors. Nothing is sent (`packages/cli/src/deploy-command.ts:2308-2309`). |
+| `1` | A request failed, a response was invalid, no deployment has that name, `--name` is missing or malformed, or another connection problem that is not a usage error under `2` (`packages/cli/src/deploy-command.ts:895`, `packages/cli/src/deploy-command.ts:2315-2316`). |
+| `2` | `--limit` or `--cursor` is out of range, `--cursor` or `--all` was used with another command, or `--id` was given; also the region, platform and profile-token-file usage errors. Nothing is sent (`packages/cli/src/deploy-command.ts:2315-2316`). |
 
 ### Errors
 
@@ -1122,7 +1148,7 @@ Prints a deployment's audit trail from the control plane, oldest first: who crea
 
 `omega deploy events --control-plane <url> --token-file <path> (--name <name> | --id <dep-id>) [--limit <n>] [--json] [--region <name>]`
 
-(`packages/cli/src/cli-main.ts:10089`). Like the other remote verbs it takes the connection flags, and it falls back to the active profile's control plane and token file when no flag, saved target or region selects one (`packages/cli/src/deploy-profile-connection.ts:20-23`).
+(`packages/cli/src/cli-main.ts:10137`). Like the other remote verbs it takes the connection flags, and it falls back to the active profile's control plane and token file when no flag, saved target or region selects one (`packages/cli/src/deploy-profile-connection.ts:20-23`).
 
 ### Flags
 
@@ -1132,7 +1158,7 @@ Prints a deployment's audit trail from the control plane, oldest first: who crea
 | `--id <dep-id>` | `dep-` followed by 16 lowercase hex digits | Reads that deployment's events directly, with no name lookup. Use it for a deleted deployment, which drops off the list after deletion (`packages/cli/src/deploy-audit-events.ts:17-21`, `packages/cli/src/deploy-audit-events.ts:73-74`). |
 | `--limit <n>` | whole number from 1 | Shows only the newest `<n>` events. The control plane's answer is one page and is not cut on the server; the cut applies to the text and to `--json` (`packages/cli/src/deploy-audit-events.ts:23-28`, `packages/cli/src/deploy-audit-events.ts:80-81`). |
 
-- Give exactly one of `--name` and `--id`. Giving both is refused (`packages/cli/src/deploy-command.ts:893`).
+- Give exactly one of `--name` and `--id`. Giving both is refused (`packages/cli/src/deploy-command.ts:895`).
 - `--id` is accepted on `events` only, and `--limit` only on `events` and `run-history`. On `run-history`, `--limit` is a page size from 1 to 200 with its own rule (`packages/cli/src/deploy-audit-events.ts:43-48`).
 - A `--limit` larger than the number of events shows them all (`packages/cli/src/deploy-audit-events.ts:80`).
 
@@ -1191,20 +1217,20 @@ The command sends one `GET` to `/workspace/deployments/{id}/events`, which takes
 | Code | When |
 | --- | --- |
 | `0` | The events printed, including an empty trail and a chain that is not verified (`packages/cli/src/deploy-audit-events.ts:80-82`). |
-| `1` | A request failed, the control plane's answer was invalid, no deployment has that name, or neither `--name` nor `--id` was given (`packages/cli/src/deploy-command.ts:893`, `packages/cli/src/deploy-command.ts:2308-2309`). |
-| `2` | `--id` or `--limit` is malformed, `--name` is combined with `--id`, or `--id` or `--limit` is used on another verb. Nothing was sent (`packages/cli/src/deploy-command.ts:2309`, `packages/cli/src/deploy-audit-events.ts:15`). |
+| `1` | A request failed, the control plane's answer was invalid, no deployment has that name, or neither `--name` nor `--id` was given (`packages/cli/src/deploy-command.ts:895`, `packages/cli/src/deploy-command.ts:2315-2316`). |
+| `2` | `--id` or `--limit` is malformed, `--name` is combined with `--id`, or `--id` or `--limit` is used on another verb. Nothing was sent (`packages/cli/src/deploy-command.ts:2316`, `packages/cli/src/deploy-audit-events.ts:15`). |
 
 ### Errors you can act on
 
-- `omega deploy events takes --name or --id, not both.` (`packages/cli/src/deploy-command.ts:893`).
+- `omega deploy events takes --name or --id, not both.` (`packages/cli/src/deploy-command.ts:895`).
 - `--id must be a deployment id: dep- and 16 lowercase hex digits.` (`packages/cli/src/deploy-audit-events.ts:19`).
 - `--limit must be a whole number from 1 to 9007199254740991.` (`packages/cli/src/deploy-audit-events.ts:26`).
 - `--id is for omega deploy events.` and `--limit is for omega deploy events and run-history.` when the flag is used on another verb (`packages/cli/src/deploy-audit-events.ts:45`, `packages/cli/src/deploy-audit-events.ts:48`).
-- `Remote management needs --name <name>: lowercase letters, digits and dashes, starting with a letter, at most 40 characters.` when neither `--name` nor `--id` is given (`packages/cli/src/deploy-command.ts:893`).
+- `Remote management needs --name <name>: lowercase letters, digits and dashes, starting with a letter, at most 40 characters.` when neither `--name` nor `--id` is given (`packages/cli/src/deploy-command.ts:895`).
 - `No deployment named <name>.` when the list holds no deployment with that name. Read a deleted deployment with `--id` (`packages/agent-server/src/deploy/client.ts:988-989`, `packages/cli/src/deploy-audit-events.ts:59`).
 - `More than one deployment named <name>; refusing an ambiguous target.` when the list holds two deployments with that name (`packages/agent-server/src/deploy/client.ts:990-994`).
 - `The control plane returned an invalid response to the request to read the deployment's events.` when a required field is missing, a value has the wrong type or shape, or the answer is for another deployment id. No part of the page is shown (`packages/agent-server/src/deploy/client.ts:1042-1043`, `packages/agent-server/src/deploy/client.ts:1932-1936`, `packages/agent-server/src/deploy/deployment-events.ts:5-8`, `packages/agent-server/src/deploy/deployment-events.ts:91-96`).
-- When the control plane refuses the token or the permission, the message adds `Check --token-file or OMEGA_CONTROL_PLANE_TOKEN and workspace permissions.`, or `Check the profile's controlPlaneTokenFile and workspace permissions.` when the connection came from the active profile (`packages/cli/src/deploy-list.ts:88-93`, `packages/cli/src/deploy-connection-output.ts:37-40`).
+- When the control plane refuses the token or the permission, the message adds `Check --token-file or OMEGA_CONTROL_PLANE_TOKEN and workspace permissions.`, or `Check the profile's controlPlaneTokenFile and workspace permissions.` when the connection came from the active profile (`packages/cli/src/deploy-list.ts:88-93`, `packages/cli/src/deploy-connection-output.ts:39-42`).
 
 ### Example
 
@@ -1233,8 +1259,8 @@ The first command prints the newest ten events of `support-bot`. The second read
 | `--profile-only <name>` | remote status | Use the named profile’s `controlPlane` and `controlPlaneTokenFile`, ignoring the active profile and implicit target. Cannot be combined with `--control-plane`, `--target`, `--local-docker`, `--region`, `--token-file`, or `OMEGA_CONTROL_PLANE_TOKEN`. |
 | `--region <name>` | deploy and every `--control-plane` form | Deploy to or manage the deployment in this region: the CLI picks that region's control plane from `OMEGA_DEPLOY_REGION_ENDPOINTS`, a JSON map you set of region names to HTTPS control-plane endpoints, and asks the server to confirm the region. A region missing from the map fails before any request. |
 | `--token-file <path>` | every `--control-plane` form | The file that holds the control plane's token. Without it, `OMEGA_CONTROL_PLANE_TOKEN`. |
-| `--target <name>` | deploy, status, teardown, the management verbs (list through run-history), domains, alerts and run-limits with `--control-plane` | A saved deploy target (`omega deploy target add`): its control plane, token file path and region. An explicit flag that disagrees is refused. Without `--target`, `--control-plane` or `--local-docker`, the target named by `OMEGA_DEPLOY_TARGET` applies, else the saved default (`omega deploy target use`) (`packages/cli/src/deploy-targets.ts:121-126`). `github` (including `rotate-secret`), `previews`, `threads`, `runs` and `cron` do not take it (`packages/cli/src/deploy-github.ts:56-57`, `packages/cli/src/deploy-github-rotate-secret.ts:21-22`, `packages/cli/src/deploy-data.ts:11`, `packages/cli/src/deploy-domains.ts:24`, `packages/cli/src/deploy-alerts.ts:58`, `packages/cli/src/deploy-run-limits.ts:44`). |
-| `--name <name>` | deploy, status, teardown, rollback with `--local-docker`, the remote forms, build, dockerfile | The deployment's name (deploy, build, dockerfile: default from the project's name). Every remote form needs it except `list` (optional), `sizes` and `github repos` (none), `events` when `--id` is given, and `cron`, `threads` and `runs` when `--url` addresses the served deployment directly. `events` takes `--name` or `--id`, not both (`packages/cli/src/deploy-command.ts:893`). |
+| `--target <name>` | deploy, status, teardown, the management verbs (list through run-history), domains, alerts and run-limits with `--control-plane` | A saved deploy target (`omega deploy target add`): its control plane, token file path and region. An explicit flag that disagrees is refused. Without `--target`, `--control-plane` or `--local-docker`, the target named by `OMEGA_DEPLOY_TARGET` applies, else the saved default (`omega deploy target use`) (`packages/cli/src/deploy-targets.ts:126-131`). `github` (including `rotate-secret`), `previews`, `threads`, `runs` and `cron` do not take it (`packages/cli/src/deploy-github.ts:56-57`, `packages/cli/src/deploy-github-rotate-secret.ts:21-22`, `packages/cli/src/deploy-data.ts:11`, `packages/cli/src/deploy-domains.ts:24`, `packages/cli/src/deploy-alerts.ts:58`, `packages/cli/src/deploy-run-limits.ts:44`). |
+| `--name <name>` | deploy, status, teardown, rollback with `--local-docker`, the remote forms, build, dockerfile | The deployment's name (deploy, build, dockerfile: default from the project's name). Every remote form needs it except `list` (optional), `sizes` and `github repos` (none), `events` when `--id` is given, and `cron`, `threads` and `runs` when `--url` addresses the served deployment directly. `events` takes `--name` or `--id`, not both (`packages/cli/src/deploy-command.ts:895`). |
 | `--env-name <env>` | Local Docker: deploy, status, list, logs, revisions, rollback, restart, redeploy, stop, start, teardown, open, env list/set/unset, scale, sizes, metrics, events, run-history, sbom, vulnerabilities and rotate-token. | Select a separate environment. For project deploys and management, the base defaults to the project name. With `--image-uri`, pass an explicit `--name`. The environment uses 1–32 lowercase letters, digits or dashes and starts with a letter. Use a shorter `--name` if the base, dash and environment exceed 40 characters. |
 | `--env <NAME=value>` | deploy, rollback with `--local-docker` | A plain setting for the served project (repeatable). |
 | `--env-file <file>` | deploy and rollback with `--local-docker` | Secret values from a dotenv file; they do not reach an argument list. |
@@ -1302,10 +1328,10 @@ The first command prints the newest ten events of `support-bot`. The second read
 | `--search <text>` | threads list | Free-text match on thread ids, names and metadata. |
 | `--status <status>` | threads list | Only threads with this status: `idle`, `busy`, `interrupted` or `error`. |
 | `--limit <n>` | threads list, threads history, threads export, events, run-history | threads: at most this many, 1 to 1000 (default: the server's; threads export sends 100 when it is absent). events: show only the newest `<n>` audit events, any whole number from 1; the page itself is not cut on the server. run-history: runs per page, 1 to 200 (with `--all`, 200 per page unless `--limit` is given). Any other verb refuses `--limit` on the events and run-history path (`packages/cli/src/deploy-data.ts:27`, `packages/cli/src/deploy-data.ts:45`, `packages/cli/src/deploy-data.ts:61-62`, `packages/cli/src/deploy-audit-events.ts:23-28`, `packages/cli/src/deploy-audit-events.ts:43-47`, `packages/cli/src/deploy-run-history.ts:22-29`, `packages/cli/src/deploy-run-history.ts:80-82`). |
-| `--cursor <cursor>` | run-history | Start at the page a previous run printed after `More runs`: 1 to 512 characters, sent exactly as given. Write `--cursor=<value>` when the value starts with `--` (`packages/cli/src/deploy-run-history.ts:31-37`, `packages/cli/src/deploy-run-history.ts:55`, `packages/cli/src/deploy-command.ts:621-628`). |
+| `--cursor <cursor>` | run-history | Start at the page a previous run printed after `More runs`: 1 to 512 characters, sent exactly as given. Write `--cursor=<value>` when the value starts with `--` (`packages/cli/src/deploy-run-history.ts:31-37`, `packages/cli/src/deploy-run-history.ts:55`, `packages/cli/src/deploy-command.ts:623-630`). |
 | `--all` | run-history | Follow the next-page cursors and print every page, stopping after fifty pages or 10000 runs. With `--json` the output is `{ "deployment": { ... }, "pages": [...] }` (`packages/cli/src/deploy-run-history.ts:18-20`, `packages/cli/src/deploy-run-history.ts:56`, `packages/cli/src/deploy-run-history.ts:96-103`). |
 | `--id <dep-id>` | events | The deployment id, `dep-` and 16 lowercase hex digits, in place of `--name`. It reads the events of a deleted deployment, which drops off the list after deletion. Any other verb refuses it (`packages/cli/src/deploy-audit-events.ts:17-21`, `packages/cli/src/deploy-audit-events.ts:48`). |
-| `--idempotency-key <key>` | restart, redeploy, env set and unset, a scale change, github rotate-secret, github connect, github disconnect, previews rm, domains add, alerts create, run-limits set | The Idempotency-Key to send, 1 to 256 printable ASCII characters without spaces at either end; the default is a fresh one per invocation. Repeat a key to retry the same change. For `github rotate-secret`, a used key answers without the new secret, so rotate again with a new key to get one (`packages/cli/src/deploy-command.ts:3287-3311`, `packages/cli/src/deploy-restart.ts:21-27`, `packages/cli/src/deploy-github-rotate-secret.ts:64-66`, `packages/cli/src/deploy-github-rotate-secret.ts:98-104`, `packages/cli/src/deploy-github.ts:24-25`, `packages/cli/src/deploy-domains.ts:95-96`, `packages/cli/src/deploy-alerts.ts:60`, `packages/cli/src/deploy-run-limits.ts:46`). |
+| `--idempotency-key <key>` | restart, redeploy, env set and unset, a scale change, github rotate-secret, github connect, github disconnect, previews rm, domains add, alerts create, run-limits set | The Idempotency-Key to send, 1 to 256 printable ASCII characters without spaces at either end; the default is a fresh one per invocation. Repeat a key to retry the same change. For `github rotate-secret`, a used key answers without the new secret, so rotate again with a new key to get one (`packages/cli/src/deploy-command.ts:3296-3320`, `packages/cli/src/deploy-restart.ts:21-27`, `packages/cli/src/deploy-github-rotate-secret.ts:64-66`, `packages/cli/src/deploy-github-rotate-secret.ts:98-104`, `packages/cli/src/deploy-github.ts:24-25`, `packages/cli/src/deploy-domains.ts:95-96`, `packages/cli/src/deploy-alerts.ts:60`, `packages/cli/src/deploy-run-limits.ts:46`). |
 | `--min <n>` | scale | The fewest replicas, a whole number from 0 to 16 and at most `--max`. |
 | `--size <name>` | scale | A size class, `small`, `medium` or `large`, as `omega deploy sizes` lists them. |
 | `--events` | scale | Print the autoscaler's last decisions instead of changing anything. |
@@ -1332,8 +1358,8 @@ The first command prints the newest ten events of `support-bot`. The second read
 | Code | When |
 | --- | --- |
 | `0` | The command did what it says: a deploy is live, a status check passed, a list or revisions read, a log ended cleanly, a rollback or a teardown was accepted, a token was saved, an image was built and tagged, a Dockerfile was written, metadata was imported, or the framework catalogue was printed. `--help` too. |
-| `1` | A usage error other than those under `2`: an unknown option, a missing or invalid value, a missing target or `--name`, and a missing `--yes` for remote teardown, rollback and rotate-token (also with `--local-docker`), and cron delete. These `omega deploy rollback` refusals exit 1: a missing `--yes`, two different revisions (`omega deploy rollback 3 --revision 4`, which exited 2 before), and a missing or malformed revision. Also: a refused or failed request, a failed or timed-out deploy, a failed status check, no deployment with that `--name`, a log that did not end cleanly, a token that could not be saved, a refused `--tag` or `--out`, a failed image build. The reason is on stderr (`packages/cli/src/deploy-command.ts:592`, `packages/cli/src/deploy-confirmation.ts:14-15`, `packages/cli/src/deploy-confirmation.ts:26-27`, `packages/cli/src/deploy-rotate-token.ts:30-32`, `packages/cli/src/deploy-command.ts:2308-2309`). |
-| `2` | A usage error caught before any credential is read or request is sent: arguments to `omega deploy frameworks` other than `--help` or `-h` (stdout is empty); a missing `--yes` (and `--keep-data`) for teardown with `--local-docker` in a shell that is not interactive; a missing `--yes` for stop with `--local-docker`, restart, redeploy, env set and unset, a scale change, github disconnect, github rotate-secret, previews rm, domains remove, alerts create and delete, and run-limits set; and the region, platform, log-filter, profile-token-file, build-override, run-store, reset-settings, scale, SBOM, events, run-history, env pull and release-command usage errors, and, with `--local-docker`, a flag that a plain deploy, `env set`, `env unset`, `scale`, `rollback` or `teardown` takes but does not read (`packages/cli/src/deploy-no-effect-flags.ts:47-60`). With `--local-docker`, also a refusal that names a revision the record does not prove this machine's: a rollback or `rotate-token` whose revision's secrets MAC does not verify, a `scale`, `env set` or `env unset` whose live revision is unproven or whose recorded image is not this deployment's own, a deploy whose record-named live container is not this deployment's, a deploy, `scale`, `env set`, `env unset`, rollback or `rotate-token` whose recorded release command is not proven written on this machine for the live revision, and a managed `stop` or `start` whose record-named boot is not this deployment's live boot; each is refused before anything changes. Also with `--local-docker`, a rollback (or `redeploy --revision <n>`) refused before anything changes: a revision whose recorded secrets are missing, and a refused target (live, failed, unknown, or without its image), which exited 1 before. `omega deploy github rotate-secret` returns 2 for each of its own argument errors, with its usage line (except the missing `--yes` refusal, which has none) (`packages/cli/src/deploy-frameworks.ts:29-33`, `packages/cli/src/deploy-confirmation.ts:11-25`, `packages/cli/src/deploy-github.ts:74`, `packages/cli/src/deploy-command.ts:2308-2309`, `packages/cli/src/deploy-github-rotate-secret.ts:26-42`). |
+| `1` | A usage error other than those under `2`: an unknown option, a missing or invalid value, a missing target or `--name`, and a missing `--yes` for remote teardown, rollback and rotate-token (also with `--local-docker`), and cron delete. These `omega deploy rollback` refusals exit 1: a missing `--yes`, two different revisions (`omega deploy rollback 3 --revision 4`, which exited 2 before), and a missing or malformed revision. Also: a refused or failed request, a failed or timed-out deploy, a failed status check, no deployment with that `--name`, a log that did not end cleanly, a token that could not be saved, a refused `--tag` or `--out`, a failed image build. The reason is on stderr (`packages/cli/src/deploy-command.ts:594`, `packages/cli/src/deploy-confirmation.ts:14-15`, `packages/cli/src/deploy-confirmation.ts:26-27`, `packages/cli/src/deploy-rotate-token.ts:30-32`, `packages/cli/src/deploy-command.ts:2315-2316`). |
+| `2` | A usage error caught before any credential is read or request is sent: arguments to `omega deploy frameworks` other than `--help` or `-h` (stdout is empty); a missing `--yes` (and `--keep-data`) for teardown with `--local-docker` in a shell that is not interactive; a missing `--yes` for stop with `--local-docker`, restart, redeploy, env set and unset, a scale change, github disconnect, github rotate-secret, previews rm, domains remove, alerts create and delete, and run-limits set; and the region, platform, log-filter, profile-token-file, build-override, run-store, reset-settings, scale, SBOM, events, run-history, env pull and release-command usage errors, and, with `--local-docker`, a flag that a plain deploy, `env set`, `env unset`, `scale`, `rollback` or `teardown` takes but does not read (`packages/cli/src/deploy-no-effect-flags.ts:47-60`). With `--local-docker`, also a refusal that names a revision the record does not prove this machine's: a rollback or `rotate-token` whose revision's secrets MAC does not verify, a `scale`, `env set` or `env unset` whose live revision is unproven or whose recorded image is not this deployment's own, a deploy whose record-named live container is not this deployment's, a deploy, `scale`, `env set`, `env unset`, rollback or `rotate-token` whose recorded release command is not proven written on this machine for the live revision, and a managed `stop` or `start` whose record-named boot is not this deployment's live boot; each is refused before anything changes. Also with `--local-docker`, a rollback (or `redeploy --revision <n>`) refused before anything changes: a revision whose recorded secrets are missing, and a refused target (live, failed, unknown, or without its image), which exited 1 before. `omega deploy github rotate-secret` returns 2 for each of its own argument errors, with its usage line (except the missing `--yes` refusal, which has none) (`packages/cli/src/deploy-frameworks.ts:29-33`, `packages/cli/src/deploy-confirmation.ts:11-25`, `packages/cli/src/deploy-github.ts:74`, `packages/cli/src/deploy-command.ts:2315-2316`, `packages/cli/src/deploy-github-rotate-secret.ts:26-42`). |
 
 ## Examples
 
@@ -1394,7 +1420,7 @@ omega deploy logs --control-plane https://deploy.example.com \
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/deploy/omega-deploy/session.ts logs-build timeout=120 -->
 ```text
-Received the bundle: 3 files, sha256 ade5e0974691
+Received the bundle: 3 files, sha256 13ac5a31192a
 Built the image for revision 1
 Checked entry support: it loads
 Revision 1 went live

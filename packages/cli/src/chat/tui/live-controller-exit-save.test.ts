@@ -1,83 +1,221 @@
 /**
- * `/exit` while a turn is still running: stop() must checkpoint the turn the way interrupt() does
- * (question, plus any streamed partial with a cut-off marker), and the controller must report
- * whether that write landed so the exit line never claims a save that did not happen.
+ * What the saved chat holds of a turn that still ran when the chat was closed. An answer that the model had ended is a whole answer,
+ * although the turn around it had not ended yet. Real controller and session store; only the model is a script.
  */
-import { describe, expect, it, vi } from "vitest";
+import { cpSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   InMemoryDurableRunStore,
   InMemoryMemoryStore,
+  LocalSandbox,
+  type AgentSpec,
+  type DurableRunStore,
+  type Message,
   type ModelProvider,
   type ModelRequest,
   type ModelResponse,
   type ModelStreamEvent,
 } from "@omega/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useOwnOmegaHome } from "../own-omega-home.test-helper.js";
+import {
+  adoptSavedTranscript,
+  CHAT_TRANSCRIPT_METADATA_KEY,
+  resolveSessionRecord,
+  restoreTranscript,
+  withKeptSteps,
+} from "../session-controls.js";
+import { ChatSessionStoreV2 } from "../session-store-v2.js";
+import { TURN_LOST } from "../turn-work-done.js";
 import { createLiveTuiController } from "./live-controller.js";
-import { collector } from "./settle-fixture.test-helper.js";
 import type { TuiEventHandlers } from "./types.js";
 
-const SKEPTIC_RESPONSE = {
-  content:
-    'VERDICT: CORRECT\n{"deliverables":[],"statedCheck":null,"properties":[],"examples":[],"requiredMechanisms":[],"mechanismGroundings":[],"sizeLimits":[]}',
-} as const;
+useOwnOmegaHome();
 
-const isSideCall = (request: ModelRequest): boolean =>
-  request.agent.id === "harness-skeptic" ||
-  request.agent.id === "omega-executed-spec-verifier" ||
-  request.agent.id === "chat-model-skeptic-verifier" ||
-  request.agent.id === "chat-metacognition-monitor";
+const WHOLE = "a whole answer";
+const READ = { id: "c1", name: "file_read", arguments: { path: "a.txt" } } as const;
 
-/** Streams `partial` (or nothing) and then holds the turn open until it is aborted. */
-class HoldUntilAbortProvider implements ModelProvider {
+/** Answers with `replies` one after the other. The chat is closed when the last one has ended, or in the middle of it. */
+class Script implements ModelProvider {
   readonly id = "fixture";
   readonly supports = ["text"] as const;
-  private noteStarted!: () => void;
-  readonly started = new Promise<void>((resolve) => {
-    this.noteStarted = resolve;
+  constructor(
+    private readonly replies: ModelResponse[],
+    private readonly close: () => void,
+    private readonly isCut = false,
+  ) {}
+  async generate(): Promise<ModelResponse> {
+    return { content: "VERDICT: CORRECT" };
+  }
+  async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+    const reply = request.agent.id === "omega-chat" ? this.replies.shift() : undefined;
+    if (reply === undefined) {
+      yield { kind: "model.stream.completed", response: await this.generate() };
+      return;
+    }
+    const isLast = this.replies.length === 0;
+    for (const toolCall of reply.toolCalls ?? [])
+      yield { kind: "model.stream.tool_call", toolCall };
+    if (reply.content.length > 0)
+      yield { kind: "model.stream.delta", content: String(reply.content) };
+    if (isLast && this.isCut) {
+      await new Promise((resolve) => setTimeout(resolve, 100)); // what it wrote is on the screen
+      this.close();
+      await new Promise(() => {});
+    }
+    yield { kind: "model.stream.completed", response: reply };
+    if (isLast) this.close();
+  }
+}
+
+describe("closing the chat while a turn runs", () => {
+  let folder: string;
+  beforeEach(async () => {
+    folder = await mkdtemp(path.join(tmpdir(), "omega-exit-save-"));
+    await writeFile(path.join(folder, "a.txt"), "something\n");
   });
-  constructor(private readonly partial: string) {}
+  afterEach(() => rm(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 }));
 
-  async generate(request: ModelRequest): Promise<ModelResponse> {
-    return isSideCall(request) ? SKEPTIC_RESPONSE : { content: "unused" };
-  }
-
-  async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
-    if (isSideCall(request)) {
-      yield { kind: "model.stream.completed", response: SKEPTIC_RESPONSE };
-      return;
-    }
-    if (this.partial.length > 0) {
-      yield { kind: "model.stream.delta", content: this.partial };
-    }
-    this.noteStarted();
-    await new Promise<void>((resolve) => {
-      const signal = request.signal;
-      if (signal === undefined || signal.aborted) {
-        resolve();
-        return;
-      }
-      signal.addEventListener("abort", () => resolve(), { once: true });
+  async function savedAfter(
+    replies: ModelResponse[],
+    {
+      isCut = false,
+      args = ["--lean"],
+      store = new InMemoryDurableRunStore(),
+    }: { isCut?: boolean; args?: readonly string[]; store?: DurableRunStore } = {},
+  ): Promise<readonly Message[]> {
+    let isClosed = false;
+    const nothing = (): void => {};
+    const controller = createLiveTuiController({
+      io: {
+        provider: new Script(
+          replies,
+          () => {
+            controller.stop();
+            isClosed = true;
+          },
+          isCut,
+        ),
+        memory: new InMemoryMemoryStore(),
+        sessionStore: store,
+        workspace: folder,
+      },
+      args: ["--model", "fixture", "--brain-dir", folder, "--no-society-auto", ...args],
+      workspaceRoot: folder,
     });
+    await controller.start({
+      onMessage: nothing,
+      onStreamDelta: nothing,
+      onStreamEnd: nothing,
+      onTool: nothing,
+      onThinking: nothing,
+      onStatus: nothing,
+      onApproval: ({ id }) => controller.resolveApproval(id, "once"),
+      onModelOptions: nothing,
+      onSocietyTree: nothing,
+      onExit: nothing,
+    } as TuiEventHandlers);
+    controller.setWorkflowMode?.("direct");
+    controller.submit("tell me about locks");
+    await vi.waitFor(() => expect(isClosed).toBe(true), { timeout: 15_000 });
+    await controller.shutdown!();
+    const [record] = await store.list();
+    return record!.metadata![CHAT_TRANSCRIPT_METADATA_KEY] as unknown as Message[];
   }
-}
 
-/** Streams and completes a fixed reply. */
-class CompletingProvider implements ModelProvider {
-  readonly id = "fixture";
-  readonly supports = ["text"] as const;
-  constructor(private readonly reply: string) {}
-  async generate(request: ModelRequest): Promise<ModelResponse> {
-    return isSideCall(request) ? SKEPTIC_RESPONSE : { content: this.reply };
-  }
-  async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
-    if (isSideCall(request)) {
-      yield { kind: "model.stream.completed", response: SKEPTIC_RESPONSE };
-      return;
+  it.each([
+    ["", ["--lean"]],
+    [", also before it is checked", []],
+  ])(
+    "an answer that the model had ended is saved as a whole one%s",
+    async (_, args) => {
+      expect(await savedAfter([{ content: WHOLE }], { args })).toEqual([
+        { role: "user", content: "tell me about locks" },
+        { role: "assistant", content: WHOLE },
+      ]);
+    },
+    30_000,
+  );
+
+  it("the same behind a step, without what was said before it", async () => {
+    const saved = await savedAfter([
+      { content: "I look into the file.", toolCalls: [READ] },
+      { content: WHOLE },
+    ]);
+    expect(saved.map(({ role, content }) => [role, content])).toEqual([
+      ["user", "tell me about locks"],
+      ["assistant", WHOLE],
+    ]);
+  }, 30_000);
+
+  it.each<[string, ModelResponse[], boolean]>([
+    ["the model was still writing", [{ content: "half an" }], true],
+    [
+      "the provider cut it at its limit",
+      [{ content: "half an", truncation: { kind: "max_tokens", providerReason: "length" } }],
+      false,
+    ],
+    ["the model had asked for a step", [{ content: "I look.", toolCalls: [READ] }], false],
+    [
+      "the next answer had not begun",
+      [{ content: "I look.", toolCalls: [READ] }, { content: "" }],
+      true,
+    ],
+  ])(
+    "it is still said that the chat ended before the answer when %s",
+    async (_, replies, isCut) => {
+      const saved = await savedAfter(replies, { isCut });
+      expect(saved[0]).toMatchObject({ role: "user", content: "tell me about locks" });
+      expect(JSON.stringify(saved.slice(1))).toContain(TURN_LOST);
+    },
+    30_000,
+  );
+
+  it("a command stands on the disk before it runs, for a chat whose process ends in its first moment", async () => {
+    const file = (at: string): string => path.join(at, ".omega", "chat-sessions.json");
+    const killed = path.join(folder, "killed");
+    let isCopied = false;
+    const run = vi.spyOn(LocalSandbox.prototype, "run").mockImplementation(async (command) => {
+      if (!isCopied && JSON.stringify(command).includes("deploy")) {
+        isCopied = true;
+        cpSync(path.dirname(file(folder)), path.dirname(file(killed)), { recursive: true });
+      }
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    });
+    try {
+      const command = { command: "echo deploy now" };
+      await savedAfter(
+        [
+          { content: "", toolCalls: [{ id: "c1", name: "terminal_exec", arguments: command }] },
+          { content: WHOLE },
+        ],
+        { store: new ChatSessionStoreV2(file(folder)), args: ["--lean", "--session", "s1"] },
+      );
+    } finally {
+      run.mockRestore();
     }
-    yield { kind: "model.stream.delta", content: this.reply };
-    yield { kind: "model.stream.completed", response: { content: this.reply } };
-  }
-}
+    expect(isCopied).toBe(true);
+    const store = new ChatSessionStoreV2(file(killed));
+    const spec = { id: "omega-chat", name: "Omega", instructions: "", model: "fixture", tools: [] };
+    const [saved] = await store.list();
+    const record = await resolveSessionRecord(
+      store,
+      spec as unknown as AgentSpec,
+      "s1",
+      String(saved!.metadata?.["projectId"] ?? "p"),
+    );
+    expect(record.id).toBe(saved!.id);
+    const messages = restoreTranscript(record);
+    adoptSavedTranscript(store, record, messages);
+    const rows = withKeptSteps(store, record, messages);
+    expect(rows[0]).toMatchObject({ role: "user", content: "tell me about locks" });
+    const sent = JSON.stringify(rows.slice(1));
+    expect(sent).toContain("deploy now");
+    expect(sent).toContain("it may have run");
+  }, 30_000);
+});
 
 /** A store whose transcript writes always fail. */
 class FailingTranscriptStore extends InMemoryDurableRunStore {
@@ -85,144 +223,60 @@ class FailingTranscriptStore extends InMemoryDurableRunStore {
     ...args: Parameters<InMemoryDurableRunStore["update"]>
   ): ReturnType<InMemoryDurableRunStore["update"]> {
     const [, patch] = args;
-    if (patch.metadata !== undefined && Object.hasOwn(patch.metadata, "transcript")) {
+    if (patch.metadata !== undefined && Object.hasOwn(patch.metadata, CHAT_TRANSCRIPT_METADATA_KEY)) {
       throw new Error("disk full");
     }
     return super.update(...args);
   }
 }
 
-async function transcriptOf(
-  store: InMemoryDurableRunStore,
-): Promise<Array<{ role: string; content: string }>> {
-  const records = await store.list();
-  const record = records.find((candidate) => Array.isArray(candidate.metadata?.transcript));
-  return (record?.metadata?.transcript ?? []) as Array<{ role: string; content: string }>;
-}
-
-async function startTurn(
-  store: InMemoryDurableRunStore,
-  provider: ModelProvider,
-  sessionId: string,
-  inner?: TuiEventHandlers,
-) {
-  const c = collector(inner);
-  const controller = createLiveTuiController({
-    io: {
-      provider,
-      memory: new InMemoryMemoryStore(),
-      sessionStore: store,
-      workspace: process.cwd(),
-    },
-    args: ["--model", "fixture", "--session", sessionId, "--max-retries", "0", "--no-society-auto"],
-    workspaceRoot: process.cwd(),
+/** Streams a partial reply and then holds the turn open until it is aborted. */
+class HoldUntilAbort implements ModelProvider {
+  readonly id = "fixture";
+  readonly supports = ["text"] as const;
+  private noteStarted!: () => void;
+  readonly started = new Promise<void>((resolve) => {
+    this.noteStarted = resolve;
   });
-  await controller.start(c.handlers);
-  controller.setWorkflowMode?.("direct");
-  return { controller, c };
+  async generate(): Promise<ModelResponse> {
+    return { content: "VERDICT: CORRECT" };
+  }
+  async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+    if (request.agent.id !== "omega-chat") {
+      yield { kind: "model.stream.completed", response: await this.generate() };
+      return;
+    }
+    yield { kind: "model.stream.delta", content: "partial" };
+    this.noteStarted();
+    await new Promise<void>((resolve) => {
+      const signal = request.signal;
+      if (signal === undefined || signal.aborted) return resolve();
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+  }
 }
 
-describe("/exit while a turn runs — stop() saves the turn", () => {
-  it("keeps the question and the streamed partial", async () => {
-    const store = new InMemoryDurableRunStore();
-    const provider = new HoldUntilAbortProvider("PARTIAL_REPLY_CANARY so far");
-    const { controller } = await startTurn(store, provider, "exit-mid-stream");
-    controller.submit("BRAVO question that streams");
-    await provider.started;
-    await vi.waitFor(() => expect(controller.transcriptDurability).toBeDefined());
-
-    controller.stop();
-    await controller.shutdown!();
-
-    const transcript = await transcriptOf(store);
-    const text = JSON.stringify(transcript);
-    expect(text).toContain("BRAVO question that streams");
-    expect(text).toContain("PARTIAL_REPLY_CANARY so far");
-    expect(transcript.filter((m) => m.content.includes("PARTIAL_REPLY_CANARY"))).toHaveLength(1);
-    expect(controller.transcriptDurability!()).toEqual({
-      pendingWrites: 0,
-      lastWriteFailed: false,
+describe("closing the chat when its save fails", () => {
+  it("does not call the chat saved", async () => {
+    const nothing = (): void => {};
+    const provider = new HoldUntilAbort();
+    const controller = createLiveTuiController({
+      io: { provider, memory: new InMemoryMemoryStore(), sessionStore: new FailingTranscriptStore(), workspace: process.cwd() },
+      args: ["--model", "fixture", "--session", "exit-write-fails", "--max-retries", "0", "--no-society-auto"],
+      workspaceRoot: process.cwd(),
     });
-  }, 30_000);
-
-  it("keeps the question when /exit lands before the first token", async () => {
-    const store = new InMemoryDurableRunStore();
-    const provider = new HoldUntilAbortProvider("");
-    const { controller } = await startTurn(store, provider, "exit-before-token");
-    controller.submit("CHARLIE question with no tokens yet");
-    await provider.started;
-
-    controller.stop();
-    await controller.shutdown!();
-
-    const transcript = await transcriptOf(store);
-    expect(transcript.map((m) => m.content)).toContain("CHARLIE question with no tokens yet");
-    expect(transcript.some((m) => m.role === "assistant")).toBe(false);
-    expect(controller.transcriptDurability!()).toEqual({
-      pendingWrites: 0,
-      lastWriteFailed: false,
-    });
-  }, 30_000);
-
-  it("reports a failed write so the exit line can say the session was not saved", async () => {
-    const store = new FailingTranscriptStore();
-    const provider = new HoldUntilAbortProvider("partial");
-    const { controller } = await startTurn(store, provider, "exit-write-fails");
+    await controller.start({
+      onMessage: nothing, onStreamDelta: nothing, onStreamEnd: nothing, onTool: nothing, onThinking: nothing,
+      onStatus: nothing, onApproval: nothing, onModelOptions: nothing, onSocietyTree: nothing, onExit: nothing,
+    } as TuiEventHandlers);
+    controller.setWorkflowMode?.("direct");
     controller.submit("ECHO question");
     await provider.started;
 
     controller.stop();
+    const save = controller.savedOnExit?.();
+    expect(save?.now).toBe(false);
+    expect(await save?.done).toBe(false);
     await controller.shutdown!();
-
-    expect(controller.transcriptDurability!()).toEqual({ pendingWrites: 0, lastWriteFailed: true });
-  }, 30_000);
-
-  it("an answer already accepted when /exit lands is saved once, not again as a partial", async () => {
-    const store = new InMemoryDurableRunStore();
-    const provider = new CompletingProvider("FINAL_ANSWER_CANARY done");
-    let stopNow: (() => void) | undefined;
-    const noop = (): void => {};
-    const inner: TuiEventHandlers = {
-      onMessage: (m) => {
-        if (m.id.startsWith("a-final-")) stopNow?.();
-      },
-      onStreamDelta: noop,
-      onStreamEnd: noop,
-      onTool: noop,
-      onThinking: noop,
-      onStatus: noop,
-      onApproval: noop,
-      onModelOptions: noop,
-      onSocietyTree: noop,
-      onExit: noop,
-    };
-    const { controller } = await startTurn(store, provider, "exit-after-answer", inner);
-    let stoppedAtAnswer = false;
-    stopNow = () => {
-      if (!stoppedAtAnswer) {
-        stoppedAtAnswer = true;
-        controller.stop();
-      }
-    };
-    controller.submit("DELTA question");
-    await vi.waitFor(() => expect(stoppedAtAnswer).toBe(true), { timeout: 10_000 });
-    await controller.shutdown!();
-
-    const transcript = await transcriptOf(store);
-    expect(transcript.map((m) => m.content)).toContain("DELTA question");
-    expect(transcript.filter((m) => m.content.includes("FINAL_ANSWER_CANARY"))).toHaveLength(1);
-  }, 30_000);
-
-  it("an idle stop writes nothing", async () => {
-    const store = new InMemoryDurableRunStore();
-    const provider = new HoldUntilAbortProvider("");
-    const { controller } = await startTurn(store, provider, "exit-idle");
-    controller.stop();
-    await controller.shutdown!();
-    expect(await transcriptOf(store)).toEqual([]);
-    expect(controller.transcriptDurability!()).toEqual({
-      pendingWrites: 0,
-      lastWriteFailed: false,
-    });
   }, 30_000);
 });

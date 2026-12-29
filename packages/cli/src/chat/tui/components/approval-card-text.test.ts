@@ -27,6 +27,18 @@ describe("wrapWords (F4 — never split a word the reviewer has to read)", () =>
     expect(wrapWords("/very/long/path/without/spaces", 10)).toEqual(["/very/long", "/path/with", "out/spaces"]);
   });
 
+  it("starts a word that is wider than a row where the row is, not on a row of its own", () => {
+    expect(wrapWords("cat /very/long/path now", 10)).toEqual(["cat /very/", "long/path", "now"]);
+    // A symbol takes two cells, so a long word of them is wider than the row sooner than it looks.
+    expect(wrapWords(`echo ${"═".repeat(12)} ok`, 20)).toEqual([
+      `echo ${"═".repeat(7)}`,
+      `${"═".repeat(5)} ok`,
+    ]);
+    // A word that fits a row is never cut, and nothing is cut where no part of the word has room.
+    expect(wrapWords("run 0123456789", 10)).toEqual(["run", "0123456789"]);
+    expect(wrapWords("0123456789 /very/long/path", 10)).toEqual(["0123456789", "/very/long", "/path"]);
+  });
+
   it("keeps indentation on the first row and never breaks inside it", () => {
     expect(wrapWords("    return value", 40)).toEqual(["    return value"]);
     // The only space is inside the indentation, so this is one token wider than the row: hard cut.
@@ -70,9 +82,20 @@ describe("card kinds", () => {
   });
 
   it("\"session\" on an orchestration card says what it really grants", () => {
-    expect(approvalKindGloss("orchestration", "session")).toContain("stop asking about task-tree orchestration");
+    // The grant covers every call that plans tasks, starts agents for them or starts more of them (approval-orchestration.ts).
+    expect(approvalKindGloss("orchestration", "session")).toBe("run it, and stop asking before it splits work into tasks and starts agents for them until you close Omega — the agents' file edits and shell commands stay behind the approval gate");
     expect(approvalKindGloss("orchestration", "once")).toBeUndefined();
     expect(approvalKindGloss("command", "session")).toBeUndefined();
+  });
+});
+
+describe("the paid-route card", () => {
+  it("never says the switch is for one message only", () => {
+    expect(approvalCardKind("paid-route")).toBe("paid-route");
+    expect(approvalOptionLabel("paid-route", "once")).toBe("switch");
+    expect(approvalKindGloss("paid-route", "once")).toBe("send this message and every later one to the paid route");
+    expect(approvalKindGloss("paid-route", "deny")).toContain("stay on the subscription");
+    expect(approvalTip("paid-route", false)).toBeUndefined();
   });
 });
 
@@ -81,12 +104,12 @@ describe("the edit card's session answer (X07)", () => {
     expect(approvalOptionLabel("file_edit", "session")).toBe("allow edits this session");
     expect(approvalOptionLabel("file_edit", "once")).toBeUndefined();
     expect(approvalOptionLabel("command", "session")).toBeUndefined();
-    expect(approvalKindGloss("file_edit", "session")).toBe("make this change, then stop asking about file edits until you close Omega — the same switch as ⇧⇥ and /mode auto-edit; deletes and shell commands still ask, /mode default asks again");
+    expect(approvalKindGloss("file_edit", "session")).toBe("make this change, then stop asking about edits, new files and renames in this folder until you start a new chat or close Omega; deletes and shell commands still ask, /mode default asks again");
     expect(approvalKindGloss("file_edit", "once")).toBeUndefined();
   });
 
   it("the tip names 2 and ⇧⇥ when the card offers the session switch, and the command otherwise", () => {
-    expect(approvalTip("file_edit", false, true)).toBe("tip: 2 or ⇧⇥ allows file edits for the rest of this session (/mode auto-edit)");
+    expect(approvalTip("file_edit", false, true)).toBe("tip: 2 or ⇧⇥ allows edits in this folder for the rest of this chat");
     expect(approvalTip("file_edit", false, false)).toBe("tip: /mode auto-edit stops file-edit prompts after this");
     expect(approvalTip("file_edit", false)).toBe("tip: /mode auto-edit stops file-edit prompts after this");
   });

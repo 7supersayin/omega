@@ -7,29 +7,41 @@
  * for each piece inline: the question is a system line, the next line typed answers it. A slash command typed
  * instead cancels the prompt and runs as usual; `cancel` just cancels.
  *
- * Keys are never asked for here: the provider prompt asks for the NAME of an environment variable. An answer shaped
- * like a key is refused without being echoed or saved, and the person is told to keep it in the environment (or to
- * pipe it to `omega providers add … --key-stdin` in a shell, which stores it in the secret store).
+ * Credential values, including the new key for `/provider rotate`, are collected in a dedicated masked overlay, so a
+ * key never passes through the composer, its saved draft, input history or the transcript. `/provider add` alone opens
+ * the screen for a service with its own address (OwnServiceScreen.tsx); the questions here are for its other forms.
  */
 import { isEnvironmentVariableName } from "../../environment-variable-name.js";
-import { looksLikeSecretValue } from "../credential-value.js";
-import { baseUrlProblem } from "../../connect/model-registry-overlay.js";
-import { providerIdFromBaseUrl } from "../../models-registry-command.js";
+import { looksLikeSecretValue, looksLikeTypedKey } from "../credential-value.js";
+import { baseUrlCharacterProblem, baseUrlProblem } from "../../connect/model-registry-overlay.js";
+import { providerIdFromBaseUrl } from "../../connect/provider-id-of-address.js";
+import { withShownAddresses } from "../../connect/service-address.js";
+import { ownField } from "../../own-fields.js";
 
 export interface ModelRegistrySlashHost {
   /** Echo what the person typed (an answer, or the command). */
   readonly echo: (text: string) => void;
   /** A system line (a question or a receipt). */
   readonly say: (text: string) => void;
-  /** Run `models …` / `providers …` argv and return everything it printed. */
-  readonly run: (argv: readonly string[]) => Promise<string>;
+  /** Run `models …` / `providers …` argv and return everything it printed. The second argument is private stdin. */
+  readonly run: (argv: readonly string[], stdin?: string) => Promise<string>;
+  /** Open a masked credential overlay for the current wizard question. */
+  readonly requestSecret?: (prompt: string, provider?: string, optional?: boolean) => void;
+  /** What the message box says while a question waits for its answer; undefined when none does. */
+  readonly asks?: (words: string | undefined) => void;
 }
 
 interface Question {
   readonly key: string;
   readonly ask: string;
+  /** The same in a few words, for the empty message box. */
+  readonly box?: string;
   /** Undefined: an answer is required. A string: what Enter means. */
   readonly optional?: string;
+  /** Skip this question unless the current answers satisfy the predicate. */
+  readonly when?: (answers: Readonly<Record<string, string>>) => boolean;
+  /** This answer is collected by the host's masked overlay, not the composer. */
+  readonly secret?: boolean;
   /** An error text for an unusable answer (the question is asked again), or undefined. */
   readonly check?: (
     answer: string,
@@ -43,21 +55,32 @@ interface Wizard {
   readonly title: string;
   readonly questions: readonly Question[];
   readonly build: (answers: Readonly<Record<string, string>>) => readonly string[];
+  /** The value to pass to a `--key-stdin` command, never as an argv item. */
+  readonly secret?: (answers: Readonly<Record<string, string>>) => string | undefined;
+  /** Provider label for the masked overlay. */
+  readonly secretProvider?: (answers: Readonly<Record<string, string>>) => string | undefined;
 }
 
 const KEY_SHAPED =
-  "That looks like a key, not a variable name, so it was not shown or saved. Put the key in an environment variable and type the variable's NAME (or pipe the key to `omega providers add … --key-stdin` in a shell).";
+  "That looks like a key, not a variable name, so it was not saved. Type the variable's NAME.";
+
+/** Said where a name, a model or a number was asked for, and a key came. */
+const NOT_A_KEY = "That looks like a key, so it was not used and not shown.";
 
 function hasPositional(argv: readonly string[], from: number): boolean {
+  return firstPositional(argv, from) !== undefined;
+}
+
+function firstPositional(argv: readonly string[], from: number): string | undefined {
   for (let i = from; i < argv.length; i += 1) {
     const arg = argv[i]!;
     if (arg.startsWith("--")) {
       if (!arg.includes("=") && argv[i + 1] !== undefined && !argv[i + 1]!.startsWith("--")) i += 1;
       continue;
     }
-    return true;
+    return arg;
   }
-  return false;
+  return undefined;
 }
 
 function prices(answer: string): [string, string] | undefined {
@@ -73,6 +96,41 @@ function prices(answer: string): [string, string] | undefined {
   return [parts[0]!, parts[1]!];
 }
 
+/**
+ * A provider in the project's file can name a variable only, and the key itself is never typed where it is shown. `given`: the
+ * credential flag typed with the command, which answers the question, unless the key itself is still to come.
+ */
+function customCredentialQuestions(isForProject: boolean, given?: "key-stdin" | "other"): readonly Question[] {
+  if (given === "other") return [];
+  if (given === "key-stdin") return [{ key: "apiKey", ask: "Its key. It does not appear in the chat.", secret: true }];
+  if (!isForProject) {
+    return [
+      { key: "apiKey", ask: "Its key. Press Enter if it needs none.", secret: true, optional: "" },
+    ];
+  }
+  return [
+    {
+      key: "authEnv",
+      ask: "Which environment variable holds its key? Type the NAME, never the key itself. Enter if it needs none.",
+      box: "a variable's name, or Enter for none",
+      optional: "",
+      check: (answer) =>
+        answer === "" || isEnvironmentVariableName(answer)
+          ? undefined
+          : looksLikeSecretValue(answer)
+            ? KEY_SHAPED
+            : "That is not a variable name (letters, digits and _, not starting with a digit).",
+      quiet: (answer) => answer !== "" && !isEnvironmentVariableName(answer),
+    },
+  ];
+}
+
+function builtInCredentialQuestions(provider: string): readonly Question[] {
+  return [{ key: "apiKey", ask: `The key for ${provider}`, secret: true }];
+}
+
+const ROTATE_KEY_QUESTION = "The new key";
+
 /** The prompts a registry slash form needs, or undefined when its argv already says enough to run. */
 export function wizardFor(argv: readonly string[]): Wizard | undefined {
   const [family, sub] = argv;
@@ -80,12 +138,13 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
   if (
     family === "models" &&
     sub === "add" &&
+    !firstPositional(argv, 2)?.includes("/") &&
     (!hasPositional(argv, 2) ||
       !rest.some((arg) => arg === "--provider" || arg.startsWith("--provider=")))
   ) {
-    const givenId = hasPositional(argv, 2) ? rest.find((arg) => !arg.startsWith("--")) : undefined;
+    const givenId = firstPositional(argv, 2);
     return {
-      title: "Add a model to ~/.omega/models.json (cancel to stop)",
+      title: "Add a model (cancel to stop)",
       questions: [
         ...(givenId === undefined
           ? [
@@ -119,7 +178,7 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
           check: (answer) =>
             answer === "" || prices(answer) !== undefined
               ? undefined
-              : "Type two numbers (USD per 1M input and output tokens), or press Enter.",
+              : "Type two numbers (USD per 1M input and output), or press Enter.",
         },
       ],
       build: (answers) => {
@@ -169,34 +228,44 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
       ],
     };
   }
+  const givenProvider = firstPositional(argv, 2);
+  const credentialFlags = ["--key-stdin", "--keyless", "--key", "--auth-env"];
+  const hasFlag = (flag: string): boolean => rest.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+  const givenCredential = hasFlag("--key-stdin") ? "key-stdin" : credentialFlags.some(hasFlag) ? "other" : undefined;
+  if (
+    family === "providers" &&
+    sub === "add" &&
+    givenProvider !== undefined &&
+    givenCredential === undefined &&
+    !rest.some((arg) => arg === "--openai-compatible" || arg.startsWith("--openai-compatible="))
+  ) {
+    return {
+      title: `Add a ${givenProvider} provider account (cancel to stop)`,
+      questions: builtInCredentialQuestions(givenProvider),
+      build: () => ["providers", "add", ...rest, "--key-stdin"],
+      secret: (answers) => ownField(answers, "apiKey"),
+      secretProvider: () => givenProvider,
+    };
+  }
   if (
     family === "providers" &&
     sub === "add" &&
     !rest.some((arg) => arg === "--openai-compatible" || arg.startsWith("--openai-compatible="))
   ) {
     return {
-      title: "Add an OpenAI-compatible provider to ~/.omega/models.json (cancel to stop)",
+      title: "Add another service. First its address:",
       questions: [
         {
           key: "baseUrl",
-          ask: "Base URL? (OpenAI-compatible, e.g. https://api.example.com/v1 or http://localhost:8000/v1)",
-          check: (answer) => baseUrlProblem(answer),
+          ask: "For example https://api.example.com/v1 or http://localhost:8000/v1. Type cancel to stop.",
+          box: "the address, then Enter",
+          check: (answer) => baseUrlCharacterProblem(answer) ?? baseUrlProblem(answer),
         },
-        { key: "id", ask: "Provider id? (Enter: from the host)", optional: "" },
-        {
-          key: "authEnv",
-          ask: "Environment variable that holds its API key? (a NAME such as MY_PROVIDER_KEY — never the key; Enter for none)",
-          optional: "",
-          check: (answer) =>
-            answer === "" || isEnvironmentVariableName(answer)
-              ? undefined
-              : looksLikeSecretValue(answer)
-                ? KEY_SHAPED
-                : "That is not a variable name (letters, digits and _, not starting with a digit).",
-          quiet: (answer) => answer !== "" && !isEnvironmentVariableName(answer),
-        },
+        { key: "id", ask: "A short name for it? Enter takes one from the address.", box: "a short name, or Enter", optional: "" },
+        ...customCredentialQuestions(rest.includes("--project"), givenCredential),
         {
           key: "discover",
+          box: "Enter lists its models, n leaves it",
           ask: "List its models now (GET <base URL>/models)? [Y/n]",
           optional: "y",
           check: (answer) =>
@@ -213,17 +282,46 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
         ...rest,
         "--id",
         answers.id ? answers.id.toLowerCase() : providerIdFromBaseUrl(answers.baseUrl!),
-        ...(answers.authEnv ? ["--auth-env", answers.authEnv] : ["--keyless"]),
+        ...(givenCredential !== undefined
+          ? []
+          : ownField(answers, "apiKey")
+            ? ["--key-stdin"]
+            : answers.authEnv
+              ? ["--auth-env", answers.authEnv]
+              : ["--keyless"]),
         ...(["", "y", "yes"].includes((answers.discover ?? "y").toLowerCase())
           ? ["--discover"]
           : []),
       ],
+      secret: (answers) => ownField(answers, "apiKey") || undefined,
+      secretProvider: (answers) => answers.id || providerIdFromBaseUrl(answers.baseUrl!),
+    };
+  }
+  if (family === "providers" && sub === "rotate" && !hasPositional(argv, 2)) {
+    return {
+      title: "/provider rotate (cancel to stop)",
+      questions: [
+        { key: "id", ask: "Which provider account? (account id)" },
+        { key: "key", ask: ROTATE_KEY_QUESTION, secret: true },
+      ],
+      build: (answers) => ["providers", "rotate", answers.id!, "--key-stdin"],
+      secret: (answers) => answers.key,
+      secretProvider: (answers) => answers.id,
+    };
+  }
+  if (family === "providers" && sub === "rotate" && hasPositional(argv, 2) && !rest.includes("--key-stdin")) {
+    return {
+      title: "/provider rotate (cancel to stop)",
+      questions: [{ key: "key", ask: ROTATE_KEY_QUESTION, secret: true }],
+      build: () => [...argv, "--key-stdin"],
+      secret: (answers) => answers.key,
+      secretProvider: () => argv[2],
     };
   }
   const needsId =
     (family === "models" &&
-      ["edit", "remove", "rm", "show", "hide", "unhide"].includes(sub ?? "")) ||
-    (family === "providers" && ["discover", "remove", "rm"].includes(sub ?? ""));
+      ["edit", "remove", "rm", "show", "hide", "unhide", "pin", "unpin", "default"].includes(sub ?? "")) ||
+    (family === "providers" && ["discover", "edit", "remove", "rm"].includes(sub ?? ""));
   if (needsId && !hasPositional(argv, 2)) {
     return {
       title: `${family === "models" ? "/model" : "/provider"} ${sub} (cancel to stop)`,
@@ -247,6 +345,10 @@ export interface ModelRegistrySlash {
   start(argv: readonly string[], typed?: string): void;
   /** Answer the open question with a submitted line. True when the line was consumed (an answer or a cancel). */
   answer(line: string): boolean;
+  /** Submit the value collected by the masked credential overlay. */
+  submitSecret(value: string): boolean;
+  /** Cancel the masked credential overlay and its wizard. */
+  cancelSecret(): boolean;
   /** Whether a question is waiting for an answer. */
   pending(): boolean;
 }
@@ -256,13 +358,15 @@ export function createModelRegistrySlash(host: () => ModelRegistrySlashHost): Mo
   let open:
     | { readonly wizard: Wizard; readonly answers: Record<string, string>; index: number }
     | undefined;
+  let secretPending = false;
 
-  const run = (argv: readonly string[]): void => {
+  const run = (argv: readonly string[], stdin?: string): void => {
     const h = host();
     void h
-      .run(argv)
+      .run(argv, stdin)
       .then((text) => {
-        h.say(text.trimEnd() === "" ? "(done)" : text.trimEnd());
+        const added = argv[0] === "providers" && argv[1] === "add" && /^\s*Added provider /mu.test(text);
+        h.say(`${text.trimEnd() === "" ? "(done)" : text.trimEnd()}${added ? "\nChoose a model now: /model" : ""}`);
       })
       .catch((error: unknown) => {
         h.say(
@@ -273,21 +377,41 @@ export function createModelRegistrySlash(host: () => ModelRegistrySlashHost): Mo
 
   const askNext = (): void => {
     if (open === undefined) return;
-    const question = open.wizard.questions[open.index];
+    let question = open.wizard.questions[open.index];
+    while (question !== undefined && question.when !== undefined && !question.when(open.answers)) {
+      open.index += 1;
+      question = open.wizard.questions[open.index];
+    }
     if (question === undefined) {
       const argv = open.wizard.build(open.answers);
+      const stdin = open.wizard.secret?.(open.answers);
       open = undefined;
-      run(argv);
+      secretPending = false;
+      run(argv, stdin);
+      return;
+    }
+    if (question.secret) {
+      if (!secretPending) {
+        secretPending = true;
+        const requestSecret = host().requestSecret;
+        if (requestSecret === undefined) {
+          secretPending = false;
+          host().say("masked credential entry is unavailable; cancel and use --key-stdin in a shell.");
+          return;
+        }
+        requestSecret(question.ask, open.wizard.secretProvider?.(open.answers), question.optional !== undefined);
+      }
       return;
     }
     host().say(`  ${question.ask}`);
   };
 
-  return {
+  const registry: ModelRegistrySlash = {
     start(argv, typed) {
       const h = host();
       if (typed !== undefined) h.echo(typed);
       open = undefined;
+      secretPending = false;
       const wizard = wizardFor(argv);
       if (wizard === undefined) {
         run(argv);
@@ -299,6 +423,7 @@ export function createModelRegistrySlash(host: () => ModelRegistrySlashHost): Mo
     },
     answer(line) {
       if (open === undefined) return false;
+      if (secretPending) return true;
       const h = host();
       const text = line.trim();
       if (text.startsWith("/")) {
@@ -313,14 +438,16 @@ export function createModelRegistrySlash(host: () => ModelRegistrySlashHost): Mo
         return true;
       }
       const question = open.wizard.questions[open.index]!;
-      const quiet = question.quiet?.(text) === true;
-      if (!quiet) h.echo(text === "" ? "(Enter)" : text);
+      const isKey = looksLikeTypedKey(text);
+      const quiet = isKey || question.quiet?.(text) === true;
+      if (!quiet) h.echo(text === "" ? "(Enter)" : withShownAddresses(text));
       if (text === "" && question.optional === undefined) {
         h.say("  An answer is needed here (or type cancel).");
         askNext();
         return true;
       }
-      const problem = question.check?.(text, open.answers);
+      const problem =
+        isKey && question.quiet === undefined ? NOT_A_KEY : question.check?.(text, open.answers);
       if (problem !== undefined) {
         h.say(`  ${problem}`);
         askNext();
@@ -331,10 +458,35 @@ export function createModelRegistrySlash(host: () => ModelRegistrySlashHost): Mo
       askNext();
       return true;
     },
+    submitSecret(value) {
+      if (open === undefined || !secretPending) return false;
+      const text = value.trim();
+      if (text === "" && open.wizard.questions[open.index]!.optional === undefined) return true;
+      secretPending = false;
+      open.answers[open.wizard.questions[open.index]!.key] = text;
+      open.index += 1;
+      askNext();
+      return true;
+    },
+    cancelSecret() {
+      if (open === undefined || !secretPending) return false;
+      open = undefined;
+      secretPending = false;
+      host().say("Cancelled — nothing was changed.");
+      return true;
+    },
     pending() {
       return open !== undefined;
     },
   };
+  /** After every step the message box says what is asked now. */
+  const thenAsk = <A extends readonly unknown[], R>(step: (...args: A) => R) => (...args: A): R => {
+    const result = step(...args);
+    const question = secretPending ? undefined : open?.wizard.questions[open.index];
+    host().asks?.(question === undefined ? undefined : (question.box ?? "your answer, then Enter"));
+    return result;
+  };
+  return { ...registry, start: thenAsk(registry.start), answer: thenAsk(registry.answer), submitSecret: thenAsk(registry.submitSecret), cancelSecret: thenAsk(registry.cancelSecret) };
 }
 
 /**
@@ -347,6 +499,8 @@ export async function runModelRegistryArgv(
     readonly env?: NodeJS.ProcessEnv;
     readonly cwd?: string;
     readonly sessionProvider?: string;
+    readonly stdin?: string;
+    readonly fetch?: typeof fetch;
   } = {},
 ): Promise<string> {
   let text = "";
@@ -359,10 +513,13 @@ export async function runModelRegistryArgv(
   const io = {
     stdout: sink,
     stderr: sink,
-    // The TUI owns the terminal's input: `--key-stdin` reads nothing here and says to pipe the key in a shell.
-    readStdin: async () => "",
+    // The TUI owns the terminal's input. Masked credentials are passed here only for this command invocation.
+    readStdin: async () => options.stdin ?? "",
+    // Typed by the person in the chat, which itself can run below another Omega.
+    ancestry: () => [],
     ...(options.env !== undefined ? { env: options.env } : {}),
     ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+    ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
     ...(options.sessionProvider !== undefined ? { sessionProvider: options.sessionProvider } : {}),
   };
   const { isProvidersRegistryInvocation, modelsRegistryCommand, providersRegistryCommand } =
@@ -377,6 +534,7 @@ export async function runModelRegistryArgv(
       stdout: sink,
       stderr: sink,
       readStdin: io.readStdin,
+      ancestry: io.ancestry,
       ...(options.env !== undefined ? { env: options.env } : {}),
     });
   }

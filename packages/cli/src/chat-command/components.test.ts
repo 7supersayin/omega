@@ -34,10 +34,13 @@ describe("chat-command components", () => {
 
   it("routes the premium TUI only for explicit or eligible interactive sessions", () => {
     expect(shouldRouteToChatTui(["--tui", "--json"], { stdout }, false)).toBe(true);
-    expect(shouldRouteToChatTui([], {}, true)).toBe(true);
+    expect(shouldRouteToChatTui([], { env: { TERM: "xterm-256color" } }, true)).toBe(true);
     expect(shouldRouteToChatTui(["--classic"], {}, true)).toBe(false);
     expect(shouldRouteToChatTui(["--json"], {}, true)).toBe(false);
     expect(shouldRouteToChatTui([], { stdout }, true)).toBe(false);
+    expect(shouldRouteToChatTui([], { env: { TERM: "dumb" } }, true)).toBe(false);
+    expect(shouldRouteToChatTui([], { env: { TERM: "DUMB" } }, true)).toBe(false);
+    expect(shouldRouteToChatTui(["--tui"], { env: { TERM: "dumb" } }, true)).toBe(true);
   });
 });
 
@@ -62,7 +65,7 @@ describe("unknown chat launch flags fail closed (QA #6 class, mcp-command's patt
       "--no-forge-governed", "--forged-tool-store", "/tmp/fts",
       "--workspace-server", "https://w.example", "--workspace-agent", "a1", "--workspace-mode", "society",
       "--society-auto", "--no-society-auto", "--no-society-roster-seed", "--no-sleep-inhibitor",
-      "--browser-approve", "--memory-store", "/tmp/m", "--session-store", "/tmp/s",
+      "--browser-approve", "--allow-metered-failover", "--memory-store", "/tmp/m", "--session-store", "/tmp/s",
       "--project", "p1", "--workspace-id", "w1", "--help",
     ])).toEqual([]);
   });
@@ -93,6 +96,10 @@ describe("unknown chat launch flags fail closed (QA #6 class, mcp-command's patt
 
   it("a value flag followed by another flag does NOT swallow that flag's validation", () => {
     expect(unknownChatTuiFlags(["--model", "--bogus"])).toEqual(["--bogus"]);
+  });
+
+  it.each([["--message", "omega chat \"<message>\""], ["--output-format", "--json"], ["--resume", "--continue"], ["--base-url", "--backend gateway"]])("names omega chat's own way for %s", (flag, way) => {
+    expect(formatUnknownChatTuiFlagError([flag]).split("\n")[1]).toContain(way);
   });
 
   it("excludes rejected --spend-* flags from Supported flags while retaining --cost-budget-usd", () => {

@@ -24,15 +24,15 @@ import { writeOut } from "./utils.js";
 export const REDUCED_DIRECTORY_STOPPED_CODE = "OMEGA_REDUCED_DIRECTORY_STOPPED";
 
 /** Why a reduced directory sends a call to the gate: it runs a command, it reaches the network, or it is the forge's. */
-export type ReducedRoutedCallKind = "command" | "network" | "forge";
+export type ReducedRoutedCallKind = "command" | "network" | "forge" | /** Only where the person asked to be asked first (asked-first.ts). */ "change";
 
-/** The command tools: chat's shell-like tools and `omega code-worker`'s `terminal.exec`. */
-const COMMAND_TOOL_NAMES: ReadonlySet<string> = new Set([...SHELL_LIKE_TOOL_NAMES, "terminal.exec"]);
+/** The command tools: chat's shell-like tools and `omega code-worker`'s `terminal.exec` (checked lazily so ESM cycles stay safe). */
+const isCommandToolName = (name: string): boolean => name === "terminal.exec" || SHELL_LIKE_TOOL_NAMES.has(name);
 
 const KIND_PHRASE: Readonly<Record<ReducedRoutedCallKind, string>> = {
   command: "runs a command",
   network: "reaches the network",
-  forge: "is a forge tool, whose code can read files and reach the network"
+  forge: "is a forge tool, whose code can read files and reach the network", change: "does more than read"
 };
 
 /** Thrown by an approval handler to end a run that nobody can answer at a call a REDUCED directory sends to the gate. */
@@ -46,8 +46,8 @@ export class ReducedDirectoryRunStopped extends Error {
   readonly kind: ReducedRoutedCallKind;
   readonly directory: string;
 
-  constructor(input: { readonly toolName: string; readonly kind: ReducedRoutedCallKind; readonly directory: string; readonly why: string }) {
-    super(
+  constructor(input: { readonly toolName: string; readonly kind: ReducedRoutedCallKind; readonly directory: string; readonly why: string; readonly says?: string }) {
+    super(input.says ??
       `Stopped: ${input.toolName} ${KIND_PHRASE[input.kind]}, and this directory is running REDUCED (directory trust), ` +
         `so it asks before it runs, but nobody can answer this run (${input.why}). ${input.toolName} did not run. ` +
         `To allow it, run \`${TRUST_DIRECTORY_COMMAND}\` in ${input.directory}, at a terminal, ` +
@@ -78,7 +78,7 @@ export function reducedRoutedCallKind(
   isForgeCall?: (toolName: string) => boolean
 ): ReducedRoutedCallKind | undefined {
   const name = String(request.toolName);
-  if (COMMAND_TOOL_NAMES.has(name)) return "command";
+  if (isCommandToolName(name)) return "command";
   if (isForgeCall?.(name) === true) return "forge";
   return toolReachesNetwork(request.annotations) ? "network" : undefined;
 }
@@ -216,14 +216,14 @@ export function renderReducedRunStop(input: {
   readonly io: ChatCommandIo;
   readonly json: boolean;
   readonly turn: number;
-  readonly line: string;
+  readonly line: string; readonly sessionId: string;
   readonly stop: ReducedDirectoryRunStopped;
 }): void {
   if (input.json) {
-    const record: Pick<ChatTurnRecord, "turn" | "input"> & { readonly error: string; readonly stopped: Record<string, string> } = {
+    const record: Pick<ChatTurnRecord, "turn" | "input" | "sessionId" | "stopReason"> & { readonly error: string; readonly stopped: Record<string, string> } = {
       turn: input.turn,
-      input: input.line,
-      error: input.stop.message,
+      input: input.line, sessionId: input.sessionId,
+      error: input.stop.message, stopReason: "failed",
       stopped: { code: input.stop.code, tool: input.stop.toolName, kind: input.stop.kind, directory: input.stop.directory }
     };
     writeOut(input.io, `${JSON.stringify(record)}\n`);

@@ -19,6 +19,30 @@ describe("manifest env redaction", () => {
     expect(redact(`a ${short} b`)).toBe(`a ${short} b`);
   });
 
+  it("masks a value of several lines also where its lines stand in one, and without the line break at its end", () => {
+    const lines = ["first-line-A1", "  second line-B2", "third-line-C3"], value = `${lines.join("\r\n")}\r\n`;
+    const redact = new StudioSecretValues([value]).redact;
+    for (const text of [value, lines.join("\n"), lines.join(" "), "first-line-A1 second line-B2 third-line-C3", lines.join("")]) {
+      expect(redact(`My key is ${text} here`)).toBe(`My key is ${REDACTED_PLACEHOLDER} here`);
+      expect(redact(JSON.stringify({ text }))).toBe(JSON.stringify({ text: REDACTED_PLACEHOLDER }));
+    }
+    // One line of it is in no mask by itself, and white space in a value of one line is as it was written.
+    expect(redact("third-line-C3")).toBe("third-line-C3");
+    expect(createExactValueRedactor(["two  words here"])("two words here")).toBe("two words here");
+    expect(createExactValueRedactor(["a\n\n\n\nbc\n\n"])("a bc, abc")).toBe("a bc, abc"); // in one line it is below the floor
+  });
+
+  it("masks the piece of a value that a cut text ends in, from the floor on", () => {
+    const value = "key-0123456789-abcdef", redact = createExactValueRedactor([value, "first-line-A1\nsecond-line-B2"]);
+    expect(redact("Look at key-0123456789…")).toBe(`Look at ${REDACTED_PLACEHOLDER}…`);
+    expect(redact("Look at key-0123456789… (copy)")).toBe(`Look at ${REDACTED_PLACEHOLDER}… (copy)`);
+    expect(redact("My key is first-line-A1 second…")).toBe(`My key is ${REDACTED_PLACEHOLDER}…`);
+    expect(redact(`${value} and key-0123456…`)).toBe(`${REDACTED_PLACEHOLDER} and ${REDACTED_PLACEHOLDER}…`);
+    for (const text of ["Look at key-012…", "Look at key-0123456789", "key-0123456789… is not all", "key-01234-other…", "Wait…", "…"]) {
+      expect(redact(text)).toBe(text);
+    }
+  });
+
   it("masks alike on every call of one redactor, and a later RegExp.prototype[Symbol.replace] does not answer", () => {
     const value = "r".repeat(STUDIO_MIN_REDACTED_LENGTH);
     const redact = createExactValueRedactor([value]);

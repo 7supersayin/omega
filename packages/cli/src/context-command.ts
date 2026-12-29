@@ -1,11 +1,10 @@
 import { CONTEXT_COMMANDS, renderFamilyHelp } from "./family-command-lines.js";
-import { readFile } from "node:fs/promises";
+import { } from "node:fs/promises";
 import { ownField } from "./own-fields.js";
 import {
   FileContextRepairPolicyStore,
   FileContextVersionRegistry,
   FileContextVersionRepairPolicyApplicationStore,
-  FileMemoryStore,
   SqliteContextRepairPolicyStore,
   applyContextRepairPolicyRollback, contextRepairPolicyNotice, contextRepairPolicyQuarantineReason, optInContextRepairPolicyAcrossUsers, retireContextRepairPolicy,
   assembleContextPack,
@@ -50,6 +49,7 @@ import {
   type JsonObject,
   type RuntimeContext
 } from "@omega/core";
+import { openNamedMemoryFile } from "./project-memory-store.js";
 
 export interface ContextCommandIo {
   readonly stdout: {
@@ -167,9 +167,9 @@ async function contextCapture(args: string[], io: ContextCommandIo): Promise<voi
   if (!input) {
     throw new Error("Usage: omega context capture --spec omega.agent.json --input <text>");
   }
-  const agent = parseAgentSpec(JSON.parse(await readFile(specPath, "utf8")));
+  const agent = parseAgentSpec(await readJsonInput(specPath, "omega context"));
   const context = contextFromArgs(args, agent);
-  const memory = new FileMemoryStore(memoryStorePathFromArgs(args));
+  const memory = openNamedMemoryFile(memoryStorePathFromArgs(args));
   const pack = await assembleContextPack({
     memory,
     agent,
@@ -471,7 +471,7 @@ async function contextRepairPolicyRollback(args: string[], io: ContextCommandIo)
   const rollback = await rollbackRepairPolicyRecordFromArgs(args, current);
   if (rollback === undefined) {
     throw new Error(current.previousVersionId === undefined && valueAfter(args, "--rollback") === undefined && valueAfter(args, "--rollback-policy-record") === undefined
-      ? `Context repair policy record ${current.id} is the first version of ${current.policyId}: there is no earlier version to roll back to. Retire it instead, and runs get the baseline context: omega context repair-policy-retire ${current.id} --actor <id>`
+      ? `Context repair policy record ${current.id} is the first version of ${current.policyId}: there is no earlier version to roll back to. Retire it instead, and runs get the baseline context: omega context repair-policy-retire ${wordToCopy(current.id, "POLICY")} --actor <id>`
       : "Rollback policy record not found. Pass --rollback <policyRecordId> or use a record with previousVersionId.");
   }
   assertSameTenantRollback(current, rollback);
@@ -999,3 +999,7 @@ const REPAIR_POLICY_GOVERNANCE_VALUE_FLAGS = new Set([
   "--policy-store",
   "--repair-policy-record-store"
 ]);
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readJsonInput } from "./run-spec-file.js";
+import { wordToCopy } from "./copy-line.js";

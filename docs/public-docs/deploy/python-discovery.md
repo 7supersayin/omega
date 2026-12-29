@@ -1,7 +1,7 @@
 # Python discovery and requested environment names
 <!-- page: type=reference status=ready -->
 
-Python discovery has two separate stages. The Node project loader checks the filesystem for eligible Python candidates; it does not recognize SDK agents, parse Python ASTs, or import project Python code. The Python bridge then finds agents through its framework adapters. A candidate file is not a ready agent: the child must start, answer `describe`, and return a usable entry. An empty catalog yields no entries, and a described load error does not become a runnable entry.
+Python discovery has two separate stages. The Node project loader checks the filesystem for eligible Python candidates; it does not recognize SDK agents, parse Python ASTs, or import project Python code. The Python bridge then finds agents through its framework adapters. A candidate file is not a ready agent: the child must start, answer `describe`, and return a usable entry. An empty catalog yields no entries, and a described load error does not become a runnable entry. A file that does not load is listed with the kind of the error and its place in the project; the agents of the other files stay. The text of the error is never shown, because it can hold what the project read, and neither is a line of its source. The listed step has the command that shows the whole error in your own terminal.
 
 ## Selection and precedence
 
@@ -23,17 +23,30 @@ The automatic discovery implementation does not read `.env` files during discove
 1. Start the automatic child with the existing sanitized OS baseline and no requested deployment credentials. The bridge retains its existing internal control environment. The child describes environment **names**, not an authority to obtain arbitrary values.
 2. Collect and deduplicate `requiredEnv` and `optionalEnv` across entries. An absent `optionalEnv` means an empty list. Validate every declared name, including optional names that are not configured: the existing name grammar is `[A-Za-z_][A-Za-z0-9_]*`; case-insensitive `FI_`, `OMEGA_`, and `PYTHON` prefixes are refused. The combined distinct name set is bounded by the bridge's variable limit.
 3. Read only those names using own-property lookup. A missing or empty required value produces a refusal naming the missing variables, without echoing values. An absent optional value is omitted without failure. An optional empty string counts as configured; overlap with a required name still has required-value semantics.
-4. Forward the deduplicated required names plus optional names whose configured values exist. Beyond the existing OS/control baseline, the hook does not forward unrequested names or copy the whole environment. If nothing is selected, keep the first child: an optional-only catalog with all optional values missing needs no restart.
+4. Forward the deduplicated required names plus optional names whose configured values exist. With a provider's key it also forwards the address and the settings that are set for that key ([the list](gateway-routing.md#what-goes-along-with-a-providers-key)). Beyond these and the existing OS/control baseline, the hook does not forward unrequested names or copy the whole environment. If nothing is selected, keep the first child: an optional-only catalog with all optional values missing needs no restart.
 5. If values are selected, stop the probe and await its exit. Register the selected values in the same `StudioEnvironment` registry and await the existing `beforeImport` masking acknowledgement **before** starting the replacement. Non-credential-shaped values are included, not just recognizable key formats. The registry retains selected values for masking even if the replacement is subsequently refused; OS passthrough is not added as a selected-value registry.
-6. Restart the same trusted command exactly once with the selected names. Revalidate both reported name sets and compare each separately against the probe's sets. Changes to either set refuse the replacement and stop it; there is no third start. Reordering or duplicate declarations alone do not constitute a change.
+6. Restart the same trusted command exactly once with the selected names. Revalidate both reported name sets and compare each separately against the probe's sets, agent by agent. Changes to either set refuse the replacement and stop it. Reordering or duplicate declarations alone do not constitute a change, and neither does an agent whose file loads only now: when it names something that the process does not have, the project is started again, six times at most.
+
+### A project that needs its key while it loads
+
+`model = ChatOpenAI(...)` at the top of a file needs the key when the file is imported, and the first start has none. The import then stops with an error that names the variable, for example `OPENAI_API_KEY`. The loader starts the project again with that one key, and with the address and the settings that are set for it, when all of this holds:
+
+- The name is the key of a provider in [the list](gateway-routing.md#what-goes-along-with-a-providers-key), or a name that was given to the deployment.
+- You have a value for it: in the shell that starts `omega`, in the project's `env`, or in the deployment. On a server with `OMEGA_BRIDGE_ENV_PASSTHROUGH`, the operator lists it.
+
+A project that reads several such keys is started again for each, six times at most. The value is masked before the process has it. A project that loads at the first start is not started again for this.
+
+A file or a graph that still does not load shows the kind of the error with the file and the line, and the one step to take, for example `agent.py line 7 needs OPENAI_API_KEY: set it in the shell where you start omega, and start omega again.` The agents of the other files stay and run. A name that is set in your shell and is no model provider's key, such as a search service's, is not handed on by itself: the entry says how the project gets it, with the line to add to `env` in `langgraph.json`, or from a `.env` file that the project loads.
+
+An agent that names a required variable which nobody gives says so itself, and the others run.
 
 A flag, marker, or generated manifest is not needed to grant automatic discovery access to credentials. This hook does not affect explicit bridge behavior or Python launcher sanitization.
 
 ## Dependencies and evidence limits
 
-The Python interpreter, bridge artifacts, and adapter dependencies must already be installed. Installing them is part of the deployment's dependency stage, not an effect of discovery. Python code that needs a credential at import time can fail the first, credential-free probe before it can describe its requirements; this implementation does not bypass that probe or retry it with ambient credentials.
+The Python interpreter, bridge artifacts, and adapter dependencies must already be installed. Installing them is part of the deployment's dependency stage, not an effect of discovery. Python code that needs a credential at import time fails the first, credential-free probe. It is started again only with the key that it asked for ([above](#a-project-that-needs-its-key-while-it-loads)), never with every credential of the environment.
 
-The adapter must declare the optional names it supports; the loader does not invent SDK defaults.
+The adapter must declare the optional names it supports, and whether its framework runs models of any provider; the loader does not invent SDK defaults. It adds the providers' keys that such a framework may use, and what belongs to a key that it forwards.
 
 Verified with one Google ADK sample deployed through the CLI with a model stand-in: readiness, a two-turn thread, streaming and cleanup. Other frameworks, live providers, restart persistence and production deployment are not covered by that check.
 
@@ -53,6 +66,10 @@ Export the framework object from the module named below. The entry ID combines t
 
 ## Node projects
 
-When a project has no manifest, no `omega init` files and no eligible Python candidate, the loader checks for Node candidates: `.js`, `.mjs`, `.ts` and `.mts` files, skipping declaration, test and spec files, hidden names, symlinks, and dependency, build and test directories. A root `langgraph.json` suppresses this path too, and Python candidates take precedence in a project that has both. As with Python, a candidate becomes a ready agent only when the Node runtime child describes it. Declared environment names follow the same rules, and names starting with `NODE_` are also refused.
+When a project has no manifest, no `omega init` files and no eligible Python candidate, the loader checks for Node candidates: `.js`, `.mjs`, `.ts` and `.mts` files, skipping declaration, test and spec files, hidden names, symlinks, and dependency, build and test directories. A root `langgraph.json` suppresses this path too. As with Python, a candidate becomes a ready agent only when the Node runtime child describes it. Declared environment names follow the same rules, and names starting with `NODE_` are also refused.
+
+In a project that has Python candidates too, no JavaScript is started by itself. To look for an agent in a JavaScript file is to run it, and the JavaScript beside Python agents is often a web page, a bot or a script. Name the agents in `package.json`, and they open beside the Python ones: `"omega": { "agents": [{ "framework": "vercel-ai", "module": "./src/agent.ts", "export": "agent" }] }`.
+
+`framework` is `vercel-ai`, `mastra`, `langgraph-js` or `claude-agent-sdk`. No other JavaScript file is run. When the list is missing and a file looks like an agent, `omega dev` and `omega serve` say which one it is and what to write; an empty list says that there is none. Both languages load at the same time, and the JavaScript agents have 15 seconds. When the same entry ID exists in both, the Python agent keeps it, and the other one is listed with the reason.
 
 Verified with one Mastra project deployed to local Docker from an Omega checkout, with a model stand-in: readiness and a second turn using caller-supplied history. Standalone CLI images, unmodified official quickstart projects, TypeScript builds of your project, live providers and native persistence are not covered by that check.

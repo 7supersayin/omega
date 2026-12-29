@@ -10,7 +10,7 @@
 .field-diff-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .field-diff-values > div, .field-diff-row > div { min-width: 0; }
 .field-diff-row p { margin: 0 0 4px; }
-.field-diff .value { margin: 0; padding: 8px; overflow: auto; white-space: pre-wrap; font-size: 12px; background: var(--surface); }
+.field-diff .value { margin: 0; padding: 8px; overflow: auto; white-space: pre-wrap; font-size: 13px; background: var(--surface-2); }
 .field-diff-value[data-changed="true"] { background: var(--primary-soft); box-shadow: inset 3px 0 0 var(--primary); }
 .field-diff-toggle { align-self: flex-start; min-height: 44px; }
 .field-diff-fold { min-height: 44px; padding: 0 8px; }
@@ -33,7 +33,7 @@
 .change-words-ids > .change-words-list { margin-top: 6px; }
 /* Both compare dialogs draw Studio's own chevron on their pickers (as the Runs filters do), not the browser's. */
 .checkpoint-diff .select, .checkpoint-compare .select {
-  padding: 0 32px 0 10px; appearance: none; -webkit-appearance: none; background-color: var(--surface); cursor: pointer; text-overflow: ellipsis;
+  padding: 0 32px 0 10px; appearance: none; -webkit-appearance: none; background-color: var(--surface-2); cursor: pointer; text-overflow: ellipsis;
   background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
   background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
 }

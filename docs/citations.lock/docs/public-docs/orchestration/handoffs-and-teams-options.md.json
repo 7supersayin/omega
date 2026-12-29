@@ -4,7 +4,7 @@
   "docs": {
     "docs/public-docs/orchestration/handoffs-and-teams-options.md": {
       "packages/core/src/agent-communication.ts:21-23": [{ "text": "export type AgentSocietyDecisionRule = \"advisory\" | \"owner_decides\" | \"majority\" | \"unanimous\" | \"quorum\" | \"consensus\";", "sha": "6e3db6d0f66b" }],
-      "packages/core/src/agent-communication.ts:436-493": [{ "text": "export function createAgentSociety(input: CreateAgentSocietyInput): AgentSociety {", "sha": "77125abc30c1" }, { "text": "export function createAgentSociety(input: CreateAgentSocietyInput): AgentSociety {", "sha": "77125abc30c1" }],
+      "packages/core/src/agent-communication.ts:455-512": [{ "text": "export function createAgentSociety(input: CreateAgentSocietyInput): AgentSociety {", "sha": "77125abc30c1" }, { "text": "export function createAgentSociety(input: CreateAgentSocietyInput): AgentSociety {", "sha": "77125abc30c1" }],
       "packages/core/src/agent-society-session.ts:1122-1131": [{ "text": "function trustEvidenceRefsFromMetadata(metadata: JsonObject | undefined): string[] {", "sha": "e4965938d774" }],
       "packages/core/src/agent-society-session.ts:1152-1159": [{ "text": "function agentSocietyMemberCarriesDissent(role: string): boolean {", "sha": "585521808cf0" }],
       "packages/core/src/agent-society-session.ts:269-283": [{ "text": "/** Input to `createAgentSocietySessionReceipt`. */", "sha": "a2dab03f91ff" }],
@@ -42,7 +42,7 @@
       "packages/core/src/workflow-optimization.ts:1633-1644": [{ "text": "function communicationPolicyParams(profile: WorkflowCommunicationOptimizationProfile): JsonObject {", "sha": "f1263534057f" }],
       "packages/core/src/workflow-optimization.ts:952-1233": [{ "text": "export function workflowCommunicationOptimizationJudges(", "sha": "6c052a216d66" }],
       "packages/core/src/workflow.ts:1806": [{ "text": "await recordWorkflowDeliberation(this.runtime.trace, workflow, { workflowRunId: id, traceId, steps: state.steps, sendInstances: state.sendInstances, matchedEdges, status: \"waiting\" }, (node) => workflowNodeReference(node, this.agents, workflow));", "sha": "fd600925250e" }],
-      "packages/core/src/workflow.ts:3220-3327": [{ "text": "private async recordWorkflowInteraction(", "sha": "56c6dff61621" }]
+      "packages/core/src/workflow.ts:3223-3330": [{ "text": "private async recordWorkflowInteraction(", "sha": "56c6dff61621" }]
     }
   }
 }

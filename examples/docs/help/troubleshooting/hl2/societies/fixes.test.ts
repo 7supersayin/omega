@@ -60,16 +60,16 @@ test("fix-termination: generous limits let both members finish, and nothing term
 
 test("fix-delegate: in-range values build the tool; each bound refuses the value just past it", () => {
   assert.equal(delegate(), "delegate_to_society");
-  const workerProvider = createProviderFromModel("openai:gpt-4o-mini");
+  const workerProvider = createProviderFromModel("openai:gpt-6-luna");
   assert.equal(createDelegateSocietyTool({ workerProvider, defaultDepth: 3, maxConcurrentSubtasks: 32 }).name, "delegate_to_society");
   assert.throws(() => createDelegateSocietyTool({ workerProvider, defaultDepth: 4 }), {
     name: "TypeError",
     message: "defaultDepth must be an integer from 0 to 3"
   });
-  assert.throws(() => createDelegateSocietyTool({ workerProvider, maxConcurrentSubtasks: 33 }), {
+  assert.throws(() => createDelegateSocietyTool({ workerProvider, maxConcurrentSubtasks: 0 }), {
     name: "TypeError",
-    message: "maxConcurrentSubtasks must be an integer from 1 to 32"
-  });
+    message: "maxConcurrentSubtasks must be a whole number of at least 1"
+  }); assert.equal(createDelegateSocietyTool({ workerProvider, maxConcurrentSubtasks: 33 }).name, "delegate_to_society"); // no upper bound
 });
 
 test("fix-subagent: a program found by its full path succeeds and its output is returned", async (t) => {

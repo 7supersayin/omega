@@ -6,7 +6,7 @@
  * tree per `intervalMs`. The cap used to be LEADING-edge only: a tree arriving inside the window was
  * dropped, full stop. Structural events arrive in bursts (plan, plan, agent.start within
  * milliseconds), so the tree that first held a member was the one dropped — and a tool-capable
- * member streams no deltas, so nothing newer arrived until it had FINISHED. Society Watch (Ctrl-A)
+ * member streams no deltas, so nothing newer arrived until it had FINISHED. The team board
  * therefore read "0 members · all joined" for the whole time a fixed-society member worked (sweep
  * flow f0016).
  *
@@ -15,12 +15,15 @@
  * so a late trailing flush can never overwrite it.
  */
 import type { SocietyTree } from "../../society/contract.js";
+import type { SocietyTreeFold } from "../../society/fold-tree.js";
 
 export const SOCIETY_TREE_THROTTLE_MS = 120;
 
+type SocietyTreeSource = SocietyTree | Pick<SocietyTreeFold, "snapshot">;
+
 export interface SocietyTreeThrottle {
-  /** Offer a newer tree: forwarded now if the window is open, else held for the trailing flush. */
-  push(tree: SocietyTree): void;
+  /** Offer a newer tree or mutable fold; folds are snapshotted only when the update is forwarded. */
+  push(tree: SocietyTreeSource): void;
   /** Drop any held tree and its timer (the run settled or was abandoned). */
   cancel(): void;
 }
@@ -42,12 +45,15 @@ export function createSocietyTreeThrottle(
   const setTimer = options.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimer = options.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   let lastForwardAt = Number.NEGATIVE_INFINITY;
-  let held: SocietyTree | undefined;
+  let held: SocietyTreeSource | undefined;
   let timer: unknown;
 
-  const forwardNow = (tree: SocietyTree): void => {
+  const snapshot = (source: SocietyTreeSource): SocietyTree => {
+    return "snapshot" in source ? source.snapshot() : source;
+  };
+  const forwardNow = (source: SocietyTreeSource): void => {
     lastForwardAt = now();
-    forward(tree);
+    forward(snapshot(source));
   };
   const flush = (): void => {
     timer = undefined;

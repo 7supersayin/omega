@@ -15,8 +15,10 @@ import {
   pinnedManifestUrl,
   readReleaseConfig,
   resolveChannel,
+  resolveChannelSelection,
   resolveLatestManifestUrl,
   resolveReleaseBaseUrl,
+  resolveReleaseSource,
   validateLatestManifest
 } from "./release-source.js";
 
@@ -78,6 +80,11 @@ describe("resolveChannel — env > config > stable", () => {
     expect(resolveChannel({ env: {}, config: { releaseChannel: "nightly" } })).toBe("nightly");
     expect(resolveChannel({ env: { OMEGA_RELEASE_CHANNEL: "../evil" } })).toBe(DEFAULT_RELEASE_CHANNEL);
     expect(resolveChannel({ env: { OMEGA_RELEASE_CHANNEL: "has space" } })).toBe(DEFAULT_RELEASE_CHANNEL);
+  });
+  it("returns an invalid higher-precedence value for an actionable warning", () => {
+    expect(resolveChannelSelection({ env: { OMEGA_RELEASE_CHANNEL: "../evil" } })).toEqual({ channel: "stable", rejectedChannel: "../evil" });
+    expect(resolveChannelSelection({ env: { OMEGA_RELEASE_CHANNEL: "../evil" }, config: { releaseChannel: "beta" } })).toEqual({ channel: "beta", rejectedChannel: "../evil" });
+    expect(resolveReleaseSource({ OMEGA_RELEASE_BASE_URL: "https://r.example", OMEGA_RELEASE_CHANNEL: "../evil" })).toMatchObject({ channel: "stable", rejectedChannel: "../evil" });
   });
 });
 

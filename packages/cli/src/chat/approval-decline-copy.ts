@@ -1,3 +1,4 @@
+import type { ToolApprovalDecision } from "@omega/core";
 import type { ChatConfirmDeclineCause } from "./types.js";
 
 /**
@@ -33,9 +34,9 @@ export const SANDBOX_REFUSED_BEFORE_PROMPT =
 /**
  * The model-facing reason for a confirmation that came back "no". `subject` names the action
  * ("the edit to a.ts", "this high-risk command (recursive_force_remove)"); `legacy` is the gate's
- * neutral sentence, kept for a surface that never says why (`reportDecline` not called).
+ * neutral sentence, kept for a surface that never says why (`reportDecline` not called). `namesProtected`: the command names a protected path it may change, so a script is told the flag that runs it; `startsPowerShell`: the same for a command that starts PowerShell, or another way out for a script, given here. `factor`: why the command is asked about; a script is told the flag for a write to a file and a recursive delete too.
  */
-export function approvalDeclineReason(subject: string, cause: ChatConfirmDeclineCause | undefined, legacy: string): string {
+export function approvalDeclineReason(subject: string, cause: ChatConfirmDeclineCause | undefined, legacy: string, namesProtected = false, startsPowerShell: boolean | string = false, factor?: string): string {
   switch (cause) {
     case "denied":
       return `Declined: ${APPROVAL_CHOSE_DENY_MARK} on the approval prompt for ${subject}.${scriptDeniedNextStep(subject)}`;
@@ -47,16 +48,60 @@ export function approvalDeclineReason(subject: string, cause: ChatConfirmDecline
       const recovery = /^the orchestration script(?: \(sha256 [a-f0-9]{12}\))?$/u.test(subject)
         ? "Rerun the same omega chat command (for example, `omega chat --orchestration-scripts`)"
         : "Rerun `omega chat`";
-      return `${NO_INTERACTIVE_CHANNEL_REFUSAL}no interactive channel was available to approve ${subject}.\n${recovery} in an interactive terminal (TTY) and ask again to see the approval card.`;
+      const script = [
+        ...(typeof startsPowerShell === "string" ? [startsPowerShell] : startsPowerShell ? [SCRIPT_POWERSHELL] : []),
+        ...(namesProtected ? [SCRIPT_PROTECTED_PATH] : !startsPowerShell && FILE_CHANGE_FACTORS.has(factor ?? "") ? [SCRIPT_FILE_CHANGE] : []),
+        ...(factor === "too_large_to_grade" ? [SCRIPT_TOO_LARGE] : [])
+      ];
+      return `${NO_INTERACTIVE_CHANNEL_REFUSAL}no interactive channel was available to approve ${subject}.\n${recovery} in an interactive terminal (TTY) and ask again to see the approval card.${script.map((line) => `\n${line}`).join("")}`;
     }
     default:
       return legacy;
   }
 }
 
+/** The command risks a script meets most: a line that writes to a file, and a recursive delete that is not of `/`. */
+const FILE_CHANGE_FACTORS: ReadonlySet<string> = new Set(["writes_workspace_file", "file_write", "recursive_remove", "recursive_force_remove"]);
+
+/** What a refusal says to a script, each on its own line with the flag early: a terminal shows about 100 characters of a line. */
+const SCRIPT_POWERSHELL = "In a script, PowerShell runs only with `--dangerously-allow-all-tools`, which approves every tool call.";
+const SCRIPT_PROTECTED_PATH =
+  "In a script, the command runs only with `--dangerously-allow-all-tools`, which approves every tool call: it names a protected path.";
+const SCRIPT_FILE_CHANGE =
+  "In a script, start `omega chat` with `--dangerously-allow-all-tools`: every tool call then runs without a question, file writes and deletes too. Deny rules still hold.";
+const SCRIPT_TOO_LARGE =
+  "In a script, pass the text in a file, or use `--dangerously-allow-all-tools`, which approves every tool call: this command is too large to be checked.";
+/** For a line that asks only because it changes what a program's name starts or which settings it loads. */
+export const SCRIPT_STARTED_NAME =
+  "To run it in a script, put the line in a file of the project and run that (`sh ./build.sh`), or, for a `PATH` line, write the program's path (`./bin/git status`): the line changes which file a program's name starts, or which settings a program loads.";
+/** For a call nobody could be asked about, when a saved answer covers it but the folder is not trusted. */
+export const SAVED_ANSWER_NEEDS_TRUST =
+  "Saved answers need a trusted folder: run `omega permissions trust-directory trusted` in it once, at a terminal, then run this again.";
+const SCRIPT_LINES = [SCRIPT_POWERSHELL, SCRIPT_PROTECTED_PATH, SCRIPT_FILE_CHANGE, SCRIPT_TOO_LARGE, SCRIPT_STARTED_NAME, SAVED_ANSWER_NEEDS_TRUST];
+
+/**
+ * A refusal without its lines for a script, and those lines. The model reads them in the tool result, and a person at a
+ * terminal on the card. Where a program reads stdout it keeps the text it had, and the lines go to stderr. They are looked
+ * for anywhere: core puts a sentence before and after the refusal of a write (`declineReasonForModel`).
+ */
+export function withoutScriptLines(refusal: string): { readonly refusal: string; readonly script: readonly string[] } {
+  const script = SCRIPT_LINES.filter((line) => refusal.includes(`\n${line}`));
+  return { refusal: script.reduce((rest, line) => rest.split(`\n${line}`).join(""), refusal), script };
+}
+
 /** The metadata a decision carries so the runtime can label the tool result (`refusedBy`). */
 export function approvalDeclineMetadata(cause: ChatConfirmDeclineCause | undefined): { readonly metadata?: { readonly declineCause: ChatConfirmDeclineCause } } {
   return cause === undefined ? {} : { metadata: { declineCause: cause } };
+}
+
+/**
+ * A no that came with words. They go with the refusal to whoever made the call, also to a helper that never sees the chat, and
+ * the mark tells core to call them an order (`refusalNote`).
+ */
+export function withWordsOfPerson(decision: ToolApprovalDecision, words: string | undefined): ToolApprovalDecision {
+  if (words === undefined || decision.approved) return decision;
+  const reason = decision.reason ?? `Declined: ${APPROVAL_CHOSE_DENY_MARK}.`;
+  return { ...decision, reason: `${reason} In place of a yes they wrote: ${JSON.stringify(words)}`, metadata: { ...decision.metadata, answeredInWords: true } };
 }
 
 /** A sandbox refusal the gate reports BEFORE any prompt, said as exactly that. */
@@ -84,3 +129,11 @@ function scriptDeniedNextStep(subject: string): string {
 export function withoutScriptDeniedNextStep(reason: string): string {
   return reason.endsWith(ORCHESTRATION_SCRIPT_DENIED_NEXT_STEP) ? reason.slice(0, -ORCHESTRATION_SCRIPT_DENIED_NEXT_STEP.length) : reason;
 }
+
+/** On the card of a tool call that a trusted folder could remember: why it offers only "once", and the way to more. */
+export const ASKED_FOR_LACK_OF_TRUST = "this folder is not trusted, so Omega asks each time; /trust changes that";
+/** On the card of a command that would run without a question in a trusted folder. */
+export const ASKED_ONLY_FOR_LACK_OF_TRUST = "Omega asks only because this folder is not trusted. Type /trust afterwards to be asked less.";
+/** The gate gives a command this factor when nothing but the missing trust makes it ask. */
+export const whyWithoutTrust = (factor: string | undefined): string =>
+  factor === "reduced_directory" ? ASKED_ONLY_FOR_LACK_OF_TRUST : ASKED_FOR_LACK_OF_TRUST;

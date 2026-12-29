@@ -5,7 +5,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hubCommand } from "./hub-command.js";
-import { absoluteArgs, unresolvedPackages } from "./hub-add.js";
+import { absoluteArgs } from "./hub-add.js";
+import { entryPackages } from "./hub-npm.js";
 import { REPO_ROOT, captureIo, makeEntry, tarGz, tempHub } from "./hub-test-support.js";
 
 const cleanups: (() => void)[] = [];
@@ -29,7 +30,9 @@ describe("omega hub add", () => {
     expect(lock.entries["cafe-chat-page"]).toMatchObject({ source: "checkout", dir: "cafe-chat-page", addedAt: "2026-10-08T00:00:00.000Z" });
     expect(lock.entries["cafe-chat-page"].digest).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(text()).toContain("Copied 9 files of cafe-chat-page");
-    expect(text()).toContain("It imports @omega/core. omega hub run cafe-chat-page resolves these from your Omega checkout; plain node in cafe-chat-page cannot resolve them until you link the workspace packages into this project.");
+    expect(text()).toContain(
+      "It imports @omega/core.\nomega hub run cafe-chat-page takes that from your Omega checkout. To start it with plain Node instead:\n  cd cafe-chat-page\n  npm install \"@omega/core@npm:@future-agi/omega-core@^1\"\n  node main.ts\nNext: omega hub run cafe-chat-page\n"
+    );
   });
 
   it("describes local lookup order for a custom directory when the default copy also exists", async () => {
@@ -101,7 +104,7 @@ describe("omega hub add", () => {
     const fetchTar = vi.fn(async () => new Response(new Uint8Array(tar))) as unknown as typeof fetch;
     const { io, text } = captureIo({ cwd: hub.work, fetch: fetchTar });
     expect(await hubCommand(["add", "remote-agent", "--from", "github:future-agi/omega@v1.0.0"], io)).toBe(0);
-    expect(fetchTar).toHaveBeenCalledWith("https://codeload.github.com/future-agi/omega/tar.gz/v1.0.0");
+    expect(fetchTar).toHaveBeenCalledWith("https://codeload.github.com/future-agi/omega/tar.gz/refs/tags/v1.0.0");
     const lock = JSON.parse(readFileSync(path.join(hub.work, ".omega", "hub.lock.json"), "utf8"));
     expect(lock.entries["remote-agent"]).toMatchObject({ source: "github:future-agi/omega@v1.0.0", commit: "e".repeat(40) });
     expect(text()).toContain("Copied 6 files of remote-agent");
@@ -121,7 +124,7 @@ describe("omega hub add", () => {
     const hub = setup();
     mkdirSync(path.join(hub.root, "node_modules", "@omega", "core"), { recursive: true });
     writeFileSync(path.join(hub.root, "node_modules", "@omega", "core", "package.json"), "{}");
-    expect(unresolvedPackages(hub.work, ["@omega/core/testing", "@omega/sdk"])).toEqual(["@omega/sdk"]);
+    expect(entryPackages(hub.work, ["@omega/core/testing", "@omega/sdk"]).missing).toEqual(["@omega/sdk"]);
     writeFileSync(path.join(hub.work, "server.mjs"), "");
     expect(absoluteArgs(["node", "server.mjs", "--flag"], hub.work)).toEqual(["node", path.join(hub.work, "server.mjs"), "--flag"]);
   });

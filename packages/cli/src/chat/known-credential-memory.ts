@@ -1,5 +1,5 @@
 import type { MemoryStore } from "@omega/core";
-import { knownSecretValues } from "../connect/known-secret-values.js";
+import { knownSecretValues } from "../connect/known-secret-values.js"; import { isFixedMember } from "./fixed-member.js";
 
 /** A memory write refused because it contains a held credential (value-free message). */
 export class KnownCredentialMemoryWriteRefusedError extends Error {
@@ -42,12 +42,13 @@ export function withKnownCredentialMemoryWrites<S extends MemoryStore>(
         };
       }
       const value: unknown = Reflect.get(target, property, target);
-      return typeof value === "function" ? value.bind(target) : value;
+      return typeof value === "function" && !isFixedMember(target, property) ? value.bind(target) : value;
     }
   });
 }
 
-function containsKnownCredential(value: unknown, values: readonly string[], seen = new Set<object>()): boolean {
+/** Whether a key that Omega holds stands in `value`, or in anything within it. */
+export function containsKnownCredential(value: unknown, values: readonly string[], seen = new Set<object>()): boolean {
   if (typeof value === "string") return values.some((secret) => secret.length > 0 && value.includes(secret));
   if (value === null || typeof value !== "object" || seen.has(value)) return false;
   seen.add(value);

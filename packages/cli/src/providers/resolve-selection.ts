@@ -8,7 +8,7 @@
  *      the env var; else `<omega home>/<provider>.key`; else a stored API-KEY account; else keyless
  *      (see the precedence note in `bindCredential` — runtime-set raw keys rank above a persisted
  *      copy that may have drifted stale)
- *   3. bind the credential as a CLOSURE (never a stored string) and build the transport
+ *   3. bind the credential as a CLOSURE (never a stored string; Azure's provider takes its key itself) and build the transport
  *   4. stamp the resolved capabilities onto the returned `ModelProvider`
  *
  * Step 4 is what makes the whole program worth anything: from here on, *any* consumer of a
@@ -41,13 +41,14 @@ import { RedactedSecret } from "../connect/redacted-secret.js";
 import { readProviderKeyFile } from "../connect/key-file.js";
 import { isConnectVendor, isUnusedClaudeToken } from "../connect/store.js";
 import { OLLAMA_LOCAL_BASE_URL, ollamaHostBaseUrl } from "../connect/ollama-host.js";
-import { anthropicBaseUrlFromEnv } from "../connect/vendor-metadata.js";
+import { azureApiKeyProvider, azureOpenAIEndpoint, hasUnfilledPart, snowflakeBaseUrl } from "../connect/configured-endpoint.js";
+import { anthropicBaseUrlFromEnv, vendorEnvApiKey } from "../connect/vendor-metadata.js"; import { usesOwnAddress } from "../connect/own-address.js"; import { createOpenAIAdaptiveProvider, openAiApiRefusesTemperature, type StructuredResponsesOptions } from "@omega/core";
 import { createCopilotOAuthFetch, type CopilotGitHubTokenSource } from "../connect/copilot-token-exchange.js";
 import { createGitLabOAuthFetch } from "../connect/gitlab-token-exchange.js";
-import { normalizeEnterpriseHost, resolveOAuthInferenceRoute } from "../connect/providers.js";
+import { ANTHROPIC_OAUTH_BETA, normalizeEnterpriseHost, resolveOAuthInferenceRoute } from "../connect/providers.js";
 import { OmegaProviderStore } from "./provider-store.js";
 import type { ProviderAccount, ProviderSecretMaterial } from "./account.js";
-import { carryModelProviderDefaults, modelProviderDeclaration } from "@omega/core";
+import { carryModelProviderDefaults, modelProviderDeclaration } from "@omega/core"; import { withOllamaContextWindow } from "../connect/ollama-context.js";
 
 export type SelectionFailureCode =
   | "unknown_provider"
@@ -55,6 +56,7 @@ export type SelectionFailureCode =
   | "model_not_allowed"
   | "model_retired"
   | "no_credential"
+  | "endpoint_not_configured"
   | "unsupported_transport";
 
 export type SelectionResolution =
@@ -77,6 +79,8 @@ export interface ResolveSelectionOptions {
   readonly streamIdleTimeoutMs?: number;
   /** Allow routing to a catalogued-deprecated model (an explicit user decision). */
   readonly allowDeprecated?: boolean;
+  /** Keeps the sign-in of an account fresh while the provider uses it. Without it the stored token is sent as it is. */
+  readonly signIn?: (account: ProviderAccount, material: SignInMaterial) => Promise<AccountSignIn | undefined>;
 }
 
 /**
@@ -91,7 +95,6 @@ export async function resolveModelSelection(
 ): Promise<SelectionResolution> {
   const registry = options.registry ?? builtinModelRegistry();
   const env = options.env ?? process.env;
-  const store = options.store ?? new OmegaProviderStore({ env });
 
   const routing = registry.resolveRoute({
     ref: options.selection.ref,
@@ -104,7 +107,7 @@ export async function resolveModelSelection(
     return { ok: false, code: routing.code, message: routing.message };
   }
   const route = routing.route;
-
+  const store = options.store ?? (await import("../chat/key-stores.js")).providerStoreFor(route.provider.id, env);
   const binding = await bindCredential({ route, selection: options.selection, store, env });
   if (!binding.ok) return binding;
   // F-L04-03: OAuth material on an Anthropic account came from a Claude subscription login (no other path
@@ -118,9 +121,28 @@ export async function resolveModelSelection(
   const verbosity = route.provider.id === "openai" && route.endpoint.id === "codex"
     ? codexModelVerbosity(route.ref.modelId, env)
     : undefined;
-  const provider = buildTransport({
-    route: withOllamaHost(route, env),
+  if (route.provider.id === "azure" && binding.material.kind === "oauth") {
+    return { ok: false, code: "unsupported_transport", message: azureSignInMessage(route.ref.modelId) };
+  }
+  const meta = binding.account?.meta;
+  const effort = route.capabilities.reasoningEffort.value === "yes" ? options.selection.reasoningEffort : undefined;
+  let addressed: ResolvedRoute;
+  let azure: ModelProvider | undefined;
+  try {
+    addressed = withConfiguredAddress(route, env, meta);
+    // Azure's own request, as `--backend azure` sends it: the deployment in the path, the key in `api-key`.
+    if (route.provider.id === "azure" && binding.material.kind === "api-key") {
+      azure = azureApiKeyProvider(route.ref.modelId, env, meta?.["resourceName"], { ...options, ...(effort !== undefined ? { reasoningEffort: effort } : {}) }, binding.material.secret.reveal());
+    }
+  } catch (error) {
+    return { ok: false, code: "endpoint_not_configured", message: error instanceof Error ? error.message : String(error) };
+  }
+  const signIn = binding.account !== undefined && binding.material.kind === "oauth" ? await options.signIn?.(binding.account, binding.material) : undefined;
+  const provider = azure ?? buildTransport({
+    route: addressed,
     material: binding.material,
+    ...(signIn !== undefined ? { signIn } : {}),
+    ...(binding.notSignIn === true ? { notSignIn: true } : {}),
     env,
     ...(binding.account?.meta !== undefined ? { meta: binding.account.meta } : {}),
     ...(verbosity !== undefined ? { verbosity } : {}),
@@ -151,7 +173,7 @@ export async function resolveModelSelection(
 
   return {
     ok: true,
-    provider: withRouteIdentity(provider, route, binding.account?.id, binding.material.kind),
+    provider: withProviderCredential(withRouteIdentity(provider, { ...route, limits: servedRouteLimits(route, binding.material, env, options.fetch) }, binding.account?.id, binding.material.kind), boundCredential(binding, route, store, env)),
     route,
     ...(binding.account !== undefined ? { account: binding.account } : {}),
     credentialSource: binding.credentialSource
@@ -167,12 +189,12 @@ export async function resolveModelSelection(
 export async function boundApiKeyForLiveCheck(options: ResolveSelectionOptions): Promise<(() => string) | undefined> {
   const registry = options.registry ?? builtinModelRegistry();
   const env = options.env ?? process.env;
-  const store = options.store ?? new OmegaProviderStore({ env });
   const routing = registry.resolveRoute({
     ref: options.selection.ref,
     ...(options.allowDeprecated !== undefined ? { allowDeprecated: options.allowDeprecated } : {})
   });
   if (!routing.ok) return undefined;
+  const store = options.store ?? (await import("../chat/key-stores.js")).providerStoreFor(routing.route.provider.id, env);
   const binding = await bindCredential({ route: routing.route, selection: options.selection, store, env });
   if (!binding.ok || binding.credentialSource === "keyless" || binding.material.kind !== "api-key") return undefined;
   const secret = binding.material.secret;
@@ -185,10 +207,22 @@ type BindResult =
       readonly material: ProviderSecretMaterial;
       readonly account?: ProviderAccount;
       readonly credentialSource: "account" | "env" | "key-file" | "keyless";
+      /** The key goes to another server in place of the saved sign-in, which would have gone there. */
+      readonly notSignIn?: true;
     }
   | { readonly ok: false; readonly code: "no_credential"; readonly message: string };
 
-async function bindCredential(input: {
+/** The credential for a route. A saved one is refused where a tool call would send it to another address. */
+async function bindCredential(input: Parameters<typeof findCredential>[0]): Promise<BindResult> {
+  const found = await findCredential(input);
+  if (!found.ok || (found.credentialSource !== "account" && found.credentialSource !== "key-file")) return found;
+  if (found.material.kind === "none") return found; // an account without a key: nothing of the person's is sent
+  const saved = { signIn: found.material.kind === "oauth", meta: found.account?.meta };
+  const message = savedKeyRefusal(input.route.provider.id, saved, input.env);
+  return message === undefined ? found : { ok: false, code: "no_credential", message };
+}
+
+async function findCredential(input: {
   readonly route: ResolvedRoute;
   readonly selection: ModelSelection;
   readonly store: OmegaProviderStore;
@@ -231,25 +265,30 @@ async function bindCredential(input: {
     (account) =>
       account.providerId === route.provider.id &&
       (account.endpointId === undefined || account.endpointId === route.endpoint.id) &&
-      route.endpoint.authMethods.includes(account.authMethod)
+      route.endpoint.authMethods.includes(account.authMethod) && !(account.authMethod.includes("oauth") && agreedKeyInstead(route, store.dir, env))
   );
   const preferred =
     candidates.find((account) => account.id === view.defaults[route.provider.id]) ?? candidates[0];
   const preferredMaterial =
     preferred !== undefined ? await store.resolveSecret(preferred.id) : undefined;
-  if (preferred !== undefined && preferredMaterial?.kind === "oauth") {
+  // A sign-in that a variable would send to another server gives way to a key in the environment (step 3).
+  const keyNotSignIn =
+    isConnectVendor(route.provider.id) &&
+    keyGoesToOtherServer(route.provider.id, env, preferred?.meta);
+  if (preferred !== undefined && preferredMaterial?.kind === "oauth" && !keyNotSignIn) {
     return { ok: true, material: preferredMaterial, account: preferred, credentialSource: "account" };
   }
 
   // 3. The zero-setup env fallback, unchanged in spirit from `resolveConnectBackend`.
   const envVar = route.provider.authMethods.find((method) => method.envVar !== undefined)?.envVar;
   const envKey = (envVar !== undefined ? env[envVar]?.trim() : undefined)
-    || (route.provider.id === "anthropic" ? env.ANTHROPIC_AUTH_TOKEN?.trim() : undefined);
+    || (route.provider.id === "anthropic" ? env.ANTHROPIC_AUTH_TOKEN?.trim() : undefined) || keyInsteadOfConnectAccount(route, view.accounts, store.dir, env);
   if (envKey) {
     return {
       ok: true,
       material: { kind: "api-key", secret: new RedactedSecret(envKey, `${route.provider.id}-env`) },
-      credentialSource: "env"
+      credentialSource: "env",
+      ...(keyNotSignIn && preferredMaterial?.kind === "oauth" ? { notSignIn: true } : {})
     };
   }
 
@@ -270,7 +309,7 @@ async function bindCredential(input: {
   if (preferred !== undefined && preferredMaterial !== undefined) {
     return { ok: true, material: preferredMaterial, account: preferred, credentialSource: "account" };
   }
-
+  const sharedKey = route.provider.id === "google" ? env.GOOGLE_API_KEY?.trim() : undefined; if (sharedKey) return { ok: true, material: { kind: "api-key", secret: new RedactedSecret(sharedKey, "google-env") }, credentialSource: "env" }; // last: the name may belong to another Google service
   // 6. A local keyless server needs no credential at all.
   if (route.provider.keyless === true) {
     return {
@@ -322,6 +361,14 @@ function serviceAccountEndpointMessage(route: ResolvedRoute): string {
   );
 }
 
+/** Why a stored Azure sign-in is not used here (its token comes from the Azure CLI, connect/backend.ts), and the form that uses it. */
+function azureSignInMessage(deployment: string): string {
+  return (
+    "azure/api takes an Azure OpenAI API key here, and the azure account in use is an Azure CLI sign-in. " +
+    `Use the sign-in with \`omega chat --backend azure --model ${wordToCopy(deployment, "DEPLOYMENT")}\`.`
+  );
+}
+
 /**
  * Resolve the bearer at egress. A closure cannot be serialized, which is the strongest form of I4. A
  * stored keyless account (`omega provider add ollama|lmstudio`, auth=none) binds an empty token, and the
@@ -341,8 +388,8 @@ function bearer(material: ProviderSecretMaterial): (() => string) | undefined {
 }
 
 /**
- * The GitHub token a stored Copilot OAuth account holds, for the Copilot token exchange. This resolver only reads
- * credentials (the Connect path owns refresh and its compare-and-set write), so it never refreshes the GitHub token.
+ * The GitHub token a stored Copilot OAuth account holds, for the Copilot token exchange, when the caller gave no
+ * `signIn` to renew it: this resolver only reads credentials (connect/backend.ts owns the refresh and its write).
  */
 function storedGitHubTokenSource(material: Extract<ProviderSecretMaterial, { readonly kind: "oauth" }>): CopilotGitHubTokenSource {
   return {
@@ -368,6 +415,8 @@ function copilotChatBaseUrl(enterpriseHost: string | undefined, env: NodeJS.Proc
 function buildTransport(input: {
   readonly route: ResolvedRoute;
   readonly material: ProviderSecretMaterial;
+  readonly signIn?: AccountSignIn;
+  readonly notSignIn?: true;
   readonly env?: NodeJS.ProcessEnv;
   readonly meta?: Readonly<Record<string, string>>;
   readonly fetch?: typeof fetch;
@@ -376,7 +425,7 @@ function buildTransport(input: {
   readonly reasoningEffort?: string;
   readonly verbosity?: ResponsesTextVerbosity;
 }): ModelProvider | undefined {
-  const { route, material } = input;
+  const { route, material, signIn } = input;
   const env = input.env ?? process.env;
   const token = bearer(material);
   if (token === undefined) return undefined;
@@ -400,7 +449,7 @@ function buildTransport(input: {
     ...(mergedDefaultHeaders !== undefined ? { defaultHeaders: mergedDefaultHeaders } : {}),
     ...(input.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: input.firstByteTimeoutMs } : {}),
     ...(input.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: input.streamIdleTimeoutMs } : {}),
-    ...(input.fetch !== undefined ? { fetch: input.fetch } : {})
+    ...(signIn !== undefined ? { fetch: signIn.fetch } : input.fetch !== undefined ? { fetch: input.fetch } : {})
   };
 
   // The Copilot chat API refuses the GitHub OAuth token a Copilot login stores: it takes a short-lived Copilot API token
@@ -409,13 +458,13 @@ function buildTransport(input: {
   const enterpriseHost = input.meta?.["enterpriseHost"];
   const useCopilotExchange =
     route.provider.id === "github-copilot" && material.kind === "oauth" && route.transport === "chat-completions";
-  const copilotBaseUrl = useCopilotExchange
+  const copilotBaseUrl = useCopilotExchange || (route.provider.id === "github-copilot" && input.notSignIn === true)
     ? copilotChatBaseUrl(enterpriseHost, env) ?? common.baseUrl
     : common.baseUrl;
   const copilotExchangeFetch = useCopilotExchange
     ? createCopilotOAuthFetch({
-        tokenManager: storedGitHubTokenSource(material),
-        baseFetch: input.fetch ?? fetch,
+        tokenManager: signIn ?? storedGitHubTokenSource(material),
+        baseFetch: modelRequestFetch(input.fetch),
         compatBaseUrl: copilotBaseUrl ?? "",
         enterpriseHost,
         env
@@ -426,23 +475,38 @@ function buildTransport(input: {
   const gitlabExchangeFetch = route.provider.id === "gitlab"
     ? createGitLabOAuthFetch({
         tokenManager: material.kind === "oauth"
-          ? storedGitHubTokenSource(material)
+          ? signIn ?? storedGitHubTokenSource(material)
           : {
               getToken: () => token(),
               ensureFresh: async () => undefined,
               refreshOnUnauthorized: async () => false
             },
-        baseFetch: input.fetch ?? fetch,
+        baseFetch: modelRequestFetch(input.fetch),
         compatBaseUrl: gitlabBaseUrl ?? "",
         instanceUrl: input.meta?.gitlabInstanceUrl?.trim() || env["GITLAB_INSTANCE_URL"]?.trim() || "https://gitlab.com"
       })
     : undefined;
 
   const exchangeFetch = copilotExchangeFetch ?? gitlabExchangeFetch;
+  const own = { ...input, model: route.ref.modelId, vendor: route.provider.id, baseUrl: common.baseUrl ?? "", ...(material.kind === "api-key" ? { apiKey: token() } : {}), ...(common.defaultHeaders !== undefined ? { headers: common.defaultHeaders } : {}) };
+  const ownLimits = localServerCallOptions(own); // none in place of a default: loading a model has no fixed time
+  const { totalTimeoutMs, firstByteTimeoutMs, streamIdleTimeoutMs, timeoutMs, fetch: fetchImpl }: LocalServerCallOptions = { ...input, ...ownLimits };
+  const withLocalContextWindow = (provider: ModelProvider): ModelProvider => route.provider.id !== "ollama" ? provider : withOllamaContextWindow(provider, {
+    model: route.ref.modelId, baseUrl: common.baseUrl, apiKey: token(),
+    ...(totalTimeoutMs !== undefined ? { totalTimeoutMs } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs } : {}),
+    ...(streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs } : {}),
+    ...(fetchImpl !== undefined ? { fetch: fetchImpl } : {})
+  });
   switch (route.transport) {
     case "chat-completions":
+      // As its default model in connect/backend.ts: OpenAI's newer models take tools and reasoning together only over the Responses API.
+      if (route.provider.id === "apertis" && openAiApiRefusesTemperature(id)) return createOpenAIAdaptiveProvider({
+        ...common, env, supportsTemperature: false,
+        ...(input.reasoningEffort !== undefined && route.capabilities.reasoningEffort.value === "yes" ? { reasoningEffort: input.reasoningEffort } : {})
+      });
       // The vendor's `toolChoice: "none"` handling, as on the core `vendor:model` route (Gemini as text, Groq's recovery).
-      return withVendorToolChoiceNoneRecovery(route.provider.id, new ChatCompletionsCompatibleProvider({
+      return withLocalServerPatience(withLocalContextWindow(withVendorToolChoiceNoneRecovery(route.provider.id, new ChatCompletionsCompatibleProvider({
         ...common,
         baseUrl: copilotBaseUrl,
         token: useCopilotExchange || useGitLabExchange ? () => "omega-managed-oauth" : common.token,
@@ -451,13 +515,18 @@ function buildTransport(input: {
         ...vendorToolChoiceNoneOptions(route.provider.id),
         ...(input.reasoningEffort !== undefined && route.capabilities.reasoningEffort.value === "yes"
           ? { reasoningEffort: input.reasoningEffort }
-          : {})
-      }));
+          : {}),
+        ...ownLimits
+      }))), own);
     case "responses":
-      return new StructuredResponsesProvider({
+      return responsesTransport(customOpenAiBase !== undefined && usesOwnAddress("openai", env), env, {
         ...common,
         // DERIVED, not restated. This is the line that makes the two Codex construction sites agree.
         ...responsesTransportFlags(route.capabilities, route.endpoint),
+        // Not known to refuse a cap (a ChatGPT account does): a limit the person set is sent. Omega's own default is not,
+        // because OpenAI refuses a limit above the model's own, and the registry does not know that one.
+        honorsMaxOutputTokens: route.capabilities.honorsMaxOutputTokens.value === "yes" ||
+          (route.capabilities.honorsMaxOutputTokens.value !== "no" && Number(env["OMEGA_MAX_OUTPUT_TOKENS"]) > 0),
         ...(input.reasoningEffort !== undefined && route.capabilities.reasoningEffort.value === "yes"
           ? { reasoningEffort: input.reasoningEffort }
           : {}),
@@ -471,6 +540,8 @@ function buildTransport(input: {
         model: route.ref.modelId,
         authMode: material.kind === "oauth" ? "oauth" : "apiKey",
         token,
+        ...(material.kind === "oauth" ? { betas: [ANTHROPIC_OAUTH_BETA] } : {}),
+        ...(signIn !== undefined ? { token: async () => { await signIn.ensureFresh(); return signIn.getToken(); }, onUnauthorized: async () => { await signIn.refreshOnUnauthorized(); } } : {}),
         ...(resolvedAnthropicBase !== undefined && resolvedAnthropicBase.length > 0 ? { baseUrl: resolvedAnthropicBase } : {}),
         ...(input.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: input.firstByteTimeoutMs } : {}),
         ...(input.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: input.streamIdleTimeoutMs } : {}),
@@ -500,10 +571,10 @@ export function withRouteIdentity(
   // narrower: unknown is a hard-gate failure, never permission to send media to an unproven model.
   const routeProves = (modality: Modality): boolean => {
     switch (modality) {
-      case "image": return route.capabilities.visionInput.value === "yes";
+      case "image": return routeReadsPictures(route);
       case "audio": return route.capabilities.audioInput.value === "yes";
       case "video": return route.capabilities.videoInput.value === "yes";
-      case "file": return route.capabilities.fileInput.value === "yes";
+      case "file": return routeReadsPdfs(route);
       // Text and event are not represented by media-input hard gates; retain only the transport's
       // own declaration for them.
       // A search result is text with a source, so it needs no media-input gate either.
@@ -567,7 +638,7 @@ export function withRouteIdentity(
       : {})
   };
   // The route stamp changes no provider default: `omega contract` and `model.requested` read the delegate's defaults.
-  carryModelProviderDefaults(provider, wrapped);
+  carryModelProviderDefaults(provider, wrapped); carryLocalServerPatience(provider, wrapped);
   // Keep metadata arrays/objects immutable, while leaving the outer provider facade extensible so
   // downstream `Proxy` decorators (e.g. seller re-identification and reported-cost wrappers) never
   // trip ECMA-262 frozen-target `get` invariants at runtime.
@@ -613,6 +684,21 @@ export function routeBilling(route: ModelRouteIdentity | undefined): ModelRouteB
 }
 
 /**
+ * The route at the address the user configured; throws, naming what to set, when there is none. Every credential this
+ * resolver binds goes to this address, so a route whose catalog address still has a part to fill in (`{resource}`) never
+ * gets as far as a request. A service-account route (google/vertex) passes: nothing is built for it, and its refusal says why.
+ */
+function withConfiguredAddress(route: ResolvedRoute, env: NodeJS.ProcessEnv, meta: Readonly<Record<string, string>> | undefined): ResolvedRoute {
+  const at = (baseUrl: string): ResolvedRoute => ({ ...route, endpoint: { ...route.endpoint, baseUrl } });
+  if (route.provider.id === "azure") return at(azureOpenAIEndpoint(env, meta?.["resourceName"]));
+  if (route.provider.id === "snowflake-cortex") return at(snowflakeBaseUrl(route.endpoint.baseUrl, env, meta?.["snowflakeAccount"]));
+  if (hasUnfilledPart(route.endpoint.baseUrl) && !isServiceAccountEndpoint(route)) {
+    throw new Error(`The address of ${route.provider.id}/${route.endpoint.id}, ${route.endpoint.baseUrl}, has a part to fill in, and no setting fills it.`);
+  }
+  return withOllamaHost(route, env);
+}
+
+/**
  * The route with Ollama's address read from OLLAMA_HOST, as `--backend ollama` reads it (connect/ollama-host.ts), so
  * `--model ollama/<model>` reaches the same server. Only the built-in local address is replaced: an endpoint a user
  * configured elsewhere keeps its own.
@@ -621,3 +707,124 @@ function withOllamaHost(route: ResolvedRoute, env: NodeJS.ProcessEnv): ResolvedR
   const host = route.provider.id === "ollama" && route.endpoint.baseUrl === OLLAMA_LOCAL_BASE_URL ? ollamaHostBaseUrl(env) : undefined;
   return host === undefined ? route : { ...route, endpoint: { ...route.endpoint, baseUrl: host } };
 }
+
+/** Where the credential of `binding` was read, so a chat can tell when it was removed. */
+function boundCredential(binding: Extract<BindResult, { readonly ok: true }>, route: ResolvedRoute, store: OmegaProviderStore, env: NodeJS.ProcessEnv): ProviderCredential | undefined {
+  const { material, account, credentialSource } = binding;
+  const vendor = route.provider.id;
+  const key = material.kind === "api-key" ? material.secret.reveal() : undefined;
+  if (credentialSource === "env") return { vendor, source: "env", authMode: "apiKey", place: "env", held: async () => true };
+  if (credentialSource === "key-file") {
+    return { vendor, source: "key-file", authMode: "apiKey", place: "key-file", held: async () => (await readProviderKeyFile(store.dir, vendor, route.provider.aliases)) === key };
+  }
+  return account === undefined ? undefined : { vendor, source: "store", authMode: key === undefined ? "oauth" : "apiKey", place: account.provenance === "connect-v1" ? "connect" : account.id, held: () => providerAccountHeld(store, account.id, key), meta: account.meta, ...(key === undefined ? { elsewhere: otherServerFor(vendor, env, account.meta) } : {}) };
+}
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { providerAccountHeld, withProviderCredential, type ProviderCredential } from "../connect/provider-credential.js";
+import { savedKeyRefusal } from "../connect/saved-key-address.js"; import { otherServerFor } from "../connect/other-server.js"; import { keyGoesToOtherServer } from "../connect/own-address.js";
+
+type SignInMaterial = Extract<ProviderSecretMaterial, { readonly kind: "oauth" }>;
+
+/** The present token of a sign-in, and a `fetch` that sends it and renews it (connect/backend.ts `accountSignIn`). */
+export interface AccountSignIn extends CopilotGitHubTokenSource {
+  readonly fetch: typeof fetch;
+}
+
+/** Whether a chat sends pictures to this route's model. It has to be known that the model reads them. */
+export function routeReadsPictures({ ref, capabilities }: Pick<ResolvedRoute, "ref" | "capabilities">): boolean {
+  const { value } = capabilities.visionInput;
+  return value === "yes" || (value === "unknown" && everyModelSeesImages(ref));
+}
+
+/**
+ * The same for a PDF, the only file that a chat attaches. Anthropic and OpenAI read one with every model that sees
+ * images; of Claude that is said of the present models, not of Claude 3 (platform.claude.com, PDF support, read 2026-12-25).
+ */
+function routeReadsPdfs({ ref, capabilities }: Pick<ResolvedRoute, "ref" | "capabilities">): boolean {
+  const { value } = capabilities.fileInput;
+  if (value !== "unknown") return value === "yes";
+  return ["anthropic", "openai"].includes(ref.providerId) && !/^claude-3/iu.test(ref.modelId) && everyModelSeesImages(ref);
+}
+
+/**
+ * Models whose makers document image input for the whole family, so no model list is needed to know it: every Claude since
+ * Claude 3, every Gemini, and OpenAI's GPT-4o, GPT-4.1 and GPT-5 chat models (not their audio, search or text-only siblings).
+ * And the one model that a Kimi sign-in has.
+ */
+function everyModelSeesImages(ref: { readonly providerId: string; readonly modelId: string }): boolean {
+  switch (ref.providerId) {
+    case "anthropic":
+      return /^claude-(?!1|2|instant)/iu.test(ref.modelId);
+    case "google":
+      return /^(?:models\/)?gemini-\d/iu.test(ref.modelId);
+    case "openai":
+      if (/^gpt-(?:4o|4\.1|5(?:\.\d+)?)(?:-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?$/iu.test(ref.modelId)) return true;
+      // Behind an address of the person's own (OPENAI_BASE_URL) the model may be of another maker, and its name says so.
+      return !/^(?:gpt|chatgpt|codex|o\d)/iu.test(ref.modelId) && gatewayRouteReadsImages(ref.modelId);
+    case "moonshot": // the model of a Kimi sign-in: www.kimi.com/en/help/kimi-code/models, read 2026-12-25
+      return ref.modelId === "kimi-for-coding";
+    default:
+      return false;
+  }
+}
+
+/**
+ * The Responses API. A server of the person's own may have only Chat Completions: its 404 or 405 to the first request turns to
+ * that for good, as `--backend openai --model <name>` finds it out (connect/backend.ts). Every other answer stays as it is, and
+ * at the vendor's address there is one API and one request.
+ */
+function responsesTransport(ownServer: boolean, env: NodeJS.ProcessEnv, options: StructuredResponsesOptions & { readonly baseUrl: string }): ModelProvider {
+  if (!ownServer) return new StructuredResponsesProvider(options);
+  const token = Object.hasOwn(options, "token") ? options.token : undefined, { id, model, baseUrl, defaultHeaders, fetch: send, firstByteTimeoutMs, streamIdleTimeoutMs, reasoningEffort } = options;
+  return createOpenAIAdaptiveProvider({
+    id, model, baseUrl, env,
+    responsesFirst: options,
+    ...toolPictures(model, env),
+    ...(token !== undefined ? { token } : {}),
+    ...(defaultHeaders !== undefined ? { defaultHeaders } : {}),
+    ...(send !== undefined ? { fetch: send } : {}),
+    ...(firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs } : {}),
+    ...(streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs } : {}),
+    ...(typeof reasoningEffort === "string" ? { reasoningEffort } : {}),
+    ...(openAiApiRefusesTemperature(model) ? { supportsTemperature: false } : {})
+  });
+}
+
+/** Whether the accounts of this provider are passed over: the chat cannot run on them, and the person said yes to the key in the environment. */
+function agreedKeyInstead(route: ResolvedRoute, home: string, env: NodeJS.ProcessEnv): boolean {
+  const vendor = route.provider.id;
+  return isConnectVendor(vendor) && route.endpoint.authMethods.includes("api-key") && agreedKeyBeside(home, vendor, { authMode: "oauth" }, env);
+}
+
+/** The agreed key when such an account is the one of connect.json: it then goes before a key file too, as in `resolveConnectBackend`. */
+function keyInsteadOfConnectAccount(route: ResolvedRoute, accounts: readonly ProviderAccount[], home: string, env: NodeJS.ProcessEnv): string | undefined {
+  const vendor = route.provider.id;
+  const signedIn = accounts.some((account) => account.providerId === vendor && (Object.hasOwn(account, "provenance") ? account.provenance : undefined) === "connect-v1" && account.authMethod.includes("oauth"));
+  return signedIn && isConnectVendor(vendor) && agreedKeyInstead(route, home, env) ? vendorEnvApiKey(vendor, env)?.value : undefined;
+}
+import { agreedKeyBeside } from "../connect/agreed-key.js";
+
+/** The route's limits, or the ones that ship with Omega, with the window its server really holds when that is a local one. */
+function servedRouteLimits(route: ResolvedRoute, material: ProviderSecretMaterial, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch | undefined): ResolvedRoute["limits"] {
+  const { baseUrl } = withOllamaHost(route, env).endpoint;
+  const token = material.kind === "api-key" ? bearer(material)?.() : undefined;
+  const limits = withShippedModelLimits(route.limits, route.ref.providerId, route.ref.modelId) ?? {};
+  if (route.transport !== "chat-completions" || baseUrl === undefined || material.kind === "oauth") return limits;
+  return withServedContextWindow(limits, {
+    model: route.ref.modelId, baseUrl, vendor: route.provider.id,
+    ...(typeof token === "string" ? { apiKey: token } : {}),
+    ...(route.endpoint.defaultHeaders !== undefined ? { headers: route.endpoint.defaultHeaders } : {}),
+    ...(fetchImpl !== undefined ? { fetch: fetchImpl } : {})
+  }) ?? limits;
+}
+import { withServedContextWindow } from "../connect/served-context-window.js";
+import { carryLocalServerPatience, localServerCallOptions, withLocalServerPatience, type LocalServerCallOptions } from "../connect/local-server-patience.js";
+import { wordToCopy } from "../copy-line.js";
+// Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
+import { withShippedModelLimits } from "@omega/core";
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { gatewayRouteReadsImages } from "@omega/core";
+import { toolPictures } from "../connect/tool-pictures.js";
+import { modelRequestFetch } from "../connect/model-request-fetch.js";

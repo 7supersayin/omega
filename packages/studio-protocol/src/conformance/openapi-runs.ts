@@ -91,7 +91,7 @@ export const STUDIO_RUN_OPERATIONS: readonly StudioOperation[] = [
     summary: "Cancel 1–100 distinct run ids or a thread's pending/running/all busy runs; skip ended runs, preserving selection order.",
     responses: { 200: { description: "Cancelled and skipped run ids.", body: "StudioBulkCancelResult" },
       400: error("Invalid selector, action or unknown field; details.path identifies it."), ...guarded, 404: noRun,
-      409: error("A run cannot be cancelled or rolled back; earlier cancellations are not undone."),
+      409: error("A run cannot be cancelled or rolled back; earlier cancellations are not undone. An interrupt still stops every other run: details names the cancelled, skipped and failed runs."),
       413: error("The request body exceeds the configured byte limit."), 503: error("A run did not stop within the cancellation deadline.") }
   },
   {
@@ -298,7 +298,7 @@ export const STUDIO_RUN_OPERATIONS: readonly StudioOperation[] = [
       202: { description: "Cancel signalled; the run is stopping (`wait=false` only). The view is the run as it was at the signal, with the cancel's run-control record under `control`.", body: "StudioRunView" },
       400: error("action is not interrupt or rollback, wait is not true or false or is repeated, or the body's reason is not at most 280 printable characters (details.field reason)."), ...guarded, 404: noRun,
       503: error("run_failed: the run did not stop within the 30 s cancel deadline (a step that ignores the abort); with action=rollback the rollback is still applied when the step returns."),
-      409: error("The run already ended, or executes in another omega dev process.")
+      409: error("The run already ended, or executes in another omega dev process that did not take the stop within 25 s (31 s with a run store URL).")
     }
   },
   {
@@ -308,6 +308,27 @@ export const STUDIO_RUN_OPERATIONS: readonly StudioOperation[] = [
       200: { description: "What happened to the message: delivered at a step, queued (the wait ran out), or not delivered because the agent finished first (the answer carries the command that sends it again). Sets studio-receipt-id to the run.steer audit receipt.", body: "StudioRunSteerResult" },
       400: error("The body is not exactly {message}, or the message is empty or longer than 2000 characters."), ...guarded, 404: noRun,
       409: error("run_not_steerable: the run is not executing in this server.")
+    }
+  },
+  {
+    operationId: "controlSocietyMember", method: "post", path: "/studio/v1/runs/{runId}/society/members/{taskId}/control", tag: "Runs",
+    parameters: [runId, { name: "taskId", in: "path", description: "The society member task id.", schema: { type: "string", minLength: 1 } }],
+    requestBody: "StudioSocietyControlRequest",
+    summary: "Pause, resume, stop or steer one society member. The caller must be a named society approver.",
+    responses: {
+      200: { description: "The control was delivered or queued, with one chained society.control receipt.", body: "StudioSocietyControlResult" },
+      400: error("The body is not a valid society control or the action is not valid for a member."), ...guarded, 404: noRun,
+      409: error("run_not_steerable: the society run has already ended (details.settled is true), or the task id belongs to several running societies of the run and the body names none (details.societies lists them); nothing was done."),
+    }
+  },
+  {
+    operationId: "controlSociety", method: "post", path: "/studio/v1/runs/{runId}/society/control", tag: "Runs", parameters: [runId],
+    requestBody: "StudioSocietyControlRequest",
+    summary: "Hold or release new society admissions. The caller must be a named society approver.",
+    responses: {
+      200: { description: "The control was delivered or queued, with one chained society.control receipt.", body: "StudioSocietyControlResult" },
+      400: error("The body is not a valid society control or the action is not valid for a swarm."), ...guarded, 404: noRun,
+      409: error("run_not_steerable: the society run has already ended (details.settled is true)."),
     }
   },
   {

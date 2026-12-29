@@ -72,7 +72,7 @@ Every entry is a folder, `hub/<id>/`, whose manifest names what plays the model 
   "models": {
     "keyless": "scripted",
     "live": [
-      { "model": "openai:gpt-4o-mini", "keys": ["OPENAI_API_KEY"] },
+      { "model": "openai:gpt-6-luna", "keys": ["OPENAI_API_KEY"] },
       { "model": "anthropic:claude-sonnet-4-6", "keys": ["ANTHROPIC_API_KEY"] },
       { "model": "vertex:gemini-3.5-flash", "keys": ["OMEGA_VERTEX_CREDS"] }
     ],
@@ -102,7 +102,7 @@ omega hub add cafe-chat-page
 
 ### Run it with no key
 
-`run` runs your copy (`./<id>`, or `add --dir`), the checkout's entry, or `hub:<publisher>/<name>` from a built checkout, or `--from github:<owner>/<repo>@<sha-or-tag>` (with runner preloads, e.g. `github:future-agi/omega@<release>`) from an installed CLI. It strips live keys (`keys`, `*_API_KEY`, `*_TOKEN`, cloud credentials) and blocks non-loopback network access to prevent accidents, not as a sandbox ([Limits](#limits)). A scripted model plays the agent:
+`run` runs your copy (`./<id>`, or `add --dir`), the checkout's entry, or `hub:<publisher>/<name>` from a built checkout, or `--from github:<owner>/<repo>@<sha-or-tag>` (with runner preloads, e.g. `github:future-agi/omega@<release>`) from an installed CLI. It strips live keys (`keys`, `*_API_KEY`, `*_TOKEN`, cloud credentials) and blocks non-loopback network access, but is no sandbox ([Limits](#limits)). A scripted model plays the agent:
 
 <!-- verified-by: examples/docs/how-to/tools/hub/hub.test.ts -->
 ```bash
@@ -111,12 +111,12 @@ omega hub run cafe-chat-page
 
 ### Run it with your key
 
-`--live` takes one of the models the manifest lists. It prints each key's name as `set` or `missing`, then runs with at most `maxCalls` model calls. The readiness check prints variable names and set/missing status:
+`--live` takes one of the models the manifest lists. It prints each key's name as `set` or `missing`, then runs with at most `maxCalls` model calls:
 
 <!-- verified-by: examples/docs/how-to/tools/hub/hub.live.test.ts -->
 ```bash
 export OPENAI_API_KEY=...
-omega hub run cafe-chat-page --live openai:gpt-4o-mini
+omega hub run cafe-chat-page --live openai:gpt-6-luna
 ```
 
 ### Remix it, or publish your own
@@ -142,7 +142,11 @@ The add and keyless run, in a fresh project folder:
 ```text
 $ omega hub add cafe-chat-page
 Copied 9 files of cafe-chat-page to cafe-chat-page (recorded in .omega/hub.lock.json).
-It imports @omega/core. omega hub run cafe-chat-page resolves these from your Omega checkout; plain node in cafe-chat-page cannot resolve them until you link the workspace packages into this project.
+It imports @omega/core.
+omega hub run cafe-chat-page takes that from your Omega checkout. To start it with plain Node instead:
+  cd cafe-chat-page
+  npm install "@omega/core@npm:@future-agi/omega-core@^1"
+  node main.ts
 Next: omega hub run cafe-chat-page
 $ omega hub run cafe-chat-page
 Keyless run of cafe-chat-page. Scripted models play the agents; the runtime and the checks are real.
@@ -180,15 +184,15 @@ A hosted Hub registry is optional; checkout and `--from github:<owner>/<repo>@<s
 
 ## The rules CI runs
 
-CI runs `omega hub check` on every entry:
+CI runs `omega hub check` on every entry. It needs an Omega checkout; the Hub itself checks every upload:
 
 | Rule | What it checks |
 | --- | --- |
 | R1-R2 | The manifest's shape, and that its `id` is its folder name |
-| R3-R4 | The files: sizes, no links, no `node_modules`, no `.env` with values, a `package.json` with `"type": "module"`, and `.env.example` naming every key |
+| R3-R4 | The files: sizes, no links, no `node_modules`, no `.env` with values, a `package.json` with `"type": "module"` that asks only for Omega's packages, by published names such as `"@omega/core": "npm:@future-agi/omega-core@^1"`, scripts only by the names `build`, `dev`, `format`, `lint`, `start`, `test` and `typecheck`, no `bin`, no lock files or package manager settings, and `.env.example` naming every key. Of names that begin with a dot only `.env.example` and `.gitignore`. In a new version one `package.json`, other `.json` and `.yaml` files in a folder, and no settings as code at the top, such as `vitest.config.ts`. A warning for code that no file names, and for texts agents read by themselves, such as `AGENTS.md` |
 | R5-R6 | The entry imports only `node:*` built-ins and Omega workspace packages (the packages under `packages/*`); every key a model needs is documented; no file matches its credential-value patterns |
 | R7-R8 | Wording (no claims of adoption or guarantees, no exclamation marks) and the README's five sections |
-| R9-R13 | The recording, remixes, `source`, dates and the license |
+| R9-R13 | The recording, remixes, dates and the license. A `source` folder keeps the rules of the entry folder; only texts that are not code may be larger, 1 MiB each and 2 MiB in all |
 | R14 | The keyless test passes under the repository's sign-in guard and network guard, within 180 seconds |
 | R15 | A fresh keyless run prints what `demo.cast` recorded |
 | P1-P5 | In a pull request: one community entry, opened by its author, and only maintainers set `featured`, `hidden` or a maintainer author |
@@ -197,11 +201,11 @@ CI runs `omega hub check` on every entry:
 
 > [!WARNING]
 > **Limits.**
-> - Hub entries import Omega packages. `omega hub run` needs a built checkout for local copies and `hub:<publisher>/<name>`, or an installed CLI with `--from github:...` (with runner preloads); for plain `node`, install packages in [Installation](../../get-started/installation.md).
-> - `--from github:...` fetches public tarballs without credentials up to 256 MiB compressed and streams tar filtering on the fly (up to 64 MiB extracted across `hub/**`, manifest `source` folders, and runner preloads).
+> - Hub entries import Omega packages. `omega hub run` needs a built checkout for local copies and `hub:<publisher>/<name>`, or an installed CLI with `--from github:...` (with runner preloads); `omega hub add` prints the lines that start a copy with plain `node`.
+> - `--from github:...` fetches public tarballs without credentials, up to 256 MiB compressed and 64 MiB extracted.
 > - CI runs the keyless path only. A `models.live` model is called only when someone runs `omega hub check <id> --live <model> --stamp`, which records the date.
 > - A registry install trusts the registry that served it: versions are not signed, and maintainer review is not a code audit.
-> - Entry code runs with your permissions. `run` asks before it runs a community entry, and `add` does not run code, but neither is a sandbox.
+> - Entry code runs with your permissions. `run` asks before it runs an entry that is not Omega's own, and `add` does not run code, but neither is a sandbox. Omega's own are those that `add` took from Omega's repository or an Official publisher. What changes in such a folder later runs without the question.
 
 ## If something goes wrong
 
@@ -209,7 +213,7 @@ CI runs `omega hub check` on every entry:
 | --- | --- | --- |
 | `this form requires an Omega checkout` | No checkout found | Without a checkout: `--from github:<owner>/<repo>@<sha-or-tag>` (e.g. `github:future-agi/omega@<release>`) for `list`/`search`/`show`/`add`/`run` (with runner preloads), or a hosted registry for `list`/`search`/`show`/`add`/`new --from hub:<publisher>/<name>`/`login`/`logout`/`status`/`outdated`. Checkout-only: `--local`/local-id forms, local `new` (`--kind` or local `--from`), `check`, `index`, `publish`, `run` (local copies or `hub:<publisher>/<name>`), and MCP `add --install` |
 | `... is over the 256 MiB limit for a hub archive` | Tarball exceeds the 256 MiB compressed archive limit | Use a smaller repository, a local checkout (`--local` / `OMEGA_HUB_DIR`), or a hosted registry |
-| `It imports @omega/core, which ... cannot resolve` | Project does not link Omega packages | Run `omega hub run <id>` from a checkout (or `--from github:<owner>/<repo>@<sha-or-tag>` with runner preloads) to resolve packages automatically |
+| `Cannot find package '@omega/core'` | The entry was started with plain `node` before its packages were installed. npm has them under their published names, and `@omega/core` there is not Omega's | In the entry's folder run `npm install`. If its `package.json` names no packages: `npm install "@omega/core@npm:@future-agi/omega-core@^1"` |
 | `R15 ... the recording is stale at line N` | The run's output changed | `omega hub check <id> --record`; print fixed dates and ids, or add a `demo.redact` pattern |
 | `OPENAI_API_KEY  missing` | The key is not in your shell or `--env-file` | Set it, then run again |
 | `Removed from the Omega Hub: ...` | The entry, its digest or its bundle hash is on the Hub blocklist. `add` and `run` refuse it, copies already on disk included | Replace it. `omega hub outdated` fetches the list again and reports every removed, yanked or moved entry in your lock. `--allow-removed` runs it anyway, unless it was removed for a security issue |

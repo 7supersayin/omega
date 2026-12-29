@@ -1,7 +1,11 @@
-import { redactApprovalVisibleText, redactSensitiveText, redactVisibleCredentialAndPathText } from "../sensitive-text-redaction.js";
-import { regExpReplace } from "../../own-fields.js";
+import { findChatHardBudgetExceededError } from "../hard-budget.js";
+import { withoutSecretsOnCard, withoutShownSecrets, type PathsAre } from "../shown-secrets.js";
 import { credentialValueMustBeHidden, isCredentialKeyName } from "../credential-value.js";
-import { countAddedRedactionSpans, hasHiddenApprovalText, sanitizeExternalTerminalText, stringifyTerminalSafeJson } from "../terminal-text-sanitizer.js";
+import { hidesAPart } from "../card-part-hidden.js";
+import { countAddedRedactionSpans, hasHiddenApprovalText, sanitizeExternalTerminalText, partHiddenFirst, stringifyTerminalSafeJson, withPartHiddenNote } from "../terminal-text-sanitizer.js";
+import { currentHeldSecretValues, currentHeldStoreSecretValues, heldSecretValuesRevision } from "../../connect/known-secret-values.js";
+import { sanitizeApprovalText } from "../approval-visible-text.js";
+import { SHELL_TOOL } from "./red-green-shell.js";
 import type { TuiApprovalRequest, TuiEventHandlers, TuiMessage, TuiThinking, TuiTool } from "./types.js";
 
 /**
@@ -12,15 +16,16 @@ const TUI_ERROR_CAUSE_MAX_CHARS = 240;
 
 /**
  * The redacted, single-line cause of a failure — the SAME derivation the protected lifecycle sink
- * records (`name: message` through `safeTuiText`), collapsed to one line and capped for the
+ * records (`name: message` through `safeTuiText`; the sink has paths masked), collapsed to one line and capped for the
  * terminal. Exported so the controller's lifecycle detail and its user-visible copy can never drift
  * apart: one redaction, one truncation rule, two sinks.
  */
-export function safeTuiErrorDetail(error: unknown, maxChars = TUI_ERROR_CAUSE_MAX_CHARS): string {
-  const raw = error instanceof Error
+export function safeTuiErrorDetail(error: unknown, maxChars = TUI_ERROR_CAUSE_MAX_CHARS, paths: PathsAre = "shown"): string {
+  const atLimit = findChatHardBudgetExceededError(error); // its message is a sentence for the person
+  const raw = atLimit !== undefined ? atLimit.message : error instanceof Error
     ? `${error.name}: ${error.message.trim().length > 0 ? error.message : "no message"}`
     : `UnknownError: ${String(error)}`;
-  return safeTuiDetailText(raw, maxChars);
+  return safeTuiDetailText(raw, maxChars, paths);
 }
 
 /**
@@ -31,8 +36,15 @@ export function safeTuiErrorDetail(error: unknown, maxChars = TUI_ERROR_CAUSE_MA
  * a fabricated `UnknownError:` class name in front of a sentence that is already the diagnosis.
  * {@link safeTuiErrorDetail} keeps its own contract unchanged: it labels a thrown value, always.
  */
-export function safeTuiDetailText(text: string, maxChars = TUI_ERROR_CAUSE_MAX_CHARS): string {
-  const detail = safeTuiText(text).replace(/\s+/g, " ").trim();
+export function safeTuiDetailText(text: string, maxChars = TUI_ERROR_CAUSE_MAX_CHARS, paths: PathsAre = "shown"): string {
+  return inOneLine(safeTuiTextDetailed(text, true, paths).text, maxChars);
+}
+
+/** {@link safeTuiDetailText} for the command of a step. */
+export const safeTuiCommandLine = (command: string, maxChars: number): string => inOneLine(partHiddenFirst(safeTuiCommand(command)), maxChars);
+
+function inOneLine(text: string, maxChars: number): string {
+  const detail = text.replace(/\s+/g, " ").trim();
   if (detail.length === 0) return "no cause reported";
   if (detail.length <= maxChars) return detail;
   // The ellipsis counts against `maxChars` too — a caller sizing a box asked about the TOTAL that
@@ -80,29 +92,151 @@ export function safeTuiError(code: string, action: string, cause?: unknown): str
   // A STRING cause is an already-rendered failure message (a `ToolResult.error`); a thrown value gets the
   // `name: message` labelling. Both take the identical redaction, collapse, and cap.
   const detail = typeof cause === "string" ? safeTuiDetailText(cause) : safeTuiErrorDetail(cause);
-  return `${head} ${detail}\n${tail}`;
+  return `${head} ${detail}\n${managedRefusalAdvice(cause instanceof Error ? cause.message : String(cause)) ?? tail}`;
 }
 
-function redactVisibleTextWithCount(value: string, maskLocalPaths = true, redact?: TextRedactor): { readonly text: string; readonly maskedSpans: number } {
-  const text = redact !== undefined ? redact(value) : maskLocalPaths ? redactVisibleCredentialAndPathText(value) : redactApprovalVisibleText(value);
+const CREDENTIAL_QUERY_PARAM_RE = /^(?:access_?token|api_?key|auth|key|passwd|password|secret|sig|signature|token)$/iu;
+
+function looksLikeFilesystemPath(value: string): boolean {
+  if (/^(?:\.\.?\/|~\/|[A-Za-z]:[\\/]|\\\\)/u.test(value)) return true;
+  if (value.startsWith("/") && !/[+=\s]/u.test(value)) {
+    const segments = value.slice(1).split("/").filter((s) => s.length > 0);
+    if (segments.length >= 2 && segments.every((seg) => /^[A-Za-z0-9._-]+$/u.test(seg))) {
+      // Distinguish Unix paths (`/home/dev/.ssh/id_ed25519`) from random mixed-case tokens.
+      const hasFileExtension = /\.[A-Za-z0-9]{1,8}$/u.test(segments[segments.length - 1] ?? "");
+      const mostlyLowercase = segments.every((seg) => seg === seg.toLowerCase());
+      if (hasFileExtension || mostlyLowercase) return true;
+    }
+  }
+  return false;
+}
+
+function looksLikeCredentialFreeUrl(value: string): boolean {
+  if (!/^https?:\/\/\S+$/iu.test(value)) return false;
+  try {
+    const parsed = new URL(value);
+    if (parsed.username.length > 0 || parsed.password.length > 0) return false;
+    for (const [param] of parsed.searchParams.entries()) {
+      if (CREDENTIAL_QUERY_PARAM_RE.test(param)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether an ambient environment secret value is safe to string-replace in live terminal prose and
+ * approval cards without corrupting ordinary words, filesystem paths, credential-free URLs, or
+ * plain development identifiers (for example `POSTGRES_PASSWORD=postgres`,
+ * `TLS_PRIVATE_KEY=./certs/server-key.pem`, `SSH_PRIVATE_KEY=/home/dev/.ssh/id_ed25519`,
+ * `OAUTH_TOKEN=https://auth.example.com/oauth/token`, `DB_PASSWORD=my-local-development-db`,
+ * `REDIS_PASSWORD=redis_dev_01`).
+ */
+export function isSafeForLiveTerminalMasking(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length < 12) return false;
+  if (/^[0-9]+$/u.test(trimmed)) return false;
+  if (looksLikeFilesystemPath(trimmed)) return false;
+  if (looksLikeCredentialFreeUrl(trimmed)) return false;
+  if (/^[A-Za-z]+$/u.test(trimmed)) {
+    if (trimmed.length < 24) return false;
+    // Allow high-entropy random mixed-case alpha tokens, never ordinary words or TitleCase.
+    let transitions = 0;
+    for (let i = 1; i < trimmed.length; i += 1) {
+      const prevUpper = trimmed.charCodeAt(i - 1) >= 65 && trimmed.charCodeAt(i - 1) <= 90;
+      const currUpper = trimmed.charCodeAt(i) >= 65 && trimmed.charCodeAt(i) <= 90;
+      if (prevUpper !== currUpper) transitions += 1;
+    }
+    return transitions >= 4;
+  }
+  // Plain lowercase hyphen/underscore labels (e.g. `my-local-development-db`) or short
+  // lowercase labels with a small numeric suffix (e.g. `redis_dev_01`).
+  if (/^[a-z]+(?:[-_][a-z]+)+$/u.test(trimmed)) return false;
+  if (trimmed.length < 24 && /^[a-z]+(?:[-_][a-z]+)+(?:[-_][0-9]{1,3})$/u.test(trimmed)) return false;
+  const hasLower = /[a-z]/u.test(trimmed);
+  const hasUpper = /[A-Z]/u.test(trimmed);
+  const hasDigit = /[0-9]/u.test(trimmed);
+  const hasSymbol = /[^A-Za-z0-9]/u.test(trimmed);
+  const classes = (hasLower ? 1 : 0) + (hasUpper ? 1 : 0) + (hasDigit ? 1 : 0) + (hasSymbol ? 1 : 0);
+  if (classes < 2) return false;
+  if (!hasDigit && !hasSymbol && /^[A-Z][a-z]+$/u.test(trimmed)) return false;
+  return true;
+}
+
+let lastHeldValuesRef: readonly string[] | undefined;
+let lastStoreValuesRef: readonly string[] | undefined;
+let cachedLiveMaskedSecrets: readonly string[] = [];
+let cachedLiveMaskedMaxLength = 0;
+
+function liveMaskedSecretSnapshot(): { readonly keys: readonly string[]; readonly maxLength: number } {
+  const held = currentHeldSecretValues();
+  const store = currentHeldStoreSecretValues();
+  if (held === lastHeldValuesRef && store === lastStoreValuesRef) {
+    return { keys: cachedLiveMaskedSecrets, maxLength: cachedLiveMaskedMaxLength };
+  }
+  const storeSecrets = new Set(store);
+  const keys = held.filter(
+    (value) => (storeSecrets.has(value) && value.trim().length >= 12) || isSafeForLiveTerminalMasking(value)
+  );
+  let maxLength = 0;
+  for (const key of keys) if (key.length > maxLength) maxLength = key.length;
+  lastHeldValuesRef = held;
+  lastStoreValuesRef = store;
+  cachedLiveMaskedSecrets = keys;
+  cachedLiveMaskedMaxLength = maxLength;
+  return { keys, maxLength };
+}
+
+function liveMaskedSecretValues(): readonly string[] {
+  return liveMaskedSecretSnapshot().keys;
+}
+
+function maskHeldSecretValues(value: string, heldValues: readonly string[]): string {
+  if (heldValues.length === 0 || value.length < 12) return value;
+  const sorted = heldValues.length > 1 ? [...heldValues].sort((a, b) => b.length - a.length) : heldValues;
+  let out = value;
+  for (const secret of sorted) {
+    if (secret.length >= 12 && out.includes(secret)) {
+      out = out.split(secret).join("[redacted-key]");
+    }
+  }
+  return out;
+}
+
+/** `value` without the keys that this program holds, such as one saved by `omega login`. */
+export function withoutHeldSecrets(value: string): string {
+  return maskHeldSecretValues(value, liveMaskedSecretValues());
+}
+
+/**
+ * If `text` ends with a non-empty strict prefix of any held secret value, return the earliest index
+ * where such a prefix starts so chunked streaming waits before emitting a split credential.
+ */
+function incompleteHeldSecretTailStart(text: string, heldValues: readonly string[]): number {
+  const n = text.length;
+  if (n === 0 || heldValues.length === 0) return n;
+  let earliest = n;
+  for (const secret of heldValues) {
+    if (secret.length < 12) continue;
+    const maxLen = Math.min(secret.length - 1, n);
+    for (let len = maxLen; len >= 1; len -= 1) {
+      const start = n - len;
+      if (start >= earliest) break;
+      if (text.endsWith(secret.slice(0, len))) {
+        earliest = start;
+        break;
+      }
+    }
+  }
+  return earliest;
+}
+
+function redactVisibleTextWithCount(value: string, maskLocalPaths = true, paths: PathsAre = "shown"): { readonly text: string; readonly maskedSpans: number } {
+  const text = maskHeldSecretValues(maskLocalPaths ? withoutShownSecrets(value, paths) : withoutSecretsOnCard(value), liveMaskedSecretValues());
   const counted = countAddedRedactionSpans(value, text);
   return { text, maskedSpans: text !== value && counted === 0 ? 1 : counted };
 }
-
-/** The credential-path rule above without its `~` form: an absolute home path still names a user. */
-const ABSOLUTE_LOCAL_CREDENTIAL_PATH_RE = /(?:\/Users\/[^/\s]+|\/home\/[^/\s]+)\/(?:\.?(?:aws|config|credentials)|\.omega\/[^\s:]+|\.config\/[^\s:]+|\.ssh\/[^\s:]+)/g;
-
-/**
- * {@link redactVisibleCredentialAndPathText} for Omega's own command output. A `~/.omega/…` or `~/.config/…` path the
- * command wrote names no user and is what its help documents, so it stays. Absolute home paths are
- * hidden first, before the home-path rule could shorten them to `~/…`.
- */
-function redactCommandVisibleText(value: string): string {
-  const withoutAbsolutePaths = regExpReplace(value, ABSOLUTE_LOCAL_CREDENTIAL_PATH_RE, "[redacted-local-path]");
-  return regExpReplace(redactSensitiveText(withoutAbsolutePaths), /\b([a-z][a-z0-9+.-]*):\/\/[^\s/@:]+:[^\s/@]+@/gi, "$1://[redacted]@");
-}
-
-type TextRedactor = (value: string) => string;
 
 /**
  * Redact a parsed receipt by SHAPE, not by key name alone.
@@ -115,7 +249,7 @@ type TextRedactor = (value: string) => string;
  * A non-credential key still recurses and still passes every string through the free-text pass, so
  * a key blob under an innocuous name is caught by the prefix/JWT rules regardless.
  */
-function redactJsonValue(value: unknown, key?: string, masked?: { count: number }, maskLocalPaths = true, redact?: TextRedactor): unknown {
+function redactJsonValue(value: unknown, key?: string, masked?: { count: number }, maskLocalPaths = true, paths: PathsAre = "shown"): unknown {
   if (typeof value === "string") {
     if (key !== undefined && isCredentialKeyName(key) && credentialValueMustBeHidden(value)) {
       if (masked !== undefined && countAddedRedactionSpans(value, "[redacted]") > 0) {
@@ -123,39 +257,39 @@ function redactJsonValue(value: unknown, key?: string, masked?: { count: number 
       }
       return "[redacted]";
     }
-    const next = redactVisibleTextWithCount(value, maskLocalPaths, redact);
+    const next = redactVisibleTextWithCount(value, maskLocalPaths, paths);
     if (masked !== undefined) masked.count += next.maskedSpans;
     return next.text;
   }
   if (Array.isArray(value)) {
     // The key travels into the array so `"credentials": ["sk-…"]` is judged like a bare value.
-    return value.map((item) => redactJsonValue(item, key, masked, maskLocalPaths, redact));
+    return value.map((item) => redactJsonValue(item, key, masked, maskLocalPaths, paths));
   }
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([entryKey, entryValue]) => [
         entryKey,
-        redactJsonValue(entryValue, entryKey, masked, maskLocalPaths, redact)
+        redactJsonValue(entryValue, entryKey, masked, maskLocalPaths, paths)
       ])
     );
   }
   return value;
 }
 
-function safeTuiTextDetailed(value: string, maskLocalPaths = true, redact?: TextRedactor): { readonly text: string; readonly maskedSpans: number } {
+function safeTuiTextDetailed(value: string, maskLocalPaths = true, paths: PathsAre = "shown"): { readonly text: string; readonly maskedSpans: number } {
   const sanitized = sanitizeExternalTerminalText(value);
   const trimmed = sanitized.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     try {
       const parsed = JSON.parse(trimmed) as unknown;
       const masked = { count: 0 };
-      const jsonText = stringifyTerminalSafeJson(redactJsonValue(parsed, undefined, masked, maskLocalPaths, redact), sanitized.includes("\n") ? 2 : undefined);
+      const jsonText = stringifyTerminalSafeJson(redactJsonValue(parsed, undefined, masked, maskLocalPaths, paths), sanitized.includes("\n") ? 2 : undefined);
       return { text: jsonText, maskedSpans: masked.count };
     } catch {
       // Non-JSON external text follows the normal free-text redaction path.
     }
   }
-  return redactVisibleTextWithCount(sanitized, maskLocalPaths, redact);
+  return redactVisibleTextWithCount(sanitized, maskLocalPaths, paths);
 }
 
 /** Sanitize text that is expected to be user-visible, including successful external tool output. */
@@ -163,41 +297,29 @@ export function safeTuiText(value: string): string {
   return safeTuiTextDetailed(value).text;
 }
 
-/** {@link safeTuiText} for a slash command's own output: written `~/…` paths stay readable. */
-export function safeTuiCommandText(value: string): string {
-  return safeTuiTextDetailed(value, true, redactCommandVisibleText).text;
-}
-
 /**
- * Commands whose output Omega writes whole (help, settings, sandbox, storage) and names its own `~/…` paths in.
- * Any other command (`/last`, `/history`, …) can echo model or tool text, so it keeps {@link safeTuiText}.
+ * The command of a step as a person reads it: what stands behind a secret in quotes stays, as on the card that asks for it.
+ * Where more than a secret is hidden, a note at its end says so.
  */
-const OMEGA_AUTHORED_OUTPUT_COMMANDS: ReadonlySet<string> = new Set([
-  "/help", "/?", "/commands", "/privacy", "/sandbox", "/permissions", "/config", "/settings", "/debug-config", "/profiles"
-]);
-
-/** Whether `line` (a slash command as typed) prints only Omega-written text, so its `~/…` paths may stay. */
-export function slashOutputIsOmegaAuthored(line: string): boolean {
-  const [token = "", ...args] = line.trim().split(/\s+/u);
-  const command = token.toLowerCase();
-  // `/permissions queue|grants` list model-proposed commands; only the bare status is Omega's own text.
-  if (command === "/permissions") return args.every((arg) => arg.startsWith("-"));
-  return OMEGA_AUTHORED_OUTPUT_COMMANDS.has(command);
+export function safeTuiCommand(command: string): string {
+  const text = sanitizeExternalTerminalText(command);
+  const shown = maskHeldSecretValues(withoutShownSecrets(text, "shown", true), liveMaskedSecretValues());
+  return hidesAPart(text, shown) ? withPartHiddenNote(shown) : shown;
 }
 
-/** {@link safeTuiCommandText} for an Omega-authored command (`slashOutputIsOmegaAuthored`), {@link safeTuiText} otherwise. */
-export function safeTuiSlashOutputText(line: string, value: string): string {
-  return slashOutputIsOmegaAuthored(line) ? safeTuiCommandText(value) : safeTuiText(value);
-}
+/** {@link safeTuiText} for what leaves this screen, for a log, a report or another computer: paths are masked as well. */
+export const safeReportText = (value: string): string => safeTuiTextDetailed(value, true, "masked").text;
 
 function safeMessage(message: TuiMessage): TuiMessage {
-  return { ...message, text: message.commandOutput === true ? safeTuiCommandText(message.text) : safeTuiText(message.text) };
+  return { ...message, text: safeTuiText(message.text) };
 }
 
 function safeTool(tool: TuiTool): TuiTool {
+  const called = SHELL_TOOL.test(tool.name) ? safeTuiCommand : safeTuiText;
   return {
     ...tool,
-    ...(tool.detail !== undefined ? { detail: safeTuiText(tool.detail) } : {}),
+    ...(tool.detail !== undefined ? { detail: called(tool.detail) } : {}),
+    ...(tool.whole !== undefined ? { whole: called(tool.whole) } : {}),
     ...(tool.output !== undefined ? { output: safeTuiText(tool.output) } : {}),
     ...(tool.executionTarget !== undefined ? { executionTarget: safeTuiText(tool.executionTarget) } : {}),
     // `raw` is already sanitized at the preview seam and is valid JSON, where safeTuiText is idempotent.
@@ -205,19 +327,22 @@ function safeTool(tool: TuiTool): TuiTool {
   };
 }
 
+const safeApprovalText = (value: string) => safeTuiTextDetailed(sanitizeApprovalText(value), false);
+
 function safeApproval(request: TuiApprovalRequest): TuiApprovalRequest {
   // Approval prompts must mask credential values only, never target or home file paths.
-  const command = safeTuiTextDetailed(request.command, false);
-  const risk = safeTuiTextDetailed(request.risk, false);
-  const factor = request.factor !== undefined ? safeTuiTextDetailed(request.factor, false) : undefined;
-  const detail = request.detail !== undefined ? safeTuiTextDetailed(request.detail, false) : undefined;
-  const kind = request.kind !== undefined ? safeTuiTextDetailed(request.kind, false) : undefined;
+  const command = safeApprovalText(request.command);
+  const risk = safeApprovalText(request.risk);
+  const factor = request.factor !== undefined ? safeApprovalText(request.factor) : undefined;
+  const detail = request.detail !== undefined ? safeApprovalText(request.detail) : undefined;
+  const kind = request.kind !== undefined ? safeApprovalText(request.kind) : undefined;
   const origin = request.origin !== undefined
     ? (request.decisionDisplay !== undefined
         ? redactVisibleTextWithCount(request.origin, false)
-        : safeTuiTextDetailed(request.origin, false))
+        : safeApprovalText(request.origin))
     : undefined;
-  const executionTarget = request.executionTarget !== undefined ? safeTuiTextDetailed(request.executionTarget, false) : undefined;
+  const executionTarget = request.executionTarget !== undefined ? safeApprovalText(request.executionTarget) : undefined;
+  const standing = request.standing?.map(safeApprovalText);
   const maskedSpans =
     command.maskedSpans +
     risk.maskedSpans +
@@ -225,18 +350,25 @@ function safeApproval(request: TuiApprovalRequest): TuiApprovalRequest {
     (detail?.maskedSpans ?? 0) +
     (kind?.maskedSpans ?? 0) +
     (origin?.maskedSpans ?? 0) +
-    (executionTarget?.maskedSpans ?? 0);
+    (executionTarget?.maskedSpans ?? 0) +
+    (standing ?? []).reduce((sum, line) => sum + line.maskedSpans, 0);
   const totalMaskedSpans = Math.max(request.maskedSpanCount ?? 0, maskedSpans);
+  const hidesPart =
+    hidesAPart(sanitizeApprovalText(request.command), command.text) ||
+    (request.detail !== undefined && request.kind !== "file_edit" && hidesAPart(sanitizeApprovalText(request.detail), detail?.text ?? "")) ||
+    (request.origin !== undefined && hidesAPart(sanitizeApprovalText(request.origin), origin?.text ?? ""));
   return {
     ...request,
     ...(hasHiddenApprovalText([request.command, request.origin, request.executionTarget, request.risk, request.factor, request.detail, request.kind, request.takeover?.loginUrl])
       || hasHiddenApprovalText(request.takeover?.loginUrl, true)
       ? { hasHiddenControlCharacters: true } : {}),
     ...(totalMaskedSpans > 0 ? { maskedSpanCount: totalMaskedSpans } : {}),
+    ...(hidesPart ? { hidesPart: true } : {}),
     command: command.text,
     risk: risk.text,
     ...(origin !== undefined ? { origin: origin.text } : {}),
     ...(executionTarget !== undefined ? { executionTarget: executionTarget.text } : {}),
+    ...(standing !== undefined ? { standing: standing.map(({ text }) => text) } : {}),
     ...(factor !== undefined ? { factor: factor.text } : {}),
     // The card's body (an edit's diff, a server's context line) renders on screen too — it gets the
     // same escape stripping and secret/path redaction as the command above it.
@@ -267,6 +399,8 @@ const MAX_PENDING_STRING_SEQ_LEN = 256;
 
 export interface StreamTerminalSanitizer {
   push(chunk: string): string;
+  /** What to show when no piece has come for a while: a waiting end of up to three characters. A longer one keeps waiting. */
+  pause(): string;
   flush(): string;
   reset(): void;
 }
@@ -346,28 +480,66 @@ function incompleteEscapeTailStart(text: string): number {
   return n;
 }
 
+/** The end of a text that a pause let through. It is checked again with what follows it, and then not shown twice. */
+function createShownEnd(): { show(end: string): string; rest(text: string): string; forget(): void } {
+  let shown = "";
+  return {
+    show(end) {
+      if (end === "") return "";
+      const more = end.slice(shown.length);
+      shown = end;
+      return more;
+    },
+    rest(text) {
+      if (shown.startsWith(text)) {
+        shown = shown.slice(text.length);
+        return "";
+      }
+      const more = text.startsWith(shown) ? text.slice(shown.length) : text;
+      shown = "";
+      return more;
+    },
+    forget() {
+      shown = "";
+    }
+  };
+}
+
 export function createStreamTerminalSanitizer(): StreamTerminalSanitizer {
   let pending = "";
+  const afterPause = createShownEnd();
   return {
     push(chunk: string): string {
       if (chunk.length === 0) return "";
       const combined = pending + chunk;
-      const cut = incompleteEscapeTailStart(combined);
+      const escCut = incompleteEscapeTailStart(combined);
+      const secretCut = incompleteHeldSecretTailStart(combined, liveMaskedSecretValues());
+      const cut = Math.min(escCut, secretCut);
       const ready = combined.slice(0, cut);
       pending = combined.slice(cut);
-      return ready.length > 0 ? safeTuiText(ready) : "";
+      return ready.length > 0 ? afterPause.rest(safePiece(ready)) : "";
+    },
+    pause(): string {
+      // An escape sequence that has not arrived whole keeps waiting too.
+      return pending.length > 3 || incompleteEscapeTailStart(pending) < pending.length ? "" : afterPause.show(pending);
     },
     flush(): string {
       if (pending.length === 0) return "";
       const tail = pending;
       pending = "";
-      return safeTuiText(tail);
+      const rest = afterPause.rest(safePiece(tail));
+      afterPause.forget();
+      return rest;
     },
     reset(): void {
       pending = "";
+      afterPause.forget();
     }
   };
 }
+
+/** After this long without a new piece, a short end that waited is shown: the model can pause for minutes, for example while it writes a tool call. */
+const STREAM_PAUSE_MS = 250;
 
 /** Wrap an event sink once so every controller-originated render path receives the same treatment. */
 export function safeTuiHandlers(handlers: TuiEventHandlers): TuiEventHandlers {
@@ -378,6 +550,7 @@ export function safeTuiHandlers(handlers: TuiEventHandlers): TuiEventHandlers {
       handlers.onStreamDelta(tail);
     }
   };
+  let pause: ReturnType<typeof setTimeout> | undefined;
   return {
     ...handlers,
     onMessage: (message) => {
@@ -394,18 +567,261 @@ export function safeTuiHandlers(handlers: TuiEventHandlers): TuiEventHandlers {
       if (safe.length > 0) {
         handlers.onStreamDelta(safe);
       }
+      clearTimeout(pause);
+      pause = setTimeout(() => {
+        const end = streamSanitizer.pause();
+        if (end.length > 0) handlers.onStreamDelta(end);
+      }, STREAM_PAUSE_MS);
+      pause.unref();
     },
     onStreamEnd: () => {
       flushPendingStream();
       handlers.onStreamEnd();
     },
-    onTool: (tool) => handlers.onTool(safeTool(tool)),
+    onTool: (tool) => {
+      flushPendingStream();
+      handlers.onTool(safeTool(tool));
+    },
+    ...(handlers.onToolWriting === undefined ? {} : {
+      onToolWriting: (writing) => handlers.onToolWriting!(
+        writing?.file === undefined ? writing : { ...writing, file: safeTuiText(writing.file) }),
+    }),
     onThinking: (thinking: TuiThinking) => handlers.onThinking({ ...thinking, text: safeTuiText(thinking.text) }),
     onStatus: (status) => handlers.onStatus(safeStatus(status)),
-    onApproval: (request) => handlers.onApproval(safeApproval(request)),
+    onApproval: (request) => handlers.onApproval(safeApproval(request)), ...safeTeamHandlers(handlers),
     onExit: () => {
       streamSanitizer.reset();
       handlers.onExit();
     }
   };
+}
+
+/** `text` without the saved keys that this chat knows, as {@link safeTuiText} hides them in an answer; paths stay. */
+export function withoutLiveSecretValues(text: string): string {
+  return maskHeldSecretValues(text, liveMaskedSecretValues());
+}
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { managedRefusalAdvice } from "../managed-settings.js";
+import type { SocietyBoardEvent } from "@omega/studio-protocol";
+import type { SocietyTree } from "../../society/contract.js";
+import { withoutUnseenCharacters } from "../terminal-text-sanitizer.js";
+
+/** The most characters of one text of a helper that are kept: a whole message. */
+export const TEAM_TEXT_MAX = 32_000;
+/** This many characters of a saved key, or more, are never shown, also when the text around them was cut. */
+const KEY_PIECE_CHARS = 4;
+
+/**
+ * Text that a helper, a file or a page had a hand in, when it arrives. Every such text goes through here once: bounded
+ * first, then without control and unseen characters, then without saved keys, then cut. A key is looked for in the whole
+ * piece before it is cut, and a piece that core had cut before loses the part of a key it ends or begins with. Line breaks
+ * stay; {@link teamRow} fits the text into a row of the screen.
+ */
+export function teamText(value: string): string {
+  const { keys, maxLength } = liveMaskedSecretSnapshot();
+  const bound = TEAM_TEXT_MAX + maxLength;
+  const clean = withoutUnseenCharacters(sanitizeExternalTerminalText(value.length > bound ? value.slice(0, bound) : value));
+  const redacted = redactVisibleTextWithCount(clean).text;
+  const withoutPieces = keys.length === 0 ? redacted : withoutKeyPieces(redacted, keys);
+  return cutAt(withoutPieces.replaceAll("\t", "  ").trimEnd(), TEAM_TEXT_MAX);
+}
+
+function cutAt(text: string, chars: number): string {
+  const cut = text.slice(0, chars);
+  return cut.length < text.length && /[\ud800-\udbff]$/u.test(cut) ? cut.slice(0, -1) : cut;
+}
+
+/** What frames, choices and quotations on the screen are drawn with, and what stands for it inside a foreign row. */
+const ROW_SIGNS: readonly (readonly [RegExp, string])[] = [
+  [/[“”„‟«»"]/gu, "'"],
+  [/[│┃║╎╏┆┇┊┋▏▕]/gu, "|"],
+  [/[─━═╌╍┄┅┈┉]/gu, "-"],
+  [/[▸▹►▻▶▷›❯❱»⏵]/gu, ">"],
+  [/[\u2500-\u259f]/gu, "+"],
+];
+
+/** A text that {@link teamText} has cleaned, as one row: without line breaks and without the signs the screen itself draws with. */
+export function teamRow(text: string, maxChars: number): string {
+  const row = ROW_SIGNS.reduce((line, [sign, plain]) => line.replace(sign, plain), text).replace(/\s+/gu, " ").trim();
+  return row.length <= maxChars ? row : `${cutAt(row, maxChars - 1).trimEnd()}…`;
+}
+
+/** `text` without the piece of a key at its beginning or its end, also when whoever cut it put a sign behind the cut. */
+function withoutKeyPieces(text: string, keys: readonly string[]): string {
+  const cut = ["…", "..."].find((sign) => text.endsWith(sign)) ?? "";
+  if (cut === "") return withoutBareKeyPieces(text, keys);
+  const before = text.slice(0, -cut.length).trimEnd();
+  const shown = withoutBareKeyPieces(before, keys);
+  return shown === before ? text : `${shown}${cut}`;
+}
+
+/** `text` without the pieces of keys beside each `…` in it: there a longer text was cut before anybody masked it. */
+export function withoutPiecesAtCuts(text: string): string {
+  if (!text.includes("…")) return text;
+  const keys = liveMaskedSecretValues();
+  return text.split("…").map((part) => withoutBareKeyPieces(part, keys)).join("…");
+}
+
+function withoutBareKeyPieces(text: string, keys: readonly string[]): string {
+  let shown = text;
+  for (const key of keys) {
+    if (shown.length < KEY_PIECE_CHARS) return shown;
+    if (key.includes(shown)) return "";
+    for (let size = Math.min(key.length - 1, shown.length); size >= KEY_PIECE_CHARS; size -= 1) {
+      if (!shown.endsWith(key.slice(0, size))) continue;
+      shown = shown.slice(0, -size);
+      break;
+    }
+    for (let size = Math.min(key.length - 1, shown.length); size >= KEY_PIECE_CHARS; size -= 1) {
+      if (!shown.startsWith(key.slice(-size))) continue;
+      shown = shown.slice(size);
+      break;
+    }
+  }
+  return shown;
+}
+
+/** The fields of a team event that are drawn. The others are ids and codes: they stay as they are, or a stop would reach the wrong helper. */
+const DRAWN_TEAM_FIELDS = new Set(["role", "team", "squad", "objective", "task", "subtask", "text", "line", "summary", "detail", "note", "reason", "goal", "content"]);
+/** Characters of a row of the live tree. */
+const TREE_ROW_CHARS = 400;
+
+interface TeamTextCleaners {
+  readonly text: (value: string) => string;
+  readonly row: (value: string) => string;
+}
+
+function safeTeamEvent(event: SocietyBoardEvent, clean: TeamTextCleaners): SocietyBoardEvent {
+  if (event.metadata === undefined || event.metadata === null) return event;
+  const metadata = Object.entries(event.metadata).map(([key, value]) => {
+    if (typeof value !== "string" || !DRAWN_TEAM_FIELDS.has(key)) return [key, value];
+    const shown = clean.text(value);
+    // A text that arrives in small pieces could show a key one piece under the other.
+    return [key, event.kind === "agent.task.progress" && shown.length < KEY_PIECE_CHARS ? "" : shown];
+  });
+  return { ...event, metadata: Object.fromEntries(metadata) };
+}
+
+/** The tree and watch events of a team repeat the same tasks, roles, models and step labels: each short text is cleaned once per secret revision. */
+const TREE_TEXTS_KEPT = 4_096;
+const TEAM_CACHE_MAX_LEN = 1_024;
+
+function safeTeamHandlers(handlers: TuiEventHandlers): Pick<TuiEventHandlers, "onSocietyBoardEvent" | "onSocietyTree" | "onTeamWatch"> {
+  let cacheRevision = heldSecretValuesRevision();
+  const cleanedTexts = new Map<string, string>();
+  const cleanedRows = new Map<string, string>();
+  const syncRevision = (): void => {
+    const revision = heldSecretValuesRevision();
+    if (revision === cacheRevision) return;
+    cacheRevision = revision;
+    cleanedTexts.clear();
+    cleanedRows.clear();
+  };
+  const text = (value: string): string => {
+    if (value.length > TEAM_CACHE_MAX_LEN) return teamText(value);
+    syncRevision();
+    const known = cleanedTexts.get(value);
+    if (known !== undefined) return known;
+    if (cleanedTexts.size >= TREE_TEXTS_KEPT) cleanedTexts.clear();
+    const shown = teamText(value);
+    cleanedTexts.set(value, shown);
+    return shown;
+  };
+  const row = (value: string): string => {
+    if (value.length > TEAM_CACHE_MAX_LEN) return teamRow(teamText(value), TREE_ROW_CHARS);
+    syncRevision();
+    const known = cleanedRows.get(value);
+    if (known !== undefined) return known;
+    if (cleanedRows.size >= TREE_TEXTS_KEPT) cleanedRows.clear();
+    const shown = teamRow(text(value), TREE_ROW_CHARS);
+    cleanedRows.set(value, shown);
+    return shown;
+  };
+  const clean: TeamTextCleaners = { text, row };
+  const safeTree = (tree: SocietyTree): SocietyTree => ({
+    ...tree,
+    nodes: new Map([...tree.nodes].map(([id, node]) => [id, {
+      ...node,
+      title: row(node.title),
+      agents: node.agents.map((agent) => ({ ...agent, label: row(agent.label), ...(agent.activity !== undefined ? { activity: row(agent.activity) } : {}) })),
+    }])),
+    ...(tree.final !== undefined ? { final: text(tree.final) } : {}),
+    ...(tree.messages !== undefined ? { messages: tree.messages.map((message) => ({ ...message, content: row(message.content) })) } : {}),
+    ...(tree.unverified !== undefined ? { unverified: tree.unverified.map((answer) => ({ ...answer, reason: row(answer.reason) })) } : {}),
+  });
+  return {
+    ...(handlers.onSocietyBoardEvent !== undefined ? { onSocietyBoardEvent: (event) => handlers.onSocietyBoardEvent?.(safeTeamEvent(event, clean)) } : {}),
+    ...(handlers.onTeamWatch !== undefined ? { onTeamWatch: (event) => handlers.onTeamWatch?.(safeTeamWatch(withCleanNames(event, clean), clean)) } : {}),
+    ...(handlers.onSocietyTree !== undefined ? { onSocietyTree: (tree) => handlers.onSocietyTree?.(tree === undefined ? undefined : safeTree(tree)) } : {}),
+  };
+}
+
+/** What the run of a helper reports, with its texts cleaned; ids stay, they are only compared. */
+function safeTeamWatch(event: TeamWatchEvent, clean: TeamTextCleaners): TeamWatchEvent {
+  if (event.kind === "first-only" || event.kind === "said-no") return event;
+  if (event.kind === "job") return safeJob(event, clean);
+  if (event.kind === "forming" || event.kind === "forming-over" || event.kind === "tasks" || event.kind === "lane-turn" || event.kind === "in-line-over") return event;
+  if (event.kind === "in-line") return { ...event, about: clean.text(event.about), ...(event.name === undefined ? {} : { name: clean.row(event.name) }) };
+  if (event.kind === "lane") return { ...event, role: clean.row(event.role), task: clean.text(event.task) };
+  if (event.kind === "lane-end") return { ...event, text: clean.text(event.text) };
+  if (event.kind === "usage") return { ...event, model: clean.row(event.model), ...(event.of !== undefined ? { of: { ...event.of, task: clean.text(event.of.task) } } : {}) };
+  const of = { ...event.of, task: clean.text(event.of.task) };
+  if (event.kind === "asks" || event.kind === "retry") return { ...event, of };
+  if (event.kind === "result") return { ...event, of, text: clean.text(event.text) };
+  if (event.kind === "ask" || event.kind === "ask-end") {
+    const asked = { ...event, of, question: clean.text(event.question), context: clean.text(event.context) };
+    return asked.kind === "ask" ? asked : { ...asked, reply: clean.text(asked.reply) };
+  }
+  // What a step is about arrives whole and is cut here, after the cleaning: a key that was cut before could not be found.
+  const { doing, did, subject } = event.words;
+  const step = { ...event, of, words: { doing: clean.row(doing), did: clean.row(did), subject: clean.row(subject) }, ...(event.file !== undefined ? { file: clean.row(event.file) } : {}) };
+  return step.kind === "step" ? step : { ...step, output: clean.text(step.output) };
+}
+/** The names a run and its parts are told with come from a model or a person, like every other text of it. They are cut after the cleaning. */
+function withCleanNames(event: TeamWatchEvent, clean: TeamTextCleaners): TeamWatchEvent {
+  if (event.kind === "lane") {
+    const { group, name } = event;
+    return { ...event, ...(group?.name !== undefined ? { group: { ...group, name: clean.row(group.name) } } : {}), ...(name !== undefined ? { name: clean.row(name) } : {}) };
+  }
+  if (event.kind !== "tasks") return event;
+  const { names, job, about } = event;
+  return {
+    ...event,
+    ...(names !== undefined ? { names: names.map(({ id, name, file }) => ({ id, name: clean.row(name), ...(file !== undefined ? { file: clean.row(file) } : {}) })) } : {}),
+    ...(job !== undefined ? { job: clean.row(job) } : {}),
+    ...(about !== undefined ? { about: clean.row(about) } : {}),
+  };
+}
+import type { TeamWatchEvent } from "../../society/member-watch.js";
+
+/** The names of its steps come from a file, a script or the model; their ids are only compared. */
+function safeJob(event: Extract<TeamWatchEvent, { readonly kind: "job" }>, clean: TeamTextCleaners): TeamWatchEvent {
+  const { name, about, stage, steps, end } = event;
+  return {
+    ...event,
+    ...(name === undefined ? {} : { name: clean.row(name) }),
+    ...(about === undefined ? {} : { about: clean.row(about) }),
+    ...(stage === undefined ? {} : { stage: clean.row(stage) }),
+    ...(end === undefined ? {} : { end: { ...end, text: clean.row(end.text) } }),
+    steps: steps.map((step) => ({
+      ...step,
+      ...(step.name === undefined ? {} : { name: clean.row(step.name) }),
+      ...(step.found === undefined ? {} : { found: clean.row(step.found) }),
+      ...(step.asks === undefined ? {} : { asks: { text: clean.row(step.asks.text), command: clean.row(step.asks.command) } }),
+    })),
+  };
+}
+
+/**
+ * {@link safeTuiText} for a piece of an answer that is still being written: its layout stays. A piece can be a whole row of JSON, such as
+ * `[1, 2]`. Written anew as a JSON document it would stand there over several rows and without its line break. Only a row in which
+ * that way hides something is still written anew: read as plain text it can hide less.
+ */
+function safePiece(piece: string): string {
+  if (!/^\s*[[{]/u.test(piece)) return safeTuiText(piece);
+  const asDocument = safeTuiTextDetailed(piece);
+  const asText = redactVisibleTextWithCount(sanitizeExternalTerminalText(piece));
+  if (asDocument.maskedSpans === 0) return asText.text;
+  const before = piece.length - piece.trimStart().length;
+  return piece.slice(0, before) + asDocument.text + piece.slice(piece.trimEnd().length);
 }

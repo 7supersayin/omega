@@ -10,6 +10,13 @@ The smallest useful Omega agent. A `get_weather` tool has a name, a description 
 omega hub run first-agent
 ```
 
+Without the Omega command line, in this folder:
+
+```bash
+npm install
+node main.mjs
+```
+
 A scripted model plays the LLM: it asks for the tool, then answers from the tool's result. No key and no network.
 
 It prints:
@@ -23,7 +30,7 @@ tool get_weather ok=true -> {"city":"Lisbon","forecast":"sunny, 24 degrees"}
 
 ```bash
 export OPENAI_API_KEY=...
-omega hub run first-agent --live openai:gpt-4o-mini
+omega hub run first-agent --live openai:gpt-6-luna
 ```
 
 The same agent runs on your model, capped at two calls.

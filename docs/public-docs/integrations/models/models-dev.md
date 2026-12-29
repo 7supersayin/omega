@@ -14,7 +14,7 @@ Each provider in the [models.dev](https://models.dev) catalog whose protocol Ome
 ## When not to use
 
 - **A vendor with its own page,** such as OpenAI, Anthropic or Gemini. Its hand-written route wins, and its page documents it: [Model providers](index.md#choose-a-provider).
-- **A provider listed under [Providers with no route](#providers-with-no-route).** It speaks a protocol Omega does not. Put a proxy in front with [OpenAI-compatible endpoints](openai-compatible.md), or write a provider: [Bring your own provider](bring-your-own-provider.md).
+- **A provider listed under [Providers with no route](#providers-with-no-route).** It speaks a protocol Omega does not, or its service has closed or moved. For a protocol, put a proxy in front with [OpenAI-compatible endpoints](openai-compatible.md), or write a provider: [Bring your own provider](bring-your-own-provider.md).
 - **Ollama with a context window or sampling options you set.** `ollama:<model>` builds the native provider with its defaults; for `num_ctx`, `think` or `keep_alive`, build it yourself: [Ollama (native API)](ollama.md). `ollama-cloud:` is the hosted service and is a catalog row below.
 
 ## How a prefix resolves
@@ -38,11 +38,11 @@ Each provider in the [models.dev](https://models.dev) catalog whose protocol Ome
 - **Key:** the first variable of the provider's list that is set and not empty. The list is the one models.dev gives, followed by the variable Omega's CLI uses for a provider of the same id, then the variable other tools export for it: `HUGGINGFACEHUB_API_TOKEN` for `huggingface:`, `PPLX_API_KEY` for `perplexity:`, `TOGETHER_AI_API_KEY` for `togetherai:`, and `GOOGLE_API_KEY` for `google:`. The `apiKey` option of `createProviderFromModel` wins over both. With no key, a Chat Completions or Responses route sends no `authorization` header, which is what a local server such as LM Studio expects; if the server answers 401 or 403, the error names the variables to set. An Anthropic Messages route sends `x-api-key` with an empty value.
 - **Model:** the text after the colon is sent as the model name, unchecked.
 - **Reserved:** `echo:` keeps its Omega meaning and is never looked up. `vertex:` is Omega's Vertex AI route, not models.dev's `google-vertex`.
-- **Errors:** a catalog provider with no route throws `Model vendor '<id>' (<name>) in '<model>' has no route in Omega: <reason>. Pass an explicit provider.` An id the catalog does not have throws `Unknown model vendor '<id>' in '<model>'`, as before.
+- **Errors:** a catalog provider with no route throws `Model vendor '<id>' (<name>) in '<model>' has no route in Omega: <reason>. Pass an explicit provider.` For a service that has closed, the last sentence is `Name a model of another vendor.`; for one that moved, the reason is its new address. An id the catalog does not have throws `Unknown model vendor '<id>' in '<model>'`, as before.
 
 <details><summary>Source</summary>
 
-The fallthrough from the hand-written routes: `packages/core/src/models.ts:7183-7197`; which prefixes are hand-written: `packages/core/src/models.ts:10120-10128`. The catalog provider is built in `packages/core/src/models.ts:10045-10100`. The package table: `packages/core/src/model-registry/models-dev-protocol.ts:55-76`. The base URL, including the Anthropic root, whose published `/v1` the Messages provider adds back: `packages/core/src/model-registry/models-dev-protocol.ts:89-101`. URL and key variables: `packages/core/src/model-registry/models-dev-protocol.ts:103-122`. Reserved prefixes: `packages/core/src/model-registry/models-dev-routes.ts:14-19`. Providers refused although Omega speaks their protocol: `packages/core/src/model-registry/models-dev-routes.ts:21-27`. The route, Omega's endpoint when models.dev lists none, and the key list: `packages/core/src/model-registry/models-dev-routes.ts:76-101`. URL variables and the key at build time: `packages/core/src/model-registry/models-dev-routes.ts:103-137`. Each routed prefix is asserted by `packages/core/src/model-registry/models-dev-routes.test.ts`.
+The fallthrough from the hand-written routes: `packages/core/src/models.ts:7225-7239`; which prefixes are hand-written: `packages/core/src/models.ts:10237-10245`. The catalog provider is built in `packages/core/src/models.ts:10171-10217`. The package table: `packages/core/src/model-registry/models-dev-protocol.ts:55-76`. The base URL, including the Anthropic root, whose published `/v1` the Messages provider adds back: `packages/core/src/model-registry/models-dev-protocol.ts:89-101`. URL and key variables: `packages/core/src/model-registry/models-dev-protocol.ts:103-122`. Reserved prefixes: `packages/core/src/model-registry/models-dev-routes.ts:14-19`. Providers refused although Omega speaks their protocol: `packages/core/src/model-registry/models-dev-routes.ts:21-27`. The route, Omega's endpoint when models.dev lists none, and the key list: `packages/core/src/model-registry/models-dev-routes.ts:76-101`. URL variables and the key at build time: `packages/core/src/model-registry/models-dev-routes.ts:103-137`. Each routed prefix is asserted by `packages/core/src/model-registry/models-dev-routes.test.ts`.
 
 </details>
 
@@ -87,7 +87,6 @@ The fallthrough from the hand-written routes: `packages/core/src/models.ts:7183-
 | `bothub:` | Bothub | Chat Completions | `https://openai.bothub.ru/v1/chat/completions` | `BOTHUB_API_KEY` as `authorization: Bearer` | models.dev |
 | `cerebras:` | Cerebras | Chat Completions | `https://api.cerebras.ai/v1/chat/completions` | `CEREBRAS_API_KEY` as `authorization: Bearer` | Omega's endpoint table |
 | `chutes:` | Chutes | Chat Completions | `https://llm.chutes.ai/v1/chat/completions` | `CHUTES_API_KEY` as `authorization: Bearer` | models.dev |
-| `clarifai:` | Clarifai | Chat Completions | `https://api.clarifai.com/v2/ext/openai/v1/chat/completions` | `CLARIFAI_PAT` as `authorization: Bearer` | models.dev |
 | `claudinio:` | Claudinio | Chat Completions | `https://api.claudin.io/v1/chat/completions` | `CLAUDINIO_API_KEY` as `authorization: Bearer` | models.dev |
 | `cline-pass:` | ClinePass | Chat Completions | `https://api.cline.bot/api/v1/chat/completions` | `CLINE_API_KEY` as `authorization: Bearer` | models.dev |
 | `cloudferro-sherlock:` | CloudFerro Sherlock | Chat Completions | `https://api-sherlock.cloudferro.com/openai/v1/chat/completions` | `CLOUDFERRO_SHERLOCK_API_KEY` as `authorization: Bearer` | models.dev |
@@ -95,7 +94,6 @@ The fallthrough from the hand-written routes: `packages/core/src/models.ts:7183-
 | `cohere:` | Cohere | Cohere v2 Chat | — | `COHERE_API_KEY` or `CO_API_KEY` | Omega's native `cohere:` route ([page](cohere.md)) |
 | `coralbricks:` | CoralBricks | Chat Completions | `https://inference.coralbricks.ai/v1/chat/completions` | `CORAL_API_KEY` as `authorization: Bearer` | models.dev |
 | `cortecs:` | Cortecs | Chat Completions | `https://api.cortecs.ai/v1/chat/completions` | `CORTECS_API_KEY` as `authorization: Bearer` | models.dev |
-| `crof:` | CrofAI | Chat Completions | `https://crof.ai/v1/chat/completions` | `CROF_API_KEY` as `authorization: Bearer` | models.dev |
 | `crossmodel:` | CrossModel | Chat Completions | `https://api.crossmodel.ai/v1/chat/completions` | `CROSSMODEL_API_KEY` as `authorization: Bearer` | models.dev |
 | `crusoe:` | Crusoe | Chat Completions | `https://api.inference.crusoecloud.com/v1/chat/completions` | `CRUSOE_API_KEY` as `authorization: Bearer` | models.dev |
 | `daoxe:` | DaoXE | Chat Completions | `https://daoxe.com/v1/chat/completions` | `DAOXE_API_KEY` as `authorization: Bearer` | models.dev |
@@ -124,13 +122,11 @@ The fallthrough from the hand-written routes: `packages/core/src/models.ts:7183-
 | `hpc-ai:` | HPC-AI | Chat Completions | `https://api.hpc-ai.com/inference/v1/chat/completions` | `HPC_AI_API_KEY` as `authorization: Bearer` | models.dev |
 | `huggingface:` | Hugging Face | Chat Completions | `https://router.huggingface.co/v1/chat/completions` | `HF_TOKEN`, then `HUGGINGFACEHUB_API_TOKEN` as `authorization: Bearer` | models.dev |
 | `hyper:` | Charm Hyper | Chat Completions | `https://hyper.charm.land/v1/chat/completions` | `HYPER_API_KEY` as `authorization: Bearer` | models.dev |
-| `iflowcn:` | iFlow | Chat Completions | `https://apis.iflow.cn/v1/chat/completions` | `IFLOW_API_KEY` as `authorization: Bearer` | models.dev |
 | `impossibl:` | Impossibl | Chat Completions | `https://api.impossibl.com/v1/chat/completions` | `IMPOSSIBL_API_KEY` as `authorization: Bearer` | models.dev |
 | `inception:` | Inception | Chat Completions | `https://api.inceptionlabs.ai/v1/chat/completions` | `INCEPTION_API_KEY` as `authorization: Bearer` | models.dev |
 | `inceptron:` | Inceptron | Chat Completions | `https://api.inceptron.io/v1/chat/completions` | `INCEPTRON_API_KEY` as `authorization: Bearer` | models.dev |
 | `inco:` | Inco | Chat Completions | `https://api.inco.ai/v1/chat/completions` | `INCO_API_KEY` as `authorization: Bearer` | models.dev |
 | `infer:` | Infer by Flow7 | OpenAI Responses | `https://infer.flow7.org/v1/responses` | `INFER_API_KEY` as `authorization: Bearer` | models.dev |
-| `inference:` | Inference | Chat Completions | `https://inference.net/v1/chat/completions` | `INFERENCE_API_KEY` as `authorization: Bearer` | models.dev |
 | `inferx:` | InferX | Chat Completions | `https://model.inferx.net/endpoints/v1/chat/completions` | `INFERX_API_KEY` as `authorization: Bearer` | models.dev |
 | `infomaniak:` | Infomaniak | Chat Completions | `https://api.infomaniak.com/2/ai/<INFOMANIAK_PRODUCT_ID>/openai/v1/chat/completions` | `INFOMANIAK_API_KEY` as `authorization: Bearer` | models.dev |
 | `io-net:` | IO.NET | Chat Completions | `https://api.intelligence.io.solutions/api/v1/chat/completions` | `IOINTELLIGENCE_API_KEY` as `authorization: Bearer` | models.dev |
@@ -144,11 +140,9 @@ The fallthrough from the hand-written routes: `packages/core/src/models.ts:7183-
 | `klokintegration:` | klokintegration.se | Chat Completions | `https://api-gw.klok.ipaas.se/proxy/kloker-key/v1/chat/completions` | `KLOKINTEGRATION_API_KEY` as `authorization: Bearer` | models.dev |
 | `kosmik:` | Kosmik Compute | Chat Completions | `https://api.koscompute.com/v1/chat/completions` | `KOSMIK_API_KEY` as `authorization: Bearer` | models.dev |
 | `kuae-cloud-coding-plan:` | KUAE Cloud Coding Plan | Chat Completions | `https://coding-plan-endpoint.kuaecloud.net/v1/chat/completions` | `KUAE_API_KEY` as `authorization: Bearer` | models.dev |
-| `lilac:` | Lilac | Chat Completions | `https://api.getlilac.com/v1/chat/completions` | `LILAC_API_KEY` as `authorization: Bearer` | models.dev |
 | `llama:` | Llama | Chat Completions | `https://api.llama.com/compat/v1/chat/completions` | `LLAMA_API_KEY` as `authorization: Bearer` | models.dev |
 | `llmgateway:` | DevPass (LLM Gateway) | Chat Completions | `https://api.llmgateway.io/v1/chat/completions` | `LLMGATEWAY_API_KEY` as `authorization: Bearer` | models.dev |
 | `llmgateway-providers:` | LLM Gateway | Chat Completions | `https://api.llmgateway.io/v1/chat/completions` | `LLMGATEWAY_API_KEY` as `authorization: Bearer` | models.dev |
-| `llmtech:` | LLM Tech | Chat Completions | `https://api.llmtech.eu/v1/chat/completions` | `LLMTECH_API_KEY` as `authorization: Bearer` | models.dev |
 | `llmtr:` | LLMTR | Chat Completions | `https://llmtr.com/v1/chat/completions` | `LLMTR_API_KEY` as `authorization: Bearer` | models.dev |
 | `lmstudio:` | LMStudio | Chat Completions | `http://127.0.0.1:1234/v1/chat/completions` | `LMSTUDIO_API_KEY` as `authorization: Bearer` | models.dev |
 | `longcat:` | LongCat | Chat Completions | `https://api.longcat.chat/openai/chat/completions` | `LONGCAT_API_KEY` as `authorization: Bearer` | models.dev |
@@ -282,7 +276,7 @@ These vendors are not rows of the catalog table above, or have no base URL in it
 | `clova:` (`naver:`) | Naver CLOVA Studio | `https://clovastudio.stream.ntruss.com/v1/openai/chat/completions` | `CLOVASTUDIO_API_KEY` | URL, Bearer and `HCX-005` from Naver's OpenAI-compatibility page, read through a search summary; the variable is LangChain's; sends no `stream_options` (Naver lists it as unsupported), so a streamed run is untested against the real service until a key-pending live run |
 | `featherless:` | Featherless AI | `https://api.featherless.ai/v1/chat/completions` | `FEATHERLESS_API_KEY` | URL and variable: featherless.ai docs; the default model is unverified |
 | `telnyx:` | Telnyx Inference | `https://api.telnyx.com/v2/ai/openai/chat/completions` | `TELNYX_API_KEY` | URL, variable and model: developers.telnyx.com |
-| `apertis:` | Apertis | `https://api.apertis.ai/v1/chat/completions` | `APERTIS_API_KEY` | URL only; the variable is LangChain's and the default model is unverified |
+| `apertis:` | Apertis | `https://api.apertis.ai/v1/chat/completions` | `APERTIS_API_KEY` | URL and default model; the variable is LangChain's |
 | `doubleword:` | Doubleword | `https://api.doubleword.ai/v1/chat/completions` | `DOUBLEWORD_API_KEY` | URL and Bearer; the variable is LangChain's and the default model is unverified |
 | `azure-foundry:` | Azure AI Foundry | `https://<resource>.services.ai.azure.com/openai/v1/chat/completions`, where the host comes from `AZURE_AI_PROJECT_ENDPOINT` | `AZURE_AI_API_KEY`, then `AZURE_OPENAI_API_KEY`, sent as `api-key` | URL form and `api-key` header: Microsoft Learn, Azure OpenAI v1 API; the variable names are unverified; the model is your deployment name |
 | `runpod:` | Runpod serverless vLLM | `https://api.runpod.ai/v2/<RUNPOD_ENDPOINT_ID>/openai/v1/chat/completions` | `RUNPOD_API_KEY` | URL form: docs.runpod.io; the variable names are LangChain's |
@@ -309,12 +303,18 @@ These providers are in the catalog, but `createProviderFromModel` does not build
 | `aihubmix:` | AIHubMix | `@aihubmix/ai-sdk-provider` | speaks the protocol of @aihubmix/ai-sdk-provider, which Omega has no provider for |
 | `amazon-bedrock:` | Amazon Bedrock | `@ai-sdk/amazon-bedrock` | speaks the protocol of @ai-sdk/amazon-bedrock, which Omega has no provider for |
 | `azure-cognitive-services:` | Azure Cognitive Services | `@ai-sdk/azure` | speaks the protocol of @ai-sdk/azure, which Omega has no provider for |
+| `clarifai:` | Clarifai | `@ai-sdk/openai-compatible` | the service has closed |
 | `cloudflare-ai-gateway:` | Cloudflare AI Gateway | `ai-gateway-provider` | speaks the protocol of ai-gateway-provider, which Omega has no provider for |
+| `crof:` | CrofAI | `@ai-sdk/openai-compatible` | the service has closed |
 | `echo:` | Echo | `@ai-sdk/openai-compatible` | Reserved: 'echo:' keeps its Omega meaning |
 | `github-copilot:` | GitHub Copilot | `@ai-sdk/openai-compatible` | its API takes a Copilot session token, exchanged from a GitHub token, and editor headers, not GITHUB_TOKEN itself |
 | `gitlab:` | GitLab Duo | `gitlab-ai-provider` | speaks the protocol of gitlab-ai-provider, which Omega has no provider for |
 | `google-vertex:` | Vertex | `@ai-sdk/google-vertex` | speaks the protocol of @ai-sdk/google-vertex, which Omega has no provider for |
 | `google-vertex-anthropic:` | Vertex (Anthropic) | `@ai-sdk/google-vertex/anthropic` | speaks the protocol of @ai-sdk/google-vertex/anthropic, which Omega has no provider for |
+| `iflowcn:` | iFlow | `@ai-sdk/openai-compatible` | the service has closed |
+| `inference:` | Inference | `@ai-sdk/openai-compatible` | its API moved to https://api.inference.net/v1 |
+| `lilac:` | Lilac | `@ai-sdk/openai-compatible` | the service has closed |
+| `llmtech:` | LLM Tech | `@ai-sdk/openai-compatible` | the service has closed |
 | `merge-gateway:` | Merge Gateway | `merge-gateway-ai-sdk-provider` | speaks the protocol of merge-gateway-ai-sdk-provider, which Omega has no provider for |
 | `qvac:` | QVAC | `@qvac/ai-sdk-provider` | speaks the protocol of @qvac/ai-sdk-provider, which Omega has no provider for |
 | `salad-cloud:` | SaladCloud AI Gateway | `@saladtechnologies-oss/ai-sdk-provider` | speaks the protocol of @saladtechnologies-oss/ai-sdk-provider, which Omega has no provider for |
@@ -326,9 +326,18 @@ These providers are in the catalog, but `createProviderFromModel` does not build
 
 The same list, with each provider's models.dev fields, is in `packages/core/src/model-registry/models-dev-other-protocols.json`.
 
+## Token limits
+
+Omega ships the token limits that models.dev lists (context window, input and output) for the models of the providers it serves, in `packages/core/src/model-registry/models-dev-limits.ts`. They need no download, and a program does not load them before it builds a model.
+
+They fill in only what nothing else states. A number you set, one the provider reports, and one in Omega's own model catalog all win, and `provider.limits` marks a shipped number with `source: "inferred"`. Omega uses them for two things:
+
+- A [spend budget](../../production/cost-and-budgets.md#spendbudget) sizes each call's output cap from the model's output limit, so a new model is not cut at 1,024 tokens. When the provider refuses the call because that is too much for the model's window, your credit or your plan, Omega sends it once more with 1,024.
+- [`modelContextWindow`](../../components/context-engineering-options.md#modelcontextwindow) lowers the window of a model that takes less than Omega would assume. A shipped window that would raise it is left out: set `windowMax` to use more of a large window.
+
 ## Refresh the snapshot
 
-The snapshot is a dated copy of `https://models.dev/api.json`; tests read only the snapshot. To take a new one, build `@omega/core`, then run the generator. It writes the snapshot and the list of providers with no route.
+The snapshot is a dated copy of `https://models.dev/api.json`; tests read only the snapshot. To take a new one, build `@omega/core`, then run the generator. It writes the snapshot, the list of providers with no route and the token limits.
 
 Not run by CI:
 
@@ -338,11 +347,11 @@ node packages/core/scripts/gen-models-dev-providers.mjs
 pnpm --filter ./packages/core build && pnpm --filter ./packages/core test
 ```
 
-`--from <file>` reads a saved `api.json` instead of fetching one, `--date <YYYY-MM-DD>` sets the date stamped into the snapshot, and `--out <dir>` writes both files somewhere other than `packages/core/src/model-registry`. The tests check that the snapshot is what the classifier produces from its own fields.
+`--from <file>` reads a saved `api.json` instead of fetching one, `--date <YYYY-MM-DD>` sets the date stamped into the snapshot, and `--out <dir>` writes the three files somewhere other than `packages/core/src/model-registry`. The tests check that the snapshot is what the classifier produces from its own fields.
 
 <details><summary>Source</summary>
 
-The generator: `packages/core/scripts/gen-models-dev-providers.mjs:1-76`, and its tests: `packages/core/src/model-registry/models-dev-generator.test.ts`. The consistency tests: `packages/core/src/model-registry/models-dev-protocol.test.ts`.
+The generator: `packages/core/scripts/gen-models-dev-providers.mjs:1-101`, and its tests: `packages/core/src/model-registry/models-dev-generator.test.ts`. The consistency tests: `packages/core/src/model-registry/models-dev-protocol.test.ts`.
 
 </details>
 

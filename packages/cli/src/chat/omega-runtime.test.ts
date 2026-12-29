@@ -318,7 +318,6 @@ describe("chat omega runtime wiring", () => {
       "pressure",
       "rotDetector",
       "sideCalls",
-      "toolForge",
       "toolSkill"
     ]);
     expect(wiring.toolForgeEngine).toBeUndefined();
@@ -339,7 +338,7 @@ describe("chat omega runtime wiring", () => {
       memory: new InMemoryMemoryStore(), approveTool,
       sandboxFactory: () => new NoopSandbox(),
       trace: new InMemoryTraceSink(),
-      isTty: true, json: false, io: {}
+      isTty: true, json: false, io: { env: { OMEGA_CHAT_VERIFY_RETRIES: "1" } }
     });
 
     expect(runtime.app.controller.receipt.identity).toMatchObject({
@@ -597,7 +596,7 @@ describe("chat omega runtime wiring", () => {
         metacognition: true,
         curiosity: true,
         toolSkill: true,
-        embodiedToolLoop: true,
+        embodiedToolLoop: false,
         pressure: true,
         embodiment: true,
         embodiedCuriosity: true,
@@ -1022,7 +1021,7 @@ describe("chat omega runtime wiring", () => {
       trace: new InMemoryTraceSink(),
       isTty: true,
       json: false,
-      io: {}
+      io: { env: { OMEGA_CHAT_VERIFY_RETRIES: "1" } }
     });
     currentProvider = secondProvider;
     runtime.app.runtime.tools.register(patchTool);
@@ -1088,7 +1087,7 @@ describe("chat omega runtime wiring", () => {
       trace: new InMemoryTraceSink(),
       isTty: true,
       json: false,
-      io: {}
+      io: { env: { OMEGA_CHAT_VERIFY_RETRIES: "1" } }
     });
 
     runtime.app.runtime.tools.register(patchTool);
@@ -1100,10 +1099,12 @@ describe("chat omega runtime wiring", () => {
       { input: "fix the abort plumbing so cancellation reaches the skeptic verifier", signal: controller.signal }
     );
     await started;
-    expect(verifierSignal).toBe(controller.signal);
+    // A signal of its own, which also ends a look that says nothing in time (look-clock.ts).
+    expect(verifierSignal?.aborted).toBe(false);
 
     controller.abort(abortError);
     await expect(run).rejects.toBe(abortError);
+    expect(verifierSignal?.reason).toBe(abortError);
     expect(abortObserved).toBe(true);
     completeVerifier();
     await Promise.resolve();
@@ -1232,7 +1233,7 @@ describe("chat omega runtime wiring", () => {
       args: [], cfgArgs: [], provider: echo, getProvider: () => currentProvider, model: echo.id,
       tools: [], memory: new InMemoryMemoryStore(), approveTool,
       sandboxFactory: () => new NoopSandbox(), trace: new InMemoryTraceSink(),
-      isTty: true, json: false, io: {}
+      isTty: true, json: false, io: { env: { OMEGA_CHAT_VERIFY_RETRIES: "1" } }
     });
     currentProvider = real;
 

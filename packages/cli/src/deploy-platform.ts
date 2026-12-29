@@ -27,7 +27,7 @@ import type { DeployArgs, DeployCommandIo } from "./deploy-command.js";
 import { ACTIONS, futureAgiPlatformHost } from "./deploy-routing.js";
 import { applyDeployTarget } from "./deploy-targets.js";
 import { ownField, regExpReplace, regExpTest, setOwn } from "./own-fields.js";
-import { controlPlaneBase } from "@omega/agent-server";
+import { controlPlaneBase, leaveOutOfBundles } from "@omega/agent-server";
 
 declare module "./deploy-command.js" {
   interface DeployArgs {
@@ -258,6 +258,7 @@ export function resolvePlatformDeploy(env: NodeJS.ProcessEnv, flags: PlatformFla
         if (hooks.notice !== undefined) notice = hooks.notice;
         if (hooks.failed !== undefined) report = hooks.failed;
         register(keys.api); register(keys.secret);
+        leaveOutOfBundles(keys.api, keys.secret);
       },
       fetch: (inner = (url, init) => fetch(url, init)) => async (input, init) => {
         report(undefined);

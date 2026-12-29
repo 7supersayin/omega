@@ -28,10 +28,13 @@ import {
 } from "./index.js";
 import { loadGatewayAuth, resolveGatewayAuthPath, saveGatewayAuth } from "../gateway-auth-store.js";
 import { SubscribeCardOverlay } from "../chat/tui/components/SubscribeCardOverlay.js";
-import { AuthProvidersOverlay } from "../chat/tui/components/AuthProvidersOverlay.js";
+import { namesOfSaved, withSavedSignIns } from "../chat/tui/account-rows.js";
+import { AccountsScreen } from "../chat/tui/components/AccountsScreen.js";
 import { GatewayModelPicker } from "../chat/tui/components/GatewayModelPicker.js";
 import { DESIGNER_TUI_THEMES } from "../chat/tui/themes.js";
 import { resolveTuiSlash } from "../chat/tui/slash.js";
+// Loaded here, because saving a key loads it on first use and a test's time limit should not cover that.
+import "../connect/core-file-lock.js";
 
 function stripAnsi(s: string): string {
   // eslint-disable-next-line no-control-regex
@@ -135,7 +138,7 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
               currency: "USD",
               balanceUsd: 38.4,
               monthlySpendUsd: 4.15,
-              topUpUrl: "https://app.futureagi.com/billing/credits",
+              topUpUrl: "https://app.futureagi.com/dashboard/settings/billing",
               transactions: []
             })
           );
@@ -212,7 +215,33 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
     expect(authKeyringFileMode(env)).toBe(0o600);
   });
 
-  it("rejects OAuth PKCE callback with mismatched CSRF state", async () => {
+  it("never uses an OAuth PKCE callback with mismatched CSRF state: the old tab is turned away and the real one signs in", async () => {
+    const env = makeEnv();
+    const pages: string[] = [];
+    const signIn = (timeoutMs: number, andThen?: (redirectUri: string, state: string) => Promise<void>) =>
+      runStandardOAuthPkceFlow({
+        provider: "google",
+        authorizeUrl: `${oauthBaseUrl}/oauth/authorize`,
+        tokenUrl: `${oauthBaseUrl}/oauth/token`,
+        clientId: "test-google-client-id",
+        env,
+        timeoutMs,
+        onAuthorizeUrl: async ({ redirectUri, state }) => {
+          const forged = await fetch(`${redirectUri}?code=valid-auth-code&state=forged_state_xyz`);
+          expect(forged.status).toBe(400);
+          pages.push(await forged.text());
+          await andThen?.(redirectUri, state);
+        }
+      });
+    await expect(signIn(100)).rejects.toThrow(/timed out/i);
+    expect(pages[0]).toContain("This tab belongs to another sign-in");
+    const real = await signIn(5000, async (redirectUri, state) => {
+      await fetch(`${redirectUri}?code=valid-auth-code&state=${encodeURIComponent(state)}`);
+    });
+    expect(real.summary.connected).toBe(true);
+  });
+
+  it("says that a sign-in was cancelled in the browser", async () => {
     const env = makeEnv();
     await expect(
       runStandardOAuthPkceFlow({
@@ -222,10 +251,10 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
         clientId: "test-google-client-id",
         env,
         onAuthorizeUrl: async ({ redirectUri }) => {
-          await fetch(`${redirectUri}?code=valid-auth-code&state=forged_state_xyz`);
+          await fetch(`${redirectUri}?error=access_denied`);
         }
       })
-    ).rejects.toThrow(/state mismatch/i);
+    ).rejects.toThrow("the sign-in was cancelled or declined in the browser. Nothing was stored.");
   });
 
   it("completes RFC 8628 Device-Code flow (pending -> approved) with zero leaked tokens", async () => {
@@ -314,6 +343,15 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
     expect(getProviderCredential("google", env)).toBeUndefined();
     expect(readFileSync(resolveGatewayAuthPath(env), "utf8")).not.toContain(googleFixture);
     expect(maskSecret("short")).toBe("••••••••");
+  });
+
+  it("names the command that asks for the key when `login --provider` has none, or does not know the vendor", async () => {
+    const { multiProviderLoginCommand } = await import("./cli-commands.js");
+    for (const [args, command, code] of [[["--provider", "openai"], "omega login openai", 1], [["--provider", "groq"], "omega login groq", 2]] as const) {
+      const lines: string[] = [];
+      expect(await multiProviderLoginCommand(args, { stdout: { write: (text) => (lines.push(text), true) }, env: {} })).toBe(code);
+      expect(lines.join("").trimEnd().endsWith(command)).toBe(true);
+    }
   });
 
   it("never offers or starts OAuth for Anthropic on `login --provider` and points to the API-key route", async () => {
@@ -429,8 +467,8 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
             orgName: "Future AGI",
             balanceUsd: 38.4,
             monthlySpendUsd: 4.15,
-            subscribeUrl: "https://app.futureagi.com/billing/subscribe",
-            topUpUrl: "https://app.futureagi.com/billing/credits"
+            subscribeUrl: "https://app.futureagi.com/dashboard/settings/pricing",
+            topUpUrl: "https://app.futureagi.com/dashboard/settings/billing"
           },
           columns: 114
         })
@@ -441,10 +479,10 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
     expect(subFrame).toContain("Business");
     expect(subFrame).toContain("$150/mo ($1,620/yr)");
     expect(subFrame).toContain("from $30K/yr");
-    expect(subFrame).toContain("0% model markup");
-    expect(subFrame).toContain("Active vCPU-only billing");
-    expect(subFrame).toContain("$0.048/vCPU-h");
-    expect(subFrame).toContain("$0.00 paused/idle");
+    expect(subFrame).toContain("your plan · Shared workspaces");
+    expect(subFrame).toContain("$38.40 credit left");
+    const said = subFrame.replace(/\s+/gu, " ");
+    expect(said).toContain("Omega adds nothing to the price of a model. A cloud computer costs $0.048 for each processor and hour while it works, and nothing while it waits.");
     expect(subFrame).not.toContain("$0.015/GiB-h");
     for (const columns of [20, 16]) {
       const narrow = stripAnsi(
@@ -458,8 +496,8 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
               orgName: "Future AGI",
               balanceUsd: 38.4,
               monthlySpendUsd: 4.15,
-              subscribeUrl: "https://app.futureagi.com/billing/subscribe",
-              topUpUrl: "https://app.futureagi.com/billing/credits"
+              subscribeUrl: "https://app.futureagi.com/dashboard/settings/pricing",
+              topUpUrl: "https://app.futureagi.com/dashboard/settings/billing"
             },
             columns
           })
@@ -468,34 +506,37 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
       expectRowsWithin(narrow, columns);
     }
 
-    // Verify AuthProvidersOverlay TUI rendering (zero raw secrets)
+    // The list of accounts has the saved sign-ins, and no secret of them
     const summaries = listProviderSummaries(env);
+    const accounts = (columns: number) => ({
+      theme: DESIGNER_TUI_THEMES["future-agi"],
+      options: withSavedSignIns([], summaries),
+      named: namesOfSaved(summaries),
+      isInUse: () => false,
+      env,
+      columns,
+      rows: 40,
+      onAdd: () => undefined,
+      onStep: () => undefined,
+      onKey: () => undefined,
+      onBack: () => undefined
+    });
     const authFrame = stripAnsi(
       render(
-        createElement(AuthProvidersOverlay, {
-          theme: DESIGNER_TUI_THEMES["future-agi"],
-          providers: summaries,
-          activeProvider: "future-agi",
-          columns: 114
-        })
+        createElement(AccountsScreen, accounts(114))
       ).lastFrame() ?? ""
     );
-    expect(authFrame).toContain("Multi-Provider Auth & Subscription Keyring");
-    expect(authFrame).toContain("Future AGI Gateway");
-    expect(authFrame).toContain("OpenAI");
-    expect(authFrame).toContain("Anthropic");
+    expect(authFrame).toContain("Accounts");
+    expect(authFrame).toContain("Future AGI");
+    expect(authFrame).toMatch(/OpenAI|ChatGPT/u);
+    expect(authFrame).toMatch(/Anthropic|Claude/u);
     expect(authFrame).not.toContain("fi_gw_token_99990000");
     expect(authFrame).not.toContain("sk-openai-test-0001");
     expect(authFrame).not.toContain("sk-ant-test-0002");
     for (const columns of [20, 16]) {
       const narrow = stripAnsi(
         render(
-          createElement(AuthProvidersOverlay, {
-            theme: DESIGNER_TUI_THEMES["future-agi"],
-            providers: summaries,
-            activeProvider: "future-agi",
-            columns
-          })
+          createElement(AccountsScreen, accounts(columns))
         ).lastFrame() ?? ""
       );
       expectRowsWithin(narrow, columns);
@@ -538,6 +579,8 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
         })
       ).lastFrame() ?? ""
     );
-    expect(pickerFrame).toContain("Future AGI Credits");
+    // Every model of the gateway is paid with its credits, so no line says it.
+    expect(pickerFrame).toMatch(/GPT 5 +\$1\.25 in, \$10 out/u);
+    expect(pickerFrame).not.toContain("Credits");
   });
 });

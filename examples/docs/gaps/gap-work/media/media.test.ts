@@ -35,15 +35,14 @@ test("the stub output script prints the same lines", async (t) => {
   assert.deepEqual(printed(log), STUB_EXPECTED);
 });
 
-test("Vertex providers: shared cached token, the regional endpoints, Veo polls, TTS voice", async (t) => {
+test("Vertex providers: shared cached token, the global and the regional endpoints, Veo polls, TTS voice", async (t) => {
   const log = t.mock.method(console, "log", () => {});
   process.env.OMEGA_VERTEX_CREDS = throwawayKeyFile();
   delete process.env.GOOGLE_CLOUD_PROJECT;
   try {
     const { calls } = await withFakeGoogle(() => vertex());
     assert.deepEqual(printed(log), [
-      "providers: vertex-imagen:imagen-4.0-fast-generate-001, vertex-veo:veo-3.0-fast-generate-001, " +
-        "vertex-tts:en-US-Chirp3-HD-Charon, vertex:gemini-3.5-flash",
+      "providers: vertex-gemini-image:gemini-3.1-flash-lite-image, vertex-veo:veo-3.1-fast-generate-001, vertex-tts:en-US-Chirp3-HD-Charon, vertex:gemini-3.5-flash",
       "image: image/png, 9 bytes",
       "video: video/mp4, 9 bytes",
       "speech: audio/mpeg, 9 bytes"
@@ -51,12 +50,16 @@ test("Vertex providers: shared cached token, the regional endpoints, Veo polls, 
     const host = "https://us-central1-aiplatform.googleapis.com/v1/projects/docs-project/locations/us-central1";
     assert.deepEqual(calls.map((call) => call.url), [
       "https://oauth2.googleapis.com/token",
-      `${host}/publishers/google/models/imagen-4.0-fast-generate-001:predict`,
-      `${host}/publishers/google/models/veo-3.0-fast-generate-001:predictLongRunning`,
-      `${host}/publishers/google/models/veo-3.0-fast-generate-001:fetchPredictOperation`,
-      `${host}/publishers/google/models/veo-3.0-fast-generate-001:fetchPredictOperation`,
+      "https://aiplatform.googleapis.com/v1/projects/docs-project/locations/global/publishers/google/models/gemini-3.1-flash-lite-image:generateContent",
+      `${host}/publishers/google/models/veo-3.1-fast-generate-001:predictLongRunning`,
+      `${host}/publishers/google/models/veo-3.1-fast-generate-001:fetchPredictOperation`,
+      `${host}/publishers/google/models/veo-3.1-fast-generate-001:fetchPredictOperation`,
       "https://texttospeech.googleapis.com/v1/text:synthesize"
     ]);
+    assert.deepEqual((calls[1]!.body as { generationConfig: unknown }).generationConfig, {
+      responseModalities: ["TEXT", "IMAGE"],
+      imageConfig: { aspectRatio: "16:9" }
+    });
     assert.deepEqual((calls[2]!.body as { parameters: unknown }).parameters, { sampleCount: 1, durationSeconds: 4 });
     assert.deepEqual((calls[5]!.body as { voice: unknown }).voice, { languageCode: "en-US", name: "en-US-Chirp3-HD-Charon" });
   } finally {

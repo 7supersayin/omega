@@ -19,7 +19,7 @@ export interface VertexVeoProviderOptions {
   readonly project: string;
   /** A Veo-serving REGION (e.g. "us-central1"). Veo is NOT served on "global". */
   readonly location: string;
-  /** e.g. "veo-3.0-fast-generate-001" (GA, fast/cheaper) or "veo-3.0-generate-001" (GA, native audio). */
+  /** e.g. "veo-3.1-fast-generate-001" (fast/cheaper) or "veo-3.1-generate-001". The veo-3.0 models ended on 2026-06-30. */
   readonly model: string;
   readonly apiVersion?: string;
   readonly fetch?: typeof fetch;
@@ -57,7 +57,7 @@ interface VeoOperation {
 
 /** Build the Vertex Veo provider. Construction only — no network until `generateVideo` is called. */
 export function createVertexVeoProvider(options: VertexVeoProviderOptions): VideoPort {
-  const fetchImpl = options.fetch ?? fetch;
+  const fetchImpl = sameHostFetch(options.fetch ?? fetch);
   const apiVersion = options.apiVersion ?? "v1";
   const token = guardVertexTokenSource(
     options.tokenSource ?? createServiceAccountTokenSource(options.serviceAccount, options.fetch !== undefined ? { fetch: options.fetch } : {}),
@@ -68,7 +68,7 @@ export function createVertexVeoProvider(options: VertexVeoProviderOptions): Vide
   const pollTimeoutMs = options.pollTimeoutMs ?? 5 * 60_000;
   const pollIntervalMs = options.pollIntervalMs ?? 10_000;
   const host = `${options.location}-aiplatform.googleapis.com`;
-  const base = `https://${host}/${apiVersion}/projects/${options.project}/locations/${options.location}/publishers/google/models/${options.model}`;
+  const base = `https://${host}/${apiVersion}/${vertexPath(options.project, options.location)}/publishers/google/models/${options.model}`;
 
   return {
     id: `vertex-veo:${options.model}`,
@@ -129,3 +129,5 @@ export function createVertexVeoProvider(options: VertexVeoProviderOptions): Vide
   };
 }
 import { guardVertexTokenSource, maskSentBearerTokens } from "./vertex-token-guard.js";
+import { vertexPath } from "./path-segment.js";
+import { sameHostFetch } from "./same-host-fetch.js";

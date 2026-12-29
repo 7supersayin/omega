@@ -241,7 +241,7 @@ export async function main() {
   const lines: string[] = [];
   for (const [label, options] of Object.entries(cases)) {
     let seed = 7;
-    const [a, b] = ["openai:gpt-4o-mini", "groq:openai/gpt-oss-120b"];
+    const [a, b] = ["openai:gpt-6-luna", "groq:openai/gpt-oss-120b"];
     const models = createEvolutionaryModelPool([a!, b!]);
     const result = await runDistributedRsi([
       island("workers", a!, (c) => ({ ...c, workers: c.workers + 1 })),
@@ -685,7 +685,7 @@ runTimeoutMs 300     committed retry.txt; dropped note, slow
 
 <details><summary>Source</summary>
 
-`packages/core/src/git-branch-store.ts:46-81` (types), `packages/core/src/git-branch-store.ts:102-163` (fork and cleanup).
+`packages/core/src/git-branch-store.ts:46-81` (types), `packages/core/src/git-branch-store.ts:102-165` (fork and cleanup).
 
 </details>
 
@@ -1248,7 +1248,7 @@ The judge from `createLlmChatJudge(options)` (`ChatLlmJudgeOptions`) takes `mode
 export async function main() {
   const lines: string[] = [];
   for (const actuateTemperature of [true, false]) { // (1)
-    const { spec } = genomeToAgent(GENOME, [], "openai:gpt-4o-mini", { actuateTemperature });
+    const { spec } = genomeToAgent(GENOME, [], "openai:gpt-6-luna", { actuateTemperature });
     const temperature = spec.temperature ?? "not set";
     lines.push(`actuateTemperature ${actuateTemperature}: temperature ${temperature}, ` +
       `toolConcurrency ${spec.toolConcurrency}`);

@@ -1,4 +1,5 @@
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
+import { printableName, printableNames } from "../consent-text.js";
 import type { ChatEditDelta, ChatCommandIo } from "./types.js";
 import {
   computeLineDiff,
@@ -6,8 +7,10 @@ import {
 } from "./edit-diff.js";
 import { offeredChatCommands } from "./command-retirement.js";
 import { CHAT_MANUAL_HANDOFF_COMMANDS } from "./handoff-command-paths.js";
+import { printableLine } from "./terminal-text-sanitizer.js";
 import { chatStyle, sectionRule } from "./theme.js";
 import { writeOut } from "./utils.js";
+import { speaksToPerson } from "./terminal-io.js";
 import {
   buildWorkflowCockpitSummary,
   formatWorkflowCockpitSummary,
@@ -16,6 +19,8 @@ import {
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 
 const DIFF_PROTOCOL = "omega-chat-diff/v0";
+/** Of each file, where a person asks for all of them; `/diff <path>` shows one to its end. */
+const PERSON_LINES = 200;
 const DIFF_REVIEW_PROTOCOL = "omega-chat-diff-review/v0";
 
 export interface DiffSlashCommandInput {
@@ -45,16 +50,12 @@ export interface ChatDiffReviewGuidance {
 export function createDiffSlashCommand<Ctx>(input: DiffSlashCommandInput): ChatSlashCommand<Ctx> {
   return {
     name: "/diff",
-    summary: "show recent agent edits from this session",
+    summary: "show changed files or focus one agent edit",
     source: "builtin",
     match: (line) => slashToken(line) === "/diff",
     run: (line) => {
-      const parsed = parseJsonOnlyDiffArgs(line, input.json);
-      if (!parsed.ok) {
-        writeOut(input.io, formatDiffArgumentError(line, parsed.args, parsed.json));
-        return;
-      }
-      writeOut(input.io, formatRecentEditDiffs(input.getDeltas(), parsed.json, input.getColor(), diffWorkflow(input)));
+      const parsed = parseDiffArgs(line, input.json);
+      writeOut(input.io, formatRecentEditDiffs(input.getDeltas(), parsed.json, input.getColor(), diffWorkflow(input), parsed.path, speaksToPerson(input.io)));
     }
   };
 }
@@ -63,9 +64,19 @@ export function formatRecentEditDiffs(
   deltas: readonly ChatEditDelta[],
   json: boolean,
   color: boolean,
-  workflow?: ChatWorkflowCockpitSummary
+  workflow?: ChatWorkflowCockpitSummary,
+  requestedPath?: string,
+  /** The row about an edit sends a person here for the lines that it leaves out (edit-row.ts). */
+  person = false
 ): string {
-  const recent = deltas.slice(-5);
+  const normalizedRequestedPath = requestedPath === undefined ? undefined : normalizeDiffPath(requestedPath);
+  const changedFiles = collapseDeltasByPath(deltas);
+  const recent = normalizedRequestedPath === undefined
+    ? changedFiles
+    : changedFiles.filter((delta) => normalizeDiffPath(delta.path) === normalizedRequestedPath);
+  if (normalizedRequestedPath !== undefined && recent.length === 0) {
+    return formatMissingDiffPath(deltas, requestedPath ?? normalizedRequestedPath, json, color);
+  }
   const rows = recent.map((delta) => {
     const diff = computeLineDiff(delta.before ?? "", delta.after ?? "");
     return {
@@ -80,7 +91,8 @@ export function formatRecentEditDiffs(
       protocol: DIFF_PROTOCOL,
       generatedAt: new Date().toISOString(),
       count: rows.length,
-      max: 5,
+      max: Math.max(5, rows.length), // never fewer than `count`: 1.x scripts read it as the most rows there can be
+      ...(requestedPath !== undefined ? { path: requestedPath } : {}),
       diff: rows,
       review: buildDiffReviewGuidance(rows.length),
       ...(workflow !== undefined ? { workflow } : {}),
@@ -95,6 +107,7 @@ export function formatRecentEditDiffs(
       }
     })}\n`;
   }
+  if (person) return changesForPerson(recent, color, requestedPath !== undefined);
   const s = chatStyle(color);
   if (recent.length === 0) {
     return [
@@ -107,11 +120,12 @@ export function formatRecentEditDiffs(
     ].join("\n");
   }
   const rendered = recent
-    .map((delta) => renderReadOnlyEditDiffCard(delta.path, computeLineDiff(delta.before ?? "", delta.after ?? ""), delta.before === null, color))
+    .map((delta) => renderReadOnlyEditDiffCard(printableLine(delta.path), computeLineDiff(delta.before ?? "", delta.after ?? ""), delta.before === null, color))
     .join("");
   return [
     "",
     `  ${sectionRule(`recent agent edits · ${recent.length}`, 60, s)}${rendered}`,
+    `  ${s.muted(requestedPath === undefined ? "Focus a file with: /diff <path>" : `Focused file: ${printableName(requestedPath)}`)}`,
     "",
     `  ${s.muted("review loop:")}`,
     ...(workflow !== undefined ? [`    ${s.muted("workflow")} ${formatWorkflowCockpitSummary(workflow)}`] : []),
@@ -120,6 +134,21 @@ export function formatRecentEditDiffs(
     // OT-FIX-TUI-1-c: `/release checklist` is a maintainer command; without OMEGA_MAINTAINER=1 the loop names /test only.
     `    ${s.muted("verify")}   ${offeredChatCommands(["/test [command]", "/release checklist --json"]).join(" -> ")}`,
     `    ${s.muted("handoff")}  ${CHAT_MANUAL_HANDOFF_COMMANDS.join(" -> ")}`,
+    ""
+  ].join("\n");
+}
+
+/** The changed lines, and the two commands that belong to them. */
+function changesForPerson(recent: readonly ChatEditDelta[], color: boolean, isNamed: boolean): string {
+  if (recent.length === 0) return "\n  Omega has not changed a file in this chat yet.\n";
+  const most = isNamed ? Number.POSITIVE_INFINITY : PERSON_LINES;
+  const cards = recent.map((delta) => renderReadOnlyEditDiffCard(delta.path, computeLineDiff(delta.before ?? "", delta.after ?? ""), delta.before === null, color, most)).join("");
+  const count = recent.length === 1 ? "1 file" : `${recent.length} files`;
+  return [
+    "",
+    ...(isNamed ? [] : [`  Changed in this chat: ${count}`]),
+    `${cards.replace(/^\n/u, "")}`,
+    `  ${isNamed ? "" : "/diff <file> shows one file to its end. "}/undo takes back what the last message changed.`,
     ""
   ].join("\n");
 }
@@ -147,42 +176,58 @@ function diffWorkflow(input: DiffSlashCommandInput): ChatWorkflowCockpitSummary 
   return receipt !== undefined ? buildWorkflowCockpitSummary(receipt) : undefined;
 }
 
-function parseJsonOnlyDiffArgs(
+function parseDiffArgs(
   line: string,
   globalJson: boolean
-): { readonly ok: true; readonly json: boolean } | { readonly ok: false; readonly json: boolean; readonly args: string } {
+): { readonly json: boolean; readonly path?: string } {
   const args = line.trim().split(/\s+/).slice(1);
   const json = globalJson || args.includes("--json");
-  const extras = args.filter((arg) => arg !== "--json");
-  if (extras.length === 0) {
-    return { ok: true, json };
-  }
-  return {
-    ok: false,
-    json,
-    args: args.join(" ")
-  };
+  const path = args.filter((arg) => arg !== "--json").join(" ").trim();
+  return path.length > 0 ? { json, path } : { json };
 }
 
-function formatDiffArgumentError(line: string, args: string, json: boolean): string {
-  const error = {
-    protocol: "omega-chat-command-error/v0",
-    input: line.trim(),
-    token: "/diff",
-    reason: "unexpected-arguments",
-    args,
-    valid: ["--json"],
-    examples: ["/diff --json"]
-  };
-  if (json) {
-    return `${JSON.stringify({ commandError: error })}\n`;
+// One row per file, first-seen order: the first edit's before against the latest edit's after,
+// so a file edited several times shows every change, not only the last one.
+function collapseDeltasByPath(deltas: readonly ChatEditDelta[]): ChatEditDelta[] {
+  const byPath = new Map<string, ChatEditDelta>();
+  for (const delta of deltas) {
+    const key = normalizeDiffPath(delta.path);
+    const first = byPath.get(key);
+    byPath.set(key, first === undefined ? delta : { ...first, after: delta.after });
   }
+  return [...byPath.values()];
+}
+
+function normalizeDiffPath(value: string): string {
+  return value.replaceAll("\\", "/").replace(/^\.\/+/, "");
+}
+
+function formatMissingDiffPath(
+  deltas: readonly ChatEditDelta[],
+  requestedPath: string,
+  json: boolean,
+  color: boolean
+): string {
+  const paths = [...new Set(deltas.map((delta) => delta.path))];
+  if (json) {
+    return `${JSON.stringify({
+      commandError: {
+        protocol: "omega-chat-command-error/v0",
+        token: "/diff",
+        reason: "path-not-found",
+        path: requestedPath,
+        available: paths
+      }
+    })}\n`;
+  }
+  const s = chatStyle(color);
   return [
     "",
-    "  Command not run: /diff only accepts --json.",
-    `  Extra arguments: ${args}`,
-    "  Try: /diff --json",
-    "  Search: /help diff",
+    `  ${s.muted(`No agent edit recorded for ${printableName(requestedPath)}.`)}`,
+    paths.length > 0
+      ? `  ${s.muted(`Changed files: ${printableNames(paths)}`)}`
+      : `  ${s.muted("No agent edits in this session yet.")}`,
+    `  ${s.muted("Try: /diff <path> or /diff")}`,
     ""
   ].join("\n");
 }

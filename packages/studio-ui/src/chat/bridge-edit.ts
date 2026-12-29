@@ -1,28 +1,21 @@
-// "Edit" on an earlier message of a LangGraph chat: one concern, pure. Whether the entry view carries the state-edit flag
-// (`bridgeStateEdit`, which the server sends only where its thread-state route would take an edit), which checkpoint each
-// person's message is the last message of (the root checkpoint before the next node ran: the newest replayable one whose
-// state's messages are exactly the ones shown up to and including it), the node that wrote it, and the thread-state
-// request that writes the message again with its own id (add_messages replaces by id, so a new id would append) and the
-// edited content. Every read is the value's own (Object.hasOwn).
+// "Edit" on an earlier message of a LangGraph chat: one concern, pure. Whether the entry applies an edited fork and goes on from
+// it (`bridgeStateEditContinue`, the fork panel's gate), which checkpoint each person's message is the last message of (the
+// root checkpoint before the next node ran), the node that wrote it, and the fork request that writes the message again with
+// its own id (add_messages replaces by id, so a new id would append) and the edited content, and runs the graph on from there.
+// Every read is the value's own (Object.hasOwn).
 
-import { STUDIO_BRIDGE_STATE_EDIT_FIELD, STUDIO_BRIDGE_STATE_EDIT_VALUE, StudioClientError, type StudioInfo, type StudioRunView, type StudioThreadStateUpdate } from "@omega/studio-protocol/client";
+import { StudioClientError, type StudioCheckpoint, type StudioInfo, type StudioRunView } from "@omega/studio-protocol/client";
 import { refusedOnAttempt } from "../connection/caller-may.js";
 import { stopRefusalOf } from "../deployment/stop-state.js";
-import { checkpointWriter } from "../run/checkpoint-writer.js";
+import { stateEditRequest, type StateEditForkRequest } from "../fork/state-edit-fork.js";
+import { checkpointWriter, INPUT_NODE } from "../run/checkpoint-writer.js";
 import { own } from "../deployment/stop-words.js";
-import { replayable, sameMessage } from "./bridge-rerun.js";
+import type { Json } from "../state/json-patch.js";
+import { messagesEndAt, replayable, sameMessage } from "./bridge-rerun.js";
 import { bridgeRunMessages, messagesIn, plainUserMessage } from "./langchain-messages.js";
 
-/** The entry's own field that says its thread-state route takes an edit, and the value that does (the protocol's own). */
-export const STATE_EDIT_FIELD = STUDIO_BRIDGE_STATE_EDIT_FIELD;
-export const STATE_EDIT_VALUE = STUDIO_BRIDGE_STATE_EDIT_VALUE;
 /** The state channel an edited message is written to. */
 export const EDIT_CHANNEL = "messages";
-
-/** Whether the entry, as the server reads it out, takes a native state edit. */
-export function takesStateEdit(entry: unknown): boolean {
-  return own(entry, STATE_EDIT_FIELD) === STATE_EDIT_VALUE;
-}
 
 /** Where an edit of one message writes: the checkpoint it is the last message of, the node that wrote that checkpoint, the message. */
 export interface EditPoint {
@@ -32,33 +25,48 @@ export interface EditPoint {
   readonly message: unknown;
 }
 
+const bridgeOf = (checkpoint: StudioCheckpoint | undefined): unknown => own(checkpoint?.state, "bridge");
+const sdkIdOf = (checkpoint: StudioCheckpoint | undefined): unknown => own(own(bridgeOf(checkpoint), "sdkCheckpoint"), "checkpointId");
+
+/**
+ * Whether an edit at this point could not go on: a step after it is a graph of its own (the point says so), or the run asked a
+ * question there with LangGraph's `interrupt()`. The wait stands right after the point; once it is answered the same point, by
+ * LangGraph's own id, stands in the run again. A breakpoint's pause is no question.
+ */
+function refusesEdit(view: StudioRunView, checkpoint: StudioCheckpoint): boolean {
+  if (own(own(bridgeOf(checkpoint), "messages"), "edit") === false) return true;
+  return view.checkpoints.some((wait, at) => wait.phase === "waiting" && own(own(bridgeOf(wait), "pause"), "kind") !== "breakpoint"
+    && sdkIdOf(view.checkpoints[at - 1]) === sdkIdOf(checkpoint));
+}
+
 /**
  * The shown run's person's messages by position, each with its edit point: the earliest replayable root checkpoint whose
- * state's messages are exactly the ones shown up to and including it. A message with none is left out, and so is one whose
+ * state's messages end with it (and, where the checkpoint holds them, are exactly the ones shown up to it). A message with none is left out, and so is one whose
  * content is not plain text (an edit sends text only, so it would drop an image or another block).
  */
-export function editPoints(view: StudioRunView | undefined, entryId: string): ReadonlyMap<number, EditPoint> {
+export function editPoints(view: StudioRunView | undefined, entryId: string, shown = bridgeRunMessages(view)): ReadonlyMap<number, EditPoint> {
   const found = new Map<number, EditPoint>();
-  const shown = bridgeRunMessages(view);
   if (view === undefined || shown === undefined || typeof view.threadId !== "string") return found;
   for (const [index, checkpoint] of view.checkpoints.entries()) {
     if (checkpoint.phase === "finished" || !replayable(checkpoint, entryId, view.threadId)) continue;
-    const values = own(checkpoint.state, "values");
-    if (typeof values !== "object" || values === null) continue;
-    const upTo = messagesIn(values) ?? [];
-    const at = upTo.length - 1;
+    const at = messagesEndAt(checkpoint, shown);
     // Only a message with its own string id: add_messages replaces by id, and appends one without.
-    if (at < 0 || at >= shown.length || found.has(at) || !plainUserMessage(shown[at]) || typeof own(shown[at], "id") !== "string") continue;
-    if (!upTo.every((message, index) => sameMessage(message, shown[index]))) continue;
+    if (at === undefined || found.has(at) || !plainUserMessage(shown[at]) || typeof own(shown[at], "id") !== "string") continue;
+    if (refusesEdit(view, checkpoint)) continue;
+    if (messagesIn(own(checkpoint.state, "values"))?.every((message, index) => sameMessage(message, shown[index])) === false) continue;
     found.set(at, { checkpointId: checkpoint.id, asNode: checkpointWriter(view, index, EDIT_CHANNEL), message: shown[at] });
   }
   return found;
 }
 
-/** The thread-state request that sends `text` in place of the message: the message itself, with its id kept. */
-export function editedStateRequest(point: EditPoint, text: string): StudioThreadStateUpdate {
-  const message = typeof point.message === "object" && point.message !== null ? point.message as Record<string, unknown> : {};
-  return { checkpointId: point.checkpointId, asNode: point.asNode as string, values: { [EDIT_CHANNEL]: [{ ...message, content: text }] } } as StudioThreadStateUpdate;
+/**
+ * The fork request that sends `text` in place of the message: the message itself, with its id kept. The input step is not named:
+ * the bridge takes the graph's own nodes only, and at a turn's input LangGraph knows by itself that the input wrote it.
+ */
+export function editedForkRequest(point: EditPoint, text: string): StateEditForkRequest {
+  const message = typeof point.message === "object" && point.message !== null ? point.message as Record<string, Json> : {};
+  const { asNode, ...request } = stateEditRequest(point.checkpointId, [{ channel: EDIT_CHANNEL, update: [{ ...message, content: text }] }], point.asNode ?? "", "");
+  return asNode === undefined || asNode === INPUT_NODE ? request : { ...request, asNode };
 }
 
 /**

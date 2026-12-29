@@ -54,7 +54,7 @@ export function editProblems(schema: JsonObject | null, edits: JsonObject): Stud
     const problems = validateStudioJsonSchema(schema, edits);
     if (problems.length > 0) return problems;
   } catch (error) {
-    // A keyword Studio does not check: the runtime's check below decides.
+    // A keyword Studio does not check, or the mark of an MCP server's schema: the runtime's check below decides.
     if (!(error instanceof StudioSchemaError)) throw error;
   }
   const runtime = validateAgainstSchema(edits, schema);
@@ -114,7 +114,7 @@ export function checkResponse(request: StudioInterruptResolveRequest, kind?: Stu
   }
 }
 
-/** A respond's answer: the call does not run, and the model reads the instruction as the call's result. */
+/** A respond's answer: the call does not run, and the model reads the instruction as a message from the person who decided. */
 function respondAnswer(request: StudioInterruptResolveRequest, actor: string): StudioToolAnswer {
   const response = Object.hasOwn(request, "response") && typeof request.response === "string" ? request.response.trim() : "";
   return {

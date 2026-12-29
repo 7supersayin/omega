@@ -1,12 +1,11 @@
 import { constants } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
-import { isIP } from "node:net";
 import { envProxyFetch, maskKnownSecretSpellings, secretValueSpellings } from "@omega/core";
 import { ownField, regExpReplace, regExpTest } from "./own-fields.js";
 import { cutForDisplay, maskForDisplay } from "./display-cut.js";
 import { captureProfileRequester, loadProfileRegistry, profileConnection, profileHome, type ProfileConnection } from "./chat/profiles.js";
 import { ProfileTokenFileError, readProfileTokenFile, type ProfileTokenHome } from "./profile-token-file.js";
-import { credentialOriginUrl } from "./store-environment.js";
+import { serverUrl, UsageError } from "./server-url.js"; export { serverUrl, UsageError };
 import { isUnreadableTokenFile, unreadableTokenFileMessage } from "./token-file-read.js";
 import { readRunStream, type RunStreamFrame } from "./runs-stream.js";
 import { maskProjectAuth, maskProjectAuthJson, projectAuthFlag, projectAuthHeaders, projectAuthHint, ProjectAuthUsageError, resolveProjectAuth } from "./runs-project-auth.js";
@@ -39,7 +38,6 @@ const JOIN_TIMEOUT_DEFAULT = 300, JOIN_TIMEOUT_MAX = 86400;
 const JOIN_REQUEST_MS = 240_000;
 /** `stream --max-events`: default and maximum. */
 const STREAM_EVENTS_DEFAULT = 10000, STREAM_EVENTS_MAX = 1_000_000;
-export class UsageError extends Error {}
 export class RemoteError extends Error {}
 /** A refused run list (HTTP 401 or 403): the message names the status and the server's reason; `hint` says what to send next. */
 export class RunListRefusal extends RemoteError {
@@ -289,16 +287,6 @@ export function bearerSource(token: string): string {
   }).join("");
 }
 /** The server URL exactly as written: no authority the WHATWG parser would repair, then HTTPS or loopback HTTP. */
-export function serverUrl(raw: string): URL {
-  const refuse = () => new UsageError("Server must be an unambiguous HTTPS URL (HTTP only on loopback), without credentials, query or fragment.");
-  let url: URL;
-  try { url = credentialOriginUrl(raw, true); } catch { throw refuse(); }
-  const authority = raw.slice(raw.indexOf("://") + 3).split("/")[0]!;
-  if (authority.toLowerCase() !== url.host.toLowerCase()) throw refuse();
-  const loopback = url.hostname === "localhost" || url.hostname === "[::1]" || (isIP(url.hostname) === 4 && url.hostname.startsWith("127."));
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) throw refuse();
-  return url;
-}
 export function jsonLine(value: unknown, token: string, redact: (s: string) => string): string {
   // JSON.parse may have rounded a numeric bearer or changed its spelling to exponent notation.
   const numeric = regExpTest(/^\d+(?![\s\S])/, token) ? Number(token) : undefined;
@@ -671,7 +659,13 @@ export async function runsRemoteCommand(args: readonly string[], stdout: (text: 
         if (error instanceof RemoteStatusError && error.status === 404) {
           throw new RemoteError(`No run ${id} on the server.${action === "cancel" && !flagged ? " For a run in a local store, pass --run-store <path>." : ""}`);
         }
-        if (error instanceof RemoteStatusError && error.status === 409) throw new RemoteError(conflict);
+        if (error instanceof RemoteStatusError && error.status === 409) {
+          // A steer refusal is actionable at the CLI boundary; do not leak the
+          // server message when the run is executing elsewhere.
+          throw new RemoteError(action === "steer" && error.code === "run_not_steerable"
+            ? conflict
+            : error.serverMessage !== undefined && error.serverMessage !== "" ? error.serverMessage : conflict);
+        }
         throw error;
       }
     };
@@ -684,7 +678,7 @@ export async function runsRemoteCommand(args: readonly string[], stdout: (text: 
      */
     const waitForAnswer = async (runId: string): Promise<number> => {
       const joinUrl = new URL(url.href); joinUrl.search = ""; joinUrl.pathname = `${path}/studio/v1/runs/${encodeURIComponent(runId)}/join`;
-      const check = `omega runs get ${shellWord(runId)}${connectionFlags}`;
+      const check = `omega runs get ${wordToCopy(runId, "ID")}${connectionFlags}`;
       const started = (why: string): number => { stderr(`${human(`Run ${runId} started; ${why}. It goes on on the server; read it with: ${check}`, 4000)}\n`); return 1; };
       const deadline = Date.now() + timeout * 1000;
       let answer: unknown;
@@ -785,13 +779,14 @@ export async function runsRemoteCommand(args: readonly string[], stdout: (text: 
       if (wait) return await waitForAnswer(String(field(answer, "id")));
       if (json) emit(jsonLine({ store: raw, run: summary(answer) }, token, redact));
       // RC walk 4 R7: the line ends with the command that checks this run, on the same connection.
-      else emit(`${human(`created ${field(answer, "id")}  ${field(answer, "status")}  ·  check it: omega runs get ${shellWord(String(field(answer, "id")))}${connectionFlags}`, 4000)}\n`);
+      else emit(`${human(`created ${field(answer, "id")}  ${field(answer, "status")}  ·  check it: omega runs get ${wordToCopy(String(field(answer, "id")), "ID")}${connectionFlags}`, 4000)}\n`);
       return 0;
     }
     if (action === "cancel") {
-      // One POST, not retried: the body carries the reason when one is given, and Studio answers with the cancelled run.
+      // One POST, not retried: sends the optional reason and waits 45 s (past the server's 30 s cancel deadline,
+      // or 31 s across servers on a run store URL) so 200, 409 (with the server's owner message) or 503 reaches the caller.
       url.pathname = `${runPath}/cancel`;
-      const answer = await named(() => request(url, token, { body: controlBody(controlReason), respondAsync: false }),
+      const answer = await named(() => request(url, token, { body: controlBody(controlReason), respondAsync: false, errorMessage: true, timeoutMs: 45_000 }),
         `Run ${id} has already ended, or it executes in another omega dev process (HTTP 409).`);
       validate(answer, "get", id);
       const reason = cancellationLine(answer), control = remoteRunControl(answer, "cancel", id!, controlReason);
@@ -1116,3 +1111,4 @@ function remoteRunControl(answer: unknown, action: "cancel" | "pause" | "resume"
   return runControlOfAnswer(answer) ?? runControlRecord({ scope: "run", target: id, action, actor: RUN_CONTROL_SELF,
     ...(reason === undefined ? {} : { reason }), at: new Date().toISOString(), result: { status: "applied" } });
 }
+import { wordToCopy } from "./copy-line.js";

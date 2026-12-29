@@ -10,15 +10,53 @@
  *   clean, one-shot readiness notice when enough new episodes accumulate for `/dream`.
  */
 import {
+  applyPlaybookLifecycleTransitions,
   DreamingEngine,
+  extractPlaybookFromRecord,
+  recordPlaybookOutcome,
+  recordPlaybookRecall,
   type DreamReceipt,
+  type LivingTenantBinding,
   type MemoryRecord,
-  type MemoryStore
+  type MemoryStore,
+  type ProceduralPlaybook
 } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
-import { isQuestionOnlyUserInput } from "./question-only.js";
+import { cleanRecalledEpisodeText, filterUserFacingLessons, sanitizeRecallText } from "./memory-recall-clean.js";
+import { isQuestionOnlyUserInput } from "./question-only.js"; import { KEPT_IN_NOTE } from "./request-lines.js";
 import type { TrajectDbBridge } from "./trajectdb-bridge.js";
+import { unfilteredChatMemory } from "./chat-user-memory.js";
+
+/** A procedural playbook a turn's memory recall put in front of the model, with the record that holds it. */
+export interface RecalledPlaybook {
+  readonly recordId: string;
+  readonly playbook: ProceduralPlaybook;
+}
+
+/**
+ * The playbooks a turn offers the model from its memory search hits (`{ record }` results or bare records): at most
+ * three, one per record, and never one the feedback loop archived or demoted after recorded failures (the living
+ * brief leaves those out too). A malformed hit is skipped and never stops the rest of the recall.
+ */
+export function selectRecalledPlaybooks(hits: readonly unknown[]): RecalledPlaybook[] {
+  const selected: RecalledPlaybook[] = [];
+  for (const hit of hits) {
+    try {
+      const nested = typeof hit === "object" && hit !== null ? (hit as { record?: unknown }).record : undefined;
+      const record = (typeof nested === "object" && nested !== null ? nested : hit) as MemoryRecord | null | undefined;
+      if (typeof record !== "object" || record === null || typeof record.id !== "string") continue;
+      const playbook = extractPlaybookFromRecord(record);
+      if (playbook === undefined || playbook.status === "archived" || playbook.status === "demoted") continue;
+      if (selected.some((item) => item.recordId === record.id)) continue;
+      selected.push({ recordId: record.id, playbook });
+      if (selected.length >= 3) break;
+    } catch {
+      // A malformed memory row must not suppress the rest of this turn's recall.
+    }
+  }
+  return selected;
+}
 
 export const DEFAULT_DREAM_READY_THRESHOLD = 5;
 export const LIVING_MEMORY_EPISODE_TAG = "episode";
@@ -46,6 +84,8 @@ export interface CaptureTaskEpisodeInput {
   readonly filesChanged?: readonly string[];
   readonly lessons?: readonly string[];
   readonly trajectoryId?: string;
+  /** Procedural playbooks that were surfaced to this turn before its verified outcome. */
+  readonly recalledPlaybookIds?: readonly string[];
   readonly sessionId: string;
   readonly runId?: string;
 }
@@ -71,7 +111,8 @@ export interface LivingMemoryCoordinatorOptions {
 
 export interface LivingMemoryCoordinator {
   isEnabled(): boolean;
-  recordRecall(count: number): void;
+  /** Count recall and asynchronously stamp any procedural playbooks that reached the turn. */
+  recordRecall(count: number, playbookRecordIds?: readonly string[]): void;
   captureTaskEpisode(input: CaptureTaskEpisodeInput): Promise<CaptureTaskEpisodeResult>;
   recallTaskEpisodes(query: string, options?: { readonly limit?: number; readonly maxChars?: number }): Promise<{
     readonly records: readonly MemoryRecord[];
@@ -88,9 +129,11 @@ const MEMORY_LOOKUP_ONLY_TOOLS: ReadonlySet<string> = new Set(["recall", "memory
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([...MEMORY_LOOKUP_ONLY_TOOLS, "grep", "find_files", "file_list", "file_read", "glob"]);
 
 function isSubstantiveTaskTurn(input: CaptureTaskEpisodeInput): boolean {
+  // A request to forget something has the words of it: a note of it would give them to the next chat.
+  if ((input.toolsUsed ?? []).includes("forget")) return false;
   const hasWorkTools = (input.toolsUsed ?? []).some((name) => !MEMORY_LOOKUP_ONLY_TOOLS.has(name));
   const hasFiles = (input.filesChanged?.length ?? 0) > 0;
-  const hasLessons = (input.lessons?.length ?? 0) > 0;
+  const hasLessons = filterUserFacingLessons(input.lessons ?? []).length > 0;
   const hasVerifiedOutcome = input.verifyVerdict === "pass"
     || input.verifyVerdict === "warn"
     || input.verifyVerdict === "fail";
@@ -102,7 +145,7 @@ function isSubstantiveTaskTurn(input: CaptureTaskEpisodeInput): boolean {
 }
 
 function formatEpisodeContent(input: CaptureTaskEpisodeInput): string {
-  const cleanGoal = redactSensitiveText(input.goal).replace(/\s+/gu, " ").trim().slice(0, 160);
+  const cleanGoal = redactSensitiveText(input.goal).replace(/\s+/gu, " ").trim().slice(0, KEPT_IN_NOTE);
   const verdict = input.verifyVerdict ?? "unverified";
   const parts: string[] = [`Task [${input.status}|verify:${verdict}]: ${cleanGoal}`];
   const files = (input.filesChanged ?? []).slice(0, 5).map((f) => redactSensitiveText(f));
@@ -113,7 +156,7 @@ function formatEpisodeContent(input: CaptureTaskEpisodeInput): string {
   if (tools.length > 0) {
     parts.push(`tools=${tools.join(",")}`);
   }
-  const lessons = (input.lessons ?? []).slice(0, 2).map((l) => redactSensitiveText(l).replace(/\s+/gu, " ").trim());
+  const lessons = filterUserFacingLessons(input.lessons ?? []).slice(0, 2).map((l) => redactSensitiveText(l).replace(/\s+/gu, " ").trim());
   if (lessons.length > 0) {
     parts.push(`lesson: ${lessons.join("; ")}`);
   }
@@ -144,6 +187,12 @@ function recordMatchesScope(
     return recScope === "user" && recOwner === userId;
   }
   return recScope === "workspace";
+}
+
+/** Where a chat keeps and reads its living memory: the user's own scope with `--user`, else the workspace. The one builder. */
+export function chatLivingTenant(place: { readonly workspaceId: string; readonly agentId: string; readonly userId: string | undefined }): LivingTenantBinding {
+  const { workspaceId, agentId, userId } = place;
+  return { scope: userId !== undefined ? "user" : "workspace", workspaceId, agentId, ...(userId !== undefined ? { ownerId: userId } : {}), strict: false };
 }
 
 export function formatDreamReadyNotice(episodesSinceLastDream: number): string {
@@ -178,13 +227,22 @@ export function createLivingMemoryCoordinator(
   let dreamCount = 0;
   let lastDreamAt: string | undefined;
   let notifiedAtEpisodeCount = 0;
+  let pendingPlaybookRecalls: Promise<void> = Promise.resolve();
+  const tenant = chatLivingTenant({ workspaceId: options.projectId, agentId: options.agentId, userId: ownerUserId });
 
   return {
     isEnabled: () => enabled,
-    recordRecall(count: number): void {
+    recordRecall(count: number, playbookRecordIds: readonly string[] = []): void {
       if (Number.isFinite(count) && count > 0) {
         recallCount += Math.floor(count);
       }
+      if (!enabled || options.memory === undefined || playbookRecordIds.length === 0) return;
+      const ids = [...new Set(playbookRecordIds.filter((id) => id.trim().length > 0))];
+      pendingPlaybookRecalls = pendingPlaybookRecalls
+        .then(async () => {
+          await Promise.all(ids.map((recordId) => recordPlaybookRecall(options.memory!, tenant, recordId)));
+        })
+        .catch(() => undefined);
     },
     async captureTaskEpisode(input: CaptureTaskEpisodeInput): Promise<CaptureTaskEpisodeResult> {
       if (!enabled || options.memory === undefined) {
@@ -203,6 +261,9 @@ export function createLivingMemoryCoordinator(
         input.status === "completed" ? "verified-outcome" : "failure-episode"
       ];
       try {
+        // Recall writes are queued so a verified outcome cannot race the increment that makes it
+        // empirical. Only pass/fail are evidence; an unverified or warning turn stays neutral.
+        await pendingPlaybookRecalls;
         const stored = await options.memory.put({
           scope: ownerUserId !== undefined ? "user" : "workspace",
           ...(ownerUserId !== undefined ? { ownerId: ownerUserId } : {}),
@@ -221,6 +282,22 @@ export function createLivingMemoryCoordinator(
             ...(input.runId !== undefined ? { runId: input.runId } : {})
           }
         });
+        const verifiedPlaybookOutcome: "helped" | "failed" | undefined = input.verifyVerdict === "pass"
+          ? "helped"
+          : input.verifyVerdict === "fail"
+            ? "failed"
+            : undefined;
+        if (verifiedPlaybookOutcome !== undefined && input.recalledPlaybookIds !== undefined) {
+          await Promise.all(input.recalledPlaybookIds
+            .filter((recordId, index, ids) => recordId.trim().length > 0 && ids.indexOf(recordId) === index)
+            .map((recordId) => recordPlaybookOutcome(options.memory!, tenant, {
+              recordId,
+              outcome: verifiedPlaybookOutcome,
+              episodeId: stored.id,
+              reason: `verified turn outcome: ${input.verifyVerdict}`
+            }))
+          ).catch(() => undefined);
+        }
         episodesCaptured += 1;
         episodesSinceLastDream += 1;
         let dreamNotice: string | undefined;
@@ -279,7 +356,9 @@ export function createLivingMemoryCoordinator(
         const header = "Relevant verified task episodes from project memory:\n";
         const budget = maxChars - header.length;
         for (const rec of matched) {
-          const line = `- ${redactSensitiveText(rec.content).replace(/\s+/gu, " ").trim().slice(0, 240)}`;
+          const safe = sanitizeRecallText(cleanRecalledEpisodeText(redactSensitiveText(rec.content))).slice(0, 380);
+          if (safe.length === 0) continue;
+          const line = `- ${safe}`;
           const sep = lines.length > 0 ? 1 : 0;
           if (used + sep + line.length > budget) break;
           lines.push(line);
@@ -300,6 +379,9 @@ export function createLivingMemoryCoordinator(
       episodesSinceLastDream = 0;
       notifiedAtEpisodeCount = 0;
       lastDreamAt = receipt.finishedAt || new Date().toISOString();
+      if (options.memory !== undefined) {
+        await applyPlaybookLifecycleTransitions(options.memory, tenant).catch(() => undefined);
+      }
       if (options.trajectDb !== undefined) {
         await options.trajectDb.recordTurn({
           workspace: options.workspaceRoot ?? options.projectId,
@@ -322,7 +404,7 @@ export function createLivingMemoryCoordinator(
       if (!enabled || options.memory === undefined) return dreamCount;
       try {
         const engine = new DreamingEngine({
-          store: options.memory,
+          store: unfilteredChatMemory(options.memory), // a count of dreams, over the memories of every user
           ...(options.dreamStateDir !== undefined ? { stateDir: options.dreamStateDir } : {})
         });
         const items = await engine.history({ limit: 50, includeUndo: false });

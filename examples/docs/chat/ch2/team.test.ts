@@ -52,10 +52,11 @@ test("a team plans, splits and merges the task; the tree completes without claim
   assert.deepEqual(states, [["survey", "done"], ["draft", "merge_pending"], ["check", "done"]]);
 
   const tasks = at(record(run, "/tasks"), "tasks") as Task[];
-  const [survey, draft, check] = tasks;
+  // `/tasks` puts the lane that waits for a merge first.
+  const [draft, survey, check] = tasks;
   assert.deepEqual(tasks.map((task) => [task.id, task.agent, task.origin?.node?.id]), [
-    ["bg-1", "researcher", "survey"],
     ["bg-2", "coder", "draft"],
+    ["bg-1", "researcher", "survey"],
     ["bg-3", "researcher", "check"]
   ]);
   assert.equal(survey!.artifact?.scope, "read-only");
@@ -82,8 +83,8 @@ test("a team plans, splits and merges the task; the tree completes without claim
     "  draft  coder      coder lane      merge_pending bg-2",
     "  check  reviewer   researcher lane done          bg-3",
     "  stopped: drive_merge_pending; verified: false",
-    "/tasks: bg-1 researcher done (read-only): file_read ok",
     "/tasks: bg-2 coder done (worktree omega/chat/<session>/bg-2-<uuid>): file_write ok",
+    "/tasks: bg-1 researcher done (read-only): file_read ok",
     "/tasks: bg-3 researcher done (read-only): file_read ok, inspect_background_tasks ok",
     "  said: bg-2 names `npm test`, which matches package.json. It is not merged yet: run /merge-task bg-2.",
     "/merge-task bg-2: main agent ran file_write ok",
@@ -108,5 +109,5 @@ test("OMEGA_LIVE_MODEL=<vendor:model> becomes the chat's --model flag", () => {
   assert.deepEqual(liveChatArgs("anthropic:claude-sonnet-4-6"), ["--model", "anthropic/claude-sonnet-4-6"]);
   assert.deepEqual(liveChatArgs("openrouter:qwen/qwen3-coder"), ["--model", "openrouter/qwen/qwen3-coder"]);
   assert.deepEqual(liveChatArgs("vertex:gemini-3.5-flash"), ["--backend", "vertex", "--model", "gemini-3.5-flash"]);
-  assert.throws(() => liveChatArgs("gpt-4o-mini"), /<vendor:model>/);
+  assert.throws(() => liveChatArgs("gpt-6-luna"), /<vendor:model>/);
 });

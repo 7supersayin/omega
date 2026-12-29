@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createElement } from "react";
 import { render } from "ink-testing-library";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyMigrationPlan,
   buildMigrationPlan,
@@ -16,7 +16,9 @@ import {
   rollbackMigration
 } from "./index.js";
 import { MigrateWizardOverlay } from "../chat/tui/components/MigrateWizardOverlay.js";
+import { CONSENT_SHORTCUT_ARM_MS } from "../chat/tui/consent-gesture.js";
 import { DESIGNER_TUI_THEMES } from "../chat/tui/themes.js";
+import "../mcp-command.js"; // loaded on demand by `apply`; here, before the first test starts its clock
 
 function sha256(filePath: string): string {
   return createHash("sha256").update(readFileSync(filePath)).digest("hex");
@@ -261,9 +263,62 @@ describe("Wave-11 1-Command Zero-Friction Migrations (`omega migrate` / `/migrat
     expect(existsSync(path.join(workspace, ".omega", "frameworks.json"))).toBe(false);
   });
 
+  it("a look is given at once; taking over and undoing wait until the screen could be read, and no typed word does them", async () => {
+    const { workspace, home } = setupFixtureEnv();
+    const plan = buildMigrationPlan(detectMigrationSources({ workspaceRoot: workspace, homeDir: home }));
+    const [onApply, onDryRun, onRollback, onClose] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+    const mounted = render(
+      createElement(MigrateWizardOverlay, { theme: DESIGNER_TUI_THEMES["future-agi"], plan, lastBackupId: "b-1", onApply, onDryRun, onRollback, onClose })
+    );
+    const marked = (): string | undefined => stripAnsi(mounted.lastFrame() ?? "").split("\n").find((line) => line.includes("❯"))?.trim();
+    // Something was taken over already, so the line that closes the screen is marked.
+    expect(marked()).toBe("❯ Close");
+    mounted.stdin.write("d");
+    mounted.stdin.write("\u001b[A");
+    mounted.stdin.write("\r");
+    await vi.waitFor(() => expect(marked()).toMatch(/^❯ Undo it/u));
+    expect(onDryRun).toHaveBeenCalledTimes(1);
+    expect(onRollback).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, CONSENT_SHORTCUT_ARM_MS + 400));
+    for (const letter of "abort are war") mounted.stdin.write(letter);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect([onApply, onRollback].map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+    await new Promise((resolve) => setTimeout(resolve, CONSENT_SHORTCUT_ARM_MS));
+    mounted.stdin.write("\r");
+    await vi.waitFor(() => expect(onRollback).toHaveBeenCalledTimes(1));
+    mounted.stdin.write("\u001b[B");
+    await vi.waitFor(() => expect(marked()).toBe("❯ Close"));
+    mounted.stdin.write("\r");
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onApply).not.toHaveBeenCalled();
+    mounted.unmount();
+  });
+
+  it("does not apply for Esc+a, an a or an Enter typed as the wizard appears", async () => {
+    const { workspace, home } = setupFixtureEnv();
+    const plan = buildMigrationPlan(detectMigrationSources({ workspaceRoot: workspace, homeDir: home }));
+    const onApply = vi.fn();
+    const mounted = render(
+      createElement(MigrateWizardOverlay, {
+        theme: DESIGNER_TUI_THEMES["future-agi"],
+        plan,
+        onApply
+      })
+    );
+    mounted.stdin.write("\u001ba");
+    mounted.stdin.write("a");
+    mounted.stdin.write("\r"); // the Enter that ran `/migrate`, repeated as the card appears
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(onApply).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, CONSENT_SHORTCUT_ARM_MS + 400));
+    mounted.stdin.write("\r");
+    await vi.waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+    mounted.unmount();
+  });
+
   it("supports CLI `omega migrate detect|apply|rollback --json` and renders MigrateWizardOverlay cleanly", async () => {
     const { workspace, home } = setupFixtureEnv();
-    const env = { ...process.env, HOME: home };
+    const env = { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") };
 
     let out = "";
     const io = {
@@ -303,8 +358,10 @@ describe("Wave-11 1-Command Zero-Friction Migrations (`omega migrate` / `/migrat
         })
       ).lastFrame() ?? ""
     );
-    expect(frame).toContain("1-Command Zero-Friction Migration Wizard");
-    expect(frame).toContain("READ-ONLY source files");
+    expect(frame).toContain("Take over from ");
+    expect(frame.replace(/\s+/gu, " ")).toContain("Omega copies these. The files it reads stay as they are, and what it changes is backed up first.");
+    expect(frame).toContain("❯ Yes, take them over");
+    expect(frame).toContain("Enter chooses · Esc back");
     expect(frame).toContain("OMEGA.md");
     expect(frame).toContain(".omega/mcp.json");
     for (const columns of [20, 16]) {

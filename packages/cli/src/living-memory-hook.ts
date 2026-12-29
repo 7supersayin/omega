@@ -28,6 +28,8 @@ import {
 import { isQuestionOnlyUserInput } from "./chat/question-only.js";
 
 export const LIVING_BRIEF_MARKER = "<!-- OMEGA-LIVING-WAKEUP-BRIEF -->";
+/** The brief stands in the instructions, above the user's messages, and repeats words of theirs that they may have taken back since. */
+const LIVING_BRIEF_RANK = "Saved from earlier messages and runs. What the user says in this conversation wins over anything saved here.";
 
 /**
  * an answer that says the memory holds no such fact. Such a turn did not succeed, and recording it as
@@ -104,7 +106,7 @@ export async function hydrateAgentWithLivingBrief(
       return { agent: options.agent, injected: false, estimatedTokens: 0 };
     }
     const baseInstructions = options.agent.instructions ?? "";
-    const injectedBlock = `${LIVING_BRIEF_MARKER}\n${brief.markdown.trim()}\n`;
+    const injectedBlock = `${LIVING_BRIEF_MARKER}\n${LIVING_BRIEF_RANK}\n${brief.markdown.trim()}\n`;
     const nextInstructions = baseInstructions.trim().length > 0 ? `${baseInstructions}\n\n${injectedBlock}` : injectedBlock;
     return {
       agent: { ...options.agent, instructions: nextInstructions },
@@ -333,17 +335,17 @@ export async function recordClosedLoopActionEpisode(
             {
               tool: "agent.respond",
               status: effectiveOutcome === "success" ? "ok" : "error",
-              ...(options.summary !== undefined ? { outputSummary: options.summary.slice(0, 160) } : {}),
+              ...(options.summary !== undefined ? { outputSummary: beginningOf(options.summary, 160) } : {}),
               ...(options.durationMs !== undefined ? { durationMs: options.durationMs } : {})
             }
           ];
     const saved = await recordActionEpisode(options.memory, options.tenant, {
-      goal: options.task.slice(0, 400),
+      goal: beginningOf(options.task, 400),
       ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
       outcome: effectiveOutcome,
       actions,
       errors,
-      ...(options.summary !== undefined ? { resolution: options.summary.slice(0, 600) } : {})
+      ...(options.summary !== undefined ? { resolution: beginningOf(options.summary, 600) } : {})
     });
 
     let distilledPlaybooks = 0;
@@ -362,3 +364,11 @@ export async function recordClosedLoopActionEpisode(
     return { recorded: false, distilledPlaybooks: 0 };
   }
 }
+
+/** The first `max` characters of `text`, its secrets masked before the cut: the ledger's screen does not know the piece of a key. */
+function beginningOf(text: string, max: number): string {
+  return text.length <= max ? text : redactSecretsInText(text.slice(0, 20 * max)).slice(0, max);
+}
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { redactSecretsInText } from "@omega/core";

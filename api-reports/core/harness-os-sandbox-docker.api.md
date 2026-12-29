@@ -81,6 +81,7 @@ export function browserContainerName(sessionId: string): string;
 
 // @public
 export interface BrowserContainerRunArgsParams {
+    readonly apparmorProfile?: string;
     readonly cdpPort: number;
     readonly containerIdFile: string;
     // (undocumented)
@@ -94,6 +95,7 @@ export interface BrowserContainerRunArgsParams {
     readonly ownershipNonce: string;
     readonly pidsLimit: number;
     readonly providerId: string;
+    readonly seccompProfile?: string;
     readonly sessionId: string;
     readonly shmSize: string;
     readonly takeoverNetwork?: string;
@@ -160,6 +162,7 @@ export function buildStrictSeccompProfileJson(options?: {
 interface CollectArtifactsOptions {
     readonly label?: string;
     readonly maxFiles?: number;
+    readonly onWorkspaceTree?: (tree: SandboxWorkspaceTree) => void;
     readonly rejectSymlinks?: boolean;
 }
 
@@ -311,6 +314,7 @@ export interface ContainerSandboxProviderConfig {
     readonly baseDir?: string;
     readonly binaryPath?: string;
     readonly capDropAll?: boolean;
+    readonly containerRuntime?: "docker" | "podman" | "auto";
     readonly cpus?: string;
     readonly defaultTimeoutMs?: number;
     readonly image?: string;
@@ -334,12 +338,19 @@ export interface ContainerSeccompProfileDocument {
     // (undocumented)
     readonly architectures: readonly ("SCMP_ARCH_X86_64" | "SCMP_ARCH_AARCH64")[];
     // (undocumented)
-    readonly defaultAction: "SCMP_ACT_ALLOW";
+    readonly defaultAction: "SCMP_ACT_ERRNO";
+    readonly defaultErrnoRet: number;
     // (undocumented)
     readonly syscalls: readonly {
         readonly names: readonly string[];
-        readonly action: "SCMP_ACT_ERRNO";
-        readonly errnoRet: number;
+        readonly action: "SCMP_ACT_ALLOW" | "SCMP_ACT_ERRNO";
+        readonly errnoRet?: number;
+        readonly args?: readonly {
+            readonly index: number;
+            readonly value: number;
+            readonly valueTwo?: number;
+            readonly op: "SCMP_CMP_EQ" | "SCMP_CMP_NE" | "SCMP_CMP_MASKED_EQ";
+        }[];
     }[];
 }
 
@@ -548,6 +559,7 @@ export interface ResolvedContainerPolicy {
     readonly noNewPrivileges: boolean;
     readonly pidsLimit: number;
     readonly readOnlyRootfs: boolean;
+    readonly runtime?: "docker" | "podman";
     readonly seccompProfile?: string;
     readonly tmpfsSize: string;
     readonly user?: string;
@@ -923,6 +935,13 @@ interface SandboxWorkspaceCleanupRecoverer {
 }
 
 // @public
+interface SandboxWorkspaceLeftOut {
+    // (undocumented)
+    readonly path: string;
+    readonly target?: string;
+}
+
+// @public
 interface SandboxWorkspacePauser {
     // (undocumented)
     pause(workspace: SandboxWorkspace): Promise<void>;
@@ -935,11 +954,22 @@ interface SandboxWorkspacePauser {
 // @public
 interface SandboxWorkspaceSpec {
     readonly baseDir?: string;
+    readonly directoryModes?: Readonly<Record<string, number>>;
     readonly fileModes?: Readonly<Record<string, number>>;
     readonly files?: Readonly<Record<string, string | Uint8Array>>;
     readonly label?: string;
+    readonly links?: Readonly<Record<string, string>>;
+    readonly modifiedTimes?: Readonly<Record<string, number>>;
     readonly ownershipScope?: string;
     readonly prefix?: string;
+}
+
+// @public
+interface SandboxWorkspaceTree {
+    readonly directoryModes: Readonly<Record<string, number>>;
+    readonly leftOut?: readonly SandboxWorkspaceLeftOut[];
+    readonly links?: Readonly<Record<string, string>>;
+    readonly modifiedTimes?: Readonly<Record<string, number>>;
 }
 
 // @public
@@ -1028,6 +1058,26 @@ export interface ServiceRunArgsParams {
 }
 
 // @public
+interface ServiceStartupProgress {
+    // (undocumented)
+    readonly detail?: string;
+    // (undocumented)
+    readonly elapsedMs: number;
+    // (undocumented)
+    readonly port?: number;
+    readonly remainingMs: number;
+    // (undocumented)
+    readonly serviceId: string;
+    // (undocumented)
+    readonly stage: ServiceStartupStage;
+    // (undocumented)
+    readonly timeoutMs: number;
+}
+
+// @public
+type ServiceStartupStage = "pulling_image" | "starting" | "waiting_for_port" | "waiting_for_health" | "ready" | "timed_out";
+
+// @public
 type ServiceStatus = "starting" | "running" | "exited" | "killed";
 
 // @public
@@ -1053,6 +1103,7 @@ interface StartServiceInput {
     readonly healthPath?: string;
     readonly id: string;
     readonly maxLogBytes?: number;
+    readonly onProgress?: (progress: ServiceStartupProgress) => void;
     readonly ports: readonly ServicePortSpec[];
     readonly readinessTimeoutMs?: number;
 }

@@ -7,11 +7,11 @@
  */
 
 import { closeSync, fsyncSync, openSync, existsSync } from "node:fs";
-import { replaceEventLogFileSync } from "./persistence.js"; // r9 P1-3: the anchor is replaced inside the pinned log directory
+import { replaceEventLogFileSync } from "./persistence.js"; import type { StoreDirectoryPin } from "../store-file-write.js"; // r9 P1-3: the anchor is replaced inside the pinned log directory
 import path from "node:path";
 
 import type { MemoryChainVerification } from "./hash-chain.js";
-import type { MemoryEvent } from "./types.js";
+import type { MemoryChainLink } from "./hash-chain.js";
 
 /** The chain head an anchor records. */
 export interface MemoryEventLogAnchor {
@@ -36,14 +36,14 @@ export function anchorFilePath(filePath: string): string {
   return `${filePath}.anchor.json`;
 }
 
-export function anchorFor(event: MemoryEvent, writtenAt: string): MemoryEventLogAnchor {
+export function anchorFor(event: MemoryChainLink, writtenAt: string): MemoryEventLogAnchor {
   return { protocol: ANCHOR_PROTOCOL, seq: event.seq, hash: event.eventHash, writtenAt };
 }
 
 /** Write the anchor with an atomic replace; `doFsync` flushes the temp file and the directory entry. */
-export function writeAnchorFile(filePath: string, anchor: MemoryEventLogAnchor, doFsync: boolean): void {
+export function writeAnchorFile(filePath: string, anchor: MemoryEventLogAnchor, doFsync: boolean, own?: StoreDirectoryPin): void {
   const target = anchorFilePath(filePath);
-  replaceEventLogFileSync(target, `${JSON.stringify(anchor)}\n`, doFsync); // random exclusive no-follow temp created through the pinned log directory, fsync, then a rename that takes both names by path (a swap between its two parent lookups can land it in another directory; the landing is checked through the pinned directory), fsync of the pinned directory and of the directory by path (r9 P1-3); refuses a link
+  replaceEventLogFileSync(target, `${JSON.stringify(anchor)}\n`, doFsync, undefined, undefined, own); // a random exclusive no-follow temp in the held, pinned log directory, fsync, a rename of both names inside it (by path off Linux: see `HeldStoreDirectory`), a landing check, fsync of that directory and of the directory by path (r9 P1-3); refuses a link
 }
 
 /** Flush the directory entry of `target` (a rename into it). Not available everywhere; the file itself is already flushed then. */
@@ -95,11 +95,11 @@ export function parseAnchor(text: string): MemoryEventLogAnchor | null {
  * the line, so a crash between the two leaves it one behind); a log that ends before the anchored `seq`, or holds a
  * different event there, is not.
  */
-export function verifyAgainstAnchor(events: readonly MemoryEvent[], anchor: MemoryEventLogAnchor | null | undefined): MemoryChainVerification | undefined {
+export function verifyAgainstAnchor(events: readonly MemoryChainLink[], anchor: MemoryEventLogAnchor | null | undefined): MemoryChainVerification | undefined {
   if (anchor === undefined) return undefined;
   if (anchor === null) return { ok: false, checkedEvents: events.length, reason: "anchor_invalid" };
-  const find = (seq: number): MemoryEvent | undefined => {
-    const direct: MemoryEvent | undefined = events[seq];
+  const find = (seq: number): MemoryChainLink | undefined => {
+    const direct: MemoryChainLink | undefined = events[seq];
     return direct !== undefined && direct.seq === seq ? direct : events.find((event) => event.seq === seq);
   };
   const at = find(anchor.seq);

@@ -56,7 +56,7 @@ export async function main() {
   const support = agent({
     name: "Order support",
     instructions: "Answer questions about orders. Call lookup_order before you answer.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: [lookupOrder]
   });
 
@@ -86,7 +86,7 @@ The `tool()` call defines `lookup_order`: a name and a description the model rea
 | `id` | `string` | No | — | Stable agent id. When absent, it is derived from `name`: lowercased, with each run of other characters turned into `-` (`My Helper!` becomes `my-helper`), or `agent` when nothing is left. |
 | `name` | `string` | Yes | — | Human-readable label. Also the source of the default `id`. |
 | `instructions` | `string` | Yes | — | System instructions. When `output` is set, its contract is appended to them. |
-| `model` | `string` | No | `"echo"` | Id of the model provider that serves the agent, for example `"openai:gpt-4o-mini"`. `runAgent` builds the provider from a `vendor:model` id when no `providers` are given; `createOmega` needs the provider registered. |
+| `model` | `string` | No | `"echo"` | Id of the model provider that serves the agent, for example `"openai:gpt-6-luna"`. `runAgent` builds the provider from a `vendor:model` id when no `providers` are given; `createOmega` needs the provider registered. |
 | `version` | `string` | No | — | Version label copied to the spec. The runtime does not interpret it. |
 | `description` | `string` | No | — | Free-text description copied to the spec. The runtime does not interpret it. |
 | `modalities` | `("text" \| "image" \| "audio" \| "video" \| "file" \| "event" \| "search_result")[]` | No | — | Input and output kinds the agent handles, copied to the spec. The runtime treats an absent list as `["text"]`. |
@@ -97,7 +97,7 @@ The `tool()` call defines `lookup_order`: a name and a description the model rea
 | `temperature` | `number` | No | — | Sampling temperature sent on every turn (when the provider supports it), copied to the spec. |
 | `reasoningEffort` | `string` | No | — | Reasoning effort sent on every turn to a provider that takes one (for example `"low"`, `"medium"` or `"high"`), copied to the spec. A run's `modelSettings.reasoningEffort` wins over it, and it wins over the provider's own `reasoningEffort`. On OpenAI's own API the reasoning summary (`reasoning.summary: "auto"`) follows it; `providerDefaults: { reasoningSummary: false }` leaves the summary out. A value that is not a non-empty string throws `TypeError`. |
 | `promptCaching` | `boolean` | No | — | Set false to send no prompt-cache markers on this agent's requests. Otherwise caching follows the route's default (Anthropic Messages: from a conversation's second request unless the route explicitly enables or disables it). |
-| `providerDefaults` | `ProviderDefaultsOptOut` \| `false` | No | — | Opts out of the defaults the provider `runAgent` builds from this agent's model string turns on: `{ serverTools: false, serviceTier: false, promptCacheTtl: false, contextManagement: false, reasoningSummary: false }`, or `false` for all of them. Kept on the returned agent, not copied to the spec. `runAgent`'s own `providerDefaults` takes its place when set, and both are ignored when `providers` or `providerFromModel` is given. For a provider your app registers, set `providerDefaults` on that provider; the agent-level setting applies to providers Omega builds from a model string. |
+| `providerDefaults` | `ProviderDefaultsOptOut` \| `false` | No | — | Opts out of the defaults the provider `runAgent` builds from this agent's model string turns on: `{ serverTools: false, promptCacheTtl: false, contextManagement: false, reasoningSummary: false }`, or `false` for all of them; `serviceTier: "priority"` asks for OpenAI's faster, higher-priced tier. Kept on the returned agent, not copied to the spec. `runAgent`'s own `providerDefaults` takes its place when set, and both are ignored when `providers` or `providerFromModel` is given. For a provider your app registers, set `providerDefaults` on that provider; the agent-level setting applies to providers Omega builds from a model string. |
 | `reliabilityPolicy` | [`OmegaReliabilityPolicy`](agents-options.md#omegareliabilitypolicy) | No | — | What the runtime does when a tool returns an error result (`forgiving` or `fail_fast`, for all tools or per tool), copied to the spec. When absent, every tool is `forgiving`. |
 | `memoryConflictPolicy` | [`MemoryWriteConflictPolicy`](../memory/in-agents-options.md#memorywriteconflictpolicy) | No | — | Conflict gate for this agent's memory writes, copied to the spec. See `AgentSpec.memoryConflictPolicy`. |
 | `handoffs` | `string[]` | No | — | Ids of agents this agent may hand off to, copied to the spec. `app.run` routes a handoff to one of them by default; a run that passes `maxHandoffs: 0` reports it on `result.handoff` instead. |
@@ -118,7 +118,7 @@ The `tool()` call defines `lookup_order`: a name and a description the model rea
 
 <details><summary>Source</summary>
 
-`packages/core/src/framework.ts:353-354`, `packages/core/src/types.ts:228-256`, `packages/core/src/types.ts:1163-1170`, `packages/core/src/runtime.ts:1131-1241`, `packages/core/src/runtime.ts:2707-2708`, `packages/core/src/runtime.ts:9130-9170`.
+`packages/core/src/framework.ts:353-354`, `packages/core/src/types.ts:228-256`, `packages/core/src/types.ts:1169-1176`, `packages/core/src/runtime.ts:1129-1242`, `packages/core/src/runtime.ts:2711-2712`, `packages/core/src/runtime.ts:9303-9343`.
 
 </details>
 
@@ -128,7 +128,7 @@ The `tool()` call defines `lookup_order`: a name and a description the model rea
 
 <details><summary>Source</summary>
 
-Declaration and copy: `packages/core/src/framework.ts:364-368`, `packages/core/src/framework.ts:3285-3300`; readers: `packages/core/src/models.ts:5260-5266`, `packages/core/src/models.ts:5482-5491`, `packages/core/src/models.ts:5215`, `packages/core/src/models.ts:5248-5250`, `packages/core/src/models.ts:7247-7267`, `packages/core/src/runtime.ts:12720-12729`; validation: `packages/core/src/schema.ts:1388-1396`, `packages/core/src/schema.ts:2613-2617`.
+Declaration and copy: `packages/core/src/framework.ts:364-368`, `packages/core/src/framework.ts:3285-3300`; readers: `packages/core/src/models.ts:5305-5311`, `packages/core/src/models.ts:5504-5513`, `packages/core/src/models.ts:5260`, `packages/core/src/models.ts:5293-5295`, `packages/core/src/models.ts:7289-7309`, `packages/core/src/runtime.ts:12968-12979`; validation: `packages/core/src/schema.ts:1389-1397`, `packages/core/src/schema.ts:2630-2634`.
 
 </details>
 
@@ -152,7 +152,7 @@ export async function main() {
     description: "Answers order-status questions for the web shop.",
     metadata: { team: "commerce", ticketQueue: "orders" }, // (3)
     instructions: "Answer order questions in one sentence.",
-    model: "openai:gpt-4o-mini"
+    model: "openai:gpt-6-luna"
   });
   const result = await runAgent(labelled, "Where is order A-1042?");
 
@@ -176,7 +176,7 @@ export async function main() {
   const instructions = "Answer order questions in one sentence.";
 
   const onOpenAI = await runAgent(
-    { name: "Support", instructions, model: "openai:gpt-4o-mini" }, // (1)
+    { name: "Support", instructions, model: "openai:gpt-6-luna" }, // (1)
     question
   );
   const onAnthropic = await runAgent(
@@ -200,7 +200,7 @@ Instructions are fixed for the life of a spec. To change them for one run, pass 
 
 <details><summary>Source</summary>
 
-`runAgent` builds an app from the agent it is given on each call (`packages/core/src/framework.ts:2982-3007`). The system message joins the agent's instructions, the skills' instructions, the recalled context and the agent's learned procedures (`packages/core/src/runtime.ts:11093`).
+`runAgent` builds an app from the agent it is given on each call (`packages/core/src/framework.ts:2982-3007`). The system message joins the agent's instructions, the skills' instructions, the recalled context and the agent's learned procedures (`packages/core/src/runtime.ts:11289`).
 
 </details>
 
@@ -209,7 +209,7 @@ Instructions are fixed for the life of a spec. To change them for one run, pass 
 <!-- include: examples/docs/components/agents/options/define-agent-options/tools.ts#L19-L37 -->
 ```ts
   const instructions = "Answer order questions.";
-  const model = "openai:gpt-4o-mini";
+  const model = "openai:gpt-6-luna";
   const app = createOmega({
     providers: [createProviderFromModel(model)],
     tools: [cancelOrder], // (1)
@@ -253,7 +253,7 @@ On an OpenAI Responses provider's `mcpServers`, `deniedTools` names a remote MCP
 
 <!-- include: examples/docs/components/agents/options/define-agent-options/skills.ts#L20-L42 -->
 ```ts
-  const model = "openai:gpt-4o-mini";
+  const model = "openai:gpt-6-luna";
   const instructions = "Decide refund requests.";
   const app = createOmega({
     providers: [createProviderFromModel(model)],
@@ -291,7 +291,7 @@ Name the skills an agent needs whenever the app registers more than one: an agen
 <!-- include: examples/docs/components/agents/options/define-agent-options/handoffs.ts#L6-L30 -->
 ```ts
 export async function main() {
-  const model = "openai:gpt-4o-mini";
+  const model = "openai:gpt-6-luna";
   const app = createOmega({
     providers: [createProviderFromModel(model)],
     agents: [
@@ -357,7 +357,7 @@ A route policy describes one route, from this agent to `toAgentId`. `app.run` re
 
 <details><summary>Source</summary>
 
-`packages/core/src/types.ts:1034-1039`, `packages/core/src/runtime.ts:10823`, `packages/core/src/runtime.ts:10849-10854`, `packages/core/src/runtime.ts:10921-10950`.
+`packages/core/src/types.ts:1040-1045`, `packages/core/src/runtime.ts:11015`, `packages/core/src/runtime.ts:11041-11046`, `packages/core/src/runtime.ts:11115-11144`.
 
 </details>
 
@@ -367,7 +367,7 @@ A route policy describes one route, from this agent to `toAgentId`. `app.run` re
 
 <details><summary>Source</summary>
 
-`packages/core/src/types.ts:2845-2864`, `packages/core/src/framework.ts:5099-5104`, `packages/core/src/framework.ts:5140-5163`, `packages/core/src/framework.ts:5166-5200`.
+`packages/core/src/types.ts:2883-2902`, `packages/core/src/framework.ts:5099-5104`, `packages/core/src/framework.ts:5140-5163`, `packages/core/src/framework.ts:5166-5200`.
 
 </details>
 
@@ -380,7 +380,7 @@ export function edgeOf(event: TraceEvent): unknown {
 }
 
 export async function main(requireApproval = false) {
-  const model = "openai:gpt-4o-mini";
+  const model = "openai:gpt-6-luna";
   const triage = agent({
     id: "triage",
     name: "Triage",
@@ -497,7 +497,7 @@ In a workflow the policy applies to every edge from this agent's node to the tar
 
 <details><summary>Source</summary>
 
-`app.run` reads `requireApproval` and asks `approveHandoff` at `packages/core/src/framework.ts:2007-2008`, `packages/core/src/framework.ts:2018-2024` and `packages/core/src/framework.ts:8279-8335`. The workflow runner finds a route's policy by the target agent's id (`packages/core/src/workflow.ts:3489-3505`) and records the lease, the message and the delegated task after the source node succeeds (`packages/core/src/workflow.ts:1658-1664`, `packages/core/src/workflow.ts:3220-3327`). The default permissions, the reference cap and the shared memory blocks are at `packages/core/src/workflow.ts:3516-3565`, and the recorded fields at `packages/core/src/workflow.ts:3567-3580`.
+`app.run` reads `requireApproval` and asks `approveHandoff` at `packages/core/src/framework.ts:2007-2008`, `packages/core/src/framework.ts:2018-2024` and `packages/core/src/framework.ts:8279-8335`. The workflow runner finds a route's policy by the target agent's id (`packages/core/src/workflow.ts:3492-3508`) and records the lease, the message and the delegated task after the source node succeeds (`packages/core/src/workflow.ts:1658-1664`, `packages/core/src/workflow.ts:3223-3330`). The default permissions, the reference cap and the shared memory blocks are at `packages/core/src/workflow.ts:3519-3568`, and the recorded fields at `packages/core/src/workflow.ts:3570-3583`.
 
 </details>
 
@@ -506,7 +506,7 @@ In a workflow the policy applies to every edge from this agent's node to the tar
 <!-- include: examples/docs/components/agents/options/define-agent-options/memory.ts#L5-L23 -->
 ```ts
 export async function main() {
-  const model = "openai:gpt-4o-mini";
+  const model = "openai:gpt-6-luna";
   const store = new InMemoryMemoryStore();
   const assistant = agent({
     name: "Assistant",
@@ -539,7 +539,7 @@ With no `memory` option the run recalls nothing and writes nothing. `false` and 
   const base = {
     name: "Support",
     instructions: "Call lookup_order, then answer.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: [lookupOrder]
   };
 
@@ -575,7 +575,7 @@ export async function main(workspace: string) {
   const base = {
     name: "Notes",
     instructions: "Save what the user asks you to remember.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: [saveNote]
   };
 
@@ -624,7 +624,7 @@ export async function main(request: string) {
   const support = agent({
     name: "Support",
     instructions: "Help with orders.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     guardrails: [
       {
         id: "no-card-numbers",
@@ -692,7 +692,7 @@ When the run starts, the agent contract compares the list with the kinds the pro
 
 <details><summary>Source</summary>
 
-`agent()` builds the spec from these options (`packages/core/src/framework.ts:3279-3330`); the default id is `slugId` (`packages/core/src/framework.ts:7771-7774`) and the presets are expanded at `packages/core/src/framework.ts:7661-7714`. The system message joins the instructions, the skills' instructions, the recalled memory and the agent's learned procedures (`packages/core/src/runtime.ts:11093`); a missing `skills` key selects every registered skill and an empty list selects none (`packages/core/src/skills.ts:27-30`). An explicit `tools: []` runs with a strict allowlist (`packages/core/src/framework.ts:5235-5256`). The handoff tool's schema is at `packages/core/src/runtime.ts:11190-11231`, and `app.run` routes handoffs at `packages/core/src/framework.ts:1864-1902`. The contract's missing-provider, missing-tool and missing-skill errors are at `packages/core/src/agent-contract.ts:1006-1012`, `packages/core/src/agent-contract.ts:1023-1030` and `packages/core/src/agent-contract.ts:1042-1049`, and the release and enterprise policies set `allowUnsupportedModalities: false` (`packages/core/src/agent-contract.ts:269-295`), which refuses unsupported modalities at `packages/core/src/agent-contract.ts:535-544`. `registerAgent` replaces an agent with the same id and keeps the first tool of a name (`packages/core/src/framework.ts:1792-1823`, with the first tool kept at `packages/core/src/framework.ts:1815-1820`).
+`agent()` builds the spec from these options (`packages/core/src/framework.ts:3279-3330`); the default id is `slugId` (`packages/core/src/framework.ts:7771-7774`) and the presets are expanded at `packages/core/src/framework.ts:7661-7714`. The system message joins the instructions, the skills' instructions, the recalled memory and the agent's learned procedures (`packages/core/src/runtime.ts:11289`); a missing `skills` key selects every registered skill and an empty list selects none (`packages/core/src/skills.ts:27-30`). An explicit `tools: []` runs with a strict allowlist (`packages/core/src/framework.ts:5235-5256`). The handoff tool's schema is at `packages/core/src/runtime.ts:11386-11427`, and `app.run` routes handoffs at `packages/core/src/framework.ts:1864-1902`. The contract's missing-provider, missing-tool and missing-skill errors are at `packages/core/src/agent-contract.ts:1007-1013`, `packages/core/src/agent-contract.ts:1024-1031` and `packages/core/src/agent-contract.ts:1043-1050`, and the release and enterprise policies set `allowUnsupportedModalities: false` (`packages/core/src/agent-contract.ts:270-296`), which refuses unsupported modalities at `packages/core/src/agent-contract.ts:536-545`. `registerAgent` replaces an agent with the same id and keeps the first tool of a name (`packages/core/src/framework.ts:1792-1823`, with the first tool kept at `packages/core/src/framework.ts:1815-1820`).
 
 </details>
 
@@ -701,12 +701,12 @@ When the run starts, the agent contract compares the list with the kinds the pro
 <!-- model-view -->
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/components/agents/smallest-example-model-view.ts -->
 ```text
-request 1: gpt-4o-mini
+request 1: gpt-6-luna
 system: Answer questions about orders. Call lookup_order before you answer.
 tool lookup_order: Look up an order by its id. {"type":"object","properties":{"orderId":{"type":"string"}},"required":["orderId"],"additionalProperties":false}
 user: Where is order A-1042?
 
-request 2: gpt-4o-mini
+request 2: gpt-6-luna
 system: Answer questions about orders. Call lookup_order before you answer.
 tool lookup_order: Look up an order by its id. {"type":"object","properties":{"orderId":{"type":"string"}},"required":["orderId"],"additionalProperties":false}
 user: Where is order A-1042?
@@ -728,7 +728,7 @@ Near the turn limit the runtime adds a fixed notice to one request's system mess
 <!-- include: examples/docs/components/agents/options/omega-app-options/registries.ts#L5-L19 -->
 ```ts
 export async function main() {
-  const model = "openai:gpt-4o-mini";
+  const model = "openai:gpt-6-luna";
   const app = createOmega({
     providers: [createProviderFromModel(model)], // (1)
     agents: [
@@ -808,7 +808,7 @@ An unannotated tool asks only when the runtime option `unannotatedTools` is `"as
 
 <details><summary>Source</summary>
 
-The runtime's tool loop checks the agent's allowlist (`packages/core/src/runtime.ts:7138-7168`), then runs the registry's schema preflight (`packages/core/src/runtime.ts:7230-7248`, `packages/core/src/tools.ts:623-665`), then asks for approval (`packages/core/src/runtime.ts:7680-7684`), then the pre-action authorizer (`packages/core/src/runtime.ts:7788-7797`) and the syscall table (`packages/core/src/runtime.ts:7850-7860`).
+The runtime's tool loop checks the agent's allowlist (`packages/core/src/runtime.ts:7278-7308`), then runs the registry's schema preflight (`packages/core/src/runtime.ts:7370-7388`, `packages/core/src/tools.ts:623-665`), then asks for approval (`packages/core/src/runtime.ts:7832-7836`), then the pre-action authorizer (`packages/core/src/runtime.ts:7940-7949`) and the syscall table (`packages/core/src/runtime.ts:8002-8012`).
 
 </details>
 
@@ -898,7 +898,7 @@ All the fields:
 
 <details><summary>Source</summary>
 
-`RunOutput` is declared at `packages/core/src/types.ts:1575-1681`.
+`RunOutput` is declared at `packages/core/src/types.ts:1601-1707`.
 
 </details>
 
@@ -912,7 +912,7 @@ An agent spec is JSON, so it can live in a file that the CLI and your code both 
   "id": "order-support",
   "name": "Order support",
   "instructions": "Answer questions about orders. Call lookup_order before you answer.",
-  "model": "openai:gpt-4o-mini",
+  "model": "openai:gpt-6-luna",
   "tools": ["lookup_order"]
 }
 ```
@@ -978,7 +978,7 @@ The first line, on standard output, is the verdict: the spec is well-formed. The
 
 <details><summary>Source</summary>
 
-`omega validate` prints the schema verdict on standard output, the tools and skills it cannot resolve on standard error, and exits 1 only for an invalid spec (`packages/cli/src/cli-main.ts:1709-1761`).
+`omega validate` prints the schema verdict on standard output, the tools and skills it cannot resolve on standard error, and exits 1 only for an invalid spec (`packages/cli/src/cli-main.ts:1759-1811`).
 
 </details>
 
@@ -988,7 +988,11 @@ The first line, on standard output, is the verdict: the spec is well-formed. The
 | --- | --- |
 | The model, a tool or a skill is not registered | The run rejects before any model call: `Agent contract blocked:` and one line per problem. |
 | A `contractPolicy` refuses the agent | The run rejects before any model call: `Agent contract policy '<id>' failed:`. |
-| `app.run` names an unknown agent | Throws `Unknown agent: <id>`. |
+| `app.run` names an unknown agent | Throws `Unknown agent: <id>`. When the text is an agent's name, the message gives its id. |
+| `app.run(input, options)` gets an object with no run option, such as `{ maxTurns: 2 }` | Throws a `TypeError` that names the option and where it goes: `createOmega`, or beside `run` in `runAgent`. |
+| An app option is among a run's options, or a run option beside `run` in `runAgent` | It is not applied. The process prints one warning with the code `OMEGA_OPTION_IGNORED` that names it, unless `run` holds the same option with the same value. |
+| A `tool()` has `parameters` and no `inputSchema` | The tool takes no arguments. The same warning says to use `inputSchema`, or `schema` for a Zod schema. |
+| A tool's `inputSchema` holds a Zod or other library schema that cannot be written as JSON Schema, such as one with a date | The model sees the library's own fields and that schema checks nothing. The same warning names the tool and says what to pass. `tool()` throws for a schema it cannot read at all, such as one of Zod 3. |
 | The model's arguments break a tool's input schema | A failed tool result the model reads; the tool does not run. The run goes on. |
 | A tool throws, or an approval or authorizer refuses it | A failed tool result the model reads. With a `fail_fast` reliability policy the run stops there. |
 | The model keeps calling tools past `maxTurns` | `OmegaFinalResponseRequiredError` after `maxTurns + 2` calls. |
@@ -1013,7 +1017,7 @@ Apart from the one retry of the final-response call, the agent loop retries noth
 
 <details><summary>Source</summary>
 
-`validateAgentSpec` checks the fields it names and lists any other top-level key under `warnings` (`packages/core/src/schema.ts`). The budget notice is one fixed string, added unless `unboundedTurns` is set (`packages/core/src/runtime.ts:4942-4956`). A workflow parks the target of a route that requires approval (`packages/core/src/workflow.ts:2900-2955`).
+`validateAgentSpec` checks the fields it names and lists any other top-level key under `warnings` (`packages/core/src/schema.ts`). The budget notice is one fixed string, added unless `unboundedTurns` is set (`packages/core/src/runtime.ts:5002-5016`). A workflow parks the target of a route that requires approval (`packages/core/src/workflow.ts:2903-2958`).
 
 </details>
 

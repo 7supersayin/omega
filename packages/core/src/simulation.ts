@@ -1,6 +1,6 @@
 import { explicitNoToolsRunOptions } from "./agent-tool-allowlist.js";
 import { createId } from "./id.js";
-import { ownField } from "./own-fields.js";
+import { ownField } from "./own-fields.js"; import { noProgressMessage } from "./no-progress.js";
 import { listTraceEvents, TRACE_READING_JUDGE_KINDS, traceUnavailableJudgeResult, validateJudges } from "./eval-judge-checks.js";
 import { createConversationTurnExecutor, evaluateJudge, type EvalJudgeResult, type EvalJudgeSpec } from "./evals.js";
 import { ownOptions } from "./own-options.js";
@@ -79,8 +79,8 @@ export interface SimulationTurnResult {
   readonly traceId: string;
   readonly output: RunOutput;
   readonly judgeSpecs: EvalJudgeSpec[];
-  readonly judgeResults: EvalJudgeResult[];
-  readonly traceEvents: TraceEvent[];
+  readonly judgeResults: EvalJudgeResult[]; readonly traceEvents: TraceEvent[];
+  /** Why the run was stopped before it finished ({@link RunOutput.noProgress}). The turn and each of its judges then fail with score 0. */ readonly stopped?: string;
   readonly metadata?: JsonObject;
 }
 
@@ -292,9 +292,9 @@ export class SimulationRunner {
         ? traceUnavailableJudgeResult(judge)
         : evaluateJudge(judge, output, traceEvents)
     );
-    const score = weightedAverage(judgeResults);
+    const stopped = noProgressMessage(output); const score = stopped === undefined ? weightedAverage(judgeResults) : 0;
     const passThreshold = scenario.passThreshold ?? 1;
-    const passed = score >= passThreshold && judgeResults.every((judge) => !judge.required || judge.passed);
+    const passed = stopped === undefined && score >= passThreshold && judgeResults.every((judge) => !judge.required || judge.passed);
     const result: SimulationTurnResult = {
       id: ownField(turn, "id")!,
       input: ownField(turn, "input")!,
@@ -304,7 +304,7 @@ export class SimulationRunner {
       traceId: output.traceId,
       output,
       judgeSpecs,
-      judgeResults,
+      judgeResults, ...(stopped !== undefined ? { stopped } : {}),
       traceEvents,
       ...(ownField(turn, "metadata") !== undefined ? { metadata: ownField(turn, "metadata")! } : {})
     };
@@ -315,7 +315,7 @@ export class SimulationRunner {
         turnId: ownField(turn, "id")!,
         turnIndex: index,
         passed,
-        score,
+        score, ...(stopped !== undefined ? { stopped } : {}),
         judgeResults: judgeResults.map((judge) => ({
           id: judge.id,
           kind: judge.kind,
@@ -449,7 +449,7 @@ export function summarizeSimulationResult(result: SimulationResult): JsonObject 
     turns: result.turnResults.map((turn) => ({
       id: turn.id,
       passed: turn.passed,
-      score: turn.score,
+      score: turn.score, ...(turn.stopped !== undefined ? { stopped: turn.stopped } : {}),
       runId: turn.runId,
       traceId: turn.traceId,
       input: stringifyInput(turn.input),

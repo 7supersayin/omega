@@ -52,7 +52,7 @@ test("checkpoint 1: one invoice becomes checked JSON; the model is shown the sch
   assert.equal(view.system, INSTRUCTIONS + CONTRACT + JSON.stringify(invoiceOutput.schema), "the contract ends the prompt");
   assert.deepEqual(view.tools, [], "no tools are offered");
   assert.equal(lastUserText(view), readFileSync(join(DOCUMENTS, "acme-inv-2041.txt"), "utf8"));
-  assert.deepEqual(Object.keys(requests[0]!.body).sort(), ["input", "instructions", "model", "service_tier", "stream", "text"]);
+  assert.deepEqual(Object.keys(requests[0]!.body).sort(), ["input", "instructions", "model", "stream", "text"]);
   const format = (requests[0]!.body.text as { format: Record<string, unknown> }).format;
   assert.deepEqual([format.type, format.name, format.strict], ["json_schema", "invoice-extractor", true], "OpenAI's native format");
   const native = format.schema as { properties: Record<string, Record<string, unknown>> };
@@ -266,7 +266,7 @@ test("step 5: a file with no extraction scores every one of its fields as a miss
 });
 
 test("the stand-in model has no reply for a document it does not know", () => {
-  assert.throws(() => standIn({ wire: "responses", model: "gpt-4o-mini", stream: true, system: "", tools: [], messages: [{ role: "user", text: "Invoice X-1" }], toolResults: [] }),
+  assert.throws(() => standIn({ wire: "responses", model: "gpt-6-luna", stream: true, system: "", tools: [], messages: [{ role: "user", text: "Invoice X-1" }], toolResults: [] }),
     /no reply for: Invoice X-1/);
 });
 

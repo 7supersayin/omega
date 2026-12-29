@@ -755,7 +755,12 @@ class _RunRequest(TypedDict):
     input: Any
 
 class RunRequest(_RunRequest, total=False):
-    """A run request. On a thread, the entry is the thread's own."""
+    """A run request. On a thread, the entry is the thread's own.
+
+    ``userId`` is the user the run is for. Of a signed-in caller the server takes a name that the sign-in returns or that the
+    caller used before; another one is 403 ``forbidden``, unless the project allows it (``actsForUsers``). The same holds for
+    ``workspaceId``. For such a caller a ``sessionId`` other than the thread's stands for a session of that caller.
+    """
     entry: str
     preset: Optional[AssistantRef]
     metadata: JsonObject

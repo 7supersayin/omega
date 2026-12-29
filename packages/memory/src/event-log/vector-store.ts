@@ -47,7 +47,7 @@
  */
 
 import { existsSync, mkdirSync } from "node:fs";
-import { appendStoreFileSync, writeStoreFileSync } from "../store-file-write.js";
+import { appendStoreFileSync, writeStoreFileSync, type StoreDirectoryPin } from "../store-file-write.js"; import { pinEventLogDirectory, usePin } from "./persistence.js";
 import path from "node:path";
 
 import { sha256 } from "./hash-chain.js";
@@ -165,9 +165,9 @@ const COMPACTION_FLUSH_LINES = 512;
  * `JSON.stringify`/`JSON.parse`, so a cached vector is bit-identical to a recomputed one and recall
  * ranking cannot drift between a warm and a cold cache.
  */
-export function createMemoryVectorJsonlStore(options: MemoryVectorJsonlStoreOptions): MemoryVectorStore {
-  const filePath = options.filePath;
-  const doFsync = options.fsync ?? false;
+export function createMemoryVectorJsonlStore(options: MemoryVectorJsonlStoreOptions): MemoryVectorStore { return openVectorJsonlStore(options, pinEventLogDirectory(options.filePath)); }
+function openVectorJsonlStore(options: MemoryVectorJsonlStoreOptions, pin: StoreDirectoryPin | undefined): MemoryVectorStore { // `pin`: the directory the cache (or its log) was opened in; every read and write stays inside it
+  const filePath = options.filePath, doFsync = options.fsync ?? false;
   const maxEntries = options.maxEntries ?? DEFAULT_MAX_VECTOR_ENTRIES;
   let vectors: Map<string, number[]> | undefined;
   let directoryReady = false;
@@ -190,7 +190,7 @@ export function createMemoryVectorJsonlStore(options: MemoryVectorJsonlStoreOpti
   function loaded(): Map<string, number[]> {
     if (vectors === undefined) {
       try {
-        const parsed = existsSync(filePath) ? loadVectorFile(filePath, maxEntries) : undefined;
+        const parsed = existsSync(filePath) ? loadVectorFile(filePath, maxEntries, pin && usePin(pin)) : undefined;
         vectors = parsed?.vectors ?? new Map<string, number[]>();
         fileLines = parsed?.lines ?? 0;
       } catch (error) {
@@ -206,9 +206,9 @@ export function createMemoryVectorJsonlStore(options: MemoryVectorJsonlStoreOpti
   function append(line: string): void {
     if (!directoryReady) {
       mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-      directoryReady = true;
+      directoryReady = true; pin ??= pinEventLogDirectory(filePath); // a directory that could not be pinned when the cache was opened
     }
-    appendStoreFileSync(filePath, line, { mode: 0o600, sync: doFsync }); // no-follow open; refuses a link at the name or the parent directory
+    appendStoreFileSync(filePath, line, { mode: 0o600, sync: doFsync, pin: pin && usePin(pin) }); // no-follow open; refuses a link at the name or the parent directory
   }
 
   /**
@@ -231,7 +231,7 @@ export function createMemoryVectorJsonlStore(options: MemoryVectorJsonlStoreOpti
           }
         }
         if (buffer.length > 0) write(buffer);
-      }, { mode: 0o600, sync: doFsync });
+      }, { mode: 0o600, sync: doFsync, pin: pin && usePin(pin) });
       fileLines = cache.size;
     } catch (error) {
       disablePersistence("compact", error); // the helper removed its temp file
@@ -279,7 +279,7 @@ const VECTOR_CACHE_SUFFIX = ".vectors.jsonl";
  */
 export function resolveMemoryVectorCache(
   configured: MemoryVectorStore | false | undefined,
-  filePath: string | undefined
+  filePath: string | undefined, own?: StoreDirectoryPin
 ): MemoryVectorStore | undefined {
   if (configured === false) {
     return undefined;
@@ -287,7 +287,7 @@ export function resolveMemoryVectorCache(
   if (configured !== undefined) {
     return configured;
   }
-  return filePath === undefined ? undefined : createMemoryVectorJsonlStore({ filePath: `${filePath}${VECTOR_CACHE_SUFFIX}` });
+  return filePath === undefined ? undefined : openVectorJsonlStore({ filePath: `${filePath}${VECTOR_CACHE_SUFFIX}` }, own);
 }
 
 /**
@@ -296,27 +296,25 @@ export function resolveMemoryVectorCache(
  * written by an older, unbounded build is trimmed to its most recent entries on first load and
  * rewritten on the next put, which is how an oversized sidecar heals itself.
  */
-function loadVectorFile(filePath: string, maxEntries: number): { readonly vectors: Map<string, number[]>; readonly lines: number } {
+function loadVectorFile(filePath: string, maxEntries: number, own: StoreDirectoryPin | undefined): { readonly vectors: Map<string, number[]>; readonly lines: number } {
   const vectors = new Map<string, number[]>();
-  let raw: string;
-  try {
-    raw = readStoreFileNoFollowSync(filePath); // a link at the cache name is refused (an empty cache), not read through
-  } catch (error) {
-    // An unreadable cache is an empty cache; the read path recomputes. A file too large to read at
-    // all lands here too, which is why this must not throw.
-    void error;
-    return { vectors, lines: 0 };
-  }
   let lines = 0;
-  for (const line of raw.split("\n")) {
-    if (line.trim().length === 0) {
-      continue;
+  try {
+    for (const { bytes } of readStoreFileLinesSync(filePath, own)) { // a link at the cache name, or another directory at its path, is refused (an empty cache), not read
+      const line = bytes.toString("utf8");
+      if (line.trim().length === 0) {
+        continue;
+      }
+      lines += 1;
+      const entry = tryParseEntry(line);
+      if (entry !== undefined && !vectors.has(entry.key)) {
+        insertBounded(vectors, entry.key, entry.vector, maxEntries);
+      }
     }
-    lines += 1;
-    const entry = tryParseEntry(line);
-    if (entry !== undefined && !vectors.has(entry.key)) {
-      insertBounded(vectors, entry.key, entry.vector, maxEntries);
-    }
+  } catch (error) {
+    // An unreadable cache is an empty cache; the read path recomputes, which is why this must not throw.
+    void error;
+    return { vectors: new Map(), lines: 0 };
   }
   return { vectors, lines };
 }
@@ -346,4 +344,4 @@ function tryParseEntry(line: string): { readonly key: string; readonly vector: n
   }
   return { key, vector: numbers };
 }
-import { readStoreFileNoFollowSync } from "../store-file-read.js"; // R6 R5-P3: the cache read follows no link
+import { readStoreFileLinesSync } from "../store-file-read.js"; // R6 R5-P3: the cache read follows no link

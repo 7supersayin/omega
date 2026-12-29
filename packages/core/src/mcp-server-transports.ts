@@ -5,7 +5,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createInterface } from "node:readline";
+import { jsonLine, readLines } from "./json-lines.js";
 import type { McpSamplingHandler, McpToolServer } from "./mcp-server.js";
 import type { JsonObject, JsonValue } from "./types.js";
 
@@ -111,10 +111,10 @@ export function serveMcpStdio(server: McpToolServer, options: McpStdioServeOptio
   let supportsSampling = false, open = true, sequence = 0;
   const inFlight = new Map<string | number, AbortController>();
   const pending = new Set<Promise<void>>();
-  const lines = createInterface({ input, crlfDelay: Infinity });
+  const lines = readLines(input);
   let writable = true;
   const write = (message: JsonValue): void => {
-    if (writable) output.write(`${JSON.stringify(maskKnownSecretValuesInReply(message))}\n`); // fw121 r14: as the HTTP reply (fi-security 1743)
+    if (writable) output.write(jsonLine(maskKnownSecretValuesInReply(message))); // fw121 r14: as the HTTP reply (fi-security 1743)
   };
   output.on("error", () => {
     writable = false;
@@ -239,7 +239,7 @@ export async function serveMcpHttp(server: McpToolServer, options: McpHttpServeO
   const expected = ownField(options, "authToken") !== undefined ? Buffer.from(ownField(options, "authToken")!) : undefined;
 
   const answer = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    if (new URL(request.url ?? "/", "http://localhost").pathname !== endpoint) return plain(response, 404, "Not found.");
+    const url = URL.parse(request.url ?? "/", "http://localhost"); if (url?.pathname !== endpoint) return url === null ? plain(response, 400, "The address of the request cannot be read.") : plain(response, 404, "Not found.");
     const origin = request.headers.origin;
     if (origin !== undefined) {
       if (!origins.has(origin)) return plain(response, 403, "Origin not allowed.");
@@ -332,7 +332,7 @@ function json(response: ServerResponse, status: number, body: JsonValue): void {
 }
 
 function sameSecret(header: string | undefined, expected: Buffer): boolean {
-  const actual = Buffer.from(/^bearer[ \t]+(.*?)[ \t]*$/i.exec(header ?? "")?.[1] ?? ""); // the scheme in any case (RFC 6750)
+  const actual = Buffer.from(bearerToken(header ?? "")); // the scheme in any case (RFC 6750)
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
@@ -375,3 +375,12 @@ function maskKnownSecretValuesInReply(body: JsonValue): JsonValue {
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { knownSecretValuesNow, maskKnownSecretSpellingsInJson, secretValueSpellings } from "./provider-secret-mask.js";
+
+// The token a bearer `Authorization` header carries, without the spaces and tabs around it; "" when it carries none.
+// (At the end so that no cited line above moves.)
+function bearerToken(header: string): string {
+  const token = /^bearer[ \t]+(?![ \t])(.*)$/i.exec(header)?.[1] ?? "";
+  let end = token.length;
+  while (end > 0 && (token[end - 1] === " " || token[end - 1] === "\t")) end -= 1;
+  return token.slice(0, end);
+}

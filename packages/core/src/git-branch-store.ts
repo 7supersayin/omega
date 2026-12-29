@@ -15,7 +15,7 @@
  * dir to run a variant's evaluation in.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync } from "./own-programs.js";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { BranchStore, BranchVariant } from "./evolutionary-branch-population.js";
@@ -115,6 +115,8 @@ export function createGitBranchStore(options: GitBranchStoreOptions): GitBranchS
     async fork(parent: BranchVariant, childId: string, addedCapabilities: readonly string[]): Promise<string> {
       const childBranch = sanitizeBranch(childId);
       const parentBranch = sanitizeBranch(parent.branchRef);
+      // The child id names a checkout directory: it must stay under the worktree root before git touches it.
+      if (!isSafeRelativePath(childBranch)) throw new Error(`unsafe branch id: ${childId}`);
       const worktree = join(options.worktreeRoot, childBranch);
       // Fresh child branch off the parent, in its own worktree.
       try { git(options.repoDir, ["worktree", "remove", worktree, "--force"], timeout); } catch { /* none yet */ }

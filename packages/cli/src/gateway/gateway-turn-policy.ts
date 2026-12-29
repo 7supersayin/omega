@@ -5,7 +5,8 @@
  *   session is named after the platform and the chat (`gateway-telegram-<id>`) and passed to the chat
  *   controller as `--session`, so a restart in the same working directory resumes the conversation.
  *   `--session <id>` picks another saved session for the single operator's DM; `--new-session` starts
- *   fresh conversations for this run.
+ *   fresh conversations for this run. The gateway supplies one fresh id for that run so a rebuilt
+ *   runner keeps the same conversation.
  * - FAILURE TEXT. A failed turn's decorated error can carry the provider's raw message, which can
  *   name the model endpoint's URL. The chat gets the fixed headline only; the full text goes to the
  *   bot's terminal.
@@ -27,11 +28,15 @@ export function gatewaySessionId(platform: string, operatorId: string): string {
 
 /**
  * The args the chat controller runs with: the gateway's own args plus `--session <stable id>`,
- * unless they already name a `--session`; `--new-session` drops the stable id (and is not passed on).
+ * unless they already name a `--session`; `--new-session` drops the stable id unless the gateway gives
+ * it a per-run fresh id.
  */
-export function gatewayControllerArgs(args: readonly string[], stableSessionId: string): string[] {
+export function gatewayControllerArgs(args: readonly string[], stableSessionId: string, freshSessionId?: string): string[] {
   const own = args.filter((arg) => arg !== "--new-session");
-  if (own.length !== args.length || own.includes("--session")) return own;
+  if (own.includes("--session")) return own;
+  if (own.length !== args.length) {
+    return freshSessionId === undefined ? own : [...own, "--session", freshSessionId];
+  }
   return [...own, "--session", stableSessionId];
 }
 
@@ -78,6 +83,11 @@ export function gatewaySenderArgs(
 
 const cleanId = (value: string): string => value.replace(/[^A-Za-z0-9_-]/gu, "_");
 
+/** A session id that is fresh for one gateway process but stable across that process's runner rebuilds. */
+export function gatewayFreshSessionId(stableSessionId: string, runNonce: string): string {
+  return `${stableSessionId}-run-${cleanId(runNonce)}`;
+}
+
 /** The memory project of one sender when the bot admits more than one user: `<project>-<platform>-user-<id>`. */
 export function gatewaySenderProjectId(project: string, platform: string, userId: string): string {
   return `${project}-${cleanId(platform)}-user-${cleanId(userId)}`;
@@ -120,14 +130,14 @@ export function gatewayStoreRootInside(workspaceRoot: string, env: NodeJS.Proces
   return outside ? undefined : root;
 }
 
-/** Creates one sender's directory and every directory from `<home>/gateway` down as 0700, tightening any that is looser. */
+/** Creates one sender's directory and every directory from `<home>/gateway` down as 0700, tightening any looser one that is Omega's (mayClose). */
 export function ensureGatewaySenderDir(dir: string, home: string): void {
   const root = path.join(home, "gateway");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const made = mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (process.platform === "win32") return;
   let current = dir;
   for (;;) {
-    chmodSync(current, 0o700);
+    if (current !== root || mayClose(root, made)) chmodSync(current, 0o700);
     if (current === root || path.dirname(current) === current) break;
     current = path.dirname(current);
   }
@@ -151,3 +161,6 @@ export function chatReplyForFailedTurn(reply: string): { readonly chat: string; 
   const hasDetails = lines.some((line) => line.startsWith("details: ") && line.slice("details: ".length).trim().length > 0);
   return { chat: hasDetails ? `${headline} ${TERMINAL_NOTE}` : headline, log: reply };
 }
+
+// Imports are hoisted; this one sits last so the lines above keep the numbers the docs cite.
+import { mayClose } from "../chat/omega-dir.js";

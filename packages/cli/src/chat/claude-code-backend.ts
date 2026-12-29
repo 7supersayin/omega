@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { execFile, personsEnvironment, spawnForPerson as spawn, type ChildProcess, type SpawnOptions } from "../own-programs.js";
 import { createHash } from "node:crypto";
 import type {
   ContentPart,
@@ -24,10 +24,23 @@ import { ownField, regExpTest } from "../own-fields.js";
 import { CLAUDE_CODE_AUTH_FAILED_PREFIX, CLAUDE_CODE_EXITED_PREFIX, CLAUDE_CODE_SIGNALLED_PREFIX } from "./claude-code-turn-error.js";
 import { declareRouteBilling } from "../providers/resolve-selection.js";
 import {
+  checkedClaudeCodeEnv,
+  checkedClaudeCodeModel,
+  checkedClaudeCodeModelError,
+  startedModelNotice,
+  untypedClaudeCodeModel,
+} from "./claude-code-checked-model.js";
+import {
   checkManagedLoginPolicy,
   checkManagedModelPolicy,
   loadManagedSettings,
 } from "./managed-settings.js";
+import {
+  CLAUDE_CODE_NO_TOOLS_NOTE,
+  stripToolMarkup,
+  ToolMarkupFilter,
+} from "./claude-code-tool-markup.js";
+import { isSettledResultsRow } from "./settled-lane-results.js";
 
 /**
  * `--backend claude-code` — streaming chat powered by the user's own, unmodified local Claude Code
@@ -51,13 +64,6 @@ export const CLAUDE_CODE_BACKEND = "claude-code" as const;
 
 /** Default model for `--backend claude-code` (matches Anthropic's current flagship). */
 export const CLAUDE_CODE_DEFAULT_MODEL = "claude-opus-5-5";
-
-/** Leads every chat turn's system prompt: chat turns run Claude Code with `--tools ""`. */
-export const CLAUDE_CODE_NO_TOOLS_NOTE = [
-  "This chat runs Claude Code with no tools: you cannot read files, run commands, search, or call any tool, and no tool result will come back.",
-  "Ignore any instruction below about tools or tool names, and answer from the conversation in plain text.",
-  "If the request needs files read or commands run, say so in one sentence and suggest `omega code-worker chat --provider claude-code`.",
-].join(" ");
 
 /** Environment variables stripped from every `claude` child process launched by chat/auth. */
 export const CLAUDE_CODE_CHAT_REMOVED_ENV = [
@@ -217,7 +223,7 @@ function defaultExecClaudeCommand(
       binary,
       [...args],
       {
-        env: options.env,
+        env: personsEnvironment(options.env),
         timeout: options.timeoutMs,
         maxBuffer: 256 * 1024,
         windowsHide: true,
@@ -345,7 +351,7 @@ function defaultSpawnClaudeLogin(
     let child: ChildProcess;
     try {
       child = spawn(binary, [...args], {
-        env: options.env,
+        env: personsEnvironment(options.env),
         stdio: "inherit",
         windowsHide: false,
       });
@@ -623,7 +629,10 @@ export function buildClaudeCodeTurnPrompt(
 } {
   const systemParts: string[] = [];
   const nonSystem: Message[] = [];
+  // The results of background tasks stand in one turn only. Without a hash they do not make the next one a new talk.
   const nonSystemHashes: string[] = [];
+  /** Where the message behind each hashed one stands. */
+  const behind: number[] = [];
   for (const msg of messages) {
     const text = serializeContent(msg.content).trim();
     // Developer rows are harness steering (the goal anchor), so they go with the system prompt.
@@ -631,7 +640,9 @@ export function buildClaudeCodeTurnPrompt(
       if (text.length > 0) systemParts.push(text);
     } else {
       nonSystem.push(msg);
+      if (isSettledResultsRow(msg)) continue;
       nonSystemHashes.push(hashTurnMessage(msg.role, msg.name, text));
+      behind.push(nonSystem.length);
     }
   }
 
@@ -648,9 +659,9 @@ export function buildClaudeCodeTurnPrompt(
     if (
       resumeStartIndex !== undefined &&
       resumeStartIndex >= 0 &&
-      resumeStartIndex <= nonSystem.length
+      resumeStartIndex <= behind.length
     ) {
-      startIdx = resumeStartIndex;
+      startIdx = resumeStartIndex === 0 ? 0 : behind[resumeStartIndex - 1]!;
     } else {
       startIdx = nonSystem.length;
       for (let i = nonSystem.length - 1; i >= 0; i -= 1) {
@@ -721,6 +732,8 @@ export type ClaudeCodeSpawnFn = (
 export interface CreateClaudeCodeChatProviderOptions extends ClaudeCodePermissionOptions {
   readonly claudePath: string;
   readonly model: string;
+  /** The model `claude` is started on when it is not `model` itself: its full name, under managed model rules. */
+  readonly startModel?: string;
   readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
   readonly totalTimeoutMs?: number;
@@ -753,6 +766,7 @@ export function createClaudeCodeChatProvider(
       `Invalid Claude Code model "${model.slice(0, 64)}": model names must start with an alphanumeric character and contain no whitespace or leading dashes.`,
     );
   }
+  const startModel = options.startModel ?? model;
   const permissionMode: ClaudeCodePermissionMode =
     options.permissionMode ?? CLAUDE_CODE_DEFAULT_PERMISSION_MODE;
   const permissionProblem = claudeCodePermissionModeProblem({
@@ -848,9 +862,9 @@ export function createClaudeCodeChatProvider(
       "--setting-sources",
       "",
       "--model",
-      model,
+      startModel,
       ...(canResume && resumeSessionId !== undefined ? ["--resume", resumeSessionId] : []),
-      `--append-system-prompt=${built.systemPrompt !== undefined ? `${CLAUDE_CODE_NO_TOOLS_NOTE}\n\n${built.systemPrompt}` : CLAUDE_CODE_NO_TOOLS_NOTE}`,
+      `--append-system-prompt=${built.systemPrompt !== undefined ? `${built.systemPrompt}\n\n` : ""}${CLAUDE_CODE_NO_TOOLS_NOTE}`,
     ];
 
     const child = spawnFn(options.claudePath, args, {
@@ -878,6 +892,7 @@ export function createClaudeCodeChatProvider(
     let sawStreamDelta = false;
     let needsBlockSeparator = false;
     let assistantFallbackText = "";
+    const toolMarkup = new ToolMarkupFilter();
     let resultEvent: Extract<ParsedClaudeCodeStreamEvent, { readonly kind: "result" }> | undefined;
     let turnSessionId = canResume ? resumeSessionId : undefined;
     let aborted = false;
@@ -944,8 +959,11 @@ export function createClaudeCodeChatProvider(
       }
       if (parsed.kind === "text_delta") {
         sawStreamDelta = true;
-        const chunkText = needsBlockSeparator ? `\n\n${parsed.text}` : parsed.text;
+        const chunkText = toolMarkup.push(
+          needsBlockSeparator ? `\n\n${parsed.text}` : parsed.text,
+        );
         needsBlockSeparator = false;
+        if (chunkText.length === 0) return;
         if (streamedText.length < MAX_ACCUMULATED_TEXT_CHARS) {
           streamedText += chunkText.slice(0, MAX_ACCUMULATED_TEXT_CHARS - streamedText.length);
         }
@@ -1068,28 +1086,40 @@ export function createClaudeCodeChatProvider(
           resultEvent?.isError === true || (exitCode !== 0 && exitCode !== null) || signal !== null;
         if (failed) {
           sessions.delete(agentId);
+          const reason = formatClaudeTurnError({
+            exitCode,
+            signal,
+            ...(resultEvent?.resultText !== undefined
+              ? { resultText: resultEvent.resultText }
+              : {}),
+            ...(resultEvent?.errors !== undefined ? { errors: resultEvent.errors } : {}),
+            stderrTail,
+          });
           enqueue({
             __done: true,
-            error: new Error(
-              formatClaudeTurnError({
-                exitCode,
-                signal,
-                ...(resultEvent?.resultText !== undefined
-                  ? { resultText: resultEvent.resultText }
-                  : {}),
-                ...(resultEvent?.errors !== undefined ? { errors: resultEvent.errors } : {}),
-                stderrTail,
-              }),
-            ),
+            error: new Error(checkedClaudeCodeModelError(model, startModel, reason)),
           });
           return;
         }
 
+        if (sawStreamDelta) {
+          const tail = toolMarkup.flush();
+          if (tail.length > 0) {
+            if (streamedText.length < MAX_ACCUMULATED_TEXT_CHARS) {
+                streamedText += tail.slice(0, MAX_ACCUMULATED_TEXT_CHARS - streamedText.length);
+            }
+            enqueue({
+              kind: "model.stream.delta",
+              content: tail,
+              metadata: { source: "claude-code.stream", providerId },
+            });
+          }
+        }
         const finalText = sawStreamDelta
           ? streamedText
-          : assistantFallbackText.length > 0
-            ? assistantFallbackText
-            : (resultEvent?.resultText ?? "");
+          : stripToolMarkup(
+              assistantFallbackText.length > 0 ? assistantFallbackText : (resultEvent?.resultText ?? ""),
+            );
 
         if (resultEvent === undefined && !sawStreamDelta && finalText.length === 0) {
           sessions.delete(agentId);
@@ -1200,11 +1230,15 @@ export type ClaudeCodeChatBackendResolution =
       readonly provider: ModelProvider;
       readonly model: string;
       readonly binaryPath: string;
+      /** The line to show when managed model rules made Omega choose the model. */
+      readonly notice?: string;
     }
   | { readonly ok: false; readonly reason: string };
 
 export interface ResolveClaudeCodeChatBackendOptions extends ClaudeCodePermissionOptions {
   readonly model?: string;
+  /** `model` comes from a settings file and nobody typed it for this start. */
+  readonly savedModel?: boolean;
   readonly env: NodeJS.ProcessEnv;
   readonly cwd?: string;
   readonly explicitPath?: string;
@@ -1244,11 +1278,12 @@ export async function resolveClaudeCodeChatBackend(
     return { ok: false, reason: permissionProblem };
   }
 
-  const model = options.model?.trim() || CLAUDE_CODE_DEFAULT_MODEL;
-  if (!isValidClaudeModel(model)) {
+  const asked = options.model?.trim() || undefined;
+  const wanted = asked ?? CLAUDE_CODE_DEFAULT_MODEL;
+  if (!isValidClaudeModel(wanted)) {
     return {
       ok: false,
-      reason: `Invalid Claude Code model "${model.slice(0, 64)}": model names must start with an alphanumeric character and contain no whitespace or leading dashes.`,
+      reason: `Invalid Claude Code model "${wanted.slice(0, 64)}": model names must start with an alphanumeric character and contain no whitespace or leading dashes.`,
     };
   }
   const loadedManaged = loadManagedSettings(env);
@@ -1267,15 +1302,29 @@ export async function resolveClaudeCodeChatBackend(
   if (!managedLogin.allowed) {
     return { ok: false, reason: `Blocked by managed settings: ${managedLogin.reason}` };
   }
-  const managedModel = checkManagedModelPolicy(loadedManaged.settings, model, "anthropic");
+  const chosen =
+    asked !== undefined && options.savedModel !== true
+      ? { ok: true as const, model: asked }
+      : untypedClaudeCodeModel(loadedManaged.settings, CLAUDE_CODE_DEFAULT_MODEL, env, asked);
+  if (!chosen.ok) {
+    return { ok: false, reason: `Blocked by managed settings: ${chosen.reason}` };
+  }
+  const { model } = chosen;
+  const why = "why" in chosen ? chosen.why : undefined;
+  const managedModel = checkManagedModelPolicy(loadedManaged.settings, model, CLAUDE_CODE_BACKEND);
   if (!managedModel.allowed) {
     return { ok: false, reason: `Blocked by managed settings: ${managedModel.reason}` };
+  }
+  const checked = checkedClaudeCodeModel(loadedManaged.settings, model, env);
+  if (!checked.ok) {
+    return { ok: false, reason: `Blocked by managed settings: ${checked.reason}` };
   }
   const provider = createClaudeCodeChatProvider({
     claudePath: found.path,
     model,
+    startModel: checked.model,
     cwd: options.cwd ?? process.cwd(),
-    env,
+    env: checkedClaudeCodeEnv(loadedManaged.settings, checked.model, env),
     permissionMode: rawPermission,
     ...(options.allowAcceptEdits !== undefined
       ? { allowAcceptEdits: options.allowAcceptEdits }
@@ -1287,7 +1336,7 @@ export async function resolveClaudeCodeChatBackend(
     ...(options.spawnImpl !== undefined ? { spawnImpl: options.spawnImpl } : {}),
   });
 
-  return { ok: true, provider, model, binaryPath: found.path };
+  return { ok: true, provider, model, binaryPath: found.path, ...(why !== undefined ? { notice: startedModelNotice(checked.model, why) } : {}) };
 }
 
 /** Synchronous binary-only check (no subprocess) for cheap startup hints. */

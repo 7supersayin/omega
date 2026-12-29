@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertClean, check, fence, found, tree } from "./_fixture.mjs";
-import { modelIdsIn } from "./model-ids.mjs";
+import { modelIdsIn, olderReleaseLines } from "./model-ids.mjs";
 
 const PAGE = "docs/public-docs/how-to/retry.md";
 const add = (lines) => (page) => `${page}\n${lines.join("\n")}\n`;
 
-test("model-ids: the clean fixture passes (openai:gpt-4o-mini is in models.ts)", (t) => {
+test("model-ids: the clean fixture passes (openai:gpt-6-luna is in models.ts)", (t) => {
   assertClean(t, "model-ids");
 });
 
@@ -47,6 +47,51 @@ test("model-ids: a generated fields table's Type and Default cells come from the
   ]);
 });
 
+test("model-ids: the changelog keeps the model names of older versions; the current one and what is unreleased are checked", (t) => {
+  const changelog = [
+    "# Changelog",
+    "",
+    "`gpt-9-top` above every section.",
+    "",
+    "## v1.9.1 (2026-12-23)",
+    "",
+    "`gpt-9-moved-up`, an older version above the newest.",
+    "",
+    "## Unreleased",
+    "",
+    "`gpt-9-unreleased`",
+    "",
+    "## v1.10.0 (2026-12-24)",
+    "",
+    "`gpt-9-current`",
+    "",
+    "## v1.9.4 (2026-12-24)",
+    "",
+    "### Fixed",
+    "",
+    "`gpt-9-older`",
+    "",
+    "## v1.9.4-rc.1 (2026-12-24)",
+    "",
+    "`gpt-9-candidate`",
+    ""
+  ].join("\n");
+  const unlisted = (files) => found(check(tree(t, files), ["--only", "model-ids"]), "model-ids").map(([file, , id]) => `${file} ${id}`);
+  const always = ["gpt-9-candidate", "gpt-9-current", "gpt-9-top", "gpt-9-unreleased"];
+  const inChangelog = (ids) => ids.map((id) => `CHANGELOG.md ${id}`);
+  assert.deepEqual(unlisted({ "CHANGELOG.md": changelog, "package.json": '{"version":"1.10.0"}' }).sort(), inChangelog(always));
+  // The same text while 1.9.4 is the current version: its own section and the newer one are checked.
+  assert.deepEqual(unlisted({ "CHANGELOG.md": changelog, "package.json": '{"version":"1.9.4"}' }).sort(), inChangelog([...always, "gpt-9-older"].sort()));
+  // Another page with the same headings is checked as a whole.
+  assert.deepEqual(unlisted({ [PAGE]: add(["## v1.9.4 (2026-12-24)", "", "`gpt-9-older`"]), "package.json": '{"version":"1.10.0"}' }), [`${PAGE} gpt-9-older`]);
+});
+
+test("model-ids: without a plain version in the root package.json no section counts as older", () => {
+  const lines = ["## v1.8.0", "text", "```", "## Unreleased", "```", "more"];
+  assert.deepEqual(olderReleaseLines(lines, "1.9.0", [false, false, true, true, true, false]), [true, true, true, true, true, true]);
+  for (const current of ["", "undefined", "1.9", "1.9.0-rc.1"]) assert.ok(olderReleaseLines(lines, current).every((older) => !older), current);
+});
+
 test("model-ids: the id patterns", () => {
   assert.deepEqual(modelIdsIn("vertex:gemini-3.5-flash and openrouter:qwen/qwen3-coder then claude-opus-4-8, grok-2-latest, text-embedding-004"), [
     "vertex:gemini-3.5-flash",
@@ -56,4 +101,8 @@ test("model-ids: the id patterns", () => {
     "text-embedding-004"
   ]);
   assert.deepEqual(modelIdsIn("/opt/cache/claude-501 and my-gpt-4o-wrapper and google: a label"), []);
+  // Patterns name a family, not a model id; the id beside them still counts.
+  assert.deepEqual(modelIdsIn("`openrouter:anthropic/*` and `openrouter:google/gemini*` but not openrouter:qwen/qwen3-coder"), [
+    "openrouter:qwen/qwen3-coder"
+  ]);
 });

@@ -89,7 +89,7 @@ type AppFieldType = "text" | "textarea" | "number" | "date" | "checkbox" | "sele
 export const appGenerator: DeliverableGenerator<AppSpec>;
 
 // @public (undocumented)
-interface AppSpec {
+interface AppSpec extends DeliverableFacts {
     // (undocumented)
     readonly entity: AppEntity;
     // (undocumented)
@@ -317,7 +317,7 @@ export interface AudioPort {
 }
 
 // @public (undocumented)
-interface AudioSpec {
+interface AudioSpec extends DeliverableFacts {
     // (undocumented)
     readonly brief: string;
     readonly clip?: {
@@ -506,7 +506,7 @@ interface DeckSlide {
 type DeckSlideLayout = "title" | "section" | "statement" | "bullets" | "two-column" | "metrics" | "roadmap" | "closing";
 
 // @public
-interface DeckSpec {
+interface DeckSpec extends DeliverableFacts {
     // (undocumented)
     readonly metadata?: DeckSpecMetadata;
     // (undocumented)
@@ -634,7 +634,6 @@ export interface DeliverableComparisonVersion {
 export interface DeliverableCreateRequest {
     // (undocumented)
     readonly kind: DeliverableKind;
-    // (undocumented)
     readonly options?: Record<string, unknown>;
     readonly parentId?: string;
     readonly prompt?: string;
@@ -713,6 +712,19 @@ export interface DeliverableExport {
     readonly filename: string;
     // (undocumented)
     readonly mime: string;
+}
+
+// @public
+export interface DeliverableFacts {
+    readonly example?: boolean;
+    readonly leftOut?: readonly string[];
+    readonly missing?: readonly string[];
+}
+
+// @public
+export interface DeliverableFactsInput {
+    readonly example?: boolean;
+    readonly source?: string;
 }
 
 // @public
@@ -820,6 +832,9 @@ export interface DeliverableMeta {
 }
 
 // @public
+export function deliverableNotes(spec: unknown): string[];
+
+// @public
 export interface DeliverableRegisterOptions {
     readonly replace?: boolean;
 }
@@ -918,7 +933,7 @@ interface DesignImage {
 }
 
 // @public (undocumented)
-interface DesignSpec {
+interface DesignSpec extends DeliverableFacts {
     readonly assetPrompts: readonly {
         readonly prompt: string;
         readonly caption?: string;
@@ -1027,7 +1042,7 @@ interface DocQuoteBlock {
 }
 
 // @public
-interface DocSpec {
+interface DocSpec extends DeliverableFacts {
     // (undocumented)
     readonly blocks: readonly DocBlock[];
     // (undocumented)
@@ -1193,7 +1208,7 @@ interface ImageProvider {
 }
 
 // @public (undocumented)
-interface ImageSpec {
+interface ImageSpec extends DeliverableFacts {
     readonly alt: string;
     // (undocumented)
     readonly aspectRatio?: string;
@@ -1320,6 +1335,8 @@ type ModelCapabilitySource =
 | "builtin"
 /** models.dev ingest */
 | "catalog"
+/** context and output limits reported by the active provider account or server */
+| "provider"
 /** transport-wide default constraint */
 | "transport"
 /** endpoint constraint declared in-repo (a route forbids it) */
@@ -1678,7 +1695,7 @@ interface ResearchSource {
 }
 
 // @public
-interface ResearchSpec {
+interface ResearchSpec extends DeliverableFacts {
     // (undocumented)
     readonly metadata?: ResearchSpecMetadata;
     readonly question: string;
@@ -1712,10 +1729,15 @@ interface RuntimeContext {
 }
 
 // @public
+type SandboxOutputEncoding = "utf8" | "cp437" | "cp850" | "windows-1252";
+
+// @public
 interface SandboxPolicy {
     readonly commandAllowlist?: string[];
     readonly commandDenylist?: string[];
     readonly containerWorkspaceRoot?: string;
+    readonly dockerNetwork?: string;
+    readonly dockerSocket?: "host";
     readonly egressAllowlist?: readonly string[];
     readonly env?: Record<string, string>;
     readonly image?: string;
@@ -1723,10 +1745,12 @@ interface SandboxPolicy {
     readonly maxOutputBytes?: number;
     readonly mode: "none" | "local" | "docker" | "remote";
     readonly network?: "none" | "egress" | "full";
+    readonly outputEncoding?: SandboxOutputEncoding;
     readonly provider?: string;
     readonly root?: string;
     readonly secretEnv?: string[];
     readonly timeoutMs?: number;
+    readonly trustedCommandLines?: string[];
 }
 
 // @public
@@ -1783,7 +1807,7 @@ type SheetColumnType = "text" | "number" | "currency" | "percent" | "date" | "fo
 export const sheetGenerator: DeliverableGenerator<SheetSpec>;
 
 // @public
-interface SheetSpec {
+interface SheetSpec extends DeliverableFacts {
     // (undocumented)
     readonly metadata?: SheetSpecMetadata;
     // (undocumented)
@@ -1961,7 +1985,7 @@ type SitePalettePreset = "aurora" | "sunset" | "forest" | "mono" | "grape" | "sl
 type SiteSection = SiteHeroSection | SiteFeaturesSection | SiteCtaSection | SiteGallerySection | SiteTextSection | SiteFooterSection;
 
 // @public
-interface SiteSpec {
+interface SiteSpec extends DeliverableFacts {
     // (undocumented)
     readonly metadata?: SiteSpecMetadata;
     readonly name: string;
@@ -2044,6 +2068,9 @@ interface ToolCallDelta {
 }
 
 // @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
+// @public
 type ToolFormat = {
     readonly type: "text";
 } | {
@@ -2061,6 +2088,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)
@@ -2131,7 +2160,7 @@ interface VideoShot {
 }
 
 // @public (undocumented)
-interface VideoSpec {
+interface VideoSpec extends DeliverableFacts {
     // (undocumented)
     readonly brief: string;
     readonly clip?: {
@@ -2239,7 +2268,7 @@ interface VizSeries {
 }
 
 // @public
-interface VizSpec {
+interface VizSpec extends DeliverableFacts {
     // (undocumented)
     readonly charts: readonly VizChart[];
     // (undocumented)

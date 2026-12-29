@@ -29,7 +29,7 @@ memory mem_1 stored (workspace) source=user gate=admitted at=<time>
 
 <details><summary>Source</summary>
 
-`packages/cli/src/memory-command.ts:2152-2158`.
+`packages/cli/src/memory-command.ts:2163-2169`.
 
 </details>
 
@@ -74,7 +74,7 @@ export async function main(file: string) {
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:11178-11185`.
+`packages/memory/src/stores/memory.ts:10215-10222`.
 
 </details>
 
@@ -172,7 +172,7 @@ search: 0 records; list: 1 record
 
 <details><summary>Source</summary>
 
-`search()` keeps only the records the admission gate admits (`packages/memory/src/stores/memory.ts:3530`), and the gate refuses a tenant-scoped record to a query without its id (`packages/memory/src/stores/memory.ts:12944-12950`); `list()` without an `identity` filters by scope only in a `"single-org"` store (`packages/memory/src/stores/memory-tenant-gate.ts:217-223`).
+`search()` keeps only the records the admission gate admits (`packages/memory/src/stores/memory.ts:2567`), and the gate refuses a tenant-scoped record to a query without its id (`packages/memory/src/stores/memory.ts:11981-11987`); `list()` without an `identity` filters by scope only in a `"single-org"` store (`packages/memory/src/stores/memory-tenant-gate.ts:217-223`).
 
 </details>
 
@@ -289,7 +289,7 @@ MemoryQueryValidationError: A memory query needs `text` as a string (got nothing
 
 <details><summary>Source</summary>
 
-`assertMemoryQuery` (`packages/memory/src/stores/memory-store-guards.ts:23-43`), called by `admittedMemoryRecords` (`packages/memory/src/stores/memory.ts:11736-11742`) and by `searchMemoryRecords` through `searchMemoryRecordsWithSidecars` (`packages/memory/src/stores/memory.ts:11804-11814`, `packages/memory/src/stores/memory.ts:11823`).
+`assertMemoryQuery` (`packages/memory/src/stores/memory-store-guards.ts:23-43`), called by `admittedMemoryRecords` (`packages/memory/src/stores/memory.ts:10773-10779`) and by `searchMemoryRecords` through `searchMemoryRecordsWithSidecars` (`packages/memory/src/stores/memory.ts:10841-10851`, `packages/memory/src/stores/memory.ts:10860`).
 
 </details>
 
@@ -391,7 +391,30 @@ Then restore from a bundle cut before the break.
 
 <details><summary>Source</summary>
 
-`packages/memory/src/event-log/hash-chain.ts:38-58` and the quarantine (`packages/memory/src/event-log/persistence.ts:162-172`).
+`packages/memory/src/event-log/hash-chain.ts:38-58` and the quarantine (`packages/memory/src/event-log/persistence.ts:159-172`).
+
+</details>
+
+## `The memory event log file could not be opened (<code>). No event was written.`
+
+**What you see** (not re-run by CI: it needs a file the process may not read, or a log larger than its memory):
+
+```text
+The memory event log file could not be opened (EACCES). No event was written. Omega may not use this file or its folder: check who owns them, then try again.
+The memory event log is too large for the memory this process may use (1072 MB): an open log takes about twice the size of its file. Nothing was changed. Give the process more, for example NODE_OPTIONS=--max-old-space-size=2144, and start it again.
+```
+
+Older versions say `could not be opened (UNKNOWN)` for a log larger than about 512 MB. On Node 24.13.1, 25.5 and later they open a larger one when it is valid UTF-8 with fewer than about 512 million letters.
+
+**Why.** The code is the one the system gave. In the second case the events do not fit in the memory limit of the process. The open changed nothing in the log.
+
+**Fix.** Do what the message says. The machine or container needs that much memory too. For `UNKNOWN` with such a large file, update Omega: the file needs no change.
+
+**Related:** [Where events live](../../memory/event-log.md#where-events-live-filepath-and-eventstore) · [When verification fails](../../deploy/memory-operations-recovery.md#when-verification-fails)
+
+<details><summary>Source</summary>
+
+`packages/memory/src/event-log/persistence.ts:446-462` and the memory check (`packages/memory/src/event-log/persistence.ts:614-648`).
 
 </details>
 
@@ -539,7 +562,7 @@ export async function main(harness: HarnessHandle) {
 
 <details><summary>Source</summary>
 
-The store options (`packages/memory/src/stores/memory.ts:312-390`); the leg constant (`packages/memory/src/memory-embedding-default.ts:26-29`, `packages/memory/src/memory-embedding-default.ts:73`); the retention class and decay (`packages/memory/src/temporal/envelope.ts:255-258`, `packages/memory/src/temporal/usage-decay.ts:65-79`); the query limit (`packages/memory/src/types.ts:1112-1117`, `packages/memory/src/stores/memory.ts:711`); graph visibility, required on every expansion (`packages/memory/src/graph/types.ts:389-392`, passed by `packages/memory/src/memory-graph-recall.ts:215-219` and `packages/memory/src/read/recall.ts:266-271`); fusion (`packages/memory/src/rank/fusion.ts:299-307`); the envelope input (`packages/memory/src/temporal/envelope.ts:76`, `packages/memory/src/temporal/envelope.ts:310-316`); grader provenance (`packages/memory/src/eval/types.ts:320-323`); the queue result (`packages/memory/src/memory-promotion-queue.ts:151-154`); tie options (`packages/memory/src/rank/resolution.ts:111-120`); the BM25 index (`packages/memory/src/lexical/bm25.ts:160-163`); the graph index (`packages/memory/src/graph/graph.ts:91`); cascade and ingest results (`packages/memory/src/extract/cascade.ts:290`, `packages/memory/src/ingest/types.ts:291`).
+The store options (`packages/memory/src/stores/memory.ts:364-442`); the leg constant (`packages/memory/src/memory-embedding-default.ts:26-29`, `packages/memory/src/memory-embedding-default.ts:73`); the retention class and decay (`packages/memory/src/temporal/envelope.ts:255-258`, `packages/memory/src/temporal/usage-decay.ts:65-79`); the query limit (`packages/memory/src/types.ts:1112-1117`, `packages/memory/src/stores/memory.ts:763`); graph visibility, required on every expansion (`packages/memory/src/graph/types.ts:389-392`, passed by `packages/memory/src/memory-graph-recall.ts:215-219` and `packages/memory/src/read/recall.ts:266-271`); fusion (`packages/memory/src/rank/fusion.ts:299-307`); the envelope input (`packages/memory/src/temporal/envelope.ts:76`, `packages/memory/src/temporal/envelope.ts:310-316`); grader provenance (`packages/memory/src/eval/types.ts:320-323`); the queue result (`packages/memory/src/memory-promotion-queue.ts:151-154`); tie options (`packages/memory/src/rank/resolution.ts:111-120`); the BM25 index (`packages/memory/src/lexical/bm25.ts:160-163`); the graph index (`packages/memory/src/graph/graph.ts:91`); cascade and ingest results (`packages/memory/src/extract/cascade.ts:290`, `packages/memory/src/ingest/types.ts:291`).
 
 </details>
 

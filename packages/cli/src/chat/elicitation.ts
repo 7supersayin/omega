@@ -1,6 +1,7 @@
 import path from "node:path";
+import { OwnPermissionStore } from "../own-permission-grants.js";
+import { resolveChatStateDirectory } from "./state-directory.js";
 import {
-  FilePermissionStore,
   createId,
   nowIso,
   type JsonObject,
@@ -73,6 +74,8 @@ export interface RawElicitationRequest {
   readonly requestedSchema?: unknown;
   /** Optional explicit id (else one is minted); lets the producer correlate its call. */
   readonly id?: string;
+  /** Cancels the pending form when the MCP tool call is interrupted or the client closes. */
+  readonly signal?: AbortSignal;
 }
 
 export type ElicitationContentValue = string | number | boolean;
@@ -216,13 +219,13 @@ export const acceptElicitation = (content: ElicitationContent): ElicitationResul
 export const declineElicitation = (): ElicitationResult => ({ action: "decline" });
 export const cancelElicitation = (): ElicitationResult => ({ action: "cancel" });
 /** The security kernel's queue file for `workspaceRoot` (same path `omega permissions` uses by default). */
-export function elicitationStorePath(workspaceRoot: string): string {
-  return path.join(workspaceRoot, ".omega", "tool-permissions.json");
+export function elicitationStorePath(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(resolveChatStateDirectory(workspaceRoot, env), "tool-permissions.json");
 }
 
-/** A `FilePermissionStore` bound to the queue file for `workspaceRoot`. */
-export function openElicitationQueue(workspaceRoot: string): PermissionStore {
-  return new FilePermissionStore(elicitationStorePath(workspaceRoot));
+/** The permission store of the queue file for `workspaceRoot`: an approval in the file counts only when it was given here. */
+export function openElicitationQueue(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): PermissionStore {
+  return new OwnPermissionStore(elicitationStorePath(workspaceRoot, env), env);
 }
 
 /** The schema (never values) recorded in the queue so a watcher can see what was asked. */
@@ -271,9 +274,9 @@ export function buildElicitationRecord(request: ElicitationRequest, sessionId: s
  * `omega permissions approve` (else fail-closed decline — never fabricated content).
  */
 export function decisionToElicitationResult(request: ElicitationRequest, record: PermissionRequestRecord): ElicitationResult | undefined {
-  if (record.status === "pending") return undefined;
   if (record.status === "rejected") return declineElicitation();
   if (record.status === "expired") return cancelElicitation();
+  if (record.status !== "approved") return undefined; // pending, or a word that no decision writes: the file is in the project
   const validation = validateElicitationValues(request.fields, {});
   return validation.ok ? acceptElicitation(validation.content) : declineElicitation();
 }
@@ -293,6 +296,8 @@ export interface ElicitationControllerDeps {
   readonly sessionId: () => string;
   /** Emit a system-message receipt line (the live controller wires `handlers.onMessage`). */
   readonly emitReceipt: (line: string) => void;
+  /** Look this often for an answer from outside the chat, while a server waits for one. Never by default. */
+  readonly pollEveryMs?: number;
 }
 
 /** Push a newly-opened elicitation to the TUI form surface (undefined ⇒ headless / no form). */
@@ -308,6 +313,8 @@ export interface TuiElicitationController {
   resolveElicitation(id: string, result: ElicitationResult): void;
   /** Drain out-of-band queue decisions into still-blocked in-process waiters. */
   pollElicitations(): Promise<void>;
+  /** The chat ends: look no more. */
+  stopPolling(): void;
   /** Open elicitations awaiting an answer (surface replay / tests). */
   pendingElicitations(): readonly ElicitationRequest[];
 }
@@ -321,11 +328,23 @@ interface PendingElicitation {
 export function createTuiElicitationController(deps: ElicitationControllerDeps): TuiElicitationController {
   const pending = new Map<string, PendingElicitation>();
   let surface: ElicitationSurface | undefined;
+  let poll: ReturnType<typeof setInterval> | undefined;
+  const stopPolling = (): void => {
+    clearInterval(poll);
+    poll = undefined;
+  };
+  // A window at rest has no timer for this: it would wake the process for nothing, all day.
+  const startPolling = (): void => {
+    if (deps.pollEveryMs === undefined) return;
+    poll ??= setInterval(() => void pollElicitations(), deps.pollEveryMs);
+    poll.unref?.();
+  };
 
   // Resolve exactly once (form + poll can race); record the decision best-effort (never fail the
   // server call on a queue-write race), receipt it, and hand the result back to the blocked call.
   const settle = async (entry: PendingElicitation, result: ElicitationResult, outOfBand: boolean): Promise<void> => {
     if (!pending.delete(entry.request.id)) return;
+    if (pending.size === 0) stopPolling();
     if (entry.recordId.length > 0) {
       await deps.store.updateRequest(entry.recordId, {
         status: result.action === "accept" ? "approved" : result.action === "cancel" ? "expired" : "rejected",
@@ -337,6 +356,17 @@ export function createTuiElicitationController(deps: ElicitationControllerDeps):
     }
     deps.emitReceipt(formatElicitationReceipt(entry.request, result, outOfBand));
     entry.resolve(result);
+  };
+
+  const pollElicitations = async (): Promise<void> => {
+    for (const entry of [...pending.values()]) {
+      if (entry.recordId.length === 0) continue;
+      const record = await deps.store.getRequest(entry.recordId).catch(() => undefined);
+      // The queue file is in the project: its "approved" is an answer only with a grant this person's Omega made here.
+      if (record?.status === "approved" && deps.store instanceof OwnPermissionStore && !(await deps.store.approvedHere(record.id).catch(() => false))) continue;
+      const result = record !== undefined ? decisionToElicitationResult(entry.request, record) : undefined;
+      if (result !== undefined) await settle(entry, result, true);
+    }
   };
 
   return {
@@ -352,9 +382,27 @@ export function createTuiElicitationController(deps: ElicitationControllerDeps):
         await settle(entry, declineElicitation(), false);
         return declineElicitation();
       }
-      const answered = new Promise<ElicitationResult>((resolve) => pending.set(request.id, { request, recordId, resolve }));
-      surface(request);
-      return answered;
+      let abort: (() => void) | undefined;
+      const answered = new Promise<ElicitationResult>((resolve) => {
+        pending.set(request.id, { request, recordId, resolve });
+        startPolling();
+        if (raw.signal !== undefined) {
+          const onAbort = (): void => {
+            raw.signal?.removeEventListener("abort", onAbort);
+            abort = undefined;
+            void settle({ request, recordId, resolve }, cancelElicitation(), false);
+          };
+          if (raw.signal.aborted) onAbort();
+          else {
+            raw.signal.addEventListener("abort", onAbort, { once: true });
+            abort = () => raw.signal?.removeEventListener("abort", onAbort);
+          }
+        }
+      });
+      if (pending.has(request.id)) surface(request);
+      const result = await answered;
+      abort?.();
+      return result;
     },
     onElicitation(next) {
       surface = next;
@@ -364,14 +412,8 @@ export function createTuiElicitationController(deps: ElicitationControllerDeps):
       const entry = pending.get(id);
       if (entry !== undefined) void settle(entry, result, false);
     },
-    async pollElicitations() {
-      for (const entry of [...pending.values()]) {
-        if (entry.recordId.length === 0) continue;
-        const record = await deps.store.getRequest(entry.recordId).catch(() => undefined);
-        const result = record !== undefined ? decisionToElicitationResult(entry.request, record) : undefined;
-        if (result !== undefined) await settle(entry, result, true);
-      }
-    },
+    pollElicitations,
+    stopPolling,
     pendingElicitations() {
       return [...pending.values()].map((entry) => entry.request);
     }

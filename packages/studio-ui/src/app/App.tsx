@@ -5,7 +5,7 @@
 // comes back as it was once the page is connected again. When
 // only the browser lost its network, the view stays shown and usable under a "Connection lost. Reconnecting…" notice.
 
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactElement } from "react"; import { lazyPart } from "./lazy-part.js";
 import { ModelGateContext, useModelGate } from "../add-model/useModelGate.js";
 import { ReconnectView } from "../connection/ReconnectView.js";
 import { useConnection } from "../connection/ConnectionProvider.js";
@@ -16,10 +16,11 @@ import { useProject } from "../changes/ProjectProvider.js";
 import { conversationTitle, workspaceName } from "../home/conversation-title.js";
 import { titleRunOf } from "../threads/title-run.js";
 import { useFirstInputs } from "../home/first-inputs.js";
-import { turnsOf } from "../story/turn-model.js";
+import { listedTurns } from "../story/turn-model.js";
 import { HomeScreen } from "../home/HomeScreen.js";
 import { LazyProjectScreen, LazyProjectsScreen } from "../projects/ProjectScreens.js";
 import { LazyRunsScreen } from "../runs/registrations.js";
+import { runsFilterOf } from "../router/routes.js";
 import { useRoute } from "../router/useRoute.js";
 import { useScreen } from "../router/useScreen.js";
 import { useTheme } from "../theme/theme.js";
@@ -37,17 +38,17 @@ import { crumbRun, crumbTurn } from "./turn-crumb.js";
 import { HeaderSlotContext } from "./header-slot.js";
 import { useBootShellRelease } from "./boot-shell.js";
 import { visibleModal } from "./read-lifetime.js";
-import { isEmbedded } from "../connection/embed.js";
+import { isEmbedded } from "../connection/embed.js"; import { useKeyAskedLetsTextGo } from "../input/carried-text.js"; import { personKey } from "../connection/account.js";
 import { studioTelemetry } from "../telemetry/client.js";
 import { bucketEntryCount } from "../telemetry/scrub.js";
 
 // The shown branch's name is read in its own chunk (the branch reads stay out of the initial load).
 const RunName = lazyChunk(() => import("./RunName.js").then((found) => found.RunName));
 // In-product help, orientation and shortcuts load on demand so they add nothing to the initial bundle.
-const LazyHelpSheet = lazy(() => import("./HelpSheet.js").then((found) => ({ default: found.HelpSheet })));
+const LazyHelpSheet = lazyPart("Help", () => import("./HelpSheet.js").then((found) => found.HelpSheet), true);
 
 export function App(): ReactElement {
-  const { connection, gate, offerRefused } = useConnection();
+  const { connection, gate, offerRefused } = useConnection(); useKeyAskedLetsTextGo(gate.kind);
   const [route, navigate] = useRoute();
   const [threadVersion, setThreadVersion] = useState(0);
   const screen = useScreen(route, threadVersion);
@@ -105,14 +106,17 @@ export function App(): ReactElement {
     }
     previousView.current = currentView;
   }, [seen, screen]);
-  // The words in place of a conversation take the boot shell away on their first paint; Home and an agent do so themselves.
-  useBootShellRelease(seen && (screen.kind === "loading" || screen.kind === "missing"));
+  // Home and an agent take the boot shell away with their own first paint. Every other screen (Runs, Projects, a project, the words
+  // in place of a conversation) does it here: a page opened or reloaded on one of them would stay under the shell for good.
+  useBootShellRelease(seen && screen.kind !== "home" && screen.kind !== "graph");
   // A card over the page is modal: the header and the view behind it are inert, so focus stays in the card. Under the
   // stopped banner they are not: their words stay readable (and read aloud), and the view has no controls to press.
   const look = reconnectLook(gate.kind, seen);
   const offline = look === "offline";
   const modal = seen && look === "card";
   const away = seen && !ready && !offline;
+  // Where people sign in, the card may be for another one: the names of the first one's chats, and what Home lists, are not shown behind it.
+  const covered = modal && personKey() !== "";
   // The project's name stays in the header while omega dev is away (the banner says so); it comes from the last info.
   const [project, setProject] = useState<string | undefined>();
   const named = connection.info?.project.name;
@@ -146,14 +150,14 @@ export function App(): ReactElement {
   const run = thread !== undefined && shown !== undefined && runNamed?.key === `${shown.id}\n${shownRun ?? ""}` ? runNamed.name : undefined;
   // The turn shown, once the conversation has more than one, so the crumb follows a second run: "Turn 2 beta" (its
   // number and the input of the version shown), the run in the address or else the latest turn, as the story shows.
-  const turns = shown === undefined ? [] : turnsOf(shown.runs.map((item) => ({ id: item.id, createdMs: Number.NaN, parentRunId: item.parentRunId, relation: item.relation })));
+  const turns = shown === undefined ? [] : listedTurns(shown.runs);
   const shownTurn = crumbTurn(turns, shownRun);
   // Named by the input of the version shown (a fork's edited input), not by the turn's first question.
   const turnRun = crumbRun(turns, shownRun);
   const turnInputs = useFirstInputs(turnRun === undefined ? [] : [turnRun]);
   const turnInput = turnRun === undefined ? undefined : turnInputs.get(turnRun) ?? undefined;
   const turn = thread === undefined || shownTurn === undefined ? undefined : turnInput === undefined ? `Turn ${shownTurn.number}` : `Turn ${shownTurn.number} ${turnInput}`;
-  const title = pageTitle({ run, thread, entry: entry?.label, project });
+  const title = pageTitle(covered ? { run: undefined, thread: undefined, entry: undefined, project } : { run, thread, entry: entry?.label, project });
   useEffect(() => { if (typeof document !== "undefined") document.title = title; }, [title]);
   // Global `?` shortcut opens Help from any Studio screen (Home, Projects, Runs, or an agent workspace),
   // except while typing in an input, while disconnected/stopped, or when the view is inert / another modal holds focus.
@@ -174,8 +178,8 @@ export function App(): ReactElement {
     <div className="studio" data-testid="studio" data-gate={gate.kind} data-banner={seen && (offline || look === "banner" || (ready && offerRefused !== undefined))}>
       {shown !== undefined && <RunName entryId={entryId} threadId={shown.id} runId={shownRun} refresh={shown.runs.map((item) => item.id).join("\n")} onName={nameRun} />}
       {seen && (
-        <Header project={project} entry={entry} thread={thread} turn={turn} run={run} waiting={ready ? waiting : 0} live={ready} inert={modal} slot={setSlot}
-          theme={theme.choice} onTheme={cycleTheme} onHelp={toggleHelp} status={ready ? <><ChangesStatus /><DevStatus /><DeployAction />{entry !== undefined && <DeployMenu />}
+        <Header project={project} {...(covered ? { entry: undefined, thread: undefined, turn: undefined, run: undefined } : { entry, thread, turn, run })} waiting={ready ? waiting : 0} live={ready} inert={modal} slot={setSlot}
+          theme={theme.choice} onTheme={cycleTheme} place={screen.kind} onHelp={toggleHelp} status={ready ? <><ChangesStatus /><DevStatus /><DeployAction />{entry !== undefined && <DeployMenu />}
             {screen.kind === "graph" && <StopAction />}{listsSchedules && <SchedulesAction />}<MonitorAction /></> : offline ? undefined : <ChangesStatus held />} />
       )}
       {/* Right after the header, so connection notices are read and tabbed to before the view. */}
@@ -187,11 +191,11 @@ export function App(): ReactElement {
       {seen && (
         <HeaderSlotContext.Provider value={slot}>
         <ModelGateContext.Provider value={models.gate}>
-        <div className="view" data-away={away} hidden={away && screen.kind !== "home"} {...(modal ? { inert: "", "aria-hidden": true } : {})}>
+        <div className="view" data-away={away} hidden={away && (screen.kind !== "home" || covered)} {...(modal ? { inert: "", "aria-hidden": true } : {})}>
           {screen.kind === "home" && <HomeScreen navigate={navigate} beforeSend={models.gate.beforeSend} onHelp={openHelp} />}
           {screen.kind === "projects" && <LazyProjectsScreen navigate={navigate} />}
           {screen.kind === "project" && <LazyProjectScreen key={screen.projectId} projectId={screen.projectId} navigate={navigate} />}
-          {screen.kind === "runs" && <LazyRunsScreen navigate={navigate} {...(screen.project === undefined ? {} : { project: screen.project })} {...(screen.status === undefined ? {} : { status: screen.status })} />}
+          {screen.kind === "runs" && <LazyRunsScreen navigate={navigate} {...runsFilterOf(screen)} />}
           {screen.kind === "graph" && (
             <EntryScreen key={screen.entryId} route={screen.route} entryId={screen.entryId} navigate={navigate} theme={theme.resolved}
               onThreadChange={bumpThreads} onEntry={nameEntry} onHelp={openHelp} />
@@ -215,7 +219,7 @@ export function App(): ReactElement {
       )}
       {away && screen.kind !== "home" && !modal && (
         <main className="away-view" data-testid="away-view">
-          <h1 className="sr-only">{thread ?? entry?.label ?? "Studio"}</h1>
+          <h1 className="sr-only">{(covered ? undefined : thread ?? entry?.label) ?? "Studio"}</h1>
           <p className="muted">This view shows again once the page is connected to omega dev.</p>
         </main>
       )}

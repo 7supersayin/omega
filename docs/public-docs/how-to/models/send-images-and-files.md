@@ -71,7 +71,7 @@ A list of parts is a run input, the same as a string:
 <!-- include: examples/docs/how-to/models/hm1/send-images-and-files/image-input.ts#L21-L29 -->
 ```ts
 // Step 3: run the agent on a model that takes images.
-export async function main(imagePath = "receipt.png", model = "openai:gpt-4o-mini") {
+export async function main(imagePath = "receipt.png", model = "openai:gpt-6-luna") {
   const result = await runAgent(
     { name: "Receipt reader", instructions: "Answer from the image only.", model }, // (1)
     await receiptQuestion(imagePath) // (2)
@@ -88,7 +88,7 @@ export async function main(imagePath = "receipt.png", model = "openai:gpt-4o-min
 
 <details><summary>Source</summary>
 
-A request whose parts need a modality the provider does not declare is refused before it is sent (`packages/core/src/runtime.ts:10494-10497`). What each provider declares: `packages/core/src/models.ts:1121-1122` (Chat Completions: text, image, and file when `pdfAsImageUrl` or `pdfAsFilePart` is set), `packages/core/src/models.ts:2347` (Responses: text, image, file), `packages/core/src/models.ts:4466` (Anthropic: text, image, file), `packages/core/src/vertex-gemini-stream.ts:209-210` (Gemini on Vertex AI: text, image, file, audio).
+A request whose parts need a modality the provider does not declare is refused before it is sent (`packages/core/src/runtime.ts:10681-10684`). What each provider declares: `packages/core/src/models.ts:1140-1141` (Chat Completions: text, image, and file when `pdfAsImageUrl` or `pdfAsFilePart` is set), `packages/core/src/models.ts:2390` (Responses: text, image, file), `packages/core/src/models.ts:4414` (Anthropic: text, image, file), `packages/core/src/vertex-gemini-stream.ts:209-210` (Gemini on Vertex AI: text, image, file, audio).
 
 </details>
 
@@ -188,7 +188,7 @@ export async function askVertexGemini(parts: ContentPart[], tokenSource: () => P
 
 <details><summary>Source</summary>
 
-The Responses provider's parts: `packages/core/src/models.ts:8366-8413`. Anthropic's parts, documents and citations default: `packages/core/src/models.ts:5816-5854`, `packages/core/src/models.ts:5860-5889`, `packages/core/src/models.ts:4569-4573`. Chat Completions' image part and file label: `packages/core/src/models.ts:7781-7790`, `packages/core/src/models.ts:7792-7796`. `createVertexGeminiProvider` is a Chat Completions provider (`packages/core/src/vertex-auth.ts:249-291`). The Vertex AI streaming provider's declared modalities and parts: `packages/core/src/vertex-gemini-stream.ts:209-210`, `packages/core/src/vertex-gemini-stream.ts:757-776`; its id: `packages/core/src/vertex-auth.ts:30-44`.
+The Responses provider's parts: `packages/core/src/models.ts:8470-8517`. Anthropic's parts, documents and citations default: `packages/core/src/models.ts:5839-5877`, `packages/core/src/models.ts:5883-5912`, `packages/core/src/models.ts:4517-4521`. Chat Completions' image part and file label: `packages/core/src/models.ts:7885-7894`, `packages/core/src/models.ts:7896-7900`. `createVertexGeminiProvider` is a Chat Completions provider (`packages/core/src/vertex-auth.ts:249-291`). The Vertex AI streaming provider's declared modalities and parts: `packages/core/src/vertex-gemini-stream.ts:209-210`, `packages/core/src/vertex-gemini-stream.ts:757-776`; its id: `packages/core/src/vertex-auth.ts:30-44`.
 
 </details>
 
@@ -199,11 +199,11 @@ The Responses provider's parts: `packages/core/src/models.ts:8366-8413`. Anthrop
 > - `createVertexGeminiStreamingProvider` and core's `createProviderFromModel("vertex:...")` support native audio (`data` or `url`). Mock-wire evidence is not live-vendor format verification. Native Vertex declares no video/event support; check other routes' modalities.
 > - Alternatively, `speechProvider` transcribes supported base64 audio into text; native Vertex needs none. See [Voice](../../integrations/realtime/voice.md).
 > - No test sends a file part to a live vendor; the PDF tab shows what each route sends. On Anthropic's own API, documents carry citations unless the provider sets `citations: false` or the part sets `citations: { enabled: false }`.
-> - Under a spend budget in its default `block` mode, the OpenAI provider counts each image as an upper bound on its tokens, up to 73,800 when it cannot read the image's size. If both `url` and `data` are set, Responses sends and estimates `url`; a remote URL uses the unknown-size bound even if `data` holds a small inline image. See [Cap spend](cap-spend.md), which also gives Anthropic's bounds.
+> - Under a spend budget in its default `block` mode, every provider counts an image by its pixels, as its model does, and up to 73,800 tokens when it cannot read the size. If both `url` and `data` are set, Responses sends and estimates `url`; a remote URL uses the unknown-size bound even if `data` holds a small inline image. See [Messages and multimodal](../../components/messages-and-multimodal.md), which gives the numbers.
 
 <details><summary>Source</summary>
 
-The OpenAI provider's image bound (`packages/core/src/models.ts:2490-2512`). The file shapes: `packages/core/src/models.ts:8391-8404`, `packages/core/src/models.ts:5860-5889`. Only a `block`-mode budget asks for that bound (`packages/core/src/runtime.ts:3251`, `packages/core/src/runtime.ts:3986-3997`); `warn` mode estimates on its own (`packages/core/src/spend-budget.ts:454-461`). With a `speechProvider`, base64 audio parts become text before the model call (`packages/core/src/runtime.ts:10411-10443`).
+The OpenAI provider's image bound (`packages/core/src/models.ts:2527-2549`). The file shapes: `packages/core/src/models.ts:8495-8508`, `packages/core/src/models.ts:5883-5912`. Only a `block`-mode budget asks for that bound (`packages/core/src/runtime.ts:3258`, `packages/core/src/runtime.ts:3996-4007`); `warn` mode estimates on its own (`packages/core/src/spend-budget.ts:457-464`). With a `speechProvider`, base64 audio parts become text before the model call (`packages/core/src/runtime.ts:10598-10630`).
 
 </details>
 
@@ -215,7 +215,7 @@ The OpenAI provider's image bound (`packages/core/src/models.ts:2490-2512`). The
 
 <details><summary>Source</summary>
 
-A router drops the routes that cannot take the request's modalities before it ranks the rest (`packages/core/src/framework.ts:4812-4846`). The providers build the `data:` URL from `mimeType` and `data` (`packages/core/src/models.ts:7786`, `packages/core/src/models.ts:8349`).
+A router drops the routes that cannot take the request's modalities before it ranks the rest (`packages/core/src/framework.ts:4812-4846`). The providers build the `data:` URL from `mimeType` and `data` (`packages/core/src/models.ts:7890`, `packages/core/src/models.ts:8453`).
 
 </details>
 

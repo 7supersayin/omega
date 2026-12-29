@@ -3,6 +3,7 @@
 // prints the complete reference (deployHelp in deploy-command.ts) unchanged, opened by an index (withDeployHelpIndex).
 import { statSync } from "node:fs";
 import path from "node:path";
+import { directoryExclusion } from "@omega/agent-server";
 import { omegaDocsUrl } from "./docs-urls.js";
 import { ownField } from "./own-fields.js";
 
@@ -122,8 +123,10 @@ const KEY_SUFFIXES = [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"];
  */
 export function leftOutReason(item: { readonly path: string; readonly reason: string }): string {
   switch (item.reason) {
-    case "earlier-bundle": return "earlier bundle";
-    case "local-state": return item.path.endsWith("/") ? "local state" : "the output file";
+    case "earlier-bundle": return `earlier bundle; to send it: --allow-secret-file ${shellArgument(item.path)}`;
+    // The bundle gives a folder of a fixed name and a path that an ignore file names the same reason.
+    case "local-state": return item.path.endsWith("/") && directoryExclusion(path.posix.basename(item.path)) !== undefined
+      ? "local state" : "named in .dockerignore or .omegaignore";
     case "dependencies": return "dependencies";
     case "version-control": return "version control";
     case "os": return "system file";
@@ -138,6 +141,20 @@ export function leftOutReason(item: { readonly path: string; readonly reason: st
     }
     default: return item.reason;
   }
+}
+
+/**
+ * "the output file" for the file that an earlier run wrote to `out` inside the project, since leftOutReason cannot tell
+ * it from an ignored one. To be asked before the new bundle is written.
+ */
+export function outputFileReason(root: string, out: string, excluded: readonly { readonly path: string; readonly reason: string }[]): ReadonlyMap<string, string> {
+  const output = statSync(out, { throwIfNoEntry: false });
+  const isOutput = (item: { readonly path: string; readonly reason: string }): boolean => {
+    if (output === undefined || item.reason !== "local-state" || item.path.endsWith("/")) return false;
+    const file = statSync(path.join(root, item.path), { throwIfNoEntry: false });
+    return file !== undefined && file.dev === output.dev && file.ino === output.ino;
+  };
+  return new Map(excluded.filter(isOutput).map((item) => [item.path, "the output file"]));
 }
 
 /** A name as a printed line shows it: as it is when plain, else as a JSON string (controls and spaces stay visible). */

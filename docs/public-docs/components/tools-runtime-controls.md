@@ -33,7 +33,7 @@ export async function main() {
     {
       name: "Research helper",
       instructions: "Search, then name the top paper.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [searchPapers]
     },
     "Find papers on retrieval."
@@ -76,7 +76,7 @@ export async function main() {
     {
       name: "Deploy helper",
       instructions: "Read the config, then say which region the service runs in.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [readDeployConfig]
     },
     "Where does billing run?",
@@ -98,6 +98,8 @@ answer: Billing runs in eu-west-1.
 ```
 
 The model reads the config with `apiKey` masked, and `result.toolResults` still holds the key. The first masked value starts with a note to the model, `[Omega masked 1 secret-named field in this result before you saw it; its value was not available to you.]`, so the model does not describe the value as one it read and left out. The screen runs after any projection and on a failed call's error text. A scalar under a secret-like field name (`apiKey`, `password`, `token`, ...) becomes `[redacted]`, and a secret-shaped span in any string becomes `[REDACTED:<detector>]`: provider API keys (an Anthropic `sk-ant-` key is `secret.anthropic-key`), AWS access key ids, an AWS secret access key (the 40-character value) next to its access key id or after a key name such as `aws_secret_access_key` or `secretAccessKey` (`secret.aws-secret-access-key`; a bare 40-character run with neither is not flagged, so hashes pass), JWTs, PEM private keys and URLs that carry a password. JSON-escaped or URL-encoded secrets and a CSV row that gives a secret by position, with no name, are not detected. Detection is by name and shape, so a secret with neither, such as a random hex string under an ordinary field name, passes. Each call that had something replaced records a `tool.result.redacted` trace event with the count, not the values. `redactToolResultSecrets: false` turns the screen off.
+
+A document that will not open is named too. After `shell`, `terminal_exec` or `file_write` writes a `.pptx`, `.docx`, `.xlsx`, `.pdf` or `.zip` file of up to 32 MiB, Omega opens it. When it is damaged, misses a part, has no slide, or has text without a place on its slide, the result gets `brokenDocument` with `files` and a `message` for the model. Omega looks in the folder of the command and in folders that the command or its output names. It says nothing about a right file, or about one it cannot judge, such as an encrypted file or one with extra bytes behind its end.
 
 <details><summary>Source</summary>
 
@@ -147,7 +149,7 @@ A policy tool that takes no arguments, such as `read_config`, is used up once it
 
 <details><summary>Source</summary>
 
-The policy applies to a `readOnly` tool unless it declares `idempotent: false`, and answers with the earlier call's id (`packages/core/src/runtime.ts:6485-6532`). A call to a tool that is not `readOnly` resets it (`packages/core/src/runtime.ts:7315-7318`). A tool with `repeatPolicy` is serial (`packages/core/src/runtime.ts:7660-7677`). The registration warning (`packages/core/src/tool-guards.ts:16-27`). A used-up no-argument tool leaves the callable set, and an empty set turns the next request into the final one (`packages/core/src/runtime.ts:4412-4471`), which adds the finalization instruction and sets `toolChoice: "none"` (`packages/core/src/runtime.ts:4710-4721`, `packages/core/src/runtime.ts:4802-4803`).
+The policy applies to a `readOnly` tool unless it declares `idempotent: false`, and answers with the earlier call's id (`packages/core/src/runtime.ts:6610-6661`). A call to a tool that is not `readOnly` resets it (`packages/core/src/runtime.ts:7456-7459`). A tool with `repeatPolicy` is serial (`packages/core/src/runtime.ts:7812-7829`). The registration warning (`packages/core/src/tool-guards.ts:16-27`). A used-up no-argument tool leaves the callable set, and an empty set turns the next request into the final one (`packages/core/src/runtime.ts:4434-4506`), which adds the finalization instruction and sets `toolChoice: "none"` (`packages/core/src/runtime.ts:4766-4777`, `packages/core/src/runtime.ts:4860-4861`).
 
 </details>
 

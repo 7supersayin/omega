@@ -5,7 +5,6 @@ import stringWidth from "string-width";
 import {
   Composer,
   applyComposerKey,
-  composerViewport,
   composerVisualLines,
   type ComposerKey,
 } from "./Composer.js";
@@ -33,12 +32,11 @@ function k(partial: Partial<ComposerKey> = {}): ComposerKey {
 const up = k({ upArrow: true });
 const down = k({ downArrow: true });
 
-describe("combining marks take no cells (Hebrew, Arabic, Indic)", () => {
+// Indic vowel signs are left out: the composer counts their clusters as the terminal draws them (graphemeCellWidth).
+describe("combining marks take no cells (Hebrew, Arabic)", () => {
   it.each([
     ["Hebrew point", "בְ"],
     ["Arabic fatha", "بَ"],
-    ["Devanagari vowel sign", "कि"],
-    ["Bengali vowel sign", "কি"],
   ])("%s: 60 clusters fit a 60-cell row", (_name, cluster) => {
     const draft = cluster.repeat(60);
     expect(stringWidth(draft)).toBe(60);
@@ -56,7 +54,7 @@ describe("↑/↓ inside a soft-wrapped line move one row", () => {
       up,
       ["older"],
       [],
-      { wrapWidth: 10 },
+      { rowWidth: 10 },
     );
     expect(r.value).toBe(line);
     expect(r.historyIndex).toBe(0);
@@ -70,14 +68,14 @@ describe("↑/↓ inside a soft-wrapped line move one row", () => {
       up,
       ["older"],
       [],
-      { wrapWidth: 10 },
+      { rowWidth: 10 },
     );
     expect(r.cursor).toBe(3);
   });
 
   it("↑ on the first row still recalls history", () => {
     const r = applyComposerKey({ value: line, historyIndex: 0, cursor: 4 }, "", up, ["older"], [], {
-      wrapWidth: 10,
+      rowWidth: 10,
     });
     expect(r.value).toBe("older");
     expect(r.historyIndex).toBe(1);
@@ -91,7 +89,7 @@ describe("↑/↓ inside a soft-wrapped line move one row", () => {
       up,
       ["older"],
       [],
-      { wrapWidth: 10 },
+      { rowWidth: 10 },
     );
     expect(r.value).toBe(full);
     expect(r.cursor).toBe(10);
@@ -100,7 +98,7 @@ describe("↑/↓ inside a soft-wrapped line move one row", () => {
   it("↑ never lands on the end of a full row (that index draws on the next row)", () => {
     const text = "a".repeat(10) + "bbbbb";
     const r = applyComposerKey({ value: text, historyIndex: 0, cursor: 15 }, "", up, [], [], {
-      wrapWidth: 10,
+      rowWidth: 10,
     });
     expect(r.cursor).toBe(5);
     // "aaaaaaaaa" (9 cells) then "\u4f60bbbbbbb" (9 cells): column 9 is past the first row's end.
@@ -111,7 +109,7 @@ describe("↑/↓ inside a soft-wrapped line move one row", () => {
       up,
       [],
       [],
-      { wrapWidth: 10 },
+      { rowWidth: 10 },
     );
     expect(r2.cursor).toBe(8);
   });
@@ -123,13 +121,13 @@ describe("↑/↓ inside a soft-wrapped line move one row", () => {
       down,
       ["x", "y"],
       [],
-      { wrapWidth: 10 },
+      { rowWidth: 10 },
     );
     expect(r.value).toBe(line);
     expect(r.historyIndex).toBe(2);
     expect(r.cursor).toBe(13);
     const last = applyComposerKey({ value: line, historyIndex: 0, cursor: 18 }, "", down, [], [], {
-      wrapWidth: 10,
+      rowWidth: 10,
     });
     expect(last.cursor).toBe(25);
   });
@@ -142,14 +140,14 @@ describe("↑/↓ inside a soft-wrapped line move one row", () => {
       up,
       [],
       [],
-      { wrapWidth: 10 },
+      { rowWidth: 10 },
     );
     expect(r.cursor).toBe(4 + 15);
   });
 
   it("↑/↓ across a newline move to the adjacent wrapped row at the same column", () => {
     const text = `${"a".repeat(25)}\nbbbbb`;
-    const opts = { wrapWidth: 10 };
+    const opts = { rowWidth: 10 };
     expect(
       applyComposerKey({ value: text, historyIndex: 0, cursor: 29 }, "", up, [], [], opts).cursor,
     ).toBe(23);
@@ -166,12 +164,12 @@ describe("↑/↓ inside a soft-wrapped line move one row", () => {
     const text = `abcdefgh\nxy`;
     expect(
       applyComposerKey({ value: text, historyIndex: 0, cursor: 11 }, "", up, [], [], {
-        wrapWidth: 10,
+        rowWidth: 10,
       }).cursor,
     ).toBe(8);
     expect(
       applyComposerKey({ value: "xy\nabcdefgh", historyIndex: 0, cursor: 2 }, "", down, [], [], {
-        wrapWidth: 10,
+        rowWidth: 10,
       }).cursor,
     ).toBe(11);
   });
@@ -194,7 +192,7 @@ describe("↑/↓ never leave the caret inside a paste token", () => {
 
   it("↓ into a token on a wrapped row lands after it", () => {
     const r = applyComposerKey({ value: wrapped, historyIndex: 0, cursor: 3 }, "", down, [], [], {
-      wrapWidth: 20,
+      rowWidth: 20,
     });
     expect(r.cursor).toBe(span.end);
   });
@@ -206,9 +204,7 @@ describe("↑/↓ never leave the caret inside a paste token", () => {
       up,
       [],
       [],
-      {
-        wrapWidth: 20,
-      },
+      { rowWidth: 20 },
     );
     expect(r.cursor).toBe(span.start);
   });
@@ -220,12 +216,12 @@ describe("↑/↓ never leave the caret inside a paste token", () => {
     ] as const) {
       let state = { value: wrapped, historyIndex: 0, cursor: from };
       for (let step = 0; step < 10; step += 1) {
-        const r = applyComposerKey(state, "", key, ["older"], [], { wrapWidth: 20 });
+        const r = applyComposerKey(state, "", key, ["older"], [], { rowWidth: 20 });
         if (r.value !== wrapped || r.cursor === state.cursor) break;
         expect(inside(r.cursor)).toBe(false);
         state = { value: r.value, historyIndex: r.historyIndex, cursor: r.cursor };
       }
-      const last = applyComposerKey(state, "", key, ["older"], [], { wrapWidth: 20 });
+      const last = applyComposerKey(state, "", key, ["older"], [], { rowWidth: 20 });
       if (edge === "older") expect(last.value).toBe("older");
       else expect(last.cursor).toBe(state.cursor);
     }
@@ -238,7 +234,7 @@ describe("↑/↓ never leave the caret inside a paste token", () => {
       down,
       [],
       [],
-      { wrapWidth: 20 },
+      { rowWidth: 20 },
     );
     const typed = applyComposerKey(
       { value: wrapped, historyIndex: 0, cursor: moved.cursor },
@@ -246,9 +242,7 @@ describe("↑/↓ never leave the caret inside a paste token", () => {
       k(),
       [],
       [],
-      {
-        wrapWidth: 20,
-      },
+      { rowWidth: 20 },
     );
     expect(typed.value).toContain(token);
     expect(pastePlaceholderSpans(typed.value)).toHaveLength(1);
@@ -273,63 +267,6 @@ describe("↑ at the oldest history entry", () => {
     expect(r.value).toBe(entry);
     expect(r.historyIndex).toBe(1);
     expect(r.cursor).toBe(2);
-  });
-});
-
-describe("composerViewport", () => {
-  it("shows everything that fits", () => {
-    expect(composerViewport(5, 4, 0, 10)).toEqual({ start: 0, end: 5 });
-  });
-
-  it("keeps the cursor row inside the window and leaves room for the more-lines", () => {
-    expect(composerViewport(25, 24, 0, 10)).toEqual({ start: 17, end: 25 });
-    expect(composerViewport(25, 0, 17, 10)).toEqual({ start: 0, end: 8 });
-  });
-
-  it("does not scroll while the cursor stays inside the window", () => {
-    expect(composerViewport(25, 12, 10, 10)).toEqual({ start: 10, end: 18 });
-  });
-});
-
-function Tall(props: { readonly initial: string; readonly maxRows: number }) {
-  const [value, setValue] = useState(props.initial);
-  return (
-    <Composer
-      theme={defaultTuiTheme}
-      value={value}
-      onChange={setValue}
-      onSubmit={() => {}}
-      maxRows={props.maxRows}
-    />
-  );
-}
-
-describe("a draft taller than the composer's rows", () => {
-  const draft = Array.from({ length: 25 }, (_, i) => `ln${String(i + 1).padStart(2, "0")}`).join(
-    "\n",
-  );
-
-  it("scrolls with the cursor and keeps the box borders, the whole composer inside maxRows", async () => {
-    const { stdin, lastFrame } = render(<Tall initial={draft} maxRows={11} />);
-    await vi.waitFor(() => {
-      const frame = lastFrame() ?? "";
-      expect(frame).toContain("ln25");
-      expect(frame.split("\n").length).toBeLessThanOrEqual(11);
-    });
-    let frame = lastFrame() ?? "";
-    expect(frame).not.toContain("ln01");
-    expect(frame).toMatch(/↑ \d+ more lines/);
-    expect(frame).toContain("╭");
-    for (let i = 0; i < 24; i += 1) {
-      stdin.write("\u001b[A");
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("ln01"));
-    frame = lastFrame() ?? "";
-    expect(frame).not.toContain("ln25");
-    expect(frame).toMatch(/↓ \d+ more lines/);
-    expect(frame).toContain("╭");
-    expect(frame.split("\n").length).toBeLessThanOrEqual(11);
   });
 });
 

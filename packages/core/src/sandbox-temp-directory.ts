@@ -25,6 +25,7 @@
  *   still held, so a sandbox nobody disposed leaves nothing behind either. A process that ends without
  *   `exit` (a signal it does not handle, or a test runner tearing down its workers) can call
  *   {@link releaseSandboxTempDirectories} first; the shared vitest setup does after each test file.
+ * - **Deleting stays in the directory** (`remove-tree.ts`). What cannot be deleted stays, and is listed as a leftover.
  * - **`shared` is the opt-out**: the host's temp variables pass through, as they did before this
  *   module existed, and under shell confinement the shared temp directories stay writable.
  * - **On Linux without a per-user runtime directory, `private` keeps the host's variables.** When a
@@ -49,11 +50,11 @@
  *   directory, and every one that is not shell-confined can write it. It prevents accidents between
  *   cooperating sandboxes; under confinement a sandbox's commands may write only their own directory.
  */
-import type { Dirent } from "node:fs";
-import { chmodSync, lstatSync, readdirSync, rmSync, statSync } from "node:fs";
-import { chmod, lstat, mkdtemp, readdir, rm } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { removeTree, removeTreeSync } from "./sandbox-orphan-reap.js";
 
 /**
  * Where a {@link LocalSandbox}'s commands keep temp files.
@@ -74,12 +75,12 @@ export const SANDBOX_TEMP_DIRECTORY_PREFIX = "omega-tmp-";
 
 /** Stated in every `private` report: literal `/tmp` paths are not redirected. */
 export const SANDBOX_TEMP_LITERAL_PATHS_WARNING =
-  "Only programs that read TMPDIR, TMP or TEMP use this sandbox's temp directory. A command that names " +
-  "/tmp or /var/tmp itself (`echo x > /tmp/notes.txt`) still uses the host's shared directory, where " +
-  "other sandboxes and other processes of this OS user can read and replace the file; so does macOS's " +
-  "mktemp without -p \"$TMPDIR\" or a template, which uses the per-user temp directory. Under shell " +
-  "confinement those shared directories are not writable. Giving a local command its own /tmp takes a " +
-  "mount namespace, which macOS lacks and which an unprivileged process cannot create where user " +
+  "Only programs that read TMPDIR, TMP or TEMP use this sandbox's temp directory. A command that names /tmp " +
+  "itself does not: with a Linux mount namespace, /tmp is empty for it and what it writes there is gone when it " +
+  "ends, unless the workspace is or holds /tmp or extraWritablePaths names it. Elsewhere, and in /var/tmp, it " +
+  "uses the host's shared directory, where other processes of this OS user can read and replace the file; under " +
+  "shell confinement it cannot write there. macOS's mktemp without -p \"$TMPDIR\" or a template uses the per-user " +
+  "temp directory. macOS has no mount namespace; an unprivileged process cannot create one where user " +
   "namespaces are restricted, as on Ubuntu 24.04 by default. A DockerSandbox command has its own /tmp.";
 
 /** Stated in every `private` report: the directory keeps accidents apart, not attackers. */
@@ -168,8 +169,6 @@ interface Generation {
   readonly created: { path?: string };
 }
 
-const REMOVE_OPTIONS = { recursive: true, force: true, maxRetries: 3, retryDelay: 100 } as const;
-
 /**
  * Every private directory that a {@link SandboxTempDirectory} of this process made and has not
  * deleted yet, the ones `release()` failed to delete included. The process deletes them when it exits.
@@ -214,7 +213,7 @@ export function releaseSandboxTempDirectories(): SandboxTempDirectoryLeftover[] 
   const leftovers: SandboxTempDirectoryLeftover[] = [];
   for (const directory of [...registry.held]) {
     try {
-      removeDirectoryTreeSync(directory, process.platform);
+      removeTreeSync(directory);
       registry.held.delete(directory);
     } catch (error) {
       leftovers.push({ path: directory, error: errorMessage(error) });
@@ -258,14 +257,14 @@ export class SandboxTempDirectory {
    * cannot be created, and on Linux when `env` has no `XDG_RUNTIME_DIR` and the user has no runtime
    * directory (the variables then keep the host's values; {@link describe} says why).
    */
-  async applyTo(env: NodeJS.ProcessEnv, explicit: Iterable<string>): Promise<string | undefined> {
+  async applyTo(env: NodeJS.ProcessEnv, explicit: Iterable<string>, options?: { readonly hostTmpBlocked?: boolean }): Promise<string | undefined> {
     if (this.mode === "shared") return undefined;
     const named = [...explicit];
     const missing = SANDBOX_TEMP_DIRECTORY_VARIABLES.filter(
       (variable) => !named.some((name) => this.sameVariable(name, variable))
     );
     if (missing.length === 0) return undefined;
-    if (this.runtimeStateFollowsTmpdir(env)) {
+    if (!options?.hostTmpBlocked && this.runtimeStateFollowsTmpdir(env)) {
       this.withheld = SANDBOX_TEMP_RUNTIME_DIRECTORY_WARNING;
       return undefined;
     }
@@ -316,7 +315,7 @@ export class SandboxTempDirectory {
     if (directory !== undefined) targets.add(directory);
     for (const target of targets) {
       try {
-        await removeDirectoryTree(target, this.platform);
+        await removeTree(target);
         this.leftovers.delete(target);
         heldDirectories().held.delete(target);
       } catch (error) {
@@ -399,79 +398,6 @@ function userRuntimeDirectoryUsable(): boolean {
     return stat.isDirectory() && stat.uid === uid && (stat.mode & 0o700) === 0o700;
   } catch {
     return false;
-  }
-}
-
-/**
- * `rm -rf`, and when a read-only directory inside refuses it, the same again after making the
- * directories writable. Unlinking a file needs write permission on its directory, not on the file, so
- * only directories are changed. Windows is left to `rm`, which already clears read-only files there.
- */
-async function removeDirectoryTree(directory: string, platform: NodeJS.Platform): Promise<void> {
-  try {
-    await rm(directory, REMOVE_OPTIONS);
-  } catch (error) {
-    if (platform === "win32") throw error;
-    // Node can report a read-only descendant as EACCES/EPERM or, on some versions, ENOTEMPTY.
-    // A first failure is enough reason to repair directory permissions and retry; the second
-    // failure remains the useful error for leftovers.
-    await makeDirectoriesWritable(directory);
-    await rm(directory, REMOVE_OPTIONS);
-  }
-}
-
-/** {@link removeDirectoryTree}, synchronously, for process exit. */
-function removeDirectoryTreeSync(directory: string, platform: NodeJS.Platform): void {
-  try {
-    rmSync(directory, REMOVE_OPTIONS);
-  } catch (error) {
-    if (platform === "win32") throw error;
-    // Node 26 reports a read-only descendant as ENOTEMPTY on rmSync, while other versions use
-    // EACCES/EPERM. Retry all first failures after repairing directory permissions.
-    makeDirectoriesWritableSync(directory);
-    rmSync(directory, REMOVE_OPTIONS);
-  }
-}
-
-/**
- * `chmod 0700` on `directory` and every directory under it, never through a symbolic link. A process of
- * the same user could swap an entry for a link between the `lstat` and the `chmod`, but `chmod` can then
- * only change what that user could change anyway, and only to owner-only access.
- */
-async function makeDirectoriesWritable(directory: string): Promise<void> {
-  try {
-    if (!(await lstat(directory)).isDirectory()) return;
-    await chmod(directory, 0o700);
-  } catch {
-    return;
-  }
-  let entries: Dirent[];
-  try {
-    entries = await readdir(directory, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.isDirectory()) await makeDirectoriesWritable(path.join(directory, entry.name));
-  }
-}
-
-/** {@link makeDirectoriesWritable}, synchronously. */
-function makeDirectoriesWritableSync(directory: string): void {
-  try {
-    if (!lstatSync(directory).isDirectory()) return;
-    chmodSync(directory, 0o700);
-  } catch {
-    return;
-  }
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(directory, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.isDirectory()) makeDirectoriesWritableSync(path.join(directory, entry.name));
   }
 }
 

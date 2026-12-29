@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { historySearchAction, historySearchHint, historySearchMatch } from "./history-search.js";
+import { historySearchAction, historySearchMatch, historySearchPlaces } from "./history-search.js";
 
 const history = ["fix the tests", "hello world", "help me fix lint"] as const;
 
@@ -66,13 +66,23 @@ describe("historySearchAction (I7)", () => {
     expect(historySearchMatch(withPaste, { query: "oscar", skip: 0 }, searchText)).toBe(token);
     expect(historySearchMatch(withPaste, { query: "oscar", skip: 0 })).toBeUndefined();
     expect(historySearchAction({ query: "oscar", skip: 0 }, "", key({ return: true }), withPaste, { searchText }))
-      .toEqual({ kind: "accept", value: token });
-    expect(historySearchHint(withPaste, { query: "oscar", skip: 0 }, searchText)).toBe(`(reverse-i-search)\`oscar\`: ${token}`);
+      .toEqual({ kind: "accept", value: token, index: 1 });
+  });
+
+  it("Down goes to the next older one and Up back, and both stop at the ends", () => {
+    expect(historySearchAction({ query: "fix", skip: 0 }, "", key({ downArrow: true }), history)).toEqual({ kind: "update", state: { query: "fix", skip: 1 } });
+    expect(historySearchAction({ query: "fix", skip: 1 }, "", key({ downArrow: true }), history)).toEqual({ kind: "none" });
+    expect(historySearchAction({ query: "fix", skip: 1 }, "", key({ upArrow: true }), history)).toEqual({ kind: "update", state: { query: "fix", skip: 0 } });
+    expect(historySearchAction({ query: "fix", skip: 0 }, "", key({ upArrow: true }), history)).toEqual({ kind: "none" });
+  });
+
+  it("Ctrl-U clears what was typed", () => {
+    expect(historySearchAction({ query: "fix", skip: 1 }, "u", key({ ctrl: true }), history)).toEqual({ kind: "update", state: { query: "", skip: 0 } });
   });
 
   it("Enter accepts the match; falls back to the raw query when nothing matches", () => {
     expect(historySearchAction({ query: "hello", skip: 0 }, "", key({ return: true }), history))
-      .toEqual({ kind: "accept", value: "hello world" });
+      .toEqual({ kind: "accept", value: "hello world", index: history.indexOf("hello world") });
     expect(historySearchAction({ query: "zzz", skip: 0 }, "", key({ return: true }), history))
       .toEqual({ kind: "accept", value: "zzz" });
   });
@@ -89,13 +99,15 @@ describe("historySearchAction (I7)", () => {
   });
 });
 
-describe("historySearchHint (I7)", () => {
-  it("renders the readline-style row with the current match", () => {
-    expect(historySearchHint(history, { query: "hello", skip: 0 })).toBe("(reverse-i-search)`hello`: hello world");
+describe("historySearchPlaces", () => {
+  it("holds every typed word in any order, newest first, and a message that was sent again once", () => {
+    const lines = ["run the tests", "why does it fail", "run the tests", "tests: run all"];
+    expect(historySearchPlaces(lines, "TESTS run")).toEqual([3, 2]);
+    expect(historySearchPlaces(lines, "nope")).toEqual([]);
   });
 
-  it("says no match and flattens newlines", () => {
-    expect(historySearchHint(history, { query: "zzz", skip: 0 })).toBe("(reverse-i-search)`zzz`: no match");
-    expect(historySearchHint(["a\nb"], { query: "a", skip: 0 })).toBe("(reverse-i-search)`a`: a⏎b");
+  it("keeps two messages that read the same when each holds a paste of its own", () => {
+    for (const token of ["look at [300 pasted lines]", "look at [1,200 pasted letters #2]", "look at [pasted 300 lines — sent in full]"])
+      expect(historySearchPlaces([token, token], "look")).toEqual([1, 0]);
   });
 });

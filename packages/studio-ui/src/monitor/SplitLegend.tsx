@@ -30,8 +30,8 @@ const TOP = `Top ${formatCount(MONITOR_SPLIT_LINES)}`;
 const LINE_MODES = ["errors", "runs", "chosen"] as const;
 const LINE_LABEL = { errors: `${TOP} by errors`, runs: `${TOP} by runs`, chosen: "Chosen groups" };
 const ORDERS: readonly (readonly [MonitorSplitOrder, string])[] = [["errors", "Errors"], ["runs", "Runs"], ["name", "Name"]];
-const toolbar: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 4, fontSize: 12 };
-const note: CSSProperties = { margin: 0, fontSize: 12 };
+const toolbar: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 4, fontSize: 13 };
+const note: CSSProperties = { margin: 0, fontSize: 13 };
 const TITLE_ID = "monitor-split-title", BODY_ID = "monitor-split-body", HELP_ID = "monitor-split-help", MODEL_NOTE_ID = "monitor-split-model-counts";
 const PLURAL: Readonly<Record<MonitorBy, string>> = { entry: "entries", model: "models", status: "statuses" };
 const plural = (n: number, one: string) => `${formatCount(n)} ${n === 1 ? one : `${one}s`}`;
@@ -105,12 +105,12 @@ export function SplitLegend({ by, groups, more, hidden, mode, order, groupsCutBu
                   </svg>
                   <span title={group.label} style={{ fontSize: 13, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{group.label}</span>
                 </label>
-                <span className="muted" style={{ fontSize: 12, overflowWrap: "anywhere", fontVariantNumeric: "tabular-nums", paddingLeft: narrow ? 56 : 0 }}>
+                <span className="muted" style={{ fontSize: 13, overflowWrap: "anywhere", fontVariantNumeric: "tabular-nums", paddingLeft: narrow ? 56 : 0 }}>
                   {`${plural(group.runs, "run")} · ${plural(group.errors, "error")}`}
                 </span>
                 <button type="button" className="button" data-variant="secondary" data-testid="monitor-split-only" data-key={group.key}
                   aria-label={`Filter to this: ${group.label} across Monitor`} onClick={() => onOnly(group.key)}
-                  style={{ minHeight: tall, fontSize: 12, gridArea: narrow ? "1 / 2 / 3 / 3" : undefined }}>Filter to this</button>
+                  style={{ minHeight: tall, fontSize: 13, gridArea: narrow ? "1 / 2 / 3 / 3" : undefined }}>Filter to this</button>
               </li>
             );
           })}

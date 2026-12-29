@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { ChatHardBudgetExceededError } from "../hard-budget.js";
 import {
   formatBackendSlashSilentReceipt,
   formatQuickShellSilentReceipt,
@@ -17,6 +18,12 @@ describe("formatSlashCommandFailure (failed backend slash copy)", () => {
     expect(text).toContain("unknown model provider: gpt-9");
     expect(text).toContain("Fix: type /model to pick one, or run `omega models` to see the catalog.");
     expect(text).not.toContain("Try /help /model");
+  });
+
+  it("a command that the cost limit stopped says so, with the whole way on and no help page", () => {
+    const message = `Not sent: this chat has a cost limit, and ${"a-long-name-".repeat(30)}m cannot be held to it. /model changes the model.`;
+    const stop = new ChatHardBudgetExceededError(5, 1, message);
+    expect(formatSlashCommandFailure("/delegate coder look", new Error("run failed", { cause: stop }))).toBe(`/delegate stopped.\n${message}`);
   });
 
   it("token = the FIRST whitespace-delimited word of the submitted line", () => {
@@ -57,7 +64,7 @@ describe("formatSlashCommandFailure (failed backend slash copy)", () => {
   it("a sandbox denial on a slash command points at /sandbox, not /help", () => {
     const text = formatSlashCommandFailure("/diff", new Error("denied by sandbox: git is not permitted"));
     expect(text).toContain("denied by sandbox: git is not permitted");
-    expect(text).toContain("Fix: type /sandbox to see what's allowed, or /mode to change permission posture.");
+    expect(text).toContain("Fix: type /sandbox to see what's allowed, or /mode to change what Omega may do.");
     expect(text).not.toContain("Try /help /diff");
   });
 
@@ -66,6 +73,14 @@ describe("formatSlashCommandFailure (failed backend slash copy)", () => {
     expect(text).toContain("ECONNREFUSED");
     expect(text).toContain("Fix: check your internet connection and retry.");
     expect(text).not.toContain("Try /help /login");
+  });
+
+  it("localizes the heading and recovery guidance when the host selects Spanish", () => {
+    const text = formatSlashCommandFailure("/login", new Error("401 Bearer sk-ant-locale-secret"), "es");
+    expect(text).toContain("/login encontró un error. [TUI-COMMAND-001]");
+    expect(text).toContain("Solución: escribe /login");
+    expect(text).toContain("Bearer [redacted]");
+    expect(text).not.toContain("sk-ant-locale-secret");
   });
 });
 
@@ -97,7 +112,7 @@ describe("X-6 (a) silent-command receipts replace the bare (no output)", () => {
 // nothing, so the three surfaces that used to print it are scanned directly.
 describe("X-6 (a) no TUI surface renders a bare (no output)", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  for (const file of ["live-controller.ts", "backend-bridge.ts"]) {
+  for (const file of ["live-controller.ts", "tool-call-preview.ts", "backend-bridge.ts"]) {
     it(`${file} has no bare "(no output)" fallback`, () => {
       const source = readFileSync(path.join(here, file), "utf8");
       const offenders = source

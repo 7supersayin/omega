@@ -1,7 +1,7 @@
 # Wide research
 <!-- page: type=core-component status=ready evidence=ci-replay applies-to=sdk,chat -->
 
-Wide research runs one focused worker per item over a list of similar items, a few at a time, and returns one report in the order you gave the items, with a failed item kept in its place. Use it for "do X for each of these N things": research fifty companies, check a hundred products, summarize twenty documents.
+Wide research runs one focused worker per item over a list of similar items, a few at a time, and returns one report in the order you gave the items, with a failed item kept in its place. Use it for "do X for each of these N things": research fifty companies, check a hundred products, summarize twenty documents. The worker you write can fetch pages. The ready-made worker and the `wide_research` tool ask a model without any tools, so they answer from what the model knows and look nothing up.
 
 <!-- glance -->
 - **Import:** `import { runWideResearch, createModelWideResearchWorker, createWideResearchTool } from "@omega/core"`
@@ -130,11 +130,11 @@ Three functions share the fan-out. Each takes one object.
 
 The tool's own arguments, which the model fills, are `items` (strings), `instruction`, and an optional `concurrency`.
 
-A wide sweep takes up to 100 items per call and runs up to 32 at once. Society fan-out also runs at most 32 lanes at once, but admits at most 8 children per `delegate_to_society` call. Both limits are exported constants, and only the lane width has a setting: `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY`, for the terminal agent's society lanes, with a default of 4. For a larger batch of identical nodes, run a [workflow](workflows-execution.md#supersteps-fan-out-and-joins) with `maxConcurrency` set to the width you want.
+A wide sweep takes up to 100 items per call and runs up to 32 at once. Society fan-out runs as many lanes at once as its width, and admits 8 children per `delegate_to_society` call unless the host sets `admissionMaxChildren`. The terminal agent runs 16 society lanes at once, up to 32 when the person asks for more, and fewer while the provider refuses calls; `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY` sets a fixed number. For a larger batch of identical nodes, run a [workflow](workflows-execution.md#supersteps-fan-out-and-joins) with `maxConcurrency` set to the width you want.
 
 <details><summary>Source</summary>
 
-`runWideResearch` (`packages/core/src/harness-os/wide-research/wide-research.ts:77-168`); the model worker (`:133-149`); the tool (`:172-266`); the cap (`:50`); the width bounds (`packages/core/src/fan-out-limits.ts:46-48`); the admitted-children limit (`packages/core/src/fan-out-limits.ts:49-52`); the default lane width (`packages/core/src/fan-out-limits.ts:46`); the society lane setting (`packages/core/src/fan-out-limits.ts:55`); the workflow cap (`packages/core/src/workflow.ts:922-925`, `packages/core/src/workflow.ts:1527-1529`).
+`runWideResearch` (`packages/core/src/harness-os/wide-research/wide-research.ts:77-168`); the model worker (`:133-149`); the tool (`:172-274`); the cap (`:50`); the width bounds (`packages/core/src/fan-out-limits.ts:46-48`); the admitted-children limit (`packages/core/src/fan-out-limits.ts:49-52`); the default lane width (`packages/core/src/fan-out-limits.ts:46`); the society lane setting (`packages/core/src/fan-out-limits.ts:55`); the workflow cap (`packages/core/src/workflow.ts:922-925`, `packages/core/src/workflow.ts:1527-1529`).
 
 </details>
 
@@ -144,7 +144,7 @@ A wide sweep takes up to 100 items per call and runs up to 32 at once. Society f
 
 <!-- include: examples/docs/gaps/gap-work/wide-research/tool.ts#L6-L32 -->
 ```ts
-export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-4o-mini") {
+export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-6-luna") {
   const provider = createProviderFromModel(model);
   const wideResearch = createWideResearchTool({
     provider, // (1)
@@ -183,23 +183,23 @@ wide_research: 3/3 items, width 32
 Acme: yes (3-5 days). Bolt: no. Cobalt: yes (7 days).
 ```
 
-The model asked for a width of 50; the tool ran at most 32 and reported 32. The test checks the five requests: the lead's two turns and one tool-free call per vendor. The tool's report goes back to the lead as a tool result: `total`, `succeeded`, `failed`, `concurrency`, and each item with its `output` or `error`.
+The model asked for a width of 50; the tool ran at most 32 and reported 32. The test checks the five requests: the lead's two turns and one tool-free call per vendor. The tool's report goes back to the lead as a tool result: a `note` that nothing was looked up, `total`, `succeeded`, `failed`, `concurrency`, and each item with its `output` or `error`.
 
 The tool is annotated read-only, open-world and risk `medium`. The default approval threshold is `high`, so it runs without asking. Pass `approvalRiskThreshold: "medium"` to the run and every sweep needs an `approveTool` decision first; with no handler it is refused and no item runs ([Approvals and human in the loop](../components/approvals-and-hitl.md)).
 
 <details><summary>Source</summary>
 
-The tool's annotations and its report (`packages/core/src/harness-os/wide-research/wide-research.ts:281-330`); the over-cap refusal (`:233-238`).
+The tool's annotations and its report (`packages/core/src/harness-os/wide-research/wide-research.ts:290-340`); the over-cap refusal (`:241-246`).
 
 </details>
 
 ## In the terminal agent
 
-`omega chat` builds its model's tool list with the same `wide_research` tool, on the model provider of the backend you chose, so a sweep in the terminal is spent from the chat's own model budget. Ask for it in plain words ("check each of these twelve repos for a LICENSE file") or let the model choose it. The tool follows the calling run's own cancellation signal, so cancelling the turn stops the items that have not started. [The terminal agent](../chat/index.md) covers the chat.
+`omega chat` builds its model's tool list with the same `wide_research` tool, on the model provider of the backend you chose, so a sweep in the terminal is spent from the chat's own model budget. Ask for it in plain words ("what does each of these twelve licenses allow?") or let the model choose it. It opens no page and no file: the chat says "answered from what the model knows, nothing was looked up". For research on the web ask for searches, or for helpers that search. The tool follows the calling run's own cancellation signal, so cancelling the turn stops the items that have not started. [The terminal agent](../chat/index.md) covers the chat.
 
 <details><summary>Source</summary>
 
-The chat's tool list (`packages/cli/src/chat/agent-runtime.ts:92-123`), built for the chat's provider (`packages/cli/src/chat/tool-runtime.ts:1342-1346`); the run's signal reaching the sweep (`packages/core/src/harness-os/wide-research/wide-research.ts:306-308`).
+The chat's tool list (`packages/cli/src/chat/agent-runtime.ts:118-156`), built for the chat's provider (`packages/cli/src/chat/tool-runtime.ts:1421-1426`); the run's signal reaching the sweep (`packages/core/src/harness-os/wide-research/wide-research.ts:315-317`).
 
 </details>
 
@@ -220,7 +220,7 @@ export async function main(capture: Capture = fetchPage) {
     `risky actions ${spec.approvalPolicy.riskyActions}, budget $${budget}`);
 
   // (2) Wide research: one model call per company, the file's body as the duty.
-  const model = process.env.OMEGA_LIVE_MODEL ?? definition.model ?? "openai:gpt-4o-mini";
+  const model = process.env.OMEGA_LIVE_MODEL ?? definition.model ?? "openai:gpt-6-luna";
   const worker = createModelWideResearchWorker({
     provider: createProviderFromModel(model),
     agent: { id: definition.name, name: definition.name, instructions: "", model },

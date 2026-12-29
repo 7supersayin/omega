@@ -183,12 +183,15 @@ function ambientOn(pool: PostgresPool): Ambient | undefined {
 /** Whether an ambient transaction of this pool is open in the current async context (its statements commit or roll back with it). */
 export function inAmbientTransaction(pool: PostgresPool): boolean { return ambientOn(pool) !== undefined; }
 
+/** A text column takes any character but NUL, which is stored as U+FFFD. JSON text spells a NUL out, so it stays as it is. */
+const storable = (value: unknown): unknown => (typeof value === "string" && value.includes("\0") ? value.replaceAll("\0", "\ufffd") : value);
+
 /** One statement on the pool (on the open ambient transaction of this pool, when there is one). */
 export async function query(pool: PostgresPool, operation: string, text: string, values: readonly unknown[] = []): Promise<PostgresRows> {
   const joined = ambientOn(pool);
   if (joined !== undefined) return joined.sql(text, values);
   try {
-    return await pool.query(text, values);
+    return await pool.query(text, values.map(storable));
   } catch (error) {
     storeError(operation, error);
   }
@@ -256,7 +259,7 @@ async function outerTransaction<T>(pool: PostgresPool, operation: string, body: 
   const { client, release } = await checkOut(pool, operation);
   const sql: Transact = async (text, values = []) => {
     try {
-      return await client.query(text, values);
+      return await client.query(text, values.map(storable));
     } catch (error) {
       storeError(operation, error);
     }
@@ -290,10 +293,10 @@ export const NOW_MS = "(extract(epoch from clock_timestamp()) * 1000)::bigint";
 export interface PostgresContentBarrier { current?: () => Promise<void> }
 
 /**
- * A write of run content: an event, a run row (its input, steps and checkpoints), core's run record or one of its appended
- * checkpoints, an interrupt or a run notice.
+ * A write of run content: an event, a run row (its input, steps and checkpoints) or one of its earlier checkpoints, core's run
+ * record or one of its appended checkpoints, an interrupt or a run notice.
  */
-const CONTENT_WRITE = /\b(?:INSERT\s+INTO|UPDATE)\s+(?:"[^"]+"\.)?"?(?:studio_run_events|studio_runs|omega_workflow_runs(?:_checkpoints)?|studio_interrupts|studio_interrupt_events|studio_run_notices)\b/i;
+const CONTENT_WRITE = /\b(?:INSERT\s+INTO|UPDATE)\s+(?:"[^"]+"\.)?"?(?:studio_run_events|studio_run_checkpoints|studio_runs|omega_workflow_runs(?:_checkpoints)?|studio_interrupts|studio_interrupt_events|studio_run_notices)\b/i;
 
 /** True for a statement that writes run content (barrierPool waits before it). */
 export function isPostgresContentWrite(text: string): boolean {

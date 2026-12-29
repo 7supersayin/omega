@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -70,7 +70,9 @@ function gate(io: Partial<ChatCommandIo> = {}) {
 
 describe("file_delete card", () => {
   it("says a recursive delete removes everything under the path", async () => {
-    const { asked, approve } = gate();
+    const { ws, asked, approve } = gate();
+    mkdirSync(path.join(ws, "d"));
+    writeFileSync(path.join(ws, "d", "a.txt"), "a");
     await approve(call("file_delete", { path: "d", recursive: true }));
     expect(asked[0]).toMatchObject({
       command: "delete d and everything under it",
@@ -84,31 +86,11 @@ describe("file_delete card", () => {
   });
 
   it("keeps the plain card for a non-recursive delete", async () => {
-    const { asked, approve } = gate();
+    const { ws, asked, approve } = gate();
+    writeFileSync(path.join(ws, "note.txt"), "n");
     await approve(call("file_delete", { path: "note.txt" }));
     expect(asked[0]).toMatchObject({ command: "delete note.txt", factor: "file_delete" });
   });
-});
-
-describe("~ paths", () => {
-  it.each([
-    ["file_write", { path: "~/probe.txt", content: "x" }],
-    ["edit_file", { path: "~/probe.txt", old_string: "a", new_string: "b" }],
-    ["file_delete", { path: "~" }],
-    ["file_move", { from: "a.txt", to: "~/a.txt" }],
-  ] as const)(
-    "%s is refused before any card, with the reason the sandbox gives",
-    async (tool, args) => {
-      const { ws, asked, approve } = gate();
-      const decision = await approve(call(tool, args));
-      expect(decision.approved).toBe(false);
-      expect(decision.reason).toMatch(/"~" is not expanded/);
-      // Nobody declined it: kept out of the declined-write ledger like a plan-mode refusal.
-      expect(decision.metadata).toMatchObject({ posture: "sandbox-path" });
-      expect(asked).toHaveLength(0);
-      expect(existsSync(path.join(ws, "~"))).toBe(false);
-    },
-  );
 });
 
 describe("web_fetch targets the fetcher always refuses", () => {

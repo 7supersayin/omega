@@ -75,7 +75,7 @@ export function isBypassedByNoProxy(targetUrl: URL, env: NodeJS.ProcessEnv = pro
   return false;
 }
 
-/** Resolve the configured HTTP(S) proxy URL for `target`, or `undefined` if direct. */
+/** Resolve the configured HTTP(S) proxy URL for `target`, or `undefined` if direct, as every request is with `NODE_USE_ENV_PROXY=0`. */
 export function resolveEnvProxyUrl(target: string | URL, env: NodeJS.ProcessEnv = process.env): URL | undefined {
   let targetUrl: URL;
   try {
@@ -86,7 +86,7 @@ export function resolveEnvProxyUrl(target: string | URL, env: NodeJS.ProcessEnv 
   if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
     return undefined;
   }
-  if (isBypassedByNoProxy(targetUrl, env)) {
+  if (envValue(env, "NODE_USE_ENV_PROXY") === "0" || isBypassedByNoProxy(targetUrl, env)) {
     return undefined;
   }
   const raw =
@@ -105,7 +105,7 @@ export function resolveEnvProxyUrl(target: string | URL, env: NodeJS.ProcessEnv 
 
 function sanitizeProxyErrorMessage(raw: string, secrets: readonly string[]): string {
   let text = regExpReplace(
-    regExpReplace(raw, /([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1[REDACTED]@"),
+    regExpReplace(raw, /([a-z](?<![a-z][a-z0-9+.-]*?[a-z])[a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1[REDACTED]@"),
     /\b(bearer|basic)\s+[^\s,;]+/gi,
     "$1 [REDACTED]"
   );

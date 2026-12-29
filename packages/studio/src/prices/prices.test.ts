@@ -3,14 +3,16 @@
 // the next call; a file that is not valid JSON is never overwritten; and a model call is priced tokens × price, with
 // anything unpriceable left null and every other event untouched.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { OMEGA_KNOWN_MODEL_PRICES, type AgentWorkflowStreamEvent } from "@omega/core";
 import { StudioProtocolError, type StudioModelCall } from "@omega/studio-protocol";
 import { afterAll, describe, expect, it } from "vitest";
-import { BUILT_IN_PRICE_SOURCES, StudioPriceBook } from "./price-book.js";
+import { BUILT_IN_PRICE_SOURCES, ratesForCall, StudioPriceBook } from "./price-book.js";
 import { pricedCallEvent } from "./priced-event.js";
+import { markedServedTier } from "./served-tier.js";
 
 const dir = mkdtempSync(path.join(tmpdir(), "omega-studio-prices-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -65,6 +67,24 @@ describe("the price table", () => {
     expect(() => prices.remove(FLASH)).toThrow(/You set no price/);
   });
 
+  it("keeps a price another process saves right after this one wrote the file", () => {
+    const { prices, file, root } = book("two-processes");
+    const other = StudioPriceBook.forStore(path.join(path.dirname(file), "studio.sqlite"), root);
+    const rates = { inputPerMillionUsd: 1, outputPerMillionUsd: 2 };
+    const { renameSync } = fs;
+    fs.renameSync = (from, to) => {
+      renameSync(from, to);
+      fs.renameSync = renameSync;
+      syncBuiltinESMExports();
+      other.set("test:theirs", rates);
+    };
+    syncBuiltinESMExports();
+    try { prices.set("test:mine", rates); } finally { fs.renameSync = renameSync; syncBuiltinESMExports(); }
+    expect(prices.priceOf("test:theirs")).toEqual(rates);
+    prices.set("test:next", rates);
+    expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).prices)).toEqual(["test:mine", "test:next", "test:theirs"]);
+  });
+
   it("applies a hand edit to the next lookup, and never overwrites a file that is not valid JSON", () => {
     const { prices, file } = book("hand");
     writeFileSync(file, JSON.stringify({ prices: { "groq:llama": { inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.2 } } }));
@@ -116,6 +136,31 @@ describe("pricing a model call as it is recorded", () => {
     // An unpriced call carries no rates (nothing was used).
     const unpriced = (pricedCallEvent(event({ model: "fn-model", usage }), prices).metadata as unknown as { modelCall: StudioModelCall }).modelCall;
     expect(unpriced.price).toBeUndefined();
+  });
+
+  it("is priced at the tier that served it and for its prompt's length, and never where you set the price", () => {
+    const usage = { inputTokens: 1_000_000, outputTokens: 1_000_000, totalTokens: 2_000_000 };
+    const answered = (model: string, response: object, given: object = usage) =>
+      (pricedCallEvent(event(markedServedTier({ ...call, model, usage: given } as StudioModelCall, response) as unknown as Record<string, unknown>), prices).metadata as unknown as { modelCall: StudioModelCall }).modelCall;
+    const call = { callId: "c1", turn: 0, startedAt: null, durationMs: null, costUsd: null, toolCalls: [], content: null };
+    const mini = (response: object) => answered("openai:gpt-4o-mini", response);
+    // OpenAI's own prices for GPT-4o mini, USD per million tokens: 0.15 and 0.60, on the priority tier 0.25 and 1.00.
+    expect(mini({ raw: { service_tier: "default" } }).costUsd).toBeCloseTo(0.75, 12);
+    expect(mini({ raw: { service_tier: "flex" } }).costUsd).toBeCloseTo(0.75, 12);
+    expect(mini({}).costUsd).toBeCloseTo(0.75, 12);
+    const priority = mini({ raw: { service_tier: "priority" } });
+    expect(priority).toMatchObject({ price: { inputPerMillionUsd: 0.25, outputPerMillionUsd: 1 } });
+    expect(priority.costUsd).toBeCloseTo(1.25, 12);
+    expect(priority, "the recorded call keeps the protocol's fields only").toEqual({ ...call, model: "openai:gpt-4o-mini", usage, costUsd: priority.costUsd, price: priority.price });
+    // Above 272,000 input tokens GPT-5.4 costs 5 and 22.50 in place of 2.50 and 15.
+    expect(answered("openai:gpt-5.4", {}).price).toEqual({ inputPerMillionUsd: 5, outputPerMillionUsd: 22.5 });
+    expect(answered("openai:gpt-5.4", {}, { inputTokens: 1000, outputTokens: 1, totalTokens: 1001 }).price).toEqual({ inputPerMillionUsd: 2.5, outputPerMillionUsd: 15 });
+    // Another vendor's answer that happens to name a tier, a model with no price, and your own price.
+    expect(answered(FLASH, { raw: { service_tier: "priority" } }).price).toEqual({ inputPerMillionUsd: 1.5, outputPerMillionUsd: 9 });
+    expect(answered("fn-model", { raw: { service_tier: "priority" } })).toEqual({ ...call, model: "fn-model", usage });
+    const yours = StudioPriceBook.forStore(":memory:");
+    yours.set("openai:gpt-4o-mini", { inputPerMillionUsd: 3, outputPerMillionUsd: 4 });
+    expect(ratesForCall(yours.priceOf("openai:gpt-4o-mini"), { serviceTier: "priority", inputTokens: 1_000_000 })).toEqual({ inputPerMillionUsd: 3, outputPerMillionUsd: 4 });
   });
 
   it("stays null with no price or no counts, and leaves every other event and an already-priced call as they are", () => {

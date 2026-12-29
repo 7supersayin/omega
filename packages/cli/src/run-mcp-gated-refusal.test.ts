@@ -90,6 +90,7 @@ describe("omega run: a gated MCP server's refused calls", { timeout: 60_000 }, (
     const add = ["add", "orders", "node", path.join(tmp, "server.mjs"), ...(options.trusted === true ? ["--trusted"] : [])];
     expect(await mcpCommand(add, { env: { ...process.env }, cwd: tmp, stdout: () => {} })).toBe(0);
     const model = createServer(async (request, response) => {
+      if (request.method !== "POST") return void response.writeHead(404).end();
       const body = JSON.parse(await readBody(request)) as { stream?: boolean; messages: { role: string }[] };
       const toolTurn = body.messages.some((message) => message.role === "tool");
       const calls = options.calls.map((name, index) => ({ id: `call_${index + 1}`, type: "function", function: { name, arguments: JSON.stringify({ id: "A-1" }) } }));
@@ -139,7 +140,7 @@ describe("omega run: a gated MCP server's refused calls", { timeout: 60_000 }, (
     expect(r.code ?? 0).toBe(0);
     expect(r.stdout).toContain("done");
     expect(gatedLines(r.stderr)).toEqual([LINE]);
-    expect(r.stderr).not.toContain(tmp);
+    expect(r.stderr.split("\n").filter((line) => !line.startsWith("[omega] Upgraded local user data")).join("\n")).not.toContain(tmp);
   });
 
   it("--events: each refused call's tool.finished line carries the refusal code as its reason", async () => {
@@ -176,16 +177,35 @@ describe("omega run: a gated MCP server's refused calls", { timeout: 60_000 }, (
     expect(finished.map((record) => [record.ok, record.reason])).toEqual([[true, undefined]]);
     expect(gatedLines(r.stderr)).toEqual([]);
   });
+
+  it("a trusted server's tool that is not read-only: the line names --review, and no file that does not hold the tool", async () => {
+    await setUp({ trusted: true, calls: ["orders_cancel"] });
+    const r = await runCli(["run", "--spec", "omega.agent.json", "--backend", "localfake", "--input", "go"]);
+    expect(r.code ?? 0).toBe(0);
+    expect(r.stderr.split("\n").filter((line) => line.startsWith("omega run:"))).toEqual([
+      "omega run: [TOOL_NEEDS_APPROVAL] omega run did not run orders_cancel: it needs approval, and omega run has no approval prompt. Next: Run it again with --review and approve the call."
+    ]);
+  });
+
+  it("a tool that the project declares and that asks: the line names --review and the project's file", async () => {
+    await setUp({ calls: ["create_ticket"] });
+    await writeFile(path.join(tmp, "omega.capabilities.json"), JSON.stringify({ protocol: "omega-project-capabilities/v0", tools: [{ name: "create_ticket", annotations: { approval: { mode: "always" } } }], skills: [] }));
+    const r = await runCli(["run", "--spec", "omega.agent.json", "--backend", "localfake", "--input", "go"]);
+    expect(r.code ?? 0).toBe(0);
+    expect(r.stderr).toContain("Next: Run it again with --review and approve the call, or let create_ticket run without asking: set its annotations.approval.mode to \"never\" in omega.capabilities.json.\n");
+  });
 });
 
 describe("the trust command a refusal line names", () => {
+  // PowerShell drops a bare one.
+  const dashes = process.platform === "win32" ? '"--"' : "--";
   type Render = (server: Record<string, unknown>, home: string | undefined) => string;
 
   it("names each granted variable and header without its value, and writes the home directory as ~", async () => {
     const { mcpTrustCommand } = (await import("./run-mcp.js")) as unknown as { mcpTrustCommand?: Render };
     expect(typeof mcpTrustCommand).toBe("function");
     const stdio = mcpTrustCommand!({ name: "notes", command: "node", args: ["/h/u/notes.mjs", "--port", "8080"], env: { NOTES_FILE: "secret-notes-value", EMPTY: "" } }, "/h/u");
-    expect(stdio).toBe("omega mcp add notes --env NOTES_FILE=<value> --env EMPTY= --trusted -- node ~/notes.mjs --port 8080");
+    expect(stdio).toBe(`omega mcp add notes --env NOTES_FILE=<value> --env EMPTY= --trusted ${dashes} node ~/notes.mjs --port 8080`);
     const remote = mcpTrustCommand!({ name: "api", url: "https://mcp.example.test/mcp", transport: "sse", authTokenEnv: "API_TOKEN", headers: { "x-key": "header-secret-value" } }, "/h/u");
     expect(remote).toBe("omega mcp add api --url https://mcp.example.test/mcp --transport sse --auth-token-env API_TOKEN --header x-key=<value> --trusted");
     expect(`${stdio}\n${remote}`).not.toMatch(/secret-notes-value|header-secret-value/);
@@ -194,7 +214,7 @@ describe("the trust command a refusal line names", () => {
   it("quotes an argument with a space and leaves a path outside the home directory as it is", async () => {
     const { mcpTrustCommand } = (await import("./run-mcp.js")) as unknown as { mcpTrustCommand?: Render };
     expect(typeof mcpTrustCommand).toBe("function");
-    expect(mcpTrustCommand!({ name: "fs", command: "npx", args: ["-y", "/srv/my dir"] }, "/h/u")).toBe("omega mcp add fs --trusted -- npx -y '/srv/my dir'");
+    expect(mcpTrustCommand!({ name: "fs", command: "npx", args: ["-y", "/srv/my dir"] }, "/h/u")).toBe(`omega mcp add fs --trusted ${dashes} npx -y "/srv/my dir"`);
     expect(mcpTrustCommand!({ name: "fs", command: "/srv/bin/fs-server", args: ["/h/u/data"] }, "/h/u")).toBe("omega mcp add fs /srv/bin/fs-server ~/data --trusted");
   });
 });

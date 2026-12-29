@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readTextFile } from "./json-file.js";
 import {
   optimizeSociety,
   createModelBidderProvider,
@@ -136,7 +136,7 @@ function closestFlag(flag: string, known: readonly string[]): string | undefined
 }
 
 export const SOCIETY_RUN_USAGE =
-  "omega society run --goal <text> [--route <route>] [--model <vendor:model>] [--max-agents <n>] [--max-seconds <n>] [--token-budget <n>] [--cost-budget-usd <usd>] [--max-output-tokens <n>] [--sandbox <auto|local|docker>] [--docker-image <image>] [--json] [--member-copies [--max-concurrent-subtasks <n>]]";
+  "omega society run --goal <text> [--route <route>] [--model <vendor:model>] [--max-agents <n>] [--max-depth <n>] [--max-seconds <n>] [--token-budget <n>] [--cost-budget-usd <usd>] [--max-output-tokens <n>] [--sandbox <auto|local|docker>] [--docker-image <image>] [--json] [--goal-file <path>] [--member-timeout <n>] [--max-concurrent-subtasks <n>] [--member-copies] [--copies-dir <path>] [--copies-max-files <n>] [--copies-max-mb <n>]";
 
 const RUN_SECTION = [
   SOCIETY_RUN_USAGE,
@@ -144,18 +144,20 @@ const RUN_SECTION = [
   "  Runs a society of agents on the goal, through the runners omega chat uses for its society turns, and prints",
   "  the members and their roles, the result, the token usage, and why the run stopped (terminatedBy).",
   "",
-  "  --goal <text>             Required. What the society works on.",
+  "  --goal <text>             What the society works on. Required, unless --goal-file gives it.", "  --goal-file <path>        Reads the goal from a file, for a goal too long for one argument.",
   "  --route <route>           fixed (default): a team with roles from the goal, one synthesized answer, 60 s in all.",
-  "                            elastic: members scale to the independent parts of the goal, 120 s in all.",
+  "                            elastic: members scale to the independent parts of the goal, 120 s in all.", "                            One member per part, up to --max-agents; members read and search the workspace and change", "                            nothing. A member that says it could not do its part, or returns an empty result without", "                            using a tool, is not ok, and stderr names the parts not covered; when no member did its", "                            part, the run exits 1. Content the provider refuses is not sent again.",
   "                            tree: the society tree with omega chat's execution verifier, 180 s in all; a runnable",
   "                            code block runs only when confined (Docker sandbox via --sandbox auto/docker, or Node",
   "                            permission model for js/ts) or with OMEGA_SOCIETY_VERIFY_UNCONFINED=1 (bash locally;",
-  "                            python runs under the opt-in only on macOS); otherwise marked unverified.",
+  "                            python locally only on macOS and Linux 5.13+); otherwise marked unverified.",
   "  --model <vendor:model>    The model of every call, resolved as omega run --backend <vendor> --model <model> resolves it;",
   "                            echo runs with no model. Omitted: the model omega chat uses with no flags (a saved backend,",
   "                            else the environment), refused when that is the offline echo fallback.",
-  "  --max-agents <n>          The member limit: 1 to 5 on fixed and tree (default 5), 1 to 32 at once on elastic (default 8).",
-  "  --max-seconds <n>         The whole run's time limit in seconds, 1 to 3600, on every route (default: 60 fixed, 120 elastic, 180 tree).",
+  "  --max-agents <n>          The member limit: any whole number, or unlimited (also 0) for none (default 5 on fixed and tree, 8 on elastic).",
+  "                            A team of the society tree seats up to that many; elastic runs one member per part of the goal.",
+  "  --max-depth <n>           How deep the society tree nests teams on fixed and tree: any whole number, or unlimited (default 2).",
+  "  --max-seconds <n>         The whole run's time limit in seconds, 1 to 3600, on every route (default: 60 fixed, 120 elastic, 180 tree).", "  --member-timeout <n>      Fixed and tree: how long one member may work, in seconds, any whole number (default --max-seconds, else 60).",
   "  --token-budget <n>        Stops the run once its model calls have used n tokens (input, output and reasoning), on every route.",
   "                            n is a whole number of at least 1; refused on a model that reports no token usage, such as echo.",
   "  --cost-budget-usd <usd>   Stops the run once its model calls have cost <usd> US dollars, on every route; refused on a model Omega has no price for.",
@@ -163,19 +165,21 @@ const RUN_SECTION = [
   "                            Another value of either flag exits 2 before any call.",
   "                            A spent budget stops the calls still running and starts no other; the call that spends it is counted.",
   "  --max-output-tokens <n>   Caps the output tokens of every model call.",
-  "  --sandbox <mode>          Verifier sandbox for --route tree: auto (default; uses Docker when running), local, or docker.",
+  "  --sandbox <mode>          Verifier sandbox for --route tree: auto (default; Docker when it runs, but local with OMEGA_SOCIETY_VERIFY_UNCONFINED=1 or no Docker), local, or docker.",
   "  --docker-image <image>    Container image used with --sandbox docker (default: python:3.12-slim for python/bash, node:22-slim for js/ts).",
   "  --member-copies           Opt-in, off by default, on fixed and tree: members change files and run commands, each in its own copy",
   "                            under .omega/society-copies/<run>; each write and command asks for approval as omega chat asks.",
-  "                            At the end one card shows the diff against this directory and any conflicts: approve applies the",
-  "                            files here; deny changes nothing here and keeps the staged copy, which the status line names.",
-  "  --max-concurrent-subtasks <n>  With --member-copies: members working at once, 2 to 32 (default 4).",
-  "  --json                    Print { route, goal, model, members, roles, result, deliverable, usage, terminatedBy } (and inFlightAtStop at a budget stop).",
+  "                            At the end one card lists the changes against this directory and any conflicts: approve applies the",
+  "                            files here; deny changes nothing here and keeps the staged copy, which the status line names. Time limit: 1800 s by default.", "                            With no terminal, or with CI set, nobody is asked: what needs approval is refused, nothing here changes", "                            and the time limit is the route's own.", "                            Copies are reflinked (copy-on-write) where the file system can, else copied.", "  --copies-dir <path>       With --member-copies: where the copies go (default .omega/society-copies here, or Omega's home", "                            when this directory cannot be written). Outside this directory, or in its .omega folder.", "  --copies-max-files <n>    With --member-copies: the most files this directory may hold to be copied, or unlimited (default 20000).", "  --copies-max-mb <n>       With --member-copies: the most megabytes it may hold to be copied, or unlimited (default 256).",
+  "  --max-concurrent-subtasks <n>  Members working at once across the whole run, every team and nested society included: any",
+  "                            whole number of at least 1; the others wait their turn, in order (default 4; on elastic with",
+  "                            --max-agents, that many up to 32, then min(32, 2 x CPU cores)). With --member-copies, 2 to 32.",
+  "  --json                    Print { route, goal, model, members, roles, result, deliverable, usage, terminatedBy } (and inFlightAtStop at a budget stop,", "                            plan on elastic: members started, of how many allowed, and why; error when the run failed).",
 ].join("\n");
 
 const RUN_EXIT_CODES = [
-  "  0  — the run delivered its result",
-  "  1  — the run stopped without its result (the partial result and terminatedBy, such as \"stopped at the <n> s time limit (--max-seconds)\", are printed)",
+  "  0  — the run delivered its result, or a result that leaves parts of the goal out (elastic) or was made without a plan, whose call failed (fixed and tree); then deliverable is false, and stderr says what is missing",
+  "  1  — the run stopped without its result (the partial result and terminatedBy, such as \"stopped at the <n> s time limit (--max-seconds)\", are printed), or a --member-copies run applied none of the changes its members proposed, or only part of the approved ones",
   "  2  — usage error: an unknown flag, a bad value, no model to run on, or a budget the model cannot measure",
   "  3  — the run stopped at its --token-budget or --cost-budget-usd (the partial result and terminatedBy, which names the budget, are printed)",
 ].join("\n");
@@ -296,7 +300,7 @@ async function loadJsonFile(
 ): Promise<{ ok: true; value: unknown } | { ok: false; exitCode: number }> {
   let raw: string;
   try {
-    raw = await readFile(filePath, "utf8");
+    raw = await readTextFile(filePath);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     err.write(`${context}: cannot read ${label} file '${maskEchoedSpan(filePath)}': ${maskCaughtErrorText(e, msg)}\n`);
@@ -551,7 +555,8 @@ export async function societyCommand(
     return await dispatchSociety(args, io, out, err);
   } catch (error) {
     if (!(error instanceof SocietyUsageError)) throw error;
-    err.write(`${maskCaughtErrorText(error, error.message)}\n`);
+    const message = maskCaughtErrorText(error, error.message); err.write(`${message}\n`);
+    if (args[0] === "run" && args.includes("--json")) out.write(`${JSON.stringify({ deliverable: false, error: message.replace(/^omega society run: /u, "") }, null, 2)}\n`); // so a script never gets an empty stdout
     return 2;
   }
 }

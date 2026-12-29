@@ -320,7 +320,7 @@ export class FileWorkflowChildCheckpointStore implements WorkflowChildCheckpoint
     const data = newData();
     let raw: unknown;
     try {
-      raw = JSON.parse(await readFile(this.filePath, "utf8"));
+      raw = parseJsonOfFile(await readFile(this.filePath, "utf8"), this.filePath);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       raw = undefined;
@@ -606,7 +606,7 @@ export class SqliteWorkflowChildCheckpointStore implements WorkflowChildCheckpoi
  * whose item index is not a whole number of 0 or more is left out and `onSkipped` is called for it.
  */
 export function checkpointChildLinks(checkpoint: AgentWorkflowCheckpoint, onSkipped?: () => void): WorkflowChildCheckpointLink[] {
-  const steps = (checkpoint.state as { steps?: unknown }).steps;
+  const steps = (readState(checkpoint.state) as { steps?: unknown }).steps;
   if (!Array.isArray(steps)) return [];
   const links: WorkflowChildCheckpointLink[] = [];
   for (const step of steps as unknown[]) {
@@ -633,3 +633,7 @@ export function mergeChildCheckpoints(earlier: readonly AgentWorkflowCheckpoint[
   const seen = new Set(earlier.map((checkpoint) => checkpoint.id));
   return [...earlier, ...later.filter((checkpoint) => !seen.has(checkpoint.id))];
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { parseJsonOfFile } from "@omega/memory/json-fault";
+import { readState } from "./workflow-finished-steps.js";

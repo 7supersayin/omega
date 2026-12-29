@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createId, type JsonValue } from "@omega/core";
 import { invalidExperiment, parseStudioExperimentEvaluators, parseStudioRunEvaluationRequest, refuseReferenceChecks, STUDIO_RUN_EVALUATIONS_PROTOCOL, StudioEvaluatorError, StudioProtocolError, type StudioExperimentEvaluator, type StudioExperimentEvaluatorRef, type StudioRunEvaluation } from "@omega/studio-protocol";
+import { runRow, type StudioRunRow } from "./run-row.js";
 import { studioEvaluators } from "../evaluators/store.js";
 import { checkEvaluators, experimentSuite, scoreRun } from "../experiments/evaluators.js";
 import { parseJsonBody, readBody } from "../http/body.js";
@@ -34,9 +35,9 @@ export async function existing(context: StudioRouteContext) {
     // As readStudioRun: re-read when the run's lifecycle changes during the read, so a superseded record is never scored.
     const observation = registry.observeRead(runId);
     let stored: Awaited<ReturnType<typeof store.runs.get>>;
-    let indexed: Awaited<ReturnType<typeof store.runStore.index.get>>;
+    let indexed: StudioRunRow | undefined;
     // The index read is awaited too (run store seam), so it sits inside the observed read like the record's.
-    try { stored = await store.runs.get(runId); indexed = await store.runStore.index.get(runId); } finally { observation.close(); }
+    try { stored = await store.runs.get(runId); indexed = await runRow(store.runStore.index, runId); } finally { observation.close(); }
     if (observation.changed) continue;
     const active = registry.active.has(runId);
     if (stored === undefined && indexed === undefined && !active) throw new StudioProtocolError("not_found", `run ${runId} was not found`, 404);
@@ -81,9 +82,9 @@ async function evaluate(context: StudioRouteContext): Promise<void> {
   const judges = evaluators.map((evaluator) => { const judge = { ...evaluator }; delete judge.source; return judge; });
   const workflow = execution.fixture.workflow;
   const suite = experimentSuite(id, [{ id: runId, input: null, output: null, source: null, createdAt: null }], judges);
-  checkEvaluators(judges, workflow);
-  let scored: ReturnType<typeof scoreRun>;
-  try { scored = scoreRun(suite, workflow, stored.run); }
+  await checkEvaluators(judges, workflow);
+  let scored: Awaited<ReturnType<typeof scoreRun>>;
+  try { scored = await scoreRun(suite, workflow, stored.run); }
   catch (error) { return conflict("run_not_scorable", `The stored run cannot be scored: ${error instanceof Error ? error.message : String(error)}`); }
   const evaluation: StudioRunEvaluation = { protocol: STUDIO_RUN_EVALUATIONS_PROTOCOL, id, runId, evaluators, ...scored, createdAt: new Date().toISOString() };
   context.reply.json(201, await evaluations.saveOnce(evaluation, context.writeReservation));

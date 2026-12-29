@@ -68,7 +68,7 @@ async function submitSlashLine(
   stdin.write(String.fromCharCode(27)); // Esc dismisses the slash menu
   await vi.waitFor(() => {
     const frame = lastFrame() ?? "";
-    expect(frame).toMatch(/\bsend\b/i);
+    expect(frame).not.toMatch(/esc dismiss|Enter chooses/iu);
     expect(frame).not.toMatch(/run command/i);
   });
   await new Promise((resolve) => setImmediate(resolve));
@@ -89,12 +89,13 @@ describe("GATE-RW-205 — empty-state control receipts give a next step", () => 
       await controller.start(c.handlers);
       controller.undoEdits?.();
       controller.redoEdits?.();
-      const undo = c.messages.find((m) => m.text.includes("nothing to undo"));
-      const redo = c.messages.find((m) => m.text.includes("nothing to redo"));
+      const undo = c.messages.find((m) => m.text.startsWith("Nothing to undo."));
+      const redo = c.messages.find((m) => m.text.startsWith("Nothing to redo."));
       expect(undo?.text, "/undo receipt").toBeDefined();
       expect(redo?.text, "/redo receipt").toBeDefined();
-      expect.soft(undo?.text, "/undo must give a next step").toContain("next:");
-      expect.soft(redo?.text, "/redo must give a next step").toContain("next:");
+      expect.soft(undo?.text, "/undo must give a next step").toContain("/redo makes again");
+      expect.soft(undo?.text, "/undo must give a next step").toContain("/rewind --files");
+      expect.soft(redo?.text, "/redo must give a next step").toContain("/undo takes the last change back");
     } finally {
       await controller.shutdown?.();
       rmSync(workspaceRoot, { recursive: true, force: true });
@@ -122,29 +123,31 @@ describe("GATE-RW-205 — empty-state control receipts give a next step", () => 
     try {
       await firstController.start({ ...first.handlers, onStatus: (s) => { if (s.settledTurn === true) settled.push(true); } });
       firstController.undoEdits?.();
-      expect(first.messages.find((m) => m.text.includes("nothing to undo"))?.text).not.toContain("resumed");
+      const plain = first.messages.find((m) => m.text.includes("Nothing to undo"));
+      expect(plain?.text).toBeDefined();
+      expect(plain?.text).not.toContain("resumed");
       firstController.submit("hello before the resume");
       await vi.waitFor(() => expect(settled.length).toBeGreaterThanOrEqual(1), { timeout: 30_000 });
       await firstController.shutdown?.();
 
       await resumedController.start(resumed.handlers);
       resumedController.undoEdits?.();
-      const undo = resumed.messages.find((m) => m.text.includes("nothing to undo"));
-      expect(undo?.text).toContain("edits made before this session was resumed are not tracked by /undo");
-      expect(undo?.text).toContain("next: /diff");
+      const undo = resumed.messages.find((m) => m.text.includes("Nothing to undo"));
+      expect(undo?.text).toContain("Edits made before this chat was resumed are not tracked by /undo");
       // After /new the live session is a fresh one: the plain receipt again.
       resumedController.dispatchSlash?.("/new");
       await vi.waitFor(() => {
         resumedController.undoEdits?.();
-        const last = resumed.messages.filter((m) => m.text.includes("nothing to undo")).at(-1);
+        const last = resumed.messages.filter((m) => m.text.includes("Nothing to undo")).at(-1);
+        expect(last?.text).toBeDefined();
         expect(last?.text).not.toContain("resumed");
       }, { timeout: 20_000 });
       // A mid-session /resume restores the saved session: its earlier edits are untracked again.
       resumedController.dispatchSlash?.("/resume undo-after-resume");
       await vi.waitFor(() => {
         resumedController.undoEdits?.();
-        const last = resumed.messages.filter((m) => m.text.includes("nothing to undo")).at(-1);
-        expect(last?.text).toContain("edits made before this session was resumed are not tracked by /undo");
+        const last = resumed.messages.filter((m) => m.text.includes("Nothing to undo")).at(-1);
+        expect(last?.text).toContain("Edits made before this chat was resumed are not tracked by /undo");
       }, { timeout: 20_000 });
     } finally {
       await resumedController.shutdown?.();
@@ -186,8 +189,8 @@ describe("GATE-RW-205 — empty-state control receipts give a next step", () => 
     };
     const app = render(<ChatApp controller={controller} initialStatus={IDLE_STATUS} columns={120} />);
     await submitSlashLine(app.stdin, app.lastFrame, "/stop");
-    await vi.waitFor(() => expect(app.lastFrame() ?? "").toContain("no active turn to stop."));
-    expect(app.lastFrame() ?? "", "/stop must give a next step").toContain("next:");
+    await vi.waitFor(() => expect(app.lastFrame() ?? "").toContain("Nothing to stop."));
+    expect(app.lastFrame() ?? "", "/stop must give a next step").toContain("/tasks shows what runs in the background");
   }, 30_000);
 });
 

@@ -3,8 +3,8 @@ import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import type { ChatProjectInstructionSource } from "./project-instructions.js";
 import type { ChatCommandIo } from "./types.js";
 import { truncateText, writeOut } from "./utils.js";
-import { ANTI_STALE_SUMMARY_FRAMING, COMPACT_SUMMARY_FENCE_HEADER, COMPACT_SUMMARY_HEADER } from "./auto-compaction.js";
-import { countTranscriptTurns, opensTranscriptTurn, turnsFoldedBy } from "./transcript-turns.js";
+import { COMPACT_SUMMARY_FENCE_HEADER, COMPACT_SUMMARY_HEADER } from "./auto-compaction.js";
+import { countTranscriptTurns, opensTranscriptTurn, turnsFoldedBy } from "./transcript-turns.js"; import { noteFoldedRows } from "./folded-rows.js";
 import {
   buildWorkflowCockpitSummary,
   formatWorkflowCockpitSummaryForUser,
@@ -45,6 +45,41 @@ export function autoCompactKeepRecentMessages(history: readonly Message[]): numb
     if (!compactSpanTooShort(estimateContextTokens(foldedSpan(history, keep)))) return keep;
   }
   return DEFAULT_KEEP_RECENT;
+}
+
+/**
+ * Split a foldable transcript into complete conversation turns that each satisfy `fits` when
+ * possible. A tool result stays with its assistant call, so chunked summarization never sends an
+ * orphaned tool result or drops the end of a turn at a chunk boundary.
+ */
+export function splitCompactionTurns(
+  messages: readonly Message[],
+  fits: (messages: readonly Message[]) => boolean
+): Message[][] {
+  const turns: Message[][] = [];
+  let turn: Message[] = [];
+  for (const message of messages) {
+    if (turn.length > 0 && message.role === "user") {
+      turns.push(turn);
+      turn = [];
+    }
+    turn.push(message);
+  }
+  if (turn.length > 0) turns.push(turn);
+
+  const chunks: Message[][] = [];
+  let chunk: Message[] = [];
+  for (const nextTurn of turns) {
+    const candidate = [...chunk, ...nextTurn];
+    if (chunk.length > 0 && !fits(candidate)) {
+      chunks.push(chunk);
+      chunk = [...nextTurn];
+    } else {
+      chunk = candidate;
+    }
+  }
+  if (chunk.length > 0) chunks.push(chunk);
+  return chunks;
 }
 
 /**
@@ -163,6 +198,10 @@ export interface ChatCompactReceipt {
   readonly runtime: {
     readonly model: string;
     readonly provider: string;
+    /** The model that wrote the summary, when a fold made a model call. */
+    readonly summaryModel?: string;
+    /** Why the configured `compaction.fastModel` did not write the summary, so the active model was used. */
+    readonly fastModelSkipped?: { readonly model: string; readonly reason: string };
   };
   readonly plan: {
     readonly totalMessages: number;
@@ -476,11 +515,13 @@ function formatCompactArgumentError(error: CompactArgumentError, workflow?: Chat
   ].join("\n");
 }
 
-/** the folded span in plain words, `3 earlier turns` (the folded range when recorded, else the plan's count). */
-function foldedTurnsPhrase(receipt: ChatCompactReceipt): string {
-  const folded = receipt.folded?.fromTurn !== undefined && receipt.folded.toTurn !== undefined ? receipt.folded.toTurn - receipt.folded.fromTurn + 1 : receipt.plan.summarizeTurns;
-  return folded === undefined ? "the earlier turns" : `${folded} earlier turn${folded === 1 ? "" : "s"}`;
-}
+/** How many messages of the person the summary stands for (the folded range when recorded, else the plan's count). */
+const summedUp = ({ folded, plan }: ChatCompactReceipt): number | undefined =>
+  folded?.fromTurn !== undefined && folded.toTurn !== undefined ? folded.toTurn - folded.fromTurn + 1 : plan.summarizeTurns;
+
+/** `the first 3 messages`, and `the earlier messages` when a summary was saved without its count. */
+const firstMessages = (count: number | undefined): string =>
+  count === undefined ? "the earlier messages" : count === 1 ? "the first message" : `the first ${count} messages`;
 
 /** The plan's split in turns; a side holding a summary saved without its count is left out. */
 function planTurns(plan: ContextCompactionPlan): { summarizeTurns?: number; keepTurns?: number; totalTurns?: number } {
@@ -494,10 +535,10 @@ function planTurns(plan: ContextCompactionPlan): { summarizeTurns?: number; keep
   };
 }
 
-/** the turns a fold keeps as written, `the last 4 turns` (`the last turn`, `the recent turns` when not known). */
-function keptTurnsPhrase(plan: ChatCompactReceipt["plan"]): string {
-  const kept = plan.keepTurns;
-  return kept === undefined ? "the recent turns" : kept === 0 ? "no recent turns" : kept === 1 ? "the last turn" : `the last ${kept} turns`;
+/** `the last 4` of them (`the last one`, `the newest ones` when not known); undefined when none is kept. */
+function lastMessages({ keepTurns: kept }: ChatCompactReceipt["plan"]): string | undefined {
+  if (kept === 0) return undefined;
+  return kept === undefined ? "the newest ones" : kept === 1 ? "the last one" : `the last ${kept}`;
 }
 
 /** `3 earlier turns`, or `the earlier turns` when the span holds a summary saved without its count. */
@@ -532,6 +573,8 @@ export function buildCompactReceipt(input: {
   readonly transcriptMessages?: number;
   readonly boundary?: ChatCompactReceipt["boundary"];
   readonly summaryUsage?: ModelUsage;
+  readonly summaryModel?: string;
+  readonly fastModelSkipped?: ChatCompactReceipt["runtime"]["fastModelSkipped"];
   readonly reason?: string;
 }): ChatCompactReceipt {
   const writesTranscript = input.status === "compacted";
@@ -555,7 +598,9 @@ export function buildCompactReceipt(input: {
     },
     runtime: {
       model: input.model,
-      provider: input.providerId
+      provider: input.providerId,
+      ...(input.summaryModel !== undefined && input.summaryModel !== input.model ? { summaryModel: input.summaryModel } : {}),
+      ...(input.fastModelSkipped !== undefined ? { fastModelSkipped: input.fastModelSkipped } : {})
     },
     plan: {
       totalMessages: input.totalMessages,
@@ -637,7 +682,7 @@ export function landCompactionOnLiveHistory(
   if (requireSavings && estTokensAfter >= estTokensBefore) return "no-savings";
   history.length = 0;
   history.push(...candidate);
-  onReplace?.(candidate);
+  onReplace?.(candidate); noteFoldedRows(snapshot, summary, candidate);
   return { estTokensBefore, estTokensAfter };
 }
 
@@ -662,10 +707,6 @@ export function estimateCompactionOnLiveHistory(
 /** S5: the token target the summary request states, below the size of the turns it folds. */
 export function compactSummaryTokenTarget(foldedTokens: number): number {
   return Math.max(1, Math.floor(foldedTokens / 2));
-}
-
-function turnsWord(turns: number): string {
-  return `${turns} turn${turns === 1 ? "" : "s"}`;
 }
 
 /** Why a stale fold applied nothing (thrown, so every caller's failure path reports it). */
@@ -731,56 +772,56 @@ export function formatCompactReceipt(receipt: ChatCompactReceipt, json: boolean)
     return `${JSON.stringify({ compact: receipt })}\n`;
   }
   if (receipt.status === "noop") {
-    return [
-      "",
-      `  Nothing to compact yet - ${receipt.plan.totalMessages} message(s), ~${receipt.plan.estimatedTokens} tokens.`,
-      ...(receipt.workflow !== undefined ? [`  Last turn: ${formatWorkflowCockpitSummaryForUser(receipt.workflow)}`] : []),
-      ""
-    ].join("\n");
+    return "\n  Nothing to sum up yet, the chat is still short.\n";
   }
+  const skipped = receipt.runtime.fastModelSkipped;
+  const fastModel = skipped === undefined ? [] : [`  Fast model ${skipped.model} was not used: ${skipped.reason} /compact used the active model ${receipt.runtime.model}.`];
   const kept = receipt[COMPACT_KEPT_TURNS];
   if (receipt.status === "refused" && kept !== undefined) {
     if (kept.kind === "too-short") {
       // S5: the span is below the floor, so no summary call was made; the turns stay as they were.
-      return `\n  /compact: kept the turns: ${turnsWord(kept.turns)} (~${kept.foldedTokens} tokens) ${kept.turns === 1 ? "is" : "are"} too short to summarize\n`;
+      return `\n  Nothing was summed up, the chat stays as it was: ${firstMessages(kept.turns)} ${kept.turns === 1 ? "is" : "are"} too short for that.\n`;
     }
     // S5: one line when the summary would not shrink the transcript; the turns stay as they were.
-    return `\n  /compact: kept the turns: a summary of ${turnsWord(kept.turns)} would not be shorter (~${kept.estTokensAfter} vs ~${kept.estTokensBefore} tokens)\n`;
+    return ["", `  Nothing was summed up, the chat stays as it was: a summary of ${firstMessages(kept.turns)} would not be shorter (about ${kept.estTokensAfter} tokens, not ${kept.estTokensBefore}).`, ...fastModel, ""].join("\n");
   }
-  const lastTurn = receipt.workflow !== undefined ? [`    last turn   : ${formatWorkflowCockpitSummaryForUser(receipt.workflow)}`] : [];
   const focus = receipt.request.instructions !== undefined ? [`  Focus: ${receipt.request.instructions}`] : [];
-  // human output says what was folded, what stays, the size, and where to see it; --json keeps every field.
+  // human output says what was summed up, what stays, the size, and where to see it; --json keeps every field.
   if (receipt.status === "cancelled" || receipt.status === "refused") {
     return [
       "",
-      "  compact: nothing folded — the conversation stays as it was",
+      "  Nothing was summed up, the chat stays as it was.",
       ...(receipt.reason !== undefined ? [`  Why: ${receipt.reason}`] : []),
-      ...lastTurn,
-      "  Next: /compact tries again · /context shows the conversation size",
+      ...fastModel,
+      receipt.reason === COMPACT_CHAT_TOO_LONG ? "  Next: /new starts a fresh chat · /context shows the conversation size" : "  Next: /compact tries again · /context shows the conversation size",
       ""
     ].join("\n");
   }
   if (receipt.status === "planned") {
-    const keep = keptTurnsPhrase(receipt.plan);
+    const keep = lastMessages(receipt.plan);
     const keepMore = receipt.next.find((command) => command.startsWith("/compact --keep-recent "));
     return [
       "",
-      `  /compact preview: would fold ${foldedTurnsPhrase(receipt)} into a summary and keep ${keep} as written.`,
-      `  The conversation is about ${receipt.plan.estimatedTokens} tokens. Nothing was folded and no model was asked.`,
+      `  /compact would sum up ${firstMessages(summedUp(receipt))} of this chat${keep === undefined ? "" : ` and leave ${keep} as ${receipt.plan.keepTurns === 1 ? "it is" : "they are"}`}.`,
+      `  The conversation is about ${receipt.plan.estimatedTokens} tokens. Nothing was changed, and no model was asked.`,
       ...focus,
-      ...lastTurn,
-      `  Next: /compact folds it${keepMore !== undefined ? ` · ${keepMore} keeps more` : ""}`,
+      `  Next: /compact does it${keepMore !== undefined ? ` · ${keepMore} leaves more as it is` : ""}`,
       ""
     ].join("\n");
   }
-  const keptText = keptTurnsPhrase(receipt.plan);
+  const count = summedUp(receipt);
+  const keep = lastMessages(receipt.plan);
+  const stays = keep === undefined ? "" : `, ${keep} ${receipt.plan.keepTurns === 1 ? "stays as it is" : "stay as they are"}`;
   return [
     "",
-    `  /compact: folded ${foldedTurnsPhrase(receipt)} into a summary; ${keptText} ${receipt.plan.keepTurns === 1 ? "stays" : "stay"} as written.`,
-    ...(receipt.boundary !== undefined ? [`  The conversation went from about ${receipt.boundary.estTokensBefore} to about ${receipt.boundary.estTokensAfter} tokens. (Transcript messages only; status bar ctx% also counts system prompt & tools.)`] : []),
+    `  ${firstMessages(count).replace("the", "The")} of this chat ${count === 1 ? "is" : "are"} summed up now${stays}.`,
+    ...(receipt.boundary !== undefined ? [`  The conversation went from about ${receipt.boundary.estTokensBefore} to about ${receipt.boundary.estTokensAfter} tokens.`] : []),
+    ...(receipt.runtime.summaryModel !== undefined
+      ? [`  Summary model: ${receipt.runtime.summaryModel} · $${typeof receipt.summaryUsage?.costUsd === "number" && Number.isFinite(receipt.summaryUsage.costUsd) ? receipt.summaryUsage.costUsd.toFixed(4) : "?"}`]
+      : []),
+    ...fastModel,
     ...focus,
-    ...lastTurn,
-    `  /history shows the summary (${ANTI_STALE_SUMMARY_FRAMING}) and the turns after it.`,
+    "  /history shows the summary and the messages after it.",
     ""
   ].join("\n");
 }
@@ -813,3 +854,4 @@ export function compactKeepRecentMessages(history: readonly Message[], args: Pic
 
 // Imported last (imports are hoisted) so the line numbers above stay put for the docs that cite them.
 import { compactionKeepRecentTurnsFor } from "./auto-compaction.js";
+import { COMPACT_CHAT_TOO_LONG } from "./context-window-full.js";

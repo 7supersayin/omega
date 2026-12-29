@@ -1,17 +1,19 @@
 let currentProcessCommand: typeof import("@omega/studio").currentProcessCommand = studioProcessCommandNotLoaded; // set by loadStudioProcessCommand (#12848)
-import { SANDBOX_COMMAND_USAGE } from "./sandbox-command.js";
+import { SANDBOX_COMMAND_USAGE } from "./sandbox-command-usage.js";
+import { readStdinBounded } from "./stdin-input.js";
 import { withOutputTruncationNotice } from "./output-truncation.js";
 import { commandOwnsProcess, markBinOwnsProcess } from "./bin-process.js";
+import { armHeadlessExit, isHeadlessChatLaunch } from "./cli-headless-exit.js";
 import { cliVersion } from "./cli-version.js";
 import { randomUUID } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "./own-programs.js";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { registerHostedSandboxProviders } from "@omega/sandbox-hosted-provider";
+// hosted-sandbox-registration.js: main() imports it for a command, not for the help or the version (startup slice 2, #12848).
 let {
   TerminalBenchDockerWorkspace,
   createSelfImprovementBenchmarkGateResult,
@@ -81,7 +83,7 @@ import {
   renderFamilyReference
 } from "./family-command-lines.js";
 import { renderSupplementalFamilyReferences } from "./family-reference-supplement.js";
-import { needsCentralHelp, renderCentralCommandHelp, requestsHelp } from "./cli-command-help.js";
+import { commandRequestsHelp, needsCentralHelp, renderCentralCommandHelp, requestsHelp } from "./cli-command-help.js";
 import { localServerNote, vendorListText } from "./connect/vendor-argument.js";
 import { FAMILIES_WITH_OWN_SUBCOMMAND_HELP, PATHS_WITH_OWN_HELP, REFERENCE_NAME, asksMorePathForOwnHelp, resolveSubcommandHelp } from "./cli-subcommand-help.js";
 import { renderFastTopLevelHelp } from "./startup-fast-path.js";
@@ -223,7 +225,7 @@ import {
   projectRuntimeCapabilities as resolveProjectRuntimeCapabilities
 } from "./contract-registries.js";
 import { contractProviderDefaults, contractProviderDefaultsJson, formatContractProviderDefaults, keylessBackendProvider, type MissingKeyWarning } from "./contract-provider-defaults.js";
-import { RunRoutePolicyStoreMissingError, resolveRunRoutePolicyStore, routePolicyDisclosures } from "./run-route-policy.js"; import { discloseContextRepairPolicyNotices, refuseLocalWorkerRunFlags, runContextRepairPolicyOptions, runMemoryStoreFromArgs, selectRunContextRepairPolicies } from "./run-context-repair-policies.js";
+import { settingsNotSentLine } from "./settings-not-sent.js"; import { RunRoutePolicyStoreMissingError, resolveRunRoutePolicyStore, routePolicyDisclosures } from "./run-route-policy.js"; import { discloseContextRepairPolicyNotices, refuseLocalWorkerRunFlags, runContextRepairPolicyOptions, runMemoryStoreFromArgs, selectRunContextRepairPolicies } from "./run-context-repair-policies.js";
 import {
   hasWorkflowRunStoreOptOut,
   workflowRunStorePath,
@@ -240,14 +242,14 @@ import {
   type DelegatedWorkAdapterRunCommandDeps,
   delegatedWorkAdapterSaveCommand
 } from "./delegated-work-adapter-command.js";
-import {
+let {
   delegatedWorkFromSubagentCommand,
   delegatedWorkMergeCommand,
   delegatedWorkPatchReleaseGateCommand,
   delegatedWorkRestCommand,
-  delegatedWorkReviewCommand,
-  type DelegatedWorkReceiptCommandDeps
-} from "./delegated-work-receipt-command.js";
+  delegatedWorkReviewCommand
+} = {} as typeof import("./delegated-work-receipt-command.js"); // loadDelegatedWorkReceiptCommands
+import type { DelegatedWorkReceiptCommandDeps } from "./delegated-work-receipt-command.js";
 import {
   delegatedWorkPatchCompareCommand,
   delegatedWorkPatchCaptureCommand,
@@ -625,13 +627,13 @@ import {
   formatPersonalRecoveryPlan,
   type PersonalRecoveryPlan
 } from "./personal-recovery.js";
-import {
+let {
   createPersonalServicePlan,
   formatPersonalServicePlan,
-  serviceFlagEnabled,
-  type PersonalServiceCommand,
-  type PersonalServicePlan
-} from "./personal-service.js";
+  serviceFlagEnabled
+} = {} as typeof import("./personal-service.js"); // loadStudioProcessCommand
+import type { PersonalServiceCommand, PersonalServicePlan } from "./personal-service.js";
+
 import { createPersonalSupervisorPlan, formatPersonalSupervisorPlan, type PersonalSupervisorPlan } from "./personal-supervisor.js";
 import {
   acknowledgeRemoteAgentMailboxDelivery,
@@ -661,6 +663,7 @@ let { mcpCommand } = {} as typeof import("./mcp-command.js");
 let { pluginCommand } = {} as typeof import("./plugin-command.js");
 import { RUNS_COMMAND_USAGE, runsCommand } from "./runs-command.js";
 import { cliUnknownProviderError, createCliModelProvider, parseMaxOutputTokens, withMaxOutputTokens } from "./cli-model-providers.js";
+import { createWorkerEndpointPool, workerEndpointUrls } from "./worker-provider-pool.js";
 let { learningCommand } = {} as typeof import("./learning-command.js");
 let { promptCommand } = {} as typeof import("./prompt-command.js");
 let { contextCommand } = {} as typeof import("./context-command.js");
@@ -671,7 +674,7 @@ let { deploymentCommand } = {} as typeof import("./deployment-command.js");
 let { frameworkCommand } = {} as typeof import("./framework-command.js");
 let { prototypeCommand } = {} as typeof import("./prototype-command.js");
 let { firstRunCommand } = {} as typeof import("./first-run-command.js");
-import { initCommand, INIT_DECLARED_COMMANDS } from "./init-command.js";
+let { initCommand, initFailureLines } = {} as typeof import("./init-command.js");
 // model-command (@omega/studio): imported by its dispatch branch in main() (startup slice 2, #12848).
 let { modelCatalogList } = {} as typeof import("./model-catalog-list.js");
 let { speechProviderCommand } = {} as typeof import("./speech-provider-command.js");
@@ -686,6 +689,7 @@ let {
   permissionsCliCommand
 } = {} as typeof import("./permissions-command.js");
 let { proofCommand } = {} as typeof import("./proof-command.js");
+let { receiptCommand } = {} as typeof import("./receipt-command.js");
 let { portableCommand } = {} as typeof import("./portable-command.js");
 let { realtimeCommand } = {} as typeof import("./realtime-command.js");
 let { osCommand } = {} as typeof import("./os-command.js");
@@ -785,6 +789,11 @@ function localServerCommandUnavailable(command: string): void {
   process.exitCode = 1;
 }
 
+function personalServiceCommandUnavailable(command: string): void {
+  process.stderr.write(`${maskEchoedSpan(`omega personal service ${command}`)} is not included in the public CLI. Use omega personal service uninstall to remove a previously generated artifact.\n`);
+  process.exitCode = 1;
+}
+
 type DelegatedWorkMailboxStopReason = "max-deliveries" | "idle" | "idle-timeout" | "max-idle-polls" | "failure";
 
 interface OptimizationPlan {
@@ -829,24 +838,26 @@ const SELF_IMPROVEMENT_GATE_VALUE_FLAGS = [
 ] as const;
 
 export async function main(args = process.argv.slice(2)): Promise<void> {
-  const command = args[0];
+  const command = args[0]; await checkHomeBefore(args); if (command !== undefined && !/^(?:help|version|-h|-v|--help|--version)$/u.test(command) && !commandRequestsHelp(args) && (command === "chat" || args.at(-1) !== "help")) noteFirstStart(process.env); // before any command reads its home or a project file
   // The application factory owns this surface; do not install chat/host defaults first.
-  if (command === "agents") {
-    const { runOmegaAgentsCli } = await import("@omega/agent-harness/agents"); process.exitCode = await runOmegaAgentsCli(args.slice(1));
+  if (command === "agents") { const agentsModel = valueAfter(args, "--model"); if (agentsModel !== undefined) requirePermittedModel(process.env, agentsModel, undefined, { oneKey: "none" }); // it asks for the provider's own key itself
+    const { runOmegaAgentsCli } = await import("@omega/agent-harness/agents"); process.exitCode = await runOmegaAgentsCli(Object.assign(args.slice(1), { [Symbol.for("omega.agents-cli.explain")]: (await import("./agents-cli-text.js")).explainAgentsMessage }));
     return;
   }
   // `sandbox.mode: "remote"` in any spec this process runs: E2B and Daytona machines (keys from the environment).
-  registerHostedSandboxProviders();
+  // Registered below the welcome, the version and the help, which run no spec.
   // The semantic recall leg, installed ONCE at the process's composition root — the only layer that
   // legitimately knows about credentials. Lazy (a factory core invokes at most once, and only if a
   // memory store is built) and total (no credential ⇒ every store keeps its lexical behaviour), so a
   // command that never touches memory pays nothing and a machine without Vertex access degrades
   // instead of failing. See `installDefaultMemoryEmbedder` for why core cannot do this itself.
   installDefaultMemoryEmbedder({ env: process.env });
+  // A company's rules for tools hold for every command that runs one; a chat puts its approval gate in front of them.
+  holdToolsToCompanyRules();
 
   // Bare `omega` → a short welcome (two steps to chat), NOT the full command wall.
   if (!command) {
-    printWelcome();
+    if (!(await printFoundLoginWelcome())) await printWelcome();
     return;
   }
   // `omega --version` / `-v` — report this build's version (from its own package.json, so the
@@ -867,7 +878,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     const allowedHelpTokens = new Set(["--all", "all", "full", "--full", "--internal", "society"]);
     const unknownHelpFlag = restHelp.find((a) => !allowedHelpTokens.has(a));
     if (unknownHelpFlag !== undefined) {
-      process.stderr.write(`Unknown option for ${command}: ${unknownHelpFlag}. Use --all, --full, or --internal.\n`);
+      const wordHint = unknownHelpFlag.startsWith("-") ? "" : ` ${(await import("./help-public.js")).unknownCommandHint(unknownHelpFlag)}`; process.stderr.write(`Unknown option for ${command}: ${unknownHelpFlag}. Use --all, --full, or --internal.${wordHint}\n`);
       process.exitCode = 2;
       return;
     }
@@ -879,7 +890,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     }
     return;
   }
-
+  (await import("./hosted-sandbox-registration.js")).registerHostedSandboxProviders();
   if (command === "telemetry") {
     const { telemetryCommand } = await import("./telemetry/index.js");
     process.exitCode = await telemetryCommand(args.slice(1), {
@@ -888,6 +899,19 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       env: process.env
     });
     return;
+  }
+
+  // An OMEGA_PROFILE that is no profile name: before any command reads or writes credentials, config, or state,
+  // refuse the commands that change keys and say once that the others go on without it (profile-name.ts). The fast
+  // start path (cli-fast-dispatch.ts) asks the same function first, and a name it dropped is not set any more here, so
+  // the line is written once.
+  const asksForHelp = commandRequestsHelp(args);
+  if (process.env.OMEGA_PROFILE !== undefined) {
+    const { settleProfileName } = await import("./profile-name.js");
+    if (!(await settleProfileName(args, process.env, process.stderr))) {
+      process.exitCode = 2;
+      return;
+    }
   }
 
   await writeHostedHelpBanner(command, args); // a hosted family's help pages say so first. Profiles owns help for its whole family, nested connection operations included.
@@ -901,7 +925,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   // a file named "--help"); others exited non-zero without rendering anything. The inventory in
   // cli-command-help.ts names every command whose own dispatch does not answer `--help`, and the
   // shared layer answers for it with that command's slice of the complete reference.
-  if (command !== undefined && requestsHelp(args.slice(1)) && needsCentralHelp(command)) {
+  if (command !== undefined && asksForHelp && needsCentralHelp(command)) {
     process.stdout.write(renderCentralCommandHelp(fullHelpText(), command));
     return;
   }
@@ -927,22 +951,24 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   // Automatic, backup-before-migrate, idempotent `~/.omega/` user-data upgrade on first real
   // CLI/TUI invocation. Never runs on help/version/schema/completion or `memory key` inspection.
   const skipAutoMigration =
-    requestsHelp(args.slice(1)) ||
+    asksForHelp ||
     command === "schema" ||
     command === "completion" ||
     command === "completions" ||
     command === "doctor" ||
     command === "mcp" ||
     command === "first-run" ||
-    command === "firstrun" ||
+    command === "firstrun" || !/^[a-z-]/u.test(command) || // a first word no command spells (not a flag) is refused as unknown below: do not read ~/.omega first
+    command === "logout" ||
+    (command === "auth" && args[1] === "logout") ||
     (command === "memory" && (args[1] === "key" || args[1] === "keys"));
   if (!skipAutoMigration) {
     const [{ ensureOmegaUserDataMigrated }, { resolveChatWorkspaceFlag }] = await Promise.all([import("./user-data-migration.js"), import("./user-data-migration-probe.js")]);
     await ensureOmegaUserDataMigrated({
       env: process.env,
-      workspaceRoot: command === "chat" ? resolveChatWorkspaceFlag(args, process.cwd()) : process.cwd(),
+      workspaceRoot: command === "chat" ? resolveChatWorkspaceFlag(args, process.cwd()) : process.cwd(), extraMemoryStorePaths: command === "chat" ? [] : [valueAfter(args, "--memory-store") ?? ""].filter((file) => path.basename(path.dirname(path.resolve(file))) === ".omega"), // a project's file only; chat upgrades its own
       notice: (line) => {
-        process.stderr.write(`${line}\n`);
+        clearStartupProgressLine(); process.stderr.write(`${line}\n`);
       }
     });
   }
@@ -953,7 +979,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   }
 
   if (command === "init") {
-    process.exitCode = await initCommand(args.slice(1));
+    ({ initCommand, initFailureLines } = await import("./init-command.js")); process.exitCode = await initCommand(args.slice(1));
     return;
   }
 
@@ -1031,7 +1057,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   }
 
   if (command === "model" || command === "models") {
-    const modelArgs = args.slice(1); if (["add", "edit", "remove", "rm", "import", "hide", "unhide", "show", "validate", "compaction"].includes(String(modelArgs[0]))) { const { modelsRegistryCommand } = await import("./models-registry-command.js"); process.exitCode = await modelsRegistryCommand(modelArgs, { stdout: process.stdout, stderr: process.stderr }); return; } // the model registry overlay (~/.omega/models.json)
+    const modelArgs = args.slice(1); if (["add", "edit", "remove", "rm", "import", "hide", "unhide", "show", "validate", "compaction", "pin", "unpin", "default"].includes(String(modelArgs[0]))) { const { modelsRegistryCommand } = await import("./models-registry-command.js"); process.exitCode = await modelsRegistryCommand(modelArgs, { stdout: process.stdout, stderr: process.stderr }); return; } // the model registry overlay (~/.omega/models.json)
     const wantsCatalog =
       command === "models"
         ? modelArgs[0] === undefined ||
@@ -1040,7 +1066,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
             modelArgs[0] !== "-h") ||
           modelArgs[0] === "list" || modelArgs[0] === "refresh" ||
           modelArgs[0] === "catalog"
-        : modelArgs[0] === "list" || modelArgs[0] === "catalog";
+        : modelArgs[0] === "list" || modelArgs[0] === "refresh" || modelArgs[0] === "catalog";
     if (wantsCatalog) {
       // `UNKNOWN_MODEL_FIX` sends stuck operators here by name; this is the listing it promises.
       ({ modelCatalogList } = await import("./model-catalog-list.js")); process.exitCode = await modelCatalogList(
@@ -1064,6 +1090,11 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
 
   if (command === "proof" || command === "proofs") {
     ({ proofCommand } = await import("./proof-command.js")); process.exitCode = await proofCommand(args.slice(1));
+    return;
+  }
+
+  if (command === "receipt" || command === "receipts") {
+    ({ receiptCommand } = await import("./receipt-command.js")); process.exitCode = await receiptCommand(args.slice(1));
     return;
   }
 
@@ -1127,6 +1158,12 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     return;
   }
 
+  if (command === "hooks") {
+    const { hooksCommand } = await import("./hooks-command.js");
+    process.exitCode = await hooksCommand(args.slice(1), { workspace: process.cwd(), env: process.env, stdout: process.stdout, stderr: process.stderr });
+    return;
+  }
+
   if (command === "experiment" || command === "experiments") {
     ({ experimentCommand } = await import("./experiment-command.js")); process.exitCode = await experimentCommand(args.slice(1));
     return;
@@ -1174,6 +1211,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   }
 
   if (command === "doctor") {
+    if (!args.includes("--json")) await (await import("./doctor/window-ground.js")).putThisWindowRight();
     const { runDoctorCli } = await import("./doctor/doctor-command.js");
     process.exitCode = await runDoctorCli(args.slice(1), { env: process.env, workspace: process.cwd(), stdout: process.stdout, stderr: process.stderr });
     return;
@@ -1181,7 +1219,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
 
   if (command === "update" || command === "upgrade") {
     const { runUpdateCommand } = await import("./update/update-command.js");
-    process.exitCode = await runUpdateCommand(args.slice(1), { env: process.env, workspace: process.cwd(), stdout: process.stdout });
+    const { dressedOutput } = await import("./say.js"); process.exitCode = await runUpdateCommand(args.slice(1), { env: process.env, workspace: process.cwd(), stdout: dressedOutput(process.stdout, args) });
     return;
   }
 
@@ -1203,6 +1241,17 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   if (command === "features" || command === "feature") {
     const { featuresCommand } = await import("./features-command.js");
     process.exitCode = await featuresCommand(args.slice(1), {
+      stdout: process.stdout,
+      stderr: process.stderr,
+      env: process.env,
+      workspaceRoot: process.cwd()
+    });
+    return;
+  }
+
+  if (command === "config") {
+    const { configCommand } = await import("./config-command.js");
+    process.exitCode = await configCommand(args.slice(1), {
       stdout: process.stdout,
       stderr: process.stderr,
       env: process.env,
@@ -1253,13 +1302,13 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       });
       return;
     }
-    ({ loginCommand } = await import("./auth-command.js")); process.exitCode = await loginCommand(args.slice(1), { stdout: process.stdout, stderr: process.stderr, isTty: interactive });
+    ({ loginCommand } = await import("./auth-command.js")); process.exitCode = await (await import("./after-sign-in.js")).thenChat(args, async (onConnected) => await loginCommand(args.slice(1), { stdout: process.stdout, stderr: process.stderr, isTty: interactive, onConnected }));
     return;
   }
 
   if (command === "logout") {
-    const { gatewayLogoutCommand } = await import("./gateway-cli-commands.js");
-    process.exitCode = await gatewayLogoutCommand(args.slice(1), {
+    const { runCliLogoutCommand } = await import("./gateway-cli-commands.js");
+    process.exitCode = await runCliLogoutCommand(args.slice(1), {
       stdout: process.stdout,
       stderr: process.stderr,
       env: process.env,
@@ -1309,7 +1358,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   // a different credential with a different lifetime from `omega login`'s model-vendor connection.
   if (command === "account") {
     const { accountCommand } = await import("./account-command.js");
-    const { readLine, closeInteractivePrompt } = await import("./auth-command.js");
+    const { readLine, closeInteractivePrompt, promptInterruptedExit } = await import("./auth-command.js");
     try {
       process.exitCode = await accountCommand(args.slice(1), {
         stdout: process.stdout,
@@ -1318,7 +1367,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
         // The command masks the CREDENTIAL prompts (code, password) and leaves the email visible.
         ...(interactive ? { prompt: readLine } : {})
       });
-    } finally {
+    } catch (error) { process.exitCode = promptInterruptedExit({ stdout: process.stdout }, error); } finally {
       if (interactive) {
         closeInteractivePrompt();
       }
@@ -1329,13 +1378,13 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   if (command === "providers" || command === "provider") {
     ({ providersCommand } = await import("./providers/providers-command.js")); process.exitCode = await providersCommand(args.slice(1), {
       stdout: process.stdout,
-      stderr: process.stderr
+      stderr: process.stderr, isTty: interactive
     });
     return;
   }
 
   if (command === "setup" || command === "connect" || command === "onboarding" || command === "onboard") {
-    ({ setupCommand } = await import("./setup-command.js")); process.exitCode = await setupCommand(args.slice(1), { stdout: process.stdout, stderr: process.stderr, isTty: interactive });
+    ({ setupCommand } = await import("./setup-command.js")); process.exitCode = await (await import("./after-sign-in.js")).thenChat(args, async (onConnected) => await setupCommand(args.slice(1), { stdout: process.stdout, stderr: process.stderr, isTty: interactive, onConnected }));
     return;
   }
 
@@ -1571,7 +1620,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
 
 async function runSpec(rawArgs: string[]): Promise<void> {
   const runFile = await import("./run-spec-file.js"), given = runFile.strictRunArgs(rawArgs), args = given === undefined ? undefined : runFile.runFlagArgs(given); // a mistyped gate flag must not run ungated; flags are read only before a bare --
-  if (args === undefined || given === undefined) return; const durableOptions = await import("./run-durable-options.js"), retryArgs = durableOptions.durableRetryFromArgs(args); if (!retryArgs.ok) { process.stderr.write(`${retryArgs.message}\n`); process.exitCode = 2; return; } if (args.includes("--mcp") && args.includes("--no-mcp")) { process.stderr.write("omega run: --mcp and --no-mcp cannot be used together.\n"); process.exitCode = 2; return; } // refused with exit code 2 (a bad --retries or --retry-backoff-ms too, and --mcp with --no-mcp). Project tools/skills: declared stubs merge in, undeclared ones block.
+  if (args === undefined || given === undefined) return; const durableOptions = await import("./run-durable-options.js"), retryArgs = durableOptions.durableRetryFromArgs(args); if (!retryArgs.ok) { process.stderr.write(`${retryArgs.message}\n`); process.exitCode = 2; return; } if (args.includes("--mcp") && args.includes("--no-mcp")) { process.stderr.write("omega run: --mcp and --no-mcp cannot be used together.\n"); process.exitCode = 2; return; } if (args.includes("--max-retries") && !args.includes("--backend")) { process.stderr.write("omega run: --max-retries needs --backend <vendor>. For the spec's own model, OMEGA_MODEL_RETRY=off turns the retry off.\n"); process.exitCode = 2; return; } // refused with exit code 2 (a bad --retries or --retry-backoff-ms too, --mcp with --no-mcp, and --max-retries without --backend). Project tools/skills: declared stubs merge in, undeclared ones block.
   const eventMode = hasFlag(args, "--events");
   if (eventMode && hasFlag(args, "--durable")) {
     process.stderr.write("omega run: --events can't be used with --durable; a durable run keeps its own records (omega runs get <id>).\nNothing was run. `omega run --help` lists its options.\n");
@@ -1583,7 +1632,7 @@ async function runSpec(rawArgs: string[]): Promise<void> {
   const capabilities = await projectRuntimeCapabilities(args);
   const specPath = valueAfter(args, "--spec") ?? "omega.agent.json";
   const givenInput = typed.prompt ?? typed.input, input = givenInput ?? "hello"; // no input: said on stderr once the run starts
-  const agent = await runFile.prepareRunSpecSandbox(parseAgentSpec(await runFile.readRunSpecJson(specPath)), specPath);
+  const agent = await runFile.prepareRunSpecSandbox(parseAgentSpec(await runFile.readRunSpecJson(specPath)), specPath); (await import("./mcp-call-order.js")).keepProjectToolsInTurn(capabilities.tools, agent);
   const trace = new InMemoryTraceSink();
   const contractPolicy = await contractPolicyFromArgs(args);
   const contextStorePath = valueAfter(args, "--context-store"); const repairPolicies = selectRunContextRepairPolicies(args); if (repairPolicies === null) return; // promoted context repair policies
@@ -1626,16 +1675,17 @@ async function runSpec(rawArgs: string[]): Promise<void> {
     return;
   }
   const discloseRoutePolicies = (): void => {
+    const leftOut = settingsNotSentLine(trace.events); if (leftOut !== undefined) process.stderr.write(`${leftOut}\n`);
     discloseContextRepairPolicyNotices(trace.events, repairPolicies); if (routePolicy === undefined) return;
     for (const line of routePolicyDisclosures(trace.events, routePolicy.path)) {
       process.stderr.write(`${line}\n`);
     }
   };
-  const runMcpMod = await import("./run-mcp.js"), { directoryTrustAutoApprovalGate } = await import("./chat/directory-trust.js");
+  const runMcpMod = await import("./run-mcp.js"), { directoryTrustAutoApprovalGate, letYesCoverWhatCameLater } = await import("./chat/directory-trust.js"); letYesCoverWhatCameLater(true);
   let mcpApproval: ReturnType<typeof runMcpMod.runMcpApprovalOptions>;
   try { mcpApproval = runMcpMod.runMcpApprovalOptions(args); }
   catch (error) { process.stderr.write(`omega run: ${error instanceof Error ? error.message : String(error)}\n`); process.exitCode = 2; return; }
-  const mcpRefusals = runMcpMod.runMcpRefusalTap(hasFlag(args, "--json")), events = eventMode ? (await import("./event-stream.js")).createEventStream( // mcpRefusals: one stderr line for the first refused call per gated MCP server
+  const mcpRefusals = runMcpMod.runMcpRefusalTap(hasFlag(args, "--json"), undefined, capabilities.tools), events = eventMode ? (await import("./event-stream.js")).createEventStream( // mcpRefusals: one stderr line for the first refused call per gated MCP server
     (line) => { process.stdout.write(line); }, { approvals: mcpApproval !== undefined, recordArguments: process.env.OMEGA_RECORD_TOOL_ARGUMENTS !== "0", refusalReason: (name) => mcpRefusals.reason(name) }
   ) : undefined;
   let eventRunId: string | undefined;
@@ -1667,12 +1717,12 @@ async function runSpec(rawArgs: string[]): Promise<void> {
     });
     runAgent = hydrated.agent;
   }
-  const runtime = new OmegaRuntime({
+  const company = (await import("./chat/company-rules.js")).companysRulesOfRun(capabilities.tools, mcpApproval !== undefined), runtime = new OmegaRuntime({
     providers, redactToolResultSecrets: true, // secret-named fields and secret-shaped spans (sk- keys, JWTs, ...) in a tool result are masked before the model reads it
-    memory: runMemory,
+    memory: runMemory, ...company.options, toolConcurrency: 4, // up to 4 read-only calls of one model response run at once (every other call still runs alone, in order); a spec's own toolConcurrency, such as 1, wins
     trace: teeWithDefaultTraceEgress(localTrace),
     ...capabilities,
-    ...(mcpApproval !== undefined ? { approveTool: runMcpMod.createRunMcpApprovalHandler({ ...mcpApproval, json: hasFlag(args, "--json"), trustAllowsAutoApprovals: directoryTrustAutoApprovalGate({ workspaceRoot: process.cwd(), env: process.env }) }) } : {}), // standing grants only in a trusted cwd
+    ...(mcpApproval !== undefined ? { approveTool: company.withRules(runMcpMod.createRunMcpApprovalHandler({ ...mcpApproval, json: hasFlag(args, "--json"), trustAllowsAutoApprovals: directoryTrustAutoApprovalGate({ workspaceRoot: process.cwd(), env: process.env }) })) } : {}), // standing grants only in a trusted cwd
     ...(contextStorePath !== undefined ? { contextVersions: new FileContextVersionRegistry(contextStorePath) } : {}), ...runContextRepairPolicyOptions(repairPolicies),
     ...(contractPolicy !== undefined ? { contractPolicy } : {}),
     ...(routePolicy !== undefined ? { routePolicyStore: routePolicy.store } : {})
@@ -1831,7 +1881,7 @@ async function runSpec(rawArgs: string[]): Promise<void> {
   }
   // Walk 2 S4: one stderr line after the answer, so stdout stays the answer alone. A plain run is held in memory and
   // records no run id (--durable prints its id on stdout above), so the line points to Studio, which runs and shows it.
-  for (const line of (await import("./run-screen-notice.js")).screenedToolTextLines(trace.events, eventMode)) process.stderr.write(`${line}\n`); if (!hasFlag(args, "--json")) process.stderr.write(`${maskEchoedValue(`ran ${ranAgent.id} (${specPath}, model ${ranAgent.model})`)} · to run it in Studio and see each step: ${runStudioCommand(ranAgent)}\n`);
+  for (const line of (await import("./run-screen-notice.js")).screenedToolTextLines(trace.events, eventMode)) process.stderr.write(`${line}\n`); if (!hasFlag(args, "--json")) process.stderr.write(`${maskEchoedValue(`ran ${ranAgent.id} (${specPath}, model ${ranAgent.model})`)} · to run it in Studio and see each step: ${await runStudioCommand(ranAgent)}\n`);
 }
 
 /**
@@ -1902,7 +1952,7 @@ function tryCreateProviderFromSpecModel(
   model: string,
   env: Readonly<Record<string, string | undefined>>
 ): ReturnType<typeof createProviderFromModel> | undefined {
-  if (!hasSpecModelCredentials(model, env)) return undefined;
+  if (!hasSpecModelCredentials(model, env)) return undefined; requirePermittedModel(env, model);
   try {
     return createProviderFromModel(model, { env });
   } catch {
@@ -2042,14 +2092,14 @@ async function contractSpec(args: string[]): Promise<number> {
       // The model is the one a keyed run resolves: --model, then the vendor's OMEGA_<VENDOR>_MODEL, then its default. A native
       // vendor @omega/core routes (cohere, bedrock, ...) takes --model and names its key variables in NATIVE_PROTOCOL_VENDOR_INFO.
       const { chatProviderVendor } = await import("./chat/provider-catalog.js");
-      const { API_KEY_ENV, VENDOR_PROFILES, defaultModelForVendor } = await import("./connect/backend.js");
+      const { API_KEY_ENV } = await import("./connect/backend.js");
       const { canonicalizeModelAlias } = await import("./connect/model-aliases.js");
       const backend = valueAfter(args, "--backend");
       const vendor = chatProviderVendor(backend);
       const native = vendor === undefined ? NATIVE_PROTOCOL_VENDOR_INFO.find((entry) => entry.vendor === backend?.toLowerCase()) : undefined;
-      const envModel = vendor === undefined ? undefined : process.env[VENDOR_PROFILES[vendor].modelEnv]?.trim() || undefined;
+      const { startModel } = await import("./chat/start-default-model.js");
       const keyless = vendor !== undefined
-        ? keylessBackendProvider(vendor, canonicalizeModelAlias(vendor, valueAfter(args, "--model") ?? envModel ?? defaultModelForVendor(vendor)), resolved.message, API_KEY_ENV[vendor], undefined)
+        ? keylessBackendProvider(vendor, canonicalizeModelAlias(vendor, valueAfter(args, "--model") ?? startModel(vendor, undefined, process.env)), resolved.message, API_KEY_ENV[vendor], undefined)
         : native !== undefined && native.requiredEnv.length === 1
           ? keylessBackendProvider(native.vendor, valueAfter(args, "--model"), resolved.message, native.requiredEnv[0], undefined)
           : undefined;
@@ -2196,7 +2246,7 @@ async function workflowValidate(args: string[]): Promise<number> {
   // Only the object shape is checked before validating. `parseAgentWorkflow` throws on the first
   // error-severity graph issue, so a cycle or a dangling edge used to leave `--json` with nothing on
   // stdout and made "Validation: blocked" unreachable (F-045). Every issue goes through the receipt.
-  const raw: unknown = JSON.parse(await readFile(workflowPath, "utf8"));
+  const raw: unknown = await readJsonFile(workflowPath, "omega workflow");
   const shapeIssues = agentWorkflowShapeIssues(raw);
   const issues = shapeIssues.length > 0 ? shapeIssues : validateAgentWorkflow(raw as AgentWorkflow);
   printWorkflowValidation({
@@ -2232,7 +2282,7 @@ async function workflowRun(args: string[]): Promise<number> {
   // merged in (stubs, explicitly labelled); anything undeclared still blocks. See project-capabilities.ts.
   const capabilities = await projectRuntimeCapabilities(args);
   const workflowPath = workflowPathFromArgs(args, "run");
-  const parsed = parseAgentWorkflow(JSON.parse(await readFile(workflowPath, "utf8")));
+  const parsed = parseAgentWorkflow(await readJsonFile(workflowPath, "omega workflow"));
   const issues = validateAgentWorkflow(parsed);
   if (issues.some((issue) => issue.severity === "error")) {
     printWorkflowValidation({
@@ -2248,14 +2298,14 @@ async function workflowRun(args: string[]): Promise<number> {
     return remoteWorkflowRun(args, workflowPath, parsed, normalizeServerUrl(remoteServerUrl));
   }
 
-  const { provider, trace, runtime } = await workflowResumeRuntime(args, capabilities);
+  const agents = await loadWorkflowAgents(args), { provider, trace, runtime } = await workflowResumeRuntime(args, capabilities, [parsed, ...agents]);
   const streamEvents: JsonObject[] = [];
   const stream = hasFlag(args, "--stream");
   const runStorePath = workflowRunStoreWritePath(args);
   const captureStreamEvents = stream || runStorePath !== undefined;
   const runner = new AgentWorkflowRunner({
     runtime,
-    agents: await loadWorkflowAgents(args),
+    agents,
     ...(captureStreamEvents
       ? {
           onEvent: (event: AgentWorkflowStreamEvent) => {
@@ -2292,7 +2342,7 @@ async function workflowRun(args: string[]): Promise<number> {
     providerId: provider.id,
     path: workflowPath,
     result,
-    traceEvents: trace.events.length,
+    traceEvents: trace.events.length, modelFlags: backendFlagsToRepeat(args),
     json: hasFlag(args, "--json"),
     ...(traceOut !== undefined ? { traceOut } : {}),
     ...(runStorePath !== undefined ? { runStorePath } : {}),
@@ -2347,7 +2397,7 @@ async function workflowEval(args: string[]): Promise<number> {
     throw new Error("Usage: omega workflow eval <omega.workflow.json> --suite omega.workflow.eval.json");
   }
 
-  const workflow = parseAgentWorkflow(JSON.parse(await readFile(workflowPath, "utf8")));
+  const workflow = parseAgentWorkflow(await readJsonFile(workflowPath, "omega workflow"));
   const issues = validateAgentWorkflow(workflow);
   if (issues.some((issue) => issue.severity === "error")) {
     printWorkflowValidation({
@@ -2358,12 +2408,13 @@ async function workflowEval(args: string[]): Promise<number> {
     return 1;
   }
 
-  const suite = await loadWorkflowEvalSuite(suitePath);
-  const provider = createProvider(args);
+  if (!existsSync(suitePath)) throw new Error(missingWorkflowFileText("eval", "suite", suitePath, false));
+  const suite = await loadWorkflowEvalSuite(suitePath), agents = await loadWorkflowAgents(args);
+  const provider = await workflowProviders(args, [workflow, ...agents]);
   const trace = new InMemoryTraceSink();
   const contractPolicy = await contractPolicyFromArgs(args);
   const runtime = new OmegaRuntime({
-    providers: new ProviderRegistry().register(provider.provider),
+    providers: provider.registry,
     memory: new InMemoryMemoryStore(),
     trace: teeWithDefaultTraceEgress(trace),
     ...capabilities,
@@ -2371,7 +2422,6 @@ async function workflowEval(args: string[]): Promise<number> {
     maxTurns: optionalInt(args, "--max-turns") ?? DEFAULT_CLI_RUN_MAX_TURNS
   });
   const maxSupersteps = optionalInt(args, "--max-supersteps");
-  const agents = await loadWorkflowAgents(args);
   const result = await new WorkflowEvalRunner({
     runtime,
     workflow,
@@ -2526,7 +2576,7 @@ async function workflowOptimize(args: string[]): Promise<number> {
       )
     : undefined;
   const communicationProfile = communicationProfilePath !== undefined
-    ? JSON.parse(await readFile(communicationProfilePath, "utf8")) as WorkflowCommunicationOptimizationProfile
+    ? await readJsonFile(communicationProfilePath, "omega workflow") as WorkflowCommunicationOptimizationProfile
     : communicationPolicy?.profile ?? plan.communicationProfile;
   const shipCockpitRouteDispatchPlanPath = valueAfter(args, "--ship-cockpit-route-dispatch-plan") ?? valueAfter(args, "--route-dispatch-plan");
   const shipCockpitRouteDispatchStrictness = workflowCommunicationOptimizationStrictnessFromArg(
@@ -2620,7 +2670,7 @@ async function workflowAdaptCommunication(args: string[]): Promise<number> {
 
   const baseProfilePath = valueAfter(args, "--base-profile");
   const baseProfile = baseProfilePath !== undefined
-    ? JSON.parse(await readFile(baseProfilePath, "utf8")) as WorkflowCommunicationOptimizationProfile
+    ? await readJsonFile(baseProfilePath, "omega workflow") as WorkflowCommunicationOptimizationProfile
     : undefined;
   const strictness = workflowCommunicationOptimizationStrictnessFromArg(valueAfter(args, "--strictness"));
   const adaptation = createAdaptiveWorkflowCommunicationOptimizationProfile({
@@ -2689,9 +2739,9 @@ async function workflowCommunicationPolicySave(args: string[]): Promise<number> 
   const profilePath = valueAfter(args, "--profile") ?? valueAfter(args, "--communication-profile");
   const adaptationPath = valueAfter(args, "--adaptation") ?? valueAfter(args, "--communication-adaptation");
   const optimizationPath = valueAfter(args, "--workflow-optimization-result") ?? valueAfter(args, "--optimization-result");
-  const profile = profilePath !== undefined ? workflowCommunicationProfileFromJson(await readJsonFile(profilePath), profilePath) : undefined;
-  const adaptation = adaptationPath !== undefined ? adaptiveWorkflowCommunicationOptimizationFromJson(await readJsonFile(adaptationPath), adaptationPath) : undefined;
-  const workflowOptimizationResult = optimizationPath !== undefined ? workflowOptimizationResultFromJson(await readJsonFile(optimizationPath), optimizationPath) : undefined;
+  const profile = profilePath !== undefined ? workflowCommunicationProfileFromJson(await readJsonFile(profilePath, "omega workflow"), profilePath) : undefined;
+  const adaptation = adaptationPath !== undefined ? adaptiveWorkflowCommunicationOptimizationFromJson(await readJsonFile(adaptationPath, "omega workflow"), adaptationPath) : undefined;
+  const workflowOptimizationResult = optimizationPath !== undefined ? workflowOptimizationResultFromJson(await readJsonFile(optimizationPath, "omega workflow"), optimizationPath) : undefined;
   const status = workflowCommunicationPolicyStatusFromArg(valueAfter(args, "--status"));
   const metadata = jsonObjectArg(args, "--metadata-json");
   const store = new FileWorkflowCommunicationPolicyStore(storePath);
@@ -2737,7 +2787,7 @@ async function workflowCommunicationPolicyPromoteFromOptimization(args: string[]
     throw new Error("Usage: omega workflow communication-policy promote-from-optimization --workflow-optimization-result workflow.opt.json [--policy-id team-coordination]");
   }
   const status = workflowCommunicationPolicyPromotionStatusFromArg(valueAfter(args, "--status"));
-  const workflowOptimizationResult = workflowOptimizationResultFromJson(await readJsonFile(optimizationPath), optimizationPath);
+  const workflowOptimizationResult = workflowOptimizationResultFromJson(await readJsonFile(optimizationPath, "omega workflow"), optimizationPath);
   const metadata = jsonObjectArg(args, "--metadata-json");
   const plan = planWorkflowCommunicationPolicyPromotion({
     workflowOptimizationResult,
@@ -2822,10 +2872,10 @@ async function workflowCommunicationPolicyEvolveProtocol(args: string[]): Promis
     ? await loadWorkflowOptimizationPlan(workflowOptimizationPlanPath)
     : undefined;
   const workflowOptimizationResult = workflowOptimizationResultPath !== undefined
-    ? workflowOptimizationResultFromJson(await readJsonFile(workflowOptimizationResultPath), workflowOptimizationResultPath)
+    ? workflowOptimizationResultFromJson(await readJsonFile(workflowOptimizationResultPath, "omega workflow"), workflowOptimizationResultPath)
     : undefined;
   const baseProfile = baseProfilePath !== undefined
-    ? workflowCommunicationProfileFromJson(await readJsonFile(baseProfilePath), baseProfilePath)
+    ? workflowCommunicationProfileFromJson(await readJsonFile(baseProfilePath, "omega workflow"), baseProfilePath)
     : workflowOptimizationPlan?.communicationProfile ?? workflowOptimizationResult?.communicationProfile;
   const strictness = workflowCommunicationOptimizationStrictnessFromArg(valueAfter(args, "--strictness"));
   const status = workflowCommunicationPolicyPromotionStatusFromArg(valueAfter(args, "--status"));
@@ -2920,7 +2970,7 @@ async function workflowCommunicationProtocolLearningArtifacts(
     throw new Error("Protocol learning artifacts require --spec omega.agent.json.");
   }
 
-  const agent = parseAgentSpec(await readJsonFile(specPath));
+  const agent = parseAgentSpec(await readJsonFile(specPath, "omega workflow"));
   const ownerId = valueAfter(args, "--owner");
   const releaseId = valueAfter(args, "--release-id");
   const reviewerId = valueAfter(args, "--reviewer");
@@ -3090,7 +3140,7 @@ export async function delegatedWork(args: string[]): Promise<number> {
     return delegatedWorkPatchPolicyEvalCommand(commandArgs);
   }
   if (command === "patch-release-gate" || command === "patch-gate" || command === "code-worker-patch-release-gate") {
-    return delegatedWorkPatchReleaseGateCommand(commandArgs, delegatedWorkReceiptCommandDeps());
+    await loadDelegatedWorkReceiptCommands(); return delegatedWorkPatchReleaseGateCommand(commandArgs, delegatedWorkReceiptCommandDeps());
   }
   if (command === "adapter-save" || command === "save-adapter" || command === "worker-adapter-save") {
     return delegatedWorkAdapterSaveCommand(commandArgs);
@@ -3162,16 +3212,16 @@ export async function delegatedWork(args: string[]): Promise<number> {
     return delegatedWorkWorkerPoolRun(commandArgs);
   }
   if (command === "review" || command === "code-review") {
-    return delegatedWorkReviewCommand(commandArgs, delegatedWorkReceiptCommandDeps());
+    await loadDelegatedWorkReceiptCommands(); return delegatedWorkReviewCommand(commandArgs, delegatedWorkReceiptCommandDeps());
   }
   if (command === "merge" || command === "reconcile") {
-    return delegatedWorkMergeCommand(commandArgs, delegatedWorkReceiptCommandDeps());
+    await loadDelegatedWorkReceiptCommands(); return delegatedWorkMergeCommand(commandArgs, delegatedWorkReceiptCommandDeps());
   }
   if (command === "rest" || command === "consolidate" || command === "consolidation") {
-    return delegatedWorkRestCommand(commandArgs, delegatedWorkReceiptCommandDeps());
+    await loadDelegatedWorkReceiptCommands(); return delegatedWorkRestCommand(commandArgs, delegatedWorkReceiptCommandDeps());
   }
   if (command === "from-subagent" || command === "subagent-session") {
-    return delegatedWorkFromSubagentCommand(commandArgs, delegatedWorkReceiptCommandDeps());
+    await loadDelegatedWorkReceiptCommands(); return delegatedWorkFromSubagentCommand(commandArgs, delegatedWorkReceiptCommandDeps());
   }
   if (command === "list") {
     return delegatedWorkListCommand(commandArgs);
@@ -3371,7 +3421,7 @@ function delegatedWorkDispatchCommandDeps(): DelegatedWorkDispatchCommandDeps {
     uniqueCliStrings,
     sanitizeCliId,
     writeJson,
-    readJsonFile,
+    readJsonFile: (filePath) => readJsonFile(filePath, "omega delegated-work"),
     isJsonObject,
     delegatedWorkDispatchString,
     delegatedWorkStorePath,
@@ -3434,7 +3484,7 @@ async function delegatedWorkTeamOptimizationMemory(args: string[]): Promise<numb
     throw new Error(`Delegated-work record is ${profileRecord.kind}, expected team_optimization_profile: ${recordId}`);
   }
   const promotionComparisonMetadata = await delegatedWorkTeamOptimizationPromotionComparisonMetadata(args);
-  const memory = new FileMemoryStore(memoryStorePath);
+  const memory = openNamedMemoryFile(memoryStorePath);
   const result = await materializeDelegatedWorkTeamOptimizationMemoryRecord(
     memory,
     profileRecord.artifact,
@@ -3468,7 +3518,7 @@ async function delegatedWorkTeamOptimizationMemoryRemote(args: string[], serverU
   const promotionComparisonMetadata = await delegatedWorkTeamOptimizationPromotionComparisonMetadata(args);
   const response = await postServerJson(
     serverUrl,
-    `/delegated-work-artifacts/${encodeURIComponent(recordId)}/memory`,
+    `/delegated-work-artifacts/${pathSegment(recordId)}/memory`,
     cleanCliJson({
       scope: valueAfter(args, "--scope") ?? valueAfter(args, "--memory-scope"),
       ownerId: valueAfter(args, "--owner-id") ?? valueAfter(args, "--user-id"),
@@ -3516,7 +3566,7 @@ async function delegatedWorkResponderPolicyOptimizationMemory(args: string[]): P
   if (!isOmegaInteractiveWorkerResponderPolicyOptimizationProfile(profileRecord.artifact)) {
     throw new Error(`Delegated-work record is ${profileRecord.kind}, expected responder_policy_optimization_profile: ${recordId}`);
   }
-  const memory = new FileMemoryStore(memoryStorePath);
+  const memory = openNamedMemoryFile(memoryStorePath);
   const result = await materializeInteractiveWorkerResponderPolicyOptimizationMemoryRecord(
     memory,
     profileRecord.artifact,
@@ -3548,7 +3598,7 @@ async function delegatedWorkResponderPolicyOptimizationMemoryRemote(args: string
   }
   const response = await postServerJson(
     serverUrl,
-    `/delegated-work-artifacts/${encodeURIComponent(recordId)}/memory`,
+    `/delegated-work-artifacts/${pathSegment(recordId)}/memory`,
     cleanCliJson({
       scope: valueAfter(args, "--scope") ?? valueAfter(args, "--memory-scope"),
       ownerId: valueAfter(args, "--owner-id") ?? valueAfter(args, "--user-id"),
@@ -4308,7 +4358,7 @@ function delegatedWorkMailboxWorkerHelpersDeps(): DelegatedWorkMailboxWorkerHelp
     jsonObjectArg,
     cleanCliJson,
     uniqueCliStrings,
-    readJsonFile,
+    readJsonFile: (filePath) => readJsonFile(filePath, "omega delegated-work"),
     isJsonObject,
     delegatedWorkerAdapterStorePath,
     subagentRuntimeFromArgs,
@@ -4375,10 +4425,10 @@ function delegatedWorkMailboxInteractionDeps(): DelegatedWorkMailboxInteractionD
 async function executeDelegatedWorkLaneJob(job: {
   readonly runArgs: readonly string[];
   readonly executor: DelegatedWorkLaneExecutor;
-}): Promise<number> {
+}, onDeliveryFailed: DelegatedWorkMailboxRunCommandDeps["onDeliveryFailed"]): Promise<number> {
   return job.executor === "native_code_worker"
     ? runDelegatedWorkNativeCodeWorkerMailboxRun(job.runArgs)
-    : delegatedWorkMailboxRun([...job.runArgs]);
+    : delegatedWorkMailboxRunCommand([...job.runArgs], { ...delegatedWorkMailboxRunCommandDeps(), ...(onDeliveryFailed !== undefined ? { onDeliveryFailed } : {}) });
 }
 
 async function delegatedWorkDispatchPolicyFromEvalRecords(
@@ -4646,7 +4696,7 @@ async function delegatedWorkTeamOptimizationMemoryRecord(
   memoryRecordId: string,
   includeUnready: boolean
 ): Promise<MemoryRecord | undefined> {
-  const records = await new FileMemoryStore(memoryStorePath).list();
+  const records = await openNamedMemoryFile(memoryStorePath).list();
   if (memoryRecordId !== "latest") {
     return records.find((record) => record.id === memoryRecordId);
   }
@@ -4743,7 +4793,7 @@ function delegatedWorkWorkerPoolHelpersDeps(): DelegatedWorkWorkerPoolHelpersDep
     firstPositionalArg,
     optionalInt,
     hasFlag,
-    readJsonFile,
+    readJsonFile: (filePath) => readJsonFile(filePath, "omega delegated-work"),
     isJsonObject,
     cleanCliJson,
     uniqueCliStrings,
@@ -5013,7 +5063,7 @@ async function delegatedWorkCodeWorkerManifestFromArgs(
 ): Promise<OmegaDelegatedWorkerAdapterManifest> {
   const parsed = hasFlag(args, "--stdin")
     ? JSON.parse(await readStdin()) as unknown
-    : await readJsonFile(manifestPath!);
+    : await readJsonFile(manifestPath!, "omega delegated-work");
   const candidate = isJsonObject(parsed) && isJsonObject(parsed.manifest) ? parsed.manifest : parsed;
   if (isJsonObject(candidate) && candidate.protocol === "omega-delegated-worker-adapter-manifest/v0") {
     return parseOmegaDelegatedWorkerAdapterManifest(candidate);
@@ -5120,7 +5170,7 @@ function printDelegatedWorkTeamOptimizationMemoryMaterialization(input: {
     `Created: ${input.created ? "yes" : "no"}`,
     `Quarantined: ${quarantined ? "yes (recall excludes it until a review releases it)" : "no"}`,
     legacyActiveRecord
-      ? `WARNING: this store already holds this profile as ACTIVE, recallable memory (${input.record.id}), written before the readiness gate. Default recall still returns it. Remove it with \`omega memory delete ${input.record.id}\` and re-run, or release it deliberately through the memory promotion queue.`
+      ? `WARNING: this store already holds this profile as ACTIVE, recallable memory (${input.record.id}), written before the readiness gate. Default recall still returns it. Remove it with \`omega memory delete ${wordToCopy(input.record.id, "ID")}\` and re-run, or release it deliberately through the memory promotion queue.`
       : undefined,
     `Profile record: ${input.profileRecord.id}`,
     `Memory store: ${input.memoryStorePath}`,
@@ -5263,11 +5313,11 @@ async function workflowApprove(args: string[]): Promise<number> {
   // Who decided: the CLI user, checked against the step's `approvers` before the claim (KI #50; a local check, not auth).
   workflowApproverForCli({ workflow: record.workflow, approvalId: approval.approvalId, requested: requestedApprover });
   refuseDisallowedWorkflowApproval(record, approval, approved);
-  const provider = createProvider(args);
+  const provider = await workflowProviders(args, [record.workflow]);
   const trace = new InMemoryTraceSink();
   const contractPolicy = await contractPolicyFromArgs(args);
   const runtime = new OmegaRuntime({
-    providers: new ProviderRegistry().register(provider.provider),
+    providers: provider.registry,
     memory: new InMemoryMemoryStore(),
     trace: teeWithDefaultTraceEgress(trace),
     ...capabilities,
@@ -5347,12 +5397,12 @@ async function workflowApprove(args: string[]): Promise<number> {
   return continued.run.status === "failed" || continued.run.status === "refused" ? 1 : 0;
 }
 
-async function workflowResumeRuntime(args: string[], capabilities: Awaited<ReturnType<typeof projectRuntimeCapabilities>>) {
-  const provider = createProvider(args);
+async function workflowResumeRuntime(args: string[], capabilities: Awaited<ReturnType<typeof projectRuntimeCapabilities>>, files: readonly unknown[]) {
+  const provider = await workflowProviders(args, files);
   const trace = new InMemoryTraceSink();
   const contractPolicy = await contractPolicyFromArgs(args);
   const runtime = new OmegaRuntime({
-    providers: new ProviderRegistry().register(provider.provider),
+    providers: provider.registry,
     memory: new InMemoryMemoryStore(),
     trace: teeWithDefaultTraceEgress(trace),
     ...capabilities,
@@ -5404,11 +5454,11 @@ async function workflowResume(args: string[]): Promise<number> {
   const targetCheckpoint = workflowRunCheckpoint(record, checkpointId); // an unknown checkpoint, a key no pause has, or a tool/agent the CLI lacks fails before the claim: the run stays waiting
   // --value / --value-json answer a wait step: written under its resume key, as a reply handler does. The key is checked before tools and agents.
   const resumeValue = workflowResumeValueFromArgs(args, record); refuseUnavailableTools(record, capabilities.tools); const loadedAgents = await precheckCliWorkflowResumeAgents(args, record, targetCheckpoint, resumeValue);
-  const provider = createProvider(args);
+  const provider = await workflowProviders(args, [record.workflow, ...loadedAgents]);
   const trace = new InMemoryTraceSink();
   const contractPolicy = await contractPolicyFromArgs(args);
   const runtime = new OmegaRuntime({
-    providers: new ProviderRegistry().register(provider.provider),
+    providers: provider.registry,
     memory: new InMemoryMemoryStore(),
     trace: teeWithDefaultTraceEgress(trace),
     ...capabilities,
@@ -5503,8 +5553,8 @@ async function workflowExpire(args: string[]): Promise<number> {
   if (hasFlag(args, "--dry-run")) {
     lines.push(...[...dueExpiresAt.entries()].map(([id, expiresAt]) => `- ${text(id)} expired at ${text(expiresAt)}: due`));
   } else if (dueExpiresAt.size > 0) {
-    const { runtime } = await workflowResumeRuntime(args, capabilities);
     const agents = await loadWorkflowAgents(args);
+    const { runtime } = await workflowResumeRuntime(args, capabilities, [...agents, ...await Promise.all([...dueExpiresAt.keys()].map(async (id) => (await store.get(id))?.workflow))]);
     ({ resumed, skipped } = await expireDueWorkflowRuns(store, async (record, checkpoint) => {
       refuseUnavailableTools(record, capabilities.tools);
       return new AgentWorkflowRunner({ runtime, agents }).resume(record.workflow, record.input, {
@@ -5542,9 +5592,12 @@ async function personal(args: string[]): Promise<number> {
     return 0;
   }
 
-  if (command === "start" || command === "supervise" || command === "service") {
+  if (command === "start" || command === "supervise") {
     localServerCommandUnavailable(`omega personal ${command}`);
     return 1;
+  }
+  if (command === "service") {
+    return personalService(commandArgs);
   }
   if (command === "health") {
     return personalHealth(commandArgs);
@@ -5645,8 +5698,9 @@ async function personalService(args: string[]): Promise<number> {
     printPersonalServiceHelp();
     return 0;
   }
-  if (command !== "plan" && command !== "install" && command !== "uninstall") {
-    throw new Error(`Unknown personal service command: ${command}`);
+  if (command !== "uninstall") {
+    personalServiceCommandUnavailable(command);
+    return 1;
   }
 
   await loadStudioProcessCommand(); const plan = createPersonalServicePlan(commandArgs, { // after help and unknown: they never load @omega/studio
@@ -5657,17 +5711,11 @@ async function personalService(args: string[]): Promise<number> {
     env: process.env
   });
   const json = hasFlag(commandArgs, "--json");
-  const dryRun = serviceFlagEnabled(commandArgs, "--dry-run") || command === "plan";
+  const dryRun = serviceFlagEnabled(commandArgs, "--dry-run");
   const activate = serviceFlagEnabled(commandArgs, "--activate");
 
-  if (command === "plan" || dryRun) {
+  if (dryRun) {
     printPersonalServicePlan(plan, { json, action: command });
-    return 0;
-  }
-
-  if (command === "install") {
-    await installPersonalService(plan, activate);
-    printPersonalServicePlan(plan, { json, action: "installed", activated: activate });
     return 0;
   }
 
@@ -5687,7 +5735,8 @@ async function personalHealth(args: string[]): Promise<number> {
   return context.report.status === "healthy" ? 0 : hasFlag(args, "--fail-on-degraded") || context.report.status === "unhealthy" ? 1 : 0;
 }
 
-async function personalRecover(args: string[]): Promise<number> { await loadStudioProcessCommand();
+async function personalRecover(args: string[]): Promise<number> {
+  await loadStudioProcessCommand();
   const json = hasFlag(args, "--json");
   const apply = hasFlag(args, "--apply");
   const activateService = hasFlag(args, "--activate-service");
@@ -5710,7 +5759,7 @@ async function personalRecover(args: string[]): Promise<number> { await loadStud
     ...(supervisorCommand !== undefined ? { supervisorCommand } : {}),
     activateService
   }));
-  const applied = apply ? await applyPersonalRecoveryPlan(recovery, context, { activateService }) : [];
+  const applied = apply ? await applyPersonalRecoveryPlan(recovery, context.servicePlan) : [];
 
   printPersonalRecoveryPlan(recovery, { json, apply, applied });
   return 0;
@@ -5881,27 +5930,27 @@ function exitCodeForChild(result: PersonalSupervisorChildResult): number {
   return result.error !== undefined || result.signal !== null ? 1 : 0;
 }
 
-async function installPersonalService(plan: PersonalServicePlan, activate: boolean): Promise<void> {
-  await mkdir(path.dirname(plan.installPath), { recursive: true });
-  if (plan.logPath) {
-    await mkdir(path.dirname(plan.logPath), { recursive: true });
-  }
-  if (plan.errorLogPath) {
-    await mkdir(path.dirname(plan.errorLogPath), { recursive: true });
-  }
-  await writeFile(plan.installPath, plan.content, "utf8");
-  if (activate) {
-    await runPersonalServiceCommands(plan.activateCommands);
-  }
-}
-
 async function uninstallPersonalService(plan: PersonalServicePlan, activate: boolean): Promise<void> {
+  let failure: unknown;
   if (activate) {
-    await runPersonalServiceCommands(plan.deactivateCommands);
+    try {
+      await runPersonalServiceCommands(plan.deactivateCommands);
+    } catch (error) {
+      failure = error;
+    }
   }
+
   await rm(plan.installPath, { force: true });
+
   if (activate) {
-    await runPersonalServiceCommands(plan.postUninstallCommands);
+    try {
+      await runPersonalServiceCommands(plan.postUninstallCommands);
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  if (failure !== undefined) {
+    throw failure;
   }
 }
 
@@ -5957,40 +6006,28 @@ function printPersonalHealthReport(report: PersonalHealthReport, json: boolean):
   process.stdout.write(`${formatPersonalHealthReport(report)}\n`);
 }
 
-async function applyPersonalRecoveryPlan(
-  recovery: PersonalRecoveryPlan,
-  context: PersonalHealthContext,
-  options: { readonly activateService: boolean }
-): Promise<string[]> {
+/**
+ * Applies the automatic steps, except one that would leave the process manager a service this CLI cannot run: a service
+ * that calls this CLI runs `omega personal supervise`, which it refuses, and launchd would start it again without end.
+ */
+async function applyPersonalRecoveryPlan(recovery: PersonalRecoveryPlan, plan: PersonalServicePlan | undefined): Promise<string[]> {
   const applied: string[] = [];
-  let installedService = false;
-
   for (const action of recovery.actions) {
-    if (action.mode !== "automatic") {
+    if (action.mode !== "automatic" || plan === undefined) {
       continue;
     }
-    if (action.kind === "service.install") {
-      if (context.servicePlan === undefined) {
-        continue;
-      }
-      await installPersonalService(context.servicePlan, options.activateService);
-      installedService = true;
-      applied.push(action.id);
-      if (options.activateService) {
-        applied.push("service.activate");
-      }
+    if (action.kind === "service.install" || (await personalServiceRunsThisCli(plan))) {
+      process.stderr.write(`omega personal recover: ${action.id} was not applied. The service would run omega personal supervise, which needs the hosted Future AGI product and is not in this CLI.\n`);
       continue;
     }
-    if (action.kind === "service.activate") {
-      if (context.servicePlan === undefined || installedService) {
-        continue;
-      }
-      await runPersonalServiceCommands(context.servicePlan.activateCommands);
-      applied.push(action.id);
-    }
+    await runPersonalServiceCommands(plan.activateCommands);
+    applied.push(action.id);
   }
-
   return applied;
+}
+
+async function personalServiceRunsThisCli(plan: PersonalServicePlan): Promise<boolean> {
+  return (await readFile(plan.installPath, "utf8")).includes(omegaProcess().cliPath);
 }
 
 function printPersonalRecoveryPlan(
@@ -6098,8 +6135,8 @@ async function worker(args: string[]): Promise<number> {
     }
     return 2;
   }
-  const runtime = new OmegaRuntime({
-    providers: workerProviders(args, provider.provider).reduce((registry, each) => registry.register(each), new ProviderRegistry()), // also under the --model value (worker-provider-alias.ts)
+  const providers = workerProviders(args, provider.provider).reduce((registry, each) => registry.register(each), new ProviderRegistry()); const runtime = new OmegaRuntime({
+    providers, // also under the --model value (worker-provider-alias.ts)
     memory: runMemoryStoreFromArgs(args),
     trace: teeWithDefaultTraceEgress(trace),
     ...workerCapabilities, ...runContextRepairPolicyOptions(repairPolicies, args),
@@ -6121,6 +6158,7 @@ async function worker(args: string[]): Promise<number> {
   });
   const watch = hasFlag(args, "--watch");
   const maxRuns = optionalInt(args, "--max-runs") ?? (watch ? undefined : 1);
+  const concurrency = optionalInt(args, "--concurrency") ?? 1;
   const idle = workerIdleTimeout(args, watch);
   const recoverStaleAfterMs = optionalInt(args, "--recover-stale-after-ms");
   const workerRunner = new DurableRunWorker({
@@ -6129,13 +6167,14 @@ async function worker(args: string[]): Promise<number> {
     pollIntervalMs: optionalInt(args, "--poll-ms") ?? 1000,
     idleTimeoutMs: idle.ms,
     ...(maxRuns !== undefined ? { maxRuns } : {}),
+    concurrency,
     ...(recoverStaleAfterMs !== undefined ? { recoverStaleAfterMs } : {}),
     metadata: {
       provider: provider.id,
       source: "omega-cli-worker"
     }
   });
-  const drained = await workerRunner.run().finally(() => mcp?.close());
+  const passedOver = passOverUnservedRuns({ store, controller, worker: workerRunner, serves: providers.list(), argv: args, writeErr: (text) => { process.stderr.write(text); } }); const drained = await workerRunner.run().finally(() => mcp?.close()); // a run whose model it has no provider for stays queued
   // A zero timeout is how a one-shot worker stops at its first empty poll; report that as "idle",
   // not as a timeout the caller never set.
   const result: DurableRunWorkerResult =
@@ -6146,9 +6185,9 @@ async function worker(args: string[]): Promise<number> {
   const verdict = workerExitVerdict({
     runs: result.runs,
     dispatched: result.dispatched,
-    failOnIdle: hasFlag(args, "--fail-on-idle")
+    failOnIdle: hasFlag(args, "--fail-on-idle"), waitingRunIds: await passedOver.stillWaiting()
   });
-  const stale = result.dispatched === 0 ? await store.list("running").then((running) => staleRunningReport({ running, nowMs: Date.now(), argv: args, failOnIdle: hasFlag(args, "--fail-on-idle"), ...(recoverStaleAfterMs !== undefined ? { recoverStaleAfterMs } : {}) }), () => undefined) : undefined; // nothing claimable while runs sit `running` (their worker killed, say): count them, name one, and print the command that takes it over
+  const stale = result.dispatched === 0 && verdict.waitingRunIds === undefined ? await store.list("running").then((running) => staleRunningReport({ running, nowMs: Date.now(), argv: args, commandFor: (id, argv) => { const model = running.find((run) => run.id === id)?.agent.model; return model === undefined || providers.has(model) ? undefined : workerCommandFor(model, argv); }, failOnIdle: hasFlag(args, "--fail-on-idle"), ...(recoverStaleAfterMs !== undefined ? { recoverStaleAfterMs } : {}) }), () => undefined) : undefined; // nothing claimable while runs sit `running` (their worker killed, say): count them, name one, and print the command that takes it over
   printWorkerResult({
     path: runStorePath,
     providerId: provider.id,
@@ -6291,14 +6330,14 @@ async function evalSpec(args: string[]): Promise<number> {
   // merged in (stubs, explicitly labelled); anything undeclared still blocks. See project-capabilities.ts.
   const capabilities = await projectRuntimeCapabilities(args);
   const specPath = valueAfter(args, "--spec") ?? "omega.agent.json";
-  const suitePath = valueAfter(args, "--suite") ?? args[0];
+  const suitePath = valueAfter(args, "--suite") ?? (args[0]?.startsWith("--") ? undefined : args[0]) ?? (existsSync("omega.eval.json") ? "omega.eval.json" : undefined); // the file omega init writes
   if (!suitePath) {
     throw new Error("Usage: omega eval --spec omega.agent.json --suite omega.eval.json");
   }
 
-  const agent = parseAgentSpec(JSON.parse(await readEvalInputFile(specPath, "spec")));
-  const suite = parseEvalSuite(JSON.parse(await readEvalInputFile(suitePath, "suite")));
-  const provider = createProvider(args); const keyToMask = evalKeyToMask(args); // the key it sends, for masking only (fi-sec r9 P3 a)
+  const agent = parseAgentSpec(await readEvalInputFile(specPath, "spec"));
+  const suite = parseEvalSuite(await readEvalInputFile(suitePath, "suite"));
+  const provider = await agentModelProviders({ args, files: [agent], backend: true, create: () => createProvider(args), infer: (model) => tryCreateProviderFromSpecModel(model, process.env) }); const keyToMask = evalKeyToMask(args); // the key it sends, for masking only (fi-sec r9 P3 a)
   let modelCallFix: EvalModelCallFixContext | undefined; // for the Fix line after a 401 or 403 (UX walk E5/E6)
   if (valueAfter(args, "--provider") === "chat-completions") { // said before the first case: without a key every case ends in the same refusal
     const keyVariable = valueAfter(args, "--api-key-env") ?? "OMEGA_MODEL_API_KEY";
@@ -6309,7 +6348,7 @@ async function evalSpec(args: string[]): Promise<number> {
   }
   const trace = new InMemoryTraceSink();
   const runtime = new OmegaRuntime({
-    providers: new ProviderRegistry().register(provider.provider),
+    providers: provider.registry,
     memory: new InMemoryMemoryStore(),
     trace: teeWithDefaultTraceEgress(trace),
     ...capabilities,
@@ -6360,12 +6399,12 @@ async function simulateSpec(args: string[]): Promise<number> {
     throw new Error("Usage: omega simulate --spec omega.agent.json --scenario omega.simulation.json");
   }
 
-  const agent = parseAgentSpec(JSON.parse(await readFile(specPath, "utf8")));
-  const scenario = parseSimulationScenario(JSON.parse(await readFile(scenarioPath, "utf8")));
-  const provider = createProvider(args);
+  const agent = parseAgentSpec(await readJsonFile(specPath, "omega simulate"));
+  const scenario = parseSimulationScenario(await readJsonFile(scenarioPath, "omega simulate"));
+  const provider = await agentModelProviders({ args, files: [agent], backend: true, create: () => createProvider(args), infer: (model) => tryCreateProviderFromSpecModel(model, process.env) });
   const trace = new InMemoryTraceSink();
   const runtime = new OmegaRuntime({
-    providers: new ProviderRegistry().register(provider.provider),
+    providers: provider.registry,
     memory: new InMemoryMemoryStore(),
     trace: teeWithDefaultTraceEgress(trace),
     ...capabilities,
@@ -6393,8 +6432,17 @@ async function simulateSpec(args: string[]): Promise<number> {
 async function optimizeSpec(args: string[]): Promise<number> {
   // Project-local capabilities: a spec may name tools/skills the PROJECT owns. Declared ones are
   // merged in (stubs, explicitly labelled); anything undeclared still blocks. See project-capabilities.ts.
-  const generate = hasFlag(args, "--generate") ? (await import("./optimize-generate-command.js")).optimizeGenerateBoundsFromArgs(args) : undefined; if (generate !== undefined && !generate.ok) { process.stderr.write(`${generate.message}\n`); return 2; } const repeatsOptions = evalRepeatsFromArgs(args); const capabilities = await projectRuntimeCapabilities(args); // --repeats first: a bad value reads no file
+  const generate = hasFlag(args, "--generate")
+    ? (await import("./optimize-generate-command.js")).optimizeGenerateBoundsFromArgs(args)
+    : undefined;
+  if (generate !== undefined && !generate.ok) {
+    process.stderr.write(`${generate.message}\n`);
+    return 2;
+  }
+  const repeatsOptions = evalRepeatsFromArgs(args);
+  const capabilities = await projectRuntimeCapabilities(args); // --repeats first: a bad value reads no file
   const planPath = valueAfter(args, "--plan") ?? firstPositionalArg(args, ["--plan", "--repeats", "--trace-out", "--selected-out", "--provider", "--provider-id", "--base-url", "--model", "--api-key-env", "--max-output-tokens", "--max-turns", "--capabilities", "--spec", ...(generate?.ok ? generate.valueFlags : [])]);
+  if (generate?.ok && generate.warning !== undefined && planPath !== valueAfter(args, "--suite")) process.stderr.write(`${generate.warning}\n`); // a path after --suite is read as the plan when no other is given
   if (!planPath) {
     throw new Error("Usage: omega optimize --plan omega.optimize.json");
   }
@@ -6494,7 +6542,7 @@ async function loadOptimizationPlan(planPath: string): Promise<OptimizationPlan>
 }
 
 async function loadWorkflowOptimizationPlan(planPath: string): Promise<WorkflowOptimizationPlan> {
-  const raw = JSON.parse(await readFile(planPath, "utf8")) as unknown;
+  const raw = await readJsonFile(planPath, "omega workflow");
   if (!isJsonObject(raw)) {
     throw new Error("Workflow optimization plan must be an object.");
   }
@@ -6539,7 +6587,7 @@ async function loadWorkflowOptimizationPlan(planPath: string): Promise<WorkflowO
 }
 
 async function loadShipCockpitRouteDispatchOptimizationPlan(planPath: string): Promise<JsonObject> {
-  const raw = JSON.parse(await readFile(planPath, "utf8")) as unknown;
+  const raw = await readJsonFile(planPath, "omega workflow");
   const candidate = shipCockpitRouteDispatchOptimizationPlanCandidate(raw);
   if (!isJsonObject(candidate)) {
     throw new Error(`Ship cockpit route-dispatch optimization plan must be an object: ${planPath}`);
@@ -6567,7 +6615,7 @@ function shipCockpitRouteDispatchOptimizationPlanCandidate(value: unknown): unkn
 }
 
 async function loadWorkflowEvalResultReference(filePath: string): Promise<WorkflowEvalSuiteResult> {
-  const raw = JSON.parse(await readFile(filePath, "utf8")) as unknown;
+  const raw = await readJsonFile(filePath, "omega workflow");
   return parseWorkflowEvalSuiteResultPortable(raw, filePath);
 }
 
@@ -6772,7 +6820,7 @@ function booleanFromJson(value: unknown): boolean | undefined {
 
 async function loadCandidateAgent(rawCandidate: JsonObject, planDir: string, index: number): Promise<AgentSpec> {
   if (typeof rawCandidate.spec === "string") {
-    return parseAgentSpec(JSON.parse(await readFile(resolvePlanReference(planDir, rawCandidate.spec), "utf8")));
+    return parseAgentSpec(await readJsonFile(resolvePlanReference(planDir, rawCandidate.spec), "omega optimize"));
   }
   if (rawCandidate.agent !== undefined) {
     return parseAgentSpec(rawCandidate.agent);
@@ -6783,7 +6831,7 @@ async function loadCandidateAgent(rawCandidate: JsonObject, planDir: string, ind
 async function loadCandidateWorkflow(rawCandidate: JsonObject, planDir: string, index: number): Promise<AgentWorkflow> {
   const workflowRef = rawCandidate.workflowPath ?? rawCandidate.workflowFile ?? rawCandidate.workflow;
   if (typeof workflowRef === "string") {
-    return parseAgentWorkflow(JSON.parse(await readFile(resolvePlanReference(planDir, workflowRef), "utf8")));
+    return parseAgentWorkflow(await readJsonFile(resolvePlanReference(planDir, workflowRef), "omega workflow"));
   }
   if (isJsonObject(workflowRef)) {
     return parseAgentWorkflow(workflowRef);
@@ -6792,11 +6840,11 @@ async function loadCandidateWorkflow(rawCandidate: JsonObject, planDir: string, 
 }
 
 async function loadEvalSuite(filePath: string): Promise<EvalSuite> {
-  return parseEvalSuite(JSON.parse(await readFile(filePath, "utf8")));
+  return parseEvalSuite(await readJsonFile(filePath, "omega optimize"));
 }
 
 async function loadWorkflowEvalSuite(filePath: string): Promise<WorkflowEvalSuite> {
-  return parseWorkflowEvalSuite(JSON.parse(await readFile(filePath, "utf8")));
+  return parseWorkflowEvalSuite(await readJsonFile(filePath, "omega workflow"));
 }
 
 async function loadWorkflowEvalSuitesFromPlan(value: unknown, planDir: string): Promise<WorkflowEvalSuite[]> {
@@ -6826,7 +6874,7 @@ async function loadWorkflowOptimizationAgents(value: unknown, planDir: string, p
   const agents: AgentSpec[] = [];
   for (const [index, rawAgent] of value.entries()) {
     if (typeof rawAgent === "string") {
-      agents.push(parseAgentSpec(JSON.parse(await readFile(resolvePlanReference(planDir, rawAgent), "utf8"))));
+      agents.push(parseAgentSpec(await readJsonFile(resolvePlanReference(planDir, rawAgent), "omega workflow")));
     } else if (isJsonObject(rawAgent)) {
       agents.push(parseAgentSpec(rawAgent));
     } else {
@@ -6848,7 +6896,7 @@ function mergeAgents(commonAgents: readonly AgentSpec[], candidateAgents: readon
 }
 
 async function loadSimulationScenario(filePath: string): Promise<SimulationScenario> {
-  return parseSimulationScenario(JSON.parse(await readFile(filePath, "utf8")));
+  return parseSimulationScenario(await readJsonFile(filePath, "omega optimize"));
 }
 
 async function writeRegressionSuite(
@@ -7280,7 +7328,7 @@ async function benchSelfImprovementGate(args: string[]): Promise<number> {
     process.stderr.write("omega bench self-improvement-gate: --min-score/--max-score need --metric <metricName> to compare against.\n");
     return 2;
   }
-  const evidence = parseSelfImprovementEvidence(await readJsonFile(evidencePath), evidencePath);
+  const evidence = parseSelfImprovementEvidence(await readJsonFile(evidencePath, "omega bench"), evidencePath);
   const gateResult = createSelfImprovementBenchmarkGateResult(evidence, {
     ...(valueAfter(args, "--metric") !== undefined ? { metric: valueAfter(args, "--metric")! } : {}),
     ...(optionalNumber(args, "--min-score") !== undefined ? { minScore: optionalNumber(args, "--min-score")! } : {}),
@@ -7888,26 +7936,28 @@ function createUncappedProvider(
 
   if (providerKind === "chat-completions") {
     const id = valueAfter(args, "--provider-id") ?? "omega-gateway";
-    const baseUrl = valueAfter(args, "--base-url") ?? env.OMEGA_MODEL_BASE_URL;
+    const baseUrls = workerEndpointUrls(args, env);
     const model = valueAfter(args, "--model") ?? env.OMEGA_MODEL;
     const apiKeyEnv = valueAfter(args, "--api-key-env") ?? "OMEGA_MODEL_API_KEY";
     const apiKey = env[apiKeyEnv];
 
-    if (!baseUrl) {
+    if (baseUrls.length === 0) {
       throw new Error("Missing --base-url or OMEGA_MODEL_BASE_URL for chat-completions provider.");
     }
     if (!model) {
       throw new Error("Missing --model or OMEGA_MODEL for chat-completions provider.");
-    }
+    } for (const address of baseUrls) requirePermittedModel(env, model, "gateway", { address });
 
-    return { label: `chat-completions (model ${model}, provider id ${id})`,
+    const providers = baseUrls.map((baseUrl, index) => withChatCompletionsRetry(new ChatCompletionsCompatibleProvider({
+      id: baseUrls.length === 1 ? id : `${id}#endpoint-${index + 1}`,
+      baseUrl,
+      model,
+      ...(apiKey ? { apiKey } : {})
+    }), env));
+    return {
+      label: `chat-completions (model ${model}, provider id ${id}${baseUrls.length > 1 ? `, endpoints ${baseUrls.length}` : ""})`,
       id,
-      provider: withChatCompletionsRetry(new ChatCompletionsCompatibleProvider({
-        id,
-        baseUrl,
-        model,
-        ...(apiKey ? { apiKey } : {})
-      }), env)
+      provider: baseUrls.length === 1 ? providers[0]! : createWorkerEndpointPool(id, providers)
     };
   }
 
@@ -7928,7 +7978,7 @@ function createUncappedProvider(
 
     if (!model) {
       throw new Error("Missing --model or OMEGA_MODEL for anthropic provider.");
-    }
+    } requirePermittedModel(env, model, "anthropic", withOwnKey(baseUrl));
     if (!apiKey) {
       throw new Error(`Missing ${environmentVariableNameForMessage(apiKeyEnv)} for anthropic provider.`);
     }
@@ -8245,7 +8295,7 @@ function printWorkflowRun(input: {
   readonly runStorePath?: string;
   readonly approvalRequests?: ReturnType<typeof workflowRunApprovalRequests>;
   readonly streamEvents?: readonly JsonObject[];
-  readonly lineage?: JsonObject;
+  readonly lineage?: JsonObject; readonly modelFlags?: string; // the flags `omega workflow approve` needs to go on with the same model
   readonly json: boolean;
 }): void {
   const summary = summarizeWorkflowRun(input.result);
@@ -8257,7 +8307,7 @@ function printWorkflowRun(input: {
       ...(input.traceOut !== undefined ? { traceOut: input.traceOut } : {}),
       ...(input.runStorePath !== undefined ? { runStore: input.runStorePath } : {}),
       ...(input.streamEvents !== undefined ? { streamEvents: input.streamEvents } : {}),
-      ...(input.lineage !== undefined ? { lineage: input.lineage } : {}),
+      ...(input.lineage !== undefined ? { lineage: input.lineage } : {}), ...failureField(input.result.steps.map((step) => step.status === "failed" ? step.error ?? "" : "")),
       run: summary
     } });
     return;
@@ -8277,7 +8327,7 @@ function printWorkflowRun(input: {
     input.traceOut ? `Trace output: ${workflowApprovalDisplayText(input.traceOut)}` : undefined,
     input.runStorePath ? `Run store: ${workflowApprovalDisplayText(input.runStorePath)}` : undefined,
     input.lineage ? `Continuations: ${workflowApprovalDisplayText(String(input.lineage.continuationCount ?? 0))}` : undefined,
-    failed ? `Failed node: ${workflowApprovalDisplayText(failed.nodeId)} ${workflowApprovalDisplayText(failed.error ?? "")}` : undefined,
+    failed ? `Failed node: ${workflowApprovalDisplayText(failed.nodeId)} ${workflowApprovalDisplayText(plainModelFailure(blockedNodeText(failed.error ?? ""), input.providerId))}` : undefined,
     "",
     `Output: ${workflowApprovalDisplayText(renderWorkflowValue(input.result.output))}`
   ].filter((line): line is string => line !== undefined);
@@ -8682,12 +8732,12 @@ function printSimulationResult(input: {
  * Each distinct case error once, with how many cases it ended: six cases refused the same way are one line, not six. A
  * provider's error can echo a key (a 401 body), so each message is masked before it is grouped or printed.
  */
-export function evalErrorSummaryLines(result: EvalSuiteResult, keyToMask?: string): string[] {
+export function evalErrorSummaryLines(result: EvalSuiteResult, keyToMask?: string, plain = true): string[] { // plain: a provider's failure as its cause and next step
   const counts = new Map<string, number>();
   for (const caseResult of result.caseResults) {
     if (caseResult.error === undefined) continue;
     // As an echoed value: the env values, the shapes, and every key saved in the connect store (lens 14871 A2); first the key it sent (r10).
-    const message = maskEchoedValue(withEvalKeyMasked(caseResult.error, keyToMask));
+    const masked = withEvalKeyMasked(caseResult.error, keyToMask), message = maskEchoedValue(plain ? plainModelFailure(masked) : masked); // masked before the provider's reason is cut
     counts.set(message, (counts.get(message) ?? 0) + 1);
   }
   if (counts.size === 0) return [];
@@ -8808,7 +8858,7 @@ function printEvalResult(input: {
       spec: input.specPath,
       suite: input.suitePath,
       status: verdict,
-      ...(fix !== undefined ? { fix } : {}),
+      ...(fix !== undefined ? { fix } : {}), ...failureField(input.result.caseResults.map((caseResult) => redactWithKnownValues(withEvalKeyMasked(caseResult.error ?? "", input.keyToMask)))), // masked before the reason is cut
       ...(input.traceOut !== undefined ? { traceOut: input.traceOut } : {}),
       ...(input.regression !== undefined ? { regression: input.regression } : {}),
       ...(input.recorded !== undefined ? { evalStore: input.recorded.evalStore, evalRunId: input.recorded.runRecord.id } : {}),
@@ -8835,7 +8885,7 @@ function printEvalResult(input: {
     ...recordedEvalRunLines(input.recorded),
     "",
     ...evalCaseLines(input.result, input.keyToMask),
-    ...evalErrorSummaryLines(input.result, input.keyToMask),
+    ...evalErrorSummaryLines(input.result, input.keyToMask, fix === undefined), // a Fix line below says the next step itself
     ...(fix !== undefined ? [`Fix: ${fix}`] : [])
   ].filter((line): line is string => line !== undefined);
   process.stdout.write(`${lines.join("\n")}\n`);
@@ -8995,7 +9045,7 @@ function printWorkerResult(input: {
       exit: {
         code: input.verdict.code,
         reason: input.verdict.reason,
-        failedRunIds: [...input.verdict.failedRunIds], ...(input.stale !== undefined ? { stale: workerStaleJson(input.stale) } : {}) // `reason` keeps its idle wording for parsers that compare it
+        failedRunIds: [...input.verdict.failedRunIds], ...(input.verdict.waitingRunIds !== undefined ? { waitingRunIds: [...input.verdict.waitingRunIds] } : {}), ...(input.stale !== undefined ? { stale: workerStaleJson(input.stale) } : {}) // `reason` keeps its idle wording for parsers that compare it
       }
     });
     return;
@@ -9352,7 +9402,7 @@ function workflowPathFromArgs(args: string[], command: string): string {
     "--spec",
     "--user-id",
     "--workspace-id",
-    "--provider",
+    "--provider", "--backend",
     "--provider-id",
     "--base-url",
     "--model",
@@ -9366,7 +9416,7 @@ function workflowPathFromArgs(args: string[], command: string): string {
   ]) ?? "omega.workflow.json";
   if (!workflowPath) {
     throw new Error(`Usage: omega workflow ${workflowApprovalDisplayText(String(command))} <omega.workflow.json>`);
-  }
+  } if (!existsSync(workflowPath)) throw new Error(missingWorkflowFileText(command, "workflow", workflowPath, existsSync("omega.workflow.json")));
   return workflowPath;
 }
 
@@ -9451,7 +9501,7 @@ async function delegatedWorkTeamOptimizationPromotionComparisonMetadata(
   if (comparePath === undefined) {
     return undefined;
   }
-  const raw = await readJsonFile(comparePath);
+  const raw = await readJsonFile(comparePath, "omega delegated-work");
   const comparison = delegatedWorkWorkerPoolEvalComparisonFromJson(raw, comparePath);
   if (comparison.status !== "improved") {
     throw new Error(`Worker-pool policy comparison must have status improved before memory materialization: ${comparison.status} (${comparePath}).`);
@@ -9596,7 +9646,7 @@ async function loadWorkflowAgents(args: string[]): Promise<AgentSpec[]> {
   if (specPaths.length === 0) {
     return [];
   }
-  return Promise.all(specPaths.map(async (specPath) => parseAgentSpec(JSON.parse(await readFile(specPath, "utf8")))));
+  return Promise.all(specPaths.map(async (specPath) => parseAgentSpec(await readJsonFile(specPath, "omega workflow"))));
 }
 
 function inferApprovalId(records: readonly WorkflowRunRecord[], runId: string): string | undefined {
@@ -9607,7 +9657,7 @@ function inferApprovalId(records: readonly WorkflowRunRecord[], runId: string): 
 function parseWorkflowInput(args: string[]): JsonValue | ContentPart[] {
   const rawJson = valueAfter(args, "--input-json");
   if (rawJson !== undefined) {
-    return JSON.parse(rawJson) as JsonValue | ContentPart[];
+    return parseInputJson(rawJson) as JsonValue | ContentPart[];
   }
   return valueAfter(args, "--input") ?? "hello";
 }
@@ -9696,11 +9746,7 @@ function secretValueFromArgs(
 }
 
 async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  }
-  return Buffer.concat(chunks).toString("utf8");
+  return readStdinBounded(process.stdin);
 }
 
 function valueAfter(args: string[], flag: string): string | undefined {
@@ -9806,7 +9852,7 @@ function optionalPositiveNumber<T extends string>(args: string[], flag: string, 
 async function contractPolicyFromArgs(args: string[]): Promise<AgentContractPolicy | undefined> {
   const policyFile = valueAfter(args, "--policy-file") ?? valueAfter(args, "--contract-policy-file");
   if (policyFile !== undefined) {
-    const parsed = JSON.parse(await readFile(policyFile, "utf8")) as unknown;
+    const parsed = await readJsonFile(policyFile, "omega contract-policy");
     try {
       return parseAgentContractPolicy(parsed);
     } catch (error) {
@@ -9821,7 +9867,7 @@ async function contractPolicyFromArgs(args: string[]): Promise<AgentContractPoli
 }
 
 async function readAgentContractReference(inputPath: string): Promise<AgentContract | AgentContractVersion> {
-  const parsed = JSON.parse(await readFile(inputPath, "utf8")) as unknown;
+  const parsed = await readJsonFile(inputPath, "omega contract");
   if (isAgentContractVersionLike(parsed)) {
     return parsed;
   }
@@ -9948,8 +9994,8 @@ function stringArrayField(value: Record<string, JsonValue>, key: string): string
   return Array.isArray(item) ? item.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "") : [];
 }
 
-async function readJsonFile(filePath: string): Promise<unknown> {
-  return JSON.parse(await readFile(filePath, "utf8")) as unknown;
+async function readJsonFile(filePath: string, command: string): Promise<unknown> {
+  return (await import("./run-spec-file.js")).readJsonInput(filePath, command);
 }
 
 async function writeJsonFile(outputPath: string, value: unknown): Promise<void> {
@@ -9976,19 +10022,19 @@ async function writeJsonFile(outputPath: string, value: unknown): Promise<void> 
  */
 function omegaProcess(): { readonly nodePath: string; readonly cliPath: string } {
   const again = currentProcessCommand([]);
-  return { nodePath: again.command, cliPath: again.args[0]! };
+  return { nodePath: again.command, cliPath: lastingEntry(again.args[0]!) };
 }
 
-function printWelcome(): void {
-  process.stdout.write(`omega — terminal-first agent framework
-
-Get chatting in two steps:
-  1.  omega setup      connect a model (guided)
-  2.  omega chat       start the terminal chat experience
-
-  omega --help         see all commands
-  omega doctor         check your environment
-`);
+async function printWelcome(): Promise<void> {
+  const { savedChatModel, welcomeText } = await import("./welcome.js");
+  // Only a person at a terminal is told which model is saved. A script or a pipe keeps reading the
+  // same two steps, whatever is configured on the machine.
+  if (process.stdout.isTTY !== true) {
+    process.stdout.write(welcomeText());
+    return;
+  }
+  const [{ loadChatConfig }, { backendCredentialPresent }] = await Promise.all([import("./chat/config.js"), import("./chat/backend-credential-present.js")]);
+  process.stdout.write(welcomeText(await savedChatModel(loadChatConfig, process.cwd(), (backend) => backendCredentialPresent(backend, process.env))));
 }
 
 /**
@@ -10011,8 +10057,10 @@ Commands:
   omega login <vendor> --api-key [--key <value>]  store a model API key (vendors: ${vendorListText()}; ${localServerNote()})
   omega auth status                               show configured model credentials without printing secrets
   omega chat [--backend <vendor>] [--model <id>]  start the terminal chat experience
-  omega doctor [--fix] [--online] [--json]        diagnose your setup, verify keys online, and repair what is safely fixable\n  omega doctor sandbox [--json]                   this host's sandbox: the probe, what it affects, and each fix\n  omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]  check a Studio server and list the route families it serves
+  omega doctor [--fix] [--online] [--verbose] [--json]  diagnose your setup, verify keys online, and repair what is safely fixable\n  omega doctor sandbox [--json]                   this host's sandbox: the probe, what it affects, and each fix\n  omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]  check a Studio server and list the route families it serves
   omega update [--check] [--yes]                  update this CLI in place (also: omega upgrade)
+  omega update --daily-check on|off               look for a newer version once a day (install-remote.sh copies)
+  omega update --plain on|off                     start the copy that npm installed, whatever an update put beside it (npm on Windows)
   omega update rollback                           put back the version the last update replaced
 
 First-run chat path:
@@ -10194,7 +10242,7 @@ ${renderFamilyReference(FRAMEWORK_COMMANDS)}
   omega first-run evidence [--dir .] [--secret OMEGA_MODEL_API_KEY] [--workflow-run trace_id] [--eval-result eval_id] [--simulation-result sim_id] [--release release_id] [--json]
 ${renderFamilyReference(MODEL_COMMANDS).replace(/^ {2}omega model smoke \[.*$/mu, (smoke) => // its exit codes go under it, not under the family's last line
   [smoke, ...modelSmokeExitCodeHelp().map((line) => `    ${line}`)].join("\n"))}
-  omega models [list|catalog] [--provider <id>] [--grep <text>] [--json]   list the model catalog, by provider; omega models refresh [--json] re-fetches it now
+  omega models [list|catalog] [--provider <id>] [--grep <text>] [--json]   list the model catalog, by provider; omega models refresh [provider] [--json] re-fetches it now; pin, unpin, default, add, edit, remove <provider/model>
   omega speech-provider check --speech-provider audio-compatible --speech-base-url url [--live-smoke] [--sample-audio audio.wav] [--out .omega/speech-provider-conformance.json] [--check] [--json]
   omega trace communication-review --trace-file .omega/traces.json [--trace-id trace] [--check] [--json]
   omega trace list --trace-file <path> [--limit <n>] [--offset <n>] [--json]
@@ -10213,6 +10261,9 @@ ${renderFamilyReference(MODEL_COMMANDS).replace(/^ {2}omega model smoke \[.*$/mu
   omega proof validate .omega/proofs/builder-command-brief/proof-receipt.json [--require-passed] [--json]
   omega proof save .omega/proofs/builder-command-brief/proof-receipt.json [--source builder] [--tag command-brief] [--json]
   omega proof list [--source builder] [--tag command-brief] [--json]
+  omega receipt [--out .omega/session-receipt.json] [--events-file .omega/session-events.json] [--json]
+  omega receipt verify .omega/session-receipt.json [--json]
+  omega receipt create [--out .omega/session-receipt.json] [--json]   (the same as a bare omega receipt)
   omega realtime start --server http://127.0.0.1:8787 [--agent-id id|--agent omega.agent.json] [--transport realtime-room|browser-webrtc] [--json]
   omega realtime media-frame-speech-input <sessionId> --server http://127.0.0.1:8787 --frames-file frames.json [--append-frames] [--base64] [--stream] [--json]
   omega realtime stats <sessionId> --server http://127.0.0.1:8787 --latency-ms 42 --packet-loss 0.01 [--json]
@@ -10228,7 +10279,12 @@ ${renderFamilyHelp(SCHEMA_COMMANDS)}
   omega capability-packs install <path> --source-version git:<sha> --expected-fingerprint <sha256> --permission-reviewed --memory-reviewed --run-doctor|--doctor-report <file> --run-eval|--eval-report <file> --rollback-ref <ref> [--apply]
   omega skill list [--capability-pack-store .omega/skillpacks/installations.json] [--learning-skill-store .omega/learning-skills.json] [--capabilities omega.capabilities.json] [--json]
       Every skill this install can see: capability-pack skills, stored skills, and the project's own. Absent sources are named.
+  omega skill lock [--json]
   omega skill verify <artifact.json> [--no-require-signature] [--json]
+  omega hooks add <event> --command <command> [--matcher <pattern>] [--name <name>] [--json]
+  omega hooks test <event> [--tool <name>] [--reason <text>] [--json]
+  omega hooks import <.claude/settings.json> [--yes] [--json]
+      Manage, dry-run and import trusted .omega/hooks.json lifecycle hooks.
   omega capability-packs list [--store .omega/skillpacks/installations.json] [--json]
   omega capability-packs verify <installId> [--store .omega/skillpacks/installations.json] [--workspace .] [--json]
   omega capability-packs journal [--store .omega/skillpacks/installations.json] [--journal .omega/skillpacks/journal.jsonl] [--json]
@@ -10245,7 +10301,6 @@ ${renderFamilyReference(RUNTIME_ADAPTER_COMMANDS)}
   omega worker-runtime to-delegated-adapter --contract runtime.json [--out adapter.json] [--json]
   omega personal start --spec omega.agent.json [--state .omega/personal-process.json] [--port 8787] [--durability-preset file|sqlite] [--run-store .omega/runs.json|.omega/runs.sqlite] [--workflow-run-store .omega/workflow-runs.json|.omega/workflow-runs.sqlite] [--memory-store .omega/memory.json] [--memory-consolidation-receipt-store .omega/memory-consolidation-receipts.json] [--memory-consolidation-rollback-store .omega/memory-consolidation-rollbacks.json] [--proof-receipt-store .omega/proof-receipts.json|.omega/proof-receipts.sqlite] [--runtime-adapter-store .omega/runtime-adapters.json] [--delegated-work-store .omega/delegated-work.json|.omega/delegated-work.sqlite] [--worker-recovery-session-store .omega/worker-recovery-sessions.json] [--context-store .omega/contexts.json] [--context-repair-policy-store .omega/context-repair-policies.json] [--context-repair-policy-record-store .omega/context-repair-policy-records.json|.omega/context-repair-policy-records.sqlite] [--model-route-policy-store .omega/model-route-policies.json] [--architecture-graph-proposal-store .omega/architecture-graph-proposals.json] [--workflow-communication-policy-store .omega/workflow-communication-policies.json] [--workflow-dispatch-policy-receipt-store .omega/workflow-dispatch-policy-promotion-receipts.json] [--mcp-bridge-intake-store .omega/mcp-bridge-intakes.json] [--mcp-bridge-activation-receipt-store .omega/mcp-bridge-activation-receipts.json] [--audit-log-store .omega/audit-log.json] [--benchmark-repair-store .omega/bench-repairs.json|.omega/bench-repairs.sqlite] [--benchmark-schedule-run-store .omega/bench-scheduled-runs.json|.omega/bench-scheduled-runs.sqlite] [--benchmark-checkpoint-store .omega/bench-repair-checkpoints.json] [--benchmark-snapshot-store .omega/bench-workspace-snapshots.json] [--a2a-task-store .omega/a2a-tasks.json] [--a2a-push-config-store .omega/a2a-push-configs.json] [--a2a-artifact-store .omega/a2a-artifacts] [--a2a-inline-artifact-max-bytes 65536] [--a2a-artifact-max-bytes <bytes>] [--a2a-artifact-store-max-bytes <bytes>] [--a2a-artifact-retention-ms <ms>] [--a2a-artifact-url-signing-secret-env OMEGA_A2A_ARTIFACT_SIGNING_SECRET] [--a2a-artifact-url-expires-ms 900000] [--learning-skill-store .omega/learning-skills.json] [--a2a-push-task-id <taskId> --a2a-push-auth-scheme Bearer --a2a-push-auth-credentials-env A2A_PUSH_TOKEN] [--allow-origin http://127.0.0.1:5178]   (hosted product only: the public CLI refuses omega personal start before parsing any flag, and these flags apply to the hosted product)
   omega personal supervise --spec omega.agent.json [--state .omega/personal-process.json] [--max-restarts 10]
-  omega personal service install --spec omega.agent.json [--activate]
 ${renderFamilyReference(PERSONAL_COMMANDS)}
 ${renderFamilyReference(PERMISSIONS_COMMANDS)}
   omega audit logs list [--store .omega/audit-log.json] [--decision allow|deny] [--principal <id>] [--json]
@@ -10253,16 +10308,22 @@ ${renderFamilyReference(PERMISSIONS_COMMANDS)}
   omega audit logs verify [--store .omega/audit-log.json] [--key-env <VAR>] [--json]
   omega chat [--backend <backend>] [--model <model>] [--session <id>] [--context-store .omega/contexts.json] [--context-repair-policy-record-store .omega/context-repair-policy-records.json|--no-context-repair-policy] [--json]
   omega chat --worktree <name>   start the chat in a git worktree of this repo (made on first use, reopened after)
+  omega chat send --session <id> [--json] "<prompt>"   submit a prompt to a running local TUI session
   omega sessions import --from claude-code|codex [--all] [--dry-run] [--home <dir>] [--workspace <dir>] [--json]
   omega sessions --live [--json]   list the chat sessions running on this machine (state, cost, pending approvals)
+  omega sessions inspect <session-id> [--workspace <dir>] [--json]
+  omega sessions message <session-id> --text <message> [--workspace <dir>] [--json]
   omega web [--backend echo|gateway|<vendor> [--model <id>]] [--port <n>]   (local web chat GUI)
   omega completions <bash|zsh|fish>   print a shell completion script (omega completions install for setup)
   omega completions install [shell]   per-shell instructions for loading that script
   omega mcp add <name> <command> [args…] [--env K=V] [--trusted] [--scope user|project]   (local/stdio MCP server)
   omega mcp add <name> --url https://… [--auth-token-env ENV] [--header K=V] [--trusted]   (remote/http MCP server)
-  omega mcp list | get <name> | remove <name> | connect <name> | add-json <name> '{…}'
-  omega plugins add <dir> [--yes]   (install a third-party omega.plugin.json extension)
+  omega mcp list | get <name> | edit <name> | tools <name> | remove <name> | connect <name> | add-json <name> '{…}'
+  omega plugins search <words> [--registry url] [--json]   (find reviewed community plugins)
+  omega plugins add <dir|hub:publisher/name> [--registry url] [--yes] [--confine | --unconfined]   (install a local or reviewed omega.plugin.json extension)
   omega plugins list | inspect <id> | verify [<id>] | enable <id> | disable <id> | remove <id>
+  omega plugins new <publisher.name> [dir]   (scaffold a manifest, example MCP server and skill)
+  omega plugins validate <dir> [--json]   (parse and lint a plugin without installing it)
   omega ide [status|connect|context|diff|disconnect|acp] [--json]   (connect to a local editor bridge or run ACP)
   omega acp [--echo-test]   (start the bundled Agent Client Protocol stdio server)
   omega hub list [--kind k] [--tag t] [--keyless] [--from src] [--json]   (Omega Hub entries you can copy and run)
@@ -10278,13 +10339,15 @@ ${renderFamilyReference(PERMISSIONS_COMMANDS)}
   omega hub publish [folder] [--notes text] [--wait] [--token-file f]   (upload for review; show, add and run take hub:<publisher>/<name>[@<version>])
   omega hub status [submission-id] [--json]
   omega hub outdated [--fix]   (newer, yanked, removed and moved hub: entries in your lock; --fix rewrites moved references only)
-  ${["omega login [--device | --api-key <key>] [--gateway-url <url>] [--json]", "  omega login --provider <id> [--api-key <key> | --token <token> | --oauth | --pkce | --device] [--client-id <id>] [--scopes <list>] [--account <label>] [--base-url <url>] [--json]", "  omega login [claude|anthropic|openai] [--api-key | --reuse | --oauth] [--key <value>]"].join("\n")}
+  ${["omega login [--device | --api-key <key>] [--gateway-url <url>] [--json]", "  omega login --provider <id> [--api-key <key> | --token <token> | --oauth | --pkce | --device] [--client-id <id>] [--scopes <list>] [--account <label>] [--base-url <url>] [--json]", "  omega login [claude|anthropic|openai] [--api-key | --reuse | --oauth] [--key <value>]", "  omega login chatgpt"].join("\n")}
   omega logout [--json]
   omega whoami [--json]
   omega credits [--json]
   omega subscribe [--plan <tier>] [--offline] [--json]
   omega theme [list|set <name>|reset] [--json]
 ${renderFamilyReference(FEATURES_COMMANDS)}
+  omega config reset <key|--all> [--project|--local|--user] [--json]
+  omega config undo [--json]
   omega migrate [detect|apply|backups|rollback] [--from <source>] [--dry-run] [--json]
   omega evolve [--dry-run] [--apply] [--json]
   omega evolve status [--state <evolution-state.json>] [--json]
@@ -10296,25 +10359,25 @@ ${renderFamilyReference(FEATURES_COMMANDS)}
   ${["omega auth <login|status|logout> [--<vendor>] [--api-key|--oauth|--reuse] [--key <value>]", "  omega auth <list|providers|switch|remove|refresh> [provider] [--json]"].join("\n")}
 ${renderFamilyReference(MEMORY_COMMANDS)}
 ${renderFamilyReference(LEARNING_COMMANDS)}
-  omega worker [--run-store .omega/runs.json|.omega/runs.sqlite | --server http://127.0.0.1:8787] [--capabilities omega.capabilities.json] [--server-api-key-env OMEGA_SERVER_API_KEY] [--max-runs 1] [--watch] [--idle-timeout-ms 30000] [--poll-ms 1000] [--recover-stale-after-ms <ms>] [--worker-id <id>] [--provider echo|chat-completions|anthropic|vertex|openai|gemini|groq|openrouter|xai|deepseek|mistral|together|fireworks|cohere|bedrock|azure] [--provider-id <id>] [--base-url <url>] [--model <name>] [--api-key-env OMEGA_MODEL_API_KEY] [--service-account <key.json>] [--project <id>] [--location global] [--max-turns ${DEFAULT_CLI_RUN_MAX_TURNS}] [--memory-store .omega/memory.json] [--context-store .omega/contexts.json] [--context-repair-policy-record-store .omega/context-repair-policy-records.json|--no-context-repair-policy] [--fail-on-idle] [--no-mcp] [--json]
+  omega worker [--run-store .omega/runs.json|.omega/runs.sqlite | --server http://127.0.0.1:8787] [--capabilities omega.capabilities.json] [--server-api-key-env OMEGA_SERVER_API_KEY] [--max-runs 1] [--concurrency 1] [--watch] [--idle-timeout-ms 30000] [--poll-ms 1000] [--recover-stale-after-ms <ms>] [--worker-id <id>] [--provider echo|chat-completions|anthropic|vertex|openai|gemini|groq|openrouter|xai|deepseek|mistral|together|fireworks|cohere|bedrock|azure] [--provider-id <id>] [--base-url <url> ...] [--model <name>] [--api-key-env OMEGA_MODEL_API_KEY] [--service-account <key.json>] [--project <id>] [--location global] [--max-turns ${DEFAULT_CLI_RUN_MAX_TURNS}] [--memory-store .omega/memory.json] [--context-store .omega/contexts.json] [--context-repair-policy-record-store .omega/context-repair-policy-records.json|--no-context-repair-policy] [--fail-on-idle] [--no-mcp] [--json]
     Without --watch the worker drains up to --max-runs runs and exits at the first empty poll. --watch keeps polling until --max-runs is reached or the process is stopped. --idle-timeout-ms N stops either mode at the first empty poll N ms after start.
 ${workerExitCodeHelp().map((line) => `  ${line}`).join("\n")}
 ${RUNS_COMMAND_USAGE.map((line) => `  ${line}`).join("\n")}
-  omega eval --spec omega.agent.json --suite omega.eval.json [--provider echo|chat-completions|anthropic|vertex|openai|gemini|groq|openrouter|xai|deepseek|mistral] [--provider-id <id>] [--base-url <url>] [--model <name>] [--api-key-env OMEGA_MODEL_API_KEY] [--service-account <key.json>] [--project <id>] [--location global] [--max-turns ${DEFAULT_CLI_RUN_MAX_TURNS}] [--trace-out trace.json] [--json] [--regression-out regressions.json] [--repeats N] [--concurrency N] [--fail-on-regression] [--junit <path>] [--record-run] [--eval-store <path>] [--label <label>]
+  omega eval --spec omega.agent.json --suite omega.eval.json [--backend <vendor>] [--provider echo|chat-completions|anthropic|vertex|openai|gemini|groq|openrouter|xai|deepseek|mistral] [--provider-id <id>] [--base-url <url>] [--model <name>] [--api-key-env OMEGA_MODEL_API_KEY] [--service-account <key.json>] [--project <id>] [--location global] [--max-turns ${DEFAULT_CLI_RUN_MAX_TURNS}] [--trace-out trace.json] [--json] [--regression-out regressions.json] [--repeats N] [--concurrency N] [--fail-on-regression] [--junit <path>] [--record-run] [--eval-store <path>] [--label <label>]
   omega eval runs list [--suite <suiteId>] [--limit <n 1..1000>] [--offset <n>] [--eval-store <path>] [--json]
   omega eval runs get <runId> [--eval-store <path>] [--json]
   omega eval runs export [--suite <suiteId>] [--format jsonl] [--out <new file>] [--eval-store <path>]
   omega eval runs compare <runA> <runB> [--eval-store <path>] [--json] [--fail-on-regression] [--junit <path>]
   omega eval suites list [--eval-store <path>] [--json]
   omega eval suites get <recordId|suiteId> [--eval-store <path>] [--json]
-    --provider defaults to echo. The runtime looks the provider up by the spec's model, so with --provider chat-completions|anthropic pass --provider-id equal to the spec's model (the ids otherwise default to omega-gateway and omega-anthropic). --base-url and --model fall back to OMEGA_MODEL_BASE_URL and OMEGA_MODEL; --api-key-env defaults to ANTHROPIC_API_KEY with --provider anthropic. A --provider kind it does not build exits 2, naming the closest kinds or, when none is close, every kind; nothing runs.
+    With neither --backend nor --provider, a spec whose model is vendor:model runs on that vendor when its key is set, and echo stays echo. The runtime looks the provider up by the spec's model, so with --provider chat-completions|anthropic pass --provider-id equal to the spec's model (the ids otherwise default to omega-gateway and omega-anthropic). Repeat --base-url to load-balance one model across multiple OpenAI-compatible endpoints; OMEGA_MODEL_BASE_URLS accepts a comma-separated equivalent. --base-url and --model fall back to OMEGA_MODEL_BASE_URL and OMEGA_MODEL; --api-key-env defaults to ANTHROPIC_API_KEY with --provider anthropic. A --provider kind it does not build exits 2, naming the closest kinds or, when none is close, every kind; nothing runs.
     --repeats N runs each case N times and reports, per case, how many runs passed and the spread of its score; the case passes only when every run passed, and its score is the mean. --concurrency N lets N runs overlap. Both default to 1.\n    --fail-on-regression makes eval and eval runs compare a CI gate with four exit codes: 0 pass, 1 regression or failed cases, 2 usage or config error, 3 errored run (a case whose model call or run threw was not judged; a failed case outranks it). Without the flag the exit codes stay as they were: eval exits 0 or 1, and runs compare exits 0 whatever changed.\n    --junit <path> writes a JUnit XML report with one testcase per eval case: a failure for a failed case (for compare, a regressed one) with the judge reason as its message, and an error for an errored case.
   omega simulate --spec omega.agent.json --scenario omega.simulation.json [--json]
   omega optimize --plan omega.optimize.json [--json] [--selected-out selected.agent.json] [--repeats N]
-  omega optimize --generate --spec omega.agent.json --suite eval.json [--rounds N] [--candidates-per-round N] [--max-calls N] [--budget-usd N] [--seed N] [--json]
+  omega optimize --generate --plan omega.optimize.json [--selected-out selected.agent.json] [--repeats N] [--rounds N] [--candidates-per-round N] [--max-calls N] [--budget-usd N] [--seed N] [--json]
   omega bench inspect <taskDir> [--json]
   omega bench plan <taskDir> [--json]
-  omega bench official-plan --runner harbor --runner-launcher uvx --agent-import-path omega_agent:OmegaAgent --model openai/gpt-4o-mini --dataset terminal-bench@2.0 --n-attempts 5 [--n-concurrent 8] [--out manifest.json]  (checkout-only; see integrations/harbor/README.md)
+  omega bench official-plan --runner harbor --runner-launcher uvx --agent-import-path omega_agent:OmegaAgent --model openai/gpt-6-luna --dataset terminal-bench@2.0 --n-attempts 5 [--n-concurrent 8] [--out manifest.json]  (checkout-only; see integrations/harbor/README.md)
   omega bench official-campaign plan --stage 1|10|100|1000|10000 --campaign-id ID --manifest manifest.json --parity-proof parity.json --concurrency N --out plan.json [--previous-receipt receipt.json]
   omega bench official-campaign run --plan plan.json --parity-proof parity.json [--previous-receipt receipt.json] [--execute --state state.json --receipt-out receipt.json --resume-dead-owner --omega-codex-oauth]
   omega bench official-campaign unlock --state state.json --force
@@ -10358,9 +10421,9 @@ ${RUNS_COMMAND_USAGE.map((line) => `  ${line}`).join("\n")}
   omega bench score-loop-cycle score-loop.json [--chain-receipt-out receipt.json] [--next-score-loop-out next-score-loop.json] [--out cycle.json] [--execute] [--runner-env-file .env] [--omega-cli packages/cli/dist/index.js] [--require-reentry] [--json]
   omega bench score-loop-cycle-run score-loop.json [--chain-receipt-out receipt.json] [--next-score-loop-out next-score-loop.json] [--cycle-plan-out cycle.json] [--out receipt.json] [--execute] [--runner-env-file .env] [--omega-cli packages/cli/dist/index.js] [--require-reentry] [--json]
   omega bench score-loop-dispatch score-loop.json [--worker agent:tbench-repair-a] [--max-items 4] [--model futureagi/omega-terminal] [--api-key-env OMEGA_MODEL_API_KEY] [--sandbox-root .] [--out dispatch-plan.json] [--worker-pool-eval-out worker-pool.eval.json] [--team-optimization-memory latest --memory-store .omega/memory.json] [--runner-env-file .env] [--omega-cli packages/cli/dist/index.js] [--json]
-  omega bench schedule-plan --schedule-id nightly-public-subset --preset public-subset --agent-import-path omega_agent:OmegaAgent --model openai/gpt-4o-mini [--last-run-at iso] [--record] [--write-plan] [--write-manifest] [--json]  (checkout-only)
-  omega bench schedule-preflight --schedule-id nightly-public-subset --preset public-subset --agent-import-path omega_agent:OmegaAgent --model openai/gpt-4o-mini [--runner-env-file .env] [--harness-provenance-verified --dataset-revision-verified] [--allow-not-due] [--allow-existing-output-dir] [--allowed-run-kind public-subset] [--json]  (checkout-only)
-  omega bench schedule-run --schedule-id nightly-public-subset --preset public-subset --agent-import-path omega_agent:OmegaAgent --model openai/gpt-4o-mini [--execute --runner-env-file .env --import --gate --dashboard --score-loop] [--omega-cli packages/cli/dist/index.js] [--receipt-out receipt.json] [--failure-feedback-out feedback.json] [--attempt-feedback-out attempt-feedback.json] [--score-loop-out score-loop.json] [--score-loop-dispatch-out dispatch.json] [--json]  (checkout-only)
+  omega bench schedule-plan --schedule-id nightly-public-subset --preset public-subset --agent-import-path omega_agent:OmegaAgent --model openai/gpt-6-luna [--last-run-at iso] [--record] [--write-plan] [--write-manifest] [--json]  (checkout-only)
+  omega bench schedule-preflight --schedule-id nightly-public-subset --preset public-subset --agent-import-path omega_agent:OmegaAgent --model openai/gpt-6-luna [--runner-env-file .env] [--harness-provenance-verified --dataset-revision-verified] [--allow-not-due] [--allow-existing-output-dir] [--allowed-run-kind public-subset] [--json]  (checkout-only)
+  omega bench schedule-run --schedule-id nightly-public-subset --preset public-subset --agent-import-path omega_agent:OmegaAgent --model openai/gpt-6-luna [--execute --runner-env-file .env --import --gate --dashboard --score-loop] [--omega-cli packages/cli/dist/index.js] [--receipt-out receipt.json] [--failure-feedback-out feedback.json] [--attempt-feedback-out attempt-feedback.json] [--score-loop-out score-loop.json] [--score-loop-dispatch-out dispatch.json] [--json]  (checkout-only)
   omega bench schedule-runs [--schedule-run-store .omega/bench-scheduled-runs.json] [--schedule-id nightly-public-subset] [--next-actions] [--json]
   omega bench docker-plan <taskDir> [--image node:22.18.0] [--sandbox docker flags] [--json]
   omega bench validate <taskDir> [--sandbox local|docker] [--json]
@@ -10381,7 +10444,7 @@ ${renderSupplementalFamilyReferences()}
 
 The CLI can run local specs and Terminal-Bench-style tasks. Use
 --provider chat-completions with --base-url and --model, or set
-OMEGA_MODEL_BASE_URL, OMEGA_MODEL, and OMEGA_MODEL_API_KEY.
+OMEGA_MODEL_BASE_URL (or comma-separated OMEGA_MODEL_BASE_URLS), OMEGA_MODEL, and OMEGA_MODEL_API_KEY.
 Eval suites gate output text, tool trajectory, tool success, and trace events.
 Use --regression-out to materialize failed eval cases as replayable suites, or --regression all to snapshot every case.
 Use --record-run to save the result as an eval run that omega learning feedback-from-eval <run-id> can read.
@@ -10400,7 +10463,7 @@ Worker drains queued durable runs from a local run store or claims/completes run
 The public CLI connects to hosted control-plane routes with --server and --server-api-key-env; the Omega runtime API server is not included.
 Serve and deploy commands run a Studio project in production: omega serve answers /studio/v1 behind a bearer token with /health and a graceful drain; omega deploy bundles the project and runs it on local Docker or through a control plane.
 `// Personal hosting stays in the hosted product.
-  .replace(/^  omega personal (?:start|supervise|service) [^\n]*\n/gm, "");
+  .replace(/^  omega personal (?:start|supervise|service (?:plan|install)) [^\n]*\n/gm, "");
 }
 
 function printWorkflowHelp(): void {
@@ -10478,13 +10541,13 @@ review turns a stored delegated-work session record into a separate omega-code-r
 merge reconciles stored session and review records into omega-merge-reconciliation-receipt/v0, recording integrator decisions, proof commands, rollback refs, and follow-up work. Add --worktree-scope-handoff-eval-record-id with --require-worktree-scope-handoff-eval to require passing scope evidence before acceptance.
 rest consolidates a completed loop into omega-rest-cycle-consolidation/v0, archiving replay refs and binding discoveries, learning artifacts, memory refs, context packs, retired tactics, and next work.
 from-subagent lowers a persisted omega-subagent session into a redacted delegated-work session receipt with replay refs, proof refs, and plan/work-item lineage.
-`.replace(/^  omega (?:serve|personal (?:start|supervise|service)) [^\n]*\n/gm, ""));
+`.replace(/^  omega (?:serve|personal (?:start|supervise|service (?:plan|install))) [^\n]*\n/gm, ""));
 }
 
 function printPersonalHelp(): void {
   process.stdout.write(`omega personal
 
-Local personal hosting (start, supervise, and service) is part of the hosted Future AGI product.
+Starting and supervising a personal process are part of the hosted Future AGI product. The public CLI can remove a previously generated service artifact.
 
 Commands:
 ${renderFamilyHelp(PERSONAL_COMMANDS)}
@@ -10494,15 +10557,11 @@ ${renderFamilyHelp(PERSONAL_COMMANDS)}
 function printPersonalServiceHelp(): void {
   process.stdout.write(`omega personal service
 
-Commands:
-  omega personal service plan --spec omega.agent.json [--platform launchd|systemd|windows-task] [--name omega-personal] [--json]
-      Print the process-manager artifact that would run omega personal supervise.
-  omega personal service install --spec omega.agent.json [--activate] [--dry-run] [--json]
-      Write a user-level launchd/systemd/Windows scheduled task artifact. Use --activate to ask the platform manager to load it.
-  omega personal service uninstall [--name omega-personal] [--activate] [--dry-run] [--json]
-      Remove the generated artifact. Use --activate to unload/disable it first.
+The public CLI only supports removing a service artifact left by a hosted personal process.
 
-Service commands pass remaining flags through to omega personal supervise, so --port, --state, --permission-store, --server-api-key-env, and model flags stay on the supervised personal agent.
+Commands:
+  omega personal service uninstall [--platform launchd|systemd|windows-task] [--name omega-personal] [--label <label>] [--service-dir <path>] [--activate] [--dry-run] [--json]
+      Remove the generated artifact. Use --activate to unload or disable it first.
 `);
 }
 
@@ -10893,15 +10952,15 @@ async function runMainUnmasked(args: string[]): Promise<void> {
         const refusal = networkSentence === undefined ? modelKeyRefusalSentence(error, valueAfter(args, "--backend")) : undefined;
         // A refused key also names the check that asks the vendor about it.
         const checkIt = refusal === undefined ? undefined : (await import("./run-key-lines.js")).providerCheckSentence(valueAfter(args, "--backend"), valueAfter(args, "--model"), process.env);
-        const sentence = networkSentence ?? (refusal === undefined ? undefined : checkIt === undefined ? refusal : `${refusal} ${checkIt}`); const vertex = sentence === undefined ? (await import("./vertex-auth-refusal.js")).vertexAuthRefusalOutput(error, process.env, own.includes("--json")) : undefined; // a Vertex 400 or 401 about the token
+        const sentence = networkSentence ?? (refusal === undefined ? undefined : checkIt === undefined ? refusal : `${refusal} ${checkIt}`); const vertex = sentence === undefined ? (await import("./vertex-auth-refusal.js")).vertexAuthRefusalOutput(error, process.env, own.includes("--json")) : undefined; const failed = vertex === undefined ? (await import("./run-model-failure.js")).runModelFailure(error, sentence, args) : undefined; // a Vertex 400 or 401 about the token
         if (vertex !== undefined && !own.includes("--debug")) { if (vertex.stdout !== undefined) process.stdout.write(`${maskBinError(error, vertex.stdout)}\n`); process.stderr.write(`${maskBinError(error, vertex.stderr)}\n`); process.exitCode = vertex.exitCode; return; } if (own.includes("--debug")) {
-          const plain = sentence ?? vertex?.stderr ?? (error instanceof Error ? error.message : String(error));
+          const plain = failed?.line ?? vertex?.stderr ?? (error instanceof Error ? error.message : String(error));
           process.stderr.write(`${maskBinError(error, modelErrorDebugView(error, plain, process.env, valueAfter(args, "--backend")))}\n`);
           process.exitCode = 1;
           return;
         }
-        if (sentence !== undefined) {
-          process.stderr.write(`${maskBinError(error, sentence)} ${DEBUG_POINTER}\n`);
+        if (failed !== undefined) { if (failed.stdout !== undefined) process.stdout.write(`${maskBinError(error, failed.stdout)}\n`);
+          process.stderr.write(`${maskBinError(error, failed.line)} ${DEBUG_POINTER}\n`);
           process.exitCode = 1;
           return;
         }
@@ -10910,10 +10969,11 @@ async function runMainUnmasked(args: string[]): Promise<void> {
       }
       // `main()` ends its dispatch with `throw new Error(\`Unknown command: ...\`)` (the command readers key on that
       // line, so it stays as it is). On the way to the terminal the message gains the nearest public command.
-      const { unknownCommandHint } = await import("./help-public.js");
+      // What was typed after it (`args`) tells a question without quotes from a mistyped name. A help request for a
+      // word that is no command ends in the same line (the second branch below).
+      const { explainUnknownCommand } = await import("./help-public.js");
       const message = error instanceof Error ? error.message : "";
-      const hint = /^Unknown command: /u.test(message) ? unknownCommandHint(message.slice("Unknown command: ".length)) : "";
-      throw maskedCliError(hint === "" ? error : new Error(`${message}. ${hint}`));
+      throw maskedCliError(message.startsWith("Agent contract blocked:") ? new Error(blockedAgentText(message)) : explainUnknownCommand(error, args));
     }
     });
   }
@@ -10940,7 +11000,7 @@ async function runMainUnmasked(args: string[]): Promise<void> {
     );
   process.stdout.write = folded as typeof process.stdout.write;
   try {
-    await main(args).catch(async (error: unknown) => { if (command === "workflow" || command === "init") { process.exitCode = await workflowFailureExitCode(error); return; } throw maskedCliError(error); });
+    await main(args).catch(async (error: unknown) => { if (command === "workflow" || command === "init") { process.exitCode = await workflowFailureExitCode(error); return; } throw maskedCliError((await import("./help-public.js")).explainUnknownCommand(error, args)); });
   } finally {
     process.stdout.write = write;
   }
@@ -10951,7 +11011,7 @@ export { hardenOmegaEntryPoint } from "@omega/core";
 
 // The usage error (exit 2) and `omega worker --max-turns` (audit L13-F01, L01-F5). Imported last
 // (imports are hoisted) so the lines above keep the numbers the docs cite.
-import { DEFAULT_CLI_RUN_MAX_TURNS, isOmegaCliUsageError, maxTurnsArg, turnLimitHint } from "./cli-strict-flags.js";
+import { DEFAULT_CLI_RUN_MAX_TURNS, isOmegaCliUsageError, maxTurnsArg, turnLimitHint } from "./cli-strict-flags.js"; import { commandAsTyped } from "./typed-command.js";
 import { profilesCommand, profilesHelpRequested } from "./profiles-command.js";
 
 // What the bin prints for a failed command passes through core's free-text secret redactor, so
@@ -10969,9 +11029,9 @@ function maskedCliError(error: unknown): unknown {
   return message === error.message ? error : new Error(message);
 }
 
-/** The bin's entry point: {@link runMainUnmasked} inside {@link withSecretsMaskedOnStderr}. */
-export async function runMain(args = process.argv.slice(2)): Promise<void> {
-  registerStoredSecretValuesForProviders(); await withSecretsMaskedOnStderr(() => withTypedEchoMaskedOnOutput(args, () => runMainUnmasked(args)));
+/** The bin's entry point: {@link runMainUnmasked} inside {@link withSecretsMaskedOnStderr}, for `typed` as {@link commandAsTyped} reads it. */
+export async function runMain(typed = process.argv.slice(2)): Promise<void> {
+  const args = commandAsTyped(typed, (await import("./help-public.js")).publicHelpFamilies()); registerStoredSecretValuesForProviders(); await withSecretsMaskedOnStderr(() => withTypedEchoMaskedOnOutput(args, () => runMainUnmasked(args)));
 }
 
 /**
@@ -11028,8 +11088,8 @@ export function typedEchoSegments(args: readonly string[]): string[] {
  *   when a stream ends holding text that could start a saved key (one bounded read; an ordinary word
  *   is then written unchanged); output that does none of these, or ends with nothing held, reads nothing. The read is local and bounded
  *   (readStoredSecretValues: one stat, one read of a regular file of at most 1 MiB, no keychain, prompt, network or
- *   child process). After it, every write stats the store again, and a store written or replaced since (by this
- *   process or another) is read again before the text is masked;
+ *   child process). After it, a write that shows a run of that kind for the first time stats the store again, all others go out at once, and a look beside them
+ *   does so at most once a second; a store that was written or replaced (by this process: known at once) is read again (connectStoreIdentityBesideWrites);
  * - with no store, or no keys in it, no saved key is masked (environment values still are). A store that is there but
  *   cannot be read fails closed (a saved value longer than OUTPUT_MASK_MAX_PATTERN is masked as segments): every
  *   candidate run is shown as [redacted], and one line on standard error per run says so, with a fixed reason;
@@ -11056,7 +11116,7 @@ export async function withTypedEchoMaskedOnOutput<T>(args: readonly string[], ru
   const triggers = byteSpellings(typedEchoSegments(args));
   // One read for both streams; read again when this process wrote the store or its identity changed (one stat).
   let stored: { readonly version: string; readonly spellings: readonly string[]; readonly unreadable: boolean } | undefined; const outerRead = sharedStoreState()[0]; // a nested boundary shares the outer read
-  const version = (): string => `${connectStoreWriteCount()}|${connectStoreIdentity()}`;
+  const identity = connectStoreIdentityBesideWrites(); const version = (isNew?: boolean): string => `${connectStoreWriteCount()}|${identity(isNew)}`;
   const read = (): NonNullable<typeof stored> => {
     const now = version(); if (outerRead !== undefined) { const outer = outerRead(); stored = { version: now, spellings: outer.spellings, unreadable: outer.unreadable }; return stored; }
     if (stored === undefined || stored.version !== now) {
@@ -11076,7 +11136,7 @@ export async function withTypedEchoMaskedOnOutput<T>(args: readonly string[], ru
     gatedFailClosed: (): boolean => read().unreadable,
     // Once either stream has read the store, the other takes its keys up before writing more (review SEC-01).
     gatedLoaded: (): boolean => stored !== undefined || peekSharedStore() !== undefined,
-    // Checked on every write after the read (one stat), so a store written or replaced since is read again.
+    // Checked on every write after the read, so a store written or replaced since is read again (see `identity`).
     gatedVersion: version,
     placeholder: REDACTED_PLACEHOLDER
   };
@@ -11106,6 +11166,14 @@ function maskStream(stream: NodeJS.WriteStream, mask: OutputMaskStream): (keep?:
     try { return mask.push(bytes); } catch { noteMaskingFailure("masking-error"); return REDACTED_PLACEHOLDER; }
   };
   let ended = false;
+  const priorFlushPendingOutput = (stream as unknown as { flushPendingOutput?: () => void }).flushPendingOutput;
+  const flushPendingOutput = (): void => {
+    if (ended) return;
+    let rest = "";
+    try { rest = mask.flush(); } catch { noteMaskingFailure("masking-error"); rest = REDACTED_PLACEHOLDER; }
+    if (rest !== "") write.call(stream, textOrBytes(rest));
+  };
+  (stream as unknown as { flushPendingOutput?: () => void }).flushPendingOutput = flushPendingOutput;
   const end = (): void => {
     if (ended) return;
     ended = true;
@@ -11141,6 +11209,11 @@ function maskStream(stream: NodeJS.WriteStream, mask: OutputMaskStream): (keep?:
     end(); if (mask.failure !== undefined || maskingFailedThisRun()) exitNonzeroAfterMaskFailure();
     if (!keep) process.removeListener("exit", onExit);
     if (!keep) stream.write = write as typeof stream.write;
+    if (!keep) {
+      const target = stream as unknown as { flushPendingOutput?: () => void };
+      if (priorFlushPendingOutput === undefined) delete target.flushPendingOutput;
+      else target.flushPendingOutput = priorFlushPendingOutput;
+    }
   };
 }
 
@@ -11203,7 +11276,7 @@ function noteMaskingFailedClosed(reason: StoredSecretValuesUnreadableReason): vo
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { REDACTED_PLACEHOLDER } from "@omega/core";
 import { environmentSecretValues } from "./connect/known-secret-values.js";
-import { connectStoreIdentity, connectStoreWriteCount, readStoredSecretValues, type StoredSecretValuesUnreadableReason } from "./connect/stored-secret-values.js";
+import { connectStoreIdentityBesideWrites, connectStoreWriteCount, readStoredSecretValues, type StoredSecretValuesUnreadableReason } from "./connect/stored-secret-values.js";
 import { outputSpellingsOf, spelledForms } from "./environment-variable-name.js";
 import { OutputMaskStream, onOutputMaskFailure, onStoreUnreadable, peekSharedStore, restoreSharedStoreState, setSharedStoreReader, sharedStoreState, type OutputMaskFailure } from "./output-mask-stream.js";
 export { OutputMaskStream };
@@ -11226,6 +11299,7 @@ export async function runMainUntilExit(args = process.argv.slice(2)): Promise<vo
     await runMain(args);
   } finally {
     await closeDefaultTraceEgress().catch(() => undefined);
+    armHeadlessExit({ enabled: isHeadlessChatLaunch(args) });
   }
 }
 
@@ -11235,7 +11309,7 @@ export function writeStderrUnmasked(text: string): void {
 }
 
 /** The bin prints a Studio boundary refusal's refused file and admitted directories under its message (boundary-refusal-details.ts). */
-export { boundaryRefusalDetailLines } from "./boundary-refusal-details.js";
+export { boundaryRefusalDetailLines } from "./boundary-refusal-details.js"; export { explainOmegaHomePermission } from "./omega-home-permission.js";
 
 let outputMaskedUntilExit = false;
 let originalStderrWrite: typeof process.stderr.write | undefined;
@@ -11508,7 +11582,7 @@ function workflowApprovalWaitLine(input: Parameters<typeof printWorkflowRun>[0])
     const nodeId = workflowApprovalDisplayText(record.nodeId);
     const store = input.runStorePath === DEFAULT_WORKFLOW_RUN_STORE_PATH ? undefined : input.runStorePath;
     const hidden = workflowApprovalHasHiddenCharacters([input.result.id, record.id, record.approvalId, record.nodeId, store]);
-    const approve = workflowApprovalCommand(input.result.id, record.id, store, [record.approvalId, record.nodeId]);
+    const approve = workflowApprovalCommand(input.result.id, record.id, store, [record.approvalId, record.nodeId]) + (hidden ? "" : input.modelFlags ?? "");
     return `${hidden ? WORKFLOW_APPROVAL_HIDDEN_CONTROL_WARNING + "\n" : ""}Waiting for approval ${approvalId} at node ${nodeId}. ${hidden ? approve : "Approve: " + approve + "   Reject: add --reject --reason \"<why>\""}`;
   });
   return lines.length === 0 ? undefined : lines.join("\n");
@@ -11592,7 +11666,7 @@ async function workflowFailureExitCode(error: unknown): Promise<number> {
   const { isUnknownProviderNameError } = await import("./provider-name-refusal.js");
   const code = isOmegaCliUsageError(error) || isUnknownProviderNameError(error) ? 2 : 1;
   const message = error instanceof Error ? error.message : String(error);
-  writeWorkflowOutput(workflowOutputWriter("stderr"), { text: maskBinError(error, message) });
+  const lines = (initFailureLines as typeof initFailureLines | undefined)?.(error); writeWorkflowOutput(workflowOutputWriter("stderr"), lines === undefined ? { text: maskBinError(error, message) } : { lines: lines.map((line) => maskBinError(error, line)) });
   return code;
 }
 
@@ -11683,7 +11757,7 @@ import { NATIVE_PROTOCOL_VENDOR_INFO } from "@omega/core";
 // commands that print the omega process a supervisor or service runs, never by help or by any other command. Defined
 // last so the line numbers above are unchanged.
 async function loadStudioProcessCommand(): Promise<void> {
-  if (currentProcessCommand === studioProcessCommandNotLoaded) ({ currentProcessCommand } = await import("@omega/studio"));
+  ({ createPersonalServicePlan, formatPersonalServicePlan, serviceFlagEnabled } = await import("./personal-service.js")); if (currentProcessCommand === studioProcessCommandNotLoaded) ({ currentProcessCommand } = await import("@omega/studio"));
 }
 
 function studioProcessCommandNotLoaded(): never {
@@ -11921,19 +11995,19 @@ function evalSkippedJudgeJson(judge: JsonValue): JsonValue {
 }
 // Imported last (imports are hoisted) so the line numbers above stay put: the eval CI gate (--fail-on-regression, --junit).
 import { evalCaseErrored as evalGateCaseErrored, evalCaseJudgedFailure, evalErroredTurnLabel, evalSuiteStatus, finishEvalSuiteRun, runGatedEval } from "./eval-ci-gate.js";
-import { fileReadReason } from "./file-read-reason.js";
+import { fileReadReason } from "./json-read-error.js";
 
 async function readPlanJson(filePath: string, shownAs: string, what: string): Promise<unknown> {
   let text: string;
   try {
-    text = await readFile(filePath, "utf8");
+    text = await readTextFile(filePath);
   } catch (error) {
     throw new Error(`${what} ${shownAs} could not be read: ${fileReadReason(error)}.`);
   }
   try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    throw new Error(`${what} ${shownAs} is not valid JSON.`);
+    return parseJsonText(text);
+  } catch (error) {
+    throw new Error(`${what} ${shownAs} is not valid JSON. It has ${(error as Error).message}.`);
   }
 }
 
@@ -11942,19 +12016,19 @@ async function readPlanJson(filePath: string, shownAs: string, what: string): Pr
  * project. A declared agent (an installed omega's init, `metadata.omegaInit.project` "declared-agent") gets `omega serve`
  * with a token file; every other spec gets `omega dev`.
  */
-function runStudioCommand(agent: { readonly metadata?: unknown }): string {
+async function runStudioCommand(agent: { readonly metadata?: unknown }): Promise<string> {
   const omegaInit = isRecord(agent.metadata) ? Object.getOwnPropertyDescriptor(agent.metadata, "omegaInit")?.value : undefined;
   const project = isRecord(omegaInit) ? Object.getOwnPropertyDescriptor(omegaInit, "project")?.value : undefined;
-  return project === "declared-agent" ? INIT_DECLARED_COMMANDS[2] : "omega dev";
+  return project === "declared-agent" ? (await import("./init-command.js")).INIT_DECLARED_COMMANDS[2] : "omega dev";
 }
 
 // The `--provider chat-completions` retry wrapper, the one the vendor providers get (cli-model-providers.ts).
-import { createRetryingModelProvider as createRetryingChatProvider, modelRetryEnabled as chatModelRetryEnabled, withRefusedRetry as withChatRefusedRetry, type ModelProvider as ChatModelProvider } from "@omega/core";
+import { createRetryingModelProvider as createRetryingChatProvider, modelRetryEnabled as chatModelRetryEnabled, withRefusedRetry as withChatRefusedRetry, type ModelProvider as ChatModelProvider } from "@omega/core"; import { RATE_LIMIT_BACKOFF } from "./chat/retry-policy.js"; import { sayProviderPause } from "./chat/inner-waits.js";
 
 /** Wraps the chat-completions provider in the retry policy of Omega's own clients, unless OMEGA_MODEL_RETRY is off. */
 function withChatCompletionsRetry(provider: ChatModelProvider, env: Readonly<Record<string, string | undefined>>): ChatModelProvider {
   return chatModelRetryEnabled(env.OMEGA_MODEL_RETRY, true)
-    ? createRetryingChatProvider(provider, withChatRefusedRetry({ resendStreamCutBeforeOutput: true, resendGatewayErrorStatus: true, connectionBackoff: {} }))
+    ? createRetryingChatProvider(provider, withChatRefusedRetry({ resendStreamCutBeforeOutput: true, resendGatewayErrorStatus: true, connectionBackoff: {}, rateLimitBackoff: RATE_LIMIT_BACKOFF, onRetry: sayProviderPause() }))
     : provider;
 }
 
@@ -11994,7 +12068,7 @@ export async function embeddedMain(args?: string[]): Promise<void> {
       const refusal = networkSentence === undefined ? modelKeyRefusalSentence(error, valueAfter(argv, "--backend")) : undefined;
       const checkIt = refusal === undefined ? undefined : (await import("./run-key-lines.js")).providerCheckSentence(valueAfter(argv, "--backend"), valueAfter(argv, "--model"), process.env);
       const sentence = networkSentence ?? (refusal === undefined ? undefined : checkIt === undefined ? refusal : `${refusal} ${checkIt}`);
-      const vertex = sentence === undefined ? (await import("./vertex-auth-refusal.js")).vertexAuthRefusalOutput(error, process.env, own.includes("--json")) : undefined;
+      const vertex = sentence === undefined ? (await import("./vertex-auth-refusal.js")).vertexAuthRefusalOutput(error, process.env, own.includes("--json")) : undefined; const failed = vertex === undefined ? (await import("./run-model-failure.js")).runModelFailure(error, sentence, own) : undefined;
       if (vertex !== undefined && !own.includes("--debug")) {
         if (vertex.stdout !== undefined) process.stdout.write(`${maskBinError(error, vertex.stdout)}\n`);
         process.stderr.write(`${maskBinError(error, vertex.stderr)}\n`);
@@ -12002,13 +12076,13 @@ export async function embeddedMain(args?: string[]): Promise<void> {
         return;
       }
       if (own.includes("--debug")) {
-        const plain = sentence ?? vertex?.stderr ?? (error instanceof Error ? error.message : String(error));
+        const plain = failed?.line ?? vertex?.stderr ?? (error instanceof Error ? error.message : String(error));
         process.stderr.write(`${maskBinError(error, modelErrorDebugView(error, plain, process.env, valueAfter(argv, "--backend")))}\n`);
         process.exitCode = embeddedFailureExitCode(error);
         return;
       }
-      if (sentence !== undefined) {
-        process.stderr.write(`${maskBinError(error, sentence)} ${DEBUG_POINTER}\n`);
+      if (failed !== undefined) { if (failed.stdout !== undefined) process.stdout.write(`${maskBinError(error, failed.stdout)}\n`);
+        process.stderr.write(`${maskBinError(error, failed.line)} ${DEBUG_POINTER}\n`);
         process.exitCode = embeddedFailureExitCode(error);
         return;
       }
@@ -12040,39 +12114,18 @@ async function precheckCliWorkflowResumeAgents(
   return loadedAgents;
 }
 
-let telemetryProcessCrashHooksInstalled = false;
-
 function telemetrySurfaceForCommand(safeSubcommand: string): "worker" | "agent-server" | "cli" {
   if (safeSubcommand === "worker" || safeSubcommand === "workers" || safeSubcommand === "code-worker") return "worker";
   if (safeSubcommand === "serve" || safeSubcommand === "dev" || safeSubcommand === "studio") return "agent-server";
   return "cli";
 }
 
-function installTelemetryCrashHooks(
-  telemetryMod: typeof import("./telemetry/index.js"),
-  subcommand: string | undefined
-): void {
-  if (telemetryProcessCrashHooksInstalled) return;
-  telemetryProcessCrashHooksInstalled = true;
-  const safeSubcommand = telemetryMod.sanitizeCliSubcommand(subcommand);
-  const surface = telemetrySurfaceForCommand(safeSubcommand);
-  // Node 22 fires uncaughtExceptionMonitor for both uncaught exceptions and unhandled rejections
-  // (default --unhandled-rejections=throw) without altering Node's default non-zero crash exit.
-  process.on("uncaughtExceptionMonitor", (error, origin) => {
-    try {
-      const client = telemetryMod.getTelemetryClient({ env: process.env, version: cliVersion() });
-      client.captureCrash("cli_crash", error, {
-        subcommand: safeSubcommand,
-        surface,
-        signal: origin === "unhandledRejection" ? "unhandledRejection" : "uncaughtException"
-      });
-      // The crash is already on disk (captureCrash persists synchronously). This queues the rest and starts the
-      // flusher when the process lives long enough; otherwise the next command's exit sends it.
-      void client.flushDetached();
-    } catch {
-      // Never interfere with Node crash reporting.
-    }
-  });
+/** The full-screen chat has the notice about usage data on its own first screen, in two short lines. Nothing is sent before it was shown. */
+async function chatSaysNotice(args: readonly string[]): Promise<boolean> {
+  if (args[0] !== "chat" || process.stdout.isTTY !== true) return false;
+  const { shouldRouteToChatTui } = await import("./chat-command/tui-routing.js");
+  const { chatPromptArgument } = await import("./chat-command/launch-args.js");
+  return shouldRouteToChatTui(args.slice(1), {}) && chatPromptArgument(args.slice(1)) === undefined;
 }
 
 async function withCliTelemetry(args: string[], fn: () => Promise<void>): Promise<void> {
@@ -12080,38 +12133,45 @@ async function withCliTelemetry(args: string[], fn: () => Promise<void>): Promis
   const command = args[0];
   const isJsonCli = args.includes("--json");
   const telemetryMod = await import("./telemetry/index.js");
+  const startsServer = telemetrySurfaceForCommand(telemetryMod.sanitizeCliSubcommand(command)) === "agent-server"; // `"telemetry": false` counts in the project the command works in, here or behind a flag.
+  const workspaceRoot = telemetryMod.namedProject(args, startsServer);
   const telemetry = telemetryMod.getTelemetryClient({
     env: process.env,
     version: cliVersion(),
-    isTty: process.stdout.isTTY === true
+    isTty: process.stdout.isTTY === true,
+    ...(workspaceRoot !== undefined ? { workspaceRoot } : {})
   });
   if (
+    telemetry.isEnabled() &&
     process.stderr.isTTY === true &&
     !isJsonCli &&
     command !== "--version" &&
     command !== "-v" &&
     command !== "version" &&
-    command !== "telemetry"
+    command !== "telemetry" &&
+    // A chat with a screen says it there, and notes it when it was drawn: here its screen would cover it.
+    !(command === "chat" && process.stdin.isTTY === true && process.stdout.isTTY === true && (await import("./chat-command/tui-routing.js")).chatScreenOpens(args.slice(1), {}))
   ) {
-    const notice = telemetryMod.maybeConsumeFirstRunTelemetryNotice(process.env);
+    const notice = await chatSaysNotice(args) ? undefined : telemetryMod.maybeConsumeFirstRunTelemetryNotice(process.env);
     if (notice !== undefined) {
-      process.stderr.write(`${notice}\n`);
+      clearStartupProgressLine(); process.stderr.write(`${notice}\n`);
     }
   }
-  if (telemetry.isEnabled()) {
-    installTelemetryCrashHooks(telemetryMod, command);
-  }
   const safeSubcommand = telemetryMod.sanitizeCliSubcommand(command);
-  const surface = telemetrySurfaceForCommand(safeSubcommand);
+  const surface = telemetrySurfaceForCommand(safeSubcommand); if (startsServer) telemetryMod.passOnNamedProject(workspaceRoot, process.env);
+  if (telemetry.isEnabled()) {
+    telemetryMod.installCrashHook({ subcommand: safeSubcommand, surface, start: "standard", version: cliVersion(), ...(workspaceRoot !== undefined ? { workspaceRoot } : {}), sender: () => telemetryMod });
+  }
   let threw = false;
   try {
     await fn();
   } catch (error) {
     threw = true;
-    if (telemetry.isEnabled() && !telemetryMod.isExpectedCliUserError(error)) {
+    if (telemetry.isEnabled() && !telemetryMod.isExpectedCliUserError(error, command)) {
       telemetry.captureCrash("cli_crash", error, {
         subcommand: safeSubcommand,
         surface,
+        start: "standard",
         signal: "unhandledError"
       });
     }
@@ -12142,9 +12202,9 @@ async function withCliTelemetry(args: string[], fn: () => Promise<void>): Promis
   }
 }
 
-async function readEvalInputFile(filePath: string, kind: "spec" | "suite"): Promise<string> {
+async function readEvalInputFile(filePath: string, kind: "spec" | "suite"): Promise<unknown> {
   try {
-    return await readFile(filePath, "utf8");
+    return await readJsonFile(filePath, "omega eval");
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
       throw new Error(`${kind} file not found: ${filePath}`);
@@ -12176,4 +12236,50 @@ async function writeHostedHelpBanner(command: string, args: readonly string[]): 
   const banner = hostedHelpBanner(canonicalHelpNames(command).family);
   if (banner !== undefined) process.stdout.write(`${banner}\n\n`);
 }
-import { withRemoteWorkerRunAdvice, withWorkerRunAdvice, workerMissingProviderHints, workerProviders } from "./worker-provider-alias.js";
+/** In a terminal, bare `omega` names a sign-in found on this machine when it is all that is needed to chat. */
+async function printFoundLoginWelcome(): Promise<boolean> {
+  if (process.stdout.isTTY !== true) return false;
+  const text = (await import("./found-logins.js")).foundLoginWelcome(process.env, process.cwd());
+  if (text !== undefined) process.stdout.write(text);
+  return text !== undefined;
+}
+import { withRemoteWorkerRunAdvice, withWorkerRunAdvice, workerMissingProviderHints, workerProviders } from "./worker-provider-alias.js"; import { passOverUnservedRuns, workerCommandFor } from "./worker-pass-over.js"; import { openNamedMemoryFile } from "./project-memory-store.js"; import { noteFirstStart } from "./first-start.js";
+import { pathSegment } from "./path-segment.js";
+import { requirePermittedModel } from "./model-policy.js"; import { withOwnKey } from "./sign-in-policy.js";
+import { parseJsonText, readTextFile } from "./json-file.js";
+import { failureField, plainModelFailure } from "./model-provider-failure.js";
+import { agentModelProviders, backendFlagsToRepeat, blockedAgentText, blockedNodeText, missingWorkflowFileText, parseInputJson, type AgentModelProviders } from "./agent-model-providers.js";
+
+/** The providers of `omega workflow run`, `eval`, `approve` and `resume` for the agents written in `files`. */
+function workflowProviders(args: string[], files: readonly unknown[]): Promise<AgentModelProviders> {
+  return agentModelProviders({ args, files, backend: true, create: () => createProvider(args), infer: (model) => tryCreateProviderFromSpecModel(model, process.env) });
+}
+import { wordToCopy } from "./copy-line.js";
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { clearStartupProgressLine } from "./startup-progress.js";
+
+// Startup slice 2 (#12848): the commands of delegated work that read and join receipts, for the branches of delegatedWork
+// that run one. Defined last so the line numbers above are unchanged.
+async function loadDelegatedWorkReceiptCommands(): Promise<void> {
+  ({ delegatedWorkFromSubagentCommand, delegatedWorkMergeCommand, delegatedWorkPatchReleaseGateCommand, delegatedWorkRestCommand, delegatedWorkReviewCommand } =
+    await import("./delegated-work-receipt-command.js"));
+}
+import { checkHomeBefore } from "./chat/home-entries.js";
+import { lastingEntry } from "./update/ready-copy.js"; // last, so no line above moves
+
+/** The rules are read with the first call: a command that runs no tool, such as `omega --help`, does not wait for them. */
+function holdToolsToCompanyRules(): void {
+  const host = ((globalThis as Record<symbol, unknown>)[Symbol.for("omega.tools.host-rules")] ??= {}) as HostToolRules;
+  const rules = async (): Promise<HostToolRules> => {
+    const { holdToolCallsToRules } = await import("./chat/tool-rules-in-force.js");
+    if (host.refusesCall === first) holdToolCallsToRules(process.env, { hasGate: false }); // a chat may have put its own there
+    return host;
+  };
+  const first: HostToolRules["refusesCall"] = async (toolName, input, root) => (await rules()).refusesCall?.(toolName, input, root);
+  host.refusesCall = first;
+  host.refusesRedirect = async (to, from) => (await rules()).refusesRedirect?.(to, from);
+  host.refusesSearch = async (toolName, input, root) => (await rules()).refusesSearch?.(toolName, input, root);
+  host.keepsFrom = (root) => filesKeptByCompany(root, process.env); // a sandbox is made without waiting
+}
+import type { HostToolRules } from "./chat/tool-rules-in-force.js"; import { filesKeptByCompany } from "./chat/managed-settings.js";

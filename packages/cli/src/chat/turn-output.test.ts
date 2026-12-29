@@ -1,7 +1,8 @@
 import type { JsonObject, MemoryRecord, RunOutput, ToolResult } from "@omega/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { renderFailedTurnOutput, renderPostTurnActions, renderSuccessfulTurnOutput } from "./turn-output.js";
+import { renderFailedTurnOutput, renderPostTurnActions, renderRefusedAnswer, renderSuccessfulTurnOutput } from "./turn-output.js";
 import type { ChatLearnedRecord, ChatSentinelRecord, ChatToolCallRecord } from "./types.js";
+import type { ChatInitiator } from "./run-initiator.js";
 
 function capture(): { readonly stdout: { write(value: string): boolean }; readonly text: () => string } {
   const buffer: string[] = [];
@@ -58,6 +59,12 @@ const toolCalls: ChatToolCallRecord[] = [
   { id: "call-1", name: "file_read", argumentKeys: ["path"] }
 ];
 
+const initiator: ChatInitiator = {
+  kind: "automation",
+  id: "github-actions",
+  source: "github-actions"
+};
+
 const learned: ChatLearnedRecord = {
   convention: "always run tests",
   scope: "workspace",
@@ -97,7 +104,7 @@ describe("successful turn output", () => {
       expect(JSON.parse(out.text()).outputTruncation).toEqual(outputTruncation);
       expect(JSON.parse(out.text()).content).toBe("cut answer");
     } else {
-      expect(out.text()).toContain("truncated: output limit");
+      expect(out.text()).toContain("truncated: output limit\nThis answer is not complete.");
     }
   });
   it("emits the JSON turn record shape without human cards", () => {
@@ -116,14 +123,18 @@ describe("successful turn output", () => {
       run: run({ toolResults: [toolResult({ id: "result-1", name: "file_read", content: { content: "hello\nworld" } })] }),
       content: "assistant reply",
       toolCalls,
+      initiator,
       learned,
       sentinelRecord: sentinel,
       attempt: 1,
       sessionCost: { priced: false, usd: 0 }
     });
 
-    const parsed = JSON.parse(out.text()) as { content: string; toolCalls: unknown[]; toolResults: Array<{ summary: string }>; learned?: unknown; sentinel?: unknown };
+    const parsed = JSON.parse(out.text()) as { content: string; toolCalls: unknown[]; toolResults: Array<{ summary: string }>; initiator?: unknown; learned?: unknown; sentinel?: unknown };
     expect(parsed.content).toBe("assistant reply");
+    expect(parsed.initiator).toEqual(initiator);
+    // Line consumers select `{"turn":` records, so an initiator never comes first.
+    expect(out.text().startsWith('{"turn":')).toBe(true);
     expect(parsed.toolCalls).toEqual(toolCalls);
     expect(parsed.toolResults).toEqual([{ id: "result-1", name: "file_read", ok: true, summary: "read 2 lines" }]);
     expect(parsed.learned).toEqual(learned);
@@ -204,6 +215,60 @@ describe("successful turn output", () => {
     expect(out.text()).toBe("\n");
   });
 
+  it("lays a table and a formula out in a chat, and leaves the answer of a one-shot in its form", () => {
+    const content = "| Day | Workout |\n|---|---|\n| **Monday** | Rest |\n\nMean: \\(\\frac{2+4}{2}=3\\)";
+    const shown = (oneShot: boolean): string => {
+      const out = capture();
+      renderSuccessfulTurnOutput({
+        io: { stdout: out.stdout, color: false, ...(oneShot ? { oneShot: true } : {}) },
+        json: false,
+        isTty: true,
+        turnRich: true,
+        turnLiveStream: false,
+        streamed: "",
+        turn: 1,
+        line: "hi",
+        events: [],
+        run: run(),
+        content,
+        toolCalls: [],
+        attempt: 1,
+        sessionCost: { priced: false, usd: 0 }
+      });
+      return out.text();
+    };
+    expect(shown(false)).toBe("Day    │ Workout\n  ───────┼────────\n  Monday │ Rest\n  \n  Mean: (2 + 4) / 2 = 3\n");
+    expect(shown(true)).toBe("| Day | Workout |\n  |---|---|\n  | Monday | Rest |\n  \n  Mean: \\(\\frac{2+4}{2}=3\\)\n");
+  });
+
+  it("prints no answer that stands there already", () => {
+    const shown = (isPrinted: boolean, streamed = "Made 4 files.") => {
+      const out = capture();
+      renderSuccessfulTurnOutput({
+        io: { stdout: out.stdout, color: false },
+        json: false,
+        isTty: true,
+        turnRich: true,
+        turnLiveStream: true,
+        streamed,
+        turn: 1,
+        line: "hi",
+        events: [],
+        run: run(),
+        content: "Made 4 files.",
+        isPrinted,
+        toolCalls: [],
+        attempt: 1,
+        sessionCost: { priced: false, usd: 0 }
+      });
+      return out.text();
+    };
+    expect(shown(false)).toBe("\n");
+    expect(shown(true)).toBe("");
+    // The agent went on after it and came back with the same words, which were kept back.
+    expect(shown(true, "")).toBe("\n");
+  });
+
   it("appends only the missing suffix when completed content extends streamed live text", () => {
     const out = capture();
 
@@ -279,6 +344,8 @@ describe("successful turn output", () => {
     onTestFinished(() => { vi.unstubAllEnvs(); });
     const human = capture();
     renderPostTurnActions({ stdout: human.stdout }, { json: false, isTty: true });
+    expect(human.text()).toBe(""); // nobody asked: /verbose only
+    renderPostTurnActions({ stdout: human.stdout }, { json: false, isTty: true, verbose: true });
     expect(human.text()).toBe("  Next: /copy | /last | /now | /diff | /test [command] | /release checklist | /handoff | /actions\n");
 
     const nonInteractive = capture();
@@ -288,6 +355,67 @@ describe("successful turn output", () => {
     const json = capture();
     renderPostTurnActions({ stdout: json.stdout }, { json: true, isTty: true });
     expect(json.text()).toBe("");
+  });
+});
+
+describe("a last test run that failed", () => {
+  const LINE = "⚠ The last test run failed: npm test";
+  const shown = (line: string, exitCode: number, mode: { json?: boolean; person?: boolean; oneShot?: boolean }, command = "npm test") => {
+    const [out, err] = [capture(), capture()];
+    const person = mode.person === true;
+    renderSuccessfulTurnOutput({
+      io: { stdout: out.stdout, stderr: err.stdout, color: false, isTty: person, stdinIsTty: person, ...(mode.oneShot === true ? { oneShot: true } : {}) },
+      json: mode.json === true, isTty: person, turnRich: false, turnLiveStream: false, streamed: "", turn: 1, line, events: [],
+      run: run({
+        toolResults: [toolResult({
+          id: "t", name: "shell", ok: exitCode === 0,
+          content: { exitCode, stdout: "", stderr: "", evidence: { commandLine: ["bash", "-lc", command] } },
+        })],
+      }),
+      content: "Fixed.", toolCalls: [], attempt: 1, sessionCost: { priced: false, usd: 0 },
+    });
+    return { out: out.text(), err: err.text() };
+  };
+
+  it("is said under the answer to a person, beside the answer to a script, and in a field of --json", () => {
+    expect(shown("fix the bug in calc.js", 1, { person: true }).out).toContain(LINE);
+    for (const mode of [{}, { oneShot: true }]) {
+      const { out, err } = shown("fix the bug in calc.js", 1, mode);
+      expect(out).not.toContain("last test run");
+      expect(err).toContain(LINE);
+    }
+    const json = shown("fix the bug in calc.js", 1, { json: true });
+    expect(JSON.parse(json.out)).toMatchObject({ content: "Fixed.", lastTestRunFailed: "npm test" });
+    expect(json.err).toBe("");
+  });
+
+  it("never carries a key of the command, in the line or in --json", () => {
+    const key = ["sk", "ant", "api03", "not-a-real-key-0123456789abcdef"].join("-");
+    const command = `ANTHROPIC_API_KEY=${key} node --test add.test.js`;
+    for (const mode of [{}, { oneShot: true }, { person: true }, { json: true }]) {
+      const { out, err } = shown("fix the bug in add.js", 1, mode, command);
+      expect(out + err).toContain("node --test add.test.js");
+      expect(out + err).not.toContain(key);
+    }
+  });
+
+  it("is not said after a run that passed, or to a person who only asked", () => {
+    for (const [line, exitCode] of [["fix the bug in calc.js", 0], ["run the tests", 1]] as const) {
+      expect(shown(line, exitCode, { person: true }).out).not.toContain("last test run");
+      expect(JSON.parse(shown(line, exitCode, { json: true }).out)).not.toHaveProperty("lastTestRunFailed");
+    }
+  });
+});
+
+describe("an answer that the check refused, in the line chat", () => {
+  it("stands as an answer does, with what was found below it, and no control character of the model gets through", () => {
+    for (const turnRich of [false, true]) {
+      const out = capture();
+      renderRefusedAnswer({ stdout: out.stdout, color: false }, { answer: "Made index.html.\u001b[2J\nOpen it in a browser.\n", flaw: "no sound yet" }, turnRich);
+      const text = out.text();
+      expect(text).toMatch(/Made index\.html\.[\s\S]*Open it in a browser\.\n\n {2}A second look sees this differently: no sound yet\.\n$/u);
+      expect(text).not.toContain("\u001b[2J");
+    }
   });
 });
 
@@ -313,6 +441,19 @@ describe("failed turn output", () => {
     expect(text).not.toContain("queue:");
     expect(text).not.toContain("interrupted:");
     expect(text).not.toContain("safety:");
+  });
+
+  it("a refused sign-in or key says so and leads to signing in, not to a retry", () => {
+    const out = capture();
+    renderFailedTurnOutput({
+      io: { stdout: out.stdout, isTty: true }, json: false, turn: 1, line: "hello", attempt: 1, maxAttempts: 4,
+      message: 'Model provider gpt-4o failed: 401 {"error":{"message":"Incorrect API key provided: sk-fake."}}'
+    });
+    const text = out.text();
+    expect(text).toContain("  Turn failed. The provider refused your sign-in or key.\n  /login shows how to sign in again.");
+    expect(text.replace(/\s+/gu, " ")).toContain("Then `omega chat --continue` picks this session up.");
+    expect(text).not.toContain("/retry");
+    expect(text).not.toContain("sk-fake");
   });
 
   it("withholds multiline provider errors in human failures", () => {
@@ -541,5 +682,40 @@ describe("line-mode output sanitization (QA #13)", () => {
     const parsed = JSON.parse(out.text()) as { content: string };
     expect(parsed.content).toBe(content); // protocol stays lossless; escaping happens at parse boundaries
     expect(out.text()).not.toContain(ESC); // the raw stream itself carries \u-escapes, not live ESC bytes
+  });
+});
+
+describe("a refused account in line mode", () => {
+  const shown = (message: string, options: { json?: boolean; isTty?: boolean } = {}): { out: string; err: string } => {
+    const out = capture();
+    const err = capture();
+    renderFailedTurnOutput({ io: { stdout: out.stdout, stderr: err.stdout, isTty: options.isTty ?? false }, json: options.json ?? false, turn: 1, line: "hi", message, attempt: 1, maxAttempts: 4 });
+    return { out: out.text(), err: err.text() };
+  };
+  const flat = (text: string): string => text.replace(/\s+/gu, " ");
+
+  it.each([
+    ['Model provider m failed: 403 {"error":{"message":"Forbidden"}}', "The AI provider refused the key or the model, without a reason.", "check the key with /login"],
+    ["Model provider m failed: 400 bad request: Authorization header is badly formatted", "The provider refused your sign-in or key.", "/login shows how to sign in again"],
+    ["GitHub gives this account no access to Copilot (403 at /copilot_internal/v2/token).", "GitHub gives this account no access to Copilot.", "start a Copilot plan"],
+    ['Model provider m failed: 429 {"error":{"type":"usage_limit_reached"}}', "Your provider plan's usage limit has been reached.", "Wait for the provider's usage window to reset"],
+    ["Model provider m failed: 402 payment required", "Your provider account is out of credit.", "Add credit"]
+  ])("is named, with what to do: %s", (message, cause, fix) => {
+    const inTerminal = flat(shown(message, { isTty: true }).out);
+    expect(inTerminal).toContain(`Turn failed. ${cause} `);
+    expect(inTerminal).toContain(fix);
+    expect(inTerminal).not.toContain("Details withheld.");
+    expect(inTerminal).not.toContain("/retry");
+    // A pipe gets the same lines on stderr; stdout stays as it is for every other failure.
+    const piped = shown(message);
+    expect(flat(piped.err)).toContain(cause);
+    expect(flat(piped.err)).toContain(fix);
+    expect(piped.out).toBe(shown("Model provider m failed: 418 no").out);
+  });
+
+  it("leaves the --json record as it was", () => {
+    const record = JSON.parse(shown("401 Unauthorized", { json: true }).out) as { error: string; recovery: { commands: { previewRetry: string } } };
+    expect(record.error).toBe("401 Unauthorized");
+    expect(record.recovery.commands.previewRetry).toBe("/retry --json");
   });
 });

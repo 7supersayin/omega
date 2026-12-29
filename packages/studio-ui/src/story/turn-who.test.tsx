@@ -50,6 +50,8 @@ const turnProps = (caller: StudioCaller | null | undefined): TurnViewProps => ({
 function label(caller: StudioCaller | null | undefined): { readonly text: string; readonly who: string | null } {
   const doc = new DOMParser().parseFromString(renderToStaticMarkup(<TurnView {...turnProps(caller)} />), "text/html");
   const line = doc.querySelector(".turn-label")!;
+  // When it was sent is on hover, not beside the message.
+  expect(line.querySelector("[title]")?.getAttribute("title")).toMatch(/ago|just now|\d/);
   return { text: (line.textContent ?? "").trim(), who: line.querySelector(".turn-who")?.textContent ?? null };
 }
 
@@ -58,7 +60,7 @@ const ada: StudioCaller = { kind: "user", name: "Ada", id: "u_ada" };
 describe("a turn's label in Graph", () => {
   it("says You on omega dev, which reports no caller", () => {
     expect(label(undefined).who).toBe("You");
-    expect(label(undefined).text).toMatch(/^You · Turn 2 · /);
+    expect(label(undefined).text).toBe("You · Turn 2");
   });
 
   it("names no one when a caller is signed in, as the run does not record who started it", () => {
@@ -66,13 +68,13 @@ describe("a turn's label in Graph", () => {
       const { text, who } = label(caller);
       expect(who).toBeNull();
       expect(text).not.toMatch(/\bYou\b/);
-      expect(text).toMatch(/^Turn 2 · /);
+      expect(text).toBe("Turn 2");
     }
   });
 
   it("names no one when omega serve verified no caller for the request", () => {
     expect(label(null).who).toBeNull();
-    expect(label(null).text).toMatch(/^Turn 2 · /);
+    expect(label(null).text).toBe("Turn 2");
   });
 });
 

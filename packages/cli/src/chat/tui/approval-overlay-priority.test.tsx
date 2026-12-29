@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import { ChatApp } from "./App.js";
 import { COMPOSER_ALT_ENTER_MS } from "./terminal-input.js";
-import { APPROVAL_ARRIVAL_BARRIER_MS } from "./components/ApprovalOverlay.js";
+import { markYes, NO_MARKED, promptTakesEnter } from "./prompt-ready.test-helper.js";
+import { QUESTION_OVER_WINDOW_MS } from "./consent-gesture.js";
 import { MOUSE_DISABLE, MOUSE_ENABLE } from "./mouse.js";
 import type {
   ChatTuiController,
@@ -39,8 +40,11 @@ const REQUEST: TuiApprovalRequest = {
   requestedAt: new Date().toISOString()
 };
 
+/** The first row of the card for {@link REQUEST}. */
+const ASKED = "Omega wants to run rm -rf tmp";
+
 const ESC = "\u001b";
-const DOWN = `${ESC}[B`;
+const UP = `${ESC}[A`;
 const CTRL_C = "\u0003";
 const CTRL_P = "\u0010";
 const CTRL_T = "\u0014";
@@ -109,10 +113,12 @@ async function submitSlashLine(stdin: { write: (s: string) => void }, lastFrame:
   // Esc closes the slash panel the line opened (every panel's footer ends "· esc" / "· esc dismiss").
   // With no panel on screen nothing owns the key, and an idle Esc clears the draft like any other
   // (flow-slash-discovery), so it is pressed only over a panel. The panel paints a frame after the text.
-  if (/· esc(?: dismiss)?\s*$/mu.test(lastFrame() ?? "")) {
+  const panel = /(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu;
+  if (panel.test(lastFrame() ?? "")) {
     stdin.write(ESC); // dismiss the slash menu
   }
-  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/run command/i));
+  // The Enter waits until the Esc is taken: right behind it, on a busy machine, the two are Alt+Enter, a new line.
+  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(panel));
   await new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 10));
   stdin.write("\r");
 }
@@ -125,49 +131,98 @@ describe("approval overlay priority", () => {
   it("an approval raised while the command palette is open preempts it and is answerable", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(CTRL_P);
-    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("What should we do?"));
     const palette = lastFrame() ?? "";
 
     h.setBusy(true);
     h.emit(REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    expect(lastFrame() ?? "").toContain("Omega wants to run this command");
+    expect(lastFrame() ?? "").toContain(ASKED);
     expect(palette).not.toContain("rm -rf tmp");
   });
 
-  // The keys in flight were aimed at the overlay underneath: ↓⏎ in a picker must not walk the card
-  // from `deny` to `once`. The first non-text key is spent handing the keys over, and says so.
-  it("the first key after a preempting arrival is not used — ↓⏎ meant for the palette still denies", async () => {
+  // The keys on their way were aimed at the window underneath: ↑⏎ in a list must not walk the card
+  // from "No" up to a yes. The card takes keys only after a longer moment, and says so.
+  it("↑⏎ meant for the palette answers nothing", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(CTRL_P);
-    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("What should we do?"));
     h.setBusy(true);
     h.emit(REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     await settleKey();
 
-    stdin.write(DOWN);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("that key was not used"));
+    stdin.write(UP);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("too early, this had only just opened"));
     await settleKey();
     stdin.write("\r");
-    await vi.waitFor(() => expect(h.resolveApproval).toHaveBeenCalledTimes(1));
-    expect(h.resolveApproval).toHaveBeenCalledWith("ap-1", "deny");
+    await sleep(QUESTION_OVER_WINDOW_MS);
+    expect(h.resolveApproval).not.toHaveBeenCalled();
+    expect(lastFrame() ?? "").toMatch(NO_MARKED);
+    await markYes(stdin, lastFrame);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(h.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
   });
 
-  it("an approval over the plain composer has no arrival barrier (↓⏎ reaches once)", async () => {
+  it("who goes on with two keys in turn is told to rest, and an arrow and Enter behind that rest answer", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    stdin.write(CTRL_P);
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("What should we do?"));
+    h.setBusy(true);
+    h.emit(REQUEST);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
+    for (let turn = 0; turn < 7; turn += 1) {
+      stdin.write(turn % 2 === 0 ? `${ESC}[B` : "\r");
+      await sleep(500);
+    }
+    expect(h.resolveApproval).not.toHaveBeenCalled();
+    expect(lastFrame() ?? "").toContain("That was too fast. Wait a second, then Up or Down, then Enter.");
+    await sleep(1_000);
+    stdin.write(UP);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Yes"));
+    await sleep(400);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(h.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
+  }, 15_000);
+
+  it("↑⏎ meant for /manage answers nothing", async () => {
+    const h = harness();
+    const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    await submitSlashLine(stdin, lastFrame, "/manage");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What do you want to look at?"));
     h.setBusy(true);
     h.emit(REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     await settleKey();
-    stdin.write(DOWN);
+
+    stdin.write(UP);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("too early, this had only just opened"));
     await settleKey();
+    stdin.write("\r");
+    await sleep(QUESTION_OVER_WINDOW_MS);
+    expect(h.resolveApproval).not.toHaveBeenCalled();
+    expect(lastFrame() ?? "").toMatch(NO_MARKED);
+    await markYes(stdin, lastFrame);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(h.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
+  });
+
+  it("an approval over the plain composer takes keys sooner (up to Yes, then Enter)", async () => {
+    const h = harness();
+    const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    h.setBusy(true);
+    h.emit(REQUEST);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
+    await promptTakesEnter();
+    await markYes(stdin, lastFrame);
     stdin.write("\r");
     await vi.waitFor(() => expect(h.resolveApproval).toHaveBeenCalledWith("ap-1", "once"));
   });
@@ -178,7 +233,7 @@ describe("approval overlay priority", () => {
   it("typing and Ctrl-C at a card over the process panel never cancel the selected process; the panel returns", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/ps");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("long build"));
 
@@ -200,75 +255,62 @@ describe("approval overlay priority", () => {
     expect(lastFrame() ?? "").toContain("long build");
   });
 
-  // D4 (stuck-states lane) — PTY flow f0007: an approval raised while /ps is open preempts the panel
-  // (the card is on screen within ~3 s), but the person who then read it and pressed Esc two minutes
-  // later had that Esc spent by the arrival barrier ("that key was not used"). The barrier is for keys
-  // in flight; once the card has been up past the arrival window a DENY is the card's (only a deny:
-  // see the /model picker test below).
-  it("an approval over /ps that has been up past the arrival window denies on its FIRST Esc; the panel returns after", async () => {
+  // PTY flow f0007: a person who had read the card over /ps for two minutes pressed Esc, and that Esc was not used.
+  it("an approval over /ps that has stood for its moment takes the FIRST Esc; the panel returns after", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/ps");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("long build"));
 
     h.setBusy(true);
     h.emit(REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    expect(lastFrame() ?? "").toContain("Omega wants to run this command");
-    // Past the window the pills advertise Esc; the digits still wait for the hand-over.
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/esc deny\s+once/), { timeout: 3_000 });
-    expect(lastFrame() ?? "").not.toContain("1 once");
+    expect(lastFrame() ?? "").toContain(ASKED);
+    expect(lastFrame() ?? "").toMatch(NO_MARKED);
+    await sleep(QUESTION_OVER_WINDOW_MS + 200);
 
     stdin.write(ESC);
     await vi.waitFor(() => expect(h.resolveApproval).toHaveBeenCalledWith("ap-1", "deny"));
-    expect(lastFrame() ?? "").not.toContain("that key was not used");
+    expect(lastFrame() ?? "").not.toContain("too early");
     expect(h.cancelBackgroundTask).not.toHaveBeenCalled();
     // The panel underneath was never closed: it comes back once the card is gone.
     await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("rm -rf tmp"));
     expect(lastFrame() ?? "").toContain("long build");
   }, 15_000);
 
-  // Review of the stuck-states lane (blocker) — the model and session pickers take 1-9 as quick picks,
-  // so a digit that lands a couple of seconds after a card took over the /model picker may still have
-  // been aimed at the picker. Letting every key through after the arrival window turned one such `2`
-  // into a SESSION grant (PTY spec digitpick: the command ran, 3/3). Only a deny passes late; the digit
-  // is kept as text, the card stays, and Esc (after typing, F20) denies.
-  it("a digit that reaches a card over the /model picker after the arrival window stays text; Esc then denies", async () => {
+  // The model and session pickers take 1-9 as quick picks. A `2` for such a list that lands as the card comes, or while
+  // the person still presses keys for the list, must not become a session grant; once the card has stood for its moment, it counts.
+  it("a digit for the /model picker answers no card that came over it; a digit at the card that has stood there does", async () => {
     const h = harness({ models: MODELS });
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/model");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("select model"));
-    expect(lastFrame() ?? "").toContain("OpenAI");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Choose a model"));
+    expect(lastFrame() ?? "").toContain("Opus 4.8");
 
     h.setBusy(true);
     h.emit(REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await sleep(APPROVAL_ARRIVAL_BARRIER_MS + 300);
-
-    stdin.write("2");
-    await settleKey();
-    await settleKey();
+    await sleep(QUESTION_OVER_WINDOW_MS / 2);
+    stdin.write("1");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("press 1 again"));
+    await sleep(QUESTION_OVER_WINDOW_MS + 200);
     expect(h.resolveApproval).not.toHaveBeenCalled();
-    expect(lastFrame() ?? "").toContain("rm -rf tmp");
-    expect(lastFrame() ?? "").not.toContain("that key was not used");
 
-    stdin.write(ESC);
-    await vi.waitFor(() => expect(h.resolveApproval).toHaveBeenCalledWith("ap-1", "deny"));
-    expect(h.resolveApproval).toHaveBeenCalledTimes(1);
+    stdin.write("1");
+    await vi.waitFor(() => expect(h.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
     // The picker underneath was never touched: it is back once the card is gone.
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("select model"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Choose a model"));
   }, 15_000);
 
-  // Review finding — Ctrl-C is "deny + stop", the safe direction whatever it was aimed at; the arrival
-  // barrier used to eat it, so stopping a turn from a preempting card took two presses.
+  // Ctrl-C is "deny + stop", the safe direction whatever it was aimed at, so it never waits.
   it("Ctrl-C as the first key on a preempting card denies it and stops the turn", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(CTRL_P);
-    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("What should we do?"));
     h.setBusy(true);
     h.emit(REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
@@ -277,19 +319,14 @@ describe("approval overlay priority", () => {
     stdin.write(CTRL_C);
     await vi.waitFor(() => expect(h.resolveApproval).toHaveBeenCalledWith("ap-1", "deny", "interrupted"));
     expect(h.interrupt).toHaveBeenCalledTimes(1);
-    expect(lastFrame() ?? "").not.toContain("that key was not used");
   });
 
-  // F20 — the arrival barrier spent the first Esc even after the person had been TYPING at the card:
-  // the typing proved the card had their attention, yet Esc only "handed the keys over" and the card
-  // stayed up, which read as stuck. Esc's outcome is deny (the safe side), so after stray typing the
-  // first Esc now closes the card; the typing is kept for the draft.
   it("Esc after typing at a preempting card denies on the FIRST press and keeps the typing", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(CTRL_P);
-    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("What should we do?"));
     h.setBusy(true);
     h.emit(REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
@@ -299,10 +336,10 @@ describe("approval overlay priority", () => {
       await settleKey();
     }
 
+    await sleep(QUESTION_OVER_WINDOW_MS);
     stdin.write(ESC);
     await vi.waitFor(() => expect(h.resolveApproval).toHaveBeenCalledWith("ap-1", "deny"));
     expect(h.resolveApproval).toHaveBeenCalledTimes(1);
-    expect(lastFrame() ?? "").not.toContain("that key was not used");
     await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("rm -rf tmp"));
     // the palette underneath comes back; closing it shows the typing waiting in the draft
     await settleKey();
@@ -310,31 +347,23 @@ describe("approval overlay priority", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("hold on"));
   });
 
-  // Review finding — the overlay underneath stays open, so every card queued behind the first also
-  // opened behind the barrier and ate the first key aimed at it. Only the takeover's first card waits.
-  it("only the first card of a takeover opens behind the barrier; the next card takes ↓⏎ as meant", async () => {
+  it("only the first card of a takeover waits longer; the next card takes the arrows and Enter as meant", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(CTRL_P);
-    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("What should we do?"));
     h.setBusy(true);
     h.emit(REQUEST);
     h.emit({ ...REQUEST, id: "ap-2", command: "pnpm publish" });
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
-    await settleKey();
-
-    stdin.write(DOWN); // spent on the hand-over
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("that key was not used"));
-    await settleKey();
+    await sleep(QUESTION_OVER_WINDOW_MS + 200);
     stdin.write(ESC); // deny the first card
     await vi.waitFor(() => expect(h.resolveApproval).toHaveBeenCalledWith("ap-1", "deny"));
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("pnpm publish"));
-    await settleKey();
+    await sleep(QUESTION_OVER_WINDOW_MS / 2);
 
-    stdin.write(DOWN);
-    await settleKey();
-    expect(lastFrame() ?? "").not.toContain("that key was not used");
+    await markYes(stdin, lastFrame);
     stdin.write("\r");
     await vi.waitFor(() => expect(h.resolveApproval).toHaveBeenCalledWith("ap-2", "once"));
   });
@@ -344,14 +373,14 @@ describe("approval overlay priority", () => {
   it("an approval waiting behind the masked secret prompt is a banner and never receives the secret", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/mcp key NOTION_TOKEN");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("enter the secret for NOTION_TOKEN"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste the value of NOTION_TOKEN"));
 
     h.setBusy(true);
     h.emit(REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Omega is blocked — an approval is waiting: rm -rf tmp"));
-    expect(lastFrame() ?? "").toContain("enter the secret for NOTION_TOKEN");
+    expect(lastFrame() ?? "").toContain("Paste the value of NOTION_TOKEN");
 
     stdin.write("sk-secret-9");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•"));
@@ -359,7 +388,7 @@ describe("approval overlay priority", () => {
     await vi.waitFor(() => expect(h.stored).toEqual([{ name: "NOTION_TOKEN", value: "sk-secret-9" }]));
 
     // The overlay closed; the card now owns the keys, and nothing of the secret reached it or the draft.
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Omega wants to run this command"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ASKED));
     expect(lastFrame() ?? "").not.toContain("sk-secret-9");
     expect(lastFrame() ?? "").not.toContain("Omega is blocked");
     expect(h.resolveApproval).not.toHaveBeenCalled();
@@ -378,12 +407,12 @@ describe("approval overlay priority", () => {
     h.setBusy(true);
     h.emit(REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Omega is blocked — an approval is waiting: rm -rf tmp"));
-    expect(lastFrame() ?? "").not.toContain("Omega wants to run this command");
+    expect(lastFrame() ?? "").not.toContain(ASKED);
     expect(wizard).not.toContain("rm -rf tmp");
     await settleKey();
 
     stdin.write(ESC); // the wizard's key: it closes the wizard, it does not answer the card
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Omega wants to run this command"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ASKED));
     expect(lastFrame() ?? "").not.toContain("Omega is blocked");
     expect(h.resolveApproval).not.toHaveBeenCalled();
   });
@@ -395,7 +424,7 @@ describe("approval overlay priority", () => {
   it("pager keys at a card that replaced the transcript pager never type into the draft or decide", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(CTRL_T);
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/transcript · \d+ entr/u));
 
@@ -406,8 +435,8 @@ describe("approval overlay priority", () => {
 
     stdin.write("q"); // meant to close the pager
     await sleep(250);
-    expect(lastFrame() ?? "").toContain("q closed the transcript pager under this card");
-    stdin.write(ESC); // also meant for the pager: it hands the keys over, it does not deny
+    expect(lastFrame() ?? "").toContain("q closed the transcript under this card");
+    stdin.write(ESC); // also meant for the pager
     await sleep(250);
     stdin.write("q"); // "close the pager that reappears"
     await sleep(400);
@@ -416,22 +445,22 @@ describe("approval overlay priority", () => {
     expect(h.resolveApproval).not.toHaveBeenCalled();
     expect(lastFrame() ?? "").toContain("rm -rf tmp");
 
-    // Now the person answers the card deliberately: ↓ to `once`, Enter.
-    stdin.write(DOWN);
-    await settleKey();
+    // Now the person answers the card deliberately: up to "Yes", Enter.
+    await sleep(QUESTION_OVER_WINDOW_MS);
+    await markYes(stdin, lastFrame);
     stdin.write("\r");
     await vi.waitFor(() => expect(h.resolveApproval).toHaveBeenCalledWith("ap-1", "once"));
     expect(h.resolveApproval).toHaveBeenCalledTimes(1);
     // The pager's q closed the pager underneath; the composer is back, and nothing was typed into it.
     h.setBusy(false);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
-    expect(lastFrame() ?? "").not.toMatch(/› q\b/u);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    expect(lastFrame() ?? "").not.toMatch(/❯ q\b/u);
   });
 
   it("a card that replaced the pager still takes a deny: Esc well after the last pager key denies", async () => {
     const h = harness();
     const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(CTRL_T);
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/transcript · \d+ entr/u));
     h.setBusy(true);
@@ -441,7 +470,7 @@ describe("approval overlay priority", () => {
     stdin.write("j"); // a pager scroll key
     await settleKey();
     expect(h.resolveApproval).not.toHaveBeenCalled();
-    await sleep(APPROVAL_ARRIVAL_BARRIER_MS + 300);
+    await sleep(QUESTION_OVER_WINDOW_MS + 300);
     stdin.write(ESC);
     await vi.waitFor(() => expect(h.resolveApproval).toHaveBeenCalledWith("ap-1", "deny"));
   }, 15_000);
@@ -463,7 +492,7 @@ describe("approval overlay priority", () => {
     try {
       const h = harness();
       const { lastFrame, stdin, unmount } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
       stdin.write(CTRL_T);
       await vi.waitFor(() => expect(writes).toContain(MOUSE_ENABLE));
       const beforeCard = writes.filter((w) => w === MOUSE_DISABLE).length;

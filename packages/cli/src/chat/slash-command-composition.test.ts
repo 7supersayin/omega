@@ -1,14 +1,15 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { InMemoryDurableRunStore, registerKnownSecretValuesSource, resetKnownSecretValuesSourcesForTests, secretValueSpellingsOf, type AgentSpec, type JsonObject, type Message, type ModelRequest, type ToolDefinition } from "@omega/core";
+import { InMemoryDurableRunStore, OMEGA_PLUGIN_MANIFEST_FILE, OMEGA_PLUGIN_MANIFEST_PROTOCOL, registerKnownSecretValuesSource, resetKnownSecretValuesSourcesForTests, secretValueSpellingsOf, type AgentSpec, type JsonObject, type Message, type ModelRequest, type ToolDefinition } from "@omega/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBrowserToolsForProvider } from "@omega/browser-tools-provider";
 import { BROWSER_DRIVER_TOOLS } from "./browser-driver-status.js";
 import { browserOriginPolicyFromConfig, type ChatBrowserOriginPolicy } from "./browser-origin-policy.js";
 import { createDefaultChatOperatorState, operatorSnapshot } from "./operator-state.js";
 import { recordDirectoryTrustDecision } from "./directory-trust.js";
+import { setManagedSettingsSystemPathForTests } from "./managed-settings.js";
 import { CHAT_MANUAL_HANDOFF_COMMANDS } from "./handoff-command-paths.js";
 import {
   CHAT_COMMAND_PALETTE,
@@ -32,12 +33,17 @@ import {
   createChatSlashComposition,
   type ChatSlashCompositionInput
 } from "./slash-command-composition.js";
-import { allSlashCommandEntries, resolveTuiSlash, TUI_NATIVE_COMMANDS, tuiNativeHelpCommands } from "./tui/slash.js";
-import { restoreTranscript } from "./session-controls.js";
+import { allSlashCommandEntries, resolveTuiSlash, TUI_NATIVE_COMMANDS, tuiNativeHelpCommands, unlistedSlashTokens } from "./tui/slash.js";
+import { resolveSlashMenuEnter, SLASH_WAITS_FOR_WORDS } from "./tui/slash-menu-enter.js";
+import { computeSlashMenus } from "./tui/slash-menu-state.js";
+import { SLASH_NAMES_AFTER_1_9_0, SLASH_NAMES_THAT_RAN_ANOTHER } from "./tui/slash-newer-commands.js";
+import { persistTranscript, restoreTranscript } from "./session-controls.js";
+import { bindOutsideTextToApp } from "./outside-text-of-chat.js";
 import { liveChatSessionRef } from "./session-switch.js";
 import type { ChatWorkflowRouteOverride } from "./workflow-route-override.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 import { BACKGROUND_LANE_PROTOCOL } from "./background-tasks.js";
+import { pluginRegistryPath, readPluginRegistry, sessionPluginRecords, writePluginRegistry } from "../plugin-store.js";
 import { createChatSessionSpend, SESSION_TOKEN_BUDGET_REASON } from "./turn-cost.js";
 
 const tempRoots: string[] = [];
@@ -66,6 +72,80 @@ describe("/browser shows the policy the tool runtime resolved", () => {
     expect(text).toContain("IP literals: allowed");
     expect(text).not.toContain("b.example.test");
     expect(text).not.toContain("IP literals: blocked");
+  });
+});
+
+describe("prompt commands of a --plugin-dir plugin", () => {
+  function pluginDir(name: string, commands: readonly { name: string; prompt: string }[]): string {
+    const root = tempWorkspace();
+    writeFileSync(path.join(root, OMEGA_PLUGIN_MANIFEST_FILE), JSON.stringify({
+      manifest: OMEGA_PLUGIN_MANIFEST_PROTOCOL,
+      id: "acme.notes",
+      name,
+      version: "1.0.0",
+      description: "notes",
+      engines: { omega: "*" },
+      contributes: { commands: commands.map((command) => ({ ...command, summary: `run ${command.name}` })) }
+    }));
+    return root;
+  }
+  const session = (args: readonly string[], env: NodeJS.ProcessEnv, out = capture()) => {
+    const fixture = fixtureInput({ out });
+    return { out, runtime: createChatSlashComposition({ ...fixture, args, io: { ...fixture.io, env } }) };
+  };
+
+  it("runs in this session only, and never writes the registry", async () => {
+    const env = { ...process.env, OMEGA_HOME: tempWorkspace() };
+    const dir = pluginDir("dev", [{ name: "triage", prompt: "Triage the note." }]);
+    const { runtime } = session(["--plugin-dir", dir], env);
+    expect(await runtime.registry.dispatch("/plugin:acme.notes:triage crash on boot", runtime.context)).toBe(true);
+    expect(runtime.context.pendingTurnInput).toBe("Triage the note.\n\ncrash on boot");
+    expect(existsSync(pluginRegistryPath(env))).toBe(false);
+    expect(session([], env).runtime.registry.has("/plugin:acme.notes:triage")).toBe(false);
+  });
+
+  it("replaces the installed copy of the same plugin, with every command it had", async () => {
+    const env = { ...process.env, OMEGA_HOME: tempWorkspace() };
+    const installed = pluginDir("installed", [{ name: "triage", prompt: "Old prompt." }, { name: "retired", prompt: "Gone." }]);
+    const record = sessionPluginRecords([installed]).plugins[0]!;
+    writePluginRegistry({ ...readPluginRegistry(env), plugins: [record] }, env);
+    expect(session([], env).runtime.registry.has("/plugin:acme.notes:retired")).toBe(true);
+
+    const { runtime } = session([`--plugin-dir=${pluginDir("dev", [{ name: "triage", prompt: "New prompt." }])}`], env);
+    await runtime.registry.dispatch("/plugin:acme.notes:triage", runtime.context);
+    expect(runtime.context.pendingTurnInput).toBe("New prompt.");
+    expect(runtime.registry.has("/plugin:acme.notes:retired")).toBe(false);
+  });
+
+});
+describe("the composer and the command registry agree", () => {
+  it("Enter on any name the chat answers, typed in full, runs that name and no other", async () => {
+    const { registry } = createChatSlashComposition(fixtureInput({ out: capture() }));
+    const commandEntries = await allSlashCommandEntries();
+    const listed = commandEntries.flatMap((entry) => [entry.name, ...(entry.aliases ?? [])]);
+    const known = new Set([...listed, ...(await unlistedSlashTokens())].map((name) => name.toLowerCase()));
+    const answered = new Set([...registry.reservedNames(), ...hostedBackendUnavailableTokens(), ...known]);
+    answered.delete("/skill-dispatch"); // the internal route of the skills, not a name anyone types
+    const wrong: string[] = [];
+    for (const name of [...answered].filter((token) => token.startsWith("/"))) {
+      const menus = computeSlashMenus({
+        value: name, commandEntries, knownCommandTokens: known,
+        menuDismissed: false, slashArgDismissed: false
+      });
+      if (menus.slashNoMatchToken !== undefined) wrong.push(`${name}: the card says there is no such command`);
+      const picked = menus.menuMatches[0];
+      if (picked === undefined) continue;
+      const enter = resolveSlashMenuEnter({ typed: name, picked, fromEnter: true, navigated: false, knownTokens: known });
+      // A new name that used to run another command is filled in first; the next Enter runs it. So is one that is nothing without words.
+      if ((SLASH_NAMES_THAT_RAN_ANOTHER.has(name) || SLASH_WAITS_FOR_WORDS.has(name)) && enter.kind === "complete" && enter.name === name) continue;
+      if (enter.kind !== "run" || enter.text.toLowerCase() !== name) wrong.push(`${name}: ${enter.kind} ${enter.kind === "run" ? enter.text : enter.name}`);
+    }
+    expect(wrong, "add the name to NAMES_OUTSIDE_THE_CATALOG in tui/slash.ts").toEqual([]);
+    expect(answered.size).toBeGreaterThan(300);
+    const recorded = JSON.parse(readFileSync(new URL("./tui/__fixtures__/slash-short-forms-1.9.0.json", import.meta.url), "utf8")) as { names: string };
+    const before = new Set(recorded.names.split(" "));
+    const newer = [...answered].map((name) => name.split(" ")[0] ?? name).filter((name) => name.startsWith("/") && !before.has(name));
+    expect([...new Set(newer)].sort(), "add a new name to SLASH_NAMES_AFTER_1_9_0").toEqual([...SLASH_NAMES_AFTER_1_9_0].sort());
   });
 });
 
@@ -104,7 +184,7 @@ describe("fullscreen /help and the command registry agree", () => {
     const missing: string[] = [];
     for (const token of registered) {
       if (listed.has(token)) continue;
-      if ((await helpText(runtime, out, `/help ${token}`)).includes("no commands matched")) missing.push(token);
+      if ((await helpText(runtime, out, `/help ${token}`)).includes("No command for")) missing.push(token);
     }
     expect(missing, `registered but not in /help: ${missing.join(", ")}`).toEqual([]);
     for (const command of TUI_NATIVE_COMMANDS) {
@@ -127,18 +207,18 @@ describe("fullscreen /help and the command registry agree", () => {
     for (const command of TUI_NATIVE_COMMANDS) {
       for (const token of [command.name, ...(command.aliases ?? [])].filter((name) => name.startsWith("/"))) {
         const text = await helpText(runtime, out, `/help ${token}`);
-        if (text.includes("no commands matched") || !text.includes(command.name)) unmatched.push(`${token} -> ${command.name}`);
+        if (text.includes("No command for") || !text.includes(command.name)) unmatched.push(`${token} -> ${command.name}`);
       }
     }
     expect(unmatched, unmatched.join("\n")).toEqual([]);
 
     const stop = await helpText(runtime, out, "/help /stop");
-    expect(stop).toContain("stop the current response");
+    expect(stop).toContain("/stop: Stop the current answer");
     expect(stop).not.toContain("stop the session cleanly");
     const theme = await helpText(runtime, out, "/help /theme");
-    expect(theme).toContain("switch theme");
+    expect(theme).toContain("/theme: Change the colors");
     expect(theme).not.toContain("set terminal theme mode");
-    expect(await helpText(runtime, out, "/help /skin")).toContain("branding skin");
+    expect(await helpText(runtime, out, "/help /skin")).toContain("The accent colors and the name on top");
   });
 
   it("/help <alias> still finds a registry alias whose command the TUI replaced", async () => {
@@ -154,7 +234,7 @@ describe("fullscreen /help and the command registry agree", () => {
     expect(replacedEntries.length).toBeGreaterThan(10);
     for (const entry of replacedEntries) {
       for (const alias of entry.aliases.filter((token) => isDiscoverableCommandToken(token) && !claimed.has(token))) {
-        if ((await helpText(runtime, out, `/help ${alias}`)).includes("Commands matching")) lost.push(`${alias} (${entry.name})`);
+        if ((await helpText(runtime, out, `/help ${alias}`)).includes("Commands for")) lost.push(`${alias} (${entry.name})`);
       }
     }
     expect(lost, `/help no longer finds: ${lost.join(", ")}`).toEqual([]);
@@ -167,6 +247,15 @@ describe("fullscreen /help and the command registry agree", () => {
     const out = capture();
     const runtime = createChatSlashComposition(fixtureInput({ out }));
     expect(await helpText(runtime, out, "/help /skin")).toContain("no commands matched");
+  });
+
+  it("/doctor leaves its rows whole, because the card breaks them in its own, narrower room", async () => {
+    const out = capture();
+    const input = fixtureInput({ out });
+    const trajectDb = { getStatus: () => ({ connected: false, droppedRemoteRecords: 1 }) } as unknown as NonNullable<ChatSlashCompositionInput["trajectDb"]>;
+    const runtime = createChatSlashComposition({ ...input, io: { ...input.io, stdout: { ...out.stdout, columns: 40 } }, inputLayer: "ink", trajectDb });
+    expect(await runtime.registry.dispatch("/doctor", runtime.context)).toBe(true);
+    expect(out.text()).toContain("Your TrajectDB server does not answer. Omega saves on this computer\n");
   });
 });
 
@@ -228,7 +317,7 @@ describe("catalog and registry agree (GATE-TUI-001..004)", () => {
     const runtime = createChatSlashComposition(fixtureInput({ out }));
     const paletteNames = new Set(runtime.registry.palette().map((entry) => entry.name));
     const completion = new Set(runtime.registry.completionNames());
-    for (const command of ["/yolo", "/stickers", "/tui", "/experimental", "/claude-api", "/setup-bedrock", "/upgrade", "/heapdump", "/voice"]) {
+    for (const command of ["/yolo", "/stickers", "/tui", "/experimental", "/claude-api", "/setup-bedrock", "/upgrade", "/heapdump"]) {
       expect(paletteNames.has(command), `${command} in the registry palette`).toBe(false);
       expect(completion.has(command), `${command} completes`).toBe(false);
       const before = out.text().length;
@@ -326,22 +415,26 @@ describe("true status: chat surfaces state their true status", () => {
     const out = capture();
     const runtime = createChatSlashComposition(fixtureInput({ out }));
     const receipt = await parity(runtime, out, "/platforms --parity --include-compat --json");
-    // The one row Omega does another way: it runs here, and it is counted apart from `covered`.
+    // The rows Omega does another way: they run here, and they are counted apart from `covered`.
     const equivalentRows = receipt.rows.filter((row) => row.coverage === "workflow-equivalent");
-    expect(equivalentRows.map((row) => row.externalCommand)).toEqual(["/background"]);
+    expect(equivalentRows.map((row) => row.externalCommand)).toEqual(["/background", "/deep-research"]);
     expect(dispatchBehaviour(runtime, "/background")).toBe("runs");
-    expect(receipt.workflowEquivalent).toBe(1);
-    expect(receipt.equivalents).toEqual([{ externalCommand: "/background", servedBy: "/background [researcher|coder] <task>" }]);
-    expect([receipt.covered, receipt.total, receipt.missing]).toEqual([67, 108, 40]); // /cd is native now
+    expect(dispatchBehaviour(runtime, "/deep-research")).toBe("runs");
+    expect(receipt.workflowEquivalent).toBe(2);
+    expect(receipt.equivalents).toEqual([
+      { externalCommand: "/background", servedBy: "/background [researcher|coder] <task>" },
+      { externalCommand: "/deep-research", servedBy: "/deep-research <question>" }
+    ]);
+    expect([receipt.covered, receipt.total, receipt.missing]).toEqual([67, 108, 39]); // /cd is native now
     expect(receipt.coverageRule).toBe(
       "covered counts native and native-alias rows whose command runs in this chat; a workflow-equivalent row is counted apart, as an equivalent, never as covered; guidance-only and not-available rows are missing"
     );
-    const equivalent = "1 equivalent (/background, served by /background [researcher|coder] <task>)";
+    const equivalent = "2 equivalent (/background, served by /background [researcher|coder] <task>; /deep-research, served by /deep-research <question>)";
     await runtime.registry.dispatch("/platforms --parity", runtime.context);
     await runtime.registry.dispatch("/platforms", runtime.context);
     const text = out.text();
-    expect(text).toContain(`    coverage    : 67/108 covered · ${equivalent} · missing=40 (26 guidance-only, 14 not available in this release) · visible=`);
-    expect(text).toContain(`    parity      : Claude Code Commands 67/108 covered · ${equivalent} · missing=40 (26 guidance-only, 14 not available in this release)\n`);
+    expect(text).toContain(`    coverage    : 67/108 covered · ${equivalent} · missing=39 (26 guidance-only, 13 not available in this release) · visible=`);
+    expect(text).toContain(`    parity      : Claude Code Commands 67/108 covered · ${equivalent} · missing=39 (26 guidance-only, 13 not available in this release)\n`);
     expect(text).not.toContain("workflow-equivalent=");
     expect(text).not.toContain("68/108 covered"); // the workflow-equivalent row is never counted as covered
   });
@@ -1058,7 +1151,7 @@ describe("chat slash-command composition", () => {
       "/bug",
 	      "/report-bug"
 	    ]));
-    for (const retired of ["/unarchive", "/setup-bedrock", "/setup-vertex", "/extra-usage", "/reload-plugins", "/reload-skills", "/claude-api", "/experimental", "/enable", "/disable", "/profile", "/image", "/fewer-permission-prompts", "/yolo", "/heapdump", "/powerup", "/passes", "/stickers", "/chrome", "/plugin", "/tui", "/color", "/focus", "/scroll-speed"]) {
+    for (const retired of ["/unarchive", "/setup-bedrock", "/setup-vertex", "/extra-usage", "/reload-plugins", "/reload-skills", "/claude-api", "/experimental", "/enable", "/disable", "/profile", "/image", "/fewer-permission-prompts", "/yolo", "/heapdump", "/powerup", "/passes", "/stickers", "/chrome", "/plugin", "/tui", "/color", "/scroll-speed"]) {
       expect(runtime.completionNames, `${retired} completes`).not.toContain(retired);
     }
     // TUI-B09 (X19): a maintainer command, and each alias of one, completes only for OMEGA_MAINTAINER=1; typed, it runs.
@@ -1162,7 +1255,7 @@ describe("chat slash-command composition", () => {
     expect(runtime.registry.resolve("/presence --json")?.command.name).toBe("/notifications");
     expect(runtime.registry.resolve("/passes --json")?.command.name).toBe("/passes");
     expect(runtime.registry.resolve("/stickers --json")?.command.name).toBe("/stickers");
-	    expect(runtime.registry.resolve("/cloud fix ci --json")).toBeUndefined();
+	    expect(runtime.registry.resolve("/cloud fix ci --json")?.command.name).toBe("/offload");
 	    expect(runtime.registry.resolve("/web-setup --json")).toBeUndefined();
 	    expect(runtime.registry.resolve("/remote-env --json")).toBeUndefined();
 	    expect(runtime.registry.resolve("/install-github-app --json")).toBeUndefined();
@@ -1512,6 +1605,40 @@ describe("chat slash-command composition", () => {
 
     expect(await runtime.registry.dispatch("/mode full-access", runtime.context)).toBe(true);
     expect(input.operatorState.permissionMode).toBe("full-access");
+  });
+
+  it("/mode does not take over a mode that the managed settings do not allow, and shows the one in force", async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), "omega-line-mode-"));
+    const file = path.join(folder, "managed.json");
+    try {
+      setManagedSettingsSystemPathForTests(file);
+      const out = capture();
+      const input = fixtureInput({ out });
+      const runtime = createChatSlashComposition(input);
+      await runtime.registry.dispatch("/mode full-access", runtime.context);
+      expect(input.operatorState.permissionMode).toBe("full-access");
+      // The rule comes while the chat runs.
+      writeFileSync(file, JSON.stringify({ modes: { disableFullAccessMode: true, disableAutoEditMode: true } }));
+      await runtime.registry.dispatch("/mode --json", runtime.context);
+      expect(jsonLine(out.text(), "mode")).toMatchObject({ mode: { mode: "default" } });
+      input.operatorState.permissionMode = "default";
+      for (const mode of ["full-access", "auto-edit"]) {
+        const refused = capture();
+        const own = createChatSlashComposition({ ...input, io: { ...input.io, stdout: refused.stdout } });
+        await own.registry.dispatch(`/mode ${mode}`, own.context);
+        await own.registry.dispatch(`/mode --json ${mode}`, own.context);
+        expect(input.operatorState.permissionMode).toBe("default");
+        expect(refused.text()).toMatch(/Mode not changed: .*disabled by managed policy/u);
+        expect(jsonLine(refused.text(), "mode")).toMatchObject({
+          mode: { ok: false, reason: "managed-mode-policy", requested: mode, mode: "default", changed: false },
+        });
+      }
+      await runtime.registry.dispatch("/mode plan", runtime.context);
+      expect(input.operatorState.permissionMode).toBe("plan");
+    } finally {
+      setManagedSettingsSystemPathForTests(undefined);
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("threads latest workflow receipt into composed route controls without queuing a model turn", async () => {
@@ -3270,6 +3397,30 @@ describe("chat slash-command composition", () => {
         last: { available: true },
       },
     });
+  });
+
+  it.each(["/new", "/clear"])("%s on a full disk starts a chat of its own, and leaves the record before it as it was", async (command) => {
+    const workspaceRoot = tempWorkspace();
+    const saved = new InMemoryDurableRunStore();
+    const before = [{ role: "user", content: "before" }, { role: "assistant", content: "ok" }];
+    const first = await saved.create({ agent: { id: "fixture-agent", name: "Fixture Agent", instructions: "", model: "fixture-model" }, input: { input: "", sessionId: "chat-first", workspaceId: "project-fixture" }, metadata: { chatSessionId: "chat-first", projectId: "project-fixture", transcript: before } });
+    let isFull = true;
+    const store = Object.assign(Object.create(saved) as InMemoryDurableRunStore, {
+      create: async (...args: Parameters<InMemoryDurableRunStore["create"]>) => {
+        if (isFull) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+        return saved.create(...args);
+      }
+    });
+    const out = capture();
+    const input = { ...fixtureInput({ out, workspaceRoot }), sessionStore: store, sessionId: "chat-first", sessionRecord: first };
+    const runtime = createChatSlashComposition(input);
+    await expect(runtime.registry.dispatch(command, runtime.context)).resolves.toBe(true);
+    expect(out.text()).toContain("chat-first");
+    expect(liveChatSessionRef(store)!.sessionId).not.toBe("chat-first");
+    isFull = false;
+    expect(await persistTranscript(store, first.id, [{ role: "user", content: "after" }, { role: "assistant", content: "ok" }])).toMatchObject({ saved: true });
+    expect(restoreTranscript((await store.get(first.id))!).map(({ content }) => content)).toEqual(["before", "ok"]);
+    expect(restoreTranscript((await store.get(liveChatSessionRef(store)!.recordId))!).map(({ content }) => content)).toEqual(["after", "ok"]);
   });
 
   it("threads latest workflow receipt into composed /archive and /delete without queuing a model turn", async () => {
@@ -5833,6 +5984,8 @@ describe("chat slash-command composition", () => {
 
     // `/resume` really switches the live identity to session B (W1-12)…
     await expect(runtime.registry.dispatch("/resume chat-b", runtime.context)).resolves.toBe(true);
+    await expect(runtime.registry.dispatch("/title The one of B", runtime.context)).resolves.toBe(true);
+    expect(out.text()).toContain("The one of B");
     expect(liveChatSessionRef(store)).toEqual({ sessionId: "chat-b", recordId: recordB.id });
 
     // …then `/new` starts a fresh conversation. Pre-fix, the alias redirect sent the emptied
@@ -5846,6 +5999,32 @@ describe("chat slash-command composition", () => {
     expect(restoreTranscript(aAfter)).toEqual([]);         // the fresh conversation is A's own record
     // The live identity is rebound to this process's own session, so post-/new turns save there.
     expect(liveChatSessionRef(store)).toEqual({ sessionId: "chat-a", recordId: recordA.id });
+    // The name stays with the chat that was left.
+    await expect(runtime.registry.dispatch("/title --json", runtime.context)).resolves.toBe(true);
+    expect(out.text().trim().split("\n").at(-1)).toContain('"title":"untitled"');
+  });
+
+  it("says to the runtime when a chat is new and when one is open again, and not when a summary goes along", async () => {
+    const store = new InMemoryDurableRunStore();
+    const agent: AgentSpec = { id: "omega-chat", name: "Omega Chat", instructions: "test", model: "fixture", sandbox: { mode: "none" } };
+    const saved = (chat: string, transcript: Message[]) => store.create({
+      agent,
+      input: { input: "", sessionId: chat, workspaceId: "project-fixture" },
+      metadata: { chatSessionId: chat, transcript: transcript as unknown as JsonObject[], projectId: "project-fixture" }
+    });
+    const sessionRecord = await saved("chat-a", []);
+    await saved("chat-b", [{ role: "user", content: "a question" }, { role: "assistant", content: "an answer" }]);
+    const input = { ...fixtureInput({ out: capture() }), sessionId: "chat-a", sessionStore: store, sessionRecord } as ChatSlashCompositionInput;
+    const said: string[] = [];
+    bindOutsideTextToApp(input.app, { chatIsNew: () => { said.push("new"); }, chatIsOpened: () => { said.push("opened"); } });
+    const { registry, context } = createChatSlashComposition(input);
+    for (const [line, expected] of [
+      ["/fresh-start", []], ["/new", ["new"]], ["/resume chat-b", ["opened"]], ["/clear", ["new"]], ["/resume chat-b", ["opened"]], ["/compact", []], ["/delete confirm", ["new"]]
+    ] as const) {
+      said.length = 0;
+      await registry.dispatch(line, context);
+      expect(said, line).toEqual(expected);
+    }
   });
 
   it("/new after /fork leaves the PARENT's turns intact and starts a new session (OMEGA-QA-044, P0)", async () => {
@@ -5997,6 +6176,35 @@ describe("chat slash-command composition", () => {
     const queued = out.text().slice(mark);
     expect(queued).toContain("queued fresh attempt from turn 3");
     expect(queued).not.toContain("implementation completion gate");
+  });
+});
+
+describe("/task-tree run and drive under a company's rules", () => {
+  it.each([
+    { name: "run_task_tree", line: "/task-tree run look at the parser --json" },
+    { name: "drive_task_tree", line: "/task-tree drive --json" },
+  ])("does not start $name when the company denies it", async ({ name, line }) => {
+    const host = ((globalThis as Record<symbol, unknown>)[Symbol.for("omega.tools.host-rules")] ??= {}) as { refusesCall?: unknown };
+    const { refusesCall } = host;
+    let ran = 0;
+    const tool: ToolDefinition = {
+      name,
+      description: name,
+      inputSchema: { type: "object" },
+      execute: async () => { ran += 1; return { ok: true, stopReason: "done" }; },
+    };
+    try {
+      for (const isDenied of [true, false]) {
+        host.refusesCall = (asked: string) => (isDenied && asked === name ? "Blocked by managed settings: a rule." : undefined);
+        const out = capture();
+        const runtime = createChatSlashComposition(fixtureInput({ out, tools: [tool] }));
+        await expect(runtime.registry.dispatch(line, runtime.context)).resolves.toBe(true);
+        expect(ran).toBe(isDenied ? 0 : 1);
+        expect(out.text().includes("Blocked by managed settings: a rule.")).toBe(isDenied);
+      }
+    } finally {
+      host.refusesCall = refusesCall;
+    }
   });
 });
 
@@ -6499,7 +6707,8 @@ function fixtureInput(input: {
     sessionStore: {
       list: async () => [],
       get: async () => undefined,
-      save: async () => undefined
+      save: async () => undefined,
+      update: async (id: string) => ({ id, metadata: {} }) // a deletion is said only when the store took it
     },
     sessionRecord: { id: "session-record-fixture" },
     history,
@@ -6536,15 +6745,22 @@ function fixtureInput(input: {
           ? `${JSON.stringify({ background: { protocol: BACKGROUND_LANE_PROTOCOL, ok: true, id: "bg-fixture", agent, task, status: "running", artifactOnly: true, scope: agent === "coder" ? "all" : "read-only" } })}\n`
           : `\n  background started: ${args}\n`);
       },
+      startDeepResearchTask: async (task: string, commandJson: boolean) => {
+        input.out.stdout.write(commandJson
+          ? `${JSON.stringify({ background: { protocol: BACKGROUND_LANE_PROTOCOL, ok: true, id: "bg-fixture", agent: "researcher", task, status: "running", artifactOnly: true, scope: "read-only" } })}\n`
+          : `\n  background started: ${task}\n`);
+      },
       resumeBackgroundTask: async (id: string, commandJson: boolean) => {
         input.out.stdout.write(commandJson
           ? `${JSON.stringify({ resumeTask: { protocol: BACKGROUND_LANE_PROTOCOL, ok: false, id, reason: "not-resumed" } })}\n`
           : `\n  background task ${id} could not be resumed.\n`);
+        return "";
       },
       cancelBackgroundTask: async (id: string, commandJson: boolean) => {
         input.out.stdout.write(commandJson
           ? `${JSON.stringify({ cancelTask: { protocol: BACKGROUND_LANE_PROTOCOL, ok: false, id, reason: "not-running" } })}\n`
           : `\n  background task ${id} is not running.\n`);
+        return "";
       },
       prepareMergeTask: () => ({ id: "bg-1" })
     },
@@ -6735,11 +6951,28 @@ describe("slash commands honour the dispatching command's stop signal (Esc / Ctr
     const before = [...input.history];
     const runtime = createChatSlashComposition(input);
     await expect(runtime.registry.dispatch("/compact --keep 0", runtime.context)).resolves.toBe(true);
-    expect(out.text()).toContain("compact: nothing folded — the conversation stays as it was");
+    expect(out.text()).toContain("Nothing was summed up, the chat stays as it was.");
     // brief: "rewrite each in user terms or drop it: what was folded (N earlier turns), what stays (last K turns),
     // the size before and after in one plain clause ... No internal names ... field names (summaryUsage, input=)".
     expect(out.text()).toContain("Why: stopped before anything was folded");
     expect(input.history).toEqual(before);
+  });
+
+  it("/compact folds an older image turn using a bounded placeholder", async () => {
+    const out = capture();
+    const input = withRuntime(foldable(fixtureInput({ out })), async (runInput) => {
+      const text = runInput.history?.map((message) => String(message.content)).join("\n") ?? "";
+      expect(text).toContain("[image:image/png attachment 2 omitted from compacted history]");
+      expect(text).not.toContain("AAAA");
+      return { id: "run-image-summary", content: "SUMMARY-TEXT" };
+    });
+    input.history[0] = {
+      role: "user",
+      content: [{ type: "text", text: "inspect this" }, { type: "image", mimeType: "image/png", data: "A".repeat(100_000) }]
+    };
+    const runtime = createChatSlashComposition(input);
+    await expect(runtime.registry.dispatch("/compact --keep 0", runtime.context)).resolves.toBe(true);
+    expect(input.history.map((message) => String(message.content)).join("\n")).toContain("SUMMARY-TEXT");
   });
 
   it("/compact refuses to fold an EMPTY summary — the conversation is never replaced by nothing", async () => {
@@ -6750,7 +6983,7 @@ describe("slash commands honour the dispatching command's stop signal (Esc / Ctr
     await expect(runtime.registry.dispatch("/compact --keep 0", runtime.context)).resolves.toBe(true);
     // brief: "rewrite each in user terms or drop it: what was folded (N earlier turns), what stays (last K turns),
     // the size before and after in one plain clause ... No internal names ... field names (summaryUsage, input=)".
-    expect(out.text()).toContain("compact: nothing folded — the conversation stays as it was");
+    expect(out.text()).toContain("Nothing was summed up, the chat stays as it was.");
     expect(out.text()).toContain("Why: the summary came back empty");
     expect(input.history).toEqual(before);
   });
@@ -6812,7 +7045,7 @@ describe("slash commands honour the dispatching command's stop signal (Esc / Ctr
     await expect(runtime.registry.dispatch("/compact --keep 0", runtime.context)).resolves.toBe(true);
     // brief: "rewrite each in user terms or drop it: what was folded (N earlier turns), what stays (last K turns),
     // the size before and after in one plain clause ... No internal names ... field names (summaryUsage, input=)".
-    expect(out.text()).toContain("compact: nothing folded — the conversation stays as it was");
+    expect(out.text()).toContain("Nothing was summed up, the chat stays as it was.");
     expect(out.text()).toContain("Why: the conversation changed while the summary was being written");
     expect(history).toEqual([{ role: "user", content: "a brand new conversation" }]);
   });
@@ -7141,12 +7374,12 @@ describe("chat automatic fold helper spend reaches /cost and the session budget"
     expect(cost.inputTokens).toBe(912);
   });
 
-  it("leaves the session cost of a manual /compact as at K", async () => {
+  it("adds the usage of a manual /compact to the session cost", async () => {
     const out = capture();
     const { input, cost } = foldInput(out, async () => ({ id: "run-summary", traceId: "trace-summary", content: "SUMMARY-TEXT", usage: { inputTokens: 900, outputTokens: 150 } }));
     const runtime = createChatSlashComposition(input);
     await expect(runtime.registry.dispatch("/compact --keep 1", runtime.context)).resolves.toBe(true);
-    expect({ inputTokens: cost.inputTokens, outputTokens: cost.outputTokens }).toEqual({ inputTokens: 12, outputTokens: 8 });
+    expect({ inputTokens: cost.inputTokens, outputTokens: cost.outputTokens }).toEqual({ inputTokens: 912, outputTokens: 158 });
   });
 });
 

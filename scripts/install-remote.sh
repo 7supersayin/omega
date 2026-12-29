@@ -8,7 +8,11 @@
 # No clone, no Node/pnpm build, no registry: the bundle is self-contained JavaScript.
 # You DO need Node.js 22+ on your PATH to RUN omega afterwards (the installer warns if
 # it is missing). The install has install.sh's layout and receipts and records the source
-# it came from, so `omega update --yes` (and background auto-updates) updates it in place.
+# it came from, so `omega update --yes` updates it in place. It also switches on the daily
+# check: when a chat opens, Omega asks that source at most once a day for a newer version and
+# says so in the chat. It installs one by itself only with OMEGA_AUTO_UPDATE=1 (or
+# "autoUpdate": true in ~/.omega/config.json), after the last window is closed.
+# Without the check: --no-daily-check here, or `omega update --daily-check off` later.
 #
 # Usage (env or flags; flags win):
 #   curl -fsSL <release server>/install.sh | sh
@@ -31,6 +35,7 @@
 #   --base-url <url>      release base URL (default: the one the release build stamped, if any)
 #   --bin-dir <dir>       where to link `omega` (default: ~/.local/bin; or $OMEGA_BIN_DIR)
 #   --install-dir <dir>   where to place the bundle (default: ~/.local/share/omega; or $OMEGA_INSTALL_DIR)
+#   --no-daily-check      do not switch on the daily check for a newer version
 #   --uninstall           remove an existing omega install and its command link (add --purge to remove ~/.omega)
 #   --purge               with --uninstall, also remove ~/.omega (or $OMEGA_HOME)
 #   -h | --help           show this help
@@ -75,6 +80,7 @@ Flags:
   --base-url <url>      release base URL (default: the one the release build stamped, if any)
   --bin-dir <dir>       where to link `omega` (default: ~/.local/bin; or $OMEGA_BIN_DIR)
   --install-dir <dir>   where to place the bundle (default: ~/.local/share/omega; or $OMEGA_INSTALL_DIR)
+  --no-daily-check      do not switch on the daily check for a newer version
   --uninstall           remove an existing omega install and its command link (add --purge to remove ~/.omega)
   --purge               with --uninstall, also remove ~/.omega (or $OMEGA_HOME)
   -h | --help           show this help
@@ -140,11 +146,13 @@ INSTALL_DIR="${OMEGA_INSTALL_DIR:-${HOME}/.local/share/omega}"
 PIN_VERSION=""
 ACTION="install"
 PURGE_USER_DATA="false"
+DAILY_CHECK="on"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     uninstall|--uninstall) ACTION="uninstall"; shift 1 ;;
     --purge)       PURGE_USER_DATA="true"; shift 1 ;;
+    --no-daily-check) DAILY_CHECK="off"; shift 1 ;;
     --github)      INSTALL_SOURCE="github"; shift 1 ;;
     --source)      [ "$#" -ge 2 ] && [ -n "$2" ] || die "$1 requires a value"; INSTALL_SOURCE="$2"; shift 2 ;;
     --github-repo) [ "$#" -ge 2 ] && [ -n "$2" ] || die "$1 requires a value"; GITHUB_REPO="$2"; shift 2 ;;
@@ -323,23 +331,11 @@ if command -v curl >/dev/null 2>&1; then
       *)         curl --proto '=http,https' --proto-redir '=http,https' -fsSL -o "$2" "$1" ;;
     esac
   }
-  DL_TO_STDOUT() {
-    case "$1" in
-      https://*) curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$1" ;;
-      *)         curl --proto '=http,https' --proto-redir '=http,https' -fsSL "$1" ;;
-    esac
-  }
 elif command -v wget >/dev/null 2>&1; then
   DL_TO_FILE() {
     case "$1" in
       https://*) wget --https-only -q -O "$2" "$1" ;;
       *)         wget -q -O "$2" "$1" ;;
-    esac
-  }
-  DL_TO_STDOUT() {
-    case "$1" in
-      https://*) wget --https-only -q -O - "$1" ;;
-      *)         wget -q -O - "$1" ;;
     esac
   }
 else
@@ -394,7 +390,54 @@ OS="$(uname -s 2>/dev/null || echo unknown)"
 ARCH="$(uname -m 2>/dev/null || echo unknown)"
 say "omega installer — ${OS}/${ARCH}"
 
+if [ -n "${OMEGA_RELEASE_PUBLIC_KEY+set}" ] && [ -z "$(printf '%s' "${OMEGA_RELEASE_PUBLIC_KEY}" | tr -d '[:space:]')" ]; then
+  die "OMEGA_RELEASE_PUBLIC_KEY is set but blank. Set it to the path of your Ed25519 public key file (PEM), or unset it"
+fi
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/omega-install.XXXXXX")" || die "could not create temp dir"
+trap 'rm -rf "${TMP}" "${SWAP_TMP:-}"' EXIT
+trap 'exit 130' HUP INT TERM
+
+# OMEGA_RELEASE_PUBLIC_KEY pins the release key. Its rules are `omega update`'s too
+# (packages/cli/src/update/release-signature.ts), so one setting and one signature work for both: the key is an
+# Ed25519 public key in PEM form, the same with its line ends written as \n, or the path of a file that holds one;
+# the signature covers the published file's exact bytes; the .sig file is the 64 signature bytes or their base64.
+# No message repeats the value: a private key pasted by mistake must not reach a terminal or a log.
+pinned_public_key() {
+  command -v openssl >/dev/null 2>&1 || die "OMEGA_RELEASE_PUBLIC_KEY is set but openssl is not installed"
+  openssl pkeyutl -help 2>&1 | grep -q -e -rawin || die "OMEGA_RELEASE_PUBLIC_KEY is set, but this openssl ($(openssl version 2>/dev/null)) cannot check an Ed25519 signature; install OpenSSL 3.0 or later"
+  _wanted="it must be an Ed25519 public key in PEM form (-----BEGIN PUBLIC KEY-----), or the path of a file that holds one"
+  _key="$(printf '%s\n' "${OMEGA_RELEASE_PUBLIC_KEY}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "${_key}" in
+    *-----BEGIN*) printf '%s\n' "${_key}" > "${TMP}/pinned.txt" ;;
+    *)
+      { [ -f "${_key}" ] && cat "${_key}" > "${TMP}/pinned.txt"; } 2>/dev/null \
+        || die "OMEGA_RELEASE_PUBLIC_KEY is not a key, and there is no readable file at that path; ${_wanted}"
+      ;;
+  esac
+  awk '{ gsub(/\\n/, "\n"); print }' "${TMP}/pinned.txt" \
+    | awk '/-----BEGIN PUBLIC KEY-----/ { on = 1 } on { print } /-----END PUBLIC KEY-----/ { if (on) exit }' > "${TMP}/pinned.pem"
+  # Every Ed25519 public key in PEM form starts with the same 16 characters and is 60 long; no other key type is.
+  _body="$(sed '/-----/d' "${TMP}/pinned.pem" | tr -d ' \t\r\n')"
+  case "${_body}" in MCowBQYDK2VwAyEA*) ;; *) _body="" ;; esac
+  [ "${#_body}" = 60 ] || die "OMEGA_RELEASE_PUBLIC_KEY does not hold an Ed25519 public key; ${_wanted}"
+}
+
+# verify_pinned_signature <file> <url>: the pinned key signed <file>, the exact bytes downloaded from <url>.
+verify_pinned_signature() {
+  DL_TO_FILE "$2.sig" "${TMP}/manifest.sig" || die "could not download signature $2.sig"
+  if [ "$(wc -c < "${TMP}/manifest.sig" | tr -d ' ')" != 64 ]; then
+    tr -d ' \t\r\n' < "${TMP}/manifest.sig" | openssl base64 -d -A > "${TMP}/manifest.sig.bin" 2>/dev/null || true
+    mv "${TMP}/manifest.sig.bin" "${TMP}/manifest.sig"
+  fi
+  openssl pkeyutl -verify -pubin -inkey "${TMP}/pinned.pem" -rawin -in "$1" -sigfile "${TMP}/manifest.sig" >/dev/null 2>&1 \
+    || die "Ed25519 signature verification failed for $2 — refusing to install"
+  ok "verified Ed25519 signature for $2"
+}
+if [ -n "${OMEGA_RELEASE_PUBLIC_KEY:-}" ]; then pinned_public_key; fi
+
 # ── 4. Fetch the manifest / SHA256SUMS.txt (channel head or pinned version) ───
+# The file is kept as downloaded: what is parsed here is what a signature check below reads, byte for byte.
 if [ "${INSTALL_SOURCE}" = "github" ]; then
   GH_PIN="${PIN_VERSION#v}"
   if [ -n "${GH_PIN}" ]; then
@@ -407,7 +450,9 @@ if [ "${INSTALL_SOURCE}" = "github" ]; then
   CHECKSUMS_URL="${GH_DOWNLOAD_BASE}/SHA256SUMS.txt"
   say "  release source: ${GITHUB_BASE_URL}/${GITHUB_REPO} (github releases)"
   say "  checksums: ${CHECKSUMS_URL}"
-  CHECKSUMS="$(DL_TO_STDOUT "${CHECKSUMS_URL}")" || die "could not download checksums ${CHECKSUMS_URL}"
+  SIGNED_URL="${CHECKSUMS_URL}"
+  DL_TO_FILE "${CHECKSUMS_URL}" "${TMP}/manifest.raw" || die "could not download checksums ${CHECKSUMS_URL}"
+  CHECKSUMS="$(cat "${TMP}/manifest.raw")"
   GH_MATCH="$(github_checksum_entry "${CHECKSUMS}" "${GH_PIN}")"
   [ -n "${GH_MATCH}" ] || die "SHA256SUMS.txt at ${CHECKSUMS_URL} has no matching omega-cli release asset"
   SHA256="$(printf '%s\n' "${GH_MATCH}" | awk -F '\t' '{print $1}')"
@@ -431,7 +476,9 @@ else
     MANIFEST_URL="${BASE_URL}/${CHANNEL}/latest.json"
   fi
   say "  manifest: ${MANIFEST_URL}"
-  MANIFEST="$(DL_TO_STDOUT "${MANIFEST_URL}")" || die "could not download manifest ${MANIFEST_URL}"
+  SIGNED_URL="${MANIFEST_URL}"
+  DL_TO_FILE "${MANIFEST_URL}" "${TMP}/manifest.raw" || die "could not download manifest ${MANIFEST_URL}"
+  MANIFEST="$(cat "${TMP}/manifest.raw")"
 
   VERSION="$(json_string_field "${MANIFEST}" version)"
   URL="$(json_string_field "${MANIFEST}" url)"
@@ -450,29 +497,13 @@ fi
 
 # ── 5. Download the tarball and verify its sha256 BEFORE touching the install ──
 # Note on checksum origin: SHA256SUMS.txt / latest.json is fetched over HTTPS from the release origin.
-# For out-of-band cryptographic verification, pass OMEGA_RELEASE_PUBLIC_KEY=<path-to-ed25519-pub.pem>
-# (verifies <manifest>.sig via openssl pkeyutl) or OMEGA_VERIFY_COSIGN=1 (verifies via cosign).
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/omega-install.XXXXXX")" || die "could not create temp dir"
-trap 'rm -rf "${TMP}" "${SWAP_TMP:-}"' EXIT
-trap 'exit 130' HUP INT TERM
+# For out-of-band cryptographic verification, set OMEGA_RELEASE_PUBLIC_KEY (pinned_public_key above; verifies
+# <manifest>.sig via openssl pkeyutl) or OMEGA_VERIFY_COSIGN=1 (verifies via cosign).
 if [ -n "${OMEGA_RELEASE_PUBLIC_KEY:-}" ]; then
-  command -v openssl >/dev/null 2>&1 || die "OMEGA_RELEASE_PUBLIC_KEY is set but openssl is not installed"
-  [ -f "${OMEGA_RELEASE_PUBLIC_KEY}" ] || die "OMEGA_RELEASE_PUBLIC_KEY file not found: ${OMEGA_RELEASE_PUBLIC_KEY}"
-  if [ "${INSTALL_SOURCE}" = "github" ]; then
-    SIG_TARGET_URL="${CHECKSUMS_URL}"
-    printf '%s' "${CHECKSUMS}" > "${TMP}/manifest.raw"
-  else
-    SIG_TARGET_URL="${MANIFEST_URL}"
-    printf '%s' "${MANIFEST}" > "${TMP}/manifest.raw"
-  fi
-  DL_TO_FILE "${SIG_TARGET_URL}.sig" "${TMP}/manifest.sig" || die "could not download signature ${SIG_TARGET_URL}.sig"
-  openssl pkeyutl -verify -pubin -inkey "${OMEGA_RELEASE_PUBLIC_KEY}" -rawin -in "${TMP}/manifest.raw" -sigfile "${TMP}/manifest.sig" >/dev/null 2>&1 \
-    || die "Ed25519 signature verification failed for ${SIG_TARGET_URL} — refusing to install"
-  ok "verified Ed25519 signature for ${SIG_TARGET_URL}"
+  verify_pinned_signature "${TMP}/manifest.raw" "${SIGNED_URL}"
 elif [ "${OMEGA_VERIFY_COSIGN:-0}" = "1" ]; then
   command -v cosign >/dev/null 2>&1 || die "OMEGA_VERIFY_COSIGN=1 is set but cosign is not installed"
-  SIG_TARGET_URL="${MANIFEST_URL:-${CHECKSUMS_URL}}"
-  if [ "${INSTALL_SOURCE}" = "github" ]; then printf '%s' "${CHECKSUMS}" > "${TMP}/manifest.raw"; else printf '%s' "${MANIFEST}" > "${TMP}/manifest.raw"; fi
+  SIG_TARGET_URL="${SIGNED_URL}"
   DL_TO_FILE "${SIG_TARGET_URL}.bundle" "${TMP}/manifest.bundle" || die "could not download cosign bundle ${SIG_TARGET_URL}.bundle"
   cosign verify-blob --bundle "${TMP}/manifest.bundle" \
     --certificate-oidc-issuer "${OMEGA_COSIGN_ISSUER:-https://token.actions.githubusercontent.com}" \
@@ -497,6 +528,7 @@ ok "verified sha256 ${WANT}"
 #   <install dir>/node_modules/.bin/omega     POSIX `exec node --` launcher for ../@omega/cli/omega-launch.cjs
 #   <install dir>/.omega-install-owner        the ownership receipt (five lines, install.sh's format)
 #   <install dir>/.omega-release-source       the release source and channel this copy came from
+#   <install dir>/.omega-daily-check          is the daily check for a newer version on or off
 #   <bin dir>/omega -> <install dir>/node_modules/.bin/omega, beside <bin dir>/.omega-install-link-owner
 mkdir -p "$(dirname "${INSTALL_DIR}")" "${BIN_DIR}"
 # Receipts name real paths: the update checks compare them with realpath (macOS /var is /private/var).
@@ -584,6 +616,37 @@ else
   die "Node.js was not found. omega requires Node.js ${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}+ to run. Install Node 22.18+ (e.g. nvm install 22 or https://nodejs.org) or use Homebrew (brew install future-agi/tap/omega) and retry."
 fi
 
+# The daily check (packages/cli/src/update/daily-check.ts) is on for a new copy. It stays off when the person said no
+# here or to the copy this one replaces, or set one of the switches against updates (auto-update.ts reads the same ones).
+# A version that does not have the check says nothing about it. It only keeps a no, for the version that comes after it.
+OLD_CHOICE="${INSTALL_DIR}/.omega-daily-check"
+if [ -f "${OLD_CHOICE}" ] && [ "$(sed -n '2p' "${OLD_CHOICE}")" = "off" ]; then DAILY_CHECK="off"; fi
+if grep -rq 'omega-daily-check-v1' "${PACKAGE}" 2>/dev/null; then
+  if [ "${DAILY_CHECK}" = "on" ]; then
+    # shellcheck disable=SC2016 # JavaScript, not shell
+    DAILY_CHECK="$(node -e '
+      const env = process.env;
+      const value = (name) => (env[name] ?? "").trim().toLowerCase();
+      const no = ["0", "false", "no", "off"];
+      const yes = ["1", "true", "yes", "on"];
+      let config = {};
+      try {
+        const home = env.OMEGA_HOME || require("node:path").join(require("node:os").homedir(), ".omega");
+        config = JSON.parse(require("node:fs").readFileSync(require("node:path").join(home, "config.json"), "utf8")) ?? {};
+      } catch {}
+      const auto = value("OMEGA_AUTO_UPDATE");
+      const off = value("OMEGA_NO_UPDATE_CHECK") !== "" || yes.includes(value("OMEGA_OFFLINE")) ||
+        (value("OMEGA_NO_AUTO_UPDATE") !== "" && !no.includes(value("OMEGA_NO_AUTO_UPDATE"))) ||
+        no.includes(auto) || (!yes.includes(auto) && config.autoUpdate === false);
+      console.log(off ? "off" : "on");
+    ' 2>/dev/null)" || DAILY_CHECK="off"
+  fi
+  printf 'omega-daily-check-v1\n%s\n' "${DAILY_CHECK}" > "${STAGE}/.omega-daily-check"
+else
+  if [ "${DAILY_CHECK}" = "off" ]; then printf 'omega-daily-check-v1\noff\n' > "${STAGE}/.omega-daily-check"; fi
+  DAILY_CHECK=""
+fi
+
 # Stage inside a non-predictable mktemp directory beside INSTALL_DIR so every rename is same-filesystem (atomic).
 SWAP_TMP="$(mktemp -d "${PARENT}/.omega-swap.XXXXXX")" || die "could not create staging dir in ${PARENT}"
 NEWDIR="${SWAP_TMP}/new"
@@ -609,6 +672,10 @@ printf 'omega-cli-link-owner-v1\nid=%s\ninstall=%s\ncommand=%s\ntarget=%s\n' \
   "${INSTALL_ID}" "${INSTALL_DIR}" "${LINK}" "${TARGET}" > "${LINK_OWNER}" || die "could not write ${LINK_OWNER}"
 
 ok "installed omega ${VERSION}: ${LINK} -> ${TARGET}"
+case "${DAILY_CHECK}" in
+  on)  say "  when a chat opens, omega asks ${RECORDED_BASE_URL} at most once a day for a newer version. Turn it off: omega update --daily-check off" ;;
+  off) say "  the daily check for a newer version is off. Turn it on: omega update --daily-check on" ;;
+esac
 case ":${PATH}:" in
   *":${BIN_DIR}:"*) ;;
   *)

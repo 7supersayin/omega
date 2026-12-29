@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile } from "../own-programs.js";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -50,7 +50,7 @@ export async function readGeminiCredential(options: {
   try {
     rawJson = await readFile(file, "utf8");
   } catch {
-    return { ok: false, reason: `No Gemini CLI credentials at ${file}. Run Gemini CLI to sign in, or use \`omega login google --oauth\`.` };
+    return { ok: false, reason: `No Gemini CLI credentials at ${file}. Run Gemini CLI to sign in, or use an API key: \`omega login google --api-key\`.` };
   }
   let parsed: Record<string, unknown>;
   try {
@@ -147,7 +147,8 @@ export async function readCodexCredential(options: {
   // own store. The account id is non-secret and is required as the chatgpt-account-id request header.
   const tokens = recordValue(parsed.tokens);
   const accessToken = nonEmptyString(tokens?.access_token);
-  if ((parsed.auth_mode === "chatgpt" || parsed.auth_mode === "chatgptAuthTokens") && accessToken !== undefined) {
+  // Earlier versions of Codex wrote no auth_mode; without an API key beside them, the tokens are those of the ChatGPT sign-in.
+  if ((parsed.auth_mode === undefined || parsed.auth_mode === null || parsed.auth_mode === "chatgpt" || parsed.auth_mode === "chatgptAuthTokens") && accessToken !== undefined) {
     const refreshToken = nonEmptyString(tokens?.refresh_token);
     const accountId = nonEmptyString(tokens?.account_id)?.trim()
       || parseChatGptAccountId(nonEmptyString(tokens?.id_token));
@@ -173,7 +174,7 @@ export async function readCodexCredential(options: {
     };
   }
 
-  return { ok: false, reason: "Codex auth.json has no usable API key or supported token." };
+  return { ok: false, reason: "The Codex login on this computer cannot be used. Sign in to Codex again, or connect another way." };
 }
 
 /** Read Claude Code's existing OAuth login, read-only. */
@@ -212,7 +213,7 @@ export async function readClaudeCodeCredential(options: {
     }
   }
   if (rawJson === undefined) {
-    return { ok: false, reason: `No Claude Code credentials at ${file} or the Claude Code Keychain item.` };
+    return { ok: false, reason: `No Claude Code credentials at ${file} or the Claude Code Keychain item. Sign in with \`claude auth login\`.` };
   }
 
   let parsed: Record<string, unknown>;

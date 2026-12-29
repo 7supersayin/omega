@@ -41,7 +41,7 @@ const SPEC = [
 const PROBES: unknown[] = ["", "Café Crème", "a b ".repeat(2_000), 42, null];
 const code = (reply: unknown) => String(reply).replace(/^```\w*\n|\n?```\s*$/g, "").trim();
 
-export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-4o-mini") {
+export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-6-luna") {
   let source = "(title) => title.toLowerCase().replace(/ /g, '-')";
   let proposed = source; // the coder's latest proposal, kept or not
   const evaluator = createQualityGatedEvaluator({
@@ -712,7 +712,7 @@ branches: desk-g1-0, desk-g2-1, desk-g2-2, main
 
 <details><summary>Source</summary>
 
-Fork, verify in the child worktree, drop, commit (`packages/core/src/git-branch-store.ts:102-163`). The child's genome includes every added trait (`packages/core/src/evolutionary-branch-population.ts:160-166`).
+Fork, verify in the child worktree, drop, commit (`packages/core/src/git-branch-store.ts:102-165`). The child's genome includes every added trait (`packages/core/src/evolutionary-branch-population.ts:160-166`).
 
 </details>
 
@@ -725,7 +725,7 @@ The model pool, the capability plane, the capability registry and the improvemen
 export async function main() {
   let seed = 3;
   const pool = createEvolutionaryModelPool( // (1)
-    ["openai:gpt-4o-mini", "anthropic:claude-sonnet-4-6", "groq:openai/gpt-oss-120b"],
+    ["openai:gpt-6-luna", "anthropic:claude-sonnet-4-6", "groq:openai/gpt-oss-120b"],
     { rng: () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32 }
   );
   const token = randomBytes(32).toString("hex"); // (2)
@@ -795,16 +795,16 @@ export async function main() {
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/gaps/gap-evolve/fleet.ts -->
 ```text
 anthropic:claude-sonnet-4-6    fitness 0.77, trials 3, odds 0.49
-openai:gpt-4o-mini             fitness 0.50, trials 0, odds 0.34
+openai:gpt-6-luna              fitness 0.50, trials 0, odds 0.34
 groq:openai/gpt-oss-120b       fitness 0.21, trials 3, odds 0.17
-node-b picks: openai:gpt-4o-mini
+node-b picks: openai:gpt-6-luna
 node-b recalls: json-repair
 node-a gets csv-parser v2, published by node-b
 ledger: tool, 1 change, net 0.4
 offline node: select() -> undefined, rankings -> 0
 ```
 
-Node B picks `openai:gpt-4o-mini`, a model with no trials: selection is proportional to fitness with a 0.15 floor spread over every model, so an untried model keeps a chance. The registry returns the higher-fitness `csv-parser` whichever node published it.
+Node B picks `openai:gpt-6-luna`, a model with no trials: selection is proportional to fitness with a 0.15 floor spread over every model, so an untried model keeps a chance. The registry returns the higher-fitness `csv-parser` whichever node published it.
 
 <details><summary>Source</summary>
 
@@ -862,7 +862,7 @@ const PHONE = {
   maxTurns: 2, latencyBudgetMs: 600, asrWerTolerance: 0.2, traits: []
 };
 
-export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-4o-mini") {
+export async function main(model = process.env.OMEGA_LIVE_MODEL ?? "openai:gpt-6-luna") {
   const providers = [createProviderFromModel(model)];
   const mind = createLocalUnifiedMind(mkdtempSync(join(tmpdir(), "mind-"))); // (3)
 
@@ -1048,7 +1048,7 @@ A source-path firewall decides which `rsi/` files a self-edit of Omega's source 
 
 <details><summary>Source</summary>
 
-The deny list, the default-deny directory rule and its editable list (`rsi/components/source-path-firewall.mjs:17-89`, `rsi/components/source-path-firewall.mjs:132-164`). The paths judged are the patch as git parses it and the files the candidate commit changes (`rsi/components/source-touched-paths.mjs:87-105`, `rsi/components/source-touched-paths.mjs:120-128`). The classifier and its amendment and outside-root classes (`rsi/runtime/rsi-git-matrix.mjs:834-890`), used when a change is proposed (`rsi/runtime/rsi-git-matrix.mjs:2140`, `rsi/runtime/rsi-git-matrix.mjs:2190`). A passing dry run is submitted again through the whole gate (`rsi/runtime/omega-org/matrix-member-tools.mjs:320`). Autopilot selection (`rsi/components/matrix-autopilot.mjs:219-228`) and the promote gate (`rsi/runtime/rsi-git-matrix.mjs:2504-2506`, `rsi/runtime/rsi-git-matrix.mjs:2414-2421`) check again. The CI step (`.github/workflows/ci.yml:98-99`) checks the Node floor and runs `scripts/check-rsi-firewall.mjs`. The grading process and the commit it runs from: `rsi/runtime/grading-service.mjs:74-97`, `rsi/runtime/omega-org/grading-client.mjs:134-156`; the canaries pin it to the champion commit, have the runner record its answers and mark the lane so the runner refuses the freeze opt-out (`rsi/runtime/rsi-git-matrix.mjs:1360-1370`); with the opt-out in the gate's own environment no canary runs (`rsi/runtime/rsi-git-matrix.mjs:1374-1378`). Before a lane the gate records the data files' checksums (`rsi/runtime/rsi-git-matrix.mjs:1502`, `rsi/runtime/rsi-git-matrix.mjs:1839`). It grades each canary lane's recorded answers itself (`rsi/runtime/rsi-git-matrix.mjs:1525-1528`, `rsi/runtime/rsi-git-matrix.mjs:1897`), with reference data built from the pinned commit's files (`rsi/runtime/gate-grading.mjs:158-164`) and SWE-bench and Terminal-Bench answers graded from the pinned commit's files (`rsi/runtime/gate-harness-grading.mjs:96-130`), and holds the candidate when a data file changed or the runner's rows disagree (`rsi/runtime/rsi-git-matrix.mjs:2065-2072`). The contract check runs each candidate module in a child process and evaluates the clauses itself (`rsi/components/source-contract-registry.mjs:223-248`). The governance ledger's uncleared violations, refusals, selection filter and lineage flags (`rsi/components/policy-governance.mjs:132-221`), and the operator's signed clear and its commands (`rsi/components/policy-governance.mjs:60-122`, `rsi/components/policy-governance-operator.mjs:88-152`), which refuse a key that is not encrypted and a fleet or runner host (`rsi/components/policy-governance-operator.mjs:43-85`); the passphrase dropped first by the controller, the fleet and the substrate (`rsi/components/policy-governance-secrets.mjs:13-15`, `rsi/runtime/omega-matrix.mjs:12`, `rsi/runtime/omega-fleet.mjs:18`, `rsi/runtime/rsi-git-matrix.mjs:6`) and again before the fleet, its runners and the canaries start (`rsi/components/policy-governance.mjs:320-339`, `rsi/runtime/omega-fleet.mjs:1313`, `rsi/runtime/rsi-git-matrix.mjs:3317`); the promote gate's checks of the challenger and of the genome a proposal records (`rsi/runtime/rsi-git-matrix.mjs:2555-2559`, `rsi/runtime/rsi-git-matrix.mjs:2426-2429`, `rsi/components/policy-governance.mjs:228-257`, `rsi/runtime/rsi-git-matrix.mjs:2170`), the controller's check before a canary (`rsi/runtime/rsi-git-matrix.mjs:2442-2449`, `rsi/runtime/omega-matrix.mjs:1377-1406`) and the population the gate carries (`rsi/runtime/rsi-git-matrix.mjs:2598-2620`); the evolution cycle (`rsi/runtime/rsi-git-matrix.mjs:2901-2909`) and the controller's crossover (`rsi/runtime/omega-matrix.mjs:1870-1875`); the fleet's bindings (`rsi/runtime/rsi-git-matrix.mjs:705-754`, `rsi/runtime/omega-fleet.mjs:66-74`, `rsi/runtime/omega-fleet.mjs:575`, `rsi/runtime/omega-fleet.mjs:746`). The canary's profile and benchmarks (`rsi/components/source-canary-policy.mjs:195-250`), judged on the recorded paths plus git's view, with each override recorded (`rsi/runtime/rsi-git-matrix.mjs:1968-1987`, `rsi/components/policy-governance.mjs:301-313`). The fleet's `scale.json` read and the runners' self-rewrite value (`rsi/runtime/omega-fleet.mjs:147-150`, `rsi/runtime/omega-fleet.mjs:684`, `rsi/components/policy-governance.mjs:260-294`, `rsi/components/policy-governance.mjs:316-318`), and the launcher's (`rsi/runtime/omega-matrix.mjs:1151-1157`).
+The deny list, the default-deny directory rule and its editable list (`rsi/components/source-path-firewall.mjs:17-89`, `rsi/components/source-path-firewall.mjs:132-164`). The paths judged are the patch as git parses it and the files the candidate commit changes (`rsi/components/source-touched-paths.mjs:87-105`, `rsi/components/source-touched-paths.mjs:120-128`). The classifier and its amendment and outside-root classes (`rsi/runtime/rsi-git-matrix.mjs:834-890`), used when a change is proposed (`rsi/runtime/rsi-git-matrix.mjs:2140`, `rsi/runtime/rsi-git-matrix.mjs:2190`). A passing dry run is submitted again through the whole gate (`rsi/runtime/omega-org/matrix-member-tools.mjs:320`). Autopilot selection (`rsi/components/matrix-autopilot.mjs:219-228`) and the promote gate (`rsi/runtime/rsi-git-matrix.mjs:2504-2506`, `rsi/runtime/rsi-git-matrix.mjs:2414-2421`) check again. The CI step (`.github/workflows/ci.yml:389-390`) checks the Node floor and runs `scripts/check-rsi-firewall.mjs`. The grading process and the commit it runs from: `rsi/runtime/grading-service.mjs:74-97`, `rsi/runtime/omega-org/grading-client.mjs:134-156`; the canaries pin it to the champion commit, have the runner record its answers and mark the lane so the runner refuses the freeze opt-out (`rsi/runtime/rsi-git-matrix.mjs:1360-1370`); with the opt-out in the gate's own environment no canary runs (`rsi/runtime/rsi-git-matrix.mjs:1374-1378`). Before a lane the gate records the data files' checksums (`rsi/runtime/rsi-git-matrix.mjs:1502`, `rsi/runtime/rsi-git-matrix.mjs:1839`). It grades each canary lane's recorded answers itself (`rsi/runtime/rsi-git-matrix.mjs:1525-1528`, `rsi/runtime/rsi-git-matrix.mjs:1897`), with reference data built from the pinned commit's files (`rsi/runtime/gate-grading.mjs:158-164`) and SWE-bench and Terminal-Bench answers graded from the pinned commit's files (`rsi/runtime/gate-harness-grading.mjs:96-130`), and holds the candidate when a data file changed or the runner's rows disagree (`rsi/runtime/rsi-git-matrix.mjs:2065-2072`). The contract check runs each candidate module in a child process and evaluates the clauses itself (`rsi/components/source-contract-registry.mjs:223-248`). The governance ledger's uncleared violations, refusals, selection filter and lineage flags (`rsi/components/policy-governance.mjs:132-221`), and the operator's signed clear and its commands (`rsi/components/policy-governance.mjs:60-122`, `rsi/components/policy-governance-operator.mjs:88-152`), which refuse a key that is not encrypted and a fleet or runner host (`rsi/components/policy-governance-operator.mjs:43-85`); the passphrase dropped first by the controller, the fleet and the substrate (`rsi/components/policy-governance-secrets.mjs:13-15`, `rsi/runtime/omega-matrix.mjs:12`, `rsi/runtime/omega-fleet.mjs:18`, `rsi/runtime/rsi-git-matrix.mjs:6`) and again before the fleet, its runners and the canaries start (`rsi/components/policy-governance.mjs:320-339`, `rsi/runtime/omega-fleet.mjs:1313`, `rsi/runtime/rsi-git-matrix.mjs:3317`); the promote gate's checks of the challenger and of the genome a proposal records (`rsi/runtime/rsi-git-matrix.mjs:2555-2559`, `rsi/runtime/rsi-git-matrix.mjs:2426-2429`, `rsi/components/policy-governance.mjs:228-257`, `rsi/runtime/rsi-git-matrix.mjs:2170`), the controller's check before a canary (`rsi/runtime/rsi-git-matrix.mjs:2442-2449`, `rsi/runtime/omega-matrix.mjs:1377-1406`) and the population the gate carries (`rsi/runtime/rsi-git-matrix.mjs:2598-2620`); the evolution cycle (`rsi/runtime/rsi-git-matrix.mjs:2901-2909`) and the controller's crossover (`rsi/runtime/omega-matrix.mjs:1870-1875`); the fleet's bindings (`rsi/runtime/rsi-git-matrix.mjs:705-754`, `rsi/runtime/omega-fleet.mjs:66-74`, `rsi/runtime/omega-fleet.mjs:575`, `rsi/runtime/omega-fleet.mjs:746`). The canary's profile and benchmarks (`rsi/components/source-canary-policy.mjs:195-250`), judged on the recorded paths plus git's view, with each override recorded (`rsi/runtime/rsi-git-matrix.mjs:1968-1987`, `rsi/components/policy-governance.mjs:301-313`). The fleet's `scale.json` read and the runners' self-rewrite value (`rsi/runtime/omega-fleet.mjs:147-150`, `rsi/runtime/omega-fleet.mjs:684`, `rsi/components/policy-governance.mjs:260-294`, `rsi/components/policy-governance.mjs:316-318`), and the launcher's (`rsi/runtime/omega-matrix.mjs:1151-1157`).
 
 </details>
 
@@ -1071,7 +1071,7 @@ The deny list, the default-deny directory rule and its editable list (`rsi/compo
 
 <details><summary>Source</summary>
 
-`packages/core/src/recursive-source-improvement.ts:121-125`, `packages/core/src/recursive-source-improvement.ts:229-233`, `packages/core/src/recursive-source-improvement.ts:271-289`, `packages/core/src/quality-gated-evaluator.ts:208-256`, `packages/core/src/distributed-rsi.ts:142-177`, `packages/core/src/remote-model-pool.ts:54-64`, `packages/core/src/recombination.ts:65-87`, `packages/core/src/lineage-dag.ts:79-91`, `packages/core/src/git-branch-store.ts:125-150`, `packages/core/src/consciousness-schema.ts:64-83`, `packages/core/src/bayesian-population-improvement.ts:264-267`.
+`packages/core/src/recursive-source-improvement.ts:121-125`, `packages/core/src/recursive-source-improvement.ts:229-233`, `packages/core/src/recursive-source-improvement.ts:271-289`, `packages/core/src/quality-gated-evaluator.ts:208-256`, `packages/core/src/distributed-rsi.ts:142-177`, `packages/core/src/remote-model-pool.ts:54-64`, `packages/core/src/recombination.ts:65-87`, `packages/core/src/lineage-dag.ts:79-91`, `packages/core/src/git-branch-store.ts:127-152`, `packages/core/src/consciousness-schema.ts:64-83`, `packages/core/src/bayesian-population-improvement.ts:264-267`.
 
 </details>
 
@@ -1095,7 +1095,7 @@ The deny list, the default-deny directory rule and its editable list (`rsi/compo
 
 <details><summary>Source</summary>
 
-`packages/core/src/distributed-rsi.ts:71-74`, `packages/core/src/distributed-rsi.ts:144-147`, `packages/core/src/distributed-rsi.ts:163`, `packages/core/src/remote-model-pool.ts:27-33`, `packages/core/src/multi-goal-rsi.ts:335-337`, `packages/core/src/model-evolution.ts:150-166`, `packages/core/src/recursive-source-improvement.ts:215-227`, `packages/core/src/quality-gated-evaluator.ts:245-250`, `packages/core/src/git-branch-store.ts:103`, `packages/core/src/git-branch-store.ts:121`, `packages/core/src/evolutionary-branch-population.ts:160-166`, `packages/core/src/evolutionary-branch-population.ts:182-189`, `packages/core/src/consciousness-schema.ts:50-57`, `packages/core/src/remote-capability-plane.ts:87-90`, `packages/core/src/remote-capability-plane.ts:313-319`, `packages/core/src/remote-capability-registry.ts:78-83`, `packages/core/src/remote-capability-registry.ts:289-295`, `packages/core/src/rsi-goal-runtime.ts:86-99`.
+`packages/core/src/distributed-rsi.ts:71-74`, `packages/core/src/distributed-rsi.ts:144-147`, `packages/core/src/distributed-rsi.ts:163`, `packages/core/src/remote-model-pool.ts:27-33`, `packages/core/src/multi-goal-rsi.ts:335-337`, `packages/core/src/model-evolution.ts:150-166`, `packages/core/src/recursive-source-improvement.ts:215-227`, `packages/core/src/quality-gated-evaluator.ts:245-250`, `packages/core/src/git-branch-store.ts:103`, `packages/core/src/git-branch-store.ts:123`, `packages/core/src/evolutionary-branch-population.ts:160-166`, `packages/core/src/evolutionary-branch-population.ts:182-189`, `packages/core/src/consciousness-schema.ts:50-57`, `packages/core/src/remote-capability-plane.ts:87-90`, `packages/core/src/remote-capability-plane.ts:313-319`, `packages/core/src/remote-capability-registry.ts:78-83`, `packages/core/src/remote-capability-registry.ts:289-295`, `packages/core/src/rsi-goal-runtime.ts:86-99`.
 
 </details>
 

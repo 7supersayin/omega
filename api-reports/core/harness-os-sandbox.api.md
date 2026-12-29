@@ -80,6 +80,7 @@ export function assertValidPort(port: unknown, onInvalid: (message: string) => E
 export interface CollectArtifactsOptions {
     readonly label?: string;
     readonly maxFiles?: number;
+    readonly onWorkspaceTree?: (tree: SandboxWorkspaceTree) => void;
     readonly rejectSymlinks?: boolean;
 }
 
@@ -285,12 +286,21 @@ export interface ReadinessProbe {
     readonly healthPath?: string;
     // (undocumented)
     readonly host: string;
+    readonly onProgress?: (progress: ReadinessProgress) => void;
     // (undocumented)
     readonly port: number;
     // (undocumented)
     readonly protocol: "tcp" | "http";
     // (undocumented)
     readonly timeoutMs: number;
+}
+
+// @public
+export interface ReadinessProgress {
+    // (undocumented)
+    readonly elapsedMs: number;
+    // (undocumented)
+    readonly remainingMs: number;
 }
 
 // @public
@@ -661,6 +671,13 @@ export interface SandboxWorkspaceCleanupRecoverer {
 }
 
 // @public
+export interface SandboxWorkspaceLeftOut {
+    // (undocumented)
+    readonly path: string;
+    readonly target?: string;
+}
+
+// @public
 export interface SandboxWorkspacePauser {
     // (undocumented)
     pause(workspace: SandboxWorkspace): Promise<void>;
@@ -673,11 +690,22 @@ export interface SandboxWorkspacePauser {
 // @public
 export interface SandboxWorkspaceSpec {
     readonly baseDir?: string;
+    readonly directoryModes?: Readonly<Record<string, number>>;
     readonly fileModes?: Readonly<Record<string, number>>;
     readonly files?: Readonly<Record<string, string | Uint8Array>>;
     readonly label?: string;
+    readonly links?: Readonly<Record<string, string>>;
+    readonly modifiedTimes?: Readonly<Record<string, number>>;
     readonly ownershipScope?: string;
     readonly prefix?: string;
+}
+
+// @public
+export interface SandboxWorkspaceTree {
+    readonly directoryModes: Readonly<Record<string, number>>;
+    readonly leftOut?: readonly SandboxWorkspaceLeftOut[];
+    readonly links?: Readonly<Record<string, string>>;
+    readonly modifiedTimes?: Readonly<Record<string, number>>;
 }
 
 // @public
@@ -742,6 +770,26 @@ export interface ServiceRecord {
     // (undocumented)
     readonly workspaceId: string;
 }
+
+// @public
+export interface ServiceStartupProgress {
+    // (undocumented)
+    readonly detail?: string;
+    // (undocumented)
+    readonly elapsedMs: number;
+    // (undocumented)
+    readonly port?: number;
+    readonly remainingMs: number;
+    // (undocumented)
+    readonly serviceId: string;
+    // (undocumented)
+    readonly stage: ServiceStartupStage;
+    // (undocumented)
+    readonly timeoutMs: number;
+}
+
+// @public
+export type ServiceStartupStage = "pulling_image" | "starting" | "waiting_for_port" | "waiting_for_health" | "ready" | "timed_out";
 
 // @public
 export type ServiceStatus = "starting" | "running" | "exited" | "killed";
@@ -824,6 +872,7 @@ export interface StartServiceInput {
     readonly healthPath?: string;
     readonly id: string;
     readonly maxLogBytes?: number;
+    readonly onProgress?: (progress: ServiceStartupProgress) => void;
     readonly ports: readonly ServicePortSpec[];
     readonly readinessTimeoutMs?: number;
 }

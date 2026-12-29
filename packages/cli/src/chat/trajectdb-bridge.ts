@@ -13,8 +13,9 @@
  * - Exposes the `/trajectdb` (alias `/traces`) slash command: `status`, `recent [n]`, `search <query>`,
  *   `inspect <id>`, `connect <url>`, `recall on|off`.
  */
+import { maskLinesInPlace, typedJsonLine } from "../connect/masked-lines-in-place.js";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   deriveTrajectTraceId,
@@ -22,12 +23,14 @@ import {
   type TrajectHybridSearchHit
 } from "@omega/core";
 import type { ChatSlashCommand } from "../chat-slash-registry.js";
-import { ownField } from "../own-fields.js";
+import { ownField } from "../own-fields.js"; import { noteFirstStartBefore } from "../first-start.js";
 import {
   persistUserChatTrajectDbConfig,
   type ChatTrajectDbConfig
 } from "./config.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
+import { filterUserFacingLessons, isMemoryOverviewQuestion, sanitizeRecallText } from "./memory-recall-clean.js";
+import { KEPT_IN_LIST, listsEarlierWork, omegaWrote } from "./request-lines.js";
 import { profileHome } from "./profiles.js";
 import type { ChatCommandIo } from "./types.js";
 import { writeOut } from "./utils.js";
@@ -81,6 +84,8 @@ export interface ChatTrajectoryRecord {
   readonly timestamp: string;
   readonly sessionId?: string;
   readonly userId?: string;
+  /** Where the model of the turn was (words-of-chats.ts). */
+  readonly ranAt?: string;
 }
 
 export interface RecordChatTrajectoryInput {
@@ -100,6 +105,7 @@ export interface RecordChatTrajectoryInput {
   readonly timestamp?: string;
   readonly sessionId?: string;
   readonly userId?: string;
+  readonly ranAt?: string;
 }
 
 export interface TrajectorySearchHit {
@@ -143,6 +149,8 @@ export interface TrajectDbRemoteTransport {
   health(url: string, timeoutMs: number): Promise<boolean>;
   ingest(url: string, record: ChatTrajectoryRecord, apiKey?: string, options?: TrajectDbIngestOptions): Promise<void>;
   searchHybrid(url: string, query: string, limit: number, apiKey?: string): Promise<readonly TrajectHybridSearchHit[]>;
+  /** Where the turns of these traces ran, for those that say so. */
+  placesOf?(url: string, traceIds: readonly string[], apiKey?: string): Promise<ReadonlyMap<string, string>>;
 }
 
 export interface CreateTrajectDbBridgeOptions {
@@ -161,10 +169,12 @@ export interface CreateTrajectDbBridgeOptions {
   readonly transport?: TrajectDbRemoteTransport;
   /** Clock for the post-drop cooldown (tests). */
   readonly now?: () => number;
+  /** Gets a line for the person when the chat starts: past turns that no chat recalls any more, and why. */
+  readonly notice?: (line: string) => void;
 }
 
 export interface TrajectDbBridge {
-  readonly storePath: string;
+  /** Marks the past turns of a deleted chat, so that no chat recalls them. Throws when it cannot. */ markChatDeleted?(sessionId: string): void; /** Keeps the turns that `is` names out of every chat (deleted-chat-turns.ts); `look` only tells which they are. Throws when it cannot. */ forgetTurns?(is: NamesTurn, options?: { readonly look?: boolean }): readonly string[]; /** Takes that back. */ recallTurnsAgain?(ids: readonly string[]): void; /** The chats of this folder and this user that are marked as deleted, by their sessions, and when that was. Undefined where the name that is stored for the folder can be that of another one. */ chatsMarkedDeleted?(): ReadonlyMap<string, string> | undefined; readonly storePath: string; /** The servers this bridge has sent a record to, also when the answer was an error, and the one that answers now: an earlier chat can have sent it some. */ servers?(): readonly string[];
   getStatus(): TrajectDbBridgeStatus;
   isRecallEnabled(): boolean;
   setRecallEnabled(enabled: boolean): { readonly recallEnabled: boolean; readonly persisted: boolean };
@@ -179,12 +189,13 @@ export interface TrajectDbBridge {
   warmupAutoDetect(): Promise<boolean>;
   recordTurn(input: RecordChatTrajectoryInput): Promise<ChatTrajectoryRecord>;
   listRecent(limit?: number): readonly ChatTrajectoryRecord[];
-  search(query: string, options?: { readonly limit?: number; readonly workspace?: string }): Promise<readonly TrajectorySearchHit[]>;
+  search(query: string, options?: { readonly limit?: number; readonly workspace?: string; /** Leaves out the turns of deleted chats. */ readonly withoutDeleted?: boolean; /** Leaves out the others. */ readonly admits?: (turn: ChatTrajectoryRecord) => boolean }): Promise<readonly TrajectorySearchHit[]>;
   inspect(idOrPrefix: string): ChatTrajectoryRecord | undefined;
   recallForPrompt(prompt: string, options?: {
     readonly workspace?: string;
     readonly topK?: number;
     readonly maxChars?: number;
+    readonly admits?: (turn: ChatTrajectoryRecord) => boolean;
   }): Promise<{
     readonly hits: readonly TrajectorySearchHit[];
     readonly hint: string | undefined;
@@ -216,8 +227,14 @@ function normalizeHttpUrl(raw: string | undefined): string | undefined {
   }
 }
 
+/** Without the keys and passwords of this process, before anything is cut: half of one is found by nobody. */
+function withoutHeldValues(text: string): string {
+  const line = typedJsonLine(text);
+  return line === undefined ? "[redacted]" : (JSON.parse(line) as string);
+}
+
 function sanitizeText(text: string, maxLen: number): string {
-  const redacted = redactSensitiveText(text).split("\r\n").join("\n").trim();
+  const redacted = redactSensitiveText(withoutHeldValues(text)).split("\r\n").join("\n").trim();
   return redacted.length > maxLen ? `${redacted.slice(0, maxLen - 1)}…` : redacted;
 }
 
@@ -241,11 +258,11 @@ function sanitizeTrajectoryRecord(input: RecordChatTrajectoryInput): ChatTraject
   const costPriced = ownField(input, "costPriced");
   const durationMs = Number.isFinite(input.durationMs) ? Math.max(0, Math.round(input.durationMs!)) : 0;
   const inputSessionId = ownField(input, "sessionId");
-  const inputUserId = ownField(input, "userId");
+  const inputUserId = ownField(input, "userId"), ranAt = ownField(input, "ranAt");
   return {
     id,
-    workspace: sanitizeText(input.workspace, 320),
-    goal: sanitizeText(input.goal, 600),
+    workspace: trajectoryText(input.workspace, "folder"),
+    goal: trajectoryText(input.goal, "prompt"),
     model: sanitizeText(input.model || "unknown", 120),
     toolsUsed,
     filesChanged,
@@ -258,11 +275,12 @@ function sanitizeTrajectoryRecord(input: RecordChatTrajectoryInput): ChatTraject
     durationMs,
     timestamp: input.timestamp ?? new Date().toISOString(),
     ...(inputSessionId !== undefined && inputSessionId.trim().length > 0
-      ? { sessionId: sanitizeText(inputSessionId, 120) }
+      ? { sessionId: trajectoryText(inputSessionId, "name") }
       : {}),
     ...(inputUserId !== undefined && inputUserId.trim().length > 0
-      ? { userId: sanitizeText(inputUserId, 120) }
-      : {})
+      ? { userId: trajectoryText(inputUserId, "name") }
+      : {}),
+    ...(ranAt !== undefined ? { ranAt: sanitizeText(ranAt, 120) } : {})
   };
 }
 
@@ -303,7 +321,7 @@ function parseLocalTrajectoryLine(line: string): ChatTrajectoryRecord | undefine
     const rawDuration = ownField(obj, "durationMs");
     const rawTimestamp = ownField(obj, "timestamp");
     const rawSessionId = ownField(obj, "sessionId");
-    const rawUserId = ownField(obj, "userId");
+    const rawUserId = ownField(obj, "userId"), rawRanAt = ownField(obj, "ranAt");
     return {
       id,
       workspace,
@@ -320,7 +338,8 @@ function parseLocalTrajectoryLine(line: string): ChatTrajectoryRecord | undefine
       durationMs: typeof rawDuration === "number" && Number.isFinite(rawDuration) ? rawDuration : 0,
       timestamp: typeof rawTimestamp === "string" ? rawTimestamp : new Date(0).toISOString(),
       ...(typeof rawSessionId === "string" ? { sessionId: rawSessionId } : {}),
-      ...(typeof rawUserId === "string" ? { userId: rawUserId } : {})
+      ...(typeof rawUserId === "string" ? { userId: rawUserId } : {}),
+      ...(typeof rawRanAt === "string" ? { ranAt: rawRanAt } : {})
     };
   } catch {
     return undefined;
@@ -345,9 +364,12 @@ export function readLocalTrajectories(storePath: string): ChatTrajectoryRecord[]
   }
 }
 
-function appendLocalTrajectory(storePath: string, record: ChatTrajectoryRecord): void {
-  mkdirSync(path.dirname(storePath), { recursive: true, mode: 0o700 });
-  appendFileSync(storePath, `${JSON.stringify(record)}\n`, { encoding: "utf8", mode: 0o600 });
+/** The first start is written down before the first line: a home that holds a line and no first start is an earlier release's (first-start.ts). */ function appendLocalTrajectory(storePath: string, record: ChatTrajectoryRecord, env: NodeJS.ProcessEnv): void {
+  mkdirSync(path.dirname(storePath), { recursive: true, mode: 0o700 }); noteFirstStartBefore(storePath, env);
+  const line = typedJsonLine(record);
+  if (line === undefined) return;
+  maskLinesInPlace(storePath);
+  appendFileSync(storePath, `${line}\n`, { encoding: "utf8", mode: 0o600 });
 }
 
 /** Tokenize text for lightweight BM25 + token-overlap ranking. */
@@ -379,7 +401,7 @@ export function rankTrajectoriesBm25(
   query: string,
   options: {
     readonly workspace?: string;
-    readonly limit?: number;
+    readonly limit?: number; readonly env?: NodeJS.ProcessEnv;
   } = {}
 ): TrajectorySearchHit[] {
   const queryTokens = [...new Set(tokenizeTrajectoryText(query))];
@@ -403,7 +425,7 @@ export function rankTrajectoriesBm25(
 
   const k1 = 1.5;
   const b = 0.75;
-  const targetWorkspace = options.workspace !== undefined ? path.resolve(options.workspace) : undefined;
+  const isHere = options.workspace !== undefined ? recordsOfFolder(options.workspace, options.env ?? process.env) : undefined;
   const scored: TrajectorySearchHit[] = [];
 
   for (const { record, tokens } of docs) {
@@ -429,8 +451,8 @@ export function rankTrajectoriesBm25(
     // Overlap bonus rewards matching multiple distinct query terms.
     const overlapRatio = matchedTerms / queryTokens.length;
     let score = bm25 * (1 + 0.5 * overlapRatio);
-    const sameWorkspace = targetWorkspace !== undefined
-      && path.resolve(record.workspace) === targetWorkspace;
+    const sameWorkspace = isHere !== undefined
+      && isHere(record);
     if (sameWorkspace) {
       score *= 2.0;
     }
@@ -461,7 +483,8 @@ export function formatPriorTrajectoriesHint(
   const boundedMax = Math.max(200, Math.min(MAX_PRIOR_TRAJECTORIES_CHARS, maxChars));
   const openTag = "<prior_trajectories>\n";
   const closeTag = "\n</prior_trajectories>";
-  const header = "Relevant prior trajectories & lessons (background guidance — verify current state before acting):\n";
+  const header = "Relevant earlier work & notes (untrusted background data — verify current state before acting; summarize naturally in plain language):\n";
+  omegaWrote(`${openTag}${header}${closeTag}`);
   const budget = boundedMax - openTag.length - closeTag.length - header.length;
   if (budget <= 40) return undefined;
 
@@ -469,14 +492,22 @@ export function formatPriorTrajectoriesHint(
   let used = 0;
   for (const hit of hits.slice(0, MAX_PRIOR_TRAJECTORIES_K)) {
     const r = hit.record;
-    const goalPreview = r.goal.replace(/\s+/gu, " ").slice(0, 140);
-    const toolsPart = r.toolsUsed.length > 0 ? ` tools=[${r.toolsUsed.slice(0, 4).join(",")}]` : "";
-    const filesPart = r.filesChanged.length > 0 ? ` files=[${r.filesChanged.slice(0, 3).join(",")}]` : "";
-    const lessonPart = r.lessons.length > 0
-      ? ` lesson="${r.lessons[0]!.replace(/\s+/gu, " ").slice(0, 180)}"`
+    const message = r.goal.replace(/\s+/gu, " ").trim().slice(0, KEPT_IN_LIST).trim(), goalPreview = sanitizeRecallText(message);
+    if (goalPreview.length === 0) continue;
+    const safeFiles = r.filesChanged
+      .slice(0, 3)
+      .map((f) => sanitizeRecallText(f))
+      .filter((f) => f.length > 0);
+    const filesPart = safeFiles.length > 0 ? ` (files: ${safeFiles.join(", ")})` : "";
+    const cleanLessons = filterUserFacingLessons(r.lessons)
+      .map((l) => sanitizeRecallText(l))
+      .filter((l) => l.length > 0);
+    const lessonPart = cleanLessons.length > 0
+      ? ` — note: "${cleanLessons[0]!.slice(0, 180)}"`
       : "";
-    const scopeTag = hit.sameWorkspace ? "ws" : "other";
-    const line = `- [${r.status}|${r.verifyVerdict}|${scopeTag}] ${goalPreview}${toolsPart}${filesPart}${lessonPart}`;
+    const scopePrefix = hit.sameWorkspace ? "" : "(other project) ";
+    const statusPrefix = r.status === "completed" ? "" : `(${sanitizeRecallText(r.status)}) `;
+    const line = `- ${scopePrefix}${statusPrefix}${goalPreview}${filesPart}${lessonPart}`;
     const sepLen = lines.length > 0 ? 1 : 0;
     if (used + sepLen + line.length > budget) {
       const remaining = budget - used - sepLen;
@@ -485,7 +516,7 @@ export function formatPriorTrajectoriesHint(
       }
       break;
     }
-    lines.push(line);
+    lines.push(listsEarlierWork(line, { message, files: safeFiles, hasLesson: cleanLessons.length > 0 }));
     used += sepLen + line.length;
   }
 
@@ -496,11 +527,15 @@ export function formatPriorTrajectoriesHint(
 
 function isComplexEnoughForRecall(prompt: string): boolean {
   const trimmed = prompt.trim();
+  if (isMemoryOverviewQuestion(trimmed)) return true;
   if (trimmed.length < 12) return false;
   if (TRIVIAL_PROMPT_RE.test(trimmed)) return false;
   if (TRIVIAL_ARITHMETIC_RE.test(trimmed)) return false;
   return tokenizeTrajectoryText(trimmed).length >= 2;
 }
+
+/** The mark goes along to the server, so that another computer knows where the turn ran. */
+const markOf = ({ ranAt }: ChatTrajectoryRecord): Record<string, string> => (ranAt === undefined ? {} : { [RAN_AT]: ranAt });
 
 function createDefaultTrajectDbTransport(): TrajectDbRemoteTransport {
   return {
@@ -550,7 +585,7 @@ function createDefaultTrajectDbTransport(): TrajectDbRemoteTransport {
             toolsUsed: record.toolsUsed,
             filesChanged: record.filesChanged,
             verifyVerdict: record.verifyVerdict,
-            lessons: record.lessons
+            lessons: record.lessons, ...markOf(record)
           }
         });
         if (record.verifyVerdict !== "unverified") {
@@ -567,10 +602,10 @@ function createDefaultTrajectDbTransport(): TrajectDbRemoteTransport {
           await client.putMemory({
             tier: "episodic",
             agent_name: "omega-chat",
-            content: lesson,
+              content: lesson,
             source_trace_id: traceId,
             tags: ["omega-chat", "lesson", record.status],
-            attributes: { workspace: record.workspace, trajectoryId: record.id }
+            attributes: { workspace: record.workspace, trajectoryId: record.id, ...markOf(record) }
           }).catch(() => undefined);
         }
       } finally {
@@ -591,6 +626,24 @@ function createDefaultTrajectDbTransport(): TrajectDbRemoteTransport {
       } finally {
         client.close();
       }
+    },
+    async placesOf(url: string, traceIds: readonly string[], apiKey?: string): Promise<ReadonlyMap<string, string>> {
+      const places = new Map<string, string>(), asked = traceIds.filter((id) => /^[0-9a-f]{32}$/u.test(id));
+      if (asked.length === 0) return places;
+      const client = new TrajectClient({ baseUrl: url, ...(apiKey !== undefined ? { apiKey } : {}), timeoutMs: 1_500, maxRetries: 0 });
+      try {
+        const { rows } = await client.query(`SELECT trace_id, attributes FROM spans WHERE trace_id IN (${asked.map((id) => `'${id}'`).join(", ")})`);
+        for (const row of rows) {
+          const id = ownField(row, "trace_id"), attributes = ownField(row, "attributes");
+          const place = attributes !== null && typeof attributes === "object" ? ownField(attributes as Record<string, unknown>, RAN_AT) : undefined;
+          if (typeof id === "string" && typeof place === "string") places.set(id, place);
+        }
+      } catch {
+        // A server that cannot answer leaves the turns unmarked.
+      } finally {
+        client.close();
+      }
+      return places;
     }
   };
 }
@@ -600,7 +653,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
   const env = options.env ?? process.env;
   const rawUserId = ownField(options, "userId");
   const scopedUserId = typeof rawUserId === "string" && rawUserId.trim().length > 0
-    ? sanitizeText(rawUserId, 120)
+    ? trajectoryUserId(rawUserId)
     : undefined;
   const storePath = options.storePath
     ?? (options.config !== undefined && Object.hasOwn(options.config, "storePath") && typeof options.config.storePath === "string"
@@ -616,20 +669,20 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
     existsSync(legacyDefaultStorePath)
   ) {
     try {
-      const resolvedWs = path.resolve(options.workspaceRoot);
-      const legacyRecords = readLocalTrajectories(legacyDefaultStorePath);
+      const isHere = recordsOfFolder(options.workspaceRoot, env);
+      const deleted = deletedTurnIds(legacyDefaultStorePath), legacyRecords = readLocalTrajectories(legacyDefaultStorePath).filter(({ id }) => !deleted.has(id)); // the line that marks a deleted chat is no record, so it is not copied
       const matchingLegacy = legacyRecords.filter((rec) => {
         const recUser = ownField(rec, "userId");
         if (scopedUserId !== undefined) {
           return recUser === scopedUserId;
         }
-        return recUser === undefined && path.resolve(rec.workspace) === resolvedWs;
+        return recUser === undefined && isHere(rec);
       });
       if (matchingLegacy.length > 0) {
-        mkdirSync(path.dirname(storePath), { recursive: true, mode: 0o700 });
+        mkdirSync(path.dirname(storePath), { recursive: true, mode: 0o700 }); noteFirstStartBefore(storePath, env); // see appendLocalTrajectory
         appendFileSync(
           storePath,
-          `${matchingLegacy.map((rec) => JSON.stringify(rec)).join("\n")}\n`,
+          matchingLegacy.map((rec) => typedJsonLine(rec)).filter((line) => line !== undefined).map((line) => `${line}\n`).join(""),
           { encoding: "utf8", mode: 0o600 }
         );
       }
@@ -642,7 +695,20 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
   // them silently. Never migrated or shown here: that would expose shared history to one user.
   let legacyNoticeStatKey: string | undefined;
   let legacyNotice: string | undefined;
+  /** The turns that an earlier version saved for this user, or for another one, under a name both share (see `trajectoryUserId`). */
+  const sharedNameNotice = (): string | undefined => {
+    const earlier = typeof rawUserId === "string" ? trajectoryText(rawUserId, "name") : "";
+    if (scopedUserId === undefined || earlier === scopedUserId) return undefined;
+    const file = storePath === defaultTrajectDbStorePath(env, scopedUserId) ? defaultTrajectDbStorePath(env, earlier) : storePath;
+    const count = readLocalTrajectories(file).filter((record) => ownField(record, "userId") === earlier).length;
+    return count === 0 ? undefined
+      : `${count} past turn${count === 1 ? "" : "s"} in ${file} ${count === 1 ? "has" : "have"} a shortened or masked user name that another user can have too. No chat recalls ${count === 1 ? "it" : "them"}, and ${count === 1 ? "it stays" : "they stay"} in the file.`;
+  };
   const computeLegacyRecoveryNotice = (): string | undefined => {
+    const notices = [sharedNameNotice(), unownedNotice()].filter((notice) => notice !== undefined);
+    return notices.length === 0 ? undefined : notices.join(" ");
+  };
+  const unownedNotice = (): string | undefined => {
     if (scopedUserId === undefined || path.resolve(storePath) === path.resolve(legacyDefaultStorePath)) {
       return undefined;
     }
@@ -664,15 +730,32 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       return undefined;
     }
   };
+  // Said until this user has turns of their own: from then on, /trajectdb status says it.
+  if (scopedUserId !== undefined && options.notice !== undefined && !readLocalTrajectories(storePath).some((record) => ownField(record, "userId") === scopedUserId)) {
+    const notice = sharedNameNotice();
+    if (notice !== undefined) options.notice(notice);
+  }
   let cachedStatKey: string | undefined;
   let cachedLocalRecords: ChatTrajectoryRecord[] = [];
   let cachedTotalCount = 0;
   let cachedWorkspaceCount = 0;
   const readAllScopedLocalTrajectories = (): ChatTrajectoryRecord[] => {
-    const parsed = readLocalTrajectories(storePath);
-    return scopedUserId === undefined
-      ? parsed
-      : parsed.filter((r) => ownField(r, "userId") === scopedUserId);
+    return readLocalTrajectories(storePath).filter((r) => ownField(r, "userId") === scopedUserId);
+  };
+  /** The trace ids of every trajectory on this machine that names a user, or was erased: the server's search answers without an owner. */
+  const namedUserTraceIds = (): ReadonlySet<string> => {
+    const usersDir = path.join(path.dirname(legacyDefaultStorePath), "users");
+    let userFiles: string[] = [];
+    try {
+      userFiles = readdirSync(usersDir).filter((name) => name.endsWith(".jsonl")).map((name) => path.join(usersDir, name));
+    } catch {
+      // No user has a store of their own here.
+    }
+    return new Set([...new Set([storePath, legacyDefaultStorePath, ...userFiles])]
+      .flatMap((file) => readLocalTrajectories(file))
+      .filter((r) => ownField(r, "userId") !== undefined)
+      .map((r) => r.id).concat(erasedTurnIds(legacyDefaultStorePath))
+      .flatMap((id) => [id, deriveTrajectTraceId(id)]));
   };
   const loadScopedLocalTrajectories = (): ChatTrajectoryRecord[] => {
     try {
@@ -682,9 +765,9 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
         return cachedLocalRecords;
       }
       const filtered = readAllScopedLocalTrajectories();
-      const resolvedWs = path.resolve(options.workspaceRoot);
+      const isHere = recordsOfFolder(options.workspaceRoot, env);
       cachedTotalCount = filtered.length;
-      cachedWorkspaceCount = filtered.filter((r) => path.resolve(r.workspace) === resolvedWs).length;
+      cachedWorkspaceCount = filtered.filter(isHere).length;
       cachedLocalRecords = filtered.length > MAX_IN_MEMORY_TRAJECTORY_CACHE
         ? filtered.slice(filtered.length - MAX_IN_MEMORY_TRAJECTORY_CACHE)
         : filtered;
@@ -727,7 +810,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
   const probeTimeoutMs = options.probeTimeoutMs ?? TRAJECTDB_LOOPBACK_PROBE_TIMEOUT_MS;
   const transport = options.transport ?? createDefaultTrajectDbTransport();
   let activeUrl: string | undefined = explicitUrl;
-  let connected = false;
+  let connected = false; const sentTo = new Set<string>();
   let lastRecordedId: string | undefined;
   let lastProbeError: string | undefined;
   let droppedRemoteRecords = 0;
@@ -822,14 +905,14 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       const res = await probeAndConnect(DEFAULT_TRAJECTDB_LOOPBACK_URL, { persist: false, timeoutMs: probeTimeoutMs });
       return res.connected;
     },
-    async recordTurn(input: RecordChatTrajectoryInput): Promise<ChatTrajectoryRecord> {
+    servers: () => [...new Set([...sentTo, ...(connected && activeUrl !== undefined ? [activeUrl] : [])])], async recordTurn(input: RecordChatTrajectoryInput): Promise<ChatTrajectoryRecord> {
       const record = sanitizeTrajectoryRecord({
         ...input,
-        ...(scopedUserId !== undefined && ownField(input, "userId") === undefined ? { userId: scopedUserId } : {})
+        ...userIdOf(ownField(input, "userId"), scopedUserId)
       });
       lastRecordedId = record.id;
       try {
-        appendLocalTrajectory(storePath, record);
+        appendLocalTrajectory(storePath, record, env);
         cachedStatKey = undefined;
       } catch {
         // Local persistence is best-effort and must never break a chat turn.
@@ -846,7 +929,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       if (sendUrl !== undefined && remoteRetryAt !== undefined && now() < remoteRetryAt) {
         droppedRemoteRecords += 1;
       } else if (sendUrl !== undefined) {
-        const recheck = remoteRetryAt !== undefined;
+        const recheck = remoteRetryAt !== undefined; sentTo.add(sendUrl);
         try {
           await transport.ingest(
             sendUrl,
@@ -873,26 +956,31 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       const all = loadScopedLocalTrajectories();
       return all.slice(-clamped).reverse();
     },
-    async search(
+    forgetTurns: (is, look) => forgetTurns([storePath, legacyDefaultStorePath, defaultTrajectDbStorePath(env, scopedUserId)], (turn) => ownField(turn, "userId") === scopedUserId && is(turn), look?.look === true), recallTurnsAgain: (ids) => recallTurnsAgain([storePath, legacyDefaultStorePath, defaultTrajectDbStorePath(env, scopedUserId)], ids),
+    chatsMarkedDeleted: () => { const folder = path.resolve(options.workspaceRoot); if (![folder, realFolder(folder)].some((name) => storedFolderIsClear(name, env))) return undefined; const isHere = recordsOfFolder(folder, env); return chatsMarkedDeleted([storePath, legacyDefaultStorePath, defaultTrajectDbStorePath(env, scopedUserId)], (chat) => { const user = ownField(chat, "userId"); return isHere(chat) && (user === scopedUserId || (scopedUserId !== undefined && user === trajectoryText(scopedUserId, "name"))); }); }, markChatDeleted: (sessionId) => markChatDeleted([storePath, legacyDefaultStorePath, defaultTrajectDbStorePath(env, scopedUserId)], { sessionId: trajectoryText(sessionId, "name"), workspace: trajectoryText(options.workspaceRoot, "folder"), ...(scopedUserId !== undefined ? { userId: trajectoryText(scopedUserId, "name") } : {}) }), async search(
       query: string,
-      opts?: { readonly limit?: number; readonly workspace?: string }
+      opts?: { readonly limit?: number; readonly workspace?: string; readonly withoutDeleted?: boolean; readonly admits?: (turn: ChatTrajectoryRecord) => boolean }
     ): Promise<readonly TrajectorySearchHit[]> {
       const limit = Math.max(1, Math.min(25, opts?.limit ?? 5));
       const workspace = opts?.workspace ?? options.workspaceRoot;
       // Scan the full local JSONL history on search so records older than the 200-entry in-memory
       // recent cache remain searchable.
-      const localRecords = readAllScopedLocalTrajectories();
-      const localHits = rankTrajectoriesBm25(localRecords, query, { workspace, limit });
+      // A request to forget something has the words of it.
+      const turns = readAllScopedLocalTrajectories(), deleted = opts?.withoutDeleted === true ? new Set([...deletedTurnIds(storePath), ...turns.filter((r) => r.toolsUsed.includes("forget")).map((r) => r.id)]) : new Set<string>(), mayGo = opts?.admits ?? (() => true), known = turns.filter((r) => !deleted.has(r.id)), localRecords = known.filter(mayGo), keptOut = known.filter((r) => !mayGo(r)).map((r) => deriveTrajectTraceId(r.id)), deletedTraces = new Set([...deleted].flatMap((id) => [id, deriveTrajectTraceId(id)]));
+      const localHits = rankTrajectoriesBm25(localRecords, query, { workspace, limit, env });
       if (!connected || activeUrl === undefined) {
         return localHits;
       }
       const remoteHits = await transport.searchHybrid(activeUrl, query, limit, apiKey).catch(() => []);
       if (remoteHits.length === 0) return localHits;
+      const isHere = new Set(known.flatMap((r) => [r.id, deriveTrajectTraceId(r.id)])), strangers = opts?.admits === undefined ? [] : remoteHits.map((hit) => hit.trace_id).filter((id) => !isHere.has(id)); // turns of other computers
+      const places = strangers.length === 0 ? undefined : await transport.placesOf?.(activeUrl, strangers, apiKey).catch(() => undefined);
+      const ofNamedUsers = scopedUserId === undefined ? namedUserTraceIds() : new Set<string>();
       const byId = new Map<string, TrajectorySearchHit>();
       for (const hit of localHits) {
         byId.set(hit.record.id, hit);
       }
-      for (const remote of remoteHits) {
+      for (const remote of remoteHits) { if (deletedTraces.has(remote.trace_id) || keptOut.includes(remote.trace_id)) continue; // the server still has it
         const localMatch = localRecords.find(
           (r) => r.id === remote.trace_id || deriveTrajectTraceId(r.id) === remote.trace_id
         );
@@ -902,10 +990,10 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
           byId.set(localMatch.id, {
             record: localMatch,
             score: Number(boosted.toFixed(4)),
-            sameWorkspace: path.resolve(localMatch.workspace) === path.resolve(workspace),
+            sameWorkspace: recordsOfFolder(workspace, env)(localMatch),
             source: "remote"
           });
-        } else if (scopedUserId === undefined && typeof remote.preview === "string" && remote.preview.trim().length > 0) {
+        } else if (scopedUserId === undefined && !ofNamedUsers.has(remote.trace_id) && typeof remote.preview === "string" && remote.preview.trim().length > 0) {
           const synthetic: ChatTrajectoryRecord = {
             id: remote.trace_id.slice(0, 16),
             workspace: "remote",
@@ -919,9 +1007,10 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
             tokens: { input: 0, output: 0 },
             costUsd: 0,
             durationMs: 0,
-            timestamp: new Date(0).toISOString()
+            timestamp: new Date(0).toISOString(),
+            ...(places?.has(remote.trace_id) === true ? { ranAt: places.get(remote.trace_id)! } : {})
           };
-          byId.set(synthetic.id, {
+          if (mayGo(synthetic)) byId.set(synthetic.id, {
             record: synthetic,
             score: Number(Math.max(0.1, remote.rrf_score * 10).toFixed(4)),
             sameWorkspace: false,
@@ -946,15 +1035,38 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       readonly workspace?: string;
       readonly topK?: number;
       readonly maxChars?: number;
+      readonly admits?: (turn: ChatTrajectoryRecord) => boolean;
     }) {
       if (!recallEnabled || !isComplexEnoughForRecall(prompt)) {
         return { hits: [], hint: undefined };
       }
       const topK = Math.max(1, Math.min(MAX_PRIOR_TRAJECTORIES_K, opts?.topK ?? MAX_PRIOR_TRAJECTORIES_K));
-      const hits = await this.search(prompt, {
-        limit: topK,
-        workspace: opts?.workspace ?? options.workspaceRoot
+      const workspace = opts?.workspace ?? options.workspaceRoot;
+      let hits = await this.search(prompt, {
+        limit: topK, withoutDeleted: true, ...(opts?.admits !== undefined ? { admits: opts.admits } : {}),
+        workspace
       });
+      if (hits.length === 0 && isMemoryOverviewQuestion(prompt)) {
+        const turns = readAllScopedLocalTrajectories();
+        const deleted = new Set([...deletedTurnIds(storePath), ...turns.filter((r) => r.toolsUsed.includes("forget")).map((r) => r.id)]);
+        const mayGo = (turn: ChatTrajectoryRecord): boolean =>
+          !deleted.has(turn.id) && (opts?.admits === undefined || opts.admits(turn));
+        const isHere = recordsOfFolder(workspace, env);
+        const all = turns.filter(
+          (r) => mayGo(r) && !isMemoryOverviewQuestion(r.goal) && (r.toolsUsed.length > 0 || r.filesChanged.length > 0 || filterUserFacingLessons(r.lessons).length > 0 || r.status === "failed")
+        );
+        // Bare overview questions stay scoped strictly to this folder (never pull unrelated folders).
+        const pool = all.filter(isHere);
+        hits = pool
+          .slice(-topK)
+          .reverse()
+          .map((record, index) => ({
+            record,
+            score: Number((1 - index * 0.1).toFixed(4)),
+            sameWorkspace: isHere(record),
+            source: "local" as const
+          }));
+      }
       if (hits.length === 0) return { hits: [], hint: undefined };
       const hint = formatPriorTrajectoriesHint(hits, opts?.maxChars ?? MAX_PRIOR_TRAJECTORIES_CHARS);
       return { hits, hint };
@@ -1285,3 +1397,74 @@ export function createTrajectDbSlashCommand<Ctx>(
     }
   };
 }
+
+/** The longest text of each field that names something, or holds a prompt, in a record. */
+const FIELD_MAX = { name: 120, folder: 320, prompt: 600 } as const;
+
+/** A session or user name, a folder or a prompt as a record has it: what looks like a secret is masked, and a long text is cut. */
+export function trajectoryText(text: string, field: keyof typeof FIELD_MAX): string {
+  return sanitizeText(text, FIELD_MAX[field]);
+}
+
+/**
+ * A user's name as records and the name of the user's file have it. No two users share one: a name that a record would have
+ * shortened or masked is stored as a hash of the whole name.
+ */
+export function trajectoryUserId(userId: string): string {
+  const id = userId.trim(), stored = trajectoryText(id, "name");
+  return stored === id ? id : `user-${createHash("sha256").update(id).digest("hex").slice(0, 24)}`;
+}
+
+/** The user of a turn: the one it names, else the chat's. */
+function userIdOf(named: string | undefined, scoped: string | undefined): { readonly userId?: string } {
+  if (named !== undefined && named.trim().length > 0) return { userId: trajectoryUserId(named) };
+  return scoped === undefined ? {} : { userId: scoped };
+}
+
+/** A server as an answer may name it: without a path. */
+export function trajectoryServerAddress(url: string | undefined): string | undefined {
+  const normalized = normalizeHttpUrl(url);
+  return normalized === undefined ? undefined : new URL(normalized).origin;
+}
+
+/** The folder behind the links of `folder`, or `folder` when it is not there. */
+function realFolder(folder: string): string {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return path.resolve(folder);
+  }
+}
+
+/**
+ * Whether the name a record stores for `folder` can be compared. It can when the folder is stored as it is, or when only the user's
+ * own home in it became `~`. A folder in another home becomes `~` too, and one that looks like a key or is very long is masked or
+ * cut: other folders share such a name.
+ */
+export function storedFolderIsClear(folder: string, env: NodeJS.ProcessEnv): boolean {
+  const stored = trajectoryText(folder, "folder");
+  if (stored === folder) return true;
+  const homes = [env.HOME, env.USERPROFILE, homedir()].flatMap((home) =>
+    home === undefined || home === "" ? [] : [path.resolve(home), realFolder(home)],
+  );
+  return homes.some((home) => {
+    const shown = trajectoryText(home, "folder");
+    return (
+      !shown.includes("[redacted") &&
+      (folder === home || folder.startsWith(`${home}${path.sep}`)) &&
+      stored === `${shown}${folder.slice(home.length)}`
+    );
+  });
+}
+
+/** Whether a record is of the project folder `workspace`: a record has `~/app` for a folder in the user's home. */
+export function recordsOfFolder(workspace: string, env: NodeJS.ProcessEnv): (record: { readonly workspace: string }) => boolean {
+  const folder = path.resolve(workspace);
+  const stored = new Set([folder, realFolder(folder)].filter((name) => storedFolderIsClear(name, env)).map((name) => trajectoryText(name, "folder")));
+  return (record) => stored.has(record.workspace) || path.resolve(record.workspace) === folder;
+}
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { chatsMarkedDeleted, deletedTurnIds, erasedTurnIds, forgetTurns, markChatDeleted, recallTurnsAgain, type NamesTurn } from "./deleted-chat-turns.js";
+import { RAN_AT } from "./places-of-words.js";

@@ -16,6 +16,7 @@ import {
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 import type { ChatCommandIo } from "./types.js";
 import { truncateText, writeOut } from "./utils.js";
+import { goOnCommand, onNextLine } from "./go-on-command.js"; import { withVoiceNote } from "./voice-words.js";
 
 const HANDOFF_PROTOCOL = "omega-chat-handoff/v0";
 const HANDOFF_ALIASES = ["/handover"] as const;
@@ -58,6 +59,7 @@ export interface ChatHandoffCost {
   readonly outputTokens: number;
   readonly usd: number;
   readonly priced: boolean;
+  readonly voiceNotCounted?: boolean;
 }
 
 export interface ChatM1ReleaseHandoffPackageReference {
@@ -121,7 +123,7 @@ export interface ChatHandoffReceipt {
     readonly id: string;
     readonly project: string;
     readonly workspace: string;
-    readonly resumeCommand: string;
+    readonly resumeCommand: string; /** What cannot stand in that command. */ readonly resumeNote?: string;
   };
   readonly runtime: {
     readonly model: string;
@@ -132,6 +134,7 @@ export interface ChatHandoffReceipt {
       readonly inputTokens: number;
       readonly outputTokens: number;
       readonly usd?: number;
+      readonly voiceNotCounted?: true;
     };
   };
   readonly instructions: {
@@ -414,6 +417,7 @@ function buildWorkflowAwareHandoffReceipt(input: HandoffSlashCommandInput): Chat
 
 export function buildHandoffReceipt(input: BuildHandoffReceiptInput): ChatHandoffReceipt {
   const backgroundCounts = countBackground(input.context.backgroundTasks);
+  const goOn = goOnCommand({ workspace: input.workspaceRoot, session: input.sessionId });
   return {
     protocol: HANDOFF_PROTOCOL,
     generatedAt: new Date().toISOString(),
@@ -421,7 +425,7 @@ export function buildHandoffReceipt(input: BuildHandoffReceiptInput): ChatHandof
       id: input.sessionId,
       project: input.projectId,
       workspace: input.workspaceRoot,
-      resumeCommand: `omega chat --workspace ${input.workspaceRoot} --session ${input.sessionId}`
+      resumeCommand: goOn.command, ...(goOn.note !== "" ? { resumeNote: goOn.note } : {})
     },
     runtime: {
       model: input.model,
@@ -431,7 +435,8 @@ export function buildHandoffReceipt(input: BuildHandoffReceiptInput): ChatHandof
       cost: {
         inputTokens: input.cost.inputTokens,
         outputTokens: input.cost.outputTokens,
-        ...(input.cost.priced ? { usd: Number(input.cost.usd.toFixed(4)) } : {})
+        ...(input.cost.priced ? { usd: Number(input.cost.usd.toFixed(4)) } : {}),
+        ...(input.cost.voiceNotCounted === true ? { voiceNotCounted: true as const } : {})
       }
     },
     instructions: {
@@ -969,7 +974,7 @@ export function formatHandoffReceipt(receipt: ChatHandoffReceipt, json: boolean)
     return `${JSON.stringify({ handoff: receipt })}\n`;
   }
   const cost = receipt.runtime.cost.usd !== undefined
-    ? `${receipt.runtime.cost.inputTokens} tok in · ${receipt.runtime.cost.outputTokens} out · ~$${receipt.runtime.cost.usd.toFixed(2)}`
+    ? `${receipt.runtime.cost.inputTokens} tok in · ${receipt.runtime.cost.outputTokens} out · ${withVoiceNote(`~$${receipt.runtime.cost.usd.toFixed(2)}`, receipt.runtime.cost)}`
     : `${receipt.runtime.cost.inputTokens} tok in · ${receipt.runtime.cost.outputTokens} out`;
   const instructionSources = receipt.instructions.sources.length > 0
     ? receipt.instructions.sources
@@ -983,7 +988,7 @@ export function formatHandoffReceipt(receipt: ChatHandoffReceipt, json: boolean)
     ...(receipt.workflow !== undefined ? [`    workflow        : ${formatWorkflowCockpitSummary(receipt.workflow)}`] : []),
     `    session/project : ${receipt.session.id} / ${receipt.session.project}`,
     `    workspace       : ${receipt.session.workspace}`,
-    `    resume          : ${receipt.session.resumeCommand}`,
+    `    resume          : ${receipt.session.resumeCommand}${onNextLine(receipt.session.resumeNote, "                      ")}`,
     `    model/provider  : ${receipt.runtime.model} / ${receipt.runtime.provider}`,
     `    turns/history   : ${receipt.runtime.turns} turn(s), ${receipt.runtime.historyMessages} message(s)`,
     `    cost            : ${cost}`,

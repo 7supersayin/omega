@@ -20,8 +20,10 @@ import {
   type ChatCompletionsCompatibleOptions,
   type StructuredResponsesOptions
 } from "./models.js";
-import type { ModelLimits } from "./model-registry/capabilities.js";
-import { ownField } from "./own-fields.js";
+import type { ModelLimits } from "./model-registry/capabilities.js"; import { normalizeOpenAIBaseUrl } from "./openai-base-url.js"; export { normalizeOpenAIBaseUrl };
+import { declareRequestServiceTier, modelRequestServiceTier, readRequestReasoning } from "./model-request-reasoning.js"; import { ownField } from "./own-fields.js";
+import { toolWireAliasRouteDeclaration } from "./tool-wire-aliases.js";
+import { modelServerEndpoints, providerAppliedDefaults, providerAppliedDefaultsReaders } from "./trace-context/embedding-telemetry-fields.js";
 import type {
   JsonObject,
   Modality,
@@ -63,20 +65,6 @@ export function isResponsesPreferredModel(model: string): boolean {
   return bare.startsWith("gpt-6") || bare.startsWith("gpt-5") || bare.startsWith("codex");
 }
 
-/**
- * Normalize an OpenAI-compatible base URL so appending `/responses` or `/chat/completions` yields
- * a clean endpoint URL (handles trailing slashes or callers that already appended an endpoint path).
- */
-export function normalizeOpenAIBaseUrl(baseUrl: string): string {
-  let normalized = baseUrl.trim().replace(/\/+$/u, "");
-  if (normalized.endsWith("/chat/completions")) {
-    normalized = normalized.slice(0, -"/chat/completions".length);
-  } else if (normalized.endsWith("/responses")) {
-    normalized = normalized.slice(0, -"/responses".length);
-  }
-  return normalized.replace(/\/+$/u, "");
-}
-
 /** Derive `<baseUrl>/responses` cleanly from any OpenAI-compatible base URL. */
 export function deriveResponsesEndpointUrl(baseUrl: string): string {
   return `${normalizeOpenAIBaseUrl(baseUrl)}/responses`;
@@ -88,9 +76,9 @@ export function deriveResponsesEndpointUrl(baseUrl: string): string {
  */
 export function deriveStickyPromptCacheKey(sessionOrTrajectoryId: string): string {
   const trimmed = sessionOrTrajectoryId.trim();
-  const sanitized = trimmed
-    .replace(/[^A-Za-z0-9._:-]+/gu, "-")
-    .replace(/^-+|-+$/gu, "");
+  const sanitized = withoutEdgeRuns(
+    trimmed.replace(/[^A-Za-z0-9._:-]+/gu, "-"),
+    "-");
   const core = sanitized.length > 0 ? sanitized : "default";
   if (core.startsWith(DEFAULT_STICKY_CACHE_KEY_PREFIX)) {
     return core.slice(0, MAX_PROMPT_CACHE_KEY_CHARS);
@@ -133,6 +121,12 @@ export interface OpenAIAdaptiveProviderOptions {
   readonly firstByteTimeoutMs?: number;
   readonly streamIdleTimeoutMs?: number;
   readonly apiMode?: OpenAIApiMode;
+  /**
+   * In `auto`, ask the Responses API first for every model name, with exactly these settings, and use Chat Completions from the
+   * first 404 or 405 on. For a server whose model names do not tell which of the two APIs it has. Without it, only OpenAI's own
+   * newer model names ask the Responses API first.
+   */
+  readonly responsesFirst?: StructuredResponsesOptions;
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Deterministic sticky `prompt_cache_key` (e.g., `omega-sess-<sessionId>`). */
   readonly promptCacheKey?: string;
@@ -155,9 +149,17 @@ export interface OpenAIAdaptiveProviderOptions {
   readonly replayReasoningRecentTurns?: number;
   readonly thoughtSignatureFallback?: boolean;
   readonly supportsTemperature?: boolean;
+  readonly outputTokenParameter?: "max_tokens" | "max_completion_tokens" | "max_output_tokens";
+  readonly supportsToolChoice?: boolean;
   readonly supportsToolChoiceNone?: boolean;
+  readonly reasoningField?: "reasoning_effort" | "reasoning" | "none";
   readonly parallelToolCalls?: boolean;
   readonly strictTools?: boolean | null;
+  /**
+   * On Chat Completions, send an image that a tool returned in a user message of its own, because a tool message there
+   * cannot hold one. Off by default: set it for a model that reads images. The Responses API needs it not.
+   */
+  readonly toolResultImageBridge?: "user-message";
   readonly metadata?: JsonObject;
   /** Optional route token limits forwarded to both Responses and Chat Completions transports. */
   readonly limits?: ModelLimits;
@@ -175,7 +177,7 @@ export class OpenAIResponsesAdaptiveProvider implements ModelProvider {
   readonly requestModel: string;
   readonly apiMode: OpenAIApiMode;
   readonly stickyPromptCacheKey: string;
-  readonly honorsMaxOutputTokens = true;
+  readonly honorsMaxOutputTokens: boolean;
   readonly billing = "paid" as const;
   readonly billingSource = "caller" as const;
   readonly limits?: ModelLimits;
@@ -184,16 +186,21 @@ export class OpenAIResponsesAdaptiveProvider implements ModelProvider {
   private readonly responsesProvider: StructuredResponsesProvider;
   private readonly chatProvider: ChatCompletionsCompatibleProvider;
   private readonly preferResponses: boolean;
+  private readonly ownEffort: boolean;
+  private readonly responsesFirst: boolean;
   private fellBackToChat = false;
 
   constructor(options: OpenAIAdaptiveProviderOptions) {
     this.id = options.id;
     this.requestModel = options.model;
+    this.ownEffort = Boolean(options.reasoningEffort);
     this.normalizedBaseUrl = normalizeOpenAIBaseUrl(options.baseUrl);
     this.apiMode = options.apiMode ?? resolveOpenAIApiMode(options.env);
+    this.responsesFirst = options.responsesFirst !== undefined;
+    this.honorsMaxOutputTokens = options.responsesFirst?.honorsMaxOutputTokens ?? true;
     this.preferResponses =
       this.apiMode === "responses" ||
-      (this.apiMode === "auto" && isResponsesPreferredModel(options.model));
+      (this.apiMode === "auto" && (this.responsesFirst || isResponsesPreferredModel(options.model)));
     if (options.limits !== undefined) {
       this.limits = options.limits;
     }
@@ -225,7 +232,10 @@ export class OpenAIResponsesAdaptiveProvider implements ModelProvider {
       ...(outputCap !== undefined ? { maxOutputTokens: outputCap } : {}),
       ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),
       ...(options.supportsTemperature !== undefined ? { supportsTemperature: options.supportsTemperature } : {}),
+      ...(options.outputTokenParameter !== undefined ? { outputTokenParameter: options.outputTokenParameter } : {}),
+      ...(options.supportsToolChoice !== undefined ? { supportsToolChoice: options.supportsToolChoice } : {}),
       ...(options.supportsToolChoiceNone !== undefined ? { supportsToolChoiceNone: options.supportsToolChoiceNone } : {}),
+      ...(options.reasoningField !== undefined ? { reasoningField: options.reasoningField } : {}),
       ...(options.parallelToolCalls !== undefined ? { parallelToolCalls: options.parallelToolCalls } : {}),
       ...(options.strictTools !== undefined ? { strictTools: options.strictTools } : {}),
       ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
@@ -254,13 +264,23 @@ export class OpenAIResponsesAdaptiveProvider implements ModelProvider {
       ...(options.replayReasoningRecentTurns !== undefined ? { replayReasoningRecentTurns: options.replayReasoningRecentTurns } : {}),
       ...(options.thoughtSignatureFallback !== undefined ? { thoughtSignatureFallback: options.thoughtSignatureFallback } : {}),
       ...(options.supportsTemperature !== undefined ? { supportsTemperature: options.supportsTemperature } : {}),
+      ...(options.outputTokenParameter !== undefined ? { outputTokenParameter: options.outputTokenParameter } : {}),
+      ...(options.supportsToolChoice !== undefined ? { supportsToolChoice: options.supportsToolChoice } : {}),
       ...(options.supportsToolChoiceNone !== undefined ? { supportsToolChoiceNone: options.supportsToolChoiceNone } : {}),
+      ...(options.reasoningField !== undefined ? { reasoningField: options.reasoningField } : {}),
+      ...(options.strictTools !== undefined ? { strictTools: options.strictTools } : {}),
       ...(options.parallelToolCalls !== undefined ? { parallelToolCalls: options.parallelToolCalls } : {}),
+      ...(options.toolResultImageBridge !== undefined ? { toolResultImageBridge: options.toolResultImageBridge } : {}),
       ...(options.keepsTurnHints !== undefined ? { keepsTurnHints: options.keepsTurnHints } : {})
     };
 
-    this.responsesProvider = new StructuredResponsesProvider(responsesOptions);
+    this.responsesProvider = new StructuredResponsesProvider(options.responsesFirst ?? responsesOptions);
     this.chatProvider = new ChatCompletionsCompatibleProvider(chatOptions);
+    declareRequestServiceTier(this, (request) => this.activeTransport === "responses" ? modelRequestServiceTier(this.responsesProvider, request) : undefined);
+    // What the provider in use says of itself, for a trace and for the names of tools. Both have the same address.
+    modelServerEndpoints.set(this, modelServerEndpoints.get(this.activeProvider()));
+    providerAppliedDefaultsReaders.set(this, (request, hint) => providerAppliedDefaults(this.activeProvider(), this.activeTransport === "chat" ? this.forChat(request) : request, hint));
+    Object.defineProperties(this, Object.getOwnPropertyDescriptors(toolWireAliasRouteDeclaration(this.activeProvider())));
 
     if (options.keepsTurnHints === true || (options.keepsTurnHints !== false && this.preferResponses)) {
       Object.defineProperty(this, "keepsTurnHints", { value: true, enumerable: true, configurable: true });
@@ -293,7 +313,17 @@ export class OpenAIResponsesAdaptiveProvider implements ModelProvider {
     return this.activeTransport === "responses" ? this.responsesProvider : this.chatProvider;
   }
 
+  /**
+   * `request` for Chat Completions. OpenAI takes tools for GPT-6 Luna there only with reasoning off, so a request that names
+   * no effort says so: developers.openai.com/api/docs/models/gpt-6-luna.
+   */
+  private forChat(request: ModelRequest): ModelRequest {
+    if (!/(?:^|[/:])gpt-6-luna\b/iu.test(this.requestModel) || (request.tools?.length ?? 0) === 0) return request;
+    return readRequestReasoning(request).reasoningEffort || this.ownEffort ? request : { ...request, reasoningEffort: "none" };
+  }
+
   private withStickyPromptCache(request: ModelRequest): ModelRequest {
+    if (this.responsesFirst) return request; // Its settings are exact: no key of this provider's own.
     const existingCache = Object.hasOwn(request, "promptCache") ? ownField(request, "promptCache") : undefined;
     const existingKey =
       existingCache !== null && typeof existingCache === "object" && !Array.isArray(existingCache)
@@ -320,14 +350,14 @@ export class OpenAIResponsesAdaptiveProvider implements ModelProvider {
   async generate(request: ModelRequest): Promise<ModelResponse> {
     const tagged = this.withStickyPromptCache(request);
     if (this.activeTransport === "chat") {
-      return this.chatProvider.generate(tagged);
+      return this.chatProvider.generate(this.forChat(tagged));
     }
     try {
       return await this.responsesProvider.generate(tagged);
     } catch (error) {
       if (this.apiMode === "auto" && isResponsesEndpointUnsupportedError(error)) {
         this.fellBackToChat = true;
-        return this.chatProvider.generate(tagged);
+        return this.chatProvider.generate(this.forChat(tagged));
       }
       throw error;
     }
@@ -336,7 +366,7 @@ export class OpenAIResponsesAdaptiveProvider implements ModelProvider {
   async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
     const tagged = this.withStickyPromptCache(request);
     if (this.activeTransport === "chat") {
-      yield* this.chatProvider.stream(tagged);
+      yield* this.chatProvider.stream(this.forChat(tagged));
       return;
     }
     let yieldedAny = false;
@@ -348,7 +378,7 @@ export class OpenAIResponsesAdaptiveProvider implements ModelProvider {
     } catch (error) {
       if (!yieldedAny && this.apiMode === "auto" && isResponsesEndpointUnsupportedError(error)) {
         this.fellBackToChat = true;
-        yield* this.chatProvider.stream(tagged);
+        yield* this.chatProvider.stream(this.forChat(tagged));
         return;
       }
       throw error;
@@ -361,3 +391,6 @@ export function createOpenAIAdaptiveProvider(
 ): OpenAIResponsesAdaptiveProvider {
   return new OpenAIResponsesAdaptiveProvider(options);
 }
+
+// Imported last (hoisted) so the lines above keep their numbers: census rows cite them.
+import { withoutEdgeRuns } from "./path-segment.js";

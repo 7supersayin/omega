@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -19,10 +22,12 @@ const savedCiEnv = vi.hoisted(() => {
 vi.mock("../reusable-login.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../reusable-login.js")>()),
   detectReusableLogins: () => [],
+  detectReusableLoginEntries: () => [],
 }));
 
 import { render as inkRender } from "ink";
 import { Terminal } from "@xterm/headless";
+import { noteLocalModelWait } from "../../connect/local-model-wait.js";
 import { ChatApp } from "./App.js";
 import { formatTurnRetryStatus } from "./turn-retry.js";
 import type { RunningProcess } from "../process-registry.js";
@@ -106,6 +111,10 @@ async function mount(
     readonly columns?: number;
     readonly rows?: number;
     readonly env?: NodeJS.ProcessEnv;
+    /** A folder with a saved `/verbose` choice, as a real launch reads it. */
+    readonly verboseHome?: string;
+    /** The view without `/verbose`: rows of its own say what runs. */
+    readonly quiet?: boolean;
   } = {},
 ): Promise<Harness> {
   const columns = options.columns ?? 100;
@@ -135,11 +144,16 @@ async function mount(
   };
   const instance = inkRender(
     <ChatApp
+      stepsOpen={options.quiet !== true}
       controller={controller}
       initialStatus={STATUS}
       columns={columns}
       rows={rows}
-      env={options.env ?? {}}
+      env={{
+        ...options.env,
+        ...(options.verboseHome !== undefined ? { OMEGA_HOME: options.verboseHome } : {}),
+      }}
+      {...(options.verboseHome !== undefined ? { workspaceRoot: options.verboseHome } : {})}
       keymapStore={{ load: () => ({}), save: () => {} }}
       detectReusableLogins={() => []}
     />,
@@ -156,7 +170,7 @@ async function mount(
     instance.cleanup();
     terminal.dispose();
   });
-  await vi.waitFor(() => expect(viewport(terminal)).toContain("type a task"));
+  await vi.waitFor(() => expect(viewport(terminal)).toContain("What should we do?"));
   return { terminal, stdout, h: () => handlers!, processes };
 }
 
@@ -171,8 +185,7 @@ describe("the live activity line in the App", () => {
     await vi.waitFor(() =>
       expect(viewport(app.terminal)).toContain("thinking · Reading the config loader"),
     );
-    expect(viewport(app.terminal)).toContain("✻ Reading the config loader"); // the block's quiet trace
-    expect(viewport(app.terminal)).not.toContain("thinking…"); // said once, by the line
+    expect(viewport(app.terminal)).toMatch(/thinking…\n *\*\*Reading the config loader\*\*/u); // the whole thought
     app.h().onTool({ id: "t1", name: "read_file", state: "running", detail: "src/config.ts" });
     app.h().onTool({ id: "t2", name: "read_file", state: "running", detail: "src/env.ts" });
     await vi.waitFor(() => expect(viewport(app.terminal)).toContain("reading 2 files"));
@@ -186,7 +199,7 @@ describe("the live activity line in the App", () => {
     app.h().onStreamEnd();
     app.h().onStatus({ busy: false, statusLabel: "ready", settledTurn: true });
     await vi.waitFor(() =>
-      expect(viewport(app.terminal)).toMatch(/✓ done in \d+s · 2 tools · ~\d+ tokens/),
+      expect(viewport(app.terminal)).toMatch(/✓ done in \d+s · 2 tools/),
     );
     expect(viewport(app.terminal)).not.toContain("esc to interrupt");
   });
@@ -200,7 +213,7 @@ describe("the live activity line in the App", () => {
     await vi.waitFor(
       () =>
         expect(viewport(app.terminal)).toMatch(
-          /! waiting for provider — no data for [23]s\s+\d+s · esc to stop · ↑ to resend/,
+          /! waiting for provider — no data for [23]s\s+\d+s · esc to stop, then ↑ to resend/,
         ),
       { timeout: 5_000 },
     );
@@ -208,6 +221,23 @@ describe("the live activity line in the App", () => {
     app.h().onStreamDelta("finally\n");
     await vi.waitFor(() => expect(viewport(app.terminal)).not.toContain("no data for"));
   });
+
+  it("says what a silent local server does, and does not call it stalled", async () => {
+    const app = await mount({ env: { OMEGA_TUI_STALL_NOTICE_MS: "1000" } });
+    const answered = noteLocalModelWait(STATUS.model, "the server is loading the model");
+    cleanups.push(answered);
+    app.h().onStatus({ busy: true, statusLabel: "thinking" });
+    await vi.waitFor(
+      () =>
+        expect(viewport(app.terminal)).toMatch(
+          /the server is loading the model\s+[2-9]s · esc to interrupt/,
+        ),
+      { timeout: 8_000 },
+    );
+    expect(viewport(app.terminal)).not.toContain("no data for");
+    answered();
+    await vi.waitFor(() => expect(viewport(app.terminal)).not.toContain("loading the model"));
+  }, 15_000);
 
   it("output the controller holds back (validated before it is shown) keeps the line alive: no stall over a healthy held stream", async () => {
     const app = await mount({ env: { OMEGA_TUI_STALL_NOTICE_MS: "2000" } });
@@ -244,18 +274,27 @@ describe("the live activity line in the App", () => {
     );
   });
 
-  it("a one-off note in the status label (sleep-inhibitor) rides beside the phase instead of replacing it", async () => {
-    const app = await mount();
+  it("a one-off note in the status label (sleep-inhibitor) rides beside the phase in the detailed view only", async () => {
+    const note =
+      "sleep-inhibitor: `systemd-inhibit` unavailable — this machine may sleep during long turns.";
+    const home = mkdtempSync(path.join(tmpdir(), "omega-verbose-"));
+    cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+    writeFileSync(path.join(home, "tui-preferences.json"), JSON.stringify({ stepsOpen: true }));
+    const app = await mount({ verboseHome: home });
     app.h().onStatus({ busy: true, statusLabel: "thinking" });
-    app.h().onStatus({
-      statusLabel:
-        "sleep-inhibitor: `systemd-inhibit` unavailable — this machine may sleep during long turns.",
-    });
+    app.h().onStatus({ statusLabel: note });
     await vi.waitFor(() =>
       expect(viewport(app.terminal)).toMatch(
-        /thinking · sleep-inhibitor: `systemd-inhibit` unavailable/,
+        /thinking · this machine may go to sleep/,
       ),
     );
+
+    const plain = await mount({ quiet: true });
+    plain.h().onStatus({ busy: true, statusLabel: "thinking" });
+    plain.h().onStatus({ statusLabel: note });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(plain.stdout.written).not.toContain("sleep-inhibitor");
+    expect(viewport(app.terminal)).not.toContain("sleep-inhibitor");
   });
 
   it("counts a retry wait down", async () => {
@@ -300,7 +339,7 @@ describe("the live activity line in the App", () => {
     await vi.waitFor(() => expect(viewport(app.terminal)).toMatch(/■ interrupted after \d+s/));
   });
 
-  it("shows background lanes in the tray with their clock and how to stop them, then ✓ when they finish", async () => {
+  it("names a background task in the row at the bottom with its clock, and says how it ended", async () => {
     const app = await mount();
     app.processes.push({
       id: "bg-1",
@@ -312,15 +351,14 @@ describe("the live activity line in the App", () => {
     });
     app.h().onStatus({ bgTasks: 1 });
     await vi.waitFor(() =>
-      expect(viewport(app.terminal)).toMatch(/◦ task  research the auth flow · 1m 0[45]s/),
+      expect(viewport(app.terminal)).toMatch(/research the auth flow, 1m/),
     );
-    expect(viewport(app.terminal)).toContain("1 running in background · /ps to see or stop (k)");
     app.processes[0] = { ...app.processes[0]!, status: "done" };
     app.h().onStatus({ bgTasks: 0 });
     await vi.waitFor(() =>
-      expect(viewport(app.terminal)).toMatch(/✓ task  research the auth flow · done after 1m 0\ds/),
+      expect(viewport(app.terminal)).toMatch(/research the auth flow done after 1m 0\ds/),
     );
-    expect(viewport(app.terminal)).not.toContain("running in background");
+    expect(viewport(app.terminal)).not.toMatch(/research the auth flow, 1m/);
   });
 
   it("paints nothing while idle, and repaints at no more than about 10 frames a second while busy", async () => {

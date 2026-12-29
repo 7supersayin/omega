@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -101,7 +101,7 @@ describe("REVIEW-23 — exotic server names: unload matches core's NORMALIZED br
     expect(tools).toEqual([]);
     expect([...mcpNames]).toEqual([]);
     // Honest receipt: the true unload count, never "no tools were loaded this session".
-    expect(formatMcpDisabledNote("café", removed.length)).toContain("2 tools unloaded from this session");
+    expect(formatMcpDisabledNote("café", removed.length)).toContain("no longer has its 2 tools");
   });
 });
 
@@ -183,19 +183,19 @@ describe("rebuildToolSearchIndex — search never advertises an unloaded tool", 
 describe("receipt copy — true counts, config kept, no remove guidance", () => {
   it("disable receipt states the real unload count and the exact re-enable command", () => {
     expect(formatMcpDisabledNote("notion", 12)).toBe(
-      "✓ disabled \"notion\" — 12 tools unloaded from this session; config kept. /mcp enable notion re-loads them."
+      "✓ notion is turned off. Omega no longer has its 12 tools, and its settings are kept: /mcp enable notion turns it on again."
     );
-    expect(formatMcpDisabledNote("gh", 1)).toContain("1 tool unloaded");
-    expect(formatMcpDisabledNote("gh", 0)).toContain("no tools were loaded this session");
+    expect(formatMcpDisabledNote("gh", 1)).toContain("its 1 tool,");
+    expect(formatMcpDisabledNote("gh", 0)).toContain("Omega had no tools of it");
     expect(formatMcpDisabledNote("gh", 0)).not.toContain("remove");
   });
 
   it("enable receipt claims a tool delta only when the re-bridge really added tools", () => {
     expect(formatMcpEnabledNote("notion", { ok: true, note: "reconnected", added: 12 })).toBe(
-      "✓ enabled \"notion\" — +12 tools loaded. Callable now — no restart."
+      "✓ notion is turned on: 12 tools, ready now."
     );
     const failed = formatMcpEnabledNote("notion", { ok: false, note: "reconnect added no new tools: spawn failed" });
-    expect(failed).toContain("✓ enabled \"notion\" in config");
+    expect(failed).toContain("✓ notion is turned on in the settings.");
     expect(failed).toContain("spawn failed");
     expect(failed).not.toContain("+");
   });
@@ -331,7 +331,7 @@ describe("full-screen MCP withdrawal", () => {
     await controller?.shutdown?.();
     controller = undefined;
     resetMcpLiveGateForTests();
-    if (dir) await rm(dir, { recursive: true, force: true });
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
   async function start(options: {
@@ -395,6 +395,29 @@ describe("full-screen MCP withdrawal", () => {
     expect.soft(card?.output).toBe("Tool stub_lookup: tool withdrawn. Check /mcp or /tools before retrying.");
     expect.soft(card?.output).not.toContain("TUI-TOOL-001");
     expect(callTool).not.toHaveBeenCalled();
+  }, 30000);
+
+  it("keeps a loaded server's tools when a server whose name differs only in case is toggled", async () => {
+    const config = path.join(env.OMEGA_HOME!, "config.json");
+    await writeFile(config, JSON.stringify({ mcpServers: [{ name: serverName, command: "one" }, { name: "Stub", command: "two", enabled: false }] }));
+    const provider = functionModel({ id: "fixture", stream: true, respond: () => "Done." });
+    const { live } = await start({ provider });
+    const toggle = tuiMcpToggleOf(live)!;
+
+    const enabled = await toggle("Stub", true);
+    expect(enabled.ok).toBe(false);
+    expect(enabled.note).toMatch(/enabled "Stub" in config.*"stub".*capital letters/u);
+    expect((await live.reconnectMcp!("Stub")).ok).toBe(false);
+    expect((await live.reconnectMcp!()).note).toContain("already connected");
+    expect(await toggle("Stub", false)).toMatchObject({ ok: true, note: expect.stringContaining("Omega had no tools of it") });
+    expect(readServers(config).map((server) => server.enabled)).toEqual([undefined, false]);
+
+    live.submit("Inspect the tools for this turn.");
+    await vi.waitFor(() => expect(provider.requests.length).toBeGreaterThan(0), { timeout: 8000 });
+    expect(provider.requests[0]!.tools.map(({ name }) => name)).toContain(toolName);
+
+    expect((await toggle(serverName, false)).note).toContain("Omega no longer has its 1 tool,");
+    expect(readServers(config).map((server) => server.enabled)).toEqual([false, false]);
   }, 30000);
 
   it("drops failure cautions for a server's restored tools", async () => {

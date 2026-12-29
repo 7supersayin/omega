@@ -315,7 +315,7 @@ export interface DelegatedWorkSession {
   readonly contextLeaseIds: readonly string[];
   readonly worktreeLeaseIds: readonly string[];
   readonly allowedTools: readonly ToolName[];
-  readonly sandbox?: Pick<SandboxPolicy, "mode" | "network" | "root" | "commandAllowlist" | "commandDenylist">;
+  readonly sandbox?: Pick<SandboxPolicy, "mode" | "network" | "root" | "commandAllowlist" | "trustedCommandLines" | "commandDenylist">;
   readonly budget?: AgentTaskBudget;
   readonly successCriteria: readonly string[];
   readonly expectedEvidence: readonly string[];
@@ -349,7 +349,7 @@ export interface CreateDelegatedWorkSessionInput {
   readonly worktreeLeaseIds?: readonly string[];
   readonly contextLeaseIds?: readonly string[];
   readonly allowedTools?: readonly ToolName[];
-  readonly sandbox?: Pick<SandboxPolicy, "mode" | "network" | "root" | "commandAllowlist" | "commandDenylist">;
+  readonly sandbox?: Pick<SandboxPolicy, "mode" | "network" | "root" | "commandAllowlist" | "trustedCommandLines" | "commandDenylist">;
   readonly budget?: AgentTaskBudget;
   readonly successCriteria?: readonly string[];
   readonly expectedEvidence?: readonly string[];
@@ -6979,11 +6979,11 @@ function subagentIntegratorEndpoint(record: SubagentSessionRecord): AgentEndpoin
 }
 
 function sanitizeId(value: string): string {
-  return value.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "item";
+  return withoutEdgeRuns(value.replace(/[^a-zA-Z0-9_-]+/g, "_"), "_") || "item";
 }
 
 function sanitizeDispatchId(value: string): string {
-  return value.replace(/[^a-zA-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || "item";
+  return withoutEdgeRuns(value.replace(/[^a-zA-Z0-9_]+/g, "_"), "_") || "item";
 }
 
 function stableFingerprint(value: JsonValue): string {
@@ -7025,3 +7025,5 @@ import { ownField } from "./own-fields.js";
 import { restrictingField } from "./declared-field.js";
 /** The owner or workspace id the materialization options name, by rule R. */
 function materializedScopeId(options: object, key: "ownerId" | "workspaceId"): string | undefined { return restrictingField(options, key, "The memory materialization options") as string | undefined; }
+// Imported last (hoisted) so the lines above keep their numbers (docs cite them).
+import { withoutEdgeRuns } from "./path-segment.js";

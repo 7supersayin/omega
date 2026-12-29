@@ -32,7 +32,7 @@ import { isHostedOllamaBaseUrl } from "./model-stream-stall.js";
 import { toolResultMessageToSafeText } from "./model-provider-media.js";
 import { ollamaFormatField } from "./structured-output-native.js";
 import { OLLAMA_TOOL_RESULT_MEDIA, bridgeOllamaToolResultImages } from "./ollama-tool-images.js";
-import { estimateSerializedInputTokensUpperBound } from "./spend-budget.js";
+import { estimateSerializedInputTokensUpperBound } from "./spend-budget.js"; import { withoutBodyImages } from "./request-image-tokens.js";
 import {
   isJsonObject,
   mergeHeaders,
@@ -175,11 +175,11 @@ export class OllamaChatProvider implements ModelProvider {
     this.options = withHiddenSecretFields(options, ["apiKey"]);
     declareToolWireAliasRoute(this, "ollama", nativeToolAliasRules);
     modelServerEndpoints.set(this, parseGenAiServerEndpoint(this.baseUrl()));
-    this.fetchImpl = options.fetch ?? globalModelFetch();
+    this.fetchImpl = keepModelFetchOnHost(options.fetch ?? globalModelFetch());
     this.billing = options.billing ?? (options.apiKey !== undefined || options.token !== undefined ? "paid" : "free");
     this.hardBudget = {
-      estimateInputTokens: (request: ModelRequest) =>
-        estimateSerializedInputTokensUpperBound(this.body(request, true, nativeToolNames(request.tools, `ollama:${this.id}`)), nativeFramingAllowance(request))
+      estimateInputTokens: (request: ModelRequest) => { const images = withoutBodyImages(this.body(request, true, nativeToolNames(request.tools, `ollama:${this.id}`)), [options.model], this.hardBudget, request);
+        return estimateSerializedInputTokensUpperBound(images.body, nativeFramingAllowance(request)) + images.tokens; }
     };
   }
 
@@ -215,7 +215,7 @@ export class OllamaChatProvider implements ModelProvider {
         const token = this.options.token !== undefined ? await this.options.token() : this.options.apiKey;
         const headers = mergeHeaders({ "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, this.options.defaultHeaders);
         const lookup = modelCall(this.fetchImpl, undefined, { ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}) }, DEFAULT_MODEL_REQUEST_TIMEOUT_MS);
-        const res = await lookup.fetch(`${this.baseUrl().replace(/\/+$/, "")}/api/show`, {
+        const res = await lookup.fetch(`${withoutTrailingSlashes(this.baseUrl())}/api/show`, {
           method: "POST", headers, body: JSON.stringify({ model: this.options.model }), ...(lookup.signal !== undefined ? { signal: lookup.signal } : {})
         });
         if (!res.ok) return undefined;
@@ -254,7 +254,7 @@ export class OllamaChatProvider implements ModelProvider {
     const providerRequest = projectModelRequestForProviderToolResultMedia(this, request);
     const names = nativeToolNames(providerRequest.toolChoice === "none" ? [] : providerRequest.tools, `ollama:${this.id}`, true);
     const response = await this.post(providerRequest, false, names, modelCall(this.fetchImpl, providerRequest.signal, this.options, DEFAULT_MODEL_REQUEST_TIMEOUT_MS));
-    const raw = (await response.json()) as JsonObject;
+    const raw = (await readModelJson(response)) as JsonObject;
     const message = isJsonObject(raw.message) ? raw.message : {};
     const toolCalls = ollamaToolCalls(message.tool_calls, 0, names);
     const usage = ollamaUsage(raw);
@@ -285,7 +285,7 @@ export class OllamaChatProvider implements ModelProvider {
     let done = false;
     for await (const chunk of readJsonLines(response.body, signal)) {
       yield { kind: "model.stream.raw", raw: chunk, metadata };
-      if (typeof chunk.error === "string") throw new Error(`Model provider ${this.id} failed: ${chunk.error}`);
+      if (typeof chunk.error === "string") throw new Error(`Model provider ${this.id} failed: ${sentHeadersMasked(response, chunk.error)}`);
       last = chunk;
       if (chunk.done === true) done = true;
       const message = isJsonObject(chunk.message) ? chunk.message : {};
@@ -326,7 +326,7 @@ export class OllamaChatProvider implements ModelProvider {
       { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       this.options.defaultHeaders
     );
-    const response = await call.fetch(`${this.baseUrl().replace(/\/+$/, "")}/api/chat`, {
+    const response = await call.fetch(`${withoutTrailingSlashes(this.baseUrl())}/api/chat`, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
@@ -457,3 +457,6 @@ function ollamaUsage(raw: JsonObject): ModelUsage | undefined {
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { refuseProviderFileReference } from "./provider-file-reference.js";
 import { ownField } from "./own-fields.js";
+import { keepModelFetchOnHost } from "./model-no-send.js";
+import { readModelJson, sentHeadersMasked } from "./sent-key-mask.js";
+import { withoutTrailingSlashes } from "./path-segment.js";

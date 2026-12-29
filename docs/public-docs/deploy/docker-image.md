@@ -15,25 +15,31 @@ node --import tsx examples/docs/deploy/docker/container-command.ts
 $ node -- /app/packages/cli/dist/index.js help
 omega — terminal-first agent framework
 
+Chat:
+  omega                                  chat in this folder
+  omega "your question"                  chat, and begin with this question
+  omega -c                               go on with your last chat here
+  omega -p "your question"               print one answer and stop, for scripts
+  omega chat --help                      everything a chat can start with
+
 Getting started:
-  omega setup                            connect a model (guided first-run)
-  omega chat                             start the terminal chat experience
-  omega login [<vendor>|--provider <id>]  connect Gateway (--device), OAuth, or API key
-  omega auth status                      show configured credentials (no secrets)
-  omega doctor                           diagnose your environment
+  omega setup                            connect a model, step by step
+  omega login [<vendor>]                 sign in, or save an API key
+  omega auth status                      show what is connected (no secrets)
+  omega doctor                           check your setup
+  omega update                           get the newest version
 
 Build & run agents:
   omega init [dir]                       scaffold an agent project (spec, workflow, eval)
-  omega export --definition <omega-agent.json> --out <dir> [--json]  export an archive as a runnable project
+  omega validate --spec <file>           check an agent spec
   omega run --spec <file> --input "..."  run an agent spec
-  omega validate --spec <file>           validate an agent spec
-  omega dev [--project <dir>]            open local Studio for a project
-  omega agents run "<task>" --model <spec> --workspace <dir>
-                                         run Omega Agents with explicit model/workspace
-  omega subagent run --command <cli> --task "..."
-                                         run one command-line subagent (omega subagent list finds past runs)
+  omega agents run "<task>"              let agents work on a task in a folder
+  omega subagent run                     let one command-line agent do a task
+  omega dev [--project <dir>]            open a project in Studio
   omega serve --token-file <path>        serve a Studio project in production
-  omega deploy --local-docker            deploy a Studio project (or --control-plane <url> or --region <name>)
+  omega deploy --local-docker            deploy it with Docker, or to a server
+  omega export                           turn an agent archive into a project
+  omega project export|import <archive>  take your chats along, or bring them in
 
 More:
   omega <command> --help                 options for a single command
@@ -65,6 +71,6 @@ To update, rebuild the image from a newer checkout. The container is not a git c
 
 <details><summary>Source</summary>
 
-The install is classified as a git checkout only when its entry script is inside a git repository (`packages/cli/src/update/update-command.ts:84-110`), and `.dockerignore` leaves `.git` out. The release server has no default; a valid environment URL takes precedence over the persisted `releaseBaseUrl` (`packages/cli/src/update/release-source.ts:29`, `packages/cli/src/update/release-source.ts:114-121`, `packages/cli/src/update/release-source.ts:371-379`). An installer-recorded source is a fallback only for an install whose ownership check accepts it (`packages/cli/src/update/installer-release-source.ts:54-88`). With no source, a user-invoked update exits 1 (`packages/cli/src/update/update-command.ts:438-444`, `packages/cli/src/update/update-command.ts:356-357`). The default help command prints and returns (`packages/cli/src/cli-main.ts:859-867`); `omega web` opens its HTTP listener (`packages/cli/src/web-command.ts:579-581`, `packages/cli/src/web-command.ts:1641-1651`), `omega serve` starts the agent server (`packages/cli/src/serve-command.ts:232-241`, `packages/agent-server/src/serve/agent-server.ts:490-505`), and `omega dev` starts Studio (`packages/cli/src/dev/dev-command.ts:308-317`, `packages/cli/src/dev/dev-start.ts:205-216`).
+The install is classified as a git checkout only when its entry script is inside a git repository (`packages/cli/src/update/update-command.ts:88-114`), and `.dockerignore` leaves `.git` out. The release server has no default; a valid environment URL takes precedence over the persisted `releaseBaseUrl` (`packages/cli/src/update/release-source.ts:29`, `packages/cli/src/update/release-source.ts:114-121`, `packages/cli/src/update/release-source.ts:385-393`). An installer-recorded source is a fallback only for an install whose ownership check accepts it (`packages/cli/src/update/installer-release-source.ts:54-88`). With no source, a user-invoked update exits 1 (`packages/cli/src/update/update-command.ts:470-476`, `packages/cli/src/update/update-command.ts:377-378`). The default help command prints and returns (`packages/cli/src/cli-main.ts:870-878`); `omega web` opens its HTTP listener (`packages/cli/src/web-command.ts:658-660`, `packages/cli/src/web-command.ts:1917-1942`), `omega serve` starts the agent server (`packages/cli/src/serve-command.ts:232-241`, `packages/agent-server/src/serve/agent-server.ts:502-517`), and `omega dev` starts Studio (`packages/cli/src/dev/dev-command.ts:308-317`, `packages/cli/src/dev/dev-start.ts:205-216`).
 
 </details>

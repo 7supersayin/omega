@@ -1,5 +1,6 @@
-import { APPROVAL_HIDDEN_TEXT_WARNING, hasHiddenApprovalText, sanitizeExternalTerminalText } from "../../terminal-text-sanitizer.js";
+import { APPROVAL_HIDDEN_TEXT_WARNING, hasHiddenApprovalText, partHiddenFirst, sanitizeExternalTerminalText, withPartHiddenNote } from "../../terminal-text-sanitizer.js";
 import { Box, Text } from "ink";
+import { cellWidth, headOf } from "../../cell-width.js";
 import type { TuiApprovalRequest, WithTheme } from "../types.js";
 
 export interface ApprovalWaitingBannerProps extends WithTheme {
@@ -19,8 +20,9 @@ export function approvalWaitingBannerText(request: TuiApprovalRequest, pendingCo
   const lead = `⚠ Omega is blocked — ${count} waiting: `;
   const tail = " · finish or esc this to answer it";
   const room = Math.max(12, columns - 2 - lead.length - tail.length);
-  const summary = sanitizeExternalTerminalText(request.command).replace(/\s+/g, " ").trim();
-  const clipped = summary.length > room ? `${summary.slice(0, Math.max(1, room - 1)).replace(/\s+\S*$/u, "")}…` : summary;
+  const line = sanitizeExternalTerminalText(request.command).replace(/\s+/g, " ").trim();
+  const summary = request.hidesPart === true ? partHiddenFirst(withPartHiddenNote(line)) : line;
+  const clipped = cellWidth(summary) > room ? `${headOf(summary, room - 1).replace(/\s+\S*$/u, "")}…` : summary;
   const hidden = request.hasHiddenControlCharacters === true || hasHiddenApprovalText([request.command, request.detail, request.risk, request.factor, request.kind, request.takeover?.loginUrl])
     || hasHiddenApprovalText(request.takeover?.loginUrl, true);
   return `${lead}${clipped}${tail}${hidden ? `\n${APPROVAL_HIDDEN_TEXT_WARNING}` : ""}`;

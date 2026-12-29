@@ -46,6 +46,27 @@ describe("normalizeCustomProvider", () => {
     expect(def!.label).toBe("x");
   });
 
+  it("keeps endpoint capability overrides", () => {
+    const def = normalizeCustomProvider({
+      ...valid,
+      capabilities: {
+        temperature: false,
+        tokenParameter: "max_completion_tokens",
+        toolChoice: false,
+        strictTools: true,
+        reasoningField: "reasoning_effort",
+      },
+    }, RESERVED);
+    expect(def?.capabilities).toEqual({
+      temperature: false,
+      tokenParameter: "max_completion_tokens",
+      toolChoice: false,
+      strictTools: true,
+      reasoningField: "reasoning_effort",
+    });
+    expect(normalizeCustomProvider({ ...valid, capabilities: { tokenParameter: "max_tokensish" } }, RESERVED)).toBeNull();
+  });
+
   it("rejects an id colliding with a built-in vendor", () => {
     expect(normalizeCustomProvider({ ...valid, id: "openai" }, RESERVED)).toBeNull();
   });
@@ -196,6 +217,49 @@ describe("resolveCustomProviderBackend", () => {
     expect(rec.url).toBe("http://127.0.0.1:1234/v1/chat/completions");
   });
 
+  it("applies endpoint capabilities to the outgoing Chat Completions request", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fetch = (async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return Response.json({
+        id: "c", model: "m", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      });
+    }) as unknown as typeof globalThis.fetch;
+    const resolved = await resolveCustomProviderBackend({
+      vendor: "strict-endpoint",
+      model: "m",
+      env: { STRICT_KEY: "k" } as NodeJS.ProcessEnv,
+      read: () => JSON.stringify({ providers: [{ ...valid, id: "strict-endpoint", apiKeyEnv: "STRICT_KEY", defaultModel: "m", capabilities: {
+        temperature: false,
+        tokenParameter: "max_completion_tokens",
+        toolChoice: false,
+        strictTools: true,
+        reasoningField: "reasoning_effort",
+      } }] }),
+      fetch,
+    });
+    if (!resolved.ok) throw new Error(resolved.reason);
+    await resolved.provider.generate({
+      agent: { ...agent, model: resolved.model },
+      messages: [{ role: "user", content: "hi" }],
+      tools: [{ name: "status.read", description: "Read status.", inputSchema: { type: "object", properties: {} } }],
+      modalities: ["text"],
+      temperature: 0.2,
+      maxOutputTokens: 321,
+      toolChoice: "none",
+      reasoningEffort: "low",
+    });
+    expect(bodies[0]).toMatchObject({
+      max_completion_tokens: 321,
+      tools: [{ function: { strict: true } }],
+      reasoning_effort: "low",
+    });
+    expect(bodies[0]?.temperature).toBeUndefined();
+    expect(bodies[0]?.max_tokens).toBeUndefined();
+    expect(bodies[0]?.tool_choice).toBeUndefined();
+    expect(bodies[0]?.reasoning).toBeUndefined();
+  });
+
   it("fills the Gemini thought-signature fallback for unsigned replayed tool calls (gemini models only)", async () => {
     const read = () => JSON.stringify({ providers: [{ ...valid, models: ["google/gemini-3.5-flash", "mixtral-8x7b"] }] });
     const bodies: string[] = [];
@@ -233,6 +297,54 @@ describe("resolveCustomProviderBackend", () => {
     };
     expect(await run("google/gemini-3.5-flash")).toContain("skip_thought_signature_validator");
     expect(await run("mixtral-8x7b")).not.toContain("skip_thought_signature_validator"); // other endpoints: byte-identical
+  });
+
+  it("shows a model that sees pictures those of a tool, also on a connection of one's own", async () => {
+    const bodies: { messages: { role: string; content: unknown }[] }[] = [];
+    const fetch = (async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as (typeof bodies)[number]);
+      return Response.json({
+        id: "c", model: "m", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      });
+    }) as unknown as typeof globalThis.fetch;
+    const resolve = async (model: string, more: NodeJS.ProcessEnv = {}) => {
+      const resolved = await resolveCustomProviderBackend({
+        vendor: "local-llama",
+        model,
+        env: { LOCAL_LLAMA_KEY: "sk-local", ...more } as NodeJS.ProcessEnv,
+        read: () => JSON.stringify({ providers: [{ ...valid, models: ["claude-sonnet-5-6", "mixtral-8x7b"] }] }),
+        fetch,
+      });
+      if (!resolved.ok) throw new Error(resolved.reason);
+      return resolved.provider;
+    };
+    const claude = await resolve("claude-sonnet-5-6");
+    expect(claude.supports).toContain("image");
+    expect(claude.toolResultMedia).toEqual(["image"]);
+    await claude.generate({
+      agent: { ...agent, model: "claude-sonnet-5-6" },
+      messages: [
+        { role: "user", content: "try the page" },
+        { role: "assistant", content: "", toolCalls: [{ id: "t1", name: "try_page", arguments: {} }] },
+        {
+          role: "tool",
+          toolCallId: "t1",
+          name: "try_page",
+          content: [
+            { type: "text", text: "ready" },
+            { type: "image", data: "AA==", mimeType: "image/jpeg" },
+          ],
+        },
+      ],
+      tools: [],
+      modalities: ["text"],
+    });
+    expect(bodies[0]!.messages.map(({ role }) => role).slice(-2)).toEqual(["tool", "user"]);
+    expect(JSON.stringify(bodies[0]!.messages.at(-1)!.content)).toContain("data:image/jpeg;base64,AA==");
+    // Of this name nobody knows it, and who wants none gets none.
+    expect((await resolve("mixtral-8x7b")).toolResultMedia).toBeUndefined();
+    const off = await resolve("claude-sonnet-5-6", { OMEGA_TOOL_RESULT_IMAGES: "off" });
+    expect(off.toolResultMedia).toBeUndefined();
   });
 
   it("an anthropic-kind provider keeps named tool choice only on Anthropic's own API", async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProvider, ModelRequest, ModelStreamEvent, ToolResult } from "@omega/core";
 import {
   ensureMinimumIndependentUnits,
@@ -85,6 +85,27 @@ describe("runElasticSocietyChatTurn (Phase ELASTIC / EL1)", () => {
     expect(provider.calls).toContain("elastic-joiner");
   });
 
+  it("lets a member work longer than a minute: only the whole run has a limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const provider = new ElasticFixtureProvider(["research alpha", "research beta"]);
+      const running = runElasticSocietyChatTurn({
+        text: "compare alpha and beta",
+        provider,
+        memberRunner: ({ signal }) => new Promise<string>((resolve, reject) => {
+          const done = setTimeout(() => resolve("a finding"), 75_000);
+          signal?.addEventListener("abort", () => { clearTimeout(done); reject(new Error("cut")); }, { once: true });
+        }),
+      });
+      await vi.advanceTimersByTimeAsync(75_000);
+      const result = await running;
+      expect(result.text).toBe("MERGED FINAL ANSWER");
+      expect(result.tree.totalAgents).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("tells each text-only member, in one line, that elastic members do not ask each other", async () => {
     const provider = new ElasticFixtureProvider(["research alpha", "research beta"]);
     await runElasticSocietyChatTurn({ text: "compare alpha and beta", provider });
@@ -92,6 +113,39 @@ describe("runElasticSocietyChatTurn (Phase ELASTIC / EL1)", () => {
     for (const instructions of provider.memberInstructions) {
       expect(instructions).toMatch(/ You cannot ask other members in this run: an elastic team's members work on their own sub-tasks and do not ask each other\.$/u);
     }
+  });
+
+  it("a member that could not do its part leaves the turn undelivered, keeps the joined work and teaches the brain nothing", async () => {
+    const provider = new ElasticFixtureProvider(["research alpha", "research beta"]);
+    const contribute = vi.fn(async () => ({ written: true }));
+    const result = await runElasticSocietyChatTurn({
+      text: "compare alpha and beta",
+      provider,
+      brain: { dir: "test-brain", shared: false, recall: async () => EMPTY_BRAIN_RECALL, contribute },
+      memberRunner: async ({ unit }) => (unit.id === "u1" ? "[]" : "alpha is the faster of the two"),
+    });
+    expect(result.deliverable).toBe(false);
+    expect(result.text).toMatch(/^MERGED FINAL ANSWER\n\n_Partial result: 1 of 2 members could not do their part, .*u1 "research beta" returned an empty result.*\._$/u);
+    expect(result.tree.final).toBe(result.text);
+    expect(contribute).not.toHaveBeenCalled();
+    expect(result.brainContribution).toEqual({ written: false, reason: "some members could not do their part, so the partial answer is not saved" });
+  });
+
+  it("a member run again that then did its part is covered: the turn is delivered", async () => {
+    const provider = new ElasticFixtureProvider(["research alpha", "research beta"]);
+    let tries = 0;
+    const result = await runElasticSocietyChatTurn({
+      text: "read alpha.ts and beta.ts",
+      provider,
+      goalNeedsWorkspace: true,
+      // The first try says it has no access, in working notes, which the round does not accept, so the unit runs again.
+      memberRunner: async ({ unit }) => unit.id === "u1" && tries++ === 0
+        ? "I don't have access to the files. Wait, let me think. Actually, let me re-check. Hmm, wait, maybe I should search again."
+        : `${unit.subtask}: done`,
+    });
+    expect(tries).toBe(2);
+    expect(result.text).toBe("MERGED FINAL ANSWER");
+    expect(result.deliverable).toBe(true);
   });
 
   it("falls back to a SINGLE member when the request is not decomposable", async () => {
@@ -251,6 +305,31 @@ describe("runElasticSocietyChatTurn (Phase ELASTIC / EL1)", () => {
     expect(withFail.toolCount).toBe(1);
     expect(withFail.lastToolOk).toBe(false);
     expect(result.tree.totalTools).toBe(3);
+  });
+
+  it("what background work reported reaches the plan and the members, and is no part of the request", async () => {
+    const provider = new ElasticFixtureProvider(["inspect memory organ", "inspect society organ"]);
+    const contributions: BrainContribution[] = [];
+    const recalled: string[] = [];
+    const judged: string[] = [];
+    const result = await runElasticSocietyChatTurn({
+      text: "compare the two organs",
+      reported: "REPORTED-77 seven files",
+      provider,
+      brain: {
+        dir: "test-brain",
+        shared: false,
+        recall: async ({ text }) => { recalled.push(text); return EMPTY_BRAIN_RECALL; },
+        contribute: async (c) => { contributions.push(c); return { written: true }; },
+      },
+      verifyNode: async ({ goal }) => { judged.push(goal); return { ok: true, reason: "execution passed (bash, exit 0)" }; },
+    });
+    const reads = provider.seen.filter((_, index) => /decomposer|member/u.test(provider.calls[index]!));
+    expect(reads.length).toBeGreaterThanOrEqual(3);
+    for (const read of reads) expect(read).toContain("REPORTED-77");
+    expect([recalled, judged]).toEqual([["compare the two organs"], ["compare the two organs"]]);
+    expect(contributions).toHaveLength(1);
+    expect(JSON.stringify([contributions, result.tree])).not.toContain("REPORTED-77");
   });
 
   it("recalls shared brain context into elastic work and contributes the joined result through the verifier gate", async () => {
@@ -442,8 +521,8 @@ describe("elastic lane fan-out contract (fan-out-limits.ts)", () => {
     }
   });
 
-  it("clamps a caller-supplied concurrency to the shared ceiling of 32", async () => {
-    const units = Array.from({ length: 40 }, (_, index) => `unit-${index + 1}`);
+  it("uses a caller-supplied concurrency past the shared default ceiling of 32 as given (omega society run --max-concurrent-subtasks)", async () => {
+    const units = Array.from({ length: 80 }, (_, index) => `unit-${index + 1}`);
     const provider = new ElasticFixtureProvider(units);
     let inFlight = 0;
     let peakInFlight = 0;
@@ -459,10 +538,87 @@ describe("elastic lane fan-out contract (fan-out-limits.ts)", () => {
       text: "work forty units",
       provider,
       memberRunner,
-      maxMembers: 40,
-      maxConcurrent: 64, // past the ceiling — must clamp, never stampede
+      maxMembers: 80,
+      maxConcurrent: 64, // the caller's width: 64 at once, the other 16 wait
     });
 
-    expect(peakInFlight).toBe(32);
+    expect(peakInFlight).toBe(64);
+  });
+});
+
+describe("a plan with more parts than members loses no part", () => {
+  const PARTS = Array.from({ length: 10 }, (_, i) => `read area ${String.fromCharCode(97 + i)}`);
+  const assigned = async (parts: string[], options: { maxMembers?: number; splitByParts?: boolean }) => {
+    const given: string[] = [];
+    const memberRunner: ElasticMemberRunner = async ({ unit }) => {
+      given.push(unit.subtask);
+      return `solved: ${unit.id}`;
+    };
+    const result = await runElasticSocietyChatTurn({ text: "read every area", provider: new ElasticFixtureProvider(parts), memberRunner, ...options });
+    return { given, result };
+  };
+  const ownersOf = (given: readonly string[], part: string) => given.filter((subtask) => subtask.includes(part)).length;
+
+  it.each([1, 3, 4, 9])("split by parts: %i members own all 10 parts, each part once, evenly", async (maxMembers) => {
+    const { given, result } = await assigned(PARTS, { maxMembers, splitByParts: true });
+    expect(given).toHaveLength(maxMembers);
+    for (const part of PARTS) expect(ownersOf(given, part), part).toBe(1);
+    const sizes = given.map((subtask) => PARTS.filter((part) => subtask.includes(part)).length);
+    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+    expect(result.elasticPlan?.members).toBe(maxMembers);
+  });
+
+  it("chat's default 8 members keep all 10 parts, and the primary executor keeps its own task only", async () => {
+    const { given } = await assigned(PARTS, {});
+    expect(given).toHaveLength(8);
+    for (const part of PARTS) expect(ownersOf(given, part), part).toBe(1);
+    expect(given).toContain(PARTS[0]);
+  });
+
+  it("a plan that fits is given as it came, one part a member", async () => {
+    const { given } = await assigned(PARTS.slice(0, 3), { maxMembers: 3, splitByParts: true });
+    expect([...given].sort()).toEqual(PARTS.slice(0, 3));
+  });
+});
+
+describe("a team whose members' model calls fail", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  /** The decomposer names two parts; the model call of `beta` fails every time. */
+  const team = async (setting: string) => {
+    vi.stubEnv("OMEGA_MODEL_RETRY", setting);
+    const sent: string[] = [];
+    const answer = (request: ModelRequest): string => {
+      const id = request.agent.id;
+      const asked = JSON.stringify(request.messages);
+      sent.push(id === "elastic-member" && asked.includes("sub-task:\\nbeta") ? "beta" : id);
+      if (id === "elastic-decomposer") return JSON.stringify(["alpha", "beta"]);
+      if (sent.at(-1) === "beta") throw new Error("Model provider m1 failed: 429 rate limited");
+      return id === "elastic-joiner" ? "JOINED" : "solved: alpha";
+    };
+    const provider: ModelProvider = {
+      id: "refusing",
+      supports: ["text"],
+      generate: async (request) => ({ content: answer(request) }),
+      async *stream(request): AsyncIterable<ModelStreamEvent> {
+        yield { kind: "model.stream.completed", response: { content: answer(request) } };
+      },
+    };
+    const { text } = await runElasticSocietyChatTurn({ text: "alpha and beta", provider });
+    return { text, beta: sent.filter((who) => who === "beta").length };
+  };
+
+  it("starts no further round for them with OMEGA_MODEL_RETRY=off, and gives what the others did", async () => {
+    const off = await team("off");
+    expect(off.beta).toBe(1);
+    expect(off.text).toContain("solved: alpha");
+    expect(off.text).toContain(
+      "a member's model call failed, and OMEGA_MODEL_RETRY=off sends none again: Model provider m1 failed: 429 rate limited",
+    );
+  });
+
+  it("asks them again in the next rounds otherwise", async () => {
+    expect((await team("on")).beta).toBeGreaterThan(1);
   });
 });

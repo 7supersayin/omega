@@ -13,14 +13,14 @@ import {
   type StudioDevEvent, type StudioProject, type StudioProjectWatcher, type StudioReloadMode, type StudioServerHandle, type StudioServerOptions, type StudioWorkerTarget,
   type StudioWorkflowFixture
 } from "@omega/studio";
-import { studioTraceDirectory } from "@omega/studio";
+import { studioTraceDirectory } from "@omega/studio"; import { watchQueuedRuns } from "./queued-runs-found.js";
 import { DEV_RUN_EVENTS, serveDevRoutes, startDevRunEvents, type ServeDevRoutes } from "@omega/agent-server";
 import { validateOperatorObservation, type StudioDevArgs } from "./dev-command.js";
 import type { DevObservation, ObservationCode, ObservationError } from "./dev-observation.js";
 import { ensureOmegaIgnored, projectStudioKey, type StudioProjectKey } from "./dev-key.js";
 import { removeStaleStudioOpenPage } from "./dev-open.js";
 import { DEFAULT_STUDIO_PORT, startOnFreePort } from "./dev-port.js";
-import { retentionFailureLine, tracingChangeLine } from "./dev-print.js";
+import { queuedRunsFoundLines, queuedRunsLeftLine, retentionFailureLine, tracingChangeLine } from "./dev-print.js";
 import { problemLine } from "./dev-human-print.js";
 import { writeStudioTokenFile } from "./token-file.js";
 
@@ -185,10 +185,10 @@ export async function startStudioDev(args: StudioDevArgs, options: StudioDevStar
   // Files last changed before the worker began loading them are loaded as they are: a late event for one is no change.
   const loadedSince = Date.now();
   const worker = await StudioWorkerHost.start({
-    target, root, reload: args.reload, ...(deployment.workerEnv === undefined ? {} : { env: deployment.workerEnv }), ...(args.inspectPort === undefined ? {} : { inspectPort: args.inspectPort }),
+    target, root, reload: args.reload, startupMode: "dev", ...(deployment.workerEnv === undefined ? {} : { env: deployment.workerEnv }), ...(args.inspectPort === undefined ? {} : { inspectPort: args.inspectPort }),
     ...(args.pythonDebug === undefined ? {} : { pythonDebug: args.pythonDebug }), contentLane: args.contentLane !== "off"
   });
-  let devStore: StudioDevStore | undefined;
+  let devStore: StudioDevStore | undefined, stopQueued: (() => void) | undefined;
   let runEvents: { stop(): Promise<void> } | undefined;
   let server: StudioServerHandle | undefined;
   let originPolicy: StudioOriginPolicy | undefined;
@@ -207,7 +207,7 @@ export async function startStudioDev(args: StudioDevArgs, options: StudioDevStar
     const legacyRuns = LegacyStudioRuns.find(args.legacyStorePath);
     // One key per project (OD-1 b): a bookmarked tab keeps working when omega dev starts again; --new-key replaces it.
     key = projectStudioKey(root, { rotate: args.newKey });
-    const opened = devStore;
+    const opened = devStore; if (options.print !== undefined) stopQueued = watchQueuedRuns(opened, (found) => { for (const line of queuedRunsFoundLines(found, args.queuedRunsOnRestart)) options.print!(line); });
     // Studio's own port (4191, else the next free one a browser opens) unless --port names one.
     if (Object.hasOwn(args, "tunnel") && args.tunnel === true) {
       originPolicy = new StudioOriginPolicy(args.allowOrigins, (Object.hasOwn(args, "embedOrigins") ? args.embedOrigins : undefined) ?? []);
@@ -215,7 +215,7 @@ export async function startStudioDev(args: StudioDevArgs, options: StudioDevStar
     const requestedPort = Object.hasOwn(args, "port") ? args.port : undefined;
     server = await startOnFreePort(requestedPort === undefined ? { kind: "default" } : { kind: "exact", port: requestedPort }, (port) => startStudioServer({
       ...projectDeploy(args, root, deployment), dev: worker, devStore: opened, host: args.host, port, token: key.key, disabledRouteGroups: args.disabledRouteGroups,
-      ...(originPolicy === undefined ? {} : { originPolicy }), allowOrigins: args.allowOrigins, embedOrigins: args.embedOrigins ?? [], contentLane: args.contentLane,
+      ...(originPolicy === undefined ? {} : { originPolicy, [VISITOR_DOOR]: true }), allowOrigins: args.allowOrigins, embedOrigins: args.embedOrigins ?? [], contentLane: args.contentLane,
       ...(args.maxConcurrentRuns === undefined ? {} : { maxConcurrentRuns: args.maxConcurrentRuns }),
       ...(args.queuedRunsOnRestart === undefined ? {} : { queuedRunsOnRestart: args.queuedRunsOnRestart }),
       ...(options.print === undefined ? {} : {
@@ -231,7 +231,7 @@ export async function startStudioDev(args: StudioDevArgs, options: StudioDevStar
     devRoutes = serveDevRoutes({
       devStore: opened, project: () => worker.project, projectRoot: root, studio: { host: urlHost(args.host), port: studio.port, token: key.key },
       ...(crons === undefined ? {} : { crons }),
-      onError: (error) => options.print?.(`omega dev: a cron firing did not start a run: ${error instanceof Error ? error.message : String(error)}`)
+      onError: (error) => options.print?.(`omega dev: ${error instanceof Error && error.name === "CronSkipped" ? "" : "a cron firing did not start a run: "}${error instanceof Error ? error.message : String(error)}`)
     });
     // Opt-in only: the key otherwise lives in .omega/studio.key and the printed link.
     if (args.tokenFile !== undefined) removeTokenExport = writeStudioTokenFile(args.tokenFile, server.token);
@@ -248,6 +248,8 @@ export async function startStudioDev(args: StudioDevArgs, options: StudioDevStar
     if (cleanupErrors.length > 0) throw new AggregateError([error, ...cleanupErrors], "Studio startup and store cleanup failed");
     throw error;
   }
+  const unlisted = options.print === undefined ? undefined : unlistedProviderLine("dev", worker.project.entries, process.env);
+  if (unlisted !== undefined) process.stderr.write(`${unlisted}\n`);
   const store = devStore;
   const stopRunEvents = runEvents!;
   const serving = server;
@@ -274,10 +276,12 @@ export async function startStudioDev(args: StudioDevArgs, options: StudioDevStar
   });
   // Studio's own files may sit inside the project (--store and its audit trail beside it, --token-file): writing
   // them never reloads.
+  const reloadFor = withoutReloadLoops(watched, (files) => worker.reload(files), (line) => options.print?.(line), worker);
   const watcher: StudioProjectWatcher | undefined = args.reload === "off" ? undefined : watchStudioProject({
     root: watched, since: loadedSince, ignoredFiles: [args.storePath, studioAuditLocation(args.storePath), args.legacyStorePath, args.tokenFile],
     ignore: insideStoreSidecars(watched, args.storePath), // The store's sidecars (traces, datasets, experiments), written beside it.
-    onChange: (files) => worker.reload(files)
+    // Told at once, also while an earlier save waits: the host folds it into the reload that is on its way.
+    onChange: (files) => { void reloadFor(files).catch(() => undefined); }
   });
   let resolveWait!: () => void;
   let rejectWait!: (error: unknown) => void;
@@ -290,7 +294,8 @@ export async function startStudioDev(args: StudioDevArgs, options: StudioDevStar
     closePromise = (async () => {
       for (const signal of STOP_SIGNALS) process.off(signal, stop);
       watcher?.close();
-      stopLines?.();
+      stopLines?.(); stopQueued?.();
+      if (serving.ownedQueuedRunCount > 0) options.print?.(queuedRunsLeftLine(serving.ownedQueuedRunCount, args.queuedRunsOnRestart));
       // A failed bounded shutdown can leave an in-flight store operation. Do not dispose
       // that store underneath it; surface the incomplete shutdown through close and wait.
       removeTokenExport?.();
@@ -420,7 +425,7 @@ async function startObservedStudioDev(args: StudioDevArgs, _options: StudioDevSt
     server = await startOnFreePort(requestedPort === undefined ? { kind: "default" } : { kind: "exact", port: requestedPort }, (port) => {
       healthy(); // also checked on every free-port attempt, not only before its await
       return startStudioServer({ ...projectDeploy(args, root, deployment), dev: host, devStore: opened, host: "127.0.0.1", port, token: projectKey.key, beforeListen: healthy,
-        disabledRouteGroups: args.disabledRouteGroups, ...(originPolicy === undefined ? {} : { originPolicy }), allowOrigins: args.allowOrigins, embedOrigins: args.embedOrigins ?? [], contentLane: args.contentLane,
+        disabledRouteGroups: args.disabledRouteGroups, ...(originPolicy === undefined ? {} : { originPolicy, [VISITOR_DOOR]: true }), allowOrigins: args.allowOrigins, embedOrigins: args.embedOrigins ?? [], contentLane: args.contentLane,
         ...(args.maxConcurrentRuns === undefined ? {} : { maxConcurrentRuns: args.maxConcurrentRuns }),
         ...(args.queuedRunsOnRestart === undefined ? {} : { queuedRunsOnRestart: args.queuedRunsOnRestart }), ...(legacyRuns === undefined ? {} : { legacyRuns }),
         // omega serve's cron and keyed store routes, after Studio's gate, as in the unobserved start.
@@ -456,7 +461,8 @@ async function startObservedStudioDev(args: StudioDevArgs, _options: StudioDevSt
 /** What omega dev prints when its worker reloads, exits, cannot load the project or keeps exiting. */
 export function devEventLine(event: StudioDevEvent, reload: StudioReloadMode = "restart"): string | undefined {
   switch (event.kind) {
-    case "studio.worker.reloading": return `Reloading: ${event.files.slice(0, 3).join(", ")}${event.files.length > 3 ? ", …" : ""} changed`;
+    case "studio.worker.reloading": if (event.graceMs === null && event.inFlight > 0) return `Reloading once ${event.inFlight === 1 ? "1 run has" : `${event.inFlight} runs have`} ended: ${event.files.slice(0, 3).join(", ")}${event.files.length > 3 ? ", …" : ""} changed`;
+      return `Reloading: ${event.files.slice(0, 3).join(", ")}${event.files.length > 3 ? ", …" : ""} changed`;
     case "studio.worker.reloaded": return event.reason === "crash"
       ? `Studio started a new worker (pid ${event.pid}); interrupted runs can be continued`
       : `Reloaded (worker pid ${event.pid})${event.changedEntries.length === 0 ? "" : `; changed: ${event.changedEntries.join(", ")}`}`;
@@ -525,3 +531,9 @@ function insideDirectory(root: string, directory: string): (relative: string) =>
   if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return () => false;
   return (file) => file === relative || file.startsWith(`${relative}/`);
 }
+// Imported last (imports are hoisted) so the lines above keep their numbers.
+import { unlistedProviderLine } from "../unlisted-provider-line.js";
+
+// Imported last (imports are hoisted) so the cited line numbers above are unchanged.
+import { withoutReloadLoops } from "./reload-guard.js";
+import { VISITOR_DOOR } from "./dev-tunnel.js";

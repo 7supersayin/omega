@@ -1,9 +1,9 @@
 import type { ChatSlashRegistry } from "../chat-slash-registry.js";
-import { resolveActiveTurnInputLine, type ChatActiveTurnInputDecision, type ChatActiveTurnInputDisposition } from "./active-turn-input.js";
-import { commandPaletteRecords, renderUnknownSlashCommand } from "./command-palette.js";
+import { beginsWithFile, resolveActiveTurnInputLine, type ChatActiveTurnInputDecision, type ChatActiveTurnInputDisposition } from "./active-turn-input.js";
+import { commandPaletteRecords, renderUnknownSlashCommand } from "./command-palette.js"; import { keysAsDots } from "./hidden-on-line.js";
 import type { ChatBufferedLineQueueController } from "./input-source.js";
 import { detectCorrection } from "./learning-workflow.js";
-import type { ChatSlashRuntimeContext } from "./slash-command-runtime.js";
+import type { ChatSlashRuntimeContext } from "./slash-runtime-context.js";
 import type { ChatCommandIo } from "./types.js";
 import { writeOut } from "./utils.js";
 
@@ -16,12 +16,16 @@ export interface ChatActiveTurnCommandQueueInput<Ctx extends ChatSlashRuntimeCon
   readonly loopCommands?: ReadonlySet<string>;
   readonly onLoopCommand?: (line: string) => void | Promise<void>;
   readonly onImmediateCommand?: (line: string) => void | Promise<void>;
+  /** A person types the lines, so `/budget` does not wait for the end of the message. */
+  readonly budgetAtOnce?: boolean;
   readonly bufferedLineQueue?: ChatBufferedLineQueueController;
   readonly onQueueChanged?: (snapshot: ChatActiveTurnQueueSnapshot) => void;
 }
 
 export interface ChatActiveTurnCommandQueue {
-  readonly onBufferedLine: (line: string) => ChatActiveTurnInputDisposition;
+  readonly onBufferedLine: (line: string, pasted?: boolean) => ChatActiveTurnInputDisposition;
+  /** An interrupt also drops pasted input that is still waiting. Typed follow-ups stay queued. */
+  readonly discardPastedInput: () => void;
   readonly attachTurnAbort: (controller: AbortController) => () => void;
   readonly noteLineDequeued: (line: string) => void;
   readonly snapshot: () => ChatActiveTurnQueueSnapshot;
@@ -80,8 +84,8 @@ export interface ChatActiveTurnQueueItem {
 
 export interface ChatActiveTurnQueueMutationReceipt {
   readonly protocol: "omega-chat-active-turn-queue-mutation/v0";
-  readonly action: "remove" | "clear" | "edit";
-  readonly status: "removed" | "cleared" | "edited" | "empty" | "not-found" | "blocked" | "partial" | "limit";
+  readonly action: "remove" | "clear" | "edit" | "move";
+  readonly status: "removed" | "cleared" | "edited" | "moved" | "empty" | "not-found" | "blocked" | "partial" | "limit" | "invalid-position";
   readonly requestedId?: number;
   readonly removed: readonly ChatActiveTurnQueueItem[];
   readonly edited?: readonly ChatActiveTurnQueueItem[];
@@ -106,6 +110,7 @@ interface QueuedCommand {
   readonly id: number;
   readonly line: string;
   readonly item: ChatActiveTurnQueueItem;
+  readonly pasted: boolean;
 }
 
 export function createChatActiveTurnCommandQueue<Ctx extends ChatSlashRuntimeContext>(
@@ -113,21 +118,22 @@ export function createChatActiveTurnCommandQueue<Ctx extends ChatSlashRuntimeCon
 ): ChatActiveTurnCommandQueue {
   const queuedCommands: QueuedCommand[] = [];
   const queuedNextTurnInputs: ChatActiveTurnQueueItem[] = [];
-  let activeTurnLineHandler: ((line: string) => ChatActiveTurnInputDisposition) | undefined;
+  let activeTurnLineHandler: ((line: string, pasted?: boolean) => ChatActiveTurnInputDisposition) | undefined;
   let nextQueueId = 1;
 
   return {
-    onBufferedLine(line) {
-      return activeTurnLineHandler?.(line) ?? "queue";
+    onBufferedLine(line, pasted) {
+      return activeTurnLineHandler?.(line, pasted) ?? "queue";
     },
+    discardPastedInput,
     attachTurnAbort(controller) {
-      const handleActiveTurnLine = (submittedLine: string): ChatActiveTurnInputDisposition => {
+      const handleActiveTurnLine = (submittedLine: string, pasted = false): ChatActiveTurnInputDisposition => {
         // Reading a typed line, not offering commands: a maintainer command the lists leave out (OMEGA_MAINTAINER
         // not 1) is still a registered command-only command, so it queues as one (OT-FIX-TUI-1-d).
         const records = commandPaletteRecords(input.slashRegistry.palette(), { includeMaintainer: true });
         const decision = resolveActiveTurnInputLine(submittedLine, records, {
           stopCommands: input.stopCommands,
-          immediateInspectCommands: input.onImmediateCommand !== undefined
+          immediateInspectCommands: input.onImmediateCommand !== undefined, budgetAtOnce: input.budgetAtOnce === true
         });
         let queueChanged = false;
         if (decision.immediateCommand === true && input.onImmediateCommand !== undefined) {
@@ -138,6 +144,7 @@ export function createChatActiveTurnCommandQueue<Ctx extends ChatSlashRuntimeCon
           queuedCommands.push({
             id: nextQueueId,
             line,
+            pasted,
             item: buildQueueItem({
               id: nextQueueId,
               line,
@@ -168,6 +175,7 @@ export function createChatActiveTurnCommandQueue<Ctx extends ChatSlashRuntimeCon
           writeOut(input.io, `\n  ${decision.notice}${recovery}\n  queue: ${formatQueueCounts(snapshot())} | inspect: /queue --json\n`);
         }
         if (decision.interrupt) {
+          discardPastedInput();
           controller.abort();
         }
         return decision.disposition;
@@ -236,6 +244,20 @@ export function createChatActiveTurnCommandQueue<Ctx extends ChatSlashRuntimeCon
       }
     }
   };
+
+  function discardPastedInput(): void {
+    const lines = input.bufferedLineQueue?.clearPasted() ?? [];
+    for (const line of lines) {
+      const index = queuedNextTurnInputs.findIndex((item) => item.input === line.trim());
+      if (index >= 0) queuedNextTurnInputs.splice(index, 1);
+    }
+    const commands = queuedCommands.filter((entry) => entry.pasted);
+    for (const entry of commands) queuedCommands.splice(queuedCommands.indexOf(entry), 1);
+    const total = lines.length + commands.length;
+    if (total === 0) return;
+    notifyQueueChanged();
+    if (!input.json) writeOut(input.io, `\n  cleared ${total} waiting pasted input${total === 1 ? "" : "s"}\n`);
+  }
 
   function removeQueuedItem(id: number): ChatActiveTurnQueueMutationReceipt {
     const before = snapshot().totals;
@@ -313,7 +335,7 @@ export function createChatActiveTurnCommandQueue<Ctx extends ChatSlashRuntimeCon
         input: nextText,
         preview: previewQueueInput(nextText)
       };
-      queuedCommands[commandIndex] = { id: entry.id, line: nextText, item: editedItem };
+      queuedCommands[commandIndex] = { id: entry.id, line: nextText, item: editedItem, pasted: false };
       const receipt = mutationReceipt({
         action: "edit",
         status: "edited",
@@ -585,7 +607,7 @@ function queueItemKind(
   if (decision.afterTurnCommand === true) {
     return "command-only-slash";
   }
-  if (!line.startsWith("/")) {
+  if (!line.startsWith("/") || beginsWithFile(line)) {
     return "next-turn-prompt";
   }
   if (decision.turnEffect === "model-turn") {
@@ -670,6 +692,7 @@ function commandFailureMessage(error: unknown): string {
   return "queued command handler failed";
 }
 
-function previewQueueInput(value: string, max = 80): string {
+function previewQueueInput(input: string, max = 80): string {
+  const value = keysAsDots(input).replace(/\s+/g, (space) => (space.includes("\n") ? " " : space));
   return value.length <= max ? value : `${value.slice(0, Math.max(0, max - 3))}...`;
 }

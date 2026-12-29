@@ -19,6 +19,7 @@ const selectionHelper = path.join(repo, "sdks/python/omega_bridge/test_langgraph
 const digest = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const preflight = `import contextlib, importlib.util, json, os, sys
 from types import SimpleNamespace
+sys.path.insert(0, os.path.dirname(sys.argv[1]))  # The helper imports a file beside it.
 spec = importlib.util.spec_from_file_location("_routing_selection_helpers", sys.argv[1])
 selection = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = selection
@@ -169,7 +170,7 @@ with Path(__file__).with_name("imports.jsonl").open("a") as log:
     }
     expect(imports[0]!.pid).not.toBe(imports[1]!.pid);
     expect(alive(imports[0]!.pid)).toBe(false);
-    expect(host.project.secretValues.includes("false")).toBe(true);
+    expect(host.project.secretValues, "an ordinary word is no secret").not.toContain("false");
     const events: AgentWorkflowStreamEvent[] = [];
     const result = await runStudioAttempt(entry.body!.fixture!, {
       input: { input: fixture.input, sessionId: "routing-native-state" },

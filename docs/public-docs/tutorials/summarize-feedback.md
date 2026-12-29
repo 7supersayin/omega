@@ -67,7 +67,7 @@ Start with the smallest unit of work: one piece of feedback in, one summary out.
 <!-- include: examples/docs/tutorials/summarize-feedback/01-summarize-one.ts#L21-L64 -->
 ```ts
 /** The model every step uses: a `vendor:model` string, from the environment. */
-export const MODEL = process.env.FEEDBACK_MODEL ?? "openai:gpt-4o-mini";
+export const MODEL = process.env.FEEDBACK_MODEL ?? "openai:gpt-6-luna";
 /** The provider that serves MODEL, for every app the steps build. */
 export const modelProvider = () => createProviderFromModel(MODEL);
 
@@ -176,7 +176,7 @@ That took two model calls. The recorded first reply's summary runs to 163 charac
 
 <details><summary>Source</summary>
 
-`runJson` runs the agent with the contract and makes the repair turns: `packages/core/src/framework.ts:2322-2334`. The strict copy of the schema leaves out `minLength` and `maxLength`: `packages/core/src/structured-output-native.ts:94-110`, `packages/core/src/structured-output-native.ts:244-254`. An agent step calls `runtime.run` and returns the run as JSON: `packages/core/src/workflow.ts:2644-2741`. A failed run's output is `{ error }`: `packages/core/src/workflow.ts:2057`.
+`runJson` runs the agent with the contract and makes the repair turns: `packages/core/src/framework.ts:2322-2334`. The strict copy of the schema leaves out `minLength` and `maxLength`: `packages/core/src/structured-output-native.ts:94-110`, `packages/core/src/structured-output-native.ts:244-254`. An agent step calls `runtime.run` and returns the run as JSON: `packages/core/src/workflow.ts:2644-2743`. A failed run's output is `{ error }`: `packages/core/src/workflow.ts:2057`.
 
 </details>
 
@@ -575,7 +575,7 @@ export async function main(dir = ".omega/feedback") {
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/tutorials/summarize-feedback/checkpoint.ts 5 -->
 ```text
-failed: Map step summaries failed at item 5 (child workflow summarize-and-escalate-one-item): Model provider openai:gpt-4o-mini failed: 503 {"error":{"message":"The server is overloaded. Try again later.","type":"server_error"}}
+failed: Map step summaries failed at item 5 (child workflow summarize-and-escalate-one-item): Model provider openai:gpt-6-luna failed: 503 {"error":{"message":"The server is overloaded. Try again later.","type":"server_error"}}
 saved: the failed checkpoint of round 1
 waiting after resume
   kept: fb-01, fb-02, fb-04, fb-05, fb-08
@@ -589,7 +589,7 @@ When `fb-06` failed, `fb-07` and `fb-08` were in flight: `fb-08` finished, and `
 
 <details><summary>Source</summary>
 
-The map step reuses an item whose record says `succeeded`, resumes the others from their child checkpoints, and records every item it reached: `packages/core/src/workflow-nested.ts:144-191`, `packages/core/src/workflow-nested.ts:245-323`. A resume seeds each stopped step's child runs from the checkpoint: `packages/core/src/workflow.ts:1035-1038`, `packages/core/src/workflow.ts:4650-4674`. An inline agent step needs no registered agent: `packages/core/src/workflow.ts:3165-3174`.
+The map step reuses an item whose record says `succeeded`, resumes the others from their child checkpoints, and records every item it reached: `packages/core/src/workflow-nested.ts:144-191`, `packages/core/src/workflow-nested.ts:245-323`. A resume seeds each stopped step's child runs from the checkpoint: `packages/core/src/workflow.ts:1035-1038`, `packages/core/src/workflow.ts:4703-4727`. An inline agent step needs no registered agent: `packages/core/src/workflow.ts:3168-3177`.
 
 </details>
 

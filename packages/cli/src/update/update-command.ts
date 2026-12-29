@@ -14,12 +14,13 @@
  * update replaced (bundle-rollback.ts, checkout-rollback.ts).
  */
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn } from "../own-programs.js";
 import path from "node:path";
 import { hasFlag, writeOut } from "../chat/utils.js";
 import type { ChatCommandIo } from "../chat/types.js";
 import { behindCount, decideUpdateAction, gitFetch, gitPullFfOnly, hasUpstream, isGitRepo, rebuildCli, repoToplevel, shortSha } from "./git-update.js";
-import { cachedUpdateNotice, persistUpdateCheckState, readUpdateCheckState, updateCheckDue, type UpdateCheckState } from "./start-notice.js";
+import { cliVersion } from "../cli-version.js";
+import { cachedUpdateNotice, foundFor, installKeyOf, isSkippedVersion, noteNamed, persistUpdateCheckState, readUpdateCheckState, skipVersion, START_LOOK_MS, stateFor, updateCheckDue, wasNamed, type UpdateCheckState } from "./start-notice.js";
 import { checkBundleUpdate, performBundleUpdate, type BundleUpdateOutcome, type BundleUpdatePlan, type BundleUpdateSeams } from "./bundle-update.js";
 import { isNewerVersion, resolveReleaseSource } from "./release-source.js";
 import { readInstallerReleaseSource, withInstallerReleaseSource, type InstallerReleaseSource } from "./installer-release-source.js";
@@ -34,6 +35,7 @@ import {
 } from "../chat/release-proof.js";
 import { previousInstallDir, readInstallIdentity, renderBundleRollback, rollbackBundleInstall } from "./bundle-rollback.js";
 import { checkoutHead, recordCheckoutUpdate, renderCheckoutRollback, rollbackCheckout } from "./checkout-rollback.js";
+import { otherOwnerOf, ownerInstallCommand, type OtherOwner } from "./other-owner.js";
 import { npmPrefixOf, recordRegistryInstall, renderRegistryRollback, rollbackRegistryInstall } from "./registry-rollback.js";
 
 /** How the RUNNING CLI got onto this machine. */
@@ -47,9 +49,9 @@ export type InstallMethod =
   /**
    * The release package npm installed from a registry (its manifest carries the release identity): npm owns its files.
    * `prefix` is the npm prefix of a global install (`<prefix>/lib/node_modules/<package>`); a copy inside a project's
-   * node_modules has none.
+   * node_modules has none. `owner` is set when pnpm, Yarn or bun installed it, and not npm; then there is no `prefix`.
    */
-  | { readonly kind: "npm-registry"; readonly packageName: string; readonly version?: string; readonly prefix?: string }
+  | { readonly kind: "npm-registry"; readonly packageName: string; readonly version?: string; readonly prefix?: string; readonly owner?: OtherOwner }
   /**
    * Installed by Homebrew into a keg (`<prefix>/Cellar/omega/<version>/`, with Homebrew's install receipt): Homebrew
    * owns its files. `prefix` is the Homebrew prefix whose `bin/brew` manages it.
@@ -81,6 +83,8 @@ export interface InstallFacts {
   readonly homebrewKeg?: HomebrewKeg;
   /** The npm prefix that owns a global registry install (registry-rollback.ts npmPrefixOf); unset for a project's copy. */
   readonly npmGlobalPrefix?: string;
+  /** The program that installed a registry copy, when it was not npm (other-owner.ts). */
+  readonly otherOwner?: OtherOwner;
 }
 
 /**
@@ -106,7 +110,7 @@ export function classifyInstall(facts: InstallFacts): InstallMethod {
     const publishedAs = facts.nearestPackage?.publishedAs;
     if (publishedAs !== undefined && facts.ownedByInstaller !== true) {
       const prefix = facts.npmGlobalPrefix;
-      return { kind: "npm-registry", packageName: publishedAs, ...(version !== undefined ? { version } : {}), ...(prefix !== undefined ? { prefix } : {}) };
+      return { kind: "npm-registry", packageName: publishedAs, ...(version !== undefined ? { version } : {}), ...(facts.otherOwner !== undefined ? { owner: facts.otherOwner } : prefix !== undefined ? { prefix } : {}) };
     }
     return { kind: "npm-bundle", ...(version !== undefined ? { version } : {}) };
   }
@@ -134,13 +138,15 @@ export function detectInstallMethod(entryPath: string | undefined = process.argv
   const homebrewKeg = homebrewKegOf(real);
   const publishedAs = foundPackage?.manifest.publishedAs;
   const npmGlobalPrefix = foundPackage !== undefined && publishedAs !== undefined ? npmPrefixOf(foundPackage.packageDir, publishedAs) : undefined;
+  const otherOwner = foundPackage !== undefined && publishedAs !== undefined ? otherOwnerOf(foundPackage.packageDir, entryPath) : undefined;
   return classifyInstall({
     entryPath: real,
     ...(foundPackage !== undefined ? { nearestPackage: foundPackage.manifest } : {}),
     ...(ownedByInstaller ? { ownedByInstaller: true } : {}),
     ...(checkoutRoot !== undefined ? { checkoutRoot } : {}),
     ...(homebrewKeg !== undefined ? { homebrewKeg } : {}),
-    ...(npmGlobalPrefix !== undefined ? { npmGlobalPrefix } : {})
+    ...(npmGlobalPrefix !== undefined ? { npmGlobalPrefix } : {}),
+    ...(otherOwner !== undefined ? { otherOwner } : {})
   });
 }
 
@@ -260,11 +266,26 @@ export async function runUpdateCommand(
   if (args[0] === "rollback") {
     return runRollbackCommand({ args, io, env, method, seams });
   }
+  if (args[0] === DAILY_CHECK_FLAG) {
+    const [text, code] = switchDailyCheck(args, env, method.kind === "npm-bundle" ? (seams.installDir ?? bundleInstallDir()) : undefined);
+    writeOut(io, text);
+    return code;
+  }
+  if (args[0] === PLAIN_START_FLAG) {
+    const isNpm = process.platform === "win32" && method.kind === "npm-registry" && method.prefix !== undefined;
+    const [text, code] = switchPlainStart(args, env, isNpm ? npmPackageDir(method.prefix, method.packageName) : undefined);
+    writeOut(io, text);
+    return code;
+  }
   const ALLOWED_UPDATE_FLAGS = new Set(["--check", "--yes", "-y", BACKGROUND_REFRESH_FLAG, AUTO_UPDATE_FLAG]);
   const unknownArg = args.find((arg) => !ALLOWED_UPDATE_FLAGS.has(arg));
   if (unknownArg !== undefined) {
-    writeOut(io, `omega update — unknown option: ${unknownArg} (supported: --check, --yes, rollback)\n`);
+    writeOut(io, `omega update — unknown option: ${unknownArg} (supported: --check, --yes, --daily-check on|off, ${process.platform === "win32" ? "--plain on|off, " : ""}rollback)\n`);
     return 2;
+  }
+  if (method.kind !== "git-checkout" && !hasFlag(args, BACKGROUND_REFRESH_FLAG) && !hasFlag(args, AUTO_UPDATE_FLAG)) {
+    const unknown = unknownAutoUpdateSetting(env, readAutoUpdateConfig(env));
+    if (unknown !== undefined) writeOut(io, `omega update — automatic updates are off: ${unknown}.\n`);
   }
   if (method.kind === "npm-registry" || method.kind === "homebrew") {
     const lookup = seams.fetchLatestVersion;
@@ -358,6 +379,13 @@ const NO_RELEASE_SERVER_MESSAGE =
   "  if installed from a local checkout with `./install.sh`, update via `git pull && ./install.sh` (or switch to the GitHub Releases installer: `curl -fsSL https://raw.githubusercontent.com/future-agi/omega/main/scripts/install-remote.sh | sh -s -- --github`).\n" +
   "  or set OMEGA_RELEASE_BASE_URL (or \"releaseBaseUrl\" in ~/.omega/config.json) to your release host's base URL, then re-run.\n";
 
+function writeReleaseChannelWarning(io: ChatCommandIo, source: { readonly channel: string; readonly rejectedChannel?: string }): void {
+  if (source.rejectedChannel === undefined) return;
+  const line = `omega update — invalid release channel ${JSON.stringify(source.rejectedChannel)}; using ${JSON.stringify(source.channel)} instead.\n`;
+  if (isChatOutputTty(io)) writeOut(io, line);
+  else (io.stderr ?? process.stderr).write(line); // a script's stdout stays as it was
+}
+
 /** Was `--yes`/`-y` passed (the confirm gate that lets a bundle update actually download + swap)? */
 function confirmedYes(args: readonly string[]): boolean {
   return hasFlag(args, "--yes") || hasFlag(args, "-y");
@@ -418,9 +446,10 @@ async function runBundleUpdate(input: {
   const { method, args, io, checkOnly, background, autoUpdate, seams } = input;
   const resolvedInstallDir = seams.installDir ?? bundleInstallDir();
   if (autoUpdate) {
-    if (isAutoUpdateDisabled(input.env, readAutoUpdateConfig(input.env))) {
+    const offReason = autoUpdateOffReason(input.env, readAutoUpdateConfig(input.env));
+    if (offReason !== undefined) {
       if (!background) {
-        writeOut(io, "omega update — automatic updates are disabled (unset OMEGA_NO_AUTO_UPDATE or OMEGA_AUTO_UPDATE=0 to re-enable).\n");
+        writeOut(io, `omega update — automatic updates are disabled: ${offReason}.\n`);
       }
       return 0;
     }
@@ -435,6 +464,9 @@ async function runBundleUpdate(input: {
   // install (installer-release-source.ts), read only for an install whose receipt the update accepts.
   const env = withInstallerReleaseSource(input.env, resolvedInstallDir);
   const source = resolveReleaseSource(env);
+  if (!background) {
+    writeReleaseChannelWarning(io, source);
+  }
   if (source.baseUrl.length === 0) {
     if (!background) {
       writeOut(io, NO_RELEASE_SERVER_MESSAGE);
@@ -454,6 +486,12 @@ async function runBundleUpdate(input: {
     if (!background) {
       printReleaseProofVerdict(io);
     }
+    return 0;
+  }
+
+  // A copy that only its installer gave a server is asked for, and nothing more (daily-check.ts).
+  if (background && !autoUpdate && resolveReleaseSource(input.env).baseUrl.length === 0) {
+    await runDailyCheck({ currentVersion, env, ...(seams.bundleSeams !== undefined ? { seams: seams.bundleSeams } : {}) });
     return 0;
   }
 
@@ -503,6 +541,7 @@ async function runBundleUpdate(input: {
     );
     if (!background) {
       writeOut(io, renderBundleCheckLine(result.plan, result.remoteVersion, currentVersion, source.baseUrl));
+      writeOut(io, dailyCheckOffer(input.env, resolvedInstallDir));
       printReleaseProofVerdict(io);
     }
     return result.plan.kind === "node-too-old" ? (background ? 0 : 1) : 0;
@@ -519,6 +558,7 @@ async function runBundleUpdate(input: {
     currentVersion,
     installDir,
     confirmed: true,
+    onDownload: downloadLines((line) => writeOut(io, line)),
     env,
     ...(seams.bundleSeams !== undefined ? { seams: seams.bundleSeams } : {})
   });
@@ -529,6 +569,7 @@ async function runBundleUpdate(input: {
     writeOut(io, renderKeptLine(outcome, previousInstallDir(installDir)));
     printReleaseProofVerdict(io);
   }
+  if (code === 0) writeOut(io, dailyCheckOffer(input.env, installDir));
   return code;
 }
 
@@ -699,14 +740,18 @@ function installerCommand(source: InstallerReleaseSource, version: string): stri
  * kept copy back in; either way the startup-notice cache is rewritten to what is true afterwards. A registry
  * install, or one omega cannot classify, gets the instruction only.
  */
-function runRollbackCommand(input: {
+async function runRollbackCommand(input: {
   readonly args: readonly string[];
   readonly io: ChatCommandIo;
   readonly env: NodeJS.ProcessEnv;
   readonly method: InstallMethod;
   readonly seams: UpdateCommandSeams;
-}): number {
+}): Promise<number> {
   const { io, env, method, seams } = input;
+  if (method.kind === "npm-registry" && method.owner !== undefined) {
+    writeOut(io, `omega update rollback — installed by ${method.owner.manager}, so omega changes nothing itself. To go back, install the version you want: ${ownerInstallCommand(method.owner, method.packageName, "<version>")}\n`);
+    return confirmedYes(input.args) ? 1 : 0;
+  }
   const installDir = method.kind === "npm-bundle" ? (seams.installDir ?? bundleInstallDir()) : undefined;
   const loaded = method.kind === "npm-registry" ? loadReleaseProofPack() : undefined;
   const meta = loaded !== undefined ? readReleaseMeta(loaded.bundle) : undefined;
@@ -728,32 +773,39 @@ function runRollbackCommand(input: {
     }
     const outcome = rollbackBundleInstall(installDir, seams.installAnchor === undefined ? {} : { anchor: seams.installAnchor });
     if (outcome.kind === "rolled-back") {
-      // Rolled back from a newer release: keep showing the notice, but record skippedVersion so
+      // Rolled back from a newer release: keep showing the notice, but skip that version, so
       // automatic background updates do not silently reinstall the version the user just reverted.
-      persistUpdateCheckState(
-        isNewerVersion(outcome.toVersion, outcome.fromVersion)
-          ? { lastCheck: Date.now(), latestVersion: outcome.fromVersion, updateAvailable: true, skippedVersion: outcome.fromVersion }
-          : {},
-        env
-      );
+      const older = isNewerVersion(outcome.toVersion, outcome.fromVersion);
+      if (older) skipVersion(outcome.fromVersion, env);
+      persistUpdateCheckState(older ? { lastCheck: Date.now(), latestVersion: outcome.fromVersion, updateAvailable: true } : {}, env);
     }
     const [text, code] = renderBundleRollback(outcome, formatRollbackInstruction(plan));
     writeOut(io, text);
     return code;
   }
-  if (method.kind === "npm-registry") {
-    const prefix = registryPrefix(method, seams);
-    if (prefix !== undefined) {
-      const outcome = rollbackRegistryInstall({ env, packageName: method.packageName, runningVersion: method.version, prefix, yes: confirmedYes(input.args) });
-      if (outcome.kind !== "nothing-recorded" || plan.kind !== "npm-command") {
-        const [text, code] = renderRegistryRollback(outcome, method.packageName);
-        writeOut(io, text);
-        if (outcome.kind === "rolled-back" && method.version !== undefined) {
-          // skippedVersion: the background npm update must not reinstall the version the user just left.
-          persistUpdateCheckState({ lastCheck: Date.now(), latestVersion: method.version, updateAvailable: true, skippedVersion: method.version, installedBy: "npm" }, env);
-        }
-        return code;
+  const prefix = method.kind === "npm-registry" ? registryPrefix(method, seams) : undefined;
+  if (method.kind === "npm-registry" && prefix !== undefined) {
+    const yes = confirmedYes(input.args);
+    const pmSeams = seams.packageManager ?? {};
+    const windows = openWindowsPlace({ ...method, prefix }, pmSeams, env);
+    // Written first, so a background update in this moment, or a stop half way, does not bring the version back.
+    const unskip = yes && method.version !== undefined ? skipVersion(method.version, env) : undefined;
+    const outcome = await rollbackRegistryInstall({
+      env, packageName: method.packageName, runningVersion: method.version, prefix, yes, seams: pmSeams, place: windows.place,
+      useKept: (copy) => useKeptCopy(copy, prefix, method.packageName, env, true)
+    });
+    if (outcome.kind !== "rolled-back") unskip?.();
+    // Again: a second rollback typed in the same moment found the skip there and took it back when it was refused.
+    else if (method.version !== undefined) skipVersion(method.version, env);
+    if (outcome.kind !== "nothing-recorded" || plan.kind !== "npm-command") {
+      const [text, code] = renderRegistryRollback(outcome, method.packageName);
+      writeOut(io, text);
+      if (outcome.kind === "rolled-back") writeOut(io, windows.note());
+      const newest = readUpdateCheckState(env)?.skippedVersion;
+      if (outcome.kind === "rolled-back" && newest !== undefined) {
+        persistUpdateCheckState({ lastCheck: Date.now(), latestVersion: newest, updateAvailable: true, installedBy: "npm" }, env);
       }
+      return code;
     }
   }
   writeOut(io, formatRollbackInstruction(plan));
@@ -767,7 +819,7 @@ function runRollbackCommand(input: {
 
 /**
  * Startup hook: print the instant cached update notice (no network, per-user cache), and if a refresh is
- * due (24h cadence), kick off a DETACHED `omega update --check --background` so the cache is fresh next
+ * due (at each start for a Homebrew or npm install, once in 24 hours for the others), kick off a DETACHED `omega update --check --background` so the cache is fresh next
  * launch — never blocking this one. A source checkout's refresh runs `git fetch` against that checkout's
  * own remote; a bundle/unknown install refreshes only when a release server is configured (there is no
  * default), and otherwise nothing is spawned; a Homebrew or npm install refreshes only for a person at a
@@ -780,29 +832,90 @@ export function maybeShowUpdateNotice(
   env: NodeJS.ProcessEnv,
   /** Test seams; production spawns the real detached child and detects the running install. */
   seams: {
-    readonly spawn?: (command: string, args: readonly string[], options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv }) => { unref(): void };
+    readonly spawn?: (command: string, args: readonly string[], options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv }) => { unref(): void; on?(event: "error", listener: () => void): unknown };
     readonly detectMethod?: () => InstallMethod;
     /** A person at a terminal (default: stdin and stdout are TTYs). Homebrew and npm installs refresh only then. */
     readonly interactive?: boolean;
+    /** The version that runs. */
+    readonly running?: string;
+    /** Start the check this much later: the full screen is still being built then, and a second program would slow it. */
+    readonly laterMs?: number;
   } = {}
-): void {
+): string | undefined {
   if ((env.OMEGA_NO_UPDATE_CHECK ?? "").length > 0) {
-    return;
+    return undefined;
   }
-  const state = readUpdateCheckState(env);
-  const notice = cachedUpdateNotice(state);
+  const found = readUpdateCheckState(env);
+  const key = cachedUpdateNotice(found) === undefined ? undefined : installKey(seams.detectMethod ?? (() => detectInstallMethod()));
+  const state = foundFor(seams.running ?? cliVersion(), stateFor(found, key));
+  const isNews = state?.updateAvailable === true && !alreadyInstalled(state);
+  // What a script writes into a file nobody has read: it stays as it was, and the person still hears of the version.
+  const isRead = seams.interactive ?? process.stdout.isTTY === true;
+  const isKnown = (state?.updateAvailable === true && !isNews) || (isRead && wasNamed(state));
+  const notice = isKnown ? undefined : cachedUpdateNotice(state);
   if (notice !== undefined) {
     writeOut(io, `${notice}\n`);
-    if (state?.installedBy !== undefined && state.autoUpdatedTo !== undefined) {
-      // A package manager's background update is announced once, on the next launch.
+    if (isNews && isRead) noteNamed(state, env);
+    if (state?.sessionsUnclear === "new" || (state?.installedBy !== undefined && state.autoUpdatedTo !== undefined)) {
+      // What a package manager's background update did, or why any did nothing, is announced once, on the next launch.
       const { autoUpdatedFrom: _from, autoUpdatedTo: _to, ...rest } = state;
-      persistUpdateCheckState(rest, env);
+      persistUpdateCheckState({ ...rest, ...(state.sessionsUnclear === undefined ? {} : { sessionsUnclear: "told" }) }, env);
     }
   }
-  if (updateCheckDue(state, Date.now())) {
-    const entry = process.argv[1];
-    let detected: InstallMethod | undefined;
-    const detectMethod = (): InstallMethod => (detected ??= (seams.detectMethod ?? (() => detectInstallMethod(entry)))());
+  if (seams.laterMs === undefined) startUpdateCheck(cwd, env, seams);
+  else setTimeout(() => startUpdateCheck(cwd, env, seams), seams.laterMs).unref();
+  return isNews ? state.latestVersion : undefined;
+}
+
+/**
+ * Usage data is off, so Omega does not look for a new version (auto-update.ts, looksAreOff). An npm or Homebrew install
+ * says so once, with the way to change it: it could stay on an old version without a word.
+ */
+export function sayLooksAreOff(
+  io: ChatCommandIo,
+  env: NodeJS.ProcessEnv,
+  seams: { readonly detectMethod?: () => InstallMethod; readonly interactive?: boolean } = {}
+): void {
+  const state = readUpdateCheckState(env);
+  const interactive = seams.interactive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true);
+  if (state?.looksOffTold === true || !interactive || isCiEnvironment(env)) return;
+  if (isAutoUpdateDisabled(env, readAutoUpdateConfig(env)) || !ownedByPackageManager(seams.detectMethod ?? (() => detectInstallMethod()))) return;
+  // One that cannot be written down would be said at every start.
+  if (!persistUpdateCheckState({ ...state, looksOffTold: true }, env)) return;
+  const file = (env["OMEGA_HOME"] ?? "").trim() === "" ? "~/.omega/config.json" : releaseConfigPath(env);
+  writeOut(io, `Omega does not look for new versions, because usage data is off ("telemetry": false). To let it: set "autoUpdate": true in ${file}.\n`);
+}
+
+/** Is this install.sh copy at the version the last check found? The installer, run again by hand, writes no check. */
+function alreadyInstalled(state: UpdateCheckState | undefined): boolean {
+  const dir = state?.updateAvailable === true && state.installedBy === undefined ? bundleInstallDir() : undefined;
+  if (dir === undefined || !installOwnerVerdict(dir).ok) return false;
+  const version = readNearestPackageJson(dir)?.version;
+  return version !== undefined && state?.latestVersion !== undefined && !isNewerVersion(version, state.latestVersion);
+}
+
+/**
+ * Whether a chat that stays open has the check run again. Not for a copy that updates itself: that updater looks
+ * only after its window is closed, and a second one would stop it.
+ */
+export function openChatChecks(method: InstallMethod, env: NodeJS.ProcessEnv): boolean {
+  if (method.kind !== "npm-bundle") return method.kind === "npm-registry" || method.kind === "homebrew";
+  const dir = bundleInstallDir();
+  return dir !== undefined && dailyCheckRuns(env, dir, true);
+}
+
+/** Starts the check in the background when it is due: at a launch, and from a chat that stays open. */
+export function startUpdateCheck(cwd: string, env: NodeJS.ProcessEnv, seams: NonNullable<Parameters<typeof maybeShowUpdateNotice>[3]> = {}): void {
+  const found = readUpdateCheckState(env);
+  const now = Date.now();
+  const entry = process.argv[1];
+  let detected: InstallMethod | undefined;
+  const detectMethod = (): InstallMethod => (detected ??= (seams.detectMethod ?? (() => detectInstallMethod(entry)))());
+  const key = found?.lookedFor === undefined && !updateCheckDue(found, now, START_LOOK_MS) ? undefined : installKey(detectMethod);
+  const state = stateFor(found, key);
+  if (updateCheckDue(state, now, START_LOOK_MS)) {
+    // A checkout's own remote, or the server that a person or an installer named, is asked once a day.
+    if (!updateCheckDue(state, now) && !ownedByPackageManager(detectMethod)) return;
     if (entry !== undefined && entry.length > 0) {
       const interactive = seams.interactive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true);
       const childCommand = selectBackgroundUpdateArgs(env, detectMethod, interactive);
@@ -811,10 +924,15 @@ export function maybeShowUpdateNotice(
           const spawnChild =
             seams.spawn ??
             ((command: string, childArgs: readonly string[], options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv }) =>
-              spawn(command, [...childArgs], { cwd: options.cwd, detached: true, stdio: "ignore", env: options.env }));
+              spawn(command, [...childArgs], { cwd: options.cwd, detached: true, stdio: "ignore", env: options.env, windowsHide: true }));
           // This same program again (module-scope.ts), never a script found anywhere else.
           const again = currentProcessCommand(childCommand);
-          const child = spawnChild(again.command, again.args, { cwd, env });
+          const isOwned = ownedByPackageManager(detectMethod);
+          // Windows that open together ask once: the first one takes this look before npm has answered.
+          if (isOwned) persistUpdateCheckState({ ...state, lastCheck: now, ...(key === undefined ? {} : { lookedFor: key }) }, env);
+          const child = spawnChild(again.command, again.args, isOwned ? ownFolder(env) : { cwd, env });
+          // In a chat that is open for days, its folder or this Node can be gone. That is told later, as an event.
+          child.on?.("error", () => undefined);
           child.unref();
         } catch {
           /* background refresh is best-effort */
@@ -825,10 +943,23 @@ export function maybeShowUpdateNotice(
 }
 
 /**
+ * Omega's own folder for a process that can wait for hours. In the folder of the chat it would keep that folder from
+ * being renamed or deleted on Windows, and a disk from being taken out, long after the chat is closed.
+ */
+function ownFolder(env: NodeJS.ProcessEnv): { readonly cwd: string; readonly env: NodeJS.ProcessEnv } {
+  const home = path.resolve(connectHomeDir(env));
+  const named = env["OMEGA_HOME"]?.trim(); // a relative one still means the same folder there
+  return {
+    cwd: existsSync(home) ? home : homedir(),
+    env: named === undefined || named === "" ? env : { ...env, OMEGA_HOME: path.resolve(named) }
+  };
+}
+
+/**
  * Decide which detached background update command to spawn on `omega chat` launch, or undefined when
- * nothing should be spawned. Preserves the contract that an unconfigured bundle install never contacts
- * an installer-recorded host unless the user configured a release server or explicitly opted into
- * automatic updates (`OMEGA_AUTO_UPDATE=1` / `config.json` `autoUpdate: true`).
+ * nothing should be spawned. A bundle install contacts the host its installer recorded only when the daily check
+ * is on for it (daily-check.ts), or when the user explicitly opted into automatic updates (`OMEGA_AUTO_UPDATE=1` /
+ * `config.json` `autoUpdate: true`). With the check off, a configured release server is not asked either.
  */
 function selectBackgroundUpdateArgs(env: NodeJS.ProcessEnv, detectMethod: () => InstallMethod, interactive: boolean): readonly string[] | undefined {
   if (ownedByPackageManager(detectMethod)) {
@@ -836,22 +967,18 @@ function selectBackgroundUpdateArgs(env: NodeJS.ProcessEnv, detectMethod: () => 
     // terminal, never in CI or a script, and it never reaches the network under OMEGA_OFFLINE.
     return interactive && !isCiEnvironment(env) && !isOfflineMode(env) ? ["update", "--check", BACKGROUND_REFRESH_FLAG] : undefined;
   }
-  if (!bundleRefreshWithoutServer(env, detectMethod)) {
-    return ["update", "--check", BACKGROUND_REFRESH_FLAG];
-  }
   try {
-    if (!isAutoUpdateExplicitlyEnabled(env, readAutoUpdateConfig(env))) {
-      return undefined;
+    const checkArgs = ["update", "--check", BACKGROUND_REFRESH_FLAG];
+    const auto = isAutoUpdateExplicitlyEnabled(env, readAutoUpdateConfig(env));
+    const installDir = detectMethod().kind === "npm-bundle" ? bundleInstallDir() : undefined;
+    if (!bundleRefreshWithoutServer(env, detectMethod)) {
+      return !auto && installDir !== undefined && dailyCheckOf(installDir) === "off" ? undefined : checkArgs;
     }
-    const method = detectMethod();
-    if (method.kind !== "npm-bundle") {
-      return undefined;
-    }
-    const installDir = bundleInstallDir();
     if (installDir === undefined || readInstallerReleaseSource(installDir) === undefined) {
       return undefined;
     }
-    return ["update", AUTO_UPDATE_FLAG, BACKGROUND_REFRESH_FLAG];
+    if (auto) return ["update", AUTO_UPDATE_FLAG, BACKGROUND_REFRESH_FLAG];
+    return dailyCheckRuns(env, installDir, interactive) ? checkArgs : undefined;
   } catch {
     return undefined;
   }
@@ -879,28 +1006,39 @@ async function runAutoBundleUpdate(input: {
     }
     return background ? 0 : 1;
   }
-  if (background && !(await (waitForLauncherExit ?? defaultWaitForLauncherExit)())) {
+  if (background && !(await (waitForLauncherExit ?? (() => defaultWaitForLauncherExit(installDir)))())) {
     return 0;
   }
   const bundleProcesses = otherBundleProcesses ?? defaultOtherBundleProcesses;
-  const anotherBundleSessionIsRunning = (): boolean =>
-    ((bundleProcesses(installDir)?.length ?? 1) > 0);
-  if (background && anotherBundleSessionIsRunning()) {
+  const anotherBundleSessionIsRunning = async (): Promise<boolean> => {
+    const others = bundleProcesses(installDir);
+    if (others !== undefined) return others.length > 0;
+    const found = await checkBundleUpdate({ currentVersion, env, ...(bundleSeams !== undefined ? { seams: bundleSeams } : {}) });
+    keepUnclearBundle(env, installDir, currentVersion, found.kind === "error" ? undefined : found.remoteVersion);
+    return true;
+  };
+  if (background && (await anotherBundleSessionIsRunning())) {
     return 0;
   }
-  const skippedVersion = readUpdateCheckState(env)?.skippedVersion;
   const locked = await withAutoUpdateLock(env, async () => {
     // The launching session can exit while the lock is acquired. Re-check so a second chat cannot be swapped
     // underneath after the first process-table read.
-    if (background && anotherBundleSessionIsRunning()) return undefined;
-    return performBundleUpdate({
+    if (background && (await anotherBundleSessionIsRunning())) return undefined;
+    let opened = false; // a chat may open during the download
+    const mayReplace = async (): Promise<boolean> => !(opened = background && (await anotherBundleSessionIsRunning()));
+    const result = await performBundleUpdate({
       currentVersion,
       installDir,
       confirmed: true,
-      ...(skippedVersion !== undefined ? { skipVersion: skippedVersion } : {}),
+      mayReplace,
+      // Another start takes the update over when this one has not ended after ten minutes.
+      downloadLimitMs: AUTO_DOWNLOAD_LIMIT_MS,
+      ...(background ? {} : { onDownload: downloadLines((line) => writeOut(io, line)) }),
+      isSkipped: (version) => isSkippedVersion(readUpdateCheckState(env), version),
       env,
       ...(bundleSeams !== undefined ? { seams: bundleSeams } : {})
     });
+    return opened ? undefined : result; // nothing is recorded, so the next launch tries again
   });
   if (!locked.acquired || locked.value === undefined) {
     return 0;
@@ -928,8 +1066,7 @@ async function runAutoBundleUpdate(input: {
   persistUpdateCheckState(
     {
       lastCheck: Date.now(),
-      ...cacheFromOutcome(outcome),
-      ...(skippedVersion !== undefined ? { skippedVersion } : {})
+      ...cacheFromOutcome(outcome)
     },
     env
   );
@@ -946,6 +1083,15 @@ async function runAutoBundleUpdate(input: {
  * could only report "no release server is configured", so it is not spawned. The install is probed only
  * when no server is configured (a source checkout still refreshes via its own git remote).
  */
+function installKey(detectMethod: () => InstallMethod): string | undefined {
+  try {
+    const method = detectMethod();
+    return method.kind === "npm-registry" || method.kind === "homebrew" ? installKeyOf(method) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function ownedByPackageManager(detectMethod: () => InstallMethod): boolean {
   try {
     const kind = detectMethod().kind;
@@ -968,21 +1114,32 @@ function bundleRefreshWithoutServer(env: NodeJS.ProcessEnv, detectMethod: () => 
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { homedir } from "node:os";
+import { connectHomeDir } from "../connect/store.js";
 import { maskEchoedSpan } from "../environment-variable-name.js";
 import { installOwnerVerdict } from "./install-owner.js";
-import { isAutoUpdateDisabled, isAutoUpdateExplicitlyEnabled, isOfflineMode, readAutoUpdateConfig, withAutoUpdateLock } from "./auto-update.js";
+import { AUTO_DOWNLOAD_LIMIT_MS, downloadLines } from "./slow-download.js";
+import { releaseConfigPath } from "./release-source.js";
+import { autoUpdateOffReason, isAutoUpdateDisabled, isAutoUpdateExplicitlyEnabled, isOfflineMode, readAutoUpdateConfig, unknownAutoUpdateSetting, withAutoUpdateLock } from "./auto-update.js";
+import { DAILY_CHECK_FLAG, dailyCheckOf, dailyCheckOffer, dailyCheckRuns, runDailyCheck, switchDailyCheck } from "./daily-check.js";
+import { npmPackageDir } from "./ready-copy.js";
+import { PLAIN_START_FLAG, switchPlainStart } from "./use-file.js";
 
 import { HOMEBREW_FORMULA, homebrewTapFormulaUrl, parseHomebrewFormulaVersion } from "./homebrew-formula.js";
 import {
   homebrewKegOf,
+  keepUnclearBundle,
   otherBundleProcesses as defaultOtherBundleProcesses,
+  openWindowsPlace,
   packageManagerAdvice,
   runPackageManagerUpdate,
+  useKeptCopy,
   waitForLauncherExit as defaultWaitForLauncherExit,
   type HomebrewKeg,
   type PackageManagerSeams
 } from "./package-manager-update.js";
 import { isCiEnvironment } from "../telemetry/config.js";
+import { isChatOutputTty } from "../chat/terminal-io.js";
 export { homebrewTapFormulaUrl, parseHomebrewFormulaVersion };
 
 /**

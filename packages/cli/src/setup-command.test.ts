@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chatCommand } from "./chat-command.js";
 import { RedactedSecret } from "./connect/redacted-secret.js";
-import { DEFAULT_MODELS } from "./connect/backend.js";
+import { DEFAULT_MODELS, VENDOR_PROFILES } from "./connect/backend.js";
 import { CONNECT_OAUTH_VENDORS } from "./connect/providers.js";
 import { OmegaConnectStore } from "./connect/store.js";
 import { setupCommand } from "./setup-command.js";
@@ -67,7 +67,7 @@ describe("omega setup project sandbox readiness", () => {
     }
   }
 
-  it.each(["none", "egress"] as const)("does not claim ready when local network %s cannot be enforced", async (network) => {
+  it.each(["none", "egress"] as const)("with a model, says the chat works without shell commands when local network %s cannot be enforced", async (network) => {
     const home = mkdtempSync(path.join(tmpdir(), "omega-setup-sandbox-home-"));
     const workspace = mkdtempSync(path.join(tmpdir(), "omega-setup-sandbox-ws-"));
     try {
@@ -83,9 +83,11 @@ describe("omega setup project sandbox readiness", () => {
         prompt: async () => (prompted = true, "skip"),
         sandboxNetworkHost: RESTRICTED_SETUP_HOST
       });
-      expect(code).toBe(1);
+      expect(code).toBe(0);
       expect(prompted).toBe(false);
-      expect(out.text()).toContain("Not ready to chat");
+      expect(out.text()).not.toContain("Not ready to chat");
+      expect(out.text()).toContain("Shell commands are refused in this project");
+      expect(out.text()).toContain("you can still chat, without shell commands: omega chat");
       if (network === "none") {
         expect(out.text()).toContain("Docker");
         expect(out.text()).toContain("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0");
@@ -293,6 +295,23 @@ describe("omega setup ends with the model and the one next command", () => {
     expect(text).not.toContain("sk-or-v1-fake-setup-key");
   });
 
+  it("after a stored Azure key: one line says that the key was not checked", async () => {
+    const answers = ["azure", "fake-unchecked-key"];
+    let i = 0;
+    const out = capture();
+    const code = await setupCommand([], {
+      stdout: out.stdout,
+      env: { OMEGA_HOME: home, AZURE_OPENAI_ENDPOINT: "https://res.example.test" } as NodeJS.ProcessEnv,
+      store: new OmegaConnectStore({ dir: home }),
+      workspaceRoot: workspace,
+      isTty: true,
+      fetch: async () => { throw new Error("nothing to send"); },
+      prompt: async () => answers[i++] ?? ""
+    });
+    expect(code).toBe(0);
+    expect(out.text()).toContain("✓ Stored azure API key (saved unverified — azure has no fixed address its API key can be checked at).\nReady.");
+  });
+
   it("with a key in the environment: the same ready line, naming --backend because nothing picks the vendor yet", async () => {
     const out = capture();
     const code = await setupCommand([], {
@@ -311,6 +330,22 @@ describe("omega setup ends with the model and the one next command", () => {
     expect(text).not.toContain("sk-or-v1-fake-env-key");
   });
 
+  it("says that a key was saved unchecked where the provider shows its model list to anybody", async () => {
+    const answers = ["nvidia", "fake-setup-key-0000"];
+    const out = capture();
+    const code = await setupCommand([], {
+      stdout: out.stdout,
+      env: { OMEGA_HOME: home } as NodeJS.ProcessEnv,
+      store: new OmegaConnectStore({ dir: home }),
+      workspaceRoot: workspace,
+      isTty: true,
+      fetch: (async () => Response.json({ data: [] })) as typeof fetch,
+      prompt: async () => answers.shift() ?? ""
+    });
+    expect(code).toBe(0);
+    expect(out.text()).toContain("✓ Stored nvidia API key (saved unverified — nvidia shows its model list without a key, so this check cannot tell whether the key is right).\nReady. Model:");
+  });
+
   it("with a key in the environment and the vendor saved as the default: the saved model and a bare omega chat", async () => {
     writeFileSync(path.join(home, "config.json"), JSON.stringify({ backend: "openrouter", model: "meta-llama/llama-3.3-70b-instruct" }));
     const out = capture();
@@ -323,6 +358,14 @@ describe("omega setup ends with the model and the one next command", () => {
     });
     expect(code).toBe(0);
     expect(out.text().endsWith("Ready. Model: meta-llama/llama-3.3-70b-instruct (change with /model). Next: omega chat\n")).toBe(true);
+  });
+
+  it("beside a Google account, which the chat cannot run on: a bare omega chat, as 1.9.0 wrote it", async () => {
+    const store = new OmegaConnectStore({ dir: home });
+    await store.setCredential({ vendor: "google", authMode: "oauth", secret: new RedactedSecret("placeholder-token") });
+    const out = capture();
+    expect(await setupCommand([], { stdout: out.stdout, env: { OMEGA_HOME: home } as NodeJS.ProcessEnv, store, workspaceRoot: workspace, isTty: false })).toBe(0);
+    expect(out.text()).toBe(`✓ Credentials ready for: google (oauth, stored).\nReady. Model: ${DEFAULT_MODELS.google} (change with /model). Next: omega chat\n`);
   });
 
   it("keeps the setup contract behind --verbose and --json", async () => {
@@ -374,6 +417,12 @@ describe("omega setup --answers rejects an unknown backend before any check or w
     const text = capture();
     expect(await setupCommand(["--answers", JSON.stringify({ backend: "nope-vendor" }), "--dry-run", "--check"], io(text))).toBe(1);
     expect(text.text()).toContain("unknown backend nope-vendor");
+  });
+
+  it("vertex needs no model in the answers: it has a default one", async () => {
+    const out = capture();
+    expect(await setupCommand(["--answers", JSON.stringify({ backend: "vertex" }), "--dry-run", "--check", "--json"], io(out))).toBe(0);
+    expect((JSON.parse(out.text()) as { setupBootstrap: unknown }).setupBootstrap).toMatchObject({ plan: { proposedConfig: { backend: "vertex", model: VENDOR_PROFILES.vertex.defaultModel } } });
   });
 
   it("the echo backend is unchanged: --apply --check --yes writes the config", async () => {
@@ -450,7 +499,7 @@ describe("omega setup (interactive) with a local model server", () => {
     expect(out.text()).toContain(`Saved: \`omega chat\` now uses ollama/stub-model:latest (${file}).\n`);
     expect(out.text()).not.toContain("Nothing stored");
     expect(out.text().slice(out.text().indexOf("ollama is running"))).not.toContain("omega login");
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ backend: "ollama", model: "stub-model:latest" });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ _configVersion: 1, backend: "ollama", model: "stub-model:latest" });
     expect(existsSync(path.join(home, "connect.json"))).toBe(false);
   });
 
@@ -511,7 +560,7 @@ describe("omega setup (interactive) with a local model server", () => {
       "ollama answered at http://localhost:11434 without a model list, so llama3.3 is saved without checking that it is installed.\n" +
       `Saved: \`omega chat\` now uses ollama/llama3.3 (${file}).\n`
     );
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ backend: "ollama", model: "llama3.3" });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ _configVersion: 1, backend: "ollama", model: "llama3.3" });
   });
 
   it("a model named in OMEGA_OLLAMA_MODEL must be installed: otherwise nothing is saved and the installed ones are named", async () => {
@@ -656,9 +705,8 @@ describe("omega setup recognizes Anthropic OAuth as ready and supports interacti
       expect(out.text()).toContain("Claude Code found: /usr/local/bin/claude (signed in · max)");
       expect(out.text()).toContain("Ready. Model: claude-opus-5-5");
       expect((await freshStore.load()).credentials.anthropic).toBeUndefined();
-      expect(JSON.parse(readFileSync(path.join(freshHome, "config.json"), "utf8"))).toMatchObject({
-        backend: "claude-code",
-        model: "claude-opus-5-5"
+      expect(JSON.parse(readFileSync(path.join(freshHome, "config.json"), "utf8"))).toEqual({ _configVersion: 1,
+        backend: "claude-code"
       });
     } finally {
       rmSync(freshHome, { recursive: true, force: true });
@@ -670,6 +718,36 @@ describe("omega setup recognizes Anthropic OAuth as ready and supports interacti
     expect(r.code).toBe(2);
     expect(r.text).toContain("Unknown vendor");
     expect(r.text).not.toContain("Skipped.");
+  });
+
+  it("asks again after a mistyped vendor and after a refused key, and stores the key that works", async () => {
+    const freshHome = mkdtempSync(path.join(tmpdir(), "omega-setup-again-"));
+    try {
+      const freshStore = new OmegaConnectStore({ dir: freshHome });
+      const out = capture();
+      const prompts: string[] = [];
+      const answers = ["openruter", "openrouter", "cut-short", "whole-key"];
+      const code = await setupCommand([], {
+        stdout: out.stdout,
+        env: { OMEGA_HOME: freshHome } as NodeJS.ProcessEnv,
+        store: freshStore,
+        workspaceRoot: workspace,
+        isTty: true,
+        prompt: async (question: string) => (prompts.push(question), answers.shift() ?? ""),
+        fetch: (async (_url: string | URL, init?: RequestInit) => {
+          const right = new Headers(init?.headers).get("authorization") === "Bearer whole-key";
+          return new Response(JSON.stringify(right ? { data: [] } : { error: { message: "User not found." } }), { status: right ? 200 : 401 });
+        }) as typeof fetch
+      });
+      expect(code).toBe(0);
+      expect(out.text()).toContain("Did you mean openrouter?");
+      expect(out.text()).toContain("✗ Rejected openrouter API key (HTTP 401");
+      expect(out.text()).toContain("✓ Stored openrouter API key.");
+      expect(prompts.at(-1)).toContain("Paste your openrouter API key");
+      expect((await freshStore.load()).credentials.openrouter?.secret.reveal()).toBe("whole-key");
+    } finally {
+      rmSync(freshHome, { recursive: true, force: true });
+    }
   });
 
   it("interactive setup lists neutral connection options and lets Enter start OAuth on an OAuth-capable vendor", async () => {
@@ -743,6 +821,10 @@ describe("omega setup recognizes Anthropic OAuth as ready and supports interacti
       expect(seenAuthUrls[0]).toContain("client_id=my-google-client.apps.googleusercontent.com");
       expect(seenTokenBodies[0]).toContain("client_id=my-google-client.apps.googleusercontent.com");
       expect((await freshStore.load()).credentials.google?.authMode).toBe("oauth");
+      // The chat cannot run on a Google account: no default is saved and no "Ready" is claimed.
+      expect(out.text()).toContain("Note: `omega chat` cannot run on the google sign-in. To chat with Gemini, store an API key");
+      expect(out.text()).not.toContain("Ready. Model:");
+      expect(existsSync(path.join(freshHome, "config.json"))).toBe(false);
 
       // Also verify --enterprise-url forwarding for GitHub Copilot
       const gheUrls: string[] = [];
@@ -777,6 +859,54 @@ describe("omega setup recognizes Anthropic OAuth as ready and supports interacti
       expect(gheUrls[0]).toBe("https://ghe.example.com/login/device/code");
     } finally {
       rmSync(freshHome, { recursive: true, force: true });
+    }
+  });
+
+  it("omega setup --provider vertex --oauth stores the sign-in of the Google Cloud CLI", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-setup-vertex-"));
+    try {
+      const setUp = async (flags: readonly string[], more: NodeJS.ProcessEnv = {}) => {
+        const out = capture();
+        const omegaHome = mkdtempSync(path.join(home, "home-"));
+        const code = await setupCommand(["--provider", "vertex", "--oauth", "--accept-subscription-terms", ...flags], {
+          stdout: out.stdout,
+          stderr: out.stdout,
+          env: { OMEGA_HOME: omegaHome, CLOUDSDK_CONFIG: home, ...more } as NodeJS.ProcessEnv,
+          store: new OmegaConnectStore({ dir: omegaHome }),
+          workspaceRoot: workspace,
+          isTty: true,
+          prompt: async () => "",
+          fetch: (async () => Response.json({ access_token: "fixture-access", expires_in: 3600 })) as unknown as typeof fetch,
+          execGcloud: async () => ""
+        });
+        const config = path.join(omegaHome, "config.json");
+        return {
+          code,
+          text: out.text(),
+          stored: (await new OmegaConnectStore({ dir: omegaHome }).load()).credentials.vertex?.authMode,
+          backend: existsSync(config) ? (JSON.parse(readFileSync(config, "utf8")) as { backend?: string }).backend : undefined
+        };
+      };
+      const without = await setUp([]);
+      expect(without.code).toBe(1);
+      expect(without.text).toContain("gcloud auth application-default login");
+      writeFileSync(
+        path.join(home, "application_default_credentials.json"),
+        JSON.stringify({ type: "authorized_user", client_id: "fixture-client", client_secret: "fixture-secret", refresh_token: "fixture-refresh" })
+      );
+      for (const flags of [[], ["--browser"], ["--default"]]) {
+        const signedIn = await setUp(flags);
+        expect(signedIn.code, signedIn.text).toBe(0);
+        expect(signedIn.stored).toBe("oauth");
+        expect(signedIn.text).toContain("needs a Google Cloud project");
+        expect(signedIn.backend).toBeUndefined();
+      }
+      const withProject = await setUp([], { GOOGLE_CLOUD_PROJECT: "fixture-project" });
+      expect(withProject.code, withProject.text).toBe(0);
+      expect(withProject.text).toContain("Ready. Model:");
+      expect(withProject.backend).toBe("vertex");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

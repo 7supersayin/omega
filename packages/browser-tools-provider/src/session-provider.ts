@@ -25,7 +25,7 @@
  * @module session-provider
  */
 
-import { AsyncLocalStorage } from "node:async_hooks";
+import { AsyncScope } from "./async-scope.js";
 import { randomBytes } from "node:crypto";
 import {
   AgentBrowserError,
@@ -92,6 +92,11 @@ export interface BrowserPageSource {
   pageText(maxChars?: number): Promise<string>;
   pageTitle(): Promise<string>;
   storageState(): Promise<unknown | undefined>;
+  /**
+   * Watch the browser while the session provider shuts down: one that no longer answers is let go of, so that nothing waits for it.
+   * Returns the call that ends the watch. Without it a shutdown waits for the browser as long as it takes.
+   */
+  endWhenSilent?(): () => void;
   /**
    * Capture the provider's bounded, credential-safe terminal evidence from its already-live page. This is
    * optional so non-Playwright sources retain the legacy screenshot-only terminal-evidence path.
@@ -753,7 +758,7 @@ export class PlaywrightBrowserSessionProvider implements BrowserSessionProvider 
   private readonly takeoverLeaseHeartbeatMs: number;
   private takeoverReclaimTimer?: ReturnType<typeof setTimeout>;
   /** Marks work admitted through `withSession`, allowing it to finish after close/shutdown gates are raised. */
-  private readonly driveContext = new AsyncLocalStorage<DriveContext>();
+  private readonly driveContext = new AsyncScope<DriveContext>();
   private providerState: "open" | "shutting_down" | "shutdown" = "open";
   private shutdownPromise?: Promise<void>;
   private activeOperations = 0;
@@ -2182,7 +2187,8 @@ export class PlaywrightBrowserSessionProvider implements BrowserSessionProvider 
     if (this.shutdownPromise !== undefined) return this.shutdownPromise;
     this.providerState = "shutting_down";
     const driveBarrier = this.sessionDriveTail;
-    const shutdown = this.finishShutdown(driveBarrier);
+    const stopWatching = this.page.endWhenSilent?.();
+    const shutdown = this.finishShutdown(driveBarrier).finally(() => stopWatching?.());
     this.shutdownPromise = shutdown;
     return shutdown;
   }
@@ -2216,7 +2222,8 @@ export class PlaywrightBrowserSessionProvider implements BrowserSessionProvider 
     const persistable = bound?.status === "open" && bound.takeover === undefined
       ? bound
       : [...this.sessions.values()].find((state) => state.status === "open" && state.takeover === undefined);
-    const snapshot = persistable !== undefined ? await this.capturePersistenceSnapshot(persistable, false) : undefined;
+    // Without a place to keep it, the login state is not read: a browser that hangs has nothing to hold up then.
+    const snapshot = persistable !== undefined && this.persistence !== undefined ? await this.capturePersistenceSnapshot(persistable, false) : undefined;
     await this.forcePersistenceBarrier(snapshot);
     if (teardownError !== undefined) throw teardownError;
 

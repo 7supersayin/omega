@@ -126,7 +126,7 @@ describe("help chat surface", () => {
     expect(await registry.dispatch("/help", undefined)).toBe(true);
     const text = out.text();
     expect(text).not.toContain("Setup isn't finished yet");
-    expect(text).toContain("Just type what you want. Commands are optional shortcuts.");
+    expect(text).toContain("Just type what you want. These are shortcuts.");
   });
 
   it("never promises post-setup commands while startup is blocked (remediation-shell palette)", async () => {
@@ -160,13 +160,13 @@ describe("help chat surface", () => {
     const home = helpSurface();
     expect(await home.registry.dispatch("/help --home", undefined)).toBe(true);
     const homeText = home.out.text();
-    expect(homeText).toContain("Omega — chat that can read files, run code, and work in the background.");
-    expect(homeText).toContain("Just type what you want. Commands are optional shortcuts.");
+    expect(homeText).toContain("Just type what you want. These are shortcuts.");
     expect(homeText).toContain("/new");
     expect(homeText).toContain("/resume");
     expect(homeText).toContain("/model");
     expect(homeText).toContain("choose which AI model to use (also /backend)");
     expect(homeText).toContain("/login");
+    expect(homeText).toContain("Work with agents");
     expect(homeText).toContain("/add <path>");
     expect(homeText).toContain("/stop");
     expect(homeText).toContain("More: /help all shows every command · /help <word> searches");
@@ -196,17 +196,17 @@ describe("help chat surface", () => {
 
     const bare = helpSurface();
     expect(await bare.registry.dispatch("?", undefined)).toBe(true);
-    expect(bare.out.text()).toContain("Just type what you want. Commands are optional shortcuts.");
+    expect(bare.out.text()).toContain("Just type what you want. These are shortcuts.");
     expect(bare.out.text()).not.toContain("Commands:");
 
     const alias = helpSurface();
     expect(await alias.registry.dispatch("/?", undefined)).toBe(true);
-    expect(alias.out.text()).toContain("Just type what you want. Commands are optional shortcuts.");
+    expect(alias.out.text()).toContain("Just type what you want. These are shortcuts.");
     expect(alias.out.text()).not.toContain("Commands:");
 
     const commandsDefault = helpSurface();
     expect(await commandsDefault.registry.dispatch("/commands", undefined)).toBe(true);
-    expect(commandsDefault.out.text()).toContain("Just type what you want. Commands are optional shortcuts.");
+    expect(commandsDefault.out.text()).toContain("Just type what you want. These are shortcuts.");
     expect(commandsDefault.out.text()).toContain("/help all");
     expect(commandsDefault.out.text()).not.toContain("Commands:");
     expect(commandsDefault.out.text()).not.toContain("/desktop");

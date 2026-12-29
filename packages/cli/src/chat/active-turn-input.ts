@@ -1,4 +1,5 @@
-import { slashToken } from "../chat-slash-registry.js";
+import { beginsWithFile, beginsWithTopFile, opensNoTurn } from "./begins-with-file.js"; import { slashToken } from "../chat-slash-registry.js";
+import { builtinSlashLine } from "./tui/slash-newer-commands.js"; import { keysAsDots } from "./hidden-on-line.js";
 import type {
   ChatCommandPaletteRecord,
   ChatCommandTurnEffect
@@ -37,6 +38,8 @@ export interface ChatActiveTurnInputOptions {
   readonly stopCommands?: ReadonlySet<string>;
   readonly maxPreviewChars?: number;
   readonly immediateInspectCommands?: boolean;
+  /** `/budget` acts at once: a person at the terminal who sees the money go does not wait for the end of the message. */
+  readonly budgetAtOnce?: boolean;
 }
 
 const DEFAULT_STOP_COMMANDS = new Set(["/stop", "/cancel"]);
@@ -61,7 +64,7 @@ export function resolveActiveTurnInputLine(
       notice: `active turn interrupted by ${token}; current request aborted and command was not queued`
     };
   }
-  if (!trimmed.startsWith("/")) {
+  if (!trimmed.startsWith("/") || beginsWithFile(trimmed)) {
     return {
       disposition: "queue",
       interrupt: false,
@@ -69,7 +72,9 @@ export function resolveActiveTurnInputLine(
       notice: `queued next-turn prompt after active turn: ${preview(trimmed, options.maxPreviewChars)}`
     };
   }
-  const record = records.find((entry) => [entry.name, ...entry.aliases].some((candidate) => candidate.toLowerCase() === token));
+  const named = (name: string) => records.find((entry) => [entry.name, ...entry.aliases].some((candidate) => candidate.toLowerCase() === name));
+  const builtin = builtinSlashLine(trimmed);
+  const record = named(token) ?? (builtin === undefined ? undefined : named(slashToken(builtin)));
   if (record === undefined) {
     return {
       disposition: "queue",
@@ -80,6 +85,8 @@ export function resolveActiveTurnInputLine(
     };
   }
   if (record.turnEffect === "command-only") {
+    if (token === "/budget" && options.immediateInspectCommands === true && options.budgetAtOnce === true)
+      return { disposition: "consume", interrupt: false, immediateCommand: true, token, turnEffect: record.turnEffect };
     const immediateCommand = options.immediateInspectCommands === true && isImmediateInspectCommand(trimmed, token);
     return {
       disposition: "consume",
@@ -103,7 +110,8 @@ export function resolveActiveTurnInputLine(
   };
 }
 
-function preview(value: string, max = 80): string {
+function preview(input: string, max = 80): string {
+  const value = keysAsDots(input).replace(/\s+/g, (space) => (space.includes("\n") ? " " : space));
   if (value.length <= max) {
     return value;
   }
@@ -118,3 +126,5 @@ function isImmediateInspectCommand(trimmed: string, token: string): boolean {
   const args = trimmed.slice(token.length).trim().toLowerCase();
   return args.length === 0 || args === "--json";
 }
+
+export { beginsWithFile, beginsWithTopFile, opensNoTurn };

@@ -8,7 +8,7 @@ import {
   type ModelStreamEvent
 } from "@omega/core";
 import {
-  canonicalChatEffortMode,
+  canonicalChatEffortSetting,
   type ChatNativeReasoningEffort
 } from "./operator-effort.js";
 import { chatModelEffortProfile, fitEffortToProfile, openAiAuthModeFromProvider, type ChatEffortRoute } from "./model-effort-profile.js";
@@ -73,11 +73,20 @@ export function createChatReasoningEffortProvider(
   const withEffort = (request: ModelRequest): ModelRequest => {
     const current = route();
     const sped = withSpeed(request, current);
-    if (sped.reasoningEffort !== undefined && options.overrideExplicitRequestEffort !== true) {
-      return sped;
-    }
-    const effort = resolveRouteReasoningEffort(options.getEffort(), current, options.getEffortChosen?.() === true)
-      ?? options.getExplicitWireEffort?.();
+    const declaredReasoning = current.overlay?.capabilities?.reasoning;
+    const overlayDeclaresEffort =
+      declaredReasoning === false ||
+      current.overlay?.capabilities?.reasoningField === "none" ||
+      Array.isArray(declaredReasoning);
+    const explicit = options.overrideExplicitRequestEffort === true ? undefined : sped.reasoningEffort;
+    if (explicit !== undefined && !overlayDeclaresEffort) return sped;
+    const profile = chatModelEffortProfile(current);
+    const requested = explicit === "" ? "off" : explicit ?? options.getEffort();
+    const chosen = explicit !== undefined || options.getEffortChosen?.() === true;
+    const fitted = resolveRouteReasoningEffort(requested, current, chosen);
+    // Only suppress or clamp an explicit effort when the registry explicitly declares reasoning limits.
+    const effort = fitted === "" && profile.sendsNone ? "none"
+      : fitted ?? (overlayDeclaresEffort ? (profile.levels.length ? undefined : "") : options.getExplicitWireEffort?.());
     return effort === undefined ? sped : { ...sped, reasoningEffort: effort };
   };
   const spendBinding = inner[OMEGA_MODEL_PROVIDER_SPEND_BINDING];
@@ -98,12 +107,12 @@ export function createChatReasoningEffortProvider(
     // Keep the pricing identity; forward only the selector's effort evidence. A strict wrapper
     // can replace explicit effort, so its selector must retain generic output headroom.
     ...memorySelectionProviderDeclaration(inner, options.overrideExplicitRequestEffort !== true),
-    generate: (request) => inner.generate(
+    generate: (request) => (options.callProvider?.() ?? inner).generate(
       projectModelRequestForProviderToolResultMedia(inner, withEffort(request))
     )
   };
   if (inner.stream !== undefined) {
-    const stream = inner.stream.bind(inner);
+    const stream = (request: ModelRequest) => (options.callProvider?.() ?? inner).stream!(request);
     (wrapped as { stream?: ModelProvider["stream"] }).stream = async function* (request): AsyncIterable<ModelStreamEvent> {
       yield* stream(projectModelRequestForProviderToolResultMedia(inner, withEffort(request)));
     };
@@ -116,10 +125,12 @@ export function createChatReasoningEffortProvider(
  * closest lower level when it lacks the one asked for), or undefined when it takes none — or, for a model that
  * has always run on its own default, when no level has been picked yet.
  */
-function resolveRouteReasoningEffort(effort: string, route: ChatEffortRoute, chosen: boolean): ChatNativeReasoningEffort | undefined {
+function resolveRouteReasoningEffort(effort: string, route: ChatEffortRoute, chosen: boolean): ChatNativeReasoningEffort | "" | undefined {
+  const requested = canonicalChatEffortSetting(effort);
+  if (requested === "off") return "";
   const profile = chatModelEffortProfile(route);
   if (!profile.sendsWhenUnset && !chosen) return undefined;
-  return fitEffortToProfile(canonicalChatEffortMode(effort), profile)?.level;
+  return fitEffortToProfile(requested, profile)?.level;
 }
 
 /**
@@ -131,7 +142,7 @@ export function resolveChatNativeReasoningEffort(input: {
   readonly effort: string;
   readonly model: string;
   readonly providerId?: string;
-}): ChatNativeReasoningEffort | undefined {
+}): ChatNativeReasoningEffort | "" | undefined {
   return resolveRouteReasoningEffort(input.effort, { model: input.model, ...(input.providerId !== undefined ? { providerId: input.providerId } : {}) }, false);
 }
 
@@ -146,6 +157,11 @@ export function resolveChatRequestedReasoningEffort(input: {
   readonly effort: string;
   readonly model: string;
   readonly providerId?: string;
-}): ChatNativeReasoningEffort | undefined {
+}): ChatNativeReasoningEffort | "" | undefined {
   return resolveRouteReasoningEffort(input.effort, { model: input.model, ...(input.providerId !== undefined ? { providerId: input.providerId } : {}) }, true);
+}
+/** Where a call goes, merged into the `ChatReasoningEffortProviderOptions` declared above (declared here so the lines above do not move). */
+export interface ChatReasoningEffortProviderOptions {
+  /** Read at each call: another provider for the same route that takes the call (a retrying copy, inside a society). Undefined: the wrapped one. */
+  readonly callProvider?: () => ModelProvider | undefined;
 }

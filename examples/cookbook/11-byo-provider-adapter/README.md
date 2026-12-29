@@ -57,7 +57,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/11-byo-provider-adapter/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/11-byo-provider-adapter/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/11-byo-provider-adapter/index.mjs
 ```
 
@@ -109,7 +109,7 @@ The service takes `POST /v1/generate` with `authorization: Bearer <key>`. Each f
 
 <details><summary>Source</summary>
 
-`ModelRequest`: `packages/core/src/types.ts:363`. `ModelResponse`: `packages/core/src/types.ts:697`. The service's cap: `examples/cookbook/11-byo-provider-adapter/inference-service.mjs:114-118`.
+`ModelRequest`: `packages/core/src/types.ts:363`. `ModelResponse`: `packages/core/src/types.ts:703`. The service's cap: `examples/cookbook/11-byo-provider-adapter/inference-service.mjs:114-118`.
 
 </details>
 
@@ -160,7 +160,7 @@ Keep the call ids. The model's call and the tool's result are linked only by `ca
 
 <details><summary>Source</summary>
 
-The request the runtime builds: `packages/core/src/runtime.ts:5280-5309`, with the run's abort signal from `packages/core/src/runtime.ts:5284`.
+The request the runtime builds: `packages/core/src/runtime.ts:5344-5373`, with the run's abort signal from `packages/core/src/runtime.ts:5348`.
 
 </details>
 
@@ -247,7 +247,7 @@ A spend budget is hard by default (`mode: "block"`), and it refuses a call befor
 
 <details><summary>Source</summary>
 
-The adapter, its forwarded declarations and the media projection: `packages/model-provider-adapter/src/index.ts:41-51`, `packages/model-provider-adapter/src/index.ts:91-136`. `block` is the default mode: `packages/core/src/spend-budget.ts:172-174`. The refusals before dispatch: `packages/core/src/spend-budget.ts:784-797`, and the missing price at `packages/core/src/spend-budget.ts:1018`. The estimator: `packages/core/src/spend-budget.ts:272`.
+The adapter, its forwarded declarations and the media projection: `packages/model-provider-adapter/src/index.ts:41-51`, `packages/model-provider-adapter/src/index.ts:91-136`. `block` is the default mode: `packages/core/src/spend-budget.ts:175-177`. The refusals before dispatch: `packages/core/src/spend-budget.ts:790-803`, and the missing price at `packages/core/src/spend-budget.ts:1070`. The estimator: `packages/core/src/spend-budget.ts:275`.
 
 </details>
 
@@ -353,7 +353,7 @@ Any failed gate makes the status `failed`. Otherwise any `warning` or `skipped` 
 
 <details><summary>Source</summary>
 
-The adapter's kit: `packages/model-provider-adapter/src/index.ts:206`. The core kit and its gates: `packages/core/src/models.ts:6836-6938`. The single smoke call: `packages/core/src/models.ts:6582`. The challenge: `packages/core/src/models.ts:9834-9864`. The exact match: `packages/core/src/models.ts:9826-9832`. The status rule: `packages/core/src/models.ts:7546-7556`. The redaction: `packages/core/src/models.ts:7568-7585`.
+The adapter's kit: `packages/model-provider-adapter/src/index.ts:206`. The core kit and its gates: `packages/core/src/models.ts:6863-6965`. The single smoke call: `packages/core/src/models.ts:6609`. The challenge: `packages/core/src/models.ts:9960-9990`. The exact match: `packages/core/src/models.ts:9955-9958`. The status rule: `packages/core/src/models.ts:7660-7670`. The redaction: `packages/core/src/models.ts:7682-7699`.
 
 </details>
 
@@ -442,7 +442,7 @@ The last command claims `live` against a scripted service, and nothing stops tha
 
 <details><summary>Source</summary>
 
-Kit results are accepted without a smoke: `packages/model-provider-adapter/src/cli.ts:109-112`. The bin's exit code: `packages/model-provider-adapter/src/cli.ts:78`. A bare module name is resolved as a package from the working directory: `packages/cli/src/model-command.ts:716-724`. The providers `omega model conformance` builds: `packages/cli/src/model-command.ts:953-1033`. `stream` is optional on the adapter: `packages/model-provider-adapter/src/index.ts:125-134`. `providerMetadata`: `packages/core/src/types.ts:206`. The media placeholder: `packages/core/src/model-provider-media.ts:49-56`.
+Kit results are accepted without a smoke: `packages/model-provider-adapter/src/cli.ts:109-112`. The bin's exit code: `packages/model-provider-adapter/src/cli.ts:78`. A bare module name is resolved as a package from the working directory: `packages/cli/src/model-command.ts:716-724`. The providers `omega model conformance` builds: `packages/cli/src/model-command.ts:953-1033`. `stream` is optional on the adapter: `packages/model-provider-adapter/src/index.ts:125-134`. `providerMetadata`: `packages/core/src/types.ts:206`. The media placeholder: `packages/core/src/model-provider-media.ts:51-58`.
 
 </details>
 

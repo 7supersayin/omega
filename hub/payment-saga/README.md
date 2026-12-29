@@ -10,6 +10,13 @@ A four-step checkout (reserve stock, charge the card, ship, send a receipt) wher
 omega hub run payment-saga
 ```
 
+Without the Omega command line, in this folder:
+
+```bash
+npm install
+node main.mjs
+```
+
 A real child process runs the checkout and is killed halfway. Everything else is real too; only the reviewer agent that writes the brief for the operator is a scripted model.
 
 It prints:
@@ -32,7 +39,7 @@ compensation: refund:ch_1043, release:res_1043; second pass: 0; plan after: term
 
 ```bash
 export OPENAI_API_KEY=...
-omega hub run payment-saga --live openai:gpt-4o-mini
+omega hub run payment-saga --live openai:gpt-6-luna
 ```
 
 The reviewer agent runs on your model and writes its own brief. A live run makes one model call, billed to your account. Anthropic and Vertex AI work the same way with `ANTHROPIC_API_KEY` or `OMEGA_VERTEX_CREDS`.

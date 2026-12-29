@@ -15,7 +15,7 @@
  * registry named only in the lock is asked anonymously unless you logged in to that very registry.
  * A lock is a file anyone can commit to a repository you clone, so it never chooses where a token goes.
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { matchBlocked, refreshBlocklist, type Blocklist } from "./blocklist.js";
 import { NOT_ADMITTED, RegistryClient, RegistryError, RegistryMoved, entryPath, versionPath, type RegistryEntry, type RegistryVersion } from "./client.js";
@@ -116,7 +116,7 @@ async function checkOne(client: RegistryClient, report: Report, list: Blocklist,
   const current = await currentEntry(client, report, list);
   if (!current) return;
   const latest = current.entry.latestVersion;
-  if (latest && compareVersions(latest, report.ref.version) > 0) report.notes.push(`newer version ${latest} (not installed; omega hub add ${formatRef(current.ref, latest)})`);
+  if (latest && compareVersions(latest, report.ref.version) > 0) report.notes.push(`newer version ${latest} (not installed; omega hub add ${wordToCopy(formatRef(current.ref, latest), "REF")})`);
   try {
     const meta = await client.json<RegistryVersion>(versionPath(current.ref.publisher, current.ref.name, report.ref.version));
     if (meta.status === "yanked") {
@@ -143,7 +143,7 @@ export async function outdatedCommand(options: { fix: boolean }, io: OutdatedIo)
     out("No .omega/hub.lock.json here or above it, so there is nothing to check. omega hub add hub:<publisher>/<name> writes one.\n");
     return 0;
   }
-  const lock = JSON.parse(readFileSync(lockPath, "utf8")) as { schema?: string; entries?: Record<string, LockEntry & Record<string, unknown>> };
+  const lock = parseJsonOfFile(readFileSync(lockPath, "utf8"), lockPath) as { schema?: string; entries?: Record<string, LockEntry & Record<string, unknown>> };
   const entries = Object.entries(lock.entries ?? {}).filter(([, item]) => str(item.source)?.startsWith("hub:"));
   if (entries.length === 0) {
     out(`${path.relative(io.cwd, lockPath) || lockPath} has no hub: entries, so there is nothing to ask the registry.\n`);
@@ -201,7 +201,7 @@ export async function outdatedCommand(options: { fix: boolean }, io: OutdatedIo)
       reports.push(report);
     }
   }
-  for (const report of reports) out(`${report.id}  ${formatRef(report.ref)}  ${report.notes.length === 0 ? "up to date" : report.notes.join("; ")}\n`);
+  for (const report of reports) out(`${outsideLines([`${report.id}  ${formatRef(report.ref)}  ${report.notes.length === 0 ? "up to date" : report.notes.join("; ")}`])}\n`);
   const moved = reports.filter((report) => report.movedTo !== undefined);
   if (options.fix && moved.length > 0) {
     for (const report of moved) {
@@ -213,7 +213,7 @@ export async function outdatedCommand(options: { fix: boolean }, io: OutdatedIo)
     }
     const temp = `${lockPath}.${process.pid}.tmp`;
     writeFileSync(temp, `${JSON.stringify(lock, null, 2)}\n`);
-    renameSync(temp, lockPath);
+    replaceFileSync(temp, lockPath);
   } else if (moved.length > 0) out("Run omega hub outdated --fix to point the lock at the moved references (it never upgrades).\n");
   const bad = reports.filter((report) => report.bad).length;
   if (bad > 0) out(`${bad} of ${reports.length} hub: entr${reports.length === 1 ? "y needs" : "ies need"} attention: a yanked or removed version stays on disk until you replace it; omega hub run refuses a removed one.\n`);
@@ -225,3 +225,8 @@ import { maskCaughtErrorText } from "../../environment-variable-name.js";
 
 // Display cuts are masked as cut. Imported last (hoisted) so the lines above keep their numbers.
 import { cutShaped, DATE_SHAPE } from "../../display-cut.js";
+import { outsideLines } from "../../consent-text.js";
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { replaceFileSync } from "../../replace-file.js";
+import { parseJsonOfFile } from "../../json-file.js";
+import { wordToCopy } from "../../copy-line.js";

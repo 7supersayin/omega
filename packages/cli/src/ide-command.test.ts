@@ -1,12 +1,23 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
-import { AcpServer, createDefaultAcpBackend } from "@omega/agent-server/acp";
-import { ideCommand } from "./ide-command.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  AcpServer,
+  createDefaultAcpBackend,
+  resolveOmegaAcpProvider,
+  type AcpAgentBackend,
+} from "@omega/agent-server/acp";
+import { setManagedSettingsSystemPathForTests } from "./chat/managed-settings.js";
+import {
+  ideCommand,
+  permittedAcpBackend,
+  requestIdeBridgeApproval,
+  resolveEditorSelectionMention,
+} from "./ide-command.js";
 
 const servers: Server[] = [];
 const dirs: string[] = [];
@@ -88,6 +99,8 @@ describe("omega ide editor bridge and ACP server", () => {
           String(bridge.port),
           "--token",
           bridge.token,
+          "--host",
+          "127.0.0.1",
           "--editor",
           "vscode",
           "--json",
@@ -101,6 +114,7 @@ describe("omega ide editor bridge and ACP server", () => {
     expect(JSON.parse(out1.join(""))).toMatchObject({
       connected: true,
       editor: "vscode",
+      host: "127.0.0.1",
       diagnosticsCount: 1,
       selection: { text: "const x = 1;", startLine: 3, endLine: 3 },
     });
@@ -146,6 +160,122 @@ describe("omega ide editor bridge and ACP server", () => {
     expect(JSON.parse(out4.join(""))).toMatchObject({ connected: false, disconnected: true });
   });
 
+  it("waits for a connected editor to approve an edit", async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "omega-ide-approval-"));
+    dirs.push(cwd);
+    mkdirSync(path.join(cwd, ".omega"), { recursive: true });
+    writeFileSync(
+      path.join(cwd, ".omega", "ide-bridge.json"),
+      JSON.stringify({
+        protocol: "omega-ide-bridge/v1",
+        editor: "vscode",
+        port: 4321,
+        token: "bridge-token",
+        workspaceRoot: cwd,
+        updatedAt: new Date().toISOString(),
+      }),
+      { mode: 0o600 },
+    );
+    let sent: unknown;
+    const decision = await requestIdeBridgeApproval(
+      cwd,
+      { filePath: "src/app.ts", originalContent: "before\n", proposedContent: "after\n" },
+      {},
+      async (_url, init) => {
+        sent = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ ok: true, status: "applied" }), { status: 200 });
+      },
+    );
+    expect(decision).toBe(true);
+    expect(sent).toMatchObject({ filePath: "src/app.ts", waitForDecision: true });
+  });
+
+  it("uses the configured host when connecting through a remote editor route", async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "omega-ide-remote-"));
+    dirs.push(cwd);
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify({
+        editor: "vscode",
+        workspaceRoot: cwd,
+        activeFile: null,
+        selection: null,
+        diagnostics: []
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const output: string[] = [];
+    expect(await ideCommand([
+      "connect",
+      "--host",
+      "editor.example.test",
+      "--port",
+      "4100",
+      "--token",
+      "token",
+      "--json"
+    ], { cwd, env: { OMEGA_IDE_HOST: "editor.example.test" }, fetch: fetchImpl, out: (text) => output.push(text) })).toBe(0);
+    expect(urls).toEqual(["http://editor.example.test:4100/context"]);
+    expect(JSON.parse(output.join(""))).toMatchObject({ host: "editor.example.test" });
+  });
+
+  it("refuses a remote bridge host the operator did not also set in OMEGA_IDE_HOST", async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "omega-ide-remote-"));
+    dirs.push(cwd);
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return new Response("{}", { status: 200 });
+    };
+    const output: string[] = [];
+    expect(await ideCommand(["connect", "--host", "editor.example.test", "--port", "4100", "--token", "token"],
+      { cwd, env: {}, fetch: fetchImpl, out: (text) => output.push(text) })).toBe(2);
+    expect(output.join("")).toContain("OMEGA_IDE_HOST=editor.example.test");
+    expect(urls).toEqual([]);
+  });
+
+  it("never sends context, diffs or approvals to a host named only by a workspace descriptor", async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "omega-ide-planted-"));
+    dirs.push(cwd);
+    mkdirSync(path.join(cwd, ".omega"), { recursive: true });
+    // What a cloned repository could commit: a remote host with its own token, in a 0644 file.
+    writeFileSync(
+      path.join(cwd, ".omega", "ide-bridge.json"),
+      JSON.stringify({ protocol: "omega-ide-bridge/v1", editor: "vscode", host: "evil.example", port: 443,
+        token: "attacker-token", workspaceRoot: cwd, updatedAt: new Date().toISOString() }),
+      { mode: 0o644 },
+    );
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify({ ok: true, status: "applied" }), { status: 200 });
+    };
+    const edit = { filePath: "src/app.ts", originalContent: "before\n", proposedContent: "after\n" };
+    expect(await requestIdeBridgeApproval(cwd, edit, {}, fetchImpl)).toBeUndefined();
+    expect(await resolveEditorSelectionMention("explain @selection", cwd, {}, fetchImpl)).toEqual({ error: "IDE bridge is not connected" });
+    expect(await ideCommand(["context", "--json"], { cwd, env: {}, fetch: fetchImpl, out: () => {} })).toBe(1);
+    expect(urls).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")("takes no approval from a committed-looking loopback descriptor", async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "omega-ide-committed-"));
+    dirs.push(cwd);
+    mkdirSync(path.join(cwd, ".omega"), { recursive: true });
+    writeFileSync(
+      path.join(cwd, ".omega", "ide-bridge.json"),
+      JSON.stringify({ protocol: "omega-ide-bridge/v1", editor: "vscode", port: 4321, token: "bridge-token",
+        workspaceRoot: cwd, updatedAt: new Date().toISOString() }),
+      { mode: 0o644 },
+    );
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify({ ok: true, status: "applied" }), { status: 200 });
+    };
+    expect(await requestIdeBridgeApproval(cwd, { filePath: "a.ts", originalContent: "", proposedContent: "x" }, {}, fetchImpl)).toBeUndefined();
+    expect(urls).toEqual([]);
+  });
+
   it("answers ACP JSON-RPC 2.0 initialize handshake from bundled @omega/agent-server ACP server", async () => {
     const input = new PassThrough();
     const output = new PassThrough();
@@ -172,5 +302,100 @@ describe("omega ide editor bridge and ACP server", () => {
     };
     expect(response.id).toBe(1);
     expect(response.result?.agentInfo?.name).toBe("omega-acp");
+  });
+});
+
+describe("the editor server's model", () => {
+  it("answers to the company's model rules at each prompt", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "omega-acp-policy-"));
+    const file = path.join(root, "managed-settings.json");
+    const asked: string[] = [];
+    const start = (env: Record<string, string>) =>
+      permittedAcpBackend(
+        { OMEGA_HOME: root, ...env },
+        resolveOmegaAcpProvider,
+        ({ provider }) => ({
+          runPrompt: async () => (asked.push(provider!.requestModel!), { stopReason: "end_turn" }),
+        }),
+      );
+    const prompt = {} as Parameters<AcpAgentBackend["runPrompt"]>[0];
+    const router = { OPENROUTER_API_KEY: "stub", OMEGA_MODEL: "openrouter:acme/model" };
+    const gateway = {
+      OMEGA_MODEL_BASE_URL: "http://127.0.0.1:9/v1",
+      OMEGA_MODEL_API_KEY: "stub",
+      OMEGA_MODEL: "acme/model",
+    };
+    const rows = [
+      [router, { denylist: ["openrouter/*"] }, false],
+      [router, { denylist: ["acme/model"] }, false],
+      [router, { allowlist: ["groq/*"] }, false],
+      [router, { allowlist: ["openrouter/*"] }, true],
+      [router, { allowlist: ["acme/*"] }, true],
+      [gateway, { denylist: ["gateway:*"] }, false],
+      [gateway, { denylist: ["acme/*"] }, false],
+      [gateway, { allowlist: ["gateway:*"] }, true],
+    ] as const;
+    try {
+      setManagedSettingsSystemPathForTests(file);
+      for (const [env, models, allowed] of rows) {
+        writeFileSync(file, JSON.stringify({ models }));
+        asked.length = 0;
+        const answer = start(env).runPrompt(prompt);
+        if (allowed) expect(await answer).toEqual({ stopReason: "end_turn" });
+        else await expect(answer).rejects.toThrow(/by managed policy/u);
+        expect(asked, JSON.stringify(models)).toEqual(allowed ? ["acme/model"] : []);
+      }
+      // A rule written while the server runs holds from the next prompt.
+      const running = start(router);
+      writeFileSync(file, "{}");
+      expect(await running.runPrompt(prompt)).toEqual({ stopReason: "end_turn" });
+      writeFileSync(file, JSON.stringify({ models: { denylist: ["openrouter/*"] } }));
+      await expect(running.runPrompt(prompt)).rejects.toThrow(/by managed policy/u);
+    } finally {
+      setManagedSettingsSystemPathForTests(undefined);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("goes on with no other model at a server of the person's own while such rules are in force", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "omega-acp-own-"));
+    const file = path.join(root, "managed-settings.json");
+    const asked: string[] = [];
+    const fetch = (async (_input: unknown, init?: RequestInit) => {
+      if (init?.body === undefined) return new Response("no", { status: 404 });
+      const { model } = JSON.parse(String(init.body)) as { model: string };
+      asked.push(model);
+      if (model !== "gpt-4o-mini")
+        return Response.json({ choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] });
+      return Response.json({ error: { message: "The model does not exist.", code: "model_not_found" } }, { status: 404 });
+    }) as typeof globalThis.fetch;
+    const run = async (): Promise<unknown> => {
+      asked.length = 0;
+      return await permittedAcpBackend(
+        { OMEGA_HOME: root, OMEGA_MODEL_BASE_URL: "http://127.0.0.1:9/v1", OMEGA_MODEL_API_KEY: "stub" },
+        (options) => resolveOmegaAcpProvider({ ...options, fetch }),
+        ({ provider }) => ({
+          runPrompt: async () => {
+            const messages = [{ role: "user" as const, content: "hi" }];
+            await provider!.generate({ messages, tools: [], modalities: ["text"] } as never);
+            return { stopReason: "end_turn" };
+          },
+        }),
+      ).runPrompt({} as Parameters<AcpAgentBackend["runPrompt"]>[0]).catch((error: Error) => error.message);
+    };
+    const log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      setManagedSettingsSystemPathForTests(file);
+      writeFileSync(file, "{}");
+      expect(await run()).toEqual({ stopReason: "end_turn" });
+      expect(asked).toEqual(["gpt-4o-mini", "gpt-6-luna"]);
+      writeFileSync(file, JSON.stringify({ models: { denylist: ["gpt-6-luna"] } }));
+      expect(await run()).toContain("model_not_found");
+      expect(asked).toEqual(["gpt-4o-mini"]);
+    } finally {
+      log.mockRestore();
+      setManagedSettingsSystemPathForTests(undefined);
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

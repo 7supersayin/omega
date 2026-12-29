@@ -1,7 +1,8 @@
 /** Shared 70/90 crossing policy for chat. Both surfaces dispatch `/compact --dry-run`
  * for forecasts and `/compact` for folds; an explicit opt-out keeps folding manual.
  */
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { contextLeftOf } from "./context-left.js";
 import path from "node:path";
 import { connectHomeDir } from "../connect/store.js";
 
@@ -104,7 +105,7 @@ export function autoCompactOptInFilePath(env: NodeJS.ProcessEnv = process.env): 
 /** No file means no preference. An unreadable file may contain an opt-out. */
 function readRawPreferences(filePath: string): Record<string, unknown> | undefined {
   try {
-    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+    const parsed = readJsonFileSync(filePath);
     return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : undefined;
@@ -147,7 +148,7 @@ export function saveAutoCompactOptIn(on: boolean, filePath = autoCompactOptInFil
     const next = { ...readRawPreferences(filePath), autoCompact: on };
     mkdirSync(path.dirname(filePath), { recursive: true });
     writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, filePath);
+    replaceFileSync(tmp, filePath);
     return true;
   } catch {
     try { rmSync(tmp, { force: true }); } catch { /* best-effort tmp cleanup */ }
@@ -161,7 +162,12 @@ export function saveAutoCompactOptIn(on: boolean, filePath = autoCompactOptInFil
 
 /** 70% crossing — introduces the real `/compact --dry-run` plan card printed right below. */
 export function formatAutoCompactForecastIntro(pct: number): string {
-  return `▲ context ${pct}% full — forecast: the /compact --dry-run plan below shows what a fold would keep (nothing folded yet).`;
+  return `▲ ${contextLeftOf(pct)} — forecast: the /compact --dry-run plan below shows what a fold would keep (nothing folded yet).`;
+}
+
+/** The same crossing for a person in the line chat, whose screen has no row that says how full the chat is. */
+export function formatAutoCompactForecastLine(pct: number): string {
+  return `This chat has ${contextLeftOf(pct)}. /compact makes room.`;
 }
 
 /**
@@ -181,7 +187,7 @@ export function formatAutoCompactConsentPrompt(
     ? `/compact --auto on saves automatic folding at ${foldPct}% for chats without --no-auto-compact`
     : `/compact --auto on folds automatically at ${foldPct}% from now on`;
   return [
-    `■ context ${pct}% — compact now? run /compact`,
+    `■ ${contextLeftOf(pct)} — compact now? run /compact`,
     `  /compact folds older turns into a summary (${ANTI_STALE_SUMMARY_FRAMING}) · ${autoOn}`,
     `  anything else you type goes to the model as usual — nothing is folded unless you run /compact.`,
   ].join("\n");
@@ -194,8 +200,8 @@ export function formatAutoCompactConsentPrompt(
  */
 export function formatAutoCompactAutoRunIntro(pct: number, options: { readonly savedOptIn?: boolean } = {}): string {
   return options.savedOptIn === true
-    ? `■ context ${pct}% — auto-compacting (your saved opt-in · /compact --auto off goes back to asking).`
-    : `■ context ${pct}% — auto-compacting (/compact --auto off keeps folding manual).`;
+    ? `■ ${contextLeftOf(pct)} — auto-compacting (your saved opt-in · /compact --auto off goes back to asking).`
+    : `■ ${contextLeftOf(pct)} — auto-compacting (/compact --auto off keeps folding manual).`;
 }
 
 /**
@@ -259,3 +265,6 @@ export function readableCompactSummary(content: string): string | undefined {
 
 // Imported last (imports are hoisted) so the line numbers above stay put for the docs that cite them.
 import { effectiveCompactionSettings } from "../connect/model-registry-overlay.js";
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { replaceFileSync } from "../replace-file.js";
+import { readJsonFileSync } from "../json-file.js";

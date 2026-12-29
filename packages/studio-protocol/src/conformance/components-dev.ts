@@ -27,6 +27,7 @@ export const STUDIO_DEV_COMPONENT_SCHEMAS: Readonly<Record<string, Schema>> = {
     target: { enum: ["self-hosted"] },
     failureReason: text
   }, ["target", "attemptId", "failureReason"]),
+  StudioReloadWaits: object({ runs: { type: "integer", minimum: 0 } }),
   StudioWorkerInfo: object({
     pid: nullable({ type: "integer", minimum: 1 }),
     generation: { type: "integer", minimum: 0 },

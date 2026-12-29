@@ -62,6 +62,7 @@ afterEach(async () => {
   await Promise.all(handles.splice(0).map((handle) => handle.close()));
 });
 
+import { isExpectedCliUserError } from "../telemetry/schema.js";
 describe("omega dev", () => {
   it("still refuses a caller preload after the test-only guard suffix is removed", async () => {
     const directory = await tempDirectory();
@@ -71,8 +72,9 @@ describe("omega dev", () => {
       await writeFile(modulePath, "export const workflow = { id: 'preload-control', nodes: [{ id: 'input', kind: 'input' }], edges: [] };\n", "utf8");
       process.env.NODE_OPTIONS = `${saved === undefined ? "" : `${saved} `}--import=data:text/javascript,throw%20new%20Error(%22must-not-run%22)`;
       // No worker should start, even if a cleaner effective environment could otherwise win.
-      await expect(startInModuleDirectory(parseStudioDevArgs(["--workflow", modulePath, "--port", "0", "--no-open"])))
-        .rejects.toMatchObject({ code: "STARTUP_PRELOAD_FORBIDDEN", source: "process.NODE_OPTIONS", option: "--import" });
+      const refusal: unknown = await startInModuleDirectory(parseStudioDevArgs(["--workflow", modulePath, "--port", "0", "--no-open"])).then(() => undefined, (error: unknown) => error);
+      expect(refusal).toMatchObject({ code: "STARTUP_PRELOAD_FORBIDDEN", source: "process.NODE_OPTIONS", option: "--import" });
+      expect(isExpectedCliUserError(refusal, "dev")).toBe(true); // the person's own setup, no crash
     } finally {
       if (saved === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = saved;
       await rm(directory, { recursive: true, force: true });
@@ -124,6 +126,16 @@ describe("omega dev", () => {
       "so a link carrying that key keeps working when omega dev starts again on the same host and port with the key unchanged; --new-key replaces it for the new server, which refuses older links; other instances still running keep their keys."
     );
     expect(studioDevHelp()).not.toContain("bookmarked Studio tab");
+  });
+
+  it("a folder given bare or with --dir is told about --project; another unknown option is not", () => {
+    const says = (...args: string[]): string => {
+      try { parseStudioDevArgs(args, process.cwd(), {}); return "accepted"; } catch (error) { return (error as Error).message; }
+    };
+    for (const args of [["my-agent"], ["--dir", "my-agent"], ["--dir=my-agent"]]) {
+      expect(says(...args), args.join(" ")).toMatch(/^Unknown omega dev option .*\. To name the project folder: omega dev --project <folder>\. omega dev \[/u);
+    }
+    expect(says("--bogus")).toMatch(/^Unknown omega dev option "--bogus"\. omega dev \[/u);
   });
 
   it("distinguishes an interrupted run from a stuck workflow approval in help", () => {

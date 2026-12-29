@@ -10,6 +10,8 @@ import { chatWorkflowTaskTreeContinuationControlMessage } from "./workflow-task-
 import { chatWorkflowTurnRouteControlMessage } from "./workflow-turn-route.js";
 import { organismEntryWorkstreamContract } from "./task-tree-planning-intent.js";
 import type { SocietyTree } from "../society/contract.js";
+import { insteadOfAPlan, judgePlans } from "./many-agents-wish.js";
+import { workflowReceiptSettledLine } from "./tui/workflow-receipt-chip.js";
 import type {
   SocietyCandidateReconciliationReceipt,
   SocietyCandidateResolutionReceipt,
@@ -94,6 +96,21 @@ describe("workflow turn receipt", () => {
       run: { toolResults: [], outputTruncation }
     });
     expect(receipt.outputTruncation).toEqual(outputTruncation);
+  });
+  it("counts a plan that was handed back as no plan, so no line says that agents did not finish it", () => {
+    const messages = [{ role: "user" as const, content: "use 200 agents" }];
+    judgePlans(messages, [{ id: "p", name: "run_task_tree", arguments: { task: "Create it" } }]);
+    const back = result({ id: "p", name: "run_task_tree", content: insteadOfAPlan("p")! });
+    const receiptOf = (toolResults: ToolResult[]) =>
+      buildChatWorkflowTurnReceipt({
+        choice: decideOrganismWorkflowChoice({ text: "hi" }),
+        route: { routeMode: "auto", source: "auto" },
+        run: { toolResults },
+      });
+    expect(receiptOf([back]).execution.taskTree).toEqual({ expected: false, toolCalled: false });
+    expect(workflowReceiptSettledLine(receiptOf([back]))).toBeUndefined();
+    const failed = result({ id: "q", name: "run_task_tree", content: { ok: false } });
+    expect(workflowReceiptSettledLine(receiptOf([back, failed]))?.label).toContain("did not finish their own plan");
   });
   it("records direct route decisions without inventing task-tree execution", () => {
     const choice = decideOrganismWorkflowChoice({ text: "hi" });

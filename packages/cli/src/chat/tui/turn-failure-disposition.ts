@@ -17,11 +17,12 @@
  * Either way the failure itself is one assistant row, the failed-turn record the checkpoint saves
  * (live-controller); turnFailureHistoryRows adds only what was shown before it.
  */
-import { modelStreamStalledEnvelopeOf } from "@omega/core";
-import { isStreamStallError, CLASSIFIED_TURN_FAILURE_HEADLINES, type TurnErrorContext } from "../auth-error-hint.js";
+import { isModelStreamInterruptedError, modelStreamStalledEnvelopeOf } from "@omega/core";
+import { isStreamStallError, moreTimeLines, CLASSIFIED_TURN_FAILURE_HEADLINES, type TurnErrorContext } from "../auth-error-hint.js";
 import { APPROVAL_CHOSE_DENY_MARK } from "../approval-decline-copy.js";
 import { ORCHESTRATION_OUTCOME_TOOL_NAME } from "../orchestration-script-outcome.js";
 import { formatTuiTurnError } from "./turn-error-copy.js";
+import { isTurnRetryWindowExpiredError } from "./turn-retry.js";
 import { safeTuiDetailText } from "./error-safety.js";
 import {
   TURN_FAILED_CUT_OFF_MARKER,
@@ -29,6 +30,11 @@ import {
   TURN_WITHHELD_DRAFT_MARKER,
 } from "../turn-history-markers.js";
 import type { Message } from "@omega/core";
+import { CUT_ANSWER_HEADLINE, CUT_ANSWER_KEPT, isAnswerCutError } from "../cut-answer.js";
+import { signedOutErrorIn } from "./signed-out.js";
+import { saidOnce, stoppedAnswerLine } from "../../connect/local-answer-end.js";
+import { rulesRefusedErrorIn } from "../rules-in-use.js";
+import { type AskedModel, refusedModelAdvice } from "../refused-model-advice.js";
 
 export const HOST_REJECTED_ANSWER_HEADLINE =
   "Message failed: omega did not accept the draft answer, so it was withheld.";
@@ -41,7 +47,7 @@ export const SCRIPT_DECLINED_ANSWER_HEADLINE =
 export const TOOL_LOOP_NO_ANSWER_HEADLINE =
   "Message stopped: the model kept calling tools and gave no answer.";
 
-const EXACT_ANSWER_WITHHELD_REASON = "An exact deterministic answer cannot settle without successful local-executor evidence.";
+const EXACT_ANSWER_WITHHELD_REASON = "An exact answer comes only from a calculation that ran, and none did.";
 
 const TUI_TURN_CODE = "TUI-TURN-001";
 
@@ -52,19 +58,22 @@ export { TURN_FAILED_CUT_OFF_MARKER } from "../turn-history-markers.js";
 export class HostRejectedAnswerError extends Error {
   /** True when the operator chose deny on this turn's orchestration-script card; only the card's wording reads it. */
   readonly scriptDeclined: boolean;
+  /** The whole card of a run that went round in a circle and whose last answer is empty: there was no draft to withhold. */
+  readonly stopCard: string | undefined;
   /** True when no draft existed: Omega stopped a tool loop and the model returned no text. */
   readonly toolLoopStopped: boolean;
-  constructor(message: string, scriptDeclined = false, toolLoopStopped = false) {
+  constructor(message: string, scriptDeclined = false, stopCard?: string, toolLoopStopped = false) {
     super(message);
     this.name = "HostRejectedAnswerError";
     this.scriptDeclined = scriptDeclined;
+    this.stopCard = stopCard;
     this.toolLoopStopped = toolLoopStopped;
   }
 }
 
 /** The empty-answer failure of a turn whose tool loop Omega stopped (repetition guard or tool-call limit). */
 export function toolLoopNoAnswerError(): HostRejectedAnswerError {
-  return new HostRejectedAnswerError("Omega stopped the turn's tool calls and the model returned no answer.", false, true);
+  return new HostRejectedAnswerError("Omega stopped the turn's tool calls and the model returned no answer.", false, undefined, true);
 }
 
 /** Turns (keyed by the turn's evidence ledger) in which the operator chose deny on an orchestration-script card. */
@@ -111,7 +120,9 @@ export function turnFailureDisposition(input: {
   if (input.answerCommitted || input.streamedText.trim().length === 0) {
     return { liveStream: "fold", salvagedReply: "" };
   }
-  return { liveStream: "fold", salvagedReply: input.streamedText };
+  // The screen keeps all of it. A model that reads the same line two hundred times goes on with it.
+  const isStopped = input.error instanceof Error && stoppedAnswerLine(input.error.message) !== undefined;
+  return { liveStream: "fold", salvagedReply: isStopped ? saidOnce(input.streamedText) : input.streamedText };
 }
 
 /**
@@ -145,9 +156,20 @@ export function turnFailureHistoryRows(input: {
 /**
  * The error card for a failed turn. A host refusal says the draft was withheld and why, in the
  * card itself: the gate receipts that explain it are /verbose-only, so the card is the one place a
- * compact transcript learns the reason.
+ * compact transcript learns the reason. `partKept` is true when part of the answer stays on screen and in the history.
+ * With `asked`, a provider that refuses the model is answered with the model, the provider and the way out.
  */
-export function formatTuiTurnFailure(error: unknown, timing?: { elapsedMs: number; retries: number }, context: TurnErrorContext = {}): string {
+export function formatTuiTurnFailure(
+  error: unknown,
+  timing?: { elapsedMs: number; retries: number },
+  partKept = false,
+  asked?: AskedModel,
+  context: TurnErrorContext = {},
+): string {
+  const signedOut = signedOutErrorIn(error);
+  if (signedOut !== undefined) return `${signedOut.message}\n[${TUI_TURN_CODE}]`;
+  const rules = rulesRefusedErrorIn(error);
+  if (rules !== undefined) return `${safeTuiDetailText(rules.message)}\n[${TUI_TURN_CODE}]`;
   if (error instanceof HostRejectedAnswerError && error.scriptDeclined) {
     return [
       SCRIPT_DECLINED_ANSWER_HEADLINE,
@@ -156,6 +178,7 @@ export function formatTuiTurnFailure(error: unknown, timing?: { elapsedMs: numbe
       `[${TUI_TURN_CODE}]`
     ].join("\n");
   }
+  if (error instanceof HostRejectedAnswerError && error.stopCard !== undefined) return `${error.stopCard}\n[${TUI_TURN_CODE}]`;
   if (error instanceof HostRejectedAnswerError && error.toolLoopStopped) {
     return [
       TOOL_LOOP_NO_ANSWER_HEADLINE,
@@ -172,13 +195,37 @@ export function formatTuiTurnFailure(error: unknown, timing?: { elapsedMs: numbe
       `[${TUI_TURN_CODE}]`
     ].join("\n");
   }
+  if (isTurnRetryWindowExpiredError(error)) {
+    return [
+      "Message failed: the provider stayed unavailable.",
+      `Waited ${(error.elapsedMs / 1000).toFixed(1)}s in the bounded retry window before giving up.`,
+      "Use /retry to try again, or switch models with /model.",
+      `[${TUI_TURN_CODE}]`
+    ].join("\n");
+  }
   if (timing && (modelStreamStalledEnvelopeOf(error) || isStreamStallError(error instanceof Error ? error.message : typeof error === "string" ? error : ""))) {
     return [
       CLASSIFIED_TURN_FAILURE_HEADLINES.stalled,
       `Elapsed: ${(Math.max(0, timing.elapsedMs) / 1000).toFixed(1)}s · stream retries: ${timing.retries}`,
-      "Use /retry to try again.",
+      partKept ? CUT_ANSWER_KEPT : "Use /retry to try again.", ...moreTimeLines(error instanceof Error ? error.message : String(error)),
       `[${TUI_TURN_CODE}]`
     ].join("\n");
   }
+  if (partKept ? isAnswerCutError(error) : isModelStreamInterruptedError(error)) {
+    return [`Message failed: ${CUT_ANSWER_HEADLINE.replace(/^The/u, "the")}`, partKept ? CUT_ANSWER_KEPT : "Use /retry to ask again.", `[${TUI_TURN_CODE}]`].join("\n");
+  }
+  const server = vendorForBackend(asked?.provider);
+  if (server !== undefined && isLocalServerVendor(server) && localServerNotRunning(error) !== undefined) {
+    const address = `http://${refusedModelAddress(error)}`;
+    return [CLASSIFIED_TURN_FAILURE_HEADLINES.network, `Fix: ${localServerDown(server, address)}, then resend.`, `[${TUI_TURN_CODE}]`].join("\n");
+  }
+  const refused = refusedModelAdvice(error instanceof Error ? error.message : typeof error === "string" ? error : "", asked);
+  if (refused !== undefined) {
+    return [CLASSIFIED_TURN_FAILURE_HEADLINES.model, refused.what, `Fix: ${refused.inScreen ?? refused.inChat}`, `[${TUI_TURN_CODE}]`].join("\n");
+  }
   return formatTuiTurnError(error, context);
 }
+import { isLocalServerVendor } from "../../connect/local-server-probe.js";
+import { vendorForBackend } from "../../connect/vendor-metadata.js";
+import { localServerNotRunning, refusedModelAddress } from "../../model-network-error.js";
+import { localServerDown } from "../local-server-start-line.js";

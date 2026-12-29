@@ -14,7 +14,8 @@ These features are on without any setting. Each row says what it does, how to sw
 | [Native LangGraph stream payloads](../deploy/frameworks/langgraph.md#native-payloads-in-studio-stream-modes) | Studio asks LangGraph for its own state updates and message chunks on ordinary bridge runs. | `omega dev --content-lane=off`. | Stores intermediate graph state and message data in the local run event log. |
 | [Source timestamps](../memory/in-agents.md#memorypolicy) | Memory writes record when the input was accepted or the answer was produced, not when it was saved. | `memory.sourceTimestamps: false`. | One timestamp in stored metadata. |
 | [Predicate-pair recall](../memory/retrieval-options.md#memoryretrievalpolicy-options) | For a question that compares two elapsed times for one subject, recall searches each side separately. | `memory.retrieval.predicatePairRecall: false`, or `memory.retrieval: {}`. | Two local lexical searches for eligible questions. |
-| [Background npm update](#update-a-homebrew-or-npm-install) | Once a day, `omega chat` in a terminal outside CI checks for a newer version. A global npm install updates itself after that session exits; a Homebrew install gets a notice. | `OMEGA_NO_AUTO_UPDATE=1`, `OMEGA_AUTO_UPDATE=0` or `"autoUpdate": false`; `OMEGA_NO_UPDATE_CHECK=1` or `OMEGA_OFFLINE=1` also stops the check. | One request a day to `registry.npmjs.org` or `raw.githubusercontent.com`, plus the npm download when it updates. |
+| [Background npm update](#update-a-homebrew-or-npm-install) | `omega chat` in a terminal outside CI checks for a newer version at each start, and once an hour while it stays open. A global npm install gets the new version while your chats stay open: the next start runs it, and `/restart` moves an open chat to it. A Homebrew install gets a notice. | `OMEGA_NO_AUTO_UPDATE=1`, `OMEGA_AUTO_UPDATE=0` or `"autoUpdate": false`; `OMEGA_NO_UPDATE_CHECK=1` or `OMEGA_OFFLINE=1` also stops the check. | One or two small requests for each check to `registry.npmjs.org` or `raw.githubusercontent.com`, plus the npm download when it updates. |
+| [Daily check of a GitHub or `curl` copy](#the-daily-check-of-a-copy-from-install-remotesh) | A copy that you install new with `scripts/install-remote.sh` asks the place it came from once a day for a newer version and names it in the chat. It installs nothing. A copy you already have does not ask. | `omega update --daily-check off`, or `--no-daily-check` when you install; `OMEGA_NO_UPDATE_CHECK=1`, `OMEGA_OFFLINE=1`, `OMEGA_NO_AUTO_UPDATE=1` or `"autoUpdate": false` also stops it. | One request a day to GitHub or to the release server you installed from. |
 | Assistant statements on import | `ingestMemoryConversation` with a fact writer keeps the assistant's own statements as quotes attributed to the assistant. | `assistantStatements: false` in the import options. | Up to one extra bounded fact-writer call per import, and storage for accepted quotes. |
 | [Turn neighbours](../memory/retrieval-options.md#memoryretrievalpolicy-options) | A matching conversation turn also brings the turn before and after it from the same session. | `memory.retrieval: {}`. | Neighbours use slots in the existing result limit. |
 | [Reply promotion](../memory/retrieval-options.md#replypromotion) | Recall moves a reply next to the question it answers in the same conversation. | `memory.retrieval.replyPromotion: false`. | — |
@@ -26,15 +27,15 @@ The memory recall rows apply to an agent with no `memory.retrieval` policy. Join
 <details><summary>Source</summary>
 
 - `packages/core/src/connectors.ts:1150`
-- `packages/agent-server/src/serve/agent-server.ts:319`
-- `packages/studio-adapter-bridge/src/events.ts:367`
-- `packages/core/src/runtime.ts:2733-2735`
+- `packages/agent-server/src/serve/agent-server.ts:327`
+- `packages/studio-adapter-bridge/src/events.ts:379`
+- `packages/core/src/runtime.ts:2740-2742`
 - `packages/core/src/contexts.ts:167`
 - `packages/memory/src/ingest/pipeline.ts:390`
 - `packages/core/src/contexts.ts:171`
 - `packages/core/src/contexts.ts:167`
-- `packages/core/src/agent-memory-selection-reasoning.ts:82-87`
-- `packages/core/src/models.ts:7296`
+- `packages/core/src/agent-memory-selection-reasoning.ts:84-89`
+- `packages/core/src/models.ts:7338`
 
 </details>
 
@@ -68,7 +69,7 @@ pnpm build
 
 <details><summary>Source</summary>
 
-`packages/cli/src/update/update-command.ts:248-330`; an equivalent directory-selected rebuild is `pnpm --filter ./packages/cli build` (implementation: `packages/cli/src/update/git-update.ts:65-74`).
+`packages/cli/src/update/update-command.ts:254-351`; an equivalent directory-selected rebuild is `pnpm --filter ./packages/cli build` (implementation: `packages/cli/src/update/git-update.ts:65-74`).
 
 </details>
 
@@ -78,37 +79,90 @@ pnpm build
 
 With a server named, `omega update --yes` downloads the newer release, checks it against the sha256 the server publishes, and swaps it in. It keeps the copy it replaced beside the new one, in a sibling `.cli.previous` directory, so that `omega update rollback` can put it back ([Go back](#go-back-to-an-earlier-commit)). The next update replaces the kept copy, so it costs the disk of one more copy of the CLI.
 
+A download that fails one of these checks is refused, and the installed copy stays as it is: the bytes differ from the published sha256, the archive cannot be read, a required file is missing, or the new copy does not start and report the expected version.
+
+An older installed copy can refuse a good release behind an HTTP proxy, with a Node warning such as `EnvHttpProxyAgent is experimental` as the reason. The installed copy does the check, so run `NODE_NO_WARNINGS=1 omega update --yes` once to move to a later version. After that, `omega update --yes` needs nothing extra.
+
 If something that is not an Omega install is already at that path, the update still goes ahead and leaves that path as it is. It then prints that the copy could not be kept, so rollback has nothing to put back.
 
 To update such a copy, update your checkout as above, then run `./install.sh` again from it. That replaces the whole install, kept copy included, and `./install.sh uninstall` removes both.
 
 <details><summary>Source</summary>
 
-What `install.sh` installs: `install.sh:1-12`. The install kinds and the update route of each: `packages/cli/src/update/update-command.ts:97-117` and `packages/cli/src/update/update-command.ts:275-278`. The message with no server: `packages/cli/src/update/update-command.ts:347-349`, printed with exit 1 at `packages/cli/src/update/update-command.ts:407-416`. Where the replaced copy is kept: `packages/cli/src/update/bundle-rollback.ts:28-31`, and the swap keeps it at `packages/cli/scripts/apply-bundle-swap.sh:169-196`.
+What `install.sh` installs: `install.sh:1-12`. The install kinds and the update route of each: `packages/cli/src/update/update-command.ts:101-121` and `packages/cli/src/update/update-command.ts:296-299`. The message with no server: `packages/cli/src/update/update-command.ts:368-370`, printed with exit 1 at `packages/cli/src/update/update-command.ts:435-444`. Where the replaced copy is kept: `packages/cli/src/update/bundle-rollback.ts:28-31`, and the swap keeps it at `packages/cli/scripts/apply-bundle-swap.sh:177-204`.
 
 </details>
 
+## The daily check of a copy from install-remote.sh
+
+A copy that `scripts/install-remote.sh` installs records where it came from, and `omega update --yes` updates it from there. When you install one new, the daily check is on: once a day, when a chat opens in a terminal, Omega asks that place for the newest version. If there is one, the open chat names it and the commands that install it. The check downloads and installs nothing.
+
+- Turn it off with `omega update --daily-check off`, and on again with `omega update --daily-check on`. A reinstall keeps it off, also when you install an older version in between. To install without it, add `--no-daily-check` to the installer's options.
+- A copy you installed before this version does not ask by itself. `omega update` offers the check there in one line.
+- It never runs in CI or without a terminal. `OMEGA_NO_UPDATE_CHECK=1`, `OMEGA_OFFLINE=1`, `OMEGA_NO_AUTO_UPDATE=1`, `OMEGA_AUTO_UPDATE=0` and `"autoUpdate": false` in `~/.omega/config.json` stop it.
+- When the place cannot be reached, Omega tries again after an hour at the earliest.
+- With `OMEGA_AUTO_UPDATE=1` or `"autoUpdate": true`, such a copy instead updates itself after its last window is closed.
+
 ## Update a Homebrew or npm install
 
-`omega update` finds out how the running copy was installed and runs that package manager. It prints each command before it runs it, shows the command's output, and ends with the old and the new version, which the new copy's `omega --version` reports. It has no time limit, because stopping `brew` or npm part-way would leave a broken install. While the background update below is running, `omega update` stops and asks you to run it again later.
+`omega update` finds out how the running copy was installed and runs that package manager. It prints each command before it runs it, shows the command's output, and ends with the old and the new version, which the new copy's `omega --version` reports. It has no time limit, because stopping `brew` or npm part-way would leave a broken install. While the background update below is running, `omega update` waits for it, and then goes on if it did not install the new version.
 
 | Installed with | What `omega update` runs | In the background |
 | --- | --- | --- |
 | Homebrew (`brew install future-agi/tap/omega`) | `brew update`, then `brew upgrade future-agi/tap/omega`, with the `brew` of the Homebrew prefix that installed omega | A notice on the next launch, with the command. Nothing is installed. |
-| npm, globally (`npm install -g @future-agi/omega`) | `npm i -g --prefix <the prefix that owns omega> @future-agi/omega@latest` | The same npm command, after the session that found the update exits |
+| npm, globally (`npm install -g @future-agi/omega`) | `npm i -g` for `@future-agi/omega@latest`, into a new copy beside the installed one, which the next start of Omega runs | The same, while your chats stay open |
 | npm, in a project's `node_modules` | Nothing. It prints `npm install @future-agi/omega@latest` for you to run in that project | A notice on the next launch |
+| pnpm, Yarn or bun | Nothing. It prints that program's own command, such as `pnpm update -g --latest @future-agi/omega`. pnpm 11 and later and Yarn 4 install a new version only when it is a day old; until then it says from when | A notice, once that program installs the version |
 
-Homebrew has no update for a single tap, so `brew update` refreshes all of them. `brew upgrade` also upgrades omega's dependencies when they are outdated, such as `node`. The upgrade keeps the replaced version in Homebrew's Cellar, so an omega session that is still open keeps working; `brew cleanup omega` removes it. omega never runs `sudo`: when you cannot write the Homebrew Cellar or the npm prefix, it prints the commands and exits 1. On Windows it prints the commands and does not run them. When the latest release is the one you have, it runs nothing.
+Your installed omega keeps working when an update fails. npm never writes into the installed copy: the new copy gets a folder of its own beside it, named `.omega-update-…`. omega uses it only when the new copy is complete, starts, can open a chat, and is written through to the disk. Otherwise it says why, exits 1, deletes the new copy and keeps the old one. It does the same when npm gives an older version than the installed one, as npm can when its settings hold back new versions (`min-release-age` or `before`); it then also says when to try again. The installed copy can belong to another account, such as root after `sudo npm i -g`. When the folder above it is yours, omega still updates it, but cannot delete the old copy. It prints the `sudo rm -rf` command that does; the background update writes it to `~/.omega/auto-update.log`. npm can leave out an optional package without an error, for example when your registry does not have `playwright`, which the browser tools need. `omega update` then still updates, says what does not work and prints the npm command that puts the package back. The background update keeps the old version instead, and names the package in its log and in the launch notice; run `omega update` to go on without it.
 
-Once a day, when `omega chat` starts in a terminal, a background process checks the latest version: the tap's formula on GitHub for Homebrew, and `registry.npmjs.org` for npm. It does not start in CI or when input or output is not a terminal. For a global npm install it then updates by itself. It waits until the `omega chat` session that started it exits, because npm deletes the files of the version that session is running. If any other omega process runs from the same install, such as a second `omega chat`, an `omega serve` or an `omega update`, it changes nothing that day and the notice stays. Then it checks again that the update is still wanted, because the session can run for hours. It takes the lock `~/.omega/auto-update.lock`, so only one update runs at a time, and writes npm's output to `~/.omega/auto-update.log`. The next launch says once which version it moved to, links the release notes, and names `omega update rollback --yes`. If npm fails, nothing changes and the launch shows the update notice instead.
+When a new version is ready while a chat is open, that chat says once `Omega 1.15.0 is ready. It starts next time, or now with /restart.`, and never in the middle of an answer. A chat that stays open for days says it once a day at most, and `/restart` always takes the newest version. `/restart` saves the chat, starts omega again in the same terminal and opens the same chat with its model and settings. Without it the chat goes on with the version it has, and keeps every file of it. pnpm and Yarn keep each version in a folder of its own, so a chat of theirs says nothing: leave it with `/exit` and open it again with `omega chat --session <name>`.
+
+Where the versions of a global npm install are:
+
+- npm's own copy is in `<prefix>/lib/node_modules/@future-agi/omega`. A new version goes into the folder `.omega-ready` inside it, and the command `<prefix>/bin/omega`, the link npm made, is pointed at it. Nothing of a running omega changes.
+- omega keeps the version before the current one, so `omega update rollback --yes` goes back without a download. Older ones go when no omega runs from them. Each takes about 75 MB. While open windows still use two older versions, no further one is loaded.
+- `npm i -g`, `npm update -g` and `npm uninstall -g` replace or remove all of it. A version you install by hand always wins, but it takes the files of the omegas that are open: restart them. `npm ls -g` names the version npm installed.
+- When a version does not start twice in a row, the command goes back to the version before it by itself, and says so.
+- When no omega runs from the install, `omega update` puts the new version in npm's own place.
+
+On Windows npm makes no link. Its scripts always start npm's own copy, `<prefix>\node_modules\@future-agi\omega`, and that copy starts the version that is ready in its `.omega-ready` folder. The rest is as above, with these differences:
+
+- It needs npm's folder inside your user profile, where npm puts it. Elsewhere another user of the computer could write to it, so there omega updates nothing by itself: close your Omega windows and run `omega update`, which replaces the installed copy.
+- The first version that can do this has to be installed once in that way too.
+- After `/restart` the old process stays in the background, without a window of its own, until the chat ends.
+- `omega doctor` says which version starts, or why an update cannot go beside npm's copy. `OMEGA_PLAIN_START=1` starts npm's own copy once. `omega update --plain on` starts it from then on, and `omega update` then replaces it, as before; `omega update --plain off` ends that.
+- In any doubt npm's own copy starts, for example when the ready version is incomplete or was changed.
+
+For Homebrew, omega checks the chat after `brew upgrade`, and reports a failure when it does not start.
+
+Before it runs anything, `omega update` checks the free disk space. It needs about 1.25 times the size of the installed copy, and 0.75 times that size for the package manager's downloads, which is about 170 MB when both are on one disk. With less, it changes nothing and prints how much it needs and how much is free. In a container whose image holds omega, the first update copies the old version aside and needs about half as much again; without that room it stops and keeps the old version.
+
+Homebrew has no update for a single tap, so `brew update` refreshes all of them. `brew upgrade` also upgrades omega's dependencies when they are outdated, such as `node`. The upgrade keeps the replaced version in Homebrew's Cellar, so an omega session that is still open keeps working; `brew cleanup omega` removes it. omega never runs `sudo`: when you cannot write the Homebrew Cellar or the npm prefix, it prints the commands and exits 1. On Windows omega starts the npm that came with your Node, without a shell. When there is none beside that Node, or when you may not write npm's folder, it prints the command for you to run and exits 0. When the latest release is the one you have, it runs nothing.
+
+When `omega chat` starts in a terminal, a background process checks the latest version: the tap's formula on GitHub for Homebrew, and `registry.npmjs.org` for npm. A chat that stays open checks once an hour, and a start within five minutes of the last check uses its answer. It does not start in CI or when input or output is not a terminal. Without a terminal, `omega -p` and `omega chat` write the notice of a newer version to standard error, so standard output holds the talk and nothing of the notice; with `--json` there is no notice. The telemetry setting does not change this. A version that npm names but does not hand out yet does not count: the next check asks again.
+
+For a global npm install the background process then loads the new version, tests it and makes it ready for the next start. It asks npm again before it does so, and once more before it changes the command: a version that was withdrawn meanwhile is not used. A version that npm took back or marked deprecated is never installed by itself; when you run one, each start says so, and `omega update` goes to the newest version there is, also to an older one. Only one update runs at a time (`~/.omega/auto-update.lock`, and `.omega-update.lock` beside the package). The next launch says once which version it moved to, links the release notes, and names `omega update rollback --yes`.
+
+Two kinds of update cannot be made ready beside an open omega: when your account may not write npm's copy or the folder of the command, and when the new version stores data in a way the open windows cannot read. Then the background process waits until every omega of this install has exited, twelve hours at most, and puts the new version in npm's place; the open chat says that you have to close your Omega windows. An omega of another install does not count, also when another account runs it. When omega cannot tell whether one is open, it keeps the installed version: the system hides the processes of other accounts that can reach the package folder (`/proc` mounted with `hidepid`), or the folder's session records cannot be read. The next launch then says so once.
+
+When the update does not succeed, nothing changes, and the last line of `~/.omega/auto-update.log` says why: too little space, an npm folder you cannot write, a failed install. omega cannot write that line when the disk that holds `~/.omega` is completely full; run `omega update` yourself to see the reason. It writes no line either when it does not try: automatic updates are off, you rolled back from that version, or another update is already running. It tries that version again a day later, and a newer one at the next check. A version that does not start on your computer is not tried again. The open chat then says that a newer version is out and names the way, once for each version and once a day at most.
 
 The background update never runs for Homebrew. A background `brew upgrade` could install a newer `node` for every formula that uses it, and `brew update` would hold Homebrew's lock while you run your own `brew` commands. Run `omega update` when the notice appears.
 
-Turn the background npm update off with `OMEGA_NO_AUTO_UPDATE=1`, `OMEGA_AUTO_UPDATE=0`, or `"autoUpdate": false` in `~/.omega/config.json`; the notice stays. `OMEGA_NO_UPDATE_CHECK=1` and `OMEGA_OFFLINE=1` turn off the daily check and the notice too. After `omega update rollback --yes`, the background update does not reinstall the version you left.
+Turn the background npm update off with `OMEGA_NO_AUTO_UPDATE=1`, `OMEGA_AUTO_UPDATE=0`, or `"autoUpdate": false` in `~/.omega/config.json`; the notice at a start stays, and a chat that is open does not check. A value of `OMEGA_AUTO_UPDATE` or `"autoUpdate"` that Omega does not know turns it off too, and `omega update --check` says so. `OMEGA_NO_UPDATE_CHECK=1` and `OMEGA_OFFLINE=1` turn off the check and the notice too. After `omega update rollback --yes`, the background update does not reinstall a version you left.
+
+omega versions before 1.10.0 let npm replace the installed copy in place. An update from one of those versions on a nearly full disk can leave an omega that does not start, or no `omega` command. `npm i -g` can then fail with `ENOTEMPTY`. To repair it:
+
+1. Free about 170 MB of disk space.
+2. Remove the folders npm left: `rm -rf "$(npm root -g)"/@future-agi/.omega-*`.
+3. Install again: `npm i -g @future-agi/omega`.
+
+`npm i -g` run by hand replaces the copy in place on any version, so it can leave the same folders. A later omega removes them itself when it updates, once they are an hour old: a newer one may belong to an npm that is still running, so omega leaves it for you to remove as in step 2. It removes only the names npm gives this package, and its own `.omega-update-…` folders from updates that were stopped.
 
 <details><summary>Source</summary>
 
-`packages/cli/src/update/package-manager-update.ts`; the detection is `classifyInstall` and `detectInstallMethod` in `packages/cli/src/update/update-command.ts`, and the one place that starts npm for it is `runRegistryUpdateNpm` in `packages/studio/src/module-scope.ts`.
+`packages/cli/src/update/package-manager-update.ts`; the space check, the new copy's checks and the swap are in `packages/cli/src/update/staged-install.ts`; the detection is `classifyInstall` and `detectInstallMethod` in `packages/cli/src/update/update-command.ts`, and the one place that starts npm for it is `runRegistryUpdateNpm` in `packages/studio/src/module-scope.ts`.
 
 </details>
 
@@ -118,13 +172,17 @@ A global npm install is npm's: `omega update` updates it with npm, as above. Bef
 
 After an update, `omega update rollback` shows what it would run, and changes nothing:
 
+<!-- verified-by: packages/cli/src/update/registry-rollback.test.ts -->
 ```text
 omega update rollback — roll back to 1.0.0.
   will run: npm i -g --prefix /usr/local futureagi-omega@1.0.0
+  npm fills a new copy beside the installed one, which is used once it starts.
   dry run: add --yes to run it.
 ```
 
-`omega update rollback --yes` runs exactly that command, with no shell, then runs the restored `omega --version` and checks it reports exactly the recorded version. It refuses, and runs nothing, when the recorded prefix is not the prefix that owns the running copy. If npm fails (no permission to write the prefix, no network, npm not on `PATH`), it exits 1, prints npm's own error line and the same command to run by hand. If `omega update` recorded nothing, it says so, and `omega update rollback --yes` exits 1. On Windows it prints the command and does not run it.
+When that version is still on this computer, it says so, and nothing is downloaded. `omega update rollback --yes` puts exactly that version in use, or installs it with no shell, in the same way as `omega update`. The disk must have room, and the new copy must report exactly the recorded version and open a chat.
+
+It refuses, and runs nothing, when the recorded prefix is not the prefix that owns the running copy. If npm fails (no permission to write the prefix, no network, npm not on `PATH`), it exits 1, prints npm's own error line and the command to run by hand. The installed version stays. If `omega update` recorded nothing, it says so, and `omega update rollback --yes` exits 1.
 
 The record is checked when it is read. Every entry must name the package this copy was installed as, an exact version such as `1.0.0` (not a tag, range, URL, git or `file:` spec) and an absolute prefix. If any entry does not, rollback names the file, prints no command, runs nothing and exits 1; delete the file, and the next `omega update` records again. A printed command quotes any argument a shell would change, such as a prefix with a space.
 
@@ -140,6 +198,21 @@ The record, the rollback and the npm command: `packages/cli/src/update/registry-
 ### Check your setup
 
 `omega doctor` checks Node.js, your model credentials, MCP servers and configuration files, and exits 1 if a check fails ([Get help](get-help.md#check-your-setup-first)).
+
+### What erased chats left in memory
+
+Before 1.14.6, `omega memory erase --sessions <ids> --transcripts` erased the chats, but left notes from them in the project's memory, and later chats in that folder were given them. Nothing to do for chats that 1.12.0 or a later version erased: the first chat you open in each folder takes these notes out, once, and says in one line how many there were. It takes only notes from before the erase, of chats that are marked as erased for this folder and are not saved any more. A summary made from several chats goes when one of them was erased. What you asked Omega to remember stays. Omega keeps no copy of these notes.
+
+Versions before 1.12.0 made no such mark, so Omega cannot tell their erased chats from others and takes nothing away. To clean up after them, look which chats the memory names, and erase the ones you no longer have:
+
+<!-- verified-by: packages/cli/src/chat/notes-left-by-hand.test.ts -->
+```bash
+omega memory list --store .omega/chat-memory.json --json
+omega memory erase --sessions <id> --store .omega/chat-memory.json --dry-run
+omega memory erase --sessions <id> --store .omega/chat-memory.json
+```
+
+A note names its chat in `sessionId` or in `metadata.sessionId`. The dry run shows how many notes go. [Erase a user's data](../how-to/memory/erase-a-users-data.md) has the rest.
 
 ### Check your saved specs
 
@@ -208,6 +281,8 @@ To find the sections that apply to you, search your code and scripts for these s
 | `.prototype.` assigned or passed to `Object.defineProperty` in a tool, plugin, project module or polyfill that an Omega process loads | [Omega processes freeze the built-in prototypes](#omega-processes-freeze-the-built-in-prototypes) |
 | A `fetch` wrapper that rebuilds `init`, `timeoutMs` on a model provider, a recorded model stream of your own, or an `isAdditionalReplaySafe` or `isTransient` rule that matches an error's message | [Model calls wait for the whole answer](#model-calls-wait-for-the-whole-answer) |
 | `omega memory delete` with `--erase` or `--verify` in a script that reads the exit code | [omega memory delete --erase exits by its receipt](#omega-memory-delete---erase-exits-by-its-receipt) |
+| `omega memory delete --erase`, `omega memory erase` or their receipts in a script, in an Omega home that has a `backups` folder | [An erase looks at the copies of an upgrade](#an-erase-looks-at-the-copies-of-an-upgrade) |
+| A program that reads `cryptographicErasure`, `erased` or `erasedCount` from `omega_forget` or the Supermemory and Cognee classes | [A forget says what was confirmed](#a-forget-says-what-was-confirmed) |
 | `--provider`, `--backend`, `omega login <vendor>` or `omega models --provider` in a script that reads the exit code | [Unknown provider and backend names exit 2](#unknown-provider-and-backend-names-exit-2) |
 | `authMode: "oauth"` on an `AnthropicMessagesProvider`, `ANTHROPIC_OAUTH_IMPERSONATION_SYSTEM_BLOCK`, `ANTHROPIC_OAUTH_BETA_HEADER`, `clientVersion`, or `omega login claude` and `omega login --reuse` in scripts | [Claude subscriptions: native OAuth or Claude Code](#claude-subscriptions-native-oauth-or-claude-code) |
 | `signaturePolicy`, `trustedKeys`, `keyStore`, `trustProviders` or `allowSignatureJku` on an `A2AHttpClient`, one of its calls, `verifyA2AAgentCardSignatures` or `verifyA2AAgentCardSignaturesWithTrustProviders`, without `mode` | [A2A signature keys enforce by default](#a2a-signature-keys-enforce-by-default) |
@@ -324,13 +399,13 @@ What changes for a bot you run:
 
 <details><summary>Source</summary>
 
-The session id of each conversation: `packages/cli/src/gateway/gateway-sessions.ts:28-38`, and the turns run one at a time, with the slash refusal first: `packages/cli/src/gateway/gateway-sessions.ts:98-135`. Each sender's session, stores and project: `packages/cli/src/gateway/gateway-command.ts:112-137`. The flags each user's runner gets: `packages/cli/src/gateway/gateway-turn-policy.ts:54-77`. The project id, the directory and the refusal text: `packages/cli/src/gateway/gateway-turn-policy.ts:81-97` and `packages/cli/src/gateway/gateway-turn-policy.ts:136-138`. `<project>`: `packages/cli/src/chat/agent-runtime.ts:959-974`. The refusals of `--allow-all` and `--session`: `packages/cli/src/gateway/gateway-command.ts:49-59`. Every allowed id is admitted: `packages/cli/src/gateway/gateway-config.ts:38`. The serve channel's thread key: `packages/agent-server/src/serve/mounts/channels-telegram.ts:642-645`.
+The session id of each conversation: `packages/cli/src/gateway/gateway-sessions.ts:29-39`, and the turns run one at a time, with the slash refusal first: `packages/cli/src/gateway/gateway-sessions.ts:203-247`. Each sender's session, stores and project: `packages/cli/src/gateway/gateway-command.ts:113-142`. The flags each user's runner gets: `packages/cli/src/gateway/gateway-turn-policy.ts:59-82`. The project id, the directory and the refusal text: `packages/cli/src/gateway/gateway-turn-policy.ts:91-107` and `packages/cli/src/gateway/gateway-turn-policy.ts:146-148`. `<project>`: `packages/cli/src/chat/agent-runtime.ts:1009-1024`. The refusals of `--allow-all` and `--session`: `packages/cli/src/gateway/gateway-command.ts:50-60`. Every allowed id is admitted: `packages/cli/src/gateway/gateway-config.ts:38`. The serve channel's thread key: `packages/agent-server/src/serve/mounts/channels-telegram.ts:642-645`.
 
 </details>
 
 ### Local sandboxes hold network, temp files, read-only paths and output
 
-*Changelog: Unreleased.* Six changes to `LocalSandbox`, two of them to `DockerSandbox` too, change what a command sees.
+*Changelog: Unreleased.* Seven changes to `LocalSandbox`, two of them to `DockerSandbox` too, change what a command sees.
 
 **Each sandbox has a temp directory of its own by default.** `tempDirectory` defaults to `"private"`, where it was `"shared"`. A command's `TMPDIR`, `TMP` and `TEMP` name the sandbox's own directory, `inheritEnv: true` included, and `dispose()` deletes it, as does the runtime for a sandbox it built from a spec, and the process when it exits. So a second `runtime.run` of a spec, or a workflow's next tool node, does not find a temp file an earlier one left in `$TMPDIR`, and a program that keeps state under the host's `TMPDIR` starts fresh. A variable that `env`, `secretEnv` or the command's `env` sets keeps its value. Set `tempDirectory: "shared"` to keep the old behaviour: on a sandbox you build, `new LocalSandbox({ mode: "local", root, tempDirectory: "shared" })`; in a workflow, through its runtime's `sandboxFactory`. [tempDirectory](../components/sandbox-options.md#tempdirectory) lists every case. The harness OS's local provider gives each workspace one too.
 
@@ -345,11 +420,12 @@ On macOS the old code's `mktemp` fails and it returns an empty string. Off macOS
 - **Orchestration scripts have a separate sandbox.** Set up Docker first. Bubblewrap needs a host that already allows unprivileged user namespaces. The project sandbox setting does not select this backend. See [Sandbox refusals](../reference/orchestration-script-sandbox.md#sandbox-refusals) for the image command, the `refused · sandbox_unavailable` line and recovery without a kernel setting change.
 - **There, `omega init`, `createPersonalAgentKit()` and `createAgentSpecFromBuilderTemplate("personal-operator")` give a docker sandbox with network `none`,** where Docker answers, does not remap user namespaces and is not rootless. Pass `--sandbox local` to keep `omega init`'s local one. Code that needs the templates' local sandbox on every host reads `getAgentBuilderTemplate(id)` or sets `sandbox` itself. The builder's first-run proof marks a local `"none"` sandbox that this host refuses `blocked`, where it said `ready`, and `omega first-run status` (and `check`) reports it `blocked` and exits 1 there, where it said `ready` and exited 0. A CI job that runs it on such a host fails unless the host or the sandbox changes.
 - **Read-only paths hold.** Under confinement the kernel refuses a command's write to `antiLeak.readOnlyPaths`, so the command fails instead of the sandbox throwing afterwards; a `DockerSandbox` mounts them read-only. Elsewhere the sandbox puts them back after the command and throws `SandboxProtectedPathMutationError` with `reverted: true`, `…; reverted to its contents before the command)` instead of `…; its changes stay)`. Code that matched the old message text must match the new ending, or read `reverted`.
+- **On Linux without the mount namespace, `"required"` refuses, and unattended commands get no Unix socket.** Where unprivileged user namespaces are restricted (Ubuntu 24.04 and later by default, GitHub's `ubuntu-24.04` runners), `confineShell: "required"` refuses every command with `Sandbox shell confinement is required but unavailable, … Landlock is active, but the Linux mount namespace it needs is unavailable (…)`, where Landlock alone ran it. Use `"auto"`, which still runs it under Landlock and puts the read-only paths back after it, or allow unprivileged user namespaces. Under `"auto"` there Unix sockets stay open, as before, except where nobody approves the commands: `omega web`, `omega code-worker chat` and a sandbox with `unattended: true`. A command cannot open one there: the tsx CLI fails with `listen EACCES`, as do Python's `multiprocessing.Manager`, `logger`, `docker`, the clients of ssh-agent, tmux and git credential-cache, and any local IPC server the command starts. Run tsx as `node --import tsx <file>`. For a command that needs a socket of the host (`docker`, `logger`, your ssh-agent), start Omega with `OMEGA_SHELL_CONFINEMENT=off`. For one that makes a socket of its own, allowing unprivileged user namespaces is enough. [What you see](troubleshooting/sandbox-and-shell.md#listen-eacces-or-socket-permission-denied-from-a-confined-command-on-linux)
 - **Output is capped.** A result keeps at most 16 MiB of each stream, the first and last halves with a marker line between them, and sets `truncated: true` with `stdoutTotalBytes` and `stderrTotalBytes`. Set `maxOutputBytes` (up to 268,435,456) on the policy or the command for one that must return more.
 
 <details><summary>Source</summary>
 
-The default and the temp directory in the confinement input (`packages/core/src/sandbox-temp-directory.ts:244`, `packages/core/src/sandbox.ts:635-639`); the network plan and its refusal (`packages/core/src/sandbox-network-confinement.ts:209-282`); the read-only restore (`packages/core/src/sandbox.ts:7033-7078`); the output cap (`packages/core/src/sandbox-output-capture.ts:41-45`).
+The default and the temp directory in the confinement input (`packages/core/src/sandbox-temp-directory.ts:243`, `packages/core/src/sandbox.ts:778-790`); the network plan and its refusal (`packages/core/src/sandbox-network-confinement.ts:210-283`); the read-only restore (`packages/core/src/sandbox.ts:7535-7582`); the output cap (`packages/core/src/sandbox-output-capture.ts:167-171`).
 
 </details>
 
@@ -399,7 +475,7 @@ The override changes only the tools you hold, such as those `importMcpTools` and
 
 <details><summary>Source</summary>
 
-The defaults and how each hint is read: `packages/core/src/mcp.ts:5171-5201`. The annotations made from them: `packages/core/src/mcp.ts:4417-4460`. The bridge plan's review reasons: `packages/core/src/mcp.ts:4462-4491`.
+The defaults and how each hint is read: `packages/core/src/mcp.ts:5331-5361`. The annotations made from them: `packages/core/src/mcp.ts:4577-4620`. The bridge plan's review reasons: `packages/core/src/mcp.ts:4622-4651`.
 
 </details>
 
@@ -425,13 +501,15 @@ Case does not matter. The check reads the name the tool would get, with the serv
 
 <details><summary>Source</summary>
 
-The check: `packages/core/src/mcp.ts:5203-5226`; the names: `packages/core/src/built-in-tool-identity.ts:56-76`. The chat note: `packages/cli/src/chat/mcp-failure-hints.ts:110-155`. The tests: `packages/core/src/mcp-reserved-tool-names.test.ts` and `packages/cli/src/chat/mcp-reserved-tool-names.test.ts`.
+The check: `packages/core/src/mcp.ts:5363-5386`; the names: `packages/core/src/built-in-tool-identity.ts:56-76`. The chat note: `packages/cli/src/chat/mcp-failure-hints.ts:123-193`. The tests: `packages/core/src/mcp-reserved-tool-names.test.ts` and `packages/cli/src/chat/mcp-reserved-tool-names.test.ts`.
 
 </details>
 
 ### Undecided directories run reduced
 
 *Changelog: Unreleased.* A directory with no trust decision runs [reduced](../chat/approvals-and-safety.md#directory-trust), as one you chose **reduced** for does. Its instruction files, its project config's setup text, its `.omega/agents` agents, stored skills, saved approval rules, `/approve` prefixes and the relaxed approval posture wait for you to trust it. A directory you trusted keeps all of them, and is not asked again.
+
+An approval rule that a version before 1.10.0 saved, for a command or for a tool, counts only while the directory is trusted: `/trust` in the chat shows and changes that. This is new for tools, such as `web_fetch`, `web_search` and MCP tools. Trust the directory before you answer `always` again, because a new rule puts aside the earlier ones that do not count. A rule still counts in a directory that has been trusted since before the update, while the rules file is unchanged. In another trusted directory, or after a change to the file, it asks once more in two cases: you saved it before you first trusted the directory, or git tracks `.omega/approval-rules.json`. A rule in an `.omega` that is a link to another project, or a link git tracks, is not used either; behind a link to another project, `always` lasts for the session, until you replace the link with a folder of its own. A folder that holds only `.omega` and that Omega was never opened in, for example on another disk, is no other project: its rules count and `always` saves there, as long as no other project uses it. A git worktree whose `.omega` is a link to the checkout shares the checkout's rules; while those are from before 1.10.0, save the first new one in the checkout. In a script, where nobody can answer, the command is then declined. Run it once in the full-screen chat and answer `always` to save the rule again. `/permissions rules` lists the rules that ask once more. Once 1.10.0 has saved a rule, an earlier version no longer accepts the file and asks again.
 
 | Change | Who is affected | What to do |
 | --- | --- | --- |
@@ -507,7 +585,7 @@ To run the composite under that guard, approve its grant request as you approve 
 
 <details><summary>Source</summary>
 
-The names: `packages/core/src/built-in-tool-identity.ts:56-76`. The composite's refusal: `packages/core/src/attached-tool-annotations.ts:145-154`, in `compose_tool` (`packages/core/src/agent-toolkit-compose.ts:148-155`), in the rebuild (`packages/core/src/agent-toolkit-compose.ts:91-104`) and in `createComposedToolFromProposal` (`packages/core/src/tool-composition.ts:755-814`). The composite's policy: `packages/core/src/attached-tool-annotations.ts:78-101`. The guard's rule in each mode: `packages/core/src/permissions.ts:1323-1363`.
+The names: `packages/core/src/built-in-tool-identity.ts:56-76`. The composite's refusal: `packages/core/src/attached-tool-annotations.ts:144-153`, in `compose_tool` (`packages/core/src/agent-toolkit-compose.ts:148-155`), in the rebuild (`packages/core/src/agent-toolkit-compose.ts:91-104`) and in `createComposedToolFromProposal` (`packages/core/src/tool-composition.ts:755-814`). The composite's policy: `packages/core/src/attached-tool-annotations.ts:77-100`. The guard's rule in each mode: `packages/core/src/permissions.ts:1323-1363`.
 
 </details>
 
@@ -521,7 +599,7 @@ The pair uses the same local fixture tool, code, test, publish request and sandb
 
 <details><summary>Source</summary>
 
-The marker: `packages/core/src/society-capability-code.ts:246-282`, the option's default: `packages/core/src/society-runtime.ts:1297-1298`. The tests: `packages/core/src/forge-tests-cannot-fail.test.ts` and `examples/docs/help/hl3/upgrading/capability-marker/capability-marker.test.ts`.
+The marker: `packages/core/src/society-capability-code.ts:247-283`, the option's default: `packages/core/src/society-runtime.ts:1384-1385`. The tests: `packages/core/src/forge-tests-cannot-fail.test.ts` and `examples/docs/help/hl3/upgrading/capability-marker/capability-marker.test.ts`.
 
 </details>
 
@@ -543,7 +621,7 @@ The digest detects edits and drift; it is not tamper-proof, since anyone who can
 
 <details><summary>Source</summary>
 
-The format the members are asked for: `packages/cli/src/society/society-turn.ts:304-313`. The gate, its limits and the reasons: `packages/cli/src/chat/forged-tool-tests.ts:1-123`, with the budget refusal at `:147-153`; the approval: `packages/cli/src/chat/forged-tool-test-approval.ts:1-49`; a test's run, with the network denied: `packages/cli/src/chat/forged-tools.ts:166-245`; the digest and the start checks: `packages/cli/src/chat/forged-tools.ts:289-321`. The store saves and loads: `packages/cli/src/chat/forged-tools-store.ts:54-93`. A turn saves or refuses them: `packages/cli/src/chat/tui/live-controller.ts:10010-10031`; the records not attached at start: `packages/cli/src/chat/tui/live-controller.ts:6208-6211`. The tests: `packages/cli/src/chat/forged-tools-tested.test.ts`, `packages/cli/src/chat/forged-tools-safety.test.ts` and `packages/cli/src/chat/tui/live-controller-forged-tools.test.ts`.
+The format the members are asked for: `packages/cli/src/society/society-turn.ts:310-319`. The gate, its limits and the reasons: `packages/cli/src/chat/forged-tool-tests.ts:1-123`, with the budget refusal at `:147-153`; the approval: `packages/cli/src/chat/forged-tool-test-approval.ts:1-55`; a test's run, with the network denied: `packages/cli/src/chat/forged-tools.ts:173-259`; the digest and the start checks: `packages/cli/src/chat/forged-tools.ts:306-338`. The store saves and loads: `packages/cli/src/chat/forged-tools-store.ts:67-113`. A turn saves or refuses them: `packages/cli/src/chat/tui/live-controller.ts:10223-10244`; the records not attached at start: `packages/cli/src/chat/tui/live-controller.ts:5344-5347`. The tests: `packages/cli/src/chat/forged-tools-tested.test.ts`, `packages/cli/src/chat/forged-tools-safety.test.ts` and `packages/cli/src/chat/tui/live-controller-forged-tools.test.ts`.
 
 </details>
 
@@ -576,7 +654,7 @@ What to do: a tool that needs your environment, a host module or code evaluation
 
 <details><summary>Source</summary>
 
-The context and the JSON envelope: `packages/core/src/forged-context.ts:1-44` and `packages/core/src/forged-context.ts:190-271`; the compile every in-process path uses: `packages/core/src/forge-compile.ts:28-58`; node's flags: `packages/core/src/forge-sandbox-runtime.ts:144` and `packages/core/src/forge-sandbox-runtime.ts:246-249`, and for a team-written tool `packages/cli/src/chat/forged-tools.ts:227`, with its permission model (no `--allow-child-process`) at `packages/cli/src/chat/forged-tools.ts:114-120`; the `--jitless` check and the refusal for a node that rejects `--no-expose-wasm`: `packages/core/src/forge-sandbox-runtime.ts:348-410`; the writer's and the diagnosis's guidance: `packages/core/src/iterative-codegen-from-provider.ts:221` and `packages/core/src/iterative-codegen-from-provider.ts:337`. `packages/core/src/forged-tool-context.test.ts` checks each path.
+The context and the JSON envelope: `packages/core/src/forged-context.ts:1-44` and `packages/core/src/forged-context.ts:190-271`; the compile every in-process path uses: `packages/core/src/forge-compile.ts:28-58`; node's flags: `packages/core/src/forge-sandbox-runtime.ts:156` and `packages/core/src/forge-sandbox-runtime.ts:259-262`, and for a team-written tool `packages/cli/src/chat/forged-tools.ts:241`, with its permission model (no `--allow-child-process`) at `packages/cli/src/chat/forged-tools.ts:118-124`; the `--jitless` check and the refusal for a node that rejects `--no-expose-wasm`: `packages/core/src/forge-sandbox-runtime.ts:361-472`; the writer's and the diagnosis's guidance: `packages/core/src/iterative-codegen-from-provider.ts:221` and `packages/core/src/iterative-codegen-from-provider.ts:337`. `packages/core/src/forged-tool-context.test.ts` checks each path.
 
 </details>
 
@@ -616,7 +694,7 @@ The forge changed in five more ways a run can see:
 
 <details><summary>Source</summary>
 
-A failing call: `packages/core/src/forged-call-outcome.ts:1-112`. The offer from the first request and the name rule: `packages/core/src/forge-run-offer.ts:53-111` and `packages/core/src/forge-name-guard.ts:44-81`; the stand-in: `packages/core/src/forged-tool-handle.ts:36-73`. `beginRun` and `canRepair`: `packages/core/src/runtime-tool-forge.ts:1068-1079`. The probe: `packages/core/src/forge-admission-probe.ts:101-291`. The chat's forge status: `packages/cli/src/chat/framework-status/receipts.ts:32-48`, `packages/cli/src/chat/organism-status/receipts.ts:63-78` and `packages/cli/src/chat/forge-surface.ts:93-95`.
+A failing call: `packages/core/src/forged-call-outcome.ts:1-112`. The offer from the first request and the name rule: `packages/core/src/forge-run-offer.ts:53-111` and `packages/core/src/forge-name-guard.ts:44-81`; the stand-in: `packages/core/src/forged-tool-handle.ts:36-73`. `beginRun` and `canRepair`: `packages/core/src/runtime-tool-forge.ts:1068-1079`. The probe: `packages/core/src/forge-admission-probe.ts:101-291`. The chat's forge status: `packages/cli/src/chat/framework-status/receipts.ts:32-48`, `packages/cli/src/chat/organism-status/receipts.ts:64-80` and `packages/cli/src/chat/forge-surface.ts:93-95`.
 
 </details>
 
@@ -670,7 +748,7 @@ A tool defined in code or imported from OpenAPI takes the same branch, rated by 
 
 <details><summary>Source</summary>
 
-The identity and the reserved names: `packages/core/src/built-in-tool-identity.ts:1-76`. The sources whose hints count: `packages/core/src/tool-source.ts:1-49`; the chat gate for a tool that is not Omega's own: `packages/cli/src/chat/approval-gate.ts:2642-2666`, plan mode: `packages/cli/src/chat/approval-gate.ts:549-560`, `omega web`: `packages/cli/src/web-approval-gate.ts:185-201`, a reduced directory: `packages/cli/src/chat/unattended-trust-gate.ts:66-95`. The forge refuses a reserved name: `packages/core/src/runtime-tool-forge.ts:1132-1134`; the toolkit: `packages/core/src/agent-toolkit.ts:163`; a saved record: `packages/core/src/forged-tool-persistence.ts:249`. The tests: `packages/core/src/built-in-tool-identity.test.ts`, `packages/cli/src/chat/approval-gate-identity.test.ts` and `packages/cli/src/chat/approval-gate-source.test.ts`, whose table checks every gate, every source and every capability.
+The identity and the reserved names: `packages/core/src/built-in-tool-identity.ts:1-76`. The sources whose hints count: `packages/core/src/tool-source.ts:1-49`; the chat gate for a tool that is not Omega's own: `packages/cli/src/chat/approval-gate.ts:3216-3240`, plan mode: `packages/cli/src/chat/approval-gate.ts:644-655`, `omega web`: `packages/cli/src/web-approval-gate.ts:214-230`, a reduced directory: `packages/cli/src/chat/unattended-trust-gate.ts:66-95`. The forge refuses a reserved name: `packages/core/src/runtime-tool-forge.ts:1132-1134`; the toolkit: `packages/core/src/agent-toolkit.ts:163`; a saved record: `packages/core/src/forged-tool-persistence.ts:249`. The tests: `packages/core/src/built-in-tool-identity.test.ts`, `packages/cli/src/chat/approval-gate-identity.test.ts` and `packages/cli/src/chat/approval-gate-source.test.ts`, whose table checks every gate, every source and every capability.
 
 </details>
 
@@ -810,7 +888,7 @@ To call forged tools in an unattended worker, run it without `--forge-governed` 
 
 <details><summary>Source</summary>
 
-A composite's annotations: `packages/core/src/attached-tool-annotations.ts:78-101`; its steps: `packages/core/src/agent-toolkit-compose.ts:41-75`. The runtime's checks of each step: `packages/core/src/runtime.ts:8222` and `packages/core/src/nested-tool-call.ts:168-293`; the MCP tool server: `packages/core/src/mcp-server.ts:527-549`; with no run, the tool's own policy decides: `packages/core/src/nested-tool-call.ts:82-97`. The proposal composer: `packages/core/src/tool-composition.ts:755-814`. The forged tools' policy: `packages/core/src/agent-toolkit.ts:239-248` and `packages/core/src/attached-tool-annotations.ts:52-63`; the registry that refuses a tool with no annotations: `packages/core/src/agent-toolkit.ts:250` and `packages/core/src/attached-tool-annotations.ts:108-138`. The forge's policy and the code's SHA-256 on each tool it attaches: `packages/core/src/runtime-tool-forge.ts:1006-1007`, `packages/core/src/runtime-tool-forge.ts:882` and `packages/core/src/runtime-tool-forge.ts:1038-1041`. `omega code-worker` passes the forge's approver to its runtime: `packages/cli/src/code-worker-chat-runtime.ts:465-468` and `packages/cli/src/code-worker-chat-runtime.ts:562-563`; the approver, the profile's policy and the `forge_tool` and `improve_tool` check: `packages/cli/src/code-worker-forged-tool-approval.ts:62-148`; the prompt and how it ends: `packages/cli/src/code-worker-forged-tool-approval.ts:159-205`; the notice at start: `packages/cli/src/code-worker-tool-forge.ts:103-117`. `sync_tools`: `packages/core/src/agent-toolkit.ts:265-270`. An earlier composite is refused: `packages/core/src/forged-composite-stub.ts:12-14`, `packages/core/src/agent-toolkit-compose.ts:92-95` and `packages/core/src/forged-tool-persistence.ts:240`.
+A composite's annotations: `packages/core/src/attached-tool-annotations.ts:77-100`; its steps: `packages/core/src/agent-toolkit-compose.ts:41-75`. The runtime's checks of each step: `packages/core/src/runtime.ts:8374` and `packages/core/src/nested-tool-call.ts:171-300`; the MCP tool server: `packages/core/src/mcp-server.ts:527-549`; with no run, the tool's own policy decides: `packages/core/src/nested-tool-call.ts:83-100`. The proposal composer: `packages/core/src/tool-composition.ts:755-814`. The forged tools' policy: `packages/core/src/agent-toolkit.ts:239-248` and `packages/core/src/attached-tool-annotations.ts:52-63`; the registry that refuses a tool with no annotations: `packages/core/src/agent-toolkit.ts:250` and `packages/core/src/attached-tool-annotations.ts:107-137`. The forge's policy and the code's SHA-256 on each tool it attaches: `packages/core/src/runtime-tool-forge.ts:1006-1007`, `packages/core/src/runtime-tool-forge.ts:882` and `packages/core/src/runtime-tool-forge.ts:1038-1041`. `omega code-worker` passes the forge's approver to its runtime: `packages/cli/src/code-worker-chat-runtime.ts:467-470` and `packages/cli/src/code-worker-chat-runtime.ts:564-565`; the approver, the profile's policy and the `forge_tool` and `improve_tool` check: `packages/cli/src/code-worker-forged-tool-approval.ts:62-148`; the prompt and how it ends: `packages/cli/src/code-worker-forged-tool-approval.ts:159-205`; the notice at start: `packages/cli/src/code-worker-tool-forge.ts:103-117`. `sync_tools`: `packages/core/src/agent-toolkit.ts:265-270`. An earlier composite is refused: `packages/core/src/forged-composite-stub.ts:12-14`, `packages/core/src/agent-toolkit-compose.ts:92-95` and `packages/core/src/forged-tool-persistence.ts:240`.
 
 </details>
 
@@ -829,6 +907,22 @@ Drain before you upgrade:
 A run you cannot let finish runs its calls again when it continues. Before you continue it, list the journal's entries with `store.list({ taskId })`, where `taskId` is the journal's `runId`. An app's `journal` holds the entries of every run that used it.
 
 Each entry with `status: "succeeded"` is a call that runs again when its run continues, so undo or allow for its effect first. An entry with any other status, such as `started` from a crash mid-call, is a call whose effect is unknown. Earlier releases refused to run it again (except a failed entry recording `providerToolResultMediaDenied`, which they ran again), and it runs again too, so check its effect first.
+
+### An existing OMEGA_HOME folder keeps its rights
+
+*Changelog: Unreleased.* Omega makes its own folders for you alone. A folder that was there before may serve others too, so it keeps its rights when you name it in `OMEGA_HOME`, `OMEGA_CHAT_STATE_DIR` or `--run-store`. What Omega saves in it stays private. When other users can read the folder in `OMEGA_HOME`, saving a key there says so in one line on stderr. When they can write in it too, every start does.
+
+Omega does not start when one of its own files in the home, such as `config.json`, a skill or a profile, belongs to another user: that user could decide what Omega does. The message names the place and the owner. Make the files yours or, when you do not know them, delete them. For a volume whose files carry other numbers, set `OMEGA_TRUST_HOME=1`.
+
+Omega does start when only your saved rules (`rules`) or the kept permission levels (`kept-levels.json`) belong to another user, as after a move to a new computer. It does not use them then, and one line on stderr has the command that makes them yours.
+
+It also starts with files of root, which `sudo omega` leaves there, with those of the home's owner when nobody else can write in the home, in a container, and on a drive that gives every file one owner. When it cannot read some of them, one line on stderr names them and the command that gives them back. On a drive that gives every file one owner or the same rights, one line says once that others can read and change what Omega saves; `omega doctor` always says it.
+
+What to do: if nobody else needs the folder, run `chmod 700 <folder>`. If an earlier version closed a folder that others need, open it again, for example with `chmod 755 <folder>`.
+
+### Warnings of a scripted chat are on stderr
+
+*Changelog: Unreleased.* `omega chat -p`, a prompt as an argument and a piped chat print their warnings on stderr: about the config, full access, a waiting update, hooks, MCP servers, memory that was not saved, stored skills, forged tools and old checkouts. They were on stdout before; with `--json`, only the ones about forged tools. Every other line, every `--json` record and the exit code stay as they were. What to do: if a script looks for such a warning in stdout, read stderr too, for example with `2>&1`.
 
 ### Omega processes freeze the built-in prototypes
 
@@ -879,6 +973,30 @@ The default `fetch`, the dispatcher and the proxy-variable warning: `packages/co
 
 A plain `omega memory delete <id>` and `--all-tenants` exit 0, an unknown id included, and `--json` prints the same receipt object in every case. A script that read exit 0 as success after `--erase` reads 3 or 1 in the two cases above.
 
+### An erase looks at the copies of an upgrade
+
+*Changelog: Unreleased.* Before `omega` encrypts a memory file from an older release, it copies the file to `backups/upgrade-*` in the Omega home (`~/.omega`). An erase does not change that copy. It now reads the copy, and is not verified while the copy holds the text or cannot be read.
+
+| What you run | Before | After | What to do |
+| --- | --- | --- | --- |
+| `omega memory delete <id> --erase` (or `--verify`), `omega memory erase` | `verified=true`, exit 0 | `verified=false`, exit 3. The error output names the file, and `--json` and the receipt list it in `backupCopies` | Remove the file. Then run `omega memory delete <id> --erase` for each id in `recordIds`; after `omega memory erase`, add `--receipt-out <receipt-dir>/<id>.json` to renew its receipt |
+| `omega memory delete <id>` | Exit 0 | Exit 0. The error output names the file | Remove the file if the text must go |
+| `omega_forget` of `omega memory mcp` | `erased: true` | `verified: false` with a `reason`. The error output of the server names the file | Remove the file and call it again |
+
+The file holds every memory of that time, so keep what you still need before you remove it. Omega never deletes it by itself.
+
+### A forget says what was confirmed
+
+*Changelog: Unreleased.* The MCP tool `omega_forget`, `SupermemoryCompat.forget` and `forgetAll`, `CogneeCompat.prune` and `ActionEpisodeLedger.eraseEpisode` remove the text of a memory from the store's change history as well.
+
+| The answer | Before | After | What to do |
+| --- | --- | --- | --- |
+| `cryptographicErasure` | Always `true` | Always `false`: an erase removes the text and destroys no key | Test `erased` and `verified`. For `prune`, test `verified` and `unfinished` |
+| `erased` | `true` when the record was deleted | `true` when the record and its text in the change history are confirmed gone | When it is `false`, read `recordDeleted` and `reason`. Call it again when the store or a remote copy was busy or failed; when another memory holds the text, forget that one too |
+| `erasedCount` | Deleted records | Confirmed erases; the others are in `unfinished` | Read `unfinished` |
+
+Memories forgotten with an earlier version can keep their text in the history. Call `omega_forget` or `forget` once more with the same id to remove it. [What a forget answers](../memory/erasure-and-retention-mechanics.md#what-a-forget-answers) has every field.
+
 ### Unknown provider and backend names exit 2
 
 *Changelog: Unreleased.* A provider, backend or vendor name that a command does not know is a usage error. The command exits 2 before any request, and the message names the closest known names when one is close and lists the known names. It shows the name given only when that name is a word within a typo of a known one, and `omega code-worker` does not show it. `omega code-worker` used to run an unknown `--provider` as OpenAI.
@@ -912,7 +1030,7 @@ The first prints `omega code-worker has no provider: the --provider name given (
 
 <details><summary>Source</summary>
 
-The code worker's names and refusal: `packages/cli/src/code-worker-provider-names.ts:16-67`. Which names a refusal shows: `packages/cli/src/provider-name-refusal.ts:73-104`. `createProvider` and the model smoke kinds: `packages/cli/src/provider-name-refusal.ts:145-177`, mapped to exit 2 at `packages/cli/src/cli-main.ts:10747-10753`. The smoke suite's check before any check runs: `packages/cli/src/model-command.ts:382`. The chat's `--provider`: `packages/cli/src/chat-command/provider-flag-refusal.ts:37-75`. An interactive or piped chat: `packages/cli/src/chat-command/unknown-backend-refusal.ts:22-60`; a one-shot chat: `packages/cli/src/chat/startup-runtime.ts:746-753`, its card's name: `packages/cli/src/chat/startup-runtime.ts:755-763`. `--backend` of `omega run`, `omega web` and `omega mcp serve`: `packages/cli/src/backend-provider.ts:49-55`, and none after it: `packages/cli/src/backend-provider.ts:36`. The code worker's `--provider=<name>`: `packages/cli/src/code-worker-equals-form.ts:132-133`, and with no subcommand `packages/cli/src/code-worker-equals-form.ts:129`. The vendor refusal and its closest names: `packages/cli/src/connect/vendor-argument.ts:96-115`, with `--provider=<name>` at `packages/cli/src/connect/vendor-argument.ts:74-79`; `omega connect` and `omega setup`: `packages/cli/src/setup-command.ts:192-196`; a vendor's setup, `packages/cli/src/setup-command.ts:231-383`, and its refusals, `packages/cli/src/connect/setup-provider-flag.ts:58-120`. `omega models --provider`: `packages/cli/src/model-catalog-list.ts:72-75`.
+The code worker's names and refusal: `packages/cli/src/code-worker-provider-names.ts:16-67`. Which names a refusal shows: `packages/cli/src/provider-name-refusal.ts:73-104`. `createProvider` and the model smoke kinds: `packages/cli/src/provider-name-refusal.ts:145-177`, mapped to exit 2 at `packages/cli/src/cli-main.ts:10806-10812`. The smoke suite's check before any check runs: `packages/cli/src/model-command.ts:382`. The chat's `--provider`: `packages/cli/src/chat-command/provider-flag-refusal.ts:37-75`. An interactive or piped chat: `packages/cli/src/chat-command/unknown-backend-refusal.ts:22-60`; a one-shot chat: `packages/cli/src/chat/startup-runtime.ts:761-768`, its card's name: `packages/cli/src/chat/startup-runtime.ts:770-778`. `--backend` of `omega run`, `omega web` and `omega mcp serve`: `packages/cli/src/backend-provider.ts:52-58`, and none after it: `packages/cli/src/backend-provider.ts:36`. The code worker's `--provider=<name>`: `packages/cli/src/code-worker-equals-form.ts:132-133`, and with no subcommand `packages/cli/src/code-worker-equals-form.ts:129`. The vendor refusal and its closest names: `packages/cli/src/connect/vendor-argument.ts:128-154`, with `--provider=<name>` at `packages/cli/src/connect/vendor-argument.ts:105-111`; `omega connect` and `omega setup`: `packages/cli/src/setup-command.ts:202-206`; a vendor's setup, `packages/cli/src/setup-command.ts:265-486`, and its refusals, `packages/cli/src/connect/setup-provider-flag.ts:103-165`. `omega models --provider`: `packages/cli/src/model-catalog-list.ts:72-75`.
 
 </details>
 
@@ -940,7 +1058,7 @@ On the command line:
 
 <details><summary>Source</summary>
 
-The provider's headers in both modes, with no Claude Code user-agent or system block: `packages/core/src/models.ts:5196-5225`; `clientVersion` ignored: `packages/core/src/models.ts:3463-3468`; `usesImpersonationSystemBlock`: `packages/core/src/models.ts:4823-4826`. `omega login anthropic --oauth`: `packages/cli/src/connect/providers.ts:131-153`; the beta `omega chat` adds for a stored subscription token: `packages/cli/src/connect/backend.ts:1418`, `packages/cli/src/connect/providers.ts:1058`. `omega login claude` and `omega login --reuse`: `packages/cli/src/auth-claude-routes.ts:69-174`. A stored Anthropic OAuth token used as a bearer token: `packages/cli/src/connect/store.ts:561-564`, `packages/cli/src/connect/backend.ts:1402-1424`; counted as set up: `packages/cli/src/connect/store.ts:566-571`, `packages/cli/src/setup-command.ts:1169`; removed with the rest of the `anthropic` entry by `omega auth logout --anthropic`: `packages/cli/src/auth-command.ts:772-803`; replaced by an API key only after a typed `y` or `--yes` too: `packages/cli/src/auth-claude-routes.ts:294-342`. `--auth-mode oauth` refused: `packages/cli/src/code-worker-provider-setup.ts:168-177`. The Claude Code route, its permission mode and opt-ins: `packages/cli/src/code-worker-claude-code-route.ts:75-201`.
+The provider's headers in both modes, with no Claude Code user-agent or system block: `packages/core/src/models.ts:5241-5270`; `clientVersion` ignored: `packages/core/src/models.ts:3482-3487`; `usesImpersonationSystemBlock`: `packages/core/src/models.ts:4779-4782`. `omega login anthropic --oauth`: `packages/cli/src/connect/providers.ts:131-153`; the beta `omega chat` adds for a stored subscription token: `packages/cli/src/connect/backend.ts:1545`, `packages/cli/src/connect/providers.ts:1063`. `omega login claude` and `omega login --reuse`: `packages/cli/src/auth-claude-routes.ts:69-169`. A stored Anthropic OAuth token used as a bearer token: `packages/cli/src/connect/store.ts:626-629`, `packages/cli/src/connect/backend.ts:1529-1552`; counted as set up: `packages/cli/src/connect/store.ts:650-655`, `packages/cli/src/setup-command.ts:1314`; removed with the rest of the `anthropic` entry by `omega auth logout --anthropic`: `packages/cli/src/auth-command.ts:1933-1964`; replaced by an API key only after a typed `y` or `--yes` too: `packages/cli/src/auth-claude-routes.ts:289-338`. `--auth-mode oauth` refused: `packages/cli/src/code-worker-provider-setup.ts:173-182`. The Claude Code route, its permission mode and opt-ins: `packages/cli/src/code-worker-claude-code-route.ts:77-204`.
 
 </details>
 
@@ -1031,7 +1149,7 @@ With the old code, the saved policy has no binding and the next run is not shape
 
 <details><summary>Source</summary>
 
-The binding a promotion records from `capture` (`packages/core/src/contexts.ts:2809-2864`, `packages/core/src/contexts.ts:4382-4389`); the quarantine and the org and user a policy admits (`packages/core/src/contexts.ts:4391-4426`); the promote command's binding (`packages/cli/src/context-command.ts:381-388`).
+The binding a promotion records from `capture` (`packages/core/src/contexts.ts:2818-2873`, `packages/core/src/contexts.ts:4391-4398`); the quarantine and the org and user a policy admits (`packages/core/src/contexts.ts:4400-4435`); the promote command's binding (`packages/cli/src/context-command.ts:381-388`).
 
 </details>
 
@@ -1045,7 +1163,7 @@ With the old code, the refunds agent is offered no tools and cannot call `issue_
 
 <details><summary>Source</summary>
 
-An agent with no `tools` key and no `toolAccess: "all"` runs with `tools: []` next to another agent (`packages/core/src/agent-tool-allowlist.ts:31-33`): on the app's run methods, for example `app.run` and `app.runJson` (`packages/core/src/framework.ts:1888`, `packages/core/src/framework.ts:2225`), and in workflow agent steps (`packages/core/src/workflow.ts:2646-2658`, `packages/core/src/workflow.ts:5275-5293`). `agent({ tools: "all" })` sets `toolAccess` (`packages/core/src/framework.ts:8467`), `parseAgentSpec` reads a spec file's `"tools": "all"` the same way (`packages/core/src/agent-tool-allowlist.ts:41-50`), and `validateAgentSpec` warns on a missing key (`packages/core/src/schema.ts:2762-2766`).
+An agent with no `tools` key and no `toolAccess: "all"` runs with `tools: []` next to another agent (`packages/core/src/agent-tool-allowlist.ts:30-32`): on the app's run methods, for example `app.run` and `app.runJson` (`packages/core/src/framework.ts:1888`, `packages/core/src/framework.ts:2225`), and in workflow agent steps (`packages/core/src/workflow.ts:2646-2658`, `packages/core/src/workflow.ts:5328-5346`). `agent({ tools: "all" })` sets `toolAccess` (`packages/core/src/framework.ts:8467`), `parseAgentSpec` reads a spec file's `"tools": "all"` the same way (`packages/core/src/agent-tool-allowlist.ts:40-49`), and `validateAgentSpec` warns on a missing key (`packages/core/src/schema.ts:2779-2783`).
 
 </details>
 
@@ -1063,7 +1181,7 @@ A script that matched `coming-soon` or `unavailable-coming-soon` matches nothing
 
 <details><summary>Source</summary>
 
-The chat's answer: `packages/cli/src/chat/command-palette.ts:3428-3444`. The backend status: `packages/cli/src/chat/external-platform-surface.ts:1807-1815`. The two backend boundaries: `packages/cli/src/chat/component-release.ts:929-946`.
+The chat's answer: `packages/cli/src/chat/command-palette.ts:3476-3492`. The backend status: `packages/cli/src/chat/external-platform-surface.ts:1864-1872`. The two backend boundaries: `packages/cli/src/chat/component-release.ts:929-946`.
 
 </details>
 
@@ -1119,7 +1237,7 @@ A `PermissionStore` you wrote must keep every field of a grant, `argumentScope`,
 
 <details><summary>Source</summary>
 
-A new grant's scope is `any`, `keys` or `pattern` when the decision says so, otherwise `exact` (`packages/core/src/permissions.ts:1224`), coverage compares the arguments (`packages/core/src/permissions.ts:1916-1923`, `packages/core/src/permissions.ts:1521-1524`), and a grant without a scope covers any arguments (`packages/core/src/permissions.ts:1199-1203`).
+A new grant's scope is `any`, `keys` or `pattern` when the decision says so, otherwise `exact` (`packages/core/src/permissions.ts:1224`), coverage compares the arguments (`packages/core/src/permissions.ts:1903-1910`, `packages/core/src/permissions.ts:1508-1511`), and a grant without a scope covers any arguments (`packages/core/src/permissions.ts:1199-1203`).
 
 </details>
 
@@ -1171,7 +1289,7 @@ To send to Future AGI, pass `secretKey` as well as `apiKey`. `endpoint` is optio
 
 <details><summary>Source</summary>
 
-The headers and the environment keys: `packages/core/src/futureagi-exporter.ts:58-71`. The request body: `packages/core/src/futureagi-spans.ts:116-149`. The earlier body, still built by `toOpenTelemetryGenAIExport`: `packages/core/src/tracing.ts:296-312`.
+The headers and the environment keys: `packages/core/src/futureagi-exporter.ts:58-71`. The request body: `packages/core/src/futureagi-spans.ts:114-147`. The earlier body, still built by `toOpenTelemetryGenAIExport`: `packages/core/src/tracing.ts:296-312`.
 
 </details>
 
@@ -1187,7 +1305,7 @@ export OMEGA_FI_TRACING=off
 
 <details><summary>Source</summary>
 
-The runtime attaches the sink when the configuration allows it: `packages/core/src/runtime.ts:2379` and `packages/core/src/futureagi-tracing.ts:68-83`.
+The runtime attaches the sink when the configuration allows it: `packages/core/src/runtime.ts:2383` and `packages/core/src/futureagi-tracing.ts:68-83`.
 
 </details>
 
@@ -1217,7 +1335,7 @@ The runtime attaches the sink when the configuration allows it: `packages/core/s
 
 <details><summary>Source</summary>
 
-The trace bound: `packages/core/src/default-trace-sink.ts:57` and `packages/core/src/default-trace-sink.ts:271-309`. The split: `packages/memory/src/lexical/tokenize.ts:24-42`. The gateway sessions: `packages/cli/src/gateway/gateway-turn-policy.ts:23-36` and `packages/cli/src/gateway/gateway-sessions.ts:28-38`. The failed-turn reply: `packages/cli/src/gateway/gateway-turn-policy.ts:146-153`. The coverage check: `packages/memory/src/temporal/envelope.ts:86-87`. Handoff targets are resolved only under `requireResolvedHandoffs`: `packages/core/src/runtime.ts:1860-1867`. Stored tools under a forge sandbox: `packages/core/src/agent-toolkit-forge.ts:165-180` and `packages/core/src/agent-toolkit-forge.ts:206-258`. The audio parts: `packages/core/src/speech-audio-parts.ts:74-157`, read with the default at `packages/core/src/runtime.ts:2412`.
+The trace bound: `packages/core/src/default-trace-sink.ts:57` and `packages/core/src/default-trace-sink.ts:271-309`. The split: `packages/memory/src/lexical/tokenize.ts:24-42`. The gateway sessions: `packages/cli/src/gateway/gateway-turn-policy.ts:24-41` and `packages/cli/src/gateway/gateway-sessions.ts:29-39`. The failed-turn reply: `packages/cli/src/gateway/gateway-turn-policy.ts:156-163`. The coverage check: `packages/memory/src/temporal/envelope.ts:86-87`. Handoff targets are resolved only under `requireResolvedHandoffs`: `packages/core/src/runtime.ts:1864-1871`. Stored tools under a forge sandbox: `packages/core/src/agent-toolkit-forge.ts:165-180` and `packages/core/src/agent-toolkit-forge.ts:206-258`. The audio parts: `packages/core/src/speech-audio-parts.ts:74-157`, read with the default at `packages/core/src/runtime.ts:2416`.
 
 </details>
 
@@ -1236,7 +1354,7 @@ The trace bound: `packages/core/src/default-trace-sink.ts:57` and `packages/core
 
 <details><summary>Source</summary>
 
-Under `--confine-shell off`, `omega web` refuses a command that names a home credential directory (`packages/cli/src/surface-shell-confinement.test.ts:152-166`), and a script that command starts still reads it (`packages/cli/src/surface-shell-confinement.test.ts:137-147`). On macOS the kernel denies that script's read under `auto` (the same case) and under `required` (`packages/cli/src/surface-shell-confinement.test.ts:170-179`); on Linux `auto` confines nothing (`packages/core/src/sandbox-shell-confinement.test.ts:87-97`).
+Under `--confine-shell off`, `omega web` refuses a command that names a home credential directory (`packages/cli/src/surface-shell-confinement.test.ts:152-166`), and a script that command starts still reads it (`packages/cli/src/surface-shell-confinement.test.ts:137-147`). On macOS the kernel denies that script's read under `auto` (the same case) and under `required` (`packages/cli/src/surface-shell-confinement.test.ts:170-179`); on Linux `auto` confines nothing (`packages/core/src/sandbox-shell-confinement.test.ts:89-99`).
 
 </details>
 
@@ -1276,7 +1394,7 @@ This app does not see a tool added there: it was built from `toolkit.tools`, a c
 
 <details><summary>Source</summary>
 
-In the `fullAccess: false` profile both tools carry an `always` approval policy: `packages/core/src/agent-toolkit.ts:107-110`, `packages/core/src/agent-toolkit.ts:144-160`, `packages/core/src/agent-toolkit.ts:260-262` and `packages/core/src/agent-toolkit.ts:255-264`. A call that needs approval is refused when the app has no handler: `packages/core/src/runtime.ts:10965-10981`. `toolkit.tools` reads the toolkit's registry each time: `packages/core/src/agent-toolkit.ts:90-102` and `packages/core/src/agent-toolkit.ts:279-284`. `createOmega` copies the list into a registry of its own when it is built: `packages/core/src/framework.ts:5515-5527`. `attachTo` also registers each later tool in the app's registry: `packages/core/src/agent-toolkit.ts:275-277` and `packages/core/src/agent-toolkit-forge.ts:314-342`.
+In the `fullAccess: false` profile both tools carry an `always` approval policy: `packages/core/src/agent-toolkit.ts:107-110`, `packages/core/src/agent-toolkit.ts:144-160`, `packages/core/src/agent-toolkit.ts:260-262` and `packages/core/src/agent-toolkit.ts:255-264`. A call that needs approval is refused when the app has no handler: `packages/core/src/runtime.ts:11159-11175`. `toolkit.tools` reads the toolkit's registry each time: `packages/core/src/agent-toolkit.ts:90-102` and `packages/core/src/agent-toolkit.ts:279-284`. `createOmega` copies the list into a registry of its own when it is built: `packages/core/src/framework.ts:5515-5527`. `attachTo` also registers each later tool in the app's registry: `packages/core/src/agent-toolkit.ts:275-277` and `packages/core/src/agent-toolkit-forge.ts:314-342`.
 
 </details>
 
@@ -1318,6 +1436,8 @@ The check: `packages/core/src/tools.ts:523-545`. `createOmega` registers each to
 | `omega run` resolves a relative sandbox `root` against the spec file's folder, not the shell's | Give an absolute `root` to keep one outside the spec's folder |
 | `omega init --category` and the brief compiler's `category` option pick the template outright, and brief keywords match whole words | Pass `--category` for the template you want: a brief whose only keyword was inside another word ("locally", "report") compiles to another category |
 | `omega a2a` exits 2 before any request for a flag given with its alias, such as `--card` with `--agent-card`, `--endpoint` with `--url` or `--config-id` with `--push-config-id`, and for `--card` beside `--card-file`; one of the two values used to be dropped | Give each flag in one spelling, and either a card URL or a card file. [A2A options](../integrations/protocols/a2a-options.md#where-the-agent-is-agentcardurl-agentcard-and-endpointurl) lists every alias |
+| At a terminal, `omega logout --all` now deletes every stored vendor key and sign-in as well as the Future AGI Gateway login, and does not ask first. `omega logout <vendor>` (such as `omega logout openai`) now removes only that vendor's stored credential and leaves the gateway login in place. In a script (standard input or output is not a terminal, `--json`, or `CI` is set) both exit 2 and remove nothing. In 1.9.0 and older both signed out of the gateway only and kept the vendor keys in `connect.json`. In 1.9.3, `omega logout <vendor>` without `--json` removed the credential in a script too | To sign out of the gateway only, as before, run `omega logout` (or `omega logout gateway`). A script that removes keys runs `omega auth logout <vendor>` or `omega auth logout --all` |
+| `omega logout <vendor>` exits 1 if `connect.json` is damaged, `omega auth logout` without a vendor in a terminal now lists what is stored and exits 2, `omega auth logout --all` now removes credentials across all local stores (`connect.json`, `providers.json`, `auth.json`, and gateway sessions), and stored-key messages now distinguish unverified keys and unreadable stores without printing key bytes | Pass a vendor name on `omega auth logout <vendor>` (non-interactive bare `omega auth logout` still removes `anthropic` with a warning), repair any damaged `connect.json` before logging out a vendor, and update any scripts that matched the older stored-key text |
 
 Each refusal stops before it writes anything:
 
@@ -1333,7 +1453,7 @@ omega gateway --platform telegram --allow 111 --allow 222 --session mine
 
 <details><summary>Source</summary>
 
-The gateway's refusals: `packages/cli/src/gateway/gateway-command.ts:49-84`. The chat gateway backend's refusal: `packages/cli/src/chat/backend-resolution.ts:128-130` and `packages/cli/src/chat/backend-resolution.ts:424-433`. The gate's exit code: `packages/cli/src/cli-main.ts:7117-7158`. The missing dataset: `packages/cli/src/learn-command.ts:74-77` and `packages/cli/src/learn-loop-command.ts:74-77`. The learn loop's evaluation flags: `packages/cli/src/learn-loop-command.ts:179-246`. The remote sandbox: `packages/cli/src/init-command.ts:992-1004`.
+The gateway's refusals: `packages/cli/src/gateway/gateway-command.ts:50-85`. The chat gateway backend's refusal: `packages/cli/src/chat/backend-resolution.ts:122-124` and `packages/cli/src/chat/backend-resolution.ts:444-455`. The gate's exit code: `packages/cli/src/cli-main.ts:7165-7206`. The missing dataset: `packages/cli/src/learn-command.ts:74-77` and `packages/cli/src/learn-loop-command.ts:74-77`. The learn loop's evaluation flags: `packages/cli/src/learn-loop-command.ts:179-246`. The remote sandbox: `packages/cli/src/init-command.ts:992-1004`.
 
 </details>
 
@@ -1369,7 +1489,7 @@ An older build's `omega schema migration-plan` reports `blocked` for a spec stam
 
 <details><summary>Source</summary>
 
-`omega update rollback` picks its route from the install: `packages/cli/src/update/update-command.ts:576-590`, and runs it at `packages/cli/src/update/update-command.ts:626-692`. A checkout update records the commit it pulled from: `packages/cli/src/update/update-command.ts:319-332`. The checkout rollback refuses, moves the branch and rebuilds: `packages/cli/src/update/checkout-rollback.ts:118-149`. It finds what the reset would write over, ignored files included, on disk: `packages/cli/src/update/checkout-in-the-way.ts:53-140`. Any git failure while listing those paths is reported, not read as an empty list: `packages/cli/src/update/checkout-in-the-way.ts:24-43`. The kept copy is checked and swapped back: `packages/cli/src/update/bundle-rollback.ts:95-178`. `packages/cli/src/update/update-rollback.test.ts` runs `omega update` and `omega update rollback` end to end on local git repositories and on install.sh's layout, with no network. The `blocked` verdict for a newer version: `packages/core/src/schema-versioning.ts:52-56`.
+`omega update rollback` picks its route from the install: `packages/cli/src/update/update-command.ts:617-631`, and runs it at `packages/cli/src/update/update-command.ts:667-733`. A checkout update records the commit it pulled from: `packages/cli/src/update/update-command.ts:340-353`. The checkout rollback refuses, moves the branch and rebuilds: `packages/cli/src/update/checkout-rollback.ts:118-149`. It finds what the reset would write over, ignored files included, on disk: `packages/cli/src/update/checkout-in-the-way.ts:53-140`. Any git failure while listing those paths is reported, not read as an empty list: `packages/cli/src/update/checkout-in-the-way.ts:24-43`. The kept copy is checked and swapped back: `packages/cli/src/update/bundle-rollback.ts:95-178`. `packages/cli/src/update/update-rollback.test.ts` runs `omega update` and `omega update rollback` end to end on local git repositories and on install.sh's layout, with no network. The `blocked` verdict for a newer version: `packages/core/src/schema-versioning.ts:52-56`.
 
 </details>
 

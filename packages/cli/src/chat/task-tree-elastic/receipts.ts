@@ -78,8 +78,11 @@ export function taskTreeElasticResult(input: {
     verified: false,
     waitMs: input.request.waitMs,
     ...(planningContext !== undefined ? { planningContext } : {}),
-    ...(input.request.maxMembers !== undefined ? { maxMembers: input.request.maxMembers } : {}),
-    ...(input.request.maxConcurrent !== undefined ? { maxConcurrent: input.request.maxConcurrent } : {}),
+    // What was allowed, under a name that says so: given back as "maxMembers: 200" it was told to people as 200 agents.
+    allowed: {
+      ...(input.request.maxMembers !== undefined ? { agentsAtMost: input.request.maxMembers } : {}),
+      ...(input.request.maxConcurrent !== undefined ? { atTheSameTimeAtMost: input.request.maxConcurrent } : {}),
+    },
     ...(node !== undefined ? {
       node: {
         id: node.id,

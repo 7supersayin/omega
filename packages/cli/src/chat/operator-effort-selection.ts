@@ -4,12 +4,13 @@
  *
  * With a route (the model the session is on), both are model-aware:
  *  - an effort level is fitted to the levels the model takes and remembered for that model;
- *  - `/fast` turns the route's fast tier on or off where it has one, and never touches the effort level.
+ *  - `/fast` turns the route's fast tier on or off where it has one, and never touches the effort level (but it ends the
+ *    steering below).
  * Where the route has no fast tier, `/fast` keeps its older meaning — low-effort steering that hands the
  * previous effort back on the way out (GATE-RW-204) — and says so.
  */
 import type { ChatEffortMode, ChatNativeReasoningEffort } from "./operator-effort.js";
-import { canonicalChatEffortMode } from "./operator-effort.js";
+import { canonicalChatEffortMode, canonicalChatEffortSetting } from "./operator-effort.js";
 import {
   applyExplicitEffortPosture,
   applyFastModePosture,
@@ -18,10 +19,12 @@ import {
   type MutableChatEffortPosture,
 } from "./operator-effort-posture.js";
 import {
+  noLevelsOf,
   chatFastTierOn,
   chatModelEffortProfile,
   effortMemoryKey,
   fitEffortToProfile,
+  modelsWithFastTier,
   type ChatEffortRoute,
   type ChatFastTier,
   type ChatModelEffortProfile,
@@ -29,25 +32,28 @@ import {
 
 /** The session state these writes touch. */
 export interface ChatEffortSelectionState extends MutableChatEffortPosture {
-  effortByModel?: Record<string, ChatNativeReasoningEffort>;
+  effortByModel?: Record<string, ChatNativeReasoningEffort | "off">;
   effortChosen?: boolean;
   fastTier?: boolean;
   fastSteering?: boolean;
 }
 
 export interface ChatEffortSelection {
-  /** The level asked for. */
-  readonly requested: ChatNativeReasoningEffort;
+  /** The level asked for, or `off` when reasoning is explicitly disabled. */
+  readonly requested: ChatNativeReasoningEffort | "off";
   /** The model the selection was made on, when the route is known. */
   readonly model?: string;
   /** The level sent on that model (undefined when it takes none, or with no route). */
-  readonly applied?: ChatNativeReasoningEffort;
+  readonly sendsNone?: boolean;
+  readonly applied?: ChatNativeReasoningEffort | "off";
   /** True when `applied` stands in for a level the model lacks. */
   readonly fellBack: boolean;
   /** The model's levels, when the route is known. */
   readonly levels?: readonly ChatNativeReasoningEffort[];
   /** Why the model takes no level, when it takes none. */
   readonly noLevelsReason?: string;
+  /** Fast was on by thinking less, and a level of the person's own ends that. */
+  readonly endsFast?: boolean;
 }
 
 /**
@@ -62,10 +68,18 @@ export function applyChatEffortSelection(
   writeEffortPosture(state, applyExplicitEffortPosture(effort));
   state.effortChosen = true;
   // An explicit level ends any low-effort steering: the operator has just said what they want.
+  const endsFast = state.fastSteering === true ? { endsFast: true } : {};
   delete state.fastSteering;
-  const requested = canonicalChatEffortMode(effort);
+  const requested = canonicalChatEffortSetting(effort);
   if (route === undefined) return { requested, fellBack: false };
   const profile = chatModelEffortProfile(route);
+  if (requested === "off") {
+    state.effortByModel = {
+      ...(state.effortByModel ?? {}),
+      [profile.memoryKey ?? effortMemoryKey(route.model)]: "off",
+    };
+    return { requested, model: route.model, applied: "off", ...(profile.sendsNone ? { sendsNone: true } : {}), fellBack: false, levels: profile.levels, ...endsFast };
+  }
   const fitted = fitEffortToProfile(requested, profile);
   if (fitted === undefined) {
     return {
@@ -78,7 +92,7 @@ export function applyChatEffortSelection(
   }
   state.effortByModel = {
     ...(state.effortByModel ?? {}),
-    [effortMemoryKey(route.model)]: fitted.level,
+    [profile.memoryKey ?? effortMemoryKey(route.model)]: fitted.level,
   };
   return {
     requested,
@@ -86,6 +100,7 @@ export function applyChatEffortSelection(
     applied: fitted.level,
     fellBack: !fitted.exact,
     levels: profile.levels,
+    ...endsFast,
   };
 }
 
@@ -103,6 +118,8 @@ export type ChatFastSelection =
       readonly model?: string;
       /** False when the route's model takes no effort setting either, so the steering changes nothing on it. */
       readonly takesEffort: boolean;
+      /** The models of this vendor that have a fast tier. */
+      readonly tierOn?: string;
       readonly on: boolean;
       /** The effort the steering restored on the way out, when it held one. */
       readonly restored?: ChatEffortMode;
@@ -119,8 +136,8 @@ export function applyChatFastSelection(
   if (profile?.fast !== undefined) {
     const on = next ?? !chatFastTierOn(state, profile);
     state.fastTier = on;
-    if (!on && state.fastSteering === true) {
-      // Off means off here too: low-effort steering turned on from a route without a tier ends with it.
+    if (state.fastSteering === true) {
+      // Low-effort steering, turned on from a route without a tier, stood in for this one: on or off, it ends here.
       writeEffortPosture(state, applyFastModePosture(readEffortPosture(state), false));
       delete state.fastSteering;
     }
@@ -134,11 +151,13 @@ export function applyChatFastSelection(
   else delete state.fastSteering;
   // Off means off: a fast-tier choice made on another route does not linger either.
   if (!on) delete state.fastTier;
+  const tierOn = route === undefined ? undefined : modelsWithFastTier(route);
   return {
     kind: "steering",
     ...(route !== undefined ? { model: route.model } : {}),
     takesEffort: profile === undefined || profile.levels.length > 0,
     on,
+    ...(tierOn !== undefined ? { tierOn } : {}),
     ...(!on && before.effortBeforeFast !== undefined ? { restored: before.effortBeforeFast } : {}),
   };
 }
@@ -147,28 +166,39 @@ export function applyChatFastSelection(
 export function formatChatFastSelection(selection: ChatFastSelection): string {
   if (selection.kind === "tier") {
     return selection.on
-      ? `${selection.tier.label} on for ${selection.model}: ${selection.tier.tradeoff}.`
-      : `${selection.tier.label} off for ${selection.model}: standard speed and price.`;
+      ? `Fast is on for ${selection.model}: ${selection.tier.tradeoff}.`
+      : `Standard speed and price for ${selection.model}.`;
   }
   const model = selection.model ?? "this model";
   if (selection.on) {
-    return selection.takesEffort
-      ? `${model} has no fast tier, so fast mode lowers reasoning effort to low instead. /fast off restores it.`
-      : `${model} has no fast tier and takes no effort setting, so fast mode changes nothing on it; it lowers effort to low on reasoning models.`;
+    const steering = selection.takesEffort
+      ? `Fast is on. ${model} has no faster service, so it thinks less and answers sooner.`
+      : `Fast is on. ${model} has one speed only, so nothing changes on it.`;
+    return selection.tierOn === undefined
+      ? steering
+      : `${steering} For faster service: /model ${selection.tierOn}, then /fast on.`;
   }
   return selection.restored !== undefined
-    ? `fast mode off: effort back to ${canonicalChatEffortMode(selection.restored)}.`
-    : "fast mode off.";
+    ? `Standard speed again, with ${canonicalChatEffortMode(selection.restored)} effort as before.`
+    : "Standard speed again.";
 }
 
-/** One human line for an effort selection (the receipt's headline). */
-export function formatChatEffortSelection(selection: ChatEffortSelection): string {
+/** One human line for an effort selection (the receipt's headline). `kept`: from `effortKeptWords`. */
+export function formatChatEffortSelection(selection: ChatEffortSelection, kept: string): string {
+  const line = effortLine(selection, kept);
+  return selection.endsFast === true ? `${line} Fast is off with that: here it only made the model think less.` : line;
+}
+
+function effortLine(selection: ChatEffortSelection, kept: string): string {
   if (selection.model === undefined) return `effort ${selection.requested}.`;
+  if (selection.applied === "off") {
+    return `reasoning off on ${selection.model} (${selection.sendsNone ? "sending none" : "no effort is sent"}).`;
+  }
   if (selection.applied === undefined) {
-    return `${selection.noLevelsReason ?? `${selection.model} takes no reasoning-effort setting`}. ${selection.requested} is kept for reasoning models.`;
+    return `${selection.noLevelsReason ?? noLevelsOf(selection.model)}. ${selection.requested} counts again on a model that has them.`;
   }
   if (selection.fellBack) {
     return `${selection.model} has no ${selection.requested}: using ${selection.applied}, its closest lower level (it offers ${selection.levels!.join(", ")}).`;
   }
-  return `effort ${selection.applied} on ${selection.model} (remembered for this model).`;
+  return `effort ${selection.applied} on ${selection.model} (${kept}).`;
 }

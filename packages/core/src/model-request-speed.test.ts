@@ -91,7 +91,7 @@ describe("ModelRequest.speed on Anthropic Messages", () => {
     await provider.generate(request());
     expect(bodies.map((body) => body.speed)).toEqual(["fast", undefined, undefined]);
     expect(bodies[0]!.output_config).toEqual({ effort: "max" });
-    expect(bodies[0]!.thinking).toEqual({ type: "adaptive" });
+    expect(bodies[0]!.thinking).toEqual({ type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } });
     expect("speed" in bodies[1]!).toBe(false);
   });
 
@@ -120,17 +120,17 @@ describe("ModelRequest.speed on Anthropic Messages", () => {
 });
 
 describe("ModelRequest.speed on OpenAI Responses", () => {
-  it("on api.openai.com: fast sends priority, standard sends default, unset keeps the provider default", async () => {
+  it("on api.openai.com: fast sends priority, standard sends default, unset sends none", async () => {
     const { provider, bodies } = responses("https://api.openai.com/v1");
     const fast = await provider.generate(request({ speed: "fast" }));
     const standard = await provider.generate(request({ speed: "standard" }));
     await provider.generate(request());
-    expect(bodies.map((body) => body.service_tier)).toEqual(["priority", "default", "priority"]);
+    expect(bodies.map((body) => body.service_tier)).toEqual(["priority", "default", undefined]);
     expect(fast.metadata?.serviceTier).toBe("priority");
     expect(standard.metadata?.serviceTier).toBe("default");
   });
 
-  it("on a route with no default tier: fast sends priority, standard and unset send none", async () => {
+  it("on a route other than OpenAI's own API: fast sends priority, standard and unset send none", async () => {
     const { provider, bodies } = responses("https://chatgpt.com/backend-api/codex");
     const fast = await provider.generate(request({ speed: "fast", reasoningEffort: "xhigh" }));
     await provider.generate(request({ speed: "standard" }));
@@ -159,8 +159,9 @@ describe("ModelRequest.speed on OpenAI Responses", () => {
       /cannot price OpenAI's priority service tier/,
     );
     expect(bodies).toEqual([]);
-    // Under the hard budget the provider sends no default tier, so the standard tier needs no field either.
+    // The standard tier is the rate the price table holds, so naming it runs, and so does naming none.
     await budgeted.generate(request({ speed: "standard" }));
-    expect(bodies.map((body) => "service_tier" in body)).toEqual([false]);
+    await budgeted.generate(request());
+    expect(bodies.map((body) => body.service_tier)).toEqual(["default", undefined]);
   });
 });

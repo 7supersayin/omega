@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn } from "./own-programs.js";
 import { captureGitWorkingTreePatchInputs, resolveCodeWorkerPatchCaptureBase, runGitCapture } from "./code-worker-patch-capture-persistence.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -27,6 +27,7 @@ import {
   type OmegaCliServerAuth
 } from "./omega-server-client.js";
 import { withDelegatedWorkArtifactStore } from "./delegated-work-artifact-store.js";
+import { readStdinBounded } from "./stdin-input.js";
 import { redactingSubagentSessionStore, subagentRedactionSecrets, subagentSandboxFromArgs } from "./subagent-env-policy.js";
 
 export interface DelegatedWorkRunCommandDeps {
@@ -783,11 +784,7 @@ function jsonValue(value: unknown): JsonValue {
 }
 
 async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  }
-  return Buffer.concat(chunks).toString("utf8");
+  return readStdinBounded(process.stdin);
 }
 
 function writeJson(value: unknown): void {

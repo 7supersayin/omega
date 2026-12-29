@@ -1,4 +1,4 @@
-import type { SearchableTool, ToolDefinition, ToolSearchToolOptions } from "@omega/core";
+import type { ModelProvider, SearchableTool, ToolDefinition, ToolSearchToolOptions } from "@omega/core";
 
 /**
  * The chat TOOL SURFACE: which registered tools the main chat model is SHOWN on a request.
@@ -9,7 +9,7 @@ import type { SearchableTool, ToolDefinition, ToolSearchToolOptions } from "@ome
  * forged tools); the remaining organ tools (browser, task trees, background lanes, society, status
  * organs, document extractors, scheduling) are deferred until the model finds them with
  * `tool_search`, a route requires them, or the conversation already used them
- * (`deferred-tools-provider.ts`).
+ * (`deferred-tools-provider.ts`). Media transcript retrieval is also deferred and loads when a YouTube/audio URL appears.
  *
  * Measured before this existed: a one-line bug fix sent a 37,991-char system prompt and 64 tool
  * schemas (63,686 chars), and gpt-6-luna answered it by calling `run_task_tree` and
@@ -27,8 +27,13 @@ export interface ChatToolSurface {
    * startup — are never withheld.
    */
   readonly deferred: ReadonlySet<string>;
+  /**
+   * MCP tools seen in this session ({@link updateMcpToolDeferral}). Their servers join and leave while the chat is
+   * open, so an agent without one of them was not narrowed on purpose.
+   */
+  readonly mcpToolNames?: ReadonlySet<string>;
   /** Why this mode was chosen, for receipts and tests. */
-  readonly reason: string;
+  readonly reason: string; /** No word of a message loads agent tools: the model finds them with `tool_search`. */ readonly modelDecides?: boolean; /** A person types this chat: its prompt holds the facts about agents. A script's stays without them. */ readonly personAtTerminal?: boolean; /** Nobody can answer a card in this chat. */ readonly asksInWords?: boolean;
 }
 
 /**
@@ -188,7 +193,7 @@ export interface ResolveChatToolSurfaceInput {
    * True for non-interactive one-shot headless invocations (`omega chat "<prompt>"`), which default
    * to the minimal-entropy `"lean"` engineering surface unless `OMEGA_CHAT_TOOL_SURFACE=core|full`.
    */
-  readonly oneShot?: boolean;
+  readonly oneShot?: boolean; /** A person types this chat; `OMEGA_CHAT_ORGANISM_AUTO=1` opts back into words. */ readonly personAtTerminal?: boolean; readonly asksInWords?: boolean;
   /**
    * Set when the assembly must keep its exact inventory: Terminal-Bench release and benchmark hard
    * isolation publish that inventory in receipts and parity attestations.
@@ -202,7 +207,7 @@ export function resolveChatToolSurface(input: ResolveChatToolSurfaceInput): Chat
   }
   const explicit = input.env[CHAT_TOOL_SURFACE_ENV]?.trim().toLowerCase();
   if (explicit === "full") {
-    return { mode: "full", deferred: new Set(), reason: `${CHAT_TOOL_SURFACE_ENV}=full` };
+    return { mode: "full", deferred: new Set(), reason: `${CHAT_TOOL_SURFACE_ENV}=full`, ...(input.personAtTerminal === true ? { personAtTerminal: true } : {}), ...(input.asksInWords === true ? { asksInWords: true } : {}) };
   }
   const names = new Set(input.tools.map((tool) => tool.name));
   const useLean = explicit === "lean" || (input.oneShot === true && explicit !== "core");
@@ -213,9 +218,27 @@ export function resolveChatToolSurface(input: ResolveChatToolSurfaceInput): Chat
   const deferred = new Set([...names].filter((name) => !visible.has(name)));
   return {
     mode: useLean ? "lean" : "core",
-    deferred,
+    deferred, ...(input.personAtTerminal === true && !organismSignalAutoRouteEnabled(input.env) ? { modelDecides: true } : {}), ...(input.personAtTerminal === true ? { personAtTerminal: true } : {}), ...(input.asksInWords === true ? { asksInWords: true } : {}),
+    mcpToolNames: new Set<string>(),
     reason: useLean ? "minimal-entropy headless engineering surface" : "default core coding surface"
   };
+}
+
+/**
+ * MCP servers joined or left the open chat: withhold the tools the new smart-routing plan defers and show the other
+ * loaded ones. `mcpToolNames` are the ones loaded now.
+ */
+export function updateMcpToolDeferral(
+  surface: ChatToolSurface,
+  mcpToolNames: Iterable<string>,
+  plan: { readonly active: boolean; readonly deferredToolNames: readonly string[] } | undefined,
+): void {
+  if (surface.mode === "full" || surface.mcpToolNames === undefined) return;
+  const deferred = surface.deferred as Set<string>;
+  const known = surface.mcpToolNames as Set<string>;
+  for (const name of mcpToolNames) known.add(name);
+  for (const name of known) deferred.delete(name);
+  if (plan?.active === true) for (const name of plan.deferredToolNames) deferred.add(name);
 }
 
 /** Tools the model is shown by default on this surface. */
@@ -225,6 +248,24 @@ export function chatToolSurfaceVisibleTools<T extends Pick<ToolDefinition, "name
 ): T[] {
   return tools.filter((tool) => !surface.deferred.has(tool.name));
 }
+
+/**
+ * The tools that count against a model's window. The window a local server states is exact and often small, and there
+ * the tools a request does not carry would fill it before the first message: only the sent ones count. Against any
+ * other window all of them count, which starts the shortening of a long chat early enough to reuse the prompt cache.
+ */
+export function toolsCountedInWindow(
+  surface: ChatToolSurface | undefined,
+  tools: readonly ToolDefinition[],
+  provider: Pick<ModelProvider, "limits"> | undefined,
+): readonly ToolDefinition[] {
+  return surface !== undefined && provider?.limits?.contextTokens?.source === "probe"
+    ? chatToolSurfaceVisibleTools(surface, tools)
+    : tools;
+}
+
+/** The name `createToolSearchTool` registers under (core tool-search.ts). */
+export const TOOL_SEARCH_TOOL_NAME = "tool_search";
 
 /**
  * The chat `tool_search` copy. Worded to be true on both surfaces: on `full` every match is already
@@ -242,3 +283,11 @@ export const CHAT_TOOL_SEARCH_OPTIONS: ToolSearchToolOptions = Object.freeze({
 export function searchableChatTool(tool: Pick<ToolDefinition, "name" | "description" | "inputSchema">): SearchableTool {
   return { name: tool.name, description: tool.description, inputSchema: tool.inputSchema };
 }
+
+/** What each tool that starts agents says first: an order is its work, a question about agents is not. */
+export const STARTS_AGENTS =
+  "Starts agents. Use it for work the person wants done, such as \"use the society to compare these five libraries\"; " +
+  "a question about agents, teams or their limits is answered in words, without this tool. ";
+
+// Imported last (imports are hoisted), so the lines above keep their numbers (docs cite them).
+import { organismSignalAutoRouteEnabled } from "./organism-workflow-choice/auto-route.js";

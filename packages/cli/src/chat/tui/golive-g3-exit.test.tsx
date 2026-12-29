@@ -39,7 +39,7 @@ vi.mock("./mock-controller.js", async (importOriginal) => ({
         next.onStatus({ busy: h.busy, statusLabel: h.busy ? "agent working" : "ready", turn: 1 });
         next.onModelOptions([]);
       },
-      dispatchSlash() {}, submit() {}, interrupt() { handlers?.onStatus({ busy: false, statusLabel: "ready" }); },
+      dispatchSlash() {}, submit() {}, resolveApproval() {}, interrupt() { handlers?.onStatus({ busy: false, statusLabel: "ready" }); },
       stop() { if (stopped) return; stopped = true; handlers?.onExit(); },
     } as unknown as ChatTuiController;
   },
@@ -63,7 +63,7 @@ afterEach(async () => {
 // Real entry + Ink's input parser + App + terminal escape bytes. Only the provider/session fixture
 // and the terminal transport are substituted; xterm checks the restored normal buffer/scrollback.
 describe("G3 CT-01 terminal-byte exit journeys", () => {
-  it.each([["slash exit", false], ["idle double interrupt", false], ["busy double interrupt", true]] as const)("CT-01: %s leaves one resume line on the original terminal", async (route, busy) => {
+  it.each([["slash exit", false], ["idle double interrupt", false], ["interrupt of a turn, then idle double interrupt", true]] as const)("CT-01: %s leaves one resume line on the original terminal", async (route, busy) => {
     const root = mkdtempSync(path.join(os.tmpdir(), "omega-g3-exit-")); roots.push(root);
     vi.stubEnv("OMEGA_HOME", path.join(root, "omega"));
     vi.stubEnv("OMEGA_NO_UPDATE_CHECK", "1");
@@ -89,8 +89,12 @@ describe("G3 CT-01 terminal-byte exit journeys", () => {
       for (const key of "/exit") input.write(key);
       input.write("\r");
     } else {
-      input.write("\x03");
-      await new Promise(resolve => setTimeout(resolve, 100));
+      // The press that stops a turn arms nothing: only a second press at the idle prompt exits (the /help text's rule).
+      for (let press = busy ? 0 : 1; press < 2; press += 1) {
+        input.write("\x03");
+        await new Promise(resolve => setTimeout(resolve, 100));
+        expect(exit).not.toHaveBeenCalled();
+      }
       input.write("\x03");
     }
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0), { timeout: 10_000 });
@@ -99,14 +103,17 @@ describe("G3 CT-01 terminal-byte exit journeys", () => {
     expect(bytes).toContain("\x1b[?1049h");
     const restored = bytes.slice(bytes.indexOf("\x1b[?1049l"));
     expect(restored).not.toContain("\x1b[3J");
-    expect(restored.match(/session saved — resume:/g)).toHaveLength(1);
-    expect(restored).not.toContain("saved fixture answer");
+    expect(restored.match(/Saved\. To go on with this chat: omega -c/gu)).toHaveLength(1);
+    // The last question and answer stay in the shell, once, above the closing line.
+    expect(restored).toMatch(/❯ saved fixture turn[^]*saved fixture answer[^]*Saved\. /u);
+    expect(restored.match(/saved fixture answer/g)).toHaveLength(1);
     const terminal = new Terminal({ cols: 80, rows: 24, scrollback: 100, allowProposedApi: true });
     try {
       await new Promise<void>(resolve => terminal.write(bytes, resolve));
       const screen = Array.from({ length: terminal.buffer.active.length }, (_, i) => terminal.buffer.active.getLine(i)?.translateToString(true)).join("\n");
       expect(screen).toContain("shell history before chat");
-      expect(screen).toContain("session saved");
+      expect(screen).toContain("saved fixture answer");
+      expect(screen).toContain("Saved. ");
     } finally { terminal.dispose(); input.destroy(); output.destroy(); }
   }, 30_000);
 });

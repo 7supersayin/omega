@@ -8,7 +8,7 @@
  * `omega hub run` loads it too. A live run loads scripts/hub/live-preload.mjs: the same sign-in guard
  * and workspace resolution, without the network guard, because it reaches the vendor on purpose.
  */
-import { spawn } from "node:child_process";
+import { spawnForPerson as spawn } from "../own-programs.js";
 import { existsSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -86,6 +86,11 @@ export function findCheckout(env: NodeJS.ProcessEnv, repoRoot: string | undefine
 export function checkoutRequired(sub: string, detail: string, source: string = githubHubSource()): string {
   const runs = ["run", "check"].includes(sub) ? " Running entry code needs the checkout's runner (tsx and the guard preloads): git clone https://github.com/future-agi/omega, run pnpm install and pnpm build there, then use its CLI (node packages/cli/dist/index.js hub ...)." : "";
   return `omega hub ${sub}: this form requires an Omega checkout. ${detail}${runs}\nWithout a checkout, read or run the public catalog from GitHub: omega hub list --from ${source}; omega hub search <words> --from ${source}; omega hub show <id> --from ${source}; omega hub add <id> --from ${source}; omega hub run <id> --from ${source}.\nRegistry forms without a checkout: omega hub list; omega hub search <words>; omega hub show hub:<publisher>/<name>; omega hub add hub:<publisher>/<name>; omega hub new <id> --from hub:<publisher>/<name>.\n`;
+}
+
+/** Why a registry entry does not run from an installed CLI, and what starts it instead. */
+export function registryRunRefusal(ref: string): string {
+  return `omega hub run ${ref}: this command line cannot start it, because running a registry entry needs an Omega checkout. Copy the entry and start it with Node instead: omega hub add ${ref} prints the lines.\n`;
 }
 
 /** "keyless": sign-in guard + network guard; "live": sign-in guard only (the vendor is reached on purpose). */

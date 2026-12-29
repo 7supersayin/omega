@@ -1,4 +1,6 @@
+import { quotedToCopy, wordToCopy } from "../copy-line.js";
 import { ownCopy } from "../own-fields.js";
+import { type ChildEndReason, childEndReasonOf } from "./child-status.js";
 import { parseBackgroundExecutionReceipt, type BackgroundExecutionReceipt } from "./background-execution-receipt.js";
 
 export const CHAT_BACKGROUND_WORKFLOW_RUN_PROTOCOL = "omega-chat-background-workflow-run/v1";
@@ -11,6 +13,8 @@ export interface ChatWorkflowLaneStep {
   readonly label?: string;
   readonly state: ChatWorkflowLaneStepState;
   readonly attempts?: number;
+  /** Why it failed, when that was its time limit or that it never began. */
+  readonly reason?: ChildEndReason;
 }
 
 export interface ChatWorkflowLaneProgress {
@@ -65,13 +69,22 @@ function parseStep(input: unknown): ChatWorkflowLaneStep | undefined {
   const label = str(value.label);
   const attempts =
     typeof value.attempts === "number" && Number.isInteger(value.attempts) && value.attempts >= 0 ? value.attempts : undefined;
+  const reason = childEndReasonOf(value.reason);
   return {
     nodeId,
     ...(kind === undefined ? {} : { kind }),
     ...(label === undefined ? {} : { label }),
     state,
     ...(attempts === undefined ? {} : { attempts }),
+    ...(reason === undefined ? {} : { reason }),
   };
+}
+
+/** The command that answers a run that waits for a reply. One that only was paused is resumed without one. */
+export function workflowReplyCommand(ref: Pick<ChatBackgroundWorkflowRunRef, "runId" | "storePath" | "resumeKeys">): string {
+  const keys = ref.resumeKeys?.length ?? 0;
+  return `omega workflow resume ${ref.runId === undefined ? "RUN" : wordToCopy(ref.runId, "RUN")} --run-store ${quotedToCopy(ref.storePath) ?? "FILE"}`
+    + `${keys > 1 ? " --resume-key KEY" : ""}${keys > 0 ? " --value REPLY" : ""}`;
 }
 
 function parseProgress(input: unknown): ChatWorkflowLaneProgress | undefined {

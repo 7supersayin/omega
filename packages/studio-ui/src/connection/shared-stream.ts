@@ -70,6 +70,8 @@ export function openSharedStream(options: SharedStreamOptions): StudioEventStrea
   // A follower delivers frames once it is caught up: its catch-up came, or a new leader started from the beginning.
   let caughtUp = false;
   let lastId: string | undefined;
+  // Kept from every delivered frame (as follower or leader) so a tab that takes leadership hands new tabs full history.
+  const kept = options.catchUp();
   // This tab has heard from a leader: when the lock passes to it, it lets that leader's last frames arrive first.
   let heard = false;
   let answer: ((to: string) => void) | undefined;
@@ -89,6 +91,7 @@ export function openSharedStream(options: SharedStreamOptions): StudioEventStrea
   if (handlers.signal?.aborted === true) close(); else handlers.signal?.addEventListener("abort", close, { once: true });
   const deliver = (frame: StudioSseFrame) => {
     if (frame.id !== undefined) lastId = frame.id;
+    kept.push(frame);
     if (!closed.signal.aborted) handlers.onFrame(frame);
   };
   const post = (message: Message) => { try { channel.postMessage(message); } catch { /* the channel closed with the page */ } };
@@ -119,12 +122,11 @@ export function openSharedStream(options: SharedStreamOptions): StudioEventStrea
     if (heard) await new Promise((resolve) => setTimeout(resolve, HANDOVER_MS));
     if (closed.signal.aborted || finished) return;
     role = "leader";
-    const kept = options.catchUp();
     answer = (to) => post({ t: "catch-up", to, frames: kept.frames() });
     post({ t: "leader", from: id });
     const stream = options.open({
       signal: closed.signal, ...(lastId === undefined ? {} : { lastEventId: lastId }),
-      onFrame: (frame) => { kept.push(frame); post({ t: "frame", frame }); deliver(frame); },
+      onFrame: (frame) => { post({ t: "frame", frame }); deliver(frame); },
       onReconnect: (attempt, error) => {
         post({ t: "reconnect", attempt, network: error instanceof TypeError });
         handlers.onReconnect?.(attempt, error);

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -373,7 +373,7 @@ export interface SubagentSupervisorOptions {
   readonly supervisorId?: string;
   /** The deepest a spawn chain may go: a subagent started by a subagent is depth 2. A session counts from the env key `OMEGA_SUBAGENT_DEPTH` of its own process when no parent session is named. A spawn past it is refused with the failed session code `subagent_depth_limit`. `Infinity` turns the cap off. Default `3`. */
   readonly maxDepth?: number;
-  /** The most subagent sessions live at once for one root run, keyed by `parent.runId`. A spawn past it is refused with the failed session code `subagent_concurrency_limit`. `Infinity` turns the cap off. Default `20`. */
+  /** The most subagent sessions live at once for one root run, keyed by `parent.runId`; those of earlier turns of the same chat (`parent.sessionId`) that still run count too. A spawn past it is refused with the failed session code `subagent_concurrency_limit`. `Infinity` turns the cap off. Default `20`. */
   readonly maxConcurrent?: number;
 }
 
@@ -386,8 +386,8 @@ function depthRefusalMessage(depth: number, maxDepth: number): string {
   return `Subagent not started: this spawn would be depth ${depth}, past the limit of ${maxDepth}. Set maxDepth higher, or Infinity, to allow deeper chains.`;
 }
 
-function concurrencyRefusalMessage(live: number, maxConcurrent: number): string {
-  return `Subagent not started: ${live} subagents are already running for this run, the limit is ${maxConcurrent}. Wait for one to finish, or set maxConcurrent higher.`;
+function concurrencyRefusalMessage(live: number, maxConcurrent: number, where = "for this run"): string {
+  return `Subagent not started: ${live} subagents are already running ${where}, the limit is ${maxConcurrent}. Wait for one to finish, or set maxConcurrent higher.`;
 }
 const DEFAULT_SUBAGENT_MAX_DEPTH = 3;
 const DEFAULT_SUBAGENT_MAX_CONCURRENT = 20;
@@ -413,6 +413,7 @@ const DEFAULT_PREVIEW_CHARS = 4_000;
 const DEFAULT_DURATION_TOLERANCE_MS = 250;
 const DEFAULT_DURATION_TOLERANCE_RATIO = 0.1;
 const SUBAGENT_STORE_LOCK_STALE_MS = 30_000;
+const SUBAGENT_STORE_LOCK_UNSIGNED_MS = 2_000;
 const SUBAGENT_SWEEP_GRACE_MS = 30_000;
 const activeSubagentSupervisorIds = new Set<string>();
 
@@ -572,46 +573,120 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
 
   private async withFileLock<T>(operation: () => Promise<T>): Promise<T> {
     await mkdir(path.dirname(this.queueKey), { recursive: true });
-    const deadline = Date.now() + 5_000;
+    const token = randomBytes(16).toString("hex");
+    let deadline = Date.now() + 5_000;
     let attempt = 0;
     while (true) {
       let acquired = false;
       try {
         await mkdir(this.lockPath);
         acquired = true;
-        await writeFile(this.lockOwnerPath(), JSON.stringify({
-          pid: process.pid,
-          createdAt: nowIso(),
-          storePath: this.queueKey
-        }), "utf8");
-        break;
+        if (await this.signFileLock(token)) {
+          break;
+        }
+        // Too slow to sign: another process took this lock over, so wait for it as a new caller would.
+        deadline = Date.now() + 5_000;
       } catch (error) {
         if (acquired) {
-          await rm(this.lockPath, { recursive: true, force: true });
+          await this.removeFileLockIfOwned(token);
         }
         if (!isNodeErrorCode(error, "EEXIST")) {
           throw error;
         }
-        if (await this.clearStaleFileLock()) {
-          continue;
-        }
-        if (Date.now() >= deadline) {
-          throw new Error(`Timed out acquiring subagent session store lock: ${this.filePath}.`);
-        }
-        await sleep(Math.min(10 + attempt * 10, 100));
-        attempt += 1;
       }
+      if (await this.takeOverUnsignedFileLock(token)) {
+        break;
+      }
+      if (await this.clearStaleFileLock()) {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out acquiring subagent session store lock: ${this.filePath}.`);
+      }
+      await sleep(Math.min(10 + attempt * 10, 100));
+      attempt += 1;
     }
 
     try {
       return await operation();
     } finally {
-      await rm(this.lockPath, { recursive: true, force: true });
+      await this.removeFileLockIfOwned(token);
     }
+  }
+
+  private async removeFileLockIfOwned(token: string): Promise<void> {
+    const owner = await this.readLockOwner();
+    if (owner === undefined || ownField(owner, "token") !== token) return;
+    await rm(this.lockPath, { recursive: true, force: true });
   }
 
   private lockOwnerPath(): string {
     return path.join(this.lockPath, "owner.json");
+  }
+
+  /** Signs the lock folder unless it is signed already or gone. Only the caller whose token is in it afterwards holds the lock. */
+  private async signFileLock(token: string): Promise<boolean> {
+    try {
+      await writeFile(this.lockOwnerPath(), JSON.stringify({
+        pid: process.pid,
+        token,
+        createdAt: nowIso(),
+        storePath: this.queueKey
+      }), { encoding: "utf8", flag: "wx" });
+    } catch (error) {
+      if (!isNodeErrorCode(error, "EEXIST") && !isNodeErrorCode(error, "ENOENT")) {
+        throw error;
+      }
+    }
+    const owner = await this.readLockOwner();
+    return owner !== undefined && ownField(owner, "token") === token;
+  }
+
+  /** Signs a lock its maker left unsigned. The folder stays in place, so of several waiters and a slow maker only one can sign it. */
+  private async takeOverUnsignedFileLock(token: string): Promise<boolean> {
+    const owner = await this.readLockOwner();
+    if (owner) {
+      return ownField(owner, "token") === token;
+    }
+    try {
+      if (Date.now() - (await stat(this.lockPath)).mtimeMs < SUBAGENT_STORE_LOCK_UNSIGNED_MS) {
+        return false;
+      }
+    } catch (error) {
+      if (isNodeErrorCode(error, "ENOENT")) {
+        return false;
+      }
+      throw error;
+    }
+    if (await this.signFileLock(token)) {
+      return true;
+    }
+    if (await this.readLockOwner()) {
+      return false;
+    }
+    // A half-written owner.json is in the way: move it aside, and restore it without overwriting
+    // an owner that acquired the target between the move and the restore.
+    const asidePath = `${this.lockOwnerPath()}.${token}`;
+    if (!(await rename(this.lockOwnerPath(), asidePath).then(() => true, () => false))) {
+      return false;
+    }
+    const asideOwner = await this.readLockOwner(asidePath);
+    if (asideOwner) {
+      try {
+        await link(asidePath, this.lockOwnerPath());
+      } catch (error) {
+        if (!isNodeErrorCode(error, "EEXIST")) throw error;
+      } finally {
+        await unlink(asidePath).catch((error: unknown) => {
+          if (!isNodeErrorCode(error, "ENOENT")) throw error;
+        });
+      }
+      return false;
+    }
+    await unlink(asidePath).catch((error: unknown) => {
+      if (!isNodeErrorCode(error, "ENOENT")) throw error;
+    });
+    return this.signFileLock(token);
   }
 
   private async clearStaleFileLock(): Promise<boolean> {
@@ -635,12 +710,13 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
     return false;
   }
 
-  private async readLockOwner(): Promise<{ readonly pid?: number } | undefined> {
+  private async readLockOwner(ownerPath = this.lockOwnerPath()): Promise<{ readonly pid: number; readonly token?: string } | undefined> {
     try {
-      const raw = JSON.parse(await readFile(this.lockOwnerPath(), "utf8")) as unknown;
+      const raw = JSON.parse(await readFile(ownerPath, "utf8")) as unknown;
       const object = unknownObject(raw);
       const pid = numberValue(object?.pid);
-      return pid !== undefined ? { pid } : undefined;
+      const token = stringValue(object === undefined ? undefined : ownField(object, "token"));
+      return pid !== undefined ? { pid, ...(token !== undefined ? { token } : {}) } : undefined;
     } catch (error) {
       if (isNodeErrorCode(error, "ENOENT") || error instanceof SyntaxError) {
         return undefined;
@@ -662,7 +738,7 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
 
   private async loadRawRecords(): Promise<unknown[]> {
     try {
-      const raw = JSON.parse(await readStoreText(this.filePath, "subagent-sessions")) as unknown;
+      const raw = parseJsonOfFile(await readStoreText(this.filePath, "subagent-sessions"), this.filePath);
       const records = Array.isArray(raw)
         ? raw
         : Array.isArray(unknownObject(raw)?.sessions)
@@ -703,7 +779,7 @@ export class SubagentSupervisor {
     readonly controller: AbortController;
     readonly promise: Promise<SubagentSessionRecord>;
   }>();
-  private readonly slots = new Map<string, { readonly root: string; readonly depth: number }>();
+  private readonly slots = new Map<string, { readonly root: string; readonly depth: number; readonly chat: string | undefined }>();
   private readonly maxDepth: number;
   private readonly maxConcurrent: number;
   private readonly ambient = ambientSubagentPlacement();
@@ -787,17 +863,19 @@ export class SubagentSupervisor {
     if (depth > this.maxDepth) {
       return this.refuse(input, SUBAGENT_DEPTH_LIMIT_CODE, depthRefusalMessage(depth, this.maxDepth), { refusalLimit: this.maxDepth, refusalDepth: depth });
     }
-    let live = 0;
-    for (const slot of this.slots.values()) {
-      if (slot.root === root) {
-        live += 1;
-      }
+    // A session goes on after its turn, so the next turn of the same chat counts it too.
+    const chat = input.parent === undefined ? undefined : chatOfParent.get(input.parent) ?? ownField(input.parent, "sessionId");
+    let live = 0, elsewhere = 0;
+    for (const slot of this.slots.values()) if (slot.root === root) live += 1;
+    if (chat !== undefined) {
+      elsewhere = leftRunning(chat, (id) => this.slots.get(id)?.root === root);
+      live += elsewhere;
     }
     if (live >= this.maxConcurrent) {
-      return this.refuse(input, SUBAGENT_CONCURRENCY_LIMIT_CODE, concurrencyRefusalMessage(live, this.maxConcurrent), { refusalLimit: this.maxConcurrent, refusalLive: live });
+      return this.refuse(input, SUBAGENT_CONCURRENCY_LIMIT_CODE, concurrencyRefusalMessage(live, this.maxConcurrent, elsewhere > 0 ? "in this chat" : "for this run"), { refusalLimit: this.maxConcurrent, refusalLive: live });
     }
     const id = createId("subagent_session");
-    this.slots.set(id, { root, depth });
+    this.slots.set(id, { root, depth, chat });
     try {
       return await this.startReserved(input, id, depth, root);
     } catch (error) {
@@ -840,8 +918,11 @@ export class SubagentSupervisor {
     await this.store.save(session);
     const traceId = input.parent?.traceId ?? createId("trace");
     const runId = input.parent?.runId ?? id;
+    const sandbox = sandboxForSession(input.sandbox, () => controller.abort(new Error(SUBAGENT_TURN_ENDED_MESSAGE)));
+    if (sandbox !== input.sandbox) leaveToChat(id, { holder: this, chat: this.slots.get(id)?.chat, sandbox });
     const promise = this.runner.run({
       ...input,
+      sandbox,
       timeoutMs,
       signal: controller.signal,
       metadata: {
@@ -851,7 +932,7 @@ export class SubagentSupervisor {
         subagentDepth: depth,
         subagentRoot: root
       }
-    }).then((result) => this.finish(id, {
+    }).finally(() => endSessionSandbox(sandbox)).then((result) => this.finish(id, {
       status: result.status,
       result,
       endedAt: result.endedAt
@@ -867,14 +948,15 @@ export class SubagentSupervisor {
       unlinkSignal();
       this.active.delete(id);
       this.slots.delete(id);
+      sessionEnded(id);
     });
-    this.active.set(id, { controller, promise });
+    this.active.set(id, { controller, promise }); const ended = noteRunningSession(id, async (reason) => { await this.cancel(id, reason).catch(() => controller.abort(reason)); await promise.catch(() => undefined); });
     // A value-free run (one a spawn or session tool started) masks its command path, working directory and arguments in this event too.
     const masked = ownField(input, "traceValueFree") === true
       ? subagentTraceMaskedValues(input.profile.command, input.cwd ?? input.profile.cwd ?? ".", input.profile.args ?? [], input.sandbox)
       : undefined;
     const traced = (text: string): string => masked === undefined ? text : maskSubagentTraceValues(text, masked);
-    void promise.catch((error) => {
+    void promise.finally(ended).catch((error) => {
       const message = error instanceof Error ? error.message : String(error);
       if (input.trace) {
         void Promise.resolve(input.trace.record(traceEvent(traceId, runId, "subagent.session_persist_failed", {
@@ -1107,7 +1189,8 @@ export class CommandSubagentRunner {
         ? "cancelled"
         : commandResult.timedOut
           ? "timed_out"
-          : commandResult.exitCode === 0 ? "succeeded" : "failed";
+          : commandResult.exitCode === 0 ? "succeeded" : wasEndedWithTurn(input.sandbox) ? "cancelled" : "failed";
+      const turnEnded = status === "cancelled" && wasEndedWithTurn(input.sandbox);
       const result = buildResult({
         id,
         input,
@@ -1121,12 +1204,16 @@ export class CommandSubagentRunner {
         stderr: commandResult.stderr,
         durationMs,
         timedOut: commandResult.timedOut,
-        cancelled: commandResult.cancelled === true,
+        cancelled: status === "cancelled",
+        turnEnded,
         timeoutMs: effectiveTimeoutMs,
         previewChars: input.previewChars ?? this.previewChars
       });
 
-      await this.record(input.trace, traceId, runId, traceKindForStatus(status), subagentRunResultTraceData(result, masked, previewChars));
+      await this.record(input.trace, traceId, runId, traceKindForStatus(status), {
+        ...subagentRunResultTraceData(result, masked, previewChars),
+        ...(turnEnded ? { code: SUBAGENT_TURN_ENDED_CODE, message: SUBAGENT_TURN_ENDED_MESSAGE } : {})
+      });
       await this.record(input.trace, traceId, runId, "agent.task.completed", {
         task: agentTaskToJson({
           ...task,
@@ -1162,6 +1249,7 @@ export class CommandSubagentRunner {
       const endedAt = nowIso();
       const durationMs = Math.max(0, Math.round(performance.now() - startedAtMs));
       const message = error instanceof Error ? error.message : String(error);
+      const turnEnded = wasEndedWithTurn(input.sandbox), status = turnEnded ? "cancelled" as const : "failed" as const;
       const result = buildResult({
         id,
         input,
@@ -1169,26 +1257,30 @@ export class CommandSubagentRunner {
         cwd,
         startedAt,
         endedAt,
-        status: "failed",
+        status,
         exitCode: 1,
         stdout: "",
         stderr: message,
         durationMs,
         timedOut: false,
-        cancelled: false,
+        cancelled: turnEnded,
+        turnEnded,
         timeoutMs,
         previewChars: input.previewChars ?? this.previewChars
       });
-      await this.record(input.trace, traceId, runId, "subagent.failed", subagentRunResultTraceData(result, masked, previewChars));
+      await this.record(input.trace, traceId, runId, traceKindForStatus(status), {
+        ...subagentRunResultTraceData(result, masked, previewChars),
+        ...(turnEnded ? { code: SUBAGENT_TURN_ENDED_CODE, message: SUBAGENT_TURN_ENDED_MESSAGE } : {})
+      });
       const tracedMessage = masked === undefined ? message : maskSubagentTraceValues(message, masked);
       await this.record(input.trace, traceId, runId, "agent.task.completed", {
         task: agentTaskToJson({
           ...task,
-          status: "failed",
+          status: agentTaskStatusForSubagentStatus(status),
           updatedAt: endedAt,
           metadata: {
             ...(task.metadata ?? {}),
-            subagentStatus: "failed",
+            subagentStatus: status,
             error: tracedMessage
           }
         })
@@ -1576,9 +1668,9 @@ export function createSubagentSessionTools(options: SubagentSessionToolOptions =
         source: "@omega/core/subagents"
       }
     },
-    async execute(payload) {
+    async execute(payload, context) {
       const sessionId = requiredString(payload.sessionId, "sessionId");
-      const session = await supervisor.get(sessionId);
+      const session = await holderOf(sessionId, supervisor, context).get(sessionId);
       if (!session) {
         throw new Error(`Unknown subagent session: ${sessionId}`);
       }
@@ -1611,10 +1703,10 @@ export function createSubagentSessionTools(options: SubagentSessionToolOptions =
         source: "@omega/core/subagents"
       }
     },
-    async execute(payload) {
+    async execute(payload, context) {
       const sessionId = requiredString(payload.sessionId, "sessionId");
       const previewChars = optionalNumber(payload.previewChars, "previewChars");
-      const session = await supervisor.get(sessionId);
+      const session = await holderOf(sessionId, supervisor, context).get(sessionId);
       if (!session) {
         throw new Error(`Unknown subagent session: ${sessionId}`);
       }
@@ -1647,9 +1739,9 @@ export function createSubagentSessionTools(options: SubagentSessionToolOptions =
         source: "@omega/core/subagents"
       }
     },
-    async execute(payload) {
+    async execute(payload, context) {
       const sessionId = requiredString(payload.sessionId, "sessionId");
-      const session = await supervisor.cancel(sessionId, typeof payload.reason === "string" ? payload.reason : undefined);
+      const session = await holderOf(sessionId, supervisor, context).cancel(sessionId, typeof payload.reason === "string" ? payload.reason : undefined);
       return subagentSessionRecordToJson(session);
     }
   });
@@ -2614,7 +2706,7 @@ function budgetConstraint(value: JsonValue | undefined, source: string): { reado
 
 function subagentToolParent(context: ToolExecutionContext): SubagentRunParent {
   const workflow = isJsonObject(context.metadata?.workflow) ? context.metadata.workflow : undefined;
-  return {
+  const parent: SubagentRunParent = {
     traceId: context.traceId,
     runId: context.runId,
     agentId: context.agent.id,
@@ -2622,6 +2714,13 @@ function subagentToolParent(context: ToolExecutionContext): SubagentRunParent {
     ...(typeof workflow?.workflowRunId === "string" && workflow.workflowRunId.trim() ? { workflowRunId: workflow.workflowRunId.trim() } : {}),
     ...(typeof workflow?.workflowNodeId === "string" && workflow.workflowNodeId.trim() ? { workflowNodeId: workflow.workflowNodeId.trim() } : {})
   };
+  chatOfParent.set(parent, chatOf(context));
+  return parent;
+}
+
+/** The chat a tool's call is made in. Two people's chats may have the same id. */
+function chatOf(context: ToolExecutionContext): string {
+  return JSON.stringify([ownField(context, "orgId"), ownField(context, "workspaceId"), ownField(context, "userId"), ownField(context, "sessionId")].map((part) => part ?? null));
 }
 
 function parseRuntime(value: string): SubagentRuntimeKind {
@@ -2677,6 +2776,8 @@ function buildResult(input: {
   readonly durationMs?: number;
   readonly timedOut: boolean;
   readonly cancelled: boolean;
+  /** Its sandbox was disposed with the turn that it was built for. */
+  readonly turnEnded?: boolean;
   readonly timeoutMs: number;
   readonly previewChars: number;
 }): SubagentRunResult {
@@ -2709,7 +2810,8 @@ function buildResult(input: {
     timedOut: input.timedOut,
     cancelled: input.cancelled,
     timeoutMs: input.timeoutMs,
-    summary: summarizeResult(input.input.profile, input.status, input.exitCode, durationMs, input.timeoutMs),
+    summary: input.turnEnded === true ? `Subagent ${input.input.profile.id}: ${SUBAGENT_TURN_ENDED_MESSAGE}`
+      : summarizeResult(input.input.profile, input.status, input.exitCode, durationMs, input.timeoutMs),
     evidence,
     ...(input.input.metadata !== undefined ? { metadata: input.input.metadata } : {})
   };
@@ -3213,4 +3315,82 @@ function isJsonObject(value: JsonValue | undefined): value is JsonObject {
 
 function isStringRecord(value: JsonValue | undefined): value is Record<string, string> {
   return isJsonObject(value) && Object.values(value).every((entry) => typeof entry === "string");
+}
+import { parseJsonOfFile } from "@omega/memory/json-fault";
+import { endSessionSandbox, outlivesItsTurn, sandboxForSession, wasEndedWithTurn } from "./shell-background-jobs.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+/** The chat each parent that a tool made belongs to, for the concurrency cap. */
+const chatOfParent = new WeakMap<SubagentRunParent, string>();
+
+/**
+ * The sessions that go on after the turn that started them, by id. An app that makes its supervisor anew for each turn, as a factory
+ * of tools does, has no other way back to them: the next turns of the chat count, read and cancel them here, and no other chat does.
+ */
+const leftToChat = new Map<string, { readonly holder: SubagentSupervisor; readonly chat: string | undefined; readonly sandbox: Sandbox; ended?: true }>();
+/** The most ended ones whose results stay readable. */
+const ENDED_SESSIONS_KEPT = 50;
+
+function leaveToChat(id: string, session: { readonly holder: SubagentSupervisor; readonly chat: string | undefined; readonly sandbox: Sandbox }): void {
+  if (session.chat !== undefined) leftToChat.set(id, session);
+}
+
+/** One that ended within its turn is that turn's supervisor's alone. */
+function sessionEnded(id: string): void {
+  const session = leftToChat.get(id);
+  if (session === undefined) return;
+  leftToChat.delete(id);
+  if (!outlivesItsTurn(session.sandbox)) return;
+  leftToChat.set(id, { ...session, ended: true });
+  const ended = [...leftToChat].filter(([, one]) => one.ended === true);
+  for (const [old] of ended.slice(0, Math.max(0, ended.length - ENDED_SESSIONS_KEPT))) leftToChat.delete(old);
+}
+
+/** How many sessions of earlier turns of the chat still run, whoever started them, but for those `counted` already. */
+function leftRunning(chat: string, counted: (id: string) => boolean): number {
+  return [...leftToChat].filter(([id, one]) => one.chat === chat && one.ended !== true && outlivesItsTurn(one.sandbox) && !counted(id)).length;
+}
+
+/** The supervisor that has the session: the tools' own, or the one of an earlier turn of the same chat. */
+function holderOf(id: string, own: SubagentSupervisor, context: ToolExecutionContext): SubagentSupervisor {
+  const left = leftToChat.get(id);
+  return left !== undefined && left.chat === chatOf(context) ? left.holder : own;
+}
+
+/** What the trace says of a session that ended with its turn: the turn was stopped, or the session's sandbox was not its own. */
+const SUBAGENT_TURN_ENDED_CODE = "turn_ended";
+const SUBAGENT_TURN_ENDED_MESSAGE = "Stopped because the turn ended.";
+
+// The subagent sessions that run in this process, for whoever serves the runs they were started in: one concern. A session can go
+// on after its turn (shell-background-jobs.ts), when nothing holds the run any more. A server that deletes the run's chat, or is stopped
+// at once, still has to end it. The project can load its own copy of core, so they are kept once for the process.
+
+/** The run a session is started in, as its server names it; filled in when the run gets its id. */
+interface SessionOwner {
+  readonly runId?: string | undefined;
+}
+
+/** Studio holds the same shape (packages/studio/src/subagents/running-helpers.ts): change both, and the key. */
+interface RunningSessions {
+  readonly owner: AsyncLocalStorage<SessionOwner>;
+  readonly sessions: Map<
+    string,
+    { readonly owner: SessionOwner | undefined; readonly end: (reason: string) => Promise<void> }
+  >;
+}
+
+const RUNNING = Symbol.for("omega.runningSubagentSessions.v1");
+
+function running(): RunningSessions {
+  const holder = globalThis as unknown as Record<symbol, RunningSessions | undefined>;
+  return (holder[RUNNING] ??= { owner: new AsyncLocalStorage(), sessions: new Map() });
+}
+
+/** Says that a session runs, and how to end it; the answer is to be called when it has ended. */
+function noteRunningSession(id: string, end: (reason: string) => Promise<void>): () => void {
+  const { owner, sessions } = running();
+  sessions.set(id, { owner: owner.getStore(), end });
+  return () => {
+    sessions.delete(id);
+  };
 }

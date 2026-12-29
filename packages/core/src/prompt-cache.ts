@@ -133,12 +133,8 @@ export function promptCacheDiagnosticMask(request: ModelRequest): (text: string)
 }
 
 /** Keep the original typed status, refusal classification and captured dispatch metadata. */
-export async function promptCacheHttpError(providerId: string, response: Response, mask: (text: string) => string) {
-  const error = await modelProviderHttpError(providerId, response);
-  error.message = mask(error.message);
-  if (error.stack !== undefined) error.stack = mask(error.stack);
-  if (error.errorType !== undefined) Object.defineProperty(error, "errorType", { value: mask(error.errorType) });
-  return error;
+export function promptCacheHttpError(providerId: string, response: Response, mask: (text: string) => string) {
+  return modelProviderHttpError(providerId, response, "", mask);
 }
 
 /**
@@ -163,7 +159,7 @@ export function isGoogleGeminiOpenAiCompatibleUrl(url: string): boolean {
 
 /**
  * Omit `prompt_cache_key` on Chat Completions endpoints known or learned to reject the field
- * (Google Gemini / Vertex OpenAPI), while preserving sticky `prompt_cache_key` on OpenAI,
+ * (Google Gemini / Vertex OpenAPI, NVIDIA), while preserving sticky `prompt_cache_key` on OpenAI,
  * OpenRouter, gateways, and compatible backends.
  */
 export function chatCompletionsPromptCacheKeyField(
@@ -171,11 +167,19 @@ export function chatCompletionsPromptCacheKeyField(
   request: ModelRequest,
   promptCacheKeyUnsupported = false
 ): JsonObject {
-  if (promptCacheKeyUnsupported || isGoogleGeminiOpenAiCompatibleUrl(postUrl)) return {};
+  if (promptCacheKeyUnsupported || isGoogleGeminiOpenAiCompatibleUrl(postUrl) || refusesUnknownFields(postUrl)) return {};
   return promptCacheKeyField(request);
 }
 
 // Declared last so the lines above keep their numbers (docs cite them).
+/**
+ * NVIDIA's hosted models are served by different engines behind one address. Some refuse a field they don't know with a 422
+ * that names no field ("input rejected by content safety screening"), so nothing tells which one it was.
+ */
+function refusesUnknownFields(postUrl: string): boolean {
+  return URL.parse(postUrl)?.hostname.toLowerCase() === "integrate.api.nvidia.com";
+}
+
 /**
  * The breakpoints a request that names none gets from a provider built for the OpenRouter Anthropic default (the caller's
  * `anthropicDefault`) when every model on the wire is `anthropic/*`: the native provider's default, the last system
@@ -211,4 +215,21 @@ function presetOnWire(body: JsonObject): boolean {
   const models = Object.hasOwn(body, "models") && Array.isArray(body.models) ? body.models : [];
   return (Object.hasOwn(body, "preset") && body.preset !== undefined)
     || [body.model, ...models].some((id) => typeof id === "string" && id.includes("@preset/"));
+}
+
+/**
+ * For a provider whose requests may or may not be charged for cache writes, keyed by its `hardBudget`: whether this
+ * request can cause one. A hard budget asks before it reserves, so a call that cannot write to the cache is not held to
+ * the cache-write rate. A provider without an entry is reserved at the highest rate its price carries.
+ */
+export const hardBudgetCacheWriteChecks = new WeakMap<object, (request: ModelRequest) => boolean>();
+
+/**
+ * Whether an OpenRouter Chat Completions body for a `google/gemini*` model can be charged for a cache write: OpenRouter
+ * charges for one only when the body carries a `cache_control` marker. Read from the body Omega builds, with its markers
+ * placed: a caller's own `fetch` can still change it. True for another model on the wire, such as one set by `extraBody`.
+ */
+export function geminiBodyWritesCache(body: JsonObject): boolean {
+  if (typeof body.model !== "string" || !body.model.startsWith("google/gemini")) return true;
+  return JSON.stringify(body).includes('"cache_control":');
 }

@@ -237,7 +237,7 @@ export function flowEdges(doc: StudioGraphDocument, overlay: CanvasOverlay, layo
       focusable: false,
       selectable: false,
       // A shared line has one arrow, on the edge that draws it.
-      ...(line?.drawn === false ? {} : { markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: look.taken && !look.dimmed ? "var(--primary)" : "var(--edge)" } }),
+      ...(line?.drawn === false ? {} : { markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: look.taken && !look.dimmed ? "var(--text-2)" : "var(--edge)" } }),
       zIndex: edge.parentId === null ? 0 : 1,
       data: {
         text: edgeText(edge), fallback: edge.kind === "fallback", taken, running, dimmed,

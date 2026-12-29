@@ -21,7 +21,8 @@ import {
 } from "./tui-self-awareness.js";
 import { createLiveTuiController } from "./tui/live-controller.js";
 import type { ChatTuiController, TuiEventHandlers } from "./tui/types.js";
-import { recordDirectoryTrustDecision } from "./directory-trust.js";
+import { trustFolderAsItIs } from "./trusted-folder.test-helper.js";
+import { SKILL_FILE_ROOTS, skillFileRootLabel } from "./skill-files.js";
 
 function fakeTool(name: string): ToolDefinition {
   return {
@@ -206,6 +207,9 @@ describe("Omega TUI Self-Awareness renderer", () => {
     expect(afterText).toContain("docker (hard-isolated)");
     expect(afterText).toContain("mounted now, autonomy=approve");
     expect(afterText).toContain("workspace extensions: /user:release-check");
+    for (const root of SKILL_FILE_ROOTS) {
+      expect(afterText).toContain(`\`${skillFileRootLabel(root)}\``);
+    }
     expect(afterText).toBe(afterText.trim());
   });
 
@@ -221,7 +225,7 @@ describe("Omega TUI Self-Awareness renderer", () => {
       events: [],
     });
 
-    recordDirectoryTrustDecision({ workspaceRoot: ws, decision: "trusted", sessionId: "self-awareness-test", env });
+    trustFolderAsItIs({ workspaceRoot: ws, env });
     // Trusted workspace with no hooks.json reports none.
     expect(inspectTuiSelfAwarenessHooks(ws, env)).toEqual({
       status: "none",
@@ -241,6 +245,9 @@ describe("Omega TUI Self-Awareness renderer", () => {
       }),
       "utf8",
     );
+    // They came after the yes, so they wait for one of their own.
+    expect(inspectTuiSelfAwarenessHooks(ws, env)).toEqual({ status: "none", totalHooks: 0, events: [], waiting: 2 });
+    trustFolderAsItIs({ workspaceRoot: ws, env });
     expect(inspectTuiSelfAwarenessHooks(ws, env)).toEqual({
       status: "active",
       totalHooks: 2,

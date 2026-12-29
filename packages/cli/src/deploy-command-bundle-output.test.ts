@@ -82,4 +82,31 @@ describe("J23-003: repeated omega deploy bundle", () => {
     expect(second.result.excluded).toEqual([]);
     expect(second.bytes).toEqual(first.bytes);
   });
+
+  /** What the command prints without --json. */
+  async function printed(...args: string[]): Promise<{ out: string; err: readonly string[] }> {
+    const out: string[] = [], err: string[] = [];
+    expect(await deployCommand(["bundle", "--project", project, ...args], {
+      print: (line) => { out.push(line); }, printError: (line) => { err.push(line); }, env: {}
+    })).toBe(0);
+    return { out: out.join("\n"), err };
+  }
+
+  it("tells its earlier output from the paths an ignore file names", async () => {
+    await writeFile(path.join(project, ".omegaignore"), "notes.txt\nprivate/\n");
+    await writeFile(path.join(project, "notes.txt"), "a note\n");
+    await mkdir(path.join(project, "private"));
+    await writeFile(path.join(project, "private", "a.txt"), "a note\n");
+    const ignored = "named in .dockerignore or .omegaignore";
+    const output = path.join(project, "agent.tgz");
+    expect((await printed("--out", output)).out).toContain(`  Left out        notes.txt (${ignored}), private/ (${ignored})\n`);
+    expect((await printed("--out", output)).out)
+      .toContain(`  Left out        agent.tgz (the output file), notes.txt (${ignored}), private/ (${ignored})\n`);
+  });
+
+  it.skipIf(process.platform === "win32")("prints a left-out name without its control characters", async () => {
+    await writeFile(path.join(project, "a\u001b[2Jb\n\u009bc.key"), "synthetic\n");
+    const { out } = await printed("--out", path.join(directory, "agent.tgz"));
+    expect(out).toContain("  Left out        a[2Jbc.key (key or certificate)\n");
+  });
 });

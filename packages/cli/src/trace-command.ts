@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { cutForDisplay, maskForDisplay } from "./display-cut.js";
 import { ownField, regExpExec, regExpReplace, regExpTest } from "./own-fields.js";
@@ -161,7 +161,7 @@ async function traceCommunicationReview(args: readonly string[], io: TraceComman
 }
 
 async function readTraceEvents(traceFilePath: string): Promise<TraceEvent[]> {
-  const raw = JSON.parse(await readFile(traceFilePath, "utf8")) as unknown;
+  const raw = await readJsonInput(traceFilePath, "omega trace");
   const events = Array.isArray(raw)
     ? raw
     : isJsonObject(raw) && Array.isArray(raw.events)
@@ -317,7 +317,7 @@ function shouldPlanLearningArtifacts(args: readonly string[]): boolean {
 async function communicationReviewAgentFromArgs(args: readonly string[]): Promise<AgentSpec> {
   const agentFile = valueAfter(args, "--agent-file");
   if (agentFile !== undefined) {
-    return parseAgentSpec(JSON.parse(await readFile(agentFile, "utf8")) as unknown);
+    return parseAgentSpec(await readJsonInput(agentFile, "omega trace"));
   }
   const id = valueAfter(args, "--agent-id") ?? valueAfter(args, "--agent") ?? "communication-review-agent";
   return {
@@ -705,13 +705,13 @@ function isFailedStatus(status: unknown): boolean {
   return lower === "error" || lower === "failed";
 }
 
-/** `  file_read`, `  file_read ok` or `  shell failed` after a tool step's kind; empty for any other event. */
+/** `  file_read`, `  file_read ok`, `  shell failed` or `  shell not run, a person answered instead` after a tool step's kind; else empty. */
 function toolStepLabel(event: TraceEvent, shown: (value: string, max: number) => string = traceText): string {
   if (!event.kind.startsWith("tool.")) return "";
   const name = stringValue(dataField(event.data, "name"));
   if (name === undefined) return "";
   const ok = dataField(event.data, "ok");
-  const outcome = event.kind === "tool.finished" && typeof ok === "boolean" ? (ok ? " ok" : " failed") : "";
+  const outcome = event.kind === "tool.finished" && typeof ok === "boolean" ? (!ok ? " failed" : dataField(event.data, "reviewerResponded") === true ? " not run, a person answered instead" : " ok") : "";
   return `  ${shown(name, 80)}${outcome}`;
 }
 
@@ -831,3 +831,6 @@ function printLocalEvents(events: TraceEvent[], source: readonly TraceEvent[], l
   }
   if (events.length > ordered.length) io.stdout.write(`+${events.length - ordered.length} more\n`);
 }
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readJsonInput } from "./run-spec-file.js";

@@ -1,11 +1,17 @@
+import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import type { ChatBackgroundTaskStatus } from "./background-tasks.js";
+import { printableLine } from "./terminal-text-sanitizer.js";
 import { receiptCellWidth } from "./tui/receipt-layout.js";
+import type { ChatProfileSelection } from "./types.js";
 
 export interface ChatStatuslineCost {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly usd: number;
   readonly priced: boolean;
+  readonly cacheReadInputTokens?: number;
+  readonly cacheWriteInputTokens?: number;
+  readonly cacheHitRate?: number;
 }
 
 export interface ChatStatuslineBackgroundTask {
@@ -49,6 +55,7 @@ export interface ChatStatuslineInput {
   readonly sessionId: string;
   readonly projectId: string;
   readonly model: string;
+  readonly profile?: ChatProfileSelection;
   readonly providerId: string;
   readonly turn: number;
   readonly historyMessages: number;
@@ -94,9 +101,13 @@ export function renderChatStatusline(input: ChatStatuslineInput): string {
     statuslinePart(`model=${model}`, 100, true),
     statuslinePart(`session=${input.sessionId}`, 95, true),
     statuslinePart(`project=${input.projectId}`, 40),
-    ...optionalStatuslineParts([[formatBranchChip(input.gitBranch), 85]]),
+    ...optionalStatuslineParts([
+      [formatProfileChip(input.profile), 45],
+      [formatBranchChip(input.gitBranch), 85]
+    ]),
     statuslinePart(`ctx=${input.historyMessages}msg/${input.pinnedContexts}pin`, 90, true),
     statuslinePart(`tok=${tokenTotal}`, 30),
+    ...optionalStatuslineParts([[formatCacheChip(input.cost), 25]]),
     statuslinePart(input.cost.priced ? `cost=$${input.cost.usd.toFixed(4)}` : "cost=n/a", 0),
     statuslinePart(`bg=${background}`, 10)
   ];
@@ -147,6 +158,15 @@ function formatAgentChip(agent: ChatStatuslineAgentState | undefined): string | 
   const id = compactChipValue(agent.id);
   const value = active ?? id;
   return value === undefined ? undefined : `agent=${value}`;
+}
+
+function formatCacheChip(cost: ChatStatuslineCost): string | undefined {
+  const read = normalizeStatuslineCount(cost.cacheReadInputTokens);
+  const write = normalizeStatuslineCount(cost.cacheWriteInputTokens);
+  if (read === 0 && write === 0) return undefined;
+  const hitRate = cost.cacheHitRate ?? (cost.inputTokens > 0 ? Math.min(1, read / cost.inputTokens) : undefined);
+  const hit = hitRate === undefined ? "" : `/${Math.round(hitRate * 100)}%`;
+  return `cache=${read}r/${write}w${hit}`;
 }
 
 function formatMemoryChip(memory: ChatStatuslineMemoryState | undefined): string | undefined {
@@ -220,11 +240,21 @@ function statuslinePart(text: string, priority: number, required = false): Statu
   return { text, priority, required };
 }
 
+function formatProfileChip(profile: ChatProfileSelection | undefined): string | undefined {
+  // The default profile, chosen by nobody, is the common case and says nothing.
+  if (profile === undefined || profile.source === "default") {
+    return undefined;
+  }
+  const name = compactChipValue(profile.name, 18);
+  const source = compactChipValue(profile.source, 10);
+  return name === undefined || source === undefined ? undefined : `profile=${name}/${source}`;
+}
+
 function formatBranchChip(branch: string | undefined): string | undefined {
   if (branch === undefined || branch.length === 0) {
     return undefined;
   }
-  const value = compactChipValue(branch, 24);
+  const value = compactChipValue(nameOnScreen(printableLine(branch)), 24);
   return value === undefined ? undefined : `branch=${value}`;
 }
 function optionalStatuslineParts(

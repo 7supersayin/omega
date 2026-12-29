@@ -4,7 +4,7 @@
 // Other folders remain empty projects: `omega dev` works in any folder (STUDIO-10X §6.1, §6.2 "Empty project").
 // `--workflow <module>` is a one-entry project. Nothing here imports user code; entry-loader.ts does.
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   parseStudioProjectManifest, STUDIO_PROJECT_MANIFEST_FILE, StudioProtocolError,
@@ -13,7 +13,7 @@ import {
 import type { StudioPresetDeclarations } from "./types.js";
 import type { BridgeSource } from "@omega/studio-adapter-bridge";
 import { noRunnableGraph, skippedConfig } from "./langgraph-refusal.js";
-import { discoverNodeBridge, discoverPythonBridge, importedLangGraphBridge, type LangGraphHttpApp, type LangGraphSelection } from "./foreign-sources.js";
+import { discoverBridges, importedLangGraphBridge, type LangGraphHttpApp, type LangGraphSelection, type RefusedGraph } from "./foreign-sources.js";
 
 export const STUDIO_FALLBACK_FILES = [
   { file: "omega.workflow.json", id: "workflow", kind: "workflow" },
@@ -84,12 +84,16 @@ export function discoverStudioProject(
   // A root langgraph.json opens without a manifest. Unreadable env inputs report an error; a skipped config
   // records a reason and a fix for the caller.
   const skippedConfigs: StudioSkippedConfig[] = [];
+  const refusedGraphs: RefusedGraph[] = [];
   const imported = declarations.length === 0 && existsSync(path.join(root, LANGGRAPH_CONFIG_FILE))
-    ? importedLangGraphBridge(root, [{ format: "langgraph", path: `./${LANGGRAPH_CONFIG_FILE}` }], "skip", (skipped) => skippedConfigs.push(skipped), options.acceptedLangGraphSettings) : undefined;
+    ? importedLangGraphBridge(root, [{ format: "langgraph", path: `./${LANGGRAPH_CONFIG_FILE}` }], "skip", (skipped, graph) => { skippedConfigs.push(skipped); if (graph !== undefined) refusedGraphs.push(graph); }, options.acceptedLangGraphSettings) : undefined;
+  // A graph of a JavaScript langgraph.json that cannot run is listed as an entry that says why, beside the ones that do.
+  const listed = (graphs: readonly RefusedGraph[]): StudioEntryDeclarationSource[] => graphs.map(({ id, skipped }) =>
+    ({ type: "invalid", id, module: `./${LANGGRAPH_CONFIG_FILE}`, message: `${skipped.reason} Fix: ${skipped.fix}` }));
+  // The file is right and a graph of it is being written: the project keeps its list also when no graph compiles just now.
+  if (refusedGraphs.some(({ typo }) => typo)) return { root, name: path.basename(root), source: "fallback", declarations: listed(refusedGraphs) };
   if (imported !== undefined) {
-    // A graph of a JavaScript langgraph.json that cannot run is listed as an entry that says why, beside the ones that do.
-    const refused = (imported.refused ?? []).map(({ id, skipped }): StudioEntryDeclarationSource =>
-      ({ type: "invalid", id, module: `./${LANGGRAPH_CONFIG_FILE}`, message: `${skipped.reason} Fix: ${skipped.fix}` }));
+    const refused = listed(imported.refused ?? []);
     return {
       root: imported.bridge.cwd, name: path.basename(root), source: "fallback", declarations: [...declarations, ...refused], bridges: imported.bridges ?? [imported.bridge],
       ...(imported.selection === undefined ? {} : { langgraphSelection: imported.selection }),
@@ -103,10 +107,10 @@ export function discoverStudioProject(
   if (imported === undefined && declarations.length === 0 && skippedConfigs.length === 0 && existsSync(path.join(root, LANGGRAPH_CONFIG_FILE))) {
     skippedConfigs.push(skippedConfig(noRunnableGraph()));
   }
-  // A candidate is not an entry until its child describes it; mixed projects retain Python precedence.
-  const bridge = declarations.length === 0 ? discoverPythonBridge(root) ?? discoverNodeBridge(root) : undefined;
+  // A candidate is not an entry until its child describes it.
+  const bridges = declarations.length === 0 ? discoverBridges(root) : [];
   return {
-    root: bridge?.cwd ?? root, name: path.basename(root), source: "fallback", declarations, ...(bridge === undefined ? {} : { bridges: [bridge] }),
+    root: bridges[0]?.cwd ?? root, name: path.basename(root), source: "fallback", declarations, ...(bridges.length === 0 ? {} : { bridges }),
     ...(skippedConfigs.length === 0 ? {} : { skippedConfigs })
   };
 }
@@ -124,7 +128,7 @@ export function workflowModuleSource(modulePath: string, cwd = process.cwd()): S
 
 function manifestSource(root: string, manifestPath: string): StudioProjectSource {
   let raw: unknown;
-  try { raw = JSON.parse(readFileSync(manifestPath, "utf8")); }
+  try { raw = readProjectJson(manifestPath); }
   catch (error) { throw new Error(`${relativeTo(root, manifestPath)} is not valid JSON: ${jsonReason(error)}`); }
   let manifest;
   try { manifest = parseStudioProjectManifest(raw); }
@@ -196,3 +200,4 @@ function presetDeclarationsOf(entry: StudioManifestEntryDeclaration): { readonly
 
 // Hoisted: jsonReason above reads it only when called.
 import { jsonParseReason } from "./parse-error.js";
+import { readProjectJson } from "./project-text.js";

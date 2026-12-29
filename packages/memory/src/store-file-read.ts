@@ -7,7 +7,7 @@
  */
 import { closeSync, constants, fstatSync, openSync, readFileSync, type Stats } from "node:fs";
 import { open, readFile } from "node:fs/promises";
-import { StoreFileRefusedError } from "./store-file-write.js";
+import { fileBlocksSync, fileDigestSync, fileLinesSync, type FileLine } from "./internal/file-lines.js"; import { holdStoreRootForReadSync, StoreFileRefusedError, type StoreDirectoryPin } from "./store-file-write.js"; import path from "node:path";
 
 /** The flags of a read that follows no link at the final name. `O_NONBLOCK`: the open of a FIFO returns at once (the fstat check then refuses it) instead of waiting for a writer; it has no effect on a regular file. */
 export const STORE_READ_NOFOLLOW_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -34,22 +34,50 @@ function refusalOfDescriptor(stats: Stats, check: StoreReadCheck): StoreFileRefu
   return undefined;
 }
 
-/** The no-follow read: open `target` with {@link STORE_READ_NOFOLLOW_FLAGS}, check the descriptor's `fstat` against `check`, read from the descriptor. */
-export function readStoreFileDescriptorSync(target: string, check: StoreReadCheck): StoreFileRead {
+/** The no-follow open of a read: open `target` with {@link STORE_READ_NOFOLLOW_FLAGS}, check the descriptor's `fstat` against `check`. With `own`, only inside that pinned directory. The caller closes it. */
+function openStoreFileForReadSync(target: string, check: StoreReadCheck, own?: StoreDirectoryPin): { readonly fd: number; readonly stats: Stats } {
   let fd: number;
-  try { fd = openSync(target, STORE_READ_NOFOLLOW_FLAGS); } catch (error) { throw refusalOfOpen(error); }
+  const held = holdStoreRootForReadSync(target, own); // in a store's pinned root: the file of that directory, whatever its path names now
+  try { fd = openSync(held?.entry(path.basename(target)) ?? target, STORE_READ_NOFOLLOW_FLAGS); } catch (error) { held?.closeSync(); throw refusalOfOpen(held === undefined ? error : held.namedByPath(error)); }
   try {
+    try { held?.refuseMovedReadSync(); } finally { held?.closeSync(); }
     const stats = fstatSync(fd), refused = refusalOfDescriptor(stats, check);
     if (refused !== undefined) throw refused;
-    return { bytes: readFileSync(fd), stats };
-  } finally { closeSync(fd); }
+    return { fd, stats };
+  } catch (error) { closeSync(fd); throw error; }
+}
+
+/** The no-follow read of a whole file: {@link openStoreFileForReadSync}, then its bytes. */
+export function readStoreFileDescriptorSync(target: string, check: StoreReadCheck, own?: StoreDirectoryPin): StoreFileRead {
+  const { fd, stats } = openStoreFileForReadSync(target, check, own);
+  try { return { bytes: readFileSync(fd), stats }; } finally { closeSync(fd); }
+}
+
+/** The no-follow read of a file that can grow without a bound, one line at a time; a file with a second hard link is read. */
+export function* readStoreFileLinesSync(target: string, own?: StoreDirectoryPin): Generator<FileLine, void> {
+  const { fd } = openStoreFileForReadSync(target, { allowHardlink: true }, own);
+  try { yield* fileLinesSync(fd); } finally { closeSync(fd); }
+}
+
+/** The first `size` bytes of `target` in blocks, read as {@link readStoreFileLinesSync} reads its lines. */
+export function* readStoreFileBlocksSync(target: string, size: number): Generator<Buffer, void> {
+  const { fd } = openStoreFileForReadSync(target, { allowHardlink: true });
+  try { yield* fileBlocksSync(fd, size); } finally { closeSync(fd); }
+}
+
+/** The SHA-256 and size of `target`, read as {@link readStoreFileLinesSync} reads its lines. */
+export function storeFileDigestSync(target: string): { readonly sha256: string; readonly size: number } {
+  const { fd, stats } = openStoreFileForReadSync(target, { allowHardlink: true });
+  try { return { sha256: fileDigestSync(fd), size: stats.size }; } finally { closeSync(fd); }
 }
 
 /** The async form of {@link readStoreFileDescriptorSync}. */
 export async function readStoreFileDescriptor(target: string, check: StoreReadCheck): Promise<StoreFileRead> {
   let handle: Awaited<ReturnType<typeof open>>;
-  try { handle = await open(target, STORE_READ_NOFOLLOW_FLAGS); } catch (error) { throw refusalOfOpen(error); }
+  const held = holdStoreRootForReadSync(target);
+  try { handle = await open(held?.entry(path.basename(target)) ?? target, STORE_READ_NOFOLLOW_FLAGS); } catch (error) { held?.closeSync(); throw refusalOfOpen(held === undefined ? error : held.namedByPath(error)); }
   try {
+    try { held?.refuseMovedReadSync(); } finally { held?.closeSync(); }
     const stats = await handle.stat(), refused = refusalOfDescriptor(stats, check);
     if (refused !== undefined) throw refused;
     // Read through the module's `readFile` with the handle (the descriptor checked above). A null-prototype options object: Node reads `signal`
@@ -59,16 +87,11 @@ export async function readStoreFileDescriptor(target: string, check: StoreReadCh
 }
 
 /** The text of `target`, read through {@link readStoreFileDescriptorSync}; a file with a second hard link is read. */
-export function readStoreFileNoFollowSync(target: string): string {
-  return readStoreFileDescriptorSync(target, { allowHardlink: true }).bytes.toString("utf8");
+export function readStoreFileNoFollowSync(target: string, own?: StoreDirectoryPin): string {
+  return readStoreFileDescriptorSync(target, { allowHardlink: true }, own).bytes.toString("utf8");
 }
 
 /** The async form of {@link readStoreFileNoFollowSync}. */
 export async function readStoreFileNoFollow(target: string): Promise<string> {
   return (await readStoreFileDescriptor(target, { allowHardlink: true })).bytes.toString("utf8");
-}
-
-/** The bytes of `target`, read as {@link readStoreFileNoFollowSync} reads its text (for a caller that keeps the exact bytes, such as a backup). */
-export function readStoreFileBytesNoFollowSync(target: string): Buffer {
-  return readStoreFileDescriptorSync(target, { allowHardlink: true }).bytes;
 }

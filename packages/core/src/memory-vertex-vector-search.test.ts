@@ -237,6 +237,12 @@ describe("VertexVectorSearchMemoryStore wiring", () => {
     ).rejects.toThrow(/alien entity/);
   });
 
+  it("needs a Google Cloud location in the index name", async () => {
+    const fake = createVertexVectorSearchFakeService();
+    const indexName = "projects/p/locations/example.com#/indexes/1";
+    await expect(openStore(fake, { embedder: null, indexName })).rejects.toThrow(/cannot derive a control-plane host/);
+  });
+
   it("advertises a vector backend whose surface actually exists", async () => {
     const store = await openStore(createVertexVectorSearchFakeService(), { embedder: null });
     const described = store.describe();

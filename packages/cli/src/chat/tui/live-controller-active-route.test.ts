@@ -52,7 +52,7 @@ async function createController(args: readonly string[] = []): Promise<{ control
   })}\n`);
   const fetchImpl = (async () => Response.json({ choices: [{ message: { content: "ok" } }] })) as typeof fetch;
   const c = collector();
-  // No injected provider and no --backend: the session starts on the keyless echo route, as in the report.
+  // No injected provider: `args` name the route the session starts on.
   const controller = createLiveTuiController({
     io: {
       memory: new InMemoryMemoryStore(),
@@ -92,14 +92,32 @@ async function slashLine(
   return line;
 }
 
+/** `/verbose`: the short answers of a person leave out the rows that are read here. */
+async function startWithEveryRow(controller: ChatTuiController, c: ReturnType<typeof collector>): Promise<void> {
+  await controller.start(c.handlers);
+  await slashLine(controller, c, "/verbose on", /verbose/u);
+}
+
 const configBackend = (controller: ChatTuiController, c: ReturnType<typeof collector>): Promise<string> =>
   slashLine(controller, c, "/config", /^\s*backend\s+:/u);
 const doctorProvider = (controller: ChatTuiController, c: ReturnType<typeof collector>): Promise<string> =>
   slashLine(controller, c, "/doctor", /^\s*✓ provider\s/u);
 const configModelProvider = (controller: ChatTuiController, c: ReturnType<typeof collector>): Promise<string> =>
   slashLine(controller, c, "/config", /^\s*model\/provider\s+:/u);
-const statusAgent = (controller: ChatTuiController, c: ReturnType<typeof collector>): Promise<string> =>
-  slashLine(controller, c, "/status", /agent: .* · provider: /u);
+/** The rows of `/status` for a person that name the model and the provider. */
+async function statusRoute(controller: ChatTuiController, c: ReturnType<typeof collector>): Promise<{ readonly model: string; readonly account: string }> {
+  await slashLine(controller, c, "/verbose off", /verbose/u);
+  const model = await slashLine(controller, c, "/status", /^\s*Model {2,}/u);
+  const account = await slashLine(controller, c, "/status", /^\s*Account {2,}/u);
+  await slashLine(controller, c, "/verbose on", /verbose/u);
+  return { model: model.trim(), account: account.trim() };
+}
+
+const ROUTE_LOCAL = {
+  model: expect.stringMatching(/^Model {2,}route-local-model, /u),
+  // The provider's row names the provider and its server, never the model id.
+  account: expect.stringMatching(/^Account {2,}route-local, custom proxy at route-local\.test$/u),
+};
 
 afterEach(async () => {
   while (started.length > 0) {
@@ -115,39 +133,36 @@ afterEach(async () => {
 
 describe("/config, /doctor and /status read the live route after a /model switch", () => {
   it("names the switched backend and provider without a restart, and keeps them after a failed switch", async () => {
-    const { controller, c } = await createController();
-    await controller.start(c.handlers);
+    const { controller, c } = await createController(["--backend", "echo"]);
+    await startWithEveryRow(controller, c);
 
-    expect(await configBackend(controller, c)).toMatch(/backend\s+:\s+echo$/u);
+    expect(await configBackend(controller, c)).toMatch(/backend\s+:\s+echo(?: \[source: [^\]]+\])?$/u);
     expect(await doctorProvider(controller, c)).toMatch(/✓ provider\s+echo \//u);
 
     const switched = await controller.switchModel!("route-local", "route-local-model");
     expect(switched).toMatchObject({ ok: true });
 
-    expect(await configBackend(controller, c)).toMatch(/backend\s+:\s+route-local$/u);
+    expect(await configBackend(controller, c)).toMatch(/backend\s+:\s+route-local(?: \[source: [^\]]+\])?$/u);
     const doctor = await doctorProvider(controller, c);
     expect(doctor).toMatch(/✓ provider\s+route-local \//u);
     expect(doctor).toContain("route-local-model");
-    const status = await statusAgent(controller, c);
-    expect(status).toContain("model: route-local-model");
-    // The provider field names the provider, never the model id.
-    expect(status).toMatch(/· provider: route-local$/u);
-    expect(await configModelProvider(controller, c)).toMatch(/:\s+route-local-model \/ route-local$/u);
+    expect(await statusRoute(controller, c)).toEqual(ROUTE_LOCAL);
+    expect(await configModelProvider(controller, c)).toMatch(/:\s+route-local-model \/ route-local(?: \[source: [^\]]+\])?$/u);
 
     // A failed switch leaves the committed route — and so every diagnostic — where it was.
     const failed = await controller.switchModel!("no-such-provider", "no-such-model");
     expect(failed.ok).toBe(false);
-    expect(await configBackend(controller, c)).toMatch(/backend\s+:\s+route-local$/u);
+    expect(await configBackend(controller, c)).toMatch(/backend\s+:\s+route-local(?: \[source: [^\]]+\])?$/u);
     expect(await doctorProvider(controller, c)).toMatch(/✓ provider\s+route-local \//u);
-    expect(await statusAgent(controller, c)).toMatch(/· provider: route-local$/u);
+    expect(await statusRoute(controller, c)).toEqual(ROUTE_LOCAL);
   }, 120_000);
 
   it("a session started on a backend names it with no switch, as after a restart", async () => {
     const { controller, c } = await createController(["--backend", "route-local", "--model", "route-local-model"]);
-    await controller.start(c.handlers);
+    await startWithEveryRow(controller, c);
 
-    expect(await configBackend(controller, c)).toMatch(/backend\s+:\s+route-local$/u);
+    expect(await configBackend(controller, c)).toMatch(/backend\s+:\s+route-local(?: \[source: [^\]]+\])?$/u);
     expect(await doctorProvider(controller, c)).toMatch(/✓ provider\s+route-local \//u);
-    expect(await statusAgent(controller, c)).toMatch(/· provider: route-local$/u);
+    expect(await statusRoute(controller, c)).toEqual(ROUTE_LOCAL);
   }, 120_000);
 });

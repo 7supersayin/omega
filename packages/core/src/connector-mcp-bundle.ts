@@ -11,7 +11,7 @@
  * hundreds of connector actions.
  */
 import type { MemoryStore } from "@omega/memory/stores"; import { omegaVersion } from "./omega-version.js";
-import { restrictingField } from "./declared-field.js";
+import { restrictingField } from "./declared-field.js"; import { reachesRisk, riskWordsNote } from "./tool-risk-level.js";
 import { createMcpToolServer, type McpToolServer, type McpToolServerOptions } from "./mcp-server.js";
 import { runNestedToolCall } from "./nested-tool-call.js";
 import { ownCopy, ownField, regExpReplace, regExpTest } from "./own-fields.js";
@@ -172,12 +172,6 @@ interface ScopedToolEntry {
   readonly resultMedia: readonly string[] | undefined;
 }
 
-const RISK_RANK: Readonly<Record<ToolRiskLevel, number>> = Object.freeze({
-  low: 0,
-  medium: 1,
-  high: 2,
-  critical: 3
-});
 const DEFAULT_SEARCH_LIMIT = 10;
 const MAX_SEARCH_LIMIT = 50;
 const INVALID_PREFIX_CHARS_RE = /[^A-Za-z0-9_-]+/g;
@@ -233,15 +227,15 @@ function computeApprovalReason(
   if (mode === "never") return undefined;
   if (mode === "always") return reason ?? "Tool policy requires approval for every call.";
   const risk = restrictingField(annotations, "risk", "The connector tool annotations", toolName);
-  const risky = risk !== undefined && RISK_RANK[risk] >= RISK_RANK[threshold];
+  const risky = reachesRisk(risk, threshold);
   if (mode === "on-risk" && risky) {
-    return reason ?? `Tool risk is ${risk}; approval threshold is ${threshold}.`;
+    return reason ?? `Tool risk is ${risk}; approval threshold is ${threshold}.${riskWordsNote(risk, threshold)}`;
   }
   const destructive = restrictingField(annotations, "destructive", "The connector tool annotations", toolName);
   if (!policy && (destructive === true || risky)) {
     return destructive === true
       ? "Tool is marked destructive and requires approval."
-      : `Tool risk is ${risk}; approval threshold is ${threshold}.`;
+      : `Tool risk is ${risk}; approval threshold is ${threshold}.${riskWordsNote(risk, threshold)}`;
   }
   return undefined;
 }
@@ -526,7 +520,7 @@ function createSearchModeMetaTools(
         );
       }
       const copiedArgs = rawArgs === undefined ? {} : { ...ownCopy(rawArgs) };
-      delete (copiedArgs as Record<string, unknown>).callId;
+      if (!takesGivenCallId(entry.tool)) delete (copiedArgs as Record<string, unknown>).callId;
       const cleanArgs = copiedArgs as JsonObject;
       const outcome = await runNestedToolCall(context, entry.tool, cleanArgs, async () => {
         throw new Error(`Tool ${entry.name} can only run through an MCP server execution context.`);
@@ -762,3 +756,5 @@ export function createConnectorMcpBundle(options: ConnectorMcpBundleOptions): Co
     }
   };
 }
+
+import { takesGivenCallId } from "./given-call-id.js";

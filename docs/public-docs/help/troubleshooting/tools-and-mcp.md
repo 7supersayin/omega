@@ -99,7 +99,7 @@ lookup_order ok=false error=tool 'lookup_order' is not permitted for agent 'orde
 
 <details><summary>Source</summary>
 
-`packages/core/src/runtime.ts:7141-7150`.
+`packages/core/src/runtime.ts:7281-7290`.
 
 </details>
 
@@ -129,7 +129,7 @@ Example result and trace data. `data.name` is the registered tool name, not the 
 
 <details><summary>Source</summary>
 
-Transition fields: `packages/core/src/types.ts:2596-2601` and `packages/core/src/runtime.ts:4799-4809`. Direct result: `packages/core/src/tool-availability.ts:123-130`. Refusal traces: `packages/core/src/runtime.ts:6943-6959` and `packages/core/src/nested-tool-call.ts:181-192`.
+Transition fields: `packages/core/src/types.ts:2633-2638` and `packages/core/src/runtime.ts:4857-4867`. Direct result: `packages/core/src/tool-availability.ts:123-130`. Refusal traces: `packages/core/src/runtime.ts:7083-7099` and `packages/core/src/nested-tool-call.ts:184-195`.
 
 </details>
 
@@ -198,7 +198,7 @@ For outer ID `call_1`, a refused child's `data` can be `{"name":"notes_search","
 
 <details><summary>Source</summary>
 
-Child IDs and refusal trace: `packages/core/src/nested-tool-call.ts:168-192`.
+Child IDs and refusal trace: `packages/core/src/nested-tool-call.ts:171-195`.
 
 </details>
 
@@ -210,13 +210,25 @@ Launch `omega chat` in a terminal with full-screen mode enabled. In an affected 
 | --- | --- | --- |
 | `/mcp` and `/tools --mcp` | `MCP <name>: <state> — withheld tools: <names>. /mcp reconnect <name> retries the connection in full-screen chat.` Here `<state>` is `dead` or `restarting`. A startup bridge failure can instead show `unavailable` in `/mcp`. A server whose tools loaded shows `connected`. | For a user entry, [probe and reconnect](#probe-and-reconnect-an-mcp-server). For plugin or project entries, [check the configuration source](#mcp-probe-cannot-find-the-server). |
 | `/processes` | On a `dead` row, `breaker open — do not retry for <n>s` or `breaker cooldown elapsed — retry permitted`. | Cooldown expiry permits a retry; it does not reconnect the server. [Probe the server](#probe-and-reconnect-an-mcp-server) to find the connection problem before reconnecting. |
-| `/mcp reconnect <name>` | For an enabled user entry, the named retry clears that server's retry delay. On success look for `reconnected "<name>" → +<n> tools` (or `tool`), `ready` in `/processes` and the expected names in `/tools --mcp`. | If you see the server's failure note (for example `⚠ MCP "<name>" — command "<command>" not found on PATH`, the same note startup prints) or `reconnect added no new tools`, follow the note's fix or [run the probe](#probe-and-reconnect-an-mcp-server). If the probe passes but a tool is missing, check [per-tool selection](../../chat/mcp-plugins-and-skills.md#keep-a-tool-out-of-the-session). |
+| `/mcp reconnect <name>` | For an enabled user entry, the named retry clears that server's retry delay. On success look for `reconnected "<name>" → +<n> tools` (or `tool`), `ready` in `/processes` and the expected names in `/tools --mcp`. | If it fails, chat names the server and the reason, such as `MCP "<name>" — command "<command>" not found on PATH`, with `[TUI-MCP-006]` at the end: do what the line says. If you see only `MCP reconnect couldn't complete. Check the connection and configuration, then retry.` (with `/verbose` on it also shows its code, `TUI-MCP-006`) or `reconnect added no new tools`, [run the probe](#probe-and-reconnect-an-mcp-server). If the probe passes but a tool is missing, check [per-tool selection](../../chat/mcp-plugins-and-skills.md#keep-a-tool-out-of-the-session). |
 
 A stale call refused for withdrawal displays `Tool <name>: tool withdrawn. Check /mcp or /tools before retrying.` Reconnect attempts to clear saved failure cautions only for the tools it reloads. The full-screen chat trace is in memory; the [line-mode export](#capture-withdrawal-events-in-line-mode) cannot capture this session's supervisor withdrawal.
 
 <details><summary>Source</summary>
 
-Outage row: `packages/cli/src/chat/status-formatters.ts:141-143`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:204-222` and `packages/cli/src/chat/tui/tool-output-preview.ts:65-67`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:7312-7317`, `packages/cli/src/chat/tui/live-controller.ts:7325-7333`, `packages/cli/src/chat/tui/live-controller.ts:7349-7357`, and `packages/cli/src/chat/tui/error-safety.ts:76-79`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:6925`.
+Outage row: `packages/cli/src/chat/status-formatters.ts:156-158`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:225-243` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6548-6553`, `packages/cli/src/chat/tui/live-controller.ts:6561-6569`, `packages/cli/src/chat/tui/live-controller.ts:6585-6593`, and `packages/cli/src/chat/tui/error-safety.ts:88-91`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:6097`.
+
+</details>
+
+## MCP server is still connecting
+
+When MCP servers take more than a second, full-screen chat prints `Waiting for MCP servers to answer.` It opens without a server that has not answered within 5 seconds, and `/mcp` lists it as `still connecting`. Its tools join the session when it answers. If it never does, chat reports the server as failed after 30 seconds; [probe it](#probe-and-reconnect-an-mcp-server) to see why. Line mode waits up to 30 seconds for each server before its first prompt.
+
+Time spent on MCP servers never causes `startup timed out after 30s` (`TUI-STARTUP-003`). That message names the step that was stuck, such as the provider or the session store. Set `OMEGA_TUI_STARTUP_TIMEOUT_MS` to allow a slow machine more milliseconds. Messages you typed while chat was starting go back to the input box.
+
+<details><summary>Source</summary>
+
+The wait for servers: `packages/cli/src/chat/tui/live-controller.ts:962`, `packages/cli/src/chat/tui/live-controller.ts:5115-5126`; the waiting line: `packages/cli/src/chat/tui/live-controller.ts:15791-15805`; the line naming them: `packages/cli/src/chat/mcp-bridge.ts:1205-1217`; the 30 seconds: `packages/cli/src/chat/mcp-bridge.ts:640`. The startup limit: `packages/cli/src/chat/tui/live-controller.ts:960`, `packages/cli/src/chat/tui/live-controller.ts:964-975`, `packages/cli/src/chat/tui/live-controller.ts:5089-5106`. Returned messages: `packages/cli/src/chat/tui/App.tsx:2638`.
 
 </details>
 
@@ -226,7 +238,7 @@ For a user-configured server, `/mcp disable <name>` reports `✓ disabled "<name
 
 <details><summary>Source</summary>
 
-Disable and enable receipts: `packages/cli/src/chat/tui/mcp-toggle.ts:89-115`. Disabled-entry reconnect response: `packages/cli/src/chat/tui/live-controller.ts:7275-7282`. Live unload: `packages/cli/src/chat/tui/live-controller.ts:7378-7389`.
+Disable and enable receipts: `packages/cli/src/chat/tui/mcp-toggle.ts:87-113`. Disabled-entry reconnect response: `packages/cli/src/chat/tui/live-controller.ts:6494-6501`. Live unload: `packages/cli/src/chat/tui/live-controller.ts:6860-6883`.
 
 </details>
 
@@ -238,7 +250,7 @@ A strike is a failed connection attempt or a thrown call error whose message sta
 
 <details><summary>Source</summary>
 
-Inventory and availability: `packages/cli/src/chat/mcp-bridge.ts:95-112`, `packages/cli/src/chat/mcp-bridge.ts:215-222`. Strike count: `packages/cli/src/chat/mcp-supervisor.ts:43-48`, `packages/cli/src/chat/mcp-supervisor.ts:194-225`. Transport matching and calls: `packages/cli/src/chat/mcp-bridge.ts:116-147`, `packages/cli/src/chat/mcp-bridge.ts:236-253`, `packages/cli/src/chat/mcp-bridge.ts:504-512`.
+Inventory and availability: `packages/cli/src/chat/mcp-bridge.ts:124-164`, `packages/cli/src/chat/mcp-bridge.ts:268-276`. Strike count: `packages/cli/src/chat/mcp-supervisor.ts:43-48`, `packages/cli/src/chat/mcp-supervisor.ts:194-225`. Transport matching and calls: `packages/cli/src/chat/mcp-bridge.ts:168-199`, `packages/cli/src/chat/mcp-bridge.ts:293-310`, `packages/cli/src/chat/mcp-bridge.ts:910-918`.
 
 </details>
 
@@ -250,7 +262,7 @@ After a successful user-scope probe, [retry `/mcp reconnect <name>` in full-scre
 
 <details><summary>Source</summary>
 
-Probe status and exit: `packages/cli/src/mcp-command.ts:390-428`, `packages/cli/src/chat/mcp-probe.ts:192-197`, `packages/cli/src/chat/mcp-probe.ts:247-275`.
+Probe status and exit: `packages/cli/src/mcp-command.ts:569-607`, `packages/cli/src/chat/mcp-probe.ts:203-208`, `packages/cli/src/chat/mcp-probe.ts:260-289`.
 
 </details>
 
@@ -262,7 +274,25 @@ After a successful user-scope probe, exit and restart `omega chat --no-tui`. Che
 
 <details><summary>Source</summary>
 
-Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1133-1144`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:951-973`, `packages/cli/src/chat/mcp-bridge.ts:95-112`.
+Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1164-1175`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:956-978`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
+
+</details>
+
+## An MCP tool is held back after a server update
+
+When a server that you added or accepted changes a tool later, that tool is left out, and a line says `1 changed tool held back`, with the change (on stderr in a script). To accept it:
+
+- In chat, run `/mcp trust <name>`. Full-screen chat loads the tool at once, line mode at the next start.
+- In a shell, run `omega mcp trust <name>`.
+- Adding the server, or approving its plugin, again accepts its next offer.
+
+A server that was in your config before you updated to 1.10.0, or whose plugin an earlier version approved, keeps a tool that it changes, and one line names each change. `omega mcp trust <name>` holds back the next one. Managed `mcp.pinSurface` holds back every server's.
+
+`--reset` in place of the name starts over for every server. Agents cannot run these commands.
+
+<details><summary>Source</summary>
+
+The record and what it compares: `packages/cli/src/chat/mcp-surface.ts:93-124`. Accepting a change: `packages/cli/src/chat/mcp-surface.ts:665-715`.
 
 </details>
 
@@ -274,7 +304,7 @@ If the entry is not in the user list, check for a [project entry](#probe-a-proje
 
 <details><summary>Source</summary>
 
-Missing name response and reconnect scope: `packages/cli/src/mcp-command.ts:405-412`, `packages/cli/src/chat/tui/live-controller.ts:7259-7262`.
+Missing name response and reconnect scope: `packages/cli/src/mcp-command.ts:584-591`, `packages/cli/src/chat/tui/live-controller.ts:6478-6481`.
 
 </details>
 
@@ -284,7 +314,7 @@ From the project, run `omega mcp test <name> --scope project` only for an entry 
 
 <details><summary>Source</summary>
 
-Scoped probe: `packages/cli/src/mcp-command.ts:405-427`. Chat configuration: `packages/cli/src/chat/config.ts:674-692`.
+Scoped probe: `packages/cli/src/mcp-command.ts:584-606`. Chat configuration: `packages/cli/src/chat/config.ts:1074-1092`.
 
 </details>
 
@@ -294,7 +324,7 @@ Run `omega plugins list --json` and find the plugin ID in `plugins`; check its `
 
 <details><summary>Source</summary>
 
-Plugin list and verify: `packages/cli/src/plugin-command.ts:152-168`, `packages/cli/src/plugin-command.ts:476-481`. Startup skip line: `packages/cli/src/chat/plugin-mcp-servers.ts:101-103`.
+Plugin `list` and `verify`: `packages/cli/src/plugin-command.ts:346-367`, `packages/cli/src/plugin-command.ts:978-983`. Startup skip line: `packages/cli/src/chat/plugin-mcp-servers.ts:264-266`.
 
 </details>
 
@@ -311,9 +341,9 @@ If you still cannot recover the tool, run `omega doctor --json` and see [Get hel
 refund_order ok=false error=Tool approval is required, but no approval handler is configured.
 ```
 
-**Why.** The tool's annotations say a call needs approval, here `destructive: true`, and the run has no `approveTool` handler. The call is refused, not thrown, so the run goes on, and the model may answer without having done the work.
+**Why.** The tool needs approval (`destructive: true`), and the run has no `approveTool` handler. The call is refused, not thrown: the run goes on, and the model may answer without having done the work.
 
-**Fix.** Pass an `approveTool` handler that decides, or that asks a person:
+**Fix.** Pass an `approveTool` handler that decides or asks a person:
 
 <!-- include: examples/docs/help/troubleshooting/hl1/tools-and-mcp/order-desk.ts#L11-L39 -->
 ```ts
@@ -328,7 +358,7 @@ export const refundOrder = tool({
 export const orderDesk = {
   name: "Order desk",
   instructions: "Look orders up with get_order, and refund with refund_order.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: [getOrder, refundOrder]
 };
 
@@ -351,14 +381,16 @@ export async function main(input = "Check order 42, then refund order A-1.") {
 <!-- annotations -->
 1. A destructive tool with no `approval` policy needs approval every time.
 2. The handler decides each call that needs approval. A refused call fails with the `reason`, which the model reads.
-3. Without `approveTool`, the refund is refused with the message above.
-4. Print every failed call's `error`, so a refusal is not mistaken for the model's choice.
+3. Without it, the refund is refused.
+4. Print each failed call's `error`: a refusal is not the model's choice.
+
+**In Omega Studio.** Studio asks on the page when `app` is a function ([a whole project](../../orchestration/subagents-studio.md)): `export const app = (studio) => createOmega({ ...studio, agents: [orderDesk] });`. When it is `createOmega({ agents: [orderDesk] })`, nobody is asked.
 
 **Related:** [Which calls need approval](../../components/approvals-and-hitl.md#which-calls-need-approval) · [Require approval](../../how-to/tools/require-approval.md)
 
 <details><summary>Source</summary>
 
-A destructive tool with no `approval` policy needs approval (`packages/core/src/runtime.ts:11752-11756`); with no handler, the call is refused (`packages/core/src/runtime.ts:10965-10981`).
+A destructive tool with no `approval` policy needs approval (`packages/core/src/runtime.ts:11945-11949`); with no handler, the call is refused (`packages/core/src/runtime.ts:11159-11175`).
 
 </details>
 
@@ -425,7 +457,7 @@ Error: MCP stdio server exited with code 1 signal null.
 
 <details><summary>Source</summary>
 
-`packages/core/src/mcp.ts:1690-1695`.
+`packages/core/src/mcp.ts:1770-1775`.
 
 </details>
 
@@ -446,7 +478,7 @@ Error: MCP request timed out: initialize
 
 <details><summary>Source</summary>
 
-The default is `packages/core/src/mcp.ts:1386`, and the timer `packages/core/src/mcp.ts:1748-1772`.
+The default is `packages/core/src/mcp.ts:1446`, and the timer `packages/core/src/mcp.ts:1828-1857`.
 
 </details>
 
@@ -487,7 +519,7 @@ MCP probe "notes" (user scope)
 
 <details><summary>Source</summary>
 
-`packages/cli/src/mcp-command.ts:30-34`, `packages/cli/src/mcp-command.ts:135-138`, `packages/cli/src/doctor/checks.ts:235-237`.
+`packages/cli/src/mcp-command.ts:38-42`, `packages/cli/src/mcp-command.ts:191-194`, `packages/cli/src/doctor/checks.ts:287-289`.
 
 </details>
 
@@ -510,6 +542,24 @@ HarnessSdkError (tool_not_admitted): Tool "doubler" is not admitted; a draft/una
 <details><summary>Source</summary>
 
 `packages/core/src/harness-os/sdk/define-tool.ts:132-137`, `packages/core/src/harness-os/sdk/define-tool.ts:196-204`.
+
+</details>
+
+## The free web search does not answer
+
+**What you see** in `omega chat`, once in a chat: `The free web search does not work from this computer or its network.`, or that it answers no more questions from here for some minutes.
+
+**Why.** Without a search key Omega asks DuckDuckGo, which is there for everybody. It turns a computer away for some minutes when it asks too often, and in a data centre it often answers nothing. Omega then waits five minutes before it asks for web results again.
+
+**Fix.** Wait, or use a search key of your own:
+
+1. Get a key from a [search provider](../../integrations/tools/web-search.md#at-a-glance), for example [Tavily](https://tavily.com).
+2. On a Mac, add the line `export TAVILY_API_KEY="<your key>"` to the file `~/.zshrc`; on Linux, to `~/.bashrc`. On Windows, run `setx TAVILY_API_KEY "<your key>"`.
+3. Open a new terminal and start `omega` again.
+
+<details><summary>Source</summary>
+
+The turns of the free search: `packages/core/src/free-search-turns.ts`. What the chat says: `packages/cli/src/chat/free-search-notice.ts`.
 
 </details>
 

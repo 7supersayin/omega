@@ -23,20 +23,32 @@ export function formatChatResetOutcomeLines(
   if (reset === undefined || reset.kind === "reused") {
     return [`  ${headline} Project memory is preserved; this session transcript was reset.`];
   }
-  if (reset.kind === "fresh") {
-    return [
-      `  ${headline} Project memory is preserved.`,
-      `  Previous conversation kept as ${reset.preserved.sessionId} (${formatTurns(reset.preserved.turns)})`
-        + ` — /resume ${reset.preserved.sessionId} returns to it.`,
-      `  New turns save in ${reset.sessionId}.`
-    ];
+  const before = reset.preserved === undefined
+    ? "  The previous conversation has no saved record, so /resume cannot return to it."
+    : `  Previous conversation kept as ${reset.preserved.sessionId} (${formatTurns(reset.preserved.turns)})`
+      + ` — /resume ${reset.preserved.sessionId} returns to it.`;
+  const carried = reset.kind !== "fresh" && reset.brief !== undefined ? " and the reviewed brief was carried forward" : "";
+  if (reset.kind === "fresh" || reset.kind === "carried") {
+    return [`  ${headline} Project memory is preserved${carried}.`, before, `  New turns save in ${reset.sessionId}.`];
   }
   // Nothing was reset on disk here, so "this session transcript was reset" would contradict the
   // very next line. Say what actually happened: the in-process conversation was cleared.
   return [
-    `  ${headline} Project memory is preserved; this conversation was cleared in memory.`,
-    `  Not saved durably (${reset.reason}) — no session record on disk was changed.`
+    `  ${headline} Project memory is preserved${carried}; this conversation was cleared in memory.`,
+    `  Not saved durably (${reset.reason}) — no session record on disk was changed. The first save that works puts the new chat in ${reset.sessionId}.`,
+    before
   ];
+}
+
+/**
+ * The same outcome in one line for a person at a terminal. The ids stay in the JSON form and with `/verbose`; `/resume` lists
+ * the earlier chats by what was said in them. `done` is what the command did ("New chat").
+ */
+export function plainChatResetLine(done: string, reset: NewChatResetTarget | undefined): string {
+  if (reset === undefined || reset.kind === "reused") return `  ${done}.`;
+  const saved = reset.kind === "in-memory-only" ? " It cannot be saved now; each answer tries again." : "";
+  const earlier = reset.preserved === undefined ? "The earlier one was not saved, so /resume cannot open it." : "The earlier one is kept: /resume";
+  return `  ${done}${reset.kind !== "fresh" && reset.brief !== undefined ? " with your brief" : ""}.${saved} ${earlier}`;
 }
 
 /** The `reset` block added to `/new` and `/clear` JSON receipts. */
@@ -46,15 +58,16 @@ export function chatResetOutcomeJson(
   if (reset === undefined) {
     return {};
   }
-  if (reset.kind === "fresh") {
+  if (reset.kind === "fresh" || reset.kind === "carried") {
     return {
       reset: {
-        mode: "fresh",
+        mode: reset.kind,
         sessionId: reset.sessionId,
-        preservedSessionId: reset.preserved.sessionId,
-        preservedTurns: reset.preserved.turns,
-        preservedTranscript: true,
-        resume: `/resume ${reset.preserved.sessionId}`
+        ...(reset.preserved === undefined
+          ? { preservedTranscript: false }
+          : { preservedSessionId: reset.preserved.sessionId, preservedTurns: reset.preserved.turns, preservedTranscript: true }),
+        ...(reset.kind === "carried" ? { brief: reset.brief } : {}),
+        ...(reset.preserved === undefined ? {} : { resume: `/resume ${reset.preserved.sessionId}` })
       }
     };
   }

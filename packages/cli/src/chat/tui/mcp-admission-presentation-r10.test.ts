@@ -16,6 +16,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 vi.mock("../reusable-login.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../reusable-login.js")>()),
   detectReusableLogins: () => [],
+  detectReusableLoginEntries: () => [],
 }));
 
 const originalEnv = process.env;
@@ -109,11 +110,14 @@ for (const mode of ["latch", "ordinary", "io-error"] as const) {
     let checkpointDone = false;
     let entered = false;
     let heldFile = "";
-    const update = store.update.bind(store);
-    vi.spyOn(store, "update").mockImplementation(async (...args) => {
-      if (!settled || args[1].metadata?.["transcript"] === undefined) return update(...args);
+    const updateFrom = store.updateFrom.bind(store); // only transcript saves use it
+    vi.spyOn(store, "updateFrom").mockImplementation(async (...args) => {
+      if (!settled) return updateFrom(...args);
       checkpointActive = true;
-      try { return await update(...args); } finally { checkpointDone = true; }
+      // The store reads the record only when somebody else wrote it (kept-record.ts), so here somebody did.
+      const records = path.join(storeRoot, "records");
+      for (const name of await fs.readdir(records)) await fs.utimes(path.join(records, name), new Date(), new Date());
+      try { return await updateFrom(...args); } finally { checkpointDone = true; }
     });
     const { readFile: read } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
     const gate = new Promise<void>((resolve) => { releaseIo = resolve; });
@@ -157,9 +161,11 @@ async function submitCommand(view: { stdin: { write: (text: string) => void }; l
   const { COMPOSER_ALT_ENTER_MS } = await import("./terminal-input.js");
   view.stdin.write(command);
   await vi.waitFor(() => expect((view.lastFrame() ?? "").includes(command), "case command draft visible").toBe(true));
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  // Esc is for the menu, which paints a frame after the text; the Enter waits until it is gone (on a busy machine the two are Alt+Enter).
+  const menu = /(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu;
+  await vi.waitFor(() => expect(menu.test(view.lastFrame() ?? ""), "case command menu painted").toBe(true));
   view.stdin.write(String.fromCharCode(27));
-  await vi.waitFor(() => expect(!/run command/i.test(view.lastFrame() ?? ""), "case command menu dismissed").toBe(true));
+  await vi.waitFor(() => expect(!menu.test(view.lastFrame() ?? ""), "case command menu dismissed").toBe(true));
   await new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 10));
   view.stdin.write("\r");
 }
@@ -211,7 +217,8 @@ for (const kind of ["reconnect", "probe"] as const) {
       await submitCommand(view, command);
       await vi.waitFor(() => expect(rejected, "case command refusal reaches real App catch").toBe(true), { timeout: 30_000 });
       const { safeTuiError } = await import("./error-safety.js");
-      const ordinaryText = kind === "reconnect" ? safeTuiError("TUI-MCP-004", "MCP reconnect") : safeTuiError("TUI-MCP-003", "MCP probe");
+      const { screenFailure } = await import("./plain-screen.js");
+      const ordinaryText = screenFailure(kind === "reconnect" ? safeTuiError("TUI-MCP-004", "MCP reconnect") : safeTuiError("TUI-MCP-003", "MCP probe"));
       // Wait for either old or new command response, not for a later ordinary turn.
       const screen = () => (view.lastFrame() ?? "").replace(/\s+/g, " ");
       await vi.waitFor(() => expect(screen().includes(refusalText) || screen().includes(ordinaryText), "case command response rendered").toBe(true));

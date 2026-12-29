@@ -44,9 +44,9 @@ export function createTaskTreeDriveTool(
           description: taskTreeRouteSchemaDescription("advance"),
         },
         nodeId: { type: "string", description: "Optional node id matching the selected route: direct for direct coordinator nodes, elastic/society for society nodes." },
-        maxMembers: { type: "number", description: "Maximum elastic members. Defaults to 6, capped at 8." },
-        maxConcurrent: { type: "number", description: "Maximum concurrent elastic members. Defaults to 3, capped at 6." },
-        depth: { type: "number", description: "Optional delegated-society recursion depth, capped at 4." },
+        maxMembers: { type: "number", description: "How many members the team of one step may have. No limit: ask for as many as the step has parts. When not set, 6." },
+        maxConcurrent: { type: "number", description: AGENTS_AT_ONCE },
+        depth: { type: "number", description: "Optional delegated-society recursion depth, up to delegate_to_society's own limit." },
         roles: {
           type: "array",
           items: { type: "string" },
@@ -57,7 +57,7 @@ export function createTaskTreeDriveTool(
           items: { type: "string" },
           description:
             "Optional delegated-society independent root teams to seed in parallel. " +
-            "Use for isolated or merge-gated branches; capped at 4.",
+            "Use for isolated or merge-gated branches. Every named team runs.",
         },
       },
       additionalProperties: false,
@@ -109,3 +109,4 @@ export function createTaskTreeDriveTool(
     },
   };
 }
+import { AGENTS_AT_ONCE } from "../task-tree-elastic/input.js";

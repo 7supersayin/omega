@@ -170,7 +170,7 @@ describe("A2A same-task continuation refuses providerFileId", () => {
       expect(retry.status).toBe(200);
       await retry.body?.cancel();
       expect(f.posts()).toEqual([expect.objectContaining({ path: "/studio/v1/runs/r1/resume",
-        body: { checkpointId: "cp1", metadata: { workflowResumes: { answer: "Ada" } } } })]);
+        body: { checkpointId: "cp1", metadata: { workflowResumes: { answer: "Ada" }, studioAnswerMessages: expect.any(Object) } } })]);
     });
 
     it("refuses message metadata on a continuation", async () => {
@@ -292,7 +292,7 @@ function slackHarness() {
   });
   const secret = () => randomBytes(32).toString("hex");
   const config = (): SlackChannelConfig => ({
-    deploymentId: "fixture-deployment", entryId: "greet", teamId: "T-fixture", appId: "A-fixture", botUserId: "U-bot",
+    deploymentId: "fixture-deployment", entryId: "greet", teamId: "T-fixture", appId: "A-fixture", botUserId: "U-bot", requireMention: false,
     allowedChannels: ["C-fixture"], allowedUsers: ["U-one", "U-two"], indicators: false,
     signingSecretRef: { env: "FIXTURE_SLACK_SIGNING_SECRET" }, botTokenRef: { env: "FIXTURE_SLACK_BOT_TOKEN" }
   });

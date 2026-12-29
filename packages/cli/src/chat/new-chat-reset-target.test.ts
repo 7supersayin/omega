@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryDurableRunStore, type AgentSpec, type DurableRunStore, type JsonObject, type Message } from "@omega/core";
-import { countTurns, restoreTranscript } from "./session-controls.js";
+import { countTurns, persistTranscript, restoreTranscript } from "./session-controls.js";
 import { freshChatSessionId, resolveNewChatResetTarget } from "./new-chat-reset-target.js";
+import { hasNoRecord, notSavedExitLine, projectWithoutRecord } from "./session-saves.js";
+import { bindLiveChatSession, liveChatSessionRef, switchLiveChatSession } from "./session-switch.js";
 
 const agent: AgentSpec = {
   id: "omega-chat",
@@ -42,6 +44,34 @@ async function turnsIn(store: DurableRunStore, recordId: string): Promise<number
 }
 
 describe("new-chat reset target (OMEGA-QA-044)", () => {
+  it("starts a new session with a reviewed carry brief and keeps the source transcript", async () => {
+    const store = new InMemoryDurableRunStore();
+    const sourceId = await seedSession(store, "source-session", turns(2));
+
+    const target = await resolveNewChatResetTarget({
+      store,
+      agent,
+      projectId: PROJECT,
+      startup: { sessionId: "source-session", recordId: sourceId },
+      live: { sessionId: "source-session", recordId: sourceId },
+      carryBrief: "Goal: finish the migration. Open item: verify rollback."
+    });
+
+    expect(target.kind).toBe("carried");
+    if (target.kind !== "carried") throw new Error("expected a carried session");
+    expect(target.brief).toContain("Goal: finish the migration");
+    expect(await turnsIn(store, sourceId)).toBe(2);
+    const carried = await store.get(target.recordId);
+    expect(carried?.metadata?.startedBy).toBe("new-chat-carry");
+    expect(restoreTranscript(carried!)).toEqual([
+      {
+        role: "user",
+        content: "Goal: finish the migration. Open item: verify rollback.",
+        metadata: { omegaSyntheticTurn: "new-carry" }
+      }
+    ]);
+  });
+
   it("after /fork, never empties the parent — it starts a fresh session and keeps BOTH transcripts", async () => {
     const store = new InMemoryDurableRunStore();
     // The parent is this process's startup record AND holds the conversation the fork came from.
@@ -129,8 +159,58 @@ describe("new-chat reset target (OMEGA-QA-044)", () => {
       live: { sessionId: "chat-a", recordId: "chat-ephemeral-1" }
     });
 
-    expect(target).toEqual({ kind: "in-memory-only", reason: "session_record_unavailable" });
+    expect(target).toEqual({
+      kind: "in-memory-only",
+      reason: "session_record_unavailable",
+      sessionId: expect.stringMatching(/^chat-a-/u),
+      recordId: `chat-ephemeral-${target.sessionId}`
+    });
   });
+
+  it.each([undefined, "Goal: finish the migration."])(
+    "a new chat on a full disk never goes into the record before it, and is saved when there is room (brief: %s)",
+    async (carryBrief) => {
+      const saved = new InMemoryDurableRunStore();
+      const before = await seedSession(saved, "chat-a", turns(2));
+      let full = true;
+      const store = Object.assign(Object.create(saved) as DurableRunStore, {
+        create: async (...args: Parameters<DurableRunStore["create"]>) => {
+          if (full) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+          return saved.create(...args);
+        }
+      });
+      const startup = { sessionId: "chat-a", recordId: before };
+      bindLiveChatSession(store, startup);
+
+      const target = await resolveNewChatResetTarget({
+        store, agent, projectId: PROJECT, startup, live: startup,
+        ...(carryBrief !== undefined ? { carryBrief } : {})
+      });
+      expect(target).toMatchObject({
+        kind: "in-memory-only",
+        preserved: { sessionId: "chat-a", turns: 2 },
+        ...(carryBrief !== undefined ? { brief: carryBrief } : {})
+      });
+      expect(target.sessionId).not.toBe("chat-a");
+      switchLiveChatSession(store, { sessionId: target.sessionId, recordId: target.recordId });
+      expect(projectWithoutRecord(target.recordId)).toBe(PROJECT);
+
+      // The turns arrive with the record id of the start, as they do in a chat.
+      expect(await persistTranscript(store, before, turns(1))).toMatchObject({ saved: false });
+      expect(notSavedExitLine(target.recordId, "resume: x")).toMatch(/^session not saved — .*no space left/u);
+      expect(await turnsIn(store, before)).toBe(2);
+
+      full = false;
+      expect(await persistTranscript(store, before, turns(3))).toMatchObject({ saved: true });
+      const live = liveChatSessionRef(store)!;
+      expect(live.sessionId).toBe(target.sessionId);
+      expect(hasNoRecord(live.recordId)).toBe(false);
+      expect(await turnsIn(store, live.recordId)).toBe(3);
+      expect((await store.get(live.recordId))?.metadata).toMatchObject({ chatSessionId: target.sessionId, projectId: PROJECT });
+      expect(await turnsIn(store, before)).toBe(2);
+      expect(await store.list()).toHaveLength(2);
+    }
+  );
 
   it("derives a bounded, filesystem-safe UUID id that still names the session it came from", () => {
     const at = new Date("2026-09-01T00:00:00.000Z");

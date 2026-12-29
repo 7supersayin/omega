@@ -13,18 +13,28 @@
  * only ever state the route that really carried the text.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../own-programs.js";
 import { clipboardWriteCommands, osc52Sequence } from "./tui/transcript-source.js";
 
 /** How a copy actually landed. `none` means nothing carried it — never report success for this. */
 export type ClipboardDelivery = "clipboard" | "osc52" | "none";
 
+/** Keep a clipboard owner from blocking the TUI's copy path indefinitely. */
+export const CLIPBOARD_WRITE_TIMEOUT_MS = 500;
+
+export function isSshSession(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.SSH_CONNECTION?.length ?? 0) > 0 || (env.SSH_TTY?.length ?? 0) > 0;
+}
+
 export interface ClipboardDeliveryDeps {
   /** Injected so tests never touch a real clipboard. */
   readonly spawn?: typeof spawnSync;
   readonly platform?: NodeJS.Platform;
+  readonly env?: NodeJS.ProcessEnv;
   /** Writes the OSC-52 escape to the terminal. Omitted (or absent TTY) means OSC-52 is unavailable. */
   readonly writeEscape?: (sequence: string) => void;
+  /** Only the clipboard of the terminal, tmux included: no program of this computer is asked (`/copy` in line mode). */
+  readonly terminalOnly?: boolean;
 }
 
 /**
@@ -35,14 +45,28 @@ export interface ClipboardDeliveryDeps {
 export function deliverClipboardText(text: string, deps: ClipboardDeliveryDeps = {}): ClipboardDelivery {
   const spawn = deps.spawn ?? spawnSync;
   const platform = deps.platform ?? process.platform;
-  const sequence = osc52Sequence(text);
-  const escaped = sequence !== undefined && deps.writeEscape !== undefined;
+  const env = deps.env ?? process.env;
+  // In tmux the text goes both ways, for each fails where the other works: tmux hands its buffer on only to a terminal that it
+  // knows to have a clipboard (and before 3.2 to none), and it lets an escape through only with `allow-passthrough on`.
+  const byTmux = (env.TMUX ?? "") !== "" && tmuxTakes(text, spawn, env);
+  const sequence = osc52Sequence(text, { env });
+  const escaped = byTmux || (sequence !== undefined && deps.writeEscape !== undefined);
   if (sequence !== undefined && deps.writeEscape !== undefined) {
     deps.writeEscape(sequence);
   }
+  if (deps.terminalOnly === true || isSshSession(env)) {
+    return escaped ? "osc52" : "none";
+  }
   for (const bridge of clipboardWriteCommands(platform)) {
     try {
-      const run = spawn(bridge.cmd, [...bridge.args], { input: text });
+      // xclip/xsel fork a selection owner that can inherit stdout/stderr. Ignore both pipes so
+      // spawnSync does not wait for that owner, and bound every bridge as a final safety net.
+      const run = spawn(bridge.cmd, [...bridge.args], {
+        input: text,
+        stdio: ["pipe", "ignore", "ignore"],
+        timeout: CLIPBOARD_WRITE_TIMEOUT_MS,
+        windowsHide: true, // a console of its own: the person's keeps its code page
+      });
       if (run.error === undefined && run.status === 0) {
         return "clipboard";
       }
@@ -51,6 +75,15 @@ export function deliverClipboardText(text: string, deps: ClipboardDeliveryDeps =
     }
   }
   return escaped ? "osc52" : "none";
+}
+
+function tmuxTakes(text: string, spawn: typeof spawnSync, env: NodeJS.ProcessEnv): boolean {
+  try {
+    const run = spawn("tmux", ["load-buffer", "-w", "-"], { input: text, stdio: ["pipe", "ignore", "ignore"], timeout: CLIPBOARD_WRITE_TIMEOUT_MS, env });
+    return run.error === undefined && run.status === 0;
+  } catch {
+    return false;
+  }
 }
 
 /** Whether a copy landed at all — the only basis on which a receipt may claim success. */

@@ -2,9 +2,11 @@
 //
 // Structural (tool-call frames and message roles), plus one set check of a user reply's own text. An action is
 //   ENUMERATED when an assistant turn calls the reserved `omega_plan_action` tool naming a mutating tool (`action: "cancel"` withdraws it),
-//   CONFIRMED  when a user turn follows that does not decline or ask a question (a runtime continuation does not count as a user turn),
+//   CONFIRMED  when a user turn follows that does not decline or ask a question (a runtime continuation does not count as a user turn,
+//              nor does a person's answer to another call's approval),
 //   EXECUTED   when that mutating tool is later called and the call is answered by the tool loop.
 // State is recomputed from the message list, so earlier turns passed as `history` count.
+import { approvalFollowUpsOf } from "./approval-follow-up.js";
 import type { JsonObject, Message, ModelToolSchema, ToolCall, ToolDefinition } from "./types.js";
 
 /** Reserved tool the model calls to name an action it proposes to take. It never executes anything. */
@@ -78,6 +80,7 @@ export function pendingConfirmedActions(messages: readonly Message[], isMutating
     if (m.role === "tool" && m.toolCallId !== undefined && m.metadata?.[COMPLETION_AUDIT_DEFERRED_KEY] !== true) answered.add(m.toolCallId);
   }
   const entries: { tool: string; confirmed: boolean }[] = [];
+  const followUps = approvalFollowUpsOf(messages);
   for (const m of messages) {
     if (m.role === "assistant") {
       for (const call of m.toolCalls ?? []) {
@@ -90,7 +93,7 @@ export function pendingConfirmedActions(messages: readonly Message[], isMutating
           if (any >= 0) entries.splice(any, 1);
         }
       }
-    } else if (m.role === "user" && m.metadata?.["runtimeContinuation"] === undefined && !userDeclinesOrAsks(m.content)) {
+    } else if (m.role === "user" && m.metadata?.["runtimeContinuation"] === undefined && !followUps.has(m) && !userDeclinesOrAsks(m.content)) {
       for (const e of entries) e.confirmed = true;
     }
   }
@@ -122,9 +125,9 @@ const CONFIRM_OPENING = /^(?:yes|yeah|yep|yup|sure|ok|okay|confirm(?:ed)?|go ahe
 function userDeclinesOrAsks(content: Message["content"]): boolean {
   const raw = typeof content === "string" ? content
     : content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
-  // Leading quotes, punctuation and symbols are skipped, so a quoted or emoji-led "no" reads as no.
-  const text = raw.toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").replace(/^[^\p{L}\p{N}]+/u, "").trimEnd();
+  // A leading `<recalled-memory>` block (MemoryPolicy.recallPlacement "turn") is dropped; leading quotes, punctuation and symbols are skipped, so a quoted or emoji-led "no" reads as no.
+  const text = raw.replace(/^<recalled-memory>\n[\s\S]*?\n<\/recalled-memory>(?:\n\n| |$)/u, "").toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").replace(/^[^\p{L}\p{N}]+/u, "").trimEnd();
   if (DECLINE_OPENING.test(text) || DECLINE_CANCEL.test(text)) return true;
   // A question ends with "?", possibly followed by more punctuation or symbols ("Why?!", "Why? :)").
-  return /\?[^\p{L}\p{N}]*$/u.test(text) && !CONFIRM_OPENING.test(text);
+  return /\?[^\p{L}\p{N}?]*$/u.test(text) && !CONFIRM_OPENING.test(text);
 }

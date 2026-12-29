@@ -10,6 +10,13 @@ A small support organization on one runtime. A triage agent reads each message a
 omega hub run support-org
 ```
 
+Without the Omega command line, in this folder:
+
+```bash
+npm install
+node main.ts
+```
+
 Scripted models play the three agents. The routing, the refund tool, the approval rule and the conversation file are real code.
 
 It prints:
@@ -31,7 +38,7 @@ refunds issued: INV-2002
 
 ```bash
 export OPENAI_API_KEY=...
-omega hub run support-org --live openai:gpt-4o-mini
+omega hub run support-org --live openai:gpt-6-luna
 ```
 
 Your model plays all three agents. A live run takes its own path; the cap is thirty model calls, billed to your account.

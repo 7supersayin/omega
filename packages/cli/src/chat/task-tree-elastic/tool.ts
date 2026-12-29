@@ -35,11 +35,11 @@ export function createTaskTreeElasticTool(
         },
         maxMembers: {
           type: "number",
-          description: "Maximum elastic members for this node. Defaults to 6, capped at 8.",
+          description: "How many members this node's team may have. No limit: ask for as many as the work has parts. When not set, 6.",
         },
         maxConcurrent: {
           type: "number",
-          description: "Maximum concurrent elastic members for this node. Defaults to 3, capped at 6.",
+          description: AGENTS_AT_ONCE,
         },
       },
       required: ["dispatch"],
@@ -83,3 +83,4 @@ export function createTaskTreeElasticTool(
     },
   };
 }
+import { AGENTS_AT_ONCE } from "./input.js";

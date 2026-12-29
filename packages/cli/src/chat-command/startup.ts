@@ -2,10 +2,7 @@ import {
   createChatActivityIndicator,
   type ChatActivityIndicator,
 } from "../chat/activity-indicator.js";
-import {
-  CHAT_STARTUP_RETRY_EXIT_CODE,
-  runChatStartupRemediationShell,
-} from "../chat/startup-remediation-shell.js";
+import { resolveStartOfChat } from "../chat/reopened-session-route.js";
 import { chatProviderCatalogEntryForBackend } from "../chat/provider-catalog.js";
 import {
   GATEWAY_ENDPOINT_FIX, chatBackendNameForCard, chatStartupFailureExitCode, resolveChatStartupRuntime,
@@ -26,7 +23,7 @@ export type ChatCommandStartupResult =
       readonly kind: "ready";
       readonly startup: Extract<ChatStartupRuntimeResolution, { readonly ok: true }>;
       readonly startupActivity: ChatActivityIndicator;
-      readonly stdin: AsyncIterable<string> | undefined;
+      readonly stdin: AsyncIterable<string> | undefined; /** Set when a person accepted the running local server: the launch with it named. */ readonly args?: readonly string[];
     }
   | {
       readonly kind: "exit";
@@ -114,16 +111,33 @@ export async function resolveChatCommandStartup(
   });
   startupActivity.start();
 
-  const runtimeOptions = { keylessScriptRefusal: true }; // a one-shot or --json launch never answers on the implicit echo; never the TUI
-  let startup = await resolveChatStartupRuntime(args, io, runtimeOptions);
-  let continuation: AsyncIterable<string> | undefined;
+  const onNotice = (line: string): void => {
+    startupActivity.stop();
+    (io.stderr ?? process.stderr).write(`${line}\n`);
+    startupActivity.start();
+  };
+  // keylessScriptRefusal: a one-shot or --json launch never answers on the implicit echo; never the TUI
+  const runtimeOptions = { keylessScriptRefusal: true, ...(startupActivityEnabled && options.oneShot !== true ? { onNotice } : {}) };
+  let startup = await resolveStartOfChat(args, io, runtimeOptions);
+  let continuation: AsyncIterable<string> | undefined, accepted: readonly string[] | undefined;
   while (!startup.ok) {
     startupActivity.stop();
+    if (startup.staysWhereItRan !== undefined) {
+      const text = startup.staysWhereItRan;
+      if (startupJson) writeOut(io, `${JSON.stringify({ ok: false, code: "OMEGA_CHAT_STAYS_WHERE_IT_RAN", error: text })}\n`);
+      (io.stderr ?? process.stderr).write(`${text}\n`);
+      closeStartupInput(continuation);
+      return { kind: "exit", code: 1 };
+    }
     // A script launch with no model fails before any fake echo output; the fix goes to stderr, stdout stays clean.
     const keylessDetail = startup.context.guidance?.detail;
     if (keylessDetail !== undefined && isKeylessFallbackRefusal(keylessDetail)) {
-      (io.stderr ?? process.stderr).write(`${keylessDetail}\n`);
-      return { kind: "exit", code: 1 };
+      const offer = keylessDetail.startsWith("No model is connected") ? await runningLocalServerOffer(io, startupJson) : undefined;
+      (io.stderr ?? process.stderr).write(`${keylessDetail}\n${offer !== undefined ? `${offer.line}\n` : ""}`);
+      if (offer?.answer === undefined || !await personAcceptsLocalServer(io, startupJson, offer)) return { kind: "exit", code: 1 };
+      accepted = [...args, "--backend", offer.answer.backend];
+      startup = await resolveChatStartupRuntime(accepted, io, runtimeOptions);
+      continue;
     }
     // A one-shot launch has no session after a failed start: a human gets the one-shot screen, --json a
     // setupRequired record with what failed and then a record whose next steps are shell commands.
@@ -131,13 +145,14 @@ export async function resolveChatCommandStartup(
       writeOut(
         io,
         startup.context.json
-          ? `${JSON.stringify(oneShotSetupRequiredRecord(startup.context))}\n${JSON.stringify(oneShotStartupFailureRecord(startup.context, startup.actionable, options.prompt ?? ""))}\n`
+          ? `${JSON.stringify(oneShotSetupRequiredRecord(startup.context, io.env ?? process.env))}\n${JSON.stringify(oneShotStartupFailureRecord(startup.context, startup.actionable, options.prompt ?? ""))}\n`
           : formatOneShotStartupFailure(startup.context, startup.actionable),
-      );
+      ); if (!startup.context.json && io.stdout === undefined && process.stdout.isTTY !== true && process.stderr.isTTY === true) process.stderr.write(`omega chat: ${startup.actionable.summary.replace(/[^.!?]$/u, "$&.")} The message was not sent.\n`); // stdout goes into a file, and a person reads stderr
       return { kind: "exit", code: chatStartupFailureExitCode(startup.context) }; // 2 for a backend name it does not know
     }
     const shellIo = continuation === undefined ? io : { ...io, stdin: continuation };
     continuation = undefined; // While the remediation shell runs, it owns the input iterator.
+    const { CHAT_STARTUP_RETRY_EXIT_CODE, runChatStartupRemediationShell } = await import("../chat/startup-remediation-shell.js");
     const remediationCode = await runChatStartupRemediationShell({
       args,
       io: shellIo,
@@ -153,7 +168,7 @@ export async function resolveChatCommandStartup(
     try {
       startupActivity.setLabel("starting omega chat", "loading backend");
       startupActivity.start();
-      startup = await resolveChatStartupRuntime(args, io, runtimeOptions);
+      startup = await resolveStartOfChat(args, io, runtimeOptions);
     } catch (error) {
       // No session will take over the stream if re-resolution throws.
       closeStartupInput(continuation);
@@ -168,7 +183,7 @@ export async function resolveChatCommandStartup(
     if (startupActivityEnabled) writeOut(io, `  ${choiceLine}\n`);
     else (io.stderr ?? process.stderr).write(`omega: ${choiceLine}\n`);
   }
-  return { kind: "ready", startup, startupActivity, stdin: continuation };
+  return { kind: "ready", startup, startupActivity, stdin: continuation, ...(accepted !== undefined ? { args: accepted } : {}) };
 }
 
 function closeStartupInput(stdin: AsyncIterable<string> | undefined): void {
@@ -183,10 +198,13 @@ function closeStartupInput(stdin: AsyncIterable<string> | undefined): void {
  */
 export function oneShotSetupRequiredRecord(
   context: Pick<ChatStartupFailureContext, "backend" | "model" | "projectId" | "workspaceRoot" | "guidance">,
+  env?: NodeJS.ProcessEnv,
 ): { readonly setupRequired: Record<string, unknown> } {
   const guidance = context.guidance, backend = guidance?.backend ?? context.backend;
   // An unknown backend name is shown only as the card shows it: never a key given in its place.
-  const unknown = chatStartupFailureExitCode(context) === 2 ? chatBackendNameForCard(backend, () => backend, (text) => text) : backend;
+  const isUnknown = chatStartupFailureExitCode(context) === 2;
+  const unknown = isUnknown ? chatBackendNameForCard(backend, () => backend, (text) => text, env) : backend;
+  const named = guidance?.model ?? context.model;
   return {
     setupRequired: {
       protocol: "omega-chat-one-shot-setup-required/v0",
@@ -195,10 +213,12 @@ export function oneShotSetupRequiredRecord(
       project: guidance?.project ?? context.projectId,
       workspace: guidance?.workspace ?? context.workspaceRoot,
       backend: unknown,
-      model: unknown !== backend && (guidance?.model ?? context.model) === backend ? unknown : guidance?.model ?? context.model, // a model defaulted to the backend's name
+      model: isUnknown && named === CHAT_MODEL_PLACEHOLDER ? null : unknown !== backend && named === backend ? unknown : named, // null: no model was named; `unknown`: the same text given for both
       ...(guidance?.detail !== undefined ? { detail: unknown === backend ? guidance.detail : `unknown custom provider: ${unknown}` } : {}),
     },
   };
 }
 
 import { isKeylessFallbackRefusal } from "../chat/backend-resolution.js"; // appended so no line above moves
+import { personAcceptsLocalServer, runningLocalServerOffer } from "./local-server-offer.js";
+import { CHAT_MODEL_PLACEHOLDER } from "../chat/provider-catalog-data.js"; // appended so no line above moves

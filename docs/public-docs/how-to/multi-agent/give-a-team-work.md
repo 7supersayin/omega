@@ -131,6 +131,11 @@ Forward the member id, objective, context and cancellation signal from `executeM
 }
 ```
 
+| Setting | What it does |
+| --- | --- |
+| `maxConcurrentSubtasks` | How many members work at the same time: a whole number of at least 1, and 1 unless set. A part that depends on others still waits for them. `limits`, a shared spend budget, a provider's rate limit and a cancel hold as they do one at a time. `namedTeamTools` takes it in `run`. |
+| `limits.maxSubtaskRuns` | Stops the run after this many parts. The run is then `partial`, and `output` names the parts that did not start. Unset, every part the planner makes runs, but a part that [repeats another](../../orchestration/society-options.md#parts-that-repeat-another) runs once. |
+
 ### Run and inspect the result
 
 Read `status` before accepting `output`: non-empty text can accompany `partial` or `failed`.
@@ -144,7 +149,7 @@ Read `status` before accepting `output`: non-empty text can accompany `partial` 
 ```ts
 /** Uses OPENAI_API_KEY; tests replay the provider's responses without making network requests. */
 export async function main() {
-  const provider = createProviderFromModel("openai:gpt-4o-mini");
+  const provider = createProviderFromModel("openai:gpt-6-luna");
   const { options, recorded } = createExample({ planner: provider, members: provider });
   const result = await runNamedTeam("release-team", task, options);
   console.log(`status: ${result.status}`);

@@ -12,6 +12,9 @@
  * controller translates at the seam (see the integration hook in the slice report).
  */
 
+import { ownField, regExpTest } from "../own-fields.js";
+import { type LaneAttention, laneNote } from "./lane-attention.js";
+
 /** The kinds of work surfaced in the process panel. */
 export type ProcessKind = "background-task" | "shell" | "society" | "scheduled" | "mcp";
 
@@ -28,31 +31,29 @@ export type McpLifecycleState = "starting" | "ready" | "degraded" | "restarting"
  */
 export type ProcessStatus = "running" | "done" | "stale" | "failed";
 
+/** The detail of a command that a step of an answer waits for: the step names it, so the rows at the bottom do not. */
+export const COMMAND_OF_A_STEP = "shell tool · this turn";
+
 /** One normalized row in the process panel. */
 export interface RunningProcess {
   readonly id: string;
   readonly kind: ProcessKind;
   readonly label: string;
   readonly status: ProcessStatus;
+  /** The newest redacted output line from a shell job, shown in the process panel/tray. */
+  readonly output?: string;
   /** ISO timestamp the work started, when the source knows it. */
   readonly startedAt?: string;
+  /** And when it ended. */
+  readonly endedAt?: string;
   /** A short one-line detail (e.g. the agent target, the command, the server transport). */
   readonly detail?: string;
-}
-
-/**
- * The panel's key hint for the selected row. `k` cancels a background task, a shell job or a scheduled job;
- * a team turn and an MCP server are stopped elsewhere, so their hint says where instead of offering `k`.
- */
-export function processRowKeyHint(proc: RunningProcess | undefined): string {
-  switch (proc?.kind) {
-    case "society":
-      return "↑/↓ select · esc close, then esc again stops the team";
-    case "mcp":
-      return `↑/↓ select · esc close · /mcp disable ${proc.label} unloads it`;
-    default:
-      return "↑/↓ select · k cancel · esc close";
-  }
+  /** Shared operator-attention state for a background lane, when the seam has it. */
+  readonly attention?: LaneAttention;
+  /** A `!` line that ended without a result, and how ("refused", "declined"). */
+  readonly noResult?: string;
+  /** A command beside the chat that somebody stopped: it did not fail. */
+  readonly stopped?: true; /** A `!` line that the chat waits for: the person can let it run and go on talking. */ readonly holdsChat?: true;
 }
 
 /** A background task as it appears in a snapshot (decoupled from the runtime's `ChatBackgroundTask`). */
@@ -63,17 +64,28 @@ export interface SnapshotBackgroundTask {
   readonly state: string;
   readonly startedAt?: string;
   readonly detail?: string;
+  readonly attention?: LaneAttention;
 }
 
 /** A governed `!cmd` / shell job in a snapshot. */
 export interface SnapshotShellJob {
   readonly id: string;
+  /** Short fallback command name, used when the full command line is unavailable. */
   readonly command: string;
+  /** Redacted command line used to distinguish retained jobs in the process panel. */
+  readonly commandLine?: string;
   /** When omitted, treated as still running. */
   readonly state?: string;
+  /** Exit status for an exited job; zero is a successful completion. */
+  readonly exitCode?: number;
   readonly startedAt?: string;
+  readonly endedAt?: string;
   /** Seam-supplied origin (e.g. "! shell", "shell tool · this turn"); shown as the row's detail. */
   readonly detail?: string;
+  /** Redacted cumulative output; the aggregator keeps only its latest non-empty line for display. */
+  readonly output?: string;
+  /** A `!` line that ended without a result, and how; its `state` is then "failed". */
+  readonly noResult?: string; /** A `!` line that the chat waits for. */ readonly holdsChat?: true;
 }
 
 /** A scheduled / recurring job in a snapshot. */
@@ -91,7 +103,7 @@ export interface SnapshotScheduledJob {
  */
 export interface SnapshotMcpServer {
   readonly name: string;
-  /** Bridge status ("imported" | "unavailable"); omitted means a legacy connected entry. */
+  /** Bridge status ("imported" | "unavailable" | "off", turned off by the person); omitted means a legacy connected entry. */
   readonly status?: string;
   /** Tools currently bridged from this server (shown on running rows when known). */
   readonly toolCount?: number;
@@ -197,6 +209,15 @@ export function processStatusGlyph(status: ProcessStatus): string {
  * is a failure; starting/ready/restarting/degraded are all live processes (still up or being brought
  * back), so they render running — the DETAIL line, not the glyph, carries the degraded/restarting truth.
  */
+/** What Omega itself writes behind the output of a command is for the model: which protected files changed meanwhile. */
+const SAID_BY_OMEGA = /^(?:omega: .{1,400} changed while this command ran, |Omega: this command or another program changed |Omega may miss changes that commands make )/u;
+/** Keep the newest useful shell output visible even when the source retains a cumulative buffer. */
+export function latestProcessOutput(output: string): string {
+  const latest = [...output.split(/\r?\n/u)].reverse().find((line) => line.trim().length > 0 && !regExpTest(SAID_BY_OMEGA, line))?.trim() ?? "";
+  const maxChars = 240;
+  return latest.length > maxChars ? `…${latest.slice(-(maxChars - 1))}` : latest;
+}
+
 export function mcpLifecycleStatus(state: McpLifecycleState): ProcessStatus {
   return state === "dead" ? "failed" : "running";
 }
@@ -236,30 +257,37 @@ export function aggregateProcesses(snapshot: ProcessSnapshot): RunningProcess[] 
   const out: RunningProcess[] = [];
 
   for (const task of snapshot.backgroundTasks ?? []) {
-    const status = normalizeStatus(task.state);
+    // The workflow of a lane that waits for a reply is not over, whatever the lane was saved as.
+    const status = task.attention?.child?.reason === "reply" ? "running" : normalizeStatus(task.state);
     // W2-05 — a stale lane is resumable, and the row says so (the real command: /resume-task <id>).
     const resumeHint = status === "stale" ? `resumable — /resume-task ${task.id}` : undefined;
-    const detail = task.detail !== undefined
-      ? resumeHint !== undefined ? `${task.detail} · ${resumeHint}` : task.detail
-      : resumeHint;
+    const said = [task.detail, laneNote(task.attention), resumeHint].filter((part) => part !== undefined);
+    const detail = said.length > 0 ? said.join(" · ") : undefined;
     out.push({
       id: task.id,
       kind: "background-task",
       label: task.label,
       status,
       ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}),
-      ...(detail !== undefined ? { detail } : {})
+      ...(detail !== undefined ? { detail } : {}),
+      ...(task.attention !== undefined ? { attention: task.attention } : {})
     });
   }
 
   for (const job of snapshot.shellJobs ?? []) {
+    const output = job.output !== undefined ? latestProcessOutput(job.output) : "";
+    const state = job.state === "exited" && job.exitCode === 0 ? "done" : job.state;
     out.push({
       id: job.id,
       kind: "shell",
-      label: job.command,
-      status: normalizeStatus(job.state),
+      label: job.commandLine ?? job.command,
+      status: normalizeStatus(state),
       ...(job.startedAt !== undefined ? { startedAt: job.startedAt } : {}),
-      ...(job.detail !== undefined ? { detail: job.detail } : {})
+      ...(job.endedAt !== undefined ? { endedAt: job.endedAt } : {}),
+      ...(job.detail !== undefined ? { detail: job.detail } : {}),
+      ...(output.length > 0 ? { output } : {}),
+      ...(job.noResult !== undefined ? { noResult: job.noResult } : {}),
+      ...(state === "killed" ? { stopped: true as const } : {}), ...(job.holdsChat === true ? { holdsChat: true as const } : {})
     });
   }
 
@@ -310,7 +338,7 @@ export function aggregateProcesses(snapshot: ProcessSnapshot): RunningProcess[] 
       id: `mcp:${entry.name}`,
       kind: "mcp",
       label: entry.name,
-      status: connected ? "running" : "failed",
+      status: connected ? "running" : ownField(entry, "status") === "off" ? "done" : "failed",
       detail
     });
   }

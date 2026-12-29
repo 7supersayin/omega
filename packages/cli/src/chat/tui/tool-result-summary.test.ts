@@ -1,5 +1,6 @@
+import { statusToolCardDetail } from "../status-tool-card-summary.js";
 import { describe, expect, it } from "vitest";
-import { summarizeToolResult } from "./tool-result-summary.js";
+import { shellTerminationLabel, summarizeToolResult } from "./tool-result-summary.js";
 
 describe("summarizeToolResult", () => {
   it("find/glob → N files (from paths array or count)", () => {
@@ -23,6 +24,13 @@ describe("summarizeToolResult", () => {
     expect(summarizeToolResult("terminal_exec", { exitCode: 0, stdout: "Build complete\nmore" })).toBe("exit 0 · Build complete");
     expect(summarizeToolResult("bash", { exitCode: 1 })).toBe("exit 1");
     expect(summarizeToolResult("terminal_exec", { exitCode: 7, stderr: "failed" }, false)).toBe("exit 7");
+    expect(summarizeToolResult("terminal_exec", { exitCode: 1, signal: "SIGKILL" })).toBe("exit 1 · killed by SIGKILL");
+    // A timed-out command also carries the signal the sandbox stopped it with; the timeout is the cue.
+    expect(summarizeToolResult("terminal_exec", { exitCode: 143, timedOut: true, signal: "SIGTERM" })).toBe("exit 143 · timed out");
+    expect(shellTerminationLabel({ timedOut: true, signal: "SIGKILL" })).toBe("timed out");
+    expect(shellTerminationLabel({ cancelled: true, timedOut: true, signal: "SIGTERM" })).toBe("cancelled");
+    expect(shellTerminationLabel({ signal: "SIGTERM" })).toBe("killed by SIGTERM");
+    expect(summarizeToolResult("shell", { exitCode: 130, cancelled: true })).toBe("exit 130 · cancelled");
     expect(summarizeToolResult("terminal_exec", { exitCode: 0 }, false)).toBe("failed");
   });
 
@@ -35,6 +43,14 @@ describe("summarizeToolResult", () => {
   it("write → wrote <path>", () => {
     expect(summarizeToolResult("file_write", { path: "src/api.ts" })).toBe("wrote src/api.ts");
     expect(summarizeToolResult("write_file", { ok: true })).toBe("written");
+  });
+
+  it("a file tool that reports ok: false → never wrote, written or done", () => {
+    // The content failure check runs before the write family, so the copy carries the tool's reason.
+    expect(summarizeToolResult("file_write", { ok: false, path: "big.txt", error: "Not written: too short" })).toBe("not written · Not written: too short");
+    for (const name of ["edit_file", "file_delete", "file_move"]) {
+      expect(summarizeToolResult(name, { ok: false, path: "big.txt", error: "refused" }), name).toBe("failed · refused");
+    }
   });
 
   it("web_search → N results", () => {
@@ -115,3 +131,42 @@ describe("summarizeToolResult for content-level failures and MCP text", () => {
   });
 });
 
+describe("the card of the forget tool", () => {
+  const text = "The user's boat is called Swift.";
+  it.each([
+    [{ ok: true, forgotten: 1, erased: [text], proof: [{ hash: "", verified: true }], note: "erased + verified absent" }, `erased for good: “${text}”`],
+    [{ ok: false, forgotten: 0, proof: [], reason: "which_memory", closest: [{ id: "m1", text }], note: "NOTHING was erased" }, "nothing erased: it is not clear which memory is meant"],
+    [{ ok: true, forgotten: 0, proof: [], note: "nothing matched" }, "nothing erased: no memory matches"],
+    [{ ok: false, forgotten: 0, proof: [], note: "could not read memory; nothing was forgotten" }, "nothing erased: memory could not be read"],
+    [{ ok: false, forgotten: 0, erased: [], proof: [], failed: [{ id: "m1", reason: "it is no longer stored" }], note: "" }, "not erased: it is no longer stored"],
+    [{ ok: true, forgotten: 1, erased: [text], proof: [{ hash: "", verified: false }], note: "erased, NOT verified absent" }, `erased, not confirmed: “${text}”`],
+    [{ ok: true, forgotten: 2, proof: [], note: "an answer of an older release" }, "erased for good: 2 memories"]
+  ])("says in plain words what happened: %#", (content, line) => {
+    expect(summarizeToolResult("forget", content)).toBe(line);
+    expect(statusToolCardDetail("forget", content)).toBe(line);
+  });
+
+  it("says on the collapsed card how many were erased when others were not, also when the call counts as failed", () => {
+    const partly = { ok: false, forgotten: 1, erased: [text], proof: [{ hash: "", verified: true }], failed: [{ id: "m3", reason: "its text has changed" }], note: "" };
+    expect(summarizeToolResult("forget", partly, false)).toBe("1 erased for good, 1 not erased");
+    expect(summarizeToolResult("forget", { error: "offline" }, false)).toBe("failed");
+  });
+
+  it("says what went with it: copies kept with messages, and earlier requests", () => {
+    const lines = (more: object) => statusToolCardDetail("forget", { ok: true, forgotten: 1, erased: [text], proof: [], note: "", ...more });
+    expect(lines({ copiesErased: 2, earlierRequestsKeptOut: 1 })).toBe([
+      `erased for good: “${text}”`,
+      "2 copies of it that memory had kept are gone, too; the chats keep what was written",
+      "given to no chat from now on: 1 earlier request of yours with it"
+    ].join("\n"));
+    expect(lines({ copiesErased: 1 })).toContain("1 copy of it that memory had kept is gone, too");
+    expect(lines({})).toBe(`erased for good: “${text}”`);
+  });
+
+  it("names every erased memory, every one that was not, and what is still stored", () => {
+    expect(statusToolCardDetail("forget", {
+      ok: false, forgotten: 2, erased: [text, "The boat trailer is in Kiel."], proof: [], failed: [{ id: "m3", reason: "its text has changed" }],
+      stillStored: [{ id: "m4", text }], note: ""
+    })).toBe([`erased for good: “${text}”`, "erased for good: “The boat trailer is in Kiel.”", "not erased: its text has changed", "still stored: 1 other memory says the same"].join("\n"));
+  });
+});

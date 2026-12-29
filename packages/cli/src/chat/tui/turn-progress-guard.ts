@@ -1,3 +1,4 @@
+import { isConversationalTurn } from "../../society/engagement-gate.js";
 import type { ChatCompletionAudit } from "../completion-audit-posture.js";
 import {
   implementationActionClauseCount,
@@ -7,12 +8,17 @@ import {
 import {
   createRedGreenEvidenceTracker,
   isTestExecution,
+  lastFailedTest,
+  mayHoldATestRun,
   WORKSPACE_MUTATION_TOOLS,
   type RedGreenEvidence,
   type RedGreenReproducer,
   type RedGreenVoid,
 } from "./red-green-evidence.js";
 import { contentReportsFailure } from "./tool-result-status.js";
+import { onlyLooks, shownCommand } from "../interactive-verification.js";
+import { workspaceMutation } from "./red-green-mutation.js";
+import { commandText, SHELL_TOOL, shellCommandOnlyLooks } from "./red-green-shell.js";
 
 export {
   implementationActionClauseCount,
@@ -24,11 +30,6 @@ export const IMPLEMENTATION_PROGRESS_NUDGE_AT = 16;
 export const IMPLEMENTATION_PROGRESS_ESCALATE_AT = 28;
 export const IMPLEMENTATION_AUDIT_NUDGE_AT = 8;
 export const IMPLEMENTATION_AUDIT_ESCALATE_AT = 14;
-/**
- * A completion gate withheld at the first edit (a failing reproducer preceded it) is owed once this
- * many non-edit tool results follow that edit without red→green: the rerun is not coming soon.
- */
-export const IMPLEMENTATION_DEFERRED_GATE_AT = 4;
 
 const IMPLEMENTATION_ACTION = /\b(?:add|build|change|create|debug|fix|implement|migrate|modify|patch|refactor|remove|repair|replace|update)\b/i;
 const IMPLEMENTATION_SUBJECT = /\b(?:bug|checkout|class|code|codebase|commit|file|function|issue|method|module|package|repo(?:sitory)?|test)\b/i;
@@ -50,27 +51,17 @@ export interface ImplementationCompletionContinuation {
 /**
  * How much completion auditing a turn gets.
  *
- * - `full` — every gate and the fresh-context critic, as the benchmark and unattended assemblies
- *   have always run them. The default, so a caller that says nothing keeps today's behaviour.
- * - `proportional` — the interactive chat posture. When the turn carries red→green evidence (a
- *   test-like command failed before the first edit and passes after the last one,
- *   red-green-evidence.ts), the audit LOOPS stand down: no completion gate, no verification gate,
- *   and — once the chat skeptic has actually judged the run (omega-runtime.ts) — no critic. That
- *   evidence is a speed heuristic read from command lines, not proof: the skeptic still reviews the
- *   turn's diff once, and where it did not (it abstained, failed or withheld judgement) the critic
- *   runs as it would without the evidence. The posture is `proportional` only where that skeptic
- *   is armed (completion-audit-posture.ts). A turn without it — no reproducer, no passing run after
- *   the last edit, a
- *   request listing several behaviors one reproducer cannot all witness, or a turn that touched the
- *   test, its runner config or its script (red-green-mutation.ts) — is audited in full.
+ * - `full`: every gate and the fresh-context critic, as benchmarks, unattended surfaces and `--lean` run them. The
+ *   default, so a caller that says nothing keeps them.
+ * - `proportional`: the interactive chat whose second model is armed (completion-audit-posture.ts). A change gets ONE
+ *   check: that model looks at the finished work (omega-runtime.ts), whatever the words were: code that changed after "that is
+ *   wrong, it should return 5" is a change too. The critic is owed only after an order to repair something, tested in this
+ *   turn, when that model gave no judgement: its call failed. No gate asks for
+ *   more proof on the way. Only a request with several wishes is reminded of each of them, once, after its first edit:
+ *   that rides on a request that is sent anyway.
  *
- *   For a bug-fix request the completion gate is WITHHELD at the first edit when a failing
- *   reproducer precedes it (its rerun decides), and issued as soon as red→green can no longer be
- *   what settles the turn: the evidence is withdrawn, a post-edit test run fails or is inconclusive,
- *   or {@link IMPLEMENTATION_DEFERRED_GATE_AT} tool results pass without it. A model that answers
- *   straight after its edit, with no rerun at all, sees no gate — its answer meets the fresh-context
- *   critic and the skeptic instead, because it carries no red→green evidence. Any other
- *   implementation request has no critic to fall back on, so its completion gate stays eager.
+ * Red→green evidence (red-green-evidence.ts) decides nothing here but how the second model is asked: once, without a
+ * repair round.
  */
 export type ImplementationCompletionAudit = ChatCompletionAudit;
 
@@ -92,14 +83,12 @@ export interface ImplementationProgressGuard {
     readonly readOnly?: boolean;
   }): ImplementationProgressNotice | undefined;
   /**
-   * The fresh-context critic's instruction, or `undefined` when none is owed. Red→green waives it
-   * only when `review.skepticJudged` says the chat skeptic actually judged the run (a `verified` or
-   * `refuted` receipt); a caller that says nothing gets the critic, as without the evidence.
+   * The fresh-context critic's instruction, or `undefined` when none is owed. It is dear: several requests and cards. So
+   * only the `full` posture has it, never a `proportional` turn, whose one check is the second model's.
    */
-  completionContinuation(
-    answer: string,
-    review?: { readonly skepticJudged?: boolean },
-  ): ImplementationCompletionContinuation | undefined;
+  completionContinuation(answer: string): ImplementationCompletionContinuation | undefined;
+  /** An order to repair something, in a `proportional` turn that tested it and changed code: the second model has to look. */
+  isTestedRepair(): boolean;
   /**
    * The red→green evidence that satisfies this turn's completion audit, or `undefined` when the
    * posture is `full`, the turn is not implementation work, or the evidence does not (or no longer)
@@ -111,14 +100,20 @@ export interface ImplementationProgressGuard {
    * posture — context for the skeptic, never a waiver.
    */
   redGreenReproducer(): RedGreenReproducer | undefined;
+  /** The last test run of a turn that changed a file or was asked for work, when it failed: its command, masked. */
+  failedTest(): string | undefined;
+  /** Something else than a note, a list or a page that was the wish itself was changed: the second model judges the turn. */
+  hasChangedCode(): boolean;
+  /** The person only takes something back ({@link isTakeBack}): no check of any kind, nor a reminder. */
+  takesBack(): boolean;
+  /** How many commands of the turn only looked something up (`wc -l notes.txt`); undefined once anything else than reading ran. */
+  readCommands(): number | undefined;
   /** Workspace keys the turn's recognised writers named, for the skeptic's diff. */
   touchedPaths(): readonly string[];
   snapshot(): {
     readonly enabled: boolean;
     /** The posture in force: `proportional` only when requested AND the request states at most one behavior. */
     readonly completionAudit: ImplementationCompletionAudit;
-    /** The completion gate was withheld at the first edit because a failing reproducer preceded it. */
-    readonly completionGateDeferred: boolean;
     readonly redGreen: boolean;
     /** Why red→green was withdrawn for the rest of the turn (a touched test, config or script). */
     readonly redGreenVoid: RedGreenVoid | undefined;
@@ -138,38 +133,91 @@ export function isImplementationTask(text: string): boolean {
   );
 }
 
+const OF_BEFORE = "the\\s+(?:old|previous|original|earlier)\\s+(?:version|state|code|file|one|way)s?(?=\\s*(?:$|[.,;:!?\\n]|(?:again|back|of|please)\\b))";
+const LAST_CHANGE = "(?:it|that|this|them|these|those|everything|all(?:\\s+of\\s+(?:it|that|them))?|(?:the|that|this|your|my|those|these)(?:\\s+(?:last|latest|previous))?\\s+(?:change|commit|edit|fix)(?:es|s)?)";
+/** The ways to take something back, each at the start of a clause. */
+const TAKE_BACK = new RegExp(`(?:^|[.,;:!?\\n])\\s*(?:(?:please|no|oh|ok|okay|sorry|wait|stop|actually|hmm?|well|just|now|then|can you|could you|would you)\\b[\\s,.:;!-]*)*(?:${[
+  "undo\\b(?!\\s+(?:action|button|command|feature|function|history|key|shortcut|stack|support)\\b)",
+  `(?:revert|roll\\s*back)(?=\\s*(?:$|[.,;:!?\\n]|(?:and|to)\\b|${LAST_CHANGE}\\b))`,
+  `(?:take|put|change|bring)\\s+${LAST_CHANGE}\\s+back\\b`,
+  `go\\s+back(?=\\s*(?:$|[.,;:!?\\n]|to\\s+(?:how|what|before|the\\s+way\\b|${OF_BEFORE})))`,
+  `(?:bring|get|give\\s+me|i\\s+want|put|restore)\\s+(?:back\\s+)?${OF_BEFORE}`,
+  `(?:discard|drop|get\\s+rid\\s+of|remove|throw\\s+away)\\s+(?:(?:that|this|your|the\\s+last|the\\s+latest)\\s+(?:last\\s+)?(?:change|edit)s?|what\\s+you\\s+(?:just\\s+)?(?:added|changed|did|wrote))\\b`,
+].join("|")})`, "iu");
+const FURTHER_WISH = /(?:^|[.,;:!?\n]|\b(?:and|then|but|instead)\b)\s*(?:(?:please|then|just|also|instead)\s+)*(?:add|build|change|create|fix|implement|make|move|refactor|rename|replace|rewrite|try|turn|use|write)\b(?!\s+(?:it|that|this|them|everything)\s+back\b)/iu;
+/** "undo that", "revert it", "take that back", and nothing else: the person wants the state from before, not a proof that it is right. */
+export const isTakeBack = (text: string): boolean => TAKE_BACK.test(text) && !FURTHER_WISH.test(text);
+
+/** Notes, lists and tables: a critic of code has nothing to test in them. */
+const TEXT_FILE = /\.(?:md|mdx|markdown|txt|text|rst|adoc|org|tex|rtf|csv|tsv|ics|vcf|srt|vtt|log)$/iu;
+/** Pages, pictures and data: part of a program where a repair is asked for, else often the wish itself ("make me a birthday page"). */
+const PAGE_OR_DATA_FILE = /\.(?:html?|css|svg|json|xml|ya?ml)$/iu;
+
+/** Whether the words ask for work ("fix it", "write a test"), so that an answer can claim that it is done. */
+const ordersWork = (text: string): boolean => IMPLEMENTATION_ACTION.test(text) || EXPLICIT_CODE_WRITE.test(text);
+
+/** {@link ImplementationProgressGuard.failedTest} for a chat without this guard, read from the turn's results. */
+export function failedTestOfTurn(
+  task: string,
+  results: readonly { readonly name: string; readonly ok: boolean; readonly content?: unknown }[],
+): string | undefined {
+  const isWork = ordersWork(task) || results.some(({ name, ok }) => ok && WORKSPACE_MUTATION_TOOLS.has(name.toLowerCase()));
+  const failed = isWork ? lastFailedTest(results) : undefined;
+  return failed === undefined ? undefined : shownCommand(failed);
+}
+
 export function createImplementationProgressGuard(
   task: string,
   options: ImplementationProgressGuardOptions = {},
 ): ImplementationProgressGuard {
-  const enabled = isImplementationTask(task);
+  // Only among words that read as conversation, which the second model was never asked about: no order loses its check.
+  const takesBack = options.completionAudit === "proportional" && isConversationalTurn(task) && isTakeBack(task);
+  const enabled = isImplementationTask(task) && !takesBack;
   const independentReviewEnabled = /\b(?:bug|fix|issue|regression|repair)\b/iu.test(task);
   const obligations = implementationBehaviorObligations(task);
-  // One reproducer witnesses one behavior. A request that lists several — one obligation per line,
-  // conjoined imperatives ("fix X and add flag Y"), or further behaviors in one clause ("so it
-  // handles unicode and also empty strings") — keeps the row-by-row audit: "baseline-failing
-  // evidence for one row cannot satisfy another".
-  const proportional = options.completionAudit === "proportional"
+  const hasOneCheck = options.completionAudit === "proportional";
+  // One reproducer witnesses one behavior. A request that lists several (one obligation per line, conjoined
+  // imperatives as in "fix X and add flag Y", or further behaviors in one clause as in "so it handles unicode and also
+  // empty strings") is reminded of each, and red→green stands for none of them.
+  const proportional = hasOneCheck
     && obligations.length <= 1
     && implementationActionClauseCount(task) <= 1
     && implementationBehaviorClauseCount(task) <= 1;
   const redGreen = createRedGreenEvidenceTracker(
     options.workspaceRoot !== undefined ? { workspaceRoot: options.workspaceRoot } : {},
   );
+  /** A file was changed, also in a turn whose words do not read as implementation work. */
+  let hasChange = false;
+  let hasChangedCode = false;
+  /** A test failed before the first edit, or passed after it. */
+  let hasTested = false;
+  const isDocument = (path: string): boolean => TEXT_FILE.test(path) || (!independentReviewEnabled && PAGE_OR_DATA_FILE.test(path));
+  let failedTest: string | undefined;
   let mutationObserved = false;
   let completionGateIssued = false;
-  let completionGateDeferred = false;
-  let postEditToolResults = 0;
   let verificationGateIssued = false;
   let completionContinuationIssued = false;
   let completionAuditToolResults = 0;
   let toolResultsWithoutMutation = 0;
+  let readCommands: number | undefined = 0;
   const satisfiedByRedGreen = (): boolean => proportional && redGreen.evidence() !== undefined;
 
   return {
     observe(result) {
       const observation = redGreen.record(result);
-      if (!enabled) return undefined;
+      if (SHELL_TOOL.test(result.name)) {
+        // The recorded command line only: `detail` is display text and can be cut.
+        const looked = result.ok && shellCommandOnlyLooks(commandText({ name: result.name, ok: true, content: result.content }));
+        readCommands = looked && readCommands !== undefined ? readCommands + 1 : undefined;
+      } else if (!onlyLooks(result)) readCommands = undefined;
+      const isMutation = result.ok && !contentReportsFailure(result.content) && WORKSPACE_MUTATION_TOOLS.has(result.name.toLowerCase());
+      if (isMutation) {
+        hasChange = true;
+        const paths = workspaceMutation(result, options.workspaceRoot)?.paths ?? [];
+        hasChangedCode ||= paths.length === 0 || !paths.every(isDocument);
+      }
+      if (observation === "failed") failedTest = commandText({ name: result.name, ok: true, content: result.content });
+      else if (observation === "passed" || mayHoldATestRun(result)) failedTest = undefined;
       if (completionContinuationIssued) {
         completionAuditToolResults += 1;
         if (completionAuditToolResults === IMPLEMENTATION_AUDIT_NUDGE_AT) {
@@ -180,46 +228,19 @@ export function createImplementationProgressGuard(
         }
         return undefined;
       }
+      if (!enabled) return undefined;
       if (mutationObserved) {
-        if (observation !== "mutation") postEditToolResults += 1;
-        if (satisfiedByRedGreen()) return undefined;
-        if (
-          completionGateDeferred &&
-          !completionGateIssued &&
-          (
-            redGreen.voided() !== undefined ||
-            observation === "failed" ||
-            observation === "inconclusive" ||
-            postEditToolResults >= IMPLEMENTATION_DEFERRED_GATE_AT
-          )
-        ) {
-          // Red→green can no longer be what settles this turn soon: the withheld gate is owed now.
-          completionGateIssued = true;
-          return progressNotice(toolResultsWithoutMutation, "completion", obligations);
-        }
-        // A withheld completion gate waited for the reproducer's rerun; only a PASSING test run
-        // that still is not red→green (a different test) falls back to the verification gate.
-        const testCompleted = completionGateDeferred
-          ? observation === "passed"
-          : result.ok && isTestExecution(result.name, result.detail, result.content);
-        if (
-          (completionGateIssued || completionGateDeferred) &&
-          !verificationGateIssued &&
-          testCompleted
-        ) {
-          verificationGateIssued = true;
-          return progressNotice(toolResultsWithoutMutation, "verification", obligations);
-        }
-        return undefined;
-      }
-      if (result.ok && !contentReportsFailure(result.content) && WORKSPACE_MUTATION_TOOLS.has(result.name.toLowerCase())) {
-        mutationObserved = true;
-        if (proportional && independentReviewEnabled && redGreen.hasReproducer() && redGreen.voided() === undefined) {
-          // The pre-edit reproducer the completion gate asks for already exists; its rerun decides.
-          // Only for a bug-fix request: if the rerun never comes, its critic is the fallback.
-          completionGateDeferred = true;
+        hasTested ||= observation === "passed";
+        if (hasOneCheck || verificationGateIssued || !result.ok || !isTestExecution(result.name, result.detail, result.content)) {
           return undefined;
         }
+        verificationGateIssued = true;
+        return progressNotice(toolResultsWithoutMutation, "verification", obligations);
+      }
+      if (isMutation) {
+        mutationObserved = true;
+        hasTested = proportional && redGreen.hasReproducer() && redGreen.voided() === undefined;
+        if (proportional) return undefined;
         completionGateIssued = true;
         return progressNotice(toolResultsWithoutMutation, "completion", obligations);
       }
@@ -232,19 +253,12 @@ export function createImplementationProgressGuard(
       }
       return undefined;
     },
-    completionContinuation(_answer, review) {
-      if (
-        !enabled ||
-        !independentReviewEnabled ||
-        !mutationObserved ||
-        completionContinuationIssued ||
-        // Red→green stands in for the critic only beside a skeptic that looked at the diff.
-        (satisfiedByRedGreen() && review?.skepticJudged === true) ||
-        // A withheld completion gate whose red→green never materialized falls back to the critic.
-        !(verificationGateIssued || completionGateDeferred)
-      ) {
-        return undefined;
-      }
+    isTestedRepair() {
+      return hasOneCheck && independentReviewEnabled && !takesBack && hasTested && hasChangedCode;
+    },
+    completionContinuation(_answer) {
+      const isOwed = independentReviewEnabled && !hasOneCheck && verificationGateIssued;
+      if (!isOwed || completionContinuationIssued) return undefined;
       completionContinuationIssued = true;
       return {
         modelInstruction: [
@@ -254,9 +268,10 @@ export function createImplementationProgressGuard(
           obligationBlock(obligations),
           "Treat the current workspace as an untrusted candidate. Start with its diff against HEAD and the narrow source/tests it changes; do not repeat broad repository orientation.",
           "Build a compact requirement/evidence ledger and audit each row independently. Every row needs a focused regression that distinguishes the untouched baseline from the candidate; baseline-failing evidence for one row cannot satisfy another row, and a production diff that only restates existing behavior is not evidence.",
+          "What the original task says about tests comes first. Leave every test it tells you not to change as it is, and use the existing suite and checks you do not keep as evidence for those rows. A new test it asks for is still required.",
           "General rules require generalized evidence. When inputs admit equivalent or repeated forms, a single concrete example is insufficient: use at least one symbolic or parameterized representative in addition to the literal case. For symbolic/math code, check normalized equivalents, arbitrary periodic or shift parameters, and neighboring assumptions such as positive, nonnegative, and zero. For other domains, use parameterized syntax, state-transition, boundary, and error variants.",
           `Keep this critic bounded: by ${IMPLEMENTATION_AUDIT_NUDGE_AT} completed tool results you must be editing or running the distinguishing regression; after ${IMPLEMENTATION_AUDIT_ESCALATE_AT}, do not start new inspection.`,
-          "Make any missing production/test edits, inspect the final diff against HEAD, and rerun the focused verification. Finish with the corrected result, not a restatement of the prior answer.",
+          "Make any missing production/test edits the original task allows, inspect the final diff against HEAD, and rerun the focused verification. Finish with the corrected result, not a restatement of the prior answer.",
         ].join("\n"),
         visibleReceipt: "Fresh-context completion audit: independently rechecking every requested behavior against baseline-distinguishing evidence.",
       };
@@ -267,6 +282,18 @@ export function createImplementationProgressGuard(
     redGreenReproducer() {
       return redGreen.reproducer();
     },
+    failedTest() {
+      return failedTest !== undefined && (hasChange || ordersWork(task)) ? shownCommand(failedTest) : undefined;
+    },
+    hasChangedCode() {
+      return hasChangedCode && !takesBack;
+    },
+    takesBack() {
+      return takesBack;
+    },
+    readCommands() {
+      return readCommands;
+    },
     touchedPaths() {
       return redGreen.touchedPaths();
     },
@@ -274,7 +301,6 @@ export function createImplementationProgressGuard(
       return {
         enabled,
         completionAudit: proportional ? "proportional" : "full",
-        completionGateDeferred,
         redGreen: satisfiedByRedGreen(),
         redGreenVoid: redGreen.voided(),
         mutationObserved,

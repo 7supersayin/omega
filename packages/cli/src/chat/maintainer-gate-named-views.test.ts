@@ -37,6 +37,7 @@ import { renderCommandPalette } from "./command-palette.js";
 import { answerSetupWizard, manualChatInput } from "./control-input.test-helper.js";
 import { formatRecentEditDiffs } from "./diff-surface.js";
 import { recordDirectoryTrustDecision } from "./directory-trust.js";
+import { rememberLaunch } from "./go-on-command.js";
 import { createLiveTuiController } from "./tui/live-controller.js";
 import { resolveTuiSlash } from "./tui/slash.js";
 import type { ChatTuiController, TuiEventHandlers, TuiMessage } from "./tui/types.js";
@@ -224,6 +225,9 @@ interface LineModeOptions {
  */
 function normalize(text: string): string {
   return text
+    // /handoff names the OMEGA_ settings of the start, and those are this file's own (go-on-command.test.ts reads the sentence).
+    .replace(/\n *Keep OMEGA_[^\n]* set as now\./g, "")
+    .replace(/,"resumeNote":"Keep OMEGA_[^"]* set as now\."/g, "")
     .replace(/No such file or directory: [^"\s]*/g, "No such file or directory: <path>")
     .split(root).join("<root>")
     .replace(/<root>\/s\d+/g, "<session-dir>")
@@ -371,6 +375,7 @@ async function fullScreenView(line: string): Promise<{ text: string; action: str
     onModelOptions: noop,
     onExit: noop
   };
+  rememberLaunch([], {}); // `omega chat` keeps its options for the command that goes on; the line chats above had other ones.
   const controller = createLiveTuiController({
     io: { provider: new CountingProvider(), memory: new InMemoryMemoryStore(), sessionStore: new InMemoryDurableRunStore(), workspace },
     args: ["--model", "fixture", "--no-society-auto"],
@@ -611,8 +616,9 @@ const PINNED_WITH_MAINTAINER: Readonly<Record<string, string>> = {
   "line fresh /verify m1 release": "8649abb5770bcff1ed1dbd5c4497005c0406862a1fe8ef3679b064a521ffdc94 283",
   "line fresh /workflow m1": "452dbc2ac496605415f18f6a3451cddadfdd8067ad4a81bb8d55bf0462f6c801 11564",
   "line fresh /acceptance": "452dbc2ac496605415f18f6a3451cddadfdd8067ad4a81bb8d55bf0462f6c801 11564",
-  "line fresh /first-task": "6a415740ccc31395f392d6b25b47bac80193752461ed49c85f5f201c4b96f56c 3199",
-  "line edited /diff": "520bb6d00663373a141756a77be77a06d508c135873732ad175064bb6963f7ea 566",
+  "line fresh /first-task": "53f09bf5ff488974cf14711663d2c260f5a03d08947e97b6d0c066c8184ae66b 1922",
+  // + the "Focus a file with: /diff <path>" hint line (34 bytes).
+  "line edited /diff": "745b051486120ee51716ff580781b7e5da2aa1132a8fa4e37085dee288f9d591 600",
   "line fresh /setup wizard": "c6136c46588cb468726859ab198f81f14d6bc851f2cce92e3e809fa00ca260a6 5569",
   "tui fresh /help release": "2818c53b91d5885c5fc9112872188be662c55365b702d4422a6526b009c5109a 4976",
   "tui fresh /now --debug": "34d11aa56e091ab64b541b65954c6934712ab89461e58efd36efc2ae80b654d8 4848",
@@ -700,13 +706,18 @@ describe("(a) line mode: without OMEGA_MAINTAINER a view names no maintainer com
     expectPinned(PINNED_WITH_MAINTAINER, `line ${state} ${line}`, listed.text);
   }, 60_000);
 
-  it("the post-turn footer a person reads after a turn names no maintainer command; with the variable it is TUI-B09's", async () => {
+  it("a person reads no footer after a turn; under /verbose it names no maintainer command, and with the variable it is TUI-B09's", async () => {
     const footerOf = (text: string): string | undefined => text.split("\n").map((entry) => entry.trim()).find((entry) => entry.startsWith("Next: /copy"));
+    const verbose: LineModeOptions = { isTty: true, prelude: [...prelude("after-turn"), "/verbose on"] };
     setMaintainer(undefined);
-    const unset = await lineModeView("hello again", "after-turn", { isTty: true });
+    const quiet = await lineModeView("hello again", "after-turn", { isTty: true });
+    expect(quiet.calls, "the turn ran").toBeGreaterThan(0);
+    expect(footerOf(quiet.text)).toBeUndefined();
+    const unset = await lineModeView("hello again", "after-turn", verbose);
     expect(footerOf(unset.text)).toBe("Next: /copy | /last | /now | /diff | /test [command] | /handoff | /actions");
     setMaintainer("1");
-    const listed = await lineModeView("hello again", "after-turn", { isTty: true });
+    expect(footerOf((await lineModeView("hello again", "after-turn", { isTty: true })).text)).toBeUndefined();
+    const listed = await lineModeView("hello again", "after-turn", verbose);
     expect(footerOf(listed.text)).toBe("Next: /copy | /last | /now | /diff | /test [command] | /release checklist | /handoff | /actions");
   }, 60_000);
 });
@@ -928,7 +939,7 @@ const PINNED_JSON_RECORDS: Readonly<Record<string, string>> = {
   "fresh /verify m1 release --json": "8419933b537dd47216fd05d4e55571abdce53ee9e082c1e0bbad3fcaa7e8f972 2988",
   "fresh /workflow m1 --json": "a0769ab7f8f2b0792fa04bcbee7437e84311171e070100c3d139b49a17008f93 27421",
   "fresh /acceptance --json": "a0769ab7f8f2b0792fa04bcbee7437e84311171e070100c3d139b49a17008f93 27421",
-  "fresh /first-task --json": "f40c9de651ee85cca987c283aef6f1ba1f8f0bf696813fbacc3e217244e3f0f1 3320"
+  "fresh /first-task --json": "9f55c1266b1bf9a34dd0477941b18f4b083fc8430743f6cccdf4eb06b066e473 1888"
 };
 
 describe("NOT CHANGED: each view's --json record is byte-identical with and without the variable", () => {

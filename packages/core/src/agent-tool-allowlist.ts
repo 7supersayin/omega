@@ -4,7 +4,6 @@
  * `"tools": "all"` is `toolAccess: "all"`. The app's run methods, workflow agent steps, the eval and
  * simulation runners, `parseAgentSpec` and the runtime read them here. Only `effectiveAgentTools` is exported from the package root.
  */
-import type { OmegaRuntime } from "./runtime.js";
 import type { AgentSpec, JsonObject } from "./types.js";
 
 /**
@@ -14,7 +13,7 @@ import type { AgentSpec, JsonObject } from "./types.js";
  * options are left alone. With other agents, a missing `tools` key is first `[]` ({@link multiAgentRunSpec}).
  */
 export function explicitNoToolsRunOptions(
-  runtime: Pick<OmegaRuntime, "toolForgeEngine">,
+  runtime: { readonly toolForgeEngine?: unknown }, // no type of runtime.ts: the spend ledger loads this module, and tracing loads the ledger
   agent: AgentSpec
 ): { readonly strictToolAllowlist?: true } {
   const listsNoTools = Array.isArray(agent.tools) && agent.tools.length === 0;

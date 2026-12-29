@@ -205,7 +205,8 @@ describe.each(e2eEngines())("S2-GRAPH loops on the map in %s (built omega dev; s
     expect(seen, `the writer's card said: ${trail.join(" → ")}`).toBeDefined();
     expect(seen!.edges[LOOP]).toEqual({ taken: true, running: true });
     expect(seen!.edges["brief-write"]).toEqual({ taken: true, running: false });
-    expect(seen!.animation).toBe("pulse");
+    // Nothing on the map moves: the star beside the run's own line says that something works.
+    expect(seen!.animation).toBe("none");
     await page.screenshot({ path: evidence(`${engine}-04-live-pass-2-1440-light.png`), caret: "initial" });
     await waitCard(page, "final", "done", 30_000);
     expect(await page.locator('[data-testid="node-pass"]').count(), "no pass word once nothing runs").toBe(0);

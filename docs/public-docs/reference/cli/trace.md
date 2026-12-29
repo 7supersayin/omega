@@ -42,7 +42,7 @@ omega trace get <traceId>
 - **Source:** the default file, `defaultTraceFile` in `packages/cli/src/trace-command.ts`; the local or Studio choice, `traceMode` in the same file.
 
 - `list` groups events by trace ID, newest first, with one line per trace: ID, count, first and last timestamps, duration, kinds and an error flag. A trace with [`tool.withdrawn` or `tool.restored`](../events.md#tool-availability-trace-events) and no errors omits `error=false` (`hasError` in `--json`). A trace with an error still shows `error=true`. `--limit` (1 or more) and `--offset` (0 or more) page the list. `--json` prints a `traces` array with `traceId`, `eventCount`, `firstTimestamp`, `lastTimestamp`, `durationMs`, `kinds` and, when applicable, `hasError`.
-- `get <traceId>` prints each event as `id  timestamp  kind`. A `tool.*` event adds the tool's `data.name`, and `tool.finished` adds `ok` or `failed`. A child is indented under its `data.parentId` (or `data.parent_id`). Events come in time order, at most 500 events and 20 levels (`+N more` follows a cut). Credential-shaped text in an id, timestamp, kind or tool name prints as `[redacted]`, masked whole before the field is cut to its column. To follow an `agent.ask.received` event back to its caller, see [Open the asking run from a trace file](#open-the-asking-run-from-a-trace-file). `--json` prints `{ traceId, events, remaining }` with the events as read.
+- `get <traceId>` prints each event as `id  timestamp  kind`. A `tool.*` event adds the tool's `data.name`, and `tool.finished` adds `ok`, `failed`, or `not run, a person answered instead` for a call answered at its approval. A child is indented under its `data.parentId` (or `data.parent_id`). Events come in time order, at most 500 events and 20 levels (`+N more` follows a cut). Credential-shaped text in an id, timestamp, kind or tool name prints as `[redacted]`, masked whole before the field is cut to its column. To follow an `agent.ask.received` event back to its caller, see [Open the asking run from a trace file](#open-the-asking-run-from-a-trace-file). `--json` prints `{ traceId, events, remaining }` with the events as read.
 - `export` writes every event, or the events of `--trace-id`, to standard output or to `--out`. `--out` must be a new file: an existing path fails with `EEXIST`. The formats are `jsonl` (default, one event per line) and `otlp` ([below](#omega-trace-export---format-otlp)). `--format tree` is Studio only.
 
 <!-- verified-by: packages/cli/src/trace-list-command.test.ts -->
@@ -325,7 +325,7 @@ error: --header-file hdr must be readable by its owner only; run: chmod 600 hdr
 
 <details><summary>Source</summary>
 
-The mode check `(info.mode & 0o077) === 0` and its message: `packages/cli/src/trace-ship.ts:183`.
+The mode check `hasPrivateFilePermissions(info.mode)` and its message: `packages/cli/src/trace-ship.ts:184`. The check passes only with no group or other permission bits, `(mode & 0o077) === 0`, and is skipped on Windows: `packages/cli/src/private-file-permissions.ts:2-5`.
 
 </details>
 
@@ -407,7 +407,7 @@ A batch is tried up to 3 times. It is retried on 429, 502, 503 and 504, a networ
 omega trace export --trace-file <path> [--trace-id <id>] --format otlp [--out <new file>]
 ```
 
-`--format otlp` writes one OTLP/JSON request for the trace events, and `omega trace ship` uses the same converter, so the same events give the same bytes (`packages/cli/src/trace-command.ts:616-621`, `packages/cli/src/trace-ship.ts:410`). The request has `service.name` `omega` as its resource attribute and one `omega` scope (`packages/cli/src/trace-command.ts:678-681`).
+`--format otlp` writes one OTLP/JSON request for the trace events, and `omega trace ship` uses the same converter, so the same events give the same bytes (`packages/cli/src/trace-command.ts:616-621`, `packages/cli/src/trace-ship.ts:411`). The request has `service.name` `omega` as its resource attribute and one `omega` scope (`packages/cli/src/trace-command.ts:678-681`).
 
 What a caller reads from it:
 

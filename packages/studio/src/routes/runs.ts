@@ -15,12 +15,13 @@ import { decodePathSegment, drainRequest, parseJsonBody, readBody, studioRunBody
 import { studioReceiptActor, studioRunRecordActor } from "../receipts/receipt-actor.js";
 import { cancelStudioRunWith } from "../runs/cancel.js";
 import { startStudioRunBatch } from "../runs/batch.js";
-import { studioRunFeedback } from "../runs/feedback-store.js";
+import { runFeedbackStore } from "../runs/feedback-store.js";
 import { startStudioRunCommand } from "../runs/run-command.js";
 import { studioTracingProjects } from "../projects/store.js";
 import { cancelRuns } from "../runs/bulk-cancel.js";
 import { cancelAffected, controlAnswer, keepRunControl, readRunControlBody, runScopeRecord, settledCancelRefusal, studioRunControlActorOf } from "../runs/run-control.js";
 import { aggregateRunStats, mapStudioRunTotals, readStudioRunAnalytics, studioRunInstant, workerCapacity } from "../runs/run-stats.js";
+import { runRowSync } from "../runs/run-row.js";
 import { sqliteRunCore } from "../runs/sqlite-run-store.js";
 import { sqliteTransaction } from "../store/sqlite.js";
 import { projectRunAsks } from "../threads/run-ask-inspection.js";
@@ -173,7 +174,7 @@ async function listRuns(context: StudioRouteContext, threadId?: string): Promise
   const offset = listInteger(params, "offset", 0, 0, Number.MAX_SAFE_INTEGER);
   if (threadId !== undefined) { const read = threadOnStore(context.state, threadId); if (read !== undefined) await read; }
   const scope = threadId === undefined ? studioThreadScope(context) : undefined;
-  const withFeedback = feedback === undefined ? undefined : studioRunFeedback(context.state.devStore).runsWith(feedback.key, feedback.value);
+  const withFeedback = feedback === undefined ? undefined : await runFeedbackStore(context.state.devStore).runsWith(feedback.key, feedback.value);
   // An unknown id has no tagged run: an empty page, not 404. The scope applies first (listRunItems), so a tag shows no out-of-scope run.
   // The filter follows the rule that names a run's project: the projects decision (the list's own scope without one) must cover it,
   // and a project it does not cover, or a "none" decision, answers as an unknown id does, however many runs carry its tag.
@@ -244,8 +245,9 @@ async function cancelRun(context: StudioRouteContext): Promise<void> {
   const { action, wait } = parseStudioCancelRequest(context.url.searchParams);
   // An optional { reason } body (run control); a body that is not one is drained and ignored, as before.
   const { reason } = await readRunControlBody(context, "cancelRun", true);
-  const actor = studioRunControlActorOf(context), from = (await readRunView(context.state, runId)).status;
-  const stoppedBy = { stoppedBy: { actor: studioRunRecordActor(studioReceiptActor(context)) } };
+  const actor = studioRunControlActorOf(context), from = (await readRunView(context.state, runId, "public", "row")).status;
+  const by = studioReceiptActor(context);
+  const stoppedBy = { stoppedBy: { actor: studioRunRecordActor(by) }, asker: { by, ...(reason === undefined ? {} : { reason }) } };
   // The answer is the view plus the cancel's run-control record: applied (kept as the run's last control), or noop when it was already cancelled.
   const answer = async (status: 200 | 202, view: StudioRunView) => {
     const applied = from !== "cancelled";
@@ -276,7 +278,7 @@ async function deleteRun(context: StudioRouteContext): Promise<void> {
   await drainRequest(context.req);
   // The delete reads and writes run, link and interrupt rows in one local SQLite transaction; with a run store URL it is one Postgres transaction.
   if (state.devStore.runStoreExternal) return deleteRunOnUrl(context, runId);
-  const external = state.devStore.ownsCoreRecords ? undefined : await readRunView(state, runId);
+  const external = state.devStore.ownsCoreRecords ? undefined : (await readRunView(state, runId, "public", "row")).status;
   // An imported run still has a read-only legacy backing, even when its current origin is local.
   const legacy = await state.reads.legacy?.get(runId);
   const answer = { deleted: runId }, id = createId("receipt");
@@ -286,8 +288,8 @@ async function deleteRun(context: StudioRouteContext): Promise<void> {
       ? state.devStore.sqlite.prepare("SELECT payload_json FROM omega_workflow_runs WHERE id = ?").get(runId) : undefined;
     const record = saved === undefined ? undefined : JSON.parse(String(saved.payload_json)) as WorkflowRunRecord;
     // sync: inside sqliteTransaction; the index read must stay under the same write lock.
-    const indexed = sqliteRunCore(state.devStore.runStore.index, state.devStore.runStore.events).index.get(runId), stored = record ?? legacy;
-    const status = indexed?.status ?? external?.status ?? (stored === undefined ? undefined : runFromRecord(stored).status);
+    const indexed = runRowSync(sqliteRunCore(state.devStore.runStore.index, state.devStore.runStore.events).index, runId), stored = record ?? legacy;
+    const status = indexed?.status ?? external ?? (stored === undefined ? undefined : runFromRecord(stored).status);
     if (status === undefined) throw new StudioProtocolError("not_found", `run ${runId} was not found`, 404);
     if (!["succeeded", "failed", "refused", "cancelled", "interrupted"].includes(status) || state.reads.registry.active.has(runId)) {
       throw new StudioProtocolError("run_not_deletable", "Cancel the run or wait for it to end before deleting it", 409, { status });
@@ -302,15 +304,15 @@ async function deleteRun(context: StudioRouteContext): Promise<void> {
     }
     const link = state.devStore.threads.linkOf(runId) ?? { threadId: null, entryId: null };
     if ((link.threadId !== null && chatStartingOn(state, link.threadId)) || state.devStore.sqlite.prepare(
-      "SELECT json_extract(input_json, '$.input') AS input FROM studio_runs WHERE json_extract(input_json, '$.input.chat.after') = ?"
-    ).all(runId).some(row => studioChatTurnOf(JSON.parse(String(row.input))) !== undefined)) {
+      "SELECT input_json FROM studio_runs WHERE instr(input_json, ?) > 0" // the few that name this run: any other input stays in the database
+    ).all(JSON.stringify(runId)).some(row => studioChatTurnOf((JSON.parse(String(row.input_json)) as { input?: unknown }).input)?.chat.after === runId)) {
       throw new StudioProtocolError("run_not_deletable", "Wait for pending chat sends and delete dependent replies first", 409, { status });
     }
     const changes = state.controls.interrupts.store.withdraw(runId, new Set(), new Date().toISOString());
     // Include terminal withdrawals already synced by the write wrapper, not just those made above.
     const withdrawals = state.devStore.sqlite.prepare(
-      "SELECT seq, interrupt_id, at, row_json FROM studio_interrupt_events WHERE kind = 'interrupt.withdrawn' AND json_extract(row_json, '$.runId') = ?"
-    ).all(runId);
+      "SELECT seq, interrupt_id, at, row_json FROM studio_interrupt_events WHERE kind = 'interrupt.withdrawn' AND instr(row_json, ?) > 0"
+    ).all(JSON.stringify(runId)).filter((event) => (JSON.parse(String(event.row_json)) as { runId?: unknown }).runId === runId);
     state.devStore.deleteRuns([runId], true);
     // Retain original event ids and links; publish only newly created changes after commit.
     for (const event of withdrawals) state.devStore.sqlite.prepare(
@@ -331,7 +333,7 @@ async function deleteRun(context: StudioRouteContext): Promise<void> {
   state.controls.interrupts.publish(changes, () => link);
   state.reads.registry.failures.delete(runId);
   state.reads.registry.touch(runId);
-  state.controls.keys.deliverDeletion(runId);
+  state.controls.keys.deliverDeletion(runId); await endHelpersOfRuns(state, [runId]);
   context.reply.json(200, answer, { [STUDIO_RECEIPT_HEADER]: id });
 }
 
@@ -348,13 +350,13 @@ async function deleteRunOnUrl(context: StudioRouteContext, runId: string): Promi
   const { state } = context;
   const { deletion } = state.devStore.records;
   if (deletion === undefined) throw new StudioProtocolError("storage_unavailable", "this run store cannot delete runs", 501);
-  const external = await readRunView(state, runId);
+  const external = (await readRunView(state, runId, "public", "row")).status;
   // An imported run still has a read-only legacy backing, even when its current origin is local.
   const legacy = await state.reads.legacy?.get(runId);
   const answer = { deleted: runId }, id = createId("receipt");
   const runtime = [...state.executions.values()].find((execution) => Object.hasOwn(execution, "runtime") && execution.runtime !== undefined)?.runtime;
   const { link } = await deletion.deleteRun({ runId, at: new Date().toISOString(), ...(runtime === undefined ? {} : { runtime }), check: (facts) => {
-    const status = facts.run?.status ?? external.status;
+    const status = facts.run?.status ?? external;
     if (!DELETABLE.includes(status) || state.reads.registry.active.has(runId)) {
       throw new StudioProtocolError("run_not_deletable", "Cancel the run or wait for it to end before deleting it", 409, { status });
     }
@@ -380,7 +382,7 @@ async function deleteRunOnUrl(context: StudioRouteContext, runId: string): Promi
   }, answer, context.writeReservation));
   state.reads.registry.failures.delete(runId);
   state.reads.registry.touch(runId);
-  state.controls.keys.deliverDeletion(runId);
+  state.controls.keys.deliverDeletion(runId); await endHelpersOfRuns(state, [runId]);
   context.reply.json(200, answer, { [STUDIO_RECEIPT_HEADER]: id });
 }
 
@@ -495,3 +497,6 @@ export const runsRoutes: readonly StudioRoute[] = [
 export const runSteerRoutes: readonly StudioRoute[] = [
   { method: "POST", path: "/studio/v1/runs/{runId}/steer", group: "api", operationId: "steerRun", handle: steerRunRoute }
 ];
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { endHelpersOfRuns } from "../subagents/running-helpers.js";

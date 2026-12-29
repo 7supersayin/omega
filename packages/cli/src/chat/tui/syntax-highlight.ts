@@ -10,6 +10,8 @@
  * fallback for unknown tags. Losslessness is an invariant: the concatenation of a line's token texts
  * equals the original line, and the number of output lines equals the number of input lines.
  */
+import { partsOfDiff } from "../diff-lines.js";
+import { highlightPage } from "./page-highlight.js";
 
 export type SyntaxKind =
   | "plain"
@@ -41,6 +43,8 @@ export type LanguageId =
   | "shell"
   | "json"
   | "clike"
+  | "page"
+  | "sheet"
   | "diff"
   | "generic";
 
@@ -158,7 +162,7 @@ const GENERIC_KEYWORDS = set(
   "or", "not", "is", "None", "True", "False", "null", "true", "false", "void", "this", "self", "super"
 );
 
-const GRAMMARS: Readonly<Record<Exclude<LanguageId, "diff">, Grammar>> = {
+const GRAMMARS: Readonly<Record<Exclude<LanguageId, "diff" | "page" | "sheet">, Grammar>> = {
   typescript: { lineComments: ["//"], blockComment: ["/*", "*/"], strings: [TEMPLATE, DOUBLE, SINGLE], keywords: new Set([...JS_KEYWORDS, ...TS_ONLY]), builtins: JS_BUILTINS, types: TS_TYPES, capitalizedTypes: true },
   javascript: { lineComments: ["//"], blockComment: ["/*", "*/"], strings: [TEMPLATE, DOUBLE, SINGLE], keywords: JS_KEYWORDS, builtins: JS_BUILTINS, capitalizedTypes: true },
   python: { lineComments: ["#"], strings: [TRIPLE_D, TRIPLE_S, DOUBLE, SINGLE], keywords: PY_KEYWORDS, builtins: PY_BUILTINS, capitalizedTypes: true },
@@ -181,6 +185,8 @@ const ALIASES: Readonly<Record<string, LanguageId>> = {
   json: "json", json5: "json", jsonc: "json",
   c: "clike", h: "clike", cpp: "clike", "c++": "clike", cc: "clike", cxx: "clike", hpp: "clike", hxx: "clike",
   java: "clike", cs: "clike", csharp: "clike", kt: "clike", kotlin: "clike", swift: "clike", scala: "clike", dart: "clike",
+  html: "page", htm: "page", xhtml: "page", xml: "page", svg: "page", vue: "page", svelte: "page",
+  css: "sheet", scss: "sheet", less: "sheet",
   diff: "diff", patch: "diff", udiff: "diff"
 };
 
@@ -193,7 +199,13 @@ export function guessLanguage(tag: string): LanguageId {
   const first = tag.trim().toLowerCase().split(/[\s,]+/)[0] ?? "";
   const key = first.replace(/^\./, "");
   if (key.length === 0) return "generic";
-  return ALIASES[key] ?? "generic";
+  return Object.hasOwn(ALIASES, key) ? ALIASES[key]! : "generic";
+}
+
+/** The language of a file by the end of its name; undefined where it is none that is known, and its words are only words. */
+export function languageOfFile(name: string): LanguageId | undefined {
+  const end = /\.([\w+]+)$/u.exec(name.trim())?.[1]?.toLowerCase();
+  return end !== undefined && Object.hasOwn(ALIASES, end) ? ALIASES[end] : undefined;
 }
 
 // ── Scanner ───────────────────────────────────────────────────────────────
@@ -225,6 +237,10 @@ function classifyWord(word: string, source: string, after: number, g: Grammar): 
   return "plain";
 }
 
+/** What can stand before the name of a program that a shell runs. */
+const COMMAND_BEGINS = /(?:^|\n|[|;&(]|\bsudo|\bthen|\bdo)[ \t]*(?:[$%][ \t]+)?$/u;
+const COMMAND_RE = /[A-Za-z_][A-Za-z0-9_./+-]*/y;
+
 /** Classify a whole diff line (used when the fence tag is `diff`/`patch`). */
 function classifyDiffLine(line: string): SyntaxKind {
   if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") || line.startsWith("diff ") || line.startsWith("index ")) return "diffMeta";
@@ -244,11 +260,16 @@ export function highlightLines(lines: readonly string[], langId: LanguageId): Sy
   let cur: SyntaxToken[] = [];
 
   if (langId === "diff") {
-    for (const line of lines) {
-      out.push(line.length > 0 ? [{ text: line, kind: classifyDiffLine(line) }] : []);
+    const parts = partsOfDiff(lines);
+    for (const [at, line] of lines.entries()) {
+      const kind = parts[at] === "add" ? "diffAdd" : parts[at] === "del" ? "diffDel" : classifyDiffLine(line);
+      out.push(line.length > 0 ? [{ text: line, kind }] : []);
     }
     return out;
   }
+
+  if (langId === "page" || langId === "sheet")
+    return highlightPage(lines, langId === "sheet", (line) => highlightLines([line], "javascript")[0]!);
 
   const g = GRAMMARS[langId];
   const source = lines.join("\n");
@@ -309,7 +330,8 @@ export function highlightLines(lines: readonly string[], langId: LanguageId): Sy
       if (source.startsWith(spec.open, i)) {
         flushPlain();
         const end = scanStringEnd(source, i, spec, n);
-        emit(source.slice(i, end), "string");
+        // The names of a document are what one looks for in it.
+        emit(source.slice(i, end), langId === "json" && /^\s*:/u.test(source.slice(end, end + 40)) ? "type" : "string");
         i = end;
         strHit = true;
         break;
@@ -323,8 +345,20 @@ export function highlightLines(lines: readonly string[], langId: LanguageId): Sy
       const m = NUMBER_RE.exec(source);
       if (m !== null && m.index === i && m[0].length > 0) {
         flushPlain();
-        emit(m[0], "number");
+        emit(m[0], langId === "shell" ? "plain" : "number"); // `localhost:4000` and `-9` are words there
         i += m[0].length;
+        continue;
+      }
+    }
+
+    // The program that a shell runs.
+    if (langId === "shell" && /[A-Za-z_]/.test(ch) && COMMAND_BEGINS.test(source.slice(Math.max(0, i - 40), i))) {
+      COMMAND_RE.lastIndex = i;
+      const name = COMMAND_RE.exec(source)?.[0] ?? "";
+      if (name !== "" && source[i + name.length] !== "=" && !g.keywords.has(name)) {
+        flushPlain();
+        emit(name, "function");
+        i += name.length;
         continue;
       }
     }

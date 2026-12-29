@@ -21,7 +21,7 @@ import {
   resolveGitRoot,
   type DirectoryTrustDecision
 } from "./directory-trust.js";
-import type { TrustDirectoryCommandIo } from "./directory-trust-command.js";
+import type { TrustDirectoryCommandIo } from "./directory-trust-command.js"; import { memoryAfterYes } from "./memory-after-yes.js";
 import {
   buildDirectoryTrustInventory,
   directoryTrustInventoryJson,
@@ -175,7 +175,8 @@ export async function trustDirectoryStatusCommand(args: readonly string[], io: T
     return 2;
   }
   const status = await readDirectoryTrustStatus({ workspaceRoot: target, env: io.env });
-  io.stdout.write(json ? `${JSON.stringify(directoryTrustStatusJson(status))}\n` : formatDirectoryTrustStatus(status, io.columns));
+  const memory = json ? undefined : memoryAfterYes(status.directory, io.env);
+  io.stdout.write(json ? `${JSON.stringify(directoryTrustStatusJson(status))}\n` : `${formatDirectoryTrustStatus(status, io.columns)}${memory === undefined ? "" : `${memory}\n`}`);
   return 0;
 }
 
@@ -187,9 +188,11 @@ export async function trustDirectoryStatusCommand(args: readonly string[], io: T
 export function withDirectoryTrustInventory(io: TrustDirectoryCommandIo, columns?: number): TrustDirectoryCommandIo {
   return {
     ...io,
-    ask: async (question) => {
-      const inventory = await buildDirectoryTrustInventory({ workspaceRoot: resolveDirectoryKey(io.cwd), env: io.env });
+    ask: async (question, providers) => {
+      const inventory = await buildDirectoryTrustInventory({ workspaceRoot: resolveDirectoryKey(io.cwd), env: io.env, ...(providers !== undefined ? { providers } : {}) });
       io.stdout.write(`${directoryTrustInventoryLines(inventory, columns !== undefined ? { width: columns } : {}).join("\n")}\n`);
+      const memory = memoryAfterYes(resolveDirectoryKey(io.cwd), io.env);
+      if (memory !== undefined) io.stdout.write(`${memory}\n`);
       return io.ask(question);
     }
   };

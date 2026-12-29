@@ -1,4 +1,5 @@
 import path from "node:path";
+import { keptInChat } from "./kept-files.js";
 import {
   assertLiveOmegaExecutionCompositionAttestation,
   omegaExecutionCompositionAttestationToJson,
@@ -18,11 +19,15 @@ import {
   persistTranscriptToRecord,
   renderResumeMarker,
   resolveSessionRecord,
+  restoreSessionGoalState,
   restoreSessionTitle,
   restoreModelHistory,
+  adoptSavedTranscript, withKeptSteps,
   restoreChatUsageAccounting,
+  restoreTuiTurnQueue,
   type ChatUsageAccounting
 } from "./session-controls.js";
+import type { PersistedSessionGoalState } from "./goal-checkpoint.js";
 import type { ChatCommandIo, ChatResumeRecord, ChatStartupNoticeRecord } from "./types.js";
 import {
   latestAssistantMessageText,
@@ -32,9 +37,9 @@ import {
 
 export { persistTranscriptToRecord, restoreChatUsageAccounting };
 import { restoreRsiAgentSpec } from "./rsi-session.js";
-import { countTranscriptTurns, summarizedTurnsFields, type TranscriptTurnCount } from "./transcript-turns.js";
+import { countTranscriptTurns, failedTurnsFields, summarizedTurnsFields, type TranscriptTurnCount } from "./transcript-turns.js"; import { typedWords } from "./steer-delivery.js";
 import { createPrefixedIdentifier } from "../identifiers.js";
-import { valueAfter, writeOut } from "./utils.js";
+import { isInteractiveChatIo, writeBesideAnswer } from "./terminal-io.js"; import { valueAfter, writeOut } from "./utils.js";
 
 export const CHAT_EXECUTION_COMPOSITION_ATTESTATION_METADATA_KEY =
   "executionCompositionAttestation" as const;
@@ -93,6 +98,9 @@ export interface ChatSessionRuntime {
   readonly restoredTitle?: string;
   /** Additive cumulative spend restored from the session record, when valid. */
   readonly restoredUsage?: ChatUsageAccounting;
+  /** TUI follow-ups held at shutdown, restored as a visible queue. */
+  readonly restoredTuiTurnQueue?: unknown;
+  readonly restoredGoalState?: PersistedSessionGoalState;
 }
 
 export interface RenderChatSessionStartOptions {
@@ -109,11 +117,13 @@ export interface RenderChatSessionStartOptions {
   readonly durableRunId: string;
   readonly restoredTurns: number;
   /** The full count behind `restoredTurns`; the resume line names `/compact` summaries beside the restored turns. */
-  readonly restoredTurnCount?: TranscriptTurnCount;
+  readonly restoredTurnCount?: TranscriptTurnCount; /** Some saved messages cannot be read (session-controls.ts `unreadMessagesNote`). */ readonly unreadNote?: string | undefined;
   readonly mcpNotes: readonly string[];
   readonly setupConfigured?: boolean;
   /** True only for the implicit keyless echo fallback; the welcome model chip then says "no model yet". */
   readonly keylessFallback?: boolean;
+  /** Set for a person at a terminal: whether anybody has had an answer from this home before (`ChatWelcomeOptions.person`). */
+  readonly person?: "first-start" | "returning";
 }
 
 export async function createChatSessionRuntime(options: ChatSessionRuntimeOptions): Promise<ChatSessionRuntime> {
@@ -121,15 +131,16 @@ export async function createChatSessionRuntime(options: ChatSessionRuntimeOption
   const projectId = resolveProjectId(options.args, options.workspaceRoot);
   const userId = resolveChatUserId(options.args);
   const sessionStore: DurableRunStore = options.io.sessionStore
-    ?? openChatSessionStore(options.args, options.workspaceRoot, options.storeNotify !== undefined ? { notify: options.storeNotify } : {});
+    ?? openChatSessionStore(options.args, options.workspaceRoot, options.storeNotify !== undefined ? { notify: options.storeNotify } : {}, options.io.env ?? process.env);
   const sessionRecord = await resolveSessionRecord(sessionStore, options.agent, sessionId, projectId, userId);
-  const restored = restoreModelHistory(sessionRecord);
-  const history: Message[] = [...restored];
+  const restored = restoreModelHistory(sessionRecord); adoptSavedTranscript(sessionStore, sessionRecord, restored);
+  const history: Message[] = withKeptSteps(sessionStore, sessionRecord, restored);
   const restoredInputHistory = restored
     .filter((message): message is Message & { content: string } => message.role === "user" && typeof message.content === "string")
-    .map((message) => message.content);
+    .map((message) => typedWords(message.content));
   const restoredRsiSpec = options.rsiEnabled ? restoreRsiAgentSpec(sessionRecord, options.agent.id) : undefined;
   const restoredTitle = restoreSessionTitle(sessionRecord);
+  const restoredGoalState = restoreSessionGoalState(sessionRecord);
   const restoredUsage = restoreChatUsageAccounting(sessionRecord);
   const restoredCount = countTranscriptTurns(restored);
 
@@ -146,7 +157,9 @@ export async function createChatSessionRuntime(options: ChatSessionRuntimeOption
     lastAssistantMessage: latestAssistantMessageText(history),
     ...(restoredRsiSpec !== undefined ? { restoredRsiSpec } : {}),
     ...(restoredTitle !== undefined ? { restoredTitle } : {}),
-    ...(restoredUsage !== undefined ? { restoredUsage } : {})
+    ...(restoredUsage !== undefined ? { restoredUsage } : {}),
+    restoredTuiTurnQueue: restoreTuiTurnQueue(sessionRecord),
+    ...(restoredGoalState !== undefined ? { restoredGoalState } : {})
   };
 }
 
@@ -379,14 +392,16 @@ export function renderChatSessionStart(options: RenderChatSessionStartOptions): 
         color: resolveChatColor(options.io),
         ...(options.keylessFallback === true ? { keylessFallback: true } : {}),
         ...(options.requestedModel !== undefined ? { requestedModel: options.requestedModel } : {}),
-        ...(options.io.oneShot === true ? { oneShot: true } : {})
+        ...(options.io.oneShot === true ? { oneShot: true } : {}), ...(isInteractiveChatIo(options.io) ? {} : { script: true }),
+        ...(options.person !== undefined ? { person: options.person } : {})
       })
     );
     for (const note of options.mcpNotes) {
-      writeOut(options.io, `${note}\n`);
-    }
+      writeBesideAnswer(options.io, `${note}\n`);
+    } if (options.unreadNote !== undefined) writeOut(options.io, `  ${options.unreadNote}\n`);
     if (resumedSomething(options)) {
       writeOut(options.io, renderResumeMarker(options.sessionId, resumeTurnCount(options), options.durableRunId));
+      const keptFiles = keptInChat(options.sessionId, options.io.env); if (keptFiles !== undefined) writeOut(options.io, `  ${keptFiles}\n\n`);
     }
     return;
   }
@@ -407,7 +422,7 @@ export function renderChatSessionStart(options: RenderChatSessionStartOptions): 
       resume: true,
       sessionId: options.sessionId,
       restoredTurns: options.restoredTurns,
-      ...summarizedTurnsFields(resumeTurnCount(options)),
+      ...summarizedTurnsFields(resumeTurnCount(options)), ...failedTurnsFields(resumeTurnCount(options)),
       durableRunId: options.durableRunId
     };
     writeOut(options.io, `${JSON.stringify(resumeRecord)}\n`);

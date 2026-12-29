@@ -116,7 +116,7 @@ The model reads the tool's name and description, decides to call it, and the run
 <!-- include: examples/docs/tutorials/support-desk/01-look-up-orders.ts#L36-L46 -->
 ```ts
 export async function main(
-  provider: ModelProvider = createProviderFromModel("openai:gpt-4o-mini") // (1)
+  provider: ModelProvider = createProviderFromModel("openai:gpt-6-luna") // (1)
 ) {
   const question = "Was I charged twice for order A-1042?";
   const result = await runAgent(billingAgent(provider.id), question, { providers: [provider] });
@@ -222,7 +222,7 @@ Pass the policy as `approveTool` on every run. Leave it out and every call to `i
 <!-- include: examples/docs/tutorials/support-desk/02-gate-refunds.ts#L58-L76 -->
 ```ts
 export async function main(
-  provider: ModelProvider = createProviderFromModel("openai:gpt-4o-mini")
+  provider: ModelProvider = createProviderFromModel("openai:gpt-6-luna")
 ) {
   const results = [];
   for (const question of QUESTIONS) {
@@ -265,7 +265,7 @@ A refused call reaches the model as the tool result `{ approval: "rejected", rea
 
 <details><summary>Source</summary>
 
-Arguments are checked against the input schema before approval (`packages/core/src/runtime.ts:7230-7273`). Which annotations need approval: `toolApprovalReason` (`packages/core/src/runtime.ts:11726-11759`). With no handler the decision is a refusal (`packages/core/src/runtime.ts:10965-10981`), and every decision is recorded as a `tool.approval.resolved` trace event (`packages/core/src/runtime.ts:11011-11023`). A refused call's result: `rejectedToolResult` (`packages/core/src/runtime.ts:11842-11863`).
+Arguments are checked against the input schema before approval (`packages/core/src/runtime.ts:7370-7413`). Which annotations need approval: `toolApprovalReason` (`packages/core/src/runtime.ts:11919-11952`). With no handler the decision is a refusal (`packages/core/src/runtime.ts:11159-11175`), and every decision is recorded as a `tool.approval.resolved` trace event (`packages/core/src/runtime.ts:11207-11219`). A refused call's result: `rejectedToolResult` (`packages/core/src/runtime.ts:12036-12060`).
 
 </details>
 
@@ -368,7 +368,7 @@ The test checks what triage was shown: one tool, `omega_handoff`, whose `agent` 
 
 <details><summary>Source</summary>
 
-`omega_handoff` is offered only to an agent with `handoffs`, with the list as its enum (`packages/core/src/runtime.ts:4831-4840`, `packages/core/src/runtime.ts:11190-11231`), and a handoff request ends the run (`packages/core/src/runtime.ts:9126-9140`). The routing loop: the `maxHandoffs` default, the approval refusal, the carried history and input, and `handoffChain` (`packages/core/src/framework.ts:1940-2055`). `tools: []` as a closed list on `app.run` (`packages/core/src/framework.ts:5235-5256`), and a missing list as every tool (`packages/core/src/tools.ts:567-583`).
+`omega_handoff` is offered only to an agent with `handoffs`, with the list as its enum (`packages/core/src/runtime.ts:4891-4900`, `packages/core/src/runtime.ts:11386-11427`), and a handoff request ends the run (`packages/core/src/runtime.ts:9299-9313`). The routing loop: the `maxHandoffs` default, the approval refusal, the carried history and input, and `handoffChain` (`packages/core/src/framework.ts:1940-2055`). `tools: []` as a closed list on `app.run` (`packages/core/src/framework.ts:5235-5256`), and a missing list as every tool (`packages/core/src/tools.ts:567-583`).
 
 </details>
 
@@ -454,7 +454,7 @@ The nine messages are the customer's question, triage's handoff call and its res
 
 <details><summary>Source</summary>
 
-The history goes between the system prompt and the new message (`packages/core/src/runtime.ts:11159-11163`), and the run's `messages` go on its result (`packages/core/src/runtime.ts:9828`). A routed hop builds its history the same way, without the system message (`packages/core/src/framework.ts:2013-2017`, `packages/core/src/framework.ts:2030-2041`, `packages/core/src/framework.ts:5166-5200`).
+The history goes between the system prompt and the new message (`packages/core/src/runtime.ts:11355-11359`), and the run's `messages` go on its result (`packages/core/src/runtime.ts:10006`). A routed hop builds its history the same way, without the system message (`packages/core/src/framework.ts:2013-2017`, `packages/core/src/framework.ts:2030-2041`, `packages/core/src/framework.ts:5166-5200`).
 
 </details>
 
@@ -464,7 +464,7 @@ The gateway puts the desk behind a messaging platform. For each Slack delivery i
 
 <!-- include: examples/docs/tutorials/support-desk/05-slack.ts#L4-L51 -->
 ```ts
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname } from "node:path";
@@ -524,11 +524,14 @@ The options also carry an `onEvent` callback, which the checkpoint uses to see w
 
 [Signed webhooks](../integrations/channels/signed-webhooks.md#platformwebhookentry) explains every field `register` takes. Mount the registry on an HTTP server. Slack signs the exact bytes it sends, so the registry gets the raw body:
 
-<!-- include: examples/docs/tutorials/support-desk/05-slack.ts#L53-L73 -->
+<!-- include: examples/docs/tutorials/support-desk/05-slack.ts#L53-L76 -->
 ```ts
 }
 
 const MAX_BODY_BYTES = 1_000_000;
+
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
 
 export function createSlackServer(registry: GatewayWebhookRegistry) {
   return createServer(async (req, res) => {
@@ -588,7 +591,7 @@ The server listens on `PORT` (default 8080) and keeps conversations in `.omega/s
 
 <details><summary>Source</summary>
 
-The registry's order of checks and its answers: 503 with no secret, 401 for a bad signature, the URL check, then `202 accepted` and the turn in the background (`packages/gateway/src/webhook-registry.ts:229-232`, `packages/gateway/src/webhook-registry.ts:274-330`). The runner denies every sender without `authorize` (`packages/gateway/src/runner.ts:100`), drops a message id it has seen in the chat, and queues turns per session (`packages/gateway/src/runner.ts:148-200`). The Slack signature and its 300-second window (`packages/gateway/src/adapters/slack.ts:24`, `packages/gateway/src/adapters/slack.ts:31-46`).
+The registry's order of checks and its answers: 503 with no secret, 401 for a bad signature, the URL check, then `202 accepted` and the turn in the background (`packages/gateway/src/webhook-registry.ts:234-237`, `packages/gateway/src/webhook-registry.ts:286-343`). The runner denies every sender without `authorize` (`packages/gateway/src/runner.ts:155`), drops a message id it has seen in the chat, and queues turns per session (`packages/gateway/src/runner.ts:264-316`). The Slack signature and its 300-second window (`packages/gateway/src/adapters/slack.ts:24`, `packages/gateway/src/adapters/slack.ts:31-46`).
 
 </details>
 

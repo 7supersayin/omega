@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { AsyncScope } from "./async-scope.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -72,7 +72,7 @@ function input(value: unknown): Omit<StudioStopped, "at"> {
 }
 
 function readSnapshot(file: string): Record<string, unknown> | undefined {
-  try { return fields(JSON.parse(readFileSync(file, "utf8"))); }
+  try { return fields(snapshotJson(readFileSync(file, "utf8"), file)); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
 }
 function writeSnapshot(file: string, value: object): void {
@@ -192,7 +192,7 @@ export class StudioDeploymentStop {
   private readonly backwards = new Set<number>();
   private stopping = false;
   private readonly leases = new Map<() => void, { readonly pending: Promise<void>; revoked: boolean }>();
-  private readonly admission = new AsyncLocalStorage<() => void>();
+  private readonly admission = new AsyncScope<() => void>();
   private writing: Promise<unknown> = Promise.resolve();
   private acceptingWrites = true;
   private readonly observationWork = new Set<Promise<void>>();
@@ -759,14 +759,20 @@ export class StudioDeploymentStop {
     if (lease === undefined || this.leases.get(lease)?.revoked !== false) return;
     return (fn) => this.leases.get(lease)?.revoked === false ? this.admission.run(lease, fn) : this.outsideAdmission(fn);
   }
+  /** Set while a stop waits for admitted requests. */
+  private endDrain: (() => void) | undefined;
   private async drain(): Promise<number> {
     if (this.leases.size === 0) return 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await Promise.race([Promise.all([...this.leases.values()].map((lease) => lease.pending)), new Promise<void>((resolve) => { timer = setTimeout(resolve, 10_000); })]);
-      for (const lease of this.leases.values()) lease.revoked = true;
-      return this.leases.size;
-    } finally { if (timer !== undefined) clearTimeout(timer); }
+      await Promise.race([Promise.all([...this.leases.values()].map((lease) => lease.pending)), new Promise<void>((resolve) => { timer = setTimeout(resolve, 10_000); this.endDrain = resolve; })]);
+      return this.revokeLeases();
+    } finally { this.endDrain = undefined; if (timer !== undefined) clearTimeout(timer); }
+  }
+  /** Requests admitted before start nothing new from now on. Returns how many there are. */
+  private revokeLeases(): number {
+    for (const lease of this.leases.values()) lease.revoked = true;
+    return this.leases.size;
   }
   private async readStopPublication(id: string): Promise<number | undefined> {
     const shared = this.shared;
@@ -815,6 +821,8 @@ export class StudioDeploymentStop {
   async stopWithControl(options: StudioStopInput, call: StudioControlCall = {}): Promise<WithRunControl<StudioStopState>> {
     const requested = input(options);
     this.stopsInProgress++;
+    // It does not wait behind an ordinary stop that waits.
+    if (requested.cancelInFlight) this.endDrain?.();
     this.remember(call);
     if (this.stopped === null) this.stopper = { by: requested.by, ...(call.name === undefined ? {} : { name: call.name }) };
     const action: RunControlAction = requested.cancelInFlight ? "emergency_stop" : "stop";
@@ -850,7 +858,9 @@ export class StudioDeploymentStop {
         return this.answer(action, requested, call, this.stopped.at, { status: "noop" }, false);
       }
       this.stopper = { by: requested.by, ...(call.name === undefined ? {} : { name: call.name }) };
-      const leasesOutstanding = requested.cancelInFlight && this.leases.size === 0 ? 0 : await this.drain();
+      // An emergency stop is saved and cancels first. A caller that waits for its run holds its lease until that run has ended, so
+      // waiting for it here would let the run go on, and its next step begin, after the stop.
+      const leasesOutstanding = requested.cancelInFlight ? this.revokeLeases() : await this.drain();
       const reason = requested.reason ?? (escalating ? this.stopped?.reason : undefined);
       const stopped: StudioStopped = { at: this.clock().toISOString(), by: requested.by, ...(reason === undefined ? {} : { reason }), cancelInFlight: requested.cancelInFlight };
       const ledger = new Map([...this.ledger].filter(([, row]) => !row.settled));
@@ -866,7 +876,8 @@ export class StudioDeploymentStop {
       }
       if (this.publishedVersion !== undefined) this.persist(stopped, this.ledger, owed); // Saved before the cancellations, which can take seconds.
       const counts = stopped.cancelInFlight ? await cancelStoppedStudioRuns(this, stopped.by) : { cancelled: 0, incomplete: 0 };
-      const detail = this.detail("stop", stopped, leasesOutstanding || undefined, counts);
+      const leasesLeft = stopped.cancelInFlight ? await this.drain() : leasesOutstanding;
+      const detail = { ...this.detail("stop", stopped, leasesLeft || undefined, counts), leasesRevoked: leasesOutstanding };
       this.persist(stopped, this.ledger, { ...owed, detail }); this.pendingStopReceipt = { ...owed, detail };
       await this.settleStopReceipt();
       return this.answer(action, { ...requested, ...(reason === undefined ? {} : { reason }) }, call, stopped.at, applied(counts.affected), true);
@@ -1271,4 +1282,12 @@ function applied(affected: readonly RunControlAffected[] | undefined): RunContro
 function staleResume(current: number): StudioProtocolError {
   return new StudioProtocolError("invalid_request", "A newer stop was written by another runtime; read the deployment state and resume again", 409,
     { refusal: runControlRefusal("RUNCTL_VERSION_STALE", `Another runtime wrote a newer stop (version ${current}); read GET /studio/v1/deployment/stop and resume again.`), version: current });
+}
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { jsonParseReason } from "./project/parse-error.js";
+
+function snapshotJson(text: string, file: string): unknown {
+  try { return JSON.parse(text) as unknown; }
+  catch (error) { throw new SyntaxError(`${basename(file)} cannot be read: ${jsonParseReason(error, text)}`); }
 }

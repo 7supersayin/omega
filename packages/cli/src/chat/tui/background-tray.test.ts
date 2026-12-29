@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunningProcess } from "../process-registry.js";
-import {
-  ACTIVITY_SHOW_AFTER_MS,
-  EMPTY_TRAY,
-  TRAY_LINGER_MS,
-  advanceTray,
-  createBackgroundActivity,
-  expireTray,
-  trayEntriesFromProcesses,
-  trayView,
-  type TrayEntry,
-} from "./background-tray.js";
+import { ACTIVITY_SHOW_AFTER_MS, EMPTY_TRAY, TRAY_LINGER_MS, advanceTray, besideTheAnswer, createBackgroundActivity, expireTray, trayEntriesFromProcesses, trayView, type TrayEntry } from "./background-tray.js";
 
 const T0 = 1_700_000_000_000;
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -26,6 +16,26 @@ const lane = (
   startedAt: iso(T0),
   detail: "researcher",
   ...over,
+});
+
+describe("besideTheAnswer", () => {
+  const shell = (id: string, label: string) => ({ id: `shell:${id}`, kind: "shell", label, since: T0, status: "running" }) as const;
+
+  it("leaves out the command that the answer waits for, under each of its names", () => {
+    const entries = [shell("job_1", "npm run dev"), shell("tool-7", "npm test"), shell("pid-9", "bash -lc cd shop && npm test -- 'login page'"), shell("pid-10", "node watch.mjs"), shell("qs-1", "npm test")];
+    expect(besideTheAnswer(entries, ['cd shop && npm test -- "login page"']).map(({ id }) => id)).toEqual(["shell:job_1", "shell:pid-10", "shell:qs-1"]);
+  });
+
+  it("names what a command left behind once the command is over", () => {
+    expect(besideTheAnswer([shell("pid-9", "npm run dev")], [])).toHaveLength(1);
+    expect(besideTheAnswer([shell("pid-9", "npm run dev")], [""])).toHaveLength(1);
+  });
+
+  it("does not say that a command ended which is only listed under its other name", () => {
+    const both = advanceTray(EMPTY_TRAY, [shell("pid-9", "npm run dev"), shell("job_1", "npm run dev")], T0);
+    const one = advanceTray(both, [shell("job_1", "npm run dev")], T0 + 3_000);
+    expect(one.entries.map(({ id, status }) => [id, status])).toEqual([["shell:job_1", "running"]]);
+  });
 });
 
 describe("trayEntriesFromProcesses", () => {
@@ -120,6 +130,12 @@ describe("advanceTray", () => {
       since: T0,
       status: "running",
     };
+    const line = trayEntriesFromProcesses(
+      [{ id: "pid-9", kind: "shell", label: "sleep 100", status: "running", detail: "! shell" }],
+      T0,
+    );
+    // The chat shows how a `!` line ended, also when it was stopped: no tick and no time here.
+    expect(advanceTray({ entries: line }, [], T0 + 3_000).entries).toEqual([]);
     const gone = advanceTray({ entries: [shell] }, [], T0 + 3_000);
     expect(gone.entries).toEqual([{ ...shell, status: "done", endedAt: T0 + 3_000 }]);
     expect(
@@ -209,6 +225,24 @@ describe("trayView", () => {
   });
 });
 
+describe("persistent lane attention", () => {
+  it("keeps needs-you and review counts after finished rows leave the tray", () => {
+    const observed = trayEntriesFromProcesses([
+      {
+        ...lane("done"),
+        attention: { state: "ready-to-review", needsYou: false, readyToReview: true, priority: 1 },
+      },
+      {
+        ...lane("running", { id: "bg-2" }),
+        attention: { state: "needs-you", needsYou: true, readyToReview: false, priority: 0 },
+      },
+    ], T0);
+    const state = advanceTray(EMPTY_TRAY, observed, T0);
+    expect(state.attention).toEqual({ needsYou: 1, readyToReview: 1 });
+    expect(trayView({ entries: [], ...(state.attention !== undefined ? { attention: state.attention } : {}) }, T0, 80).attention).toBe("1 needs you · 1 ready to review");
+  });
+});
+
 describe("createBackgroundActivity", () => {
   it("passes the promise through and records start and finish", async () => {
     let now = T0;
@@ -280,5 +314,21 @@ describe("createBackgroundActivity", () => {
       T0 + 200,
     );
     expect(seen.entries).toEqual([]);
+  });
+
+  it("a lane says beside its name that it needs a reply, is silent, or why it ended", () => {
+    const state = (attention: NonNullable<RunningProcess["attention"]>, status: RunningProcess["status"] = "running") => {
+      const seen = advanceTray(EMPTY_TRAY, trayEntriesFromProcesses([lane("running")], T0), T0);
+      return trayView(advanceTray(seen, trayEntriesFromProcesses([lane(status, { attention })], T0 + 1_000), T0 + 1_000), T0 + 1_000, 100);
+    };
+    const attention = { state: "needs-you", needsYou: true, readyToReview: false, priority: 0 } as const;
+    const reply = state({ ...attention, child: { state: "needs you", reason: "reply" } });
+    expect(reply.rows[0]?.text).toBe("research the auth flow — needs your reply");
+    expect(reply.attention).toBe("1 needs you");
+    const work = { state: "working", needsYou: false, readyToReview: false, priority: 4 } as const;
+    expect(state({ ...work, child: { state: "working" }, stalled: { for: 90_000, words: "waits for the model, 1m 30s" } }).rows[0])
+      .toMatchObject({ text: "research the auth flow — stalled: waits for the model, 1m 30s", tone: "stale" });
+    const failed = { state: "failed", needsYou: false, readyToReview: false, priority: 2 } as const;
+    expect(state({ ...failed, child: { state: "failed", reason: "timed_out" } }, "failed").rows[0]?.text).toBe("research the auth flow — timed out");
   });
 });

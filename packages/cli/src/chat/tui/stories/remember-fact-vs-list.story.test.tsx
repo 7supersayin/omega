@@ -9,6 +9,7 @@ import { ChatApp } from "../App.js";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
 import { resolveTuiSlash, routeChatSubmit, type TuiSubmitHandlers } from "../slash.js";
 import { createMockTuiController } from "../mock-controller.js";
+import { MemoryFileHeldError } from "../../../memory-file-problem.js";
 import { STORY_STATUS, submitSlashLine } from "./story-helpers.js";
 
 const { render, cleanup } = createTrackedInkRenderer();
@@ -37,7 +38,7 @@ function spyHandlers(): TuiSubmitHandlers & { calls: Record<string, unknown[]> }
     workflowMode: mk("workflowMode") as (m?: "auto" | "direct" | "organism" | "society" | "elastic") => void,
     societyMode: mk("societyMode") as (m: "toggle" | "on" | "off" | "auto" | "elastic") => void,
     talk: mk("talk") as (t?: string) => void,
-    processes: mk("processes"),
+    team: mk("team") as (job?: string) => void, processes: mk("processes"),
     memory: mk("memory"),
     memorySearch: mk("memorySearch") as (q?: string) => void,
     remember: mk("remember") as (f: string) => void,
@@ -109,10 +110,10 @@ describe("story: /remember fact vs bare list (ChatApp)", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={controller} initialStatus={STORY_STATUS} columns={110} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
 
     await submitSlashLine(stdin, lastFrame, "/remember I prefer ISO-8601 dates");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("remembered:"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ Saved for this project: I prefer ISO-8601 dates."));
     expect(lastFrame() ?? "").toContain("I prefer ISO-8601 dates");
     expect(facts).toEqual(["I prefer ISO-8601 dates"]);
 
@@ -137,7 +138,7 @@ describe("story: /remember fact vs bare list (ChatApp)", () => {
     const { lastFrame, stdin } = render(
       <ChatApp controller={controller} initialStatus={STORY_STATUS} columns={110} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/memory");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("always use pnpm"));
     expect(lastFrame() ?? "").toContain("I prefer ISO dates");
@@ -146,12 +147,32 @@ describe("story: /remember fact vs bare list (ChatApp)", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("1 match"));
   });
 
+  it("while the memory file is held, /remember and /forget say why and do not ask to try again", async () => {
+    const held = new MemoryFileHeldError("trusted");
+    const controller = {
+      ...createMockTuiController({ schedule: (fn) => { fn(); } }),
+      rememberUserFact: async (fact: string) => ({ ok: false as const, content: fact, reason: held.message }),
+      previewForgetUserFact: () => Promise.reject(held),
+      forgetUserFact: () => Promise.reject(held)
+    };
+    const { frames, lastFrame, stdin } = render(
+      <ChatApp controller={controller} initialStatus={STORY_STATUS} columns={110} />
+    );
+    const answers = () => frames.join("").split("held until the folder is trusted").length - 1;
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    for (const line of ["/remember I prefer ISO-8601 dates", "/forget dates", "/forget dates --yes"]) {
+      const before = answers();
+      await submitSlashLine(stdin, lastFrame, line);
+      await vi.waitFor(() => expect(answers(), line).toBeGreaterThan(before));
+    }
+    expect(frames.join("")).not.toMatch(/please try again|could not read memory/u);
+  });
   it("without memory hooks, both forms say memory isn't available — they do not silent-drop", async () => {
     const controller = createMockTuiController({ schedule: (fn) => { fn(); } });
     const { lastFrame, stdin } = render(
       <ChatApp controller={controller} initialStatus={STORY_STATUS} columns={110} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
 
     await submitSlashLine(stdin, lastFrame, "/remember I prefer ISO-8601 dates");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("memory isn't available"));

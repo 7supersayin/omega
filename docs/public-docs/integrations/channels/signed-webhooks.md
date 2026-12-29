@@ -25,7 +25,7 @@ Put an agent behind an HTTP endpoint that answers only requests signed with a sh
 | Reply in the HTTP response | yes | The generic `echo` platform, or any platform with no adapter |
 | Reply through a platform API instead | yes | Register an `adapter`; the webhook answers 202 `accepted` at once and the turn runs in the background (a crash before it ends loses the message) |
 | Custom signature schemes and handshakes | yes | `verify`, `intercept` and `verifyChallenge` per platform |
-| Timestamp or replay window | yes, on for `echo` (300 s), opt-in elsewhere | `replayWindowSec` on an entry; a stamp more than the window from the receiver's current time, in either direction, is refused. Inside the window only the runner's in-memory message-id dedupe refuses a repeat; a non-echo platform without a window relies on that dedupe alone |
+| Timestamp or replay window | yes, on for `echo` (300 s), opt-in elsewhere | `replayWindowSec` on an entry; a stamp more than the window from the receiver's current time, in either direction, is refused. Inside the window only the runner's message-id dedupe refuses a repeat, after a restart only with a [`dedupeStore`](gateway.md#gatewayrunneroptions); a non-echo platform without a window relies on that dedupe alone |
 | An HTTP server | no | You mount the registry on your own server |
 
 - **Import:** `import { createGatewayWebhookRegistry } from "@omega/gateway"`.
@@ -36,7 +36,7 @@ Put an agent behind an HTTP endpoint that answers only requests signed with a sh
 
 <details><summary>Source</summary>
 
-The header and the default check are `packages/gateway/src/signature.ts:11` and `packages/gateway/src/webhook-registry.ts:117-119`; the HMAC helpers are `packages/gateway/src/signature.ts:29-76`.
+The header and the default check are `packages/gateway/src/signature.ts:11` and `packages/gateway/src/webhook-registry.ts:118-120`; the HMAC helpers are `packages/gateway/src/signature.ts:29-76`.
 
 </details>
 
@@ -70,8 +70,9 @@ The caller sends the two headers `signTimestampedRequest(secret, body)` builds: 
 
 The server: any HTTP framework works, as long as it hands the registry the body exactly as it arrived.
 
-<!-- include: examples/docs/integrations/channels/signed-webhook.ts#L3-L48 -->
+<!-- include: examples/docs/integrations/channels/signed-webhook.ts#L3-L52 -->
 ```ts
+import { EventEmitter } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
@@ -85,6 +86,9 @@ import {
 import { createSupportBrain } from "./support-desk.ts";
 
 const MAX_BODY_BYTES = 64 * 1024;
+
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
 
 export function createWebhookServer(registry: GatewayWebhookRegistry): Server {
   return createServer(async (req, res) => {
@@ -127,7 +131,7 @@ export async function main(secret = "replace-with-a-long-random-secret") {
 
 A caller signs a fresh timestamp and the exact string it sends:
 
-<!-- include: examples/docs/integrations/channels/signed-webhook.ts#L50-L67 -->
+<!-- include: examples/docs/integrations/channels/signed-webhook.ts#L54-L71 -->
 ```ts
   const post = async (label: string, body: string, signed: Record<string, string> = {}) => {
     const headers: Record<string, string> = { "content-type": "application/json" };
@@ -164,7 +168,7 @@ stranger  200 {"ok":false,"status":"denied","sessionKey":"echo:dm:c-9"}
 malformed 400 {"ok":false,"reason":"invalid_body"}
 ```
 
-Only the first request reaches the agent. The repeat of the same message id answers `duplicate`, a request with no signature or a changed body answers 401, a sender the runner does not admit gets `denied`, and a body without `chatId` and `text` answers 400. `replayed` is the runner's in-memory dedupe at work, not the timestamp: a body with no string `messageId` would run again inside the window.
+Only the first request reaches the agent. The repeat of the same message id answers `duplicate`, a request with no signature or a changed body answers 401, a sender the runner does not admit gets `denied`, and a body without `chatId` and `text` answers 400. `replayed` is the runner's in-memory dedupe at work, not the timestamp: a body with no string `messageId` would run again inside the window. It forgets when the process ends: give the runner `dedupeStore: createFsGatewayDedupeStore(process.env, { scope: "echo" })`, from `@omega/gateway`, and the same request is a `duplicate` after a restart too.
 
 > [!NOTE]
 > Tested in CI against fixture responses; CI does not call the model vendor.
@@ -190,6 +194,7 @@ The runner's result reaches the response only with no adapter, or with `ackFirst
 | --- | --- | --- |
 | `ok` | 200 `{ ok: true, status: "ok", sessionKey, reply }` | 202 `{ ok: true, status: "delivered", sessionKey }`, or 202 `{ ok: false, status: "send_failed", sessionKey, error }` when the platform refused the reply |
 | `duplicate` | 200 `{ ok: true, status: "duplicate", sessionKey }` | the same |
+| `duplicate`, `running: true` (with a `dedupeStore`, another process is answering) | 503 `{ ok: false, reason: "running" }`, so the platform retries | the same |
 | `denied`, no reply | 200 `{ ok: false, status: "denied", sessionKey }` | 202 `{ ok: false, status: "denied", sessionKey }` |
 | `denied` with a gate reply | 200 `{ ok: false, status: "denied", sessionKey, reply }` | 202 `denied`; the reply goes out through the adapter |
 | `challenge` | 200 `{ ok: true, status: "challenge", sessionKey, reply }` | 202 `delivered`; the code goes out through the adapter |
@@ -208,7 +213,7 @@ A refusal is a status, not an exception. What does reject `handle` is an excepti
 
 <details><summary>Source</summary>
 
-`handle` is `packages/gateway/src/webhook-registry.ts:274-329` and `handleChallenge` is `packages/gateway/src/webhook-registry.ts:331-345`. The errors that reject `handle` are listed at `packages/gateway/src/webhook-registry.ts:14-16`.
+`handle` is `packages/gateway/src/webhook-registry.ts:286-342` and `handleChallenge` is `packages/gateway/src/webhook-registry.ts:344-358`. The errors that reject `handle` are listed at `packages/gateway/src/webhook-registry.ts:14-16`.
 
 </details>
 
@@ -304,7 +309,7 @@ A body that is not JSON, or has no `chatId` or `text`, throws, and the registry 
 | `onDeliveryError` | `(error, context) => …` | No | — | Receives a background (`ackFirst`) delivery that threw or that the platform refused (`send_failed`), since no HTTP response is left to carry it. Default: one `console.error` line with the platform and the error message (never the message text), so a dropped message is never silent. A throw from it is ignored. |
 | `maxInFlight` | `number` | No | `256` | The most background (`ackFirst`) deliveries in flight at once. At the cap a new adapter delivery is answered `503 { ok: false, reason: "overloaded" }` and starts no turn, so the platform retries it later. Without this the early 202 would remove the open request that used to limit concurrency. A whole batch counts as one. Must be a positive integer. Default `DEFAULT_MAX_IN_FLIGHT`. |
 | `now` | `() => number` | No | `Date.now` | Clock for `replayWindowSec`, in epoch milliseconds (default `Date.now`). |
-| `retry` | `SendRetryOptions` | No | — | Optional bounded retry policy applied to background (`ackFirst`) outbound sends. |
+| `retry` | `SendRetryOptions` | No | — | How a background (`ackFirst`) send that fails is tried again. Default: three attempts in all. |
 | `dlq` | `WebhookDeadLetterQueue` | No | — | Optional Dead-Letter Queue capturing background (`ackFirst`) deliveries that fail after retries. |
 | `replayGuard` | `WebhookReplayGuard` | No | — | Optional ingress replay guard refusing duplicate signed deliveries before decode/background launch. |
 | `deliveryIdHeader` | `string` | No | `x-omega-delivery-id` | Optional request header carrying an explicit provider delivery id for `replayGuard` (default `x-omega-delivery-id`). |
@@ -459,7 +464,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`decodeEchoBody` sets `platform` to `echo` (`packages/gateway/src/adapters/echo.ts:16`, `packages/gateway/src/adapters/echo.ts:42-44`). The session key starts with the platform (`packages/gateway/src/session-key.ts:26-27`), and so does the dedupe key (`packages/gateway/src/runner.ts:148-149`). A pairing gate allows every platform in `allowPlatforms`, none by default, without pairing (`packages/gateway/src/gate.ts:77-88`).
+`decodeEchoBody` sets `platform` to `echo` (`packages/gateway/src/adapters/echo.ts:16`, `packages/gateway/src/adapters/echo.ts:42-44`). The session key starts with the platform (`packages/gateway/src/session-key.ts:26-27`), and so does the dedupe key (`packages/gateway/src/runner.ts:264-265`). A pairing gate allows every platform in `allowPlatforms`, none by default, without pairing (`packages/gateway/src/gate.ts:77-88`).
 
 </details>
 
@@ -672,7 +677,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The entry and request types are `packages/gateway/src/webhook-registry.ts:33-95`. `register` validates `replayWindowSec` and replaces by name (`packages/gateway/src/webhook-registry.ts:261-267`). The adapter branch is `packages/gateway/src/webhook-registry.ts:226-246`.
+The entry and request types are `packages/gateway/src/webhook-registry.ts:34-96`. `register` validates `replayWindowSec` and replaces by name (`packages/gateway/src/webhook-registry.ts:266-272`). The adapter branch is `packages/gateway/src/webhook-registry.ts:231-251`.
 
 </details>
 
@@ -681,7 +686,7 @@ The entry and request types are `packages/gateway/src/webhook-registry.ts:33-95`
 > [!WARNING]
 > **Limits.**
 > - With `replayWindowSec: 0`, `echo` signs only the body, with no timestamp: for a demo, not in production. A captured request is then refused only while the runner remembers its message id, and a body with no string `messageId` is not refused as a repeat.
-> - With the default window, a request more than 300 seconds from the receiver's clock, past or future, is refused, so clocks must agree. Inside the window only the in-memory message-id dedupe refuses a repeat. After it, a captured request cannot be replayed.
+> - With the default window, a request more than 300 seconds from the receiver's clock, past or future, is refused, so clocks must agree. Inside the window only the message-id dedupe refuses a repeat, and after a restart only with `dedupeStore: createFsGatewayDedupeStore(process.env, { scope: "echo" })` on the runner. After the window, a captured request cannot be replayed.
 > - With the default `ackFirst`, a crash, deploy or serverless freeze after the 202 loses the message: no retry, no durable queue. Set `ackFirst: false` or put a durable queue in front. With `false`, a caller that times out and retries gets `duplicate` with no reply.
 > - The registry has no body size limit and no rate limit; your server provides both.
 > - Rotating a secret has no overlap window.

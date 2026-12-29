@@ -43,7 +43,7 @@ export async function main() {
     id: "triage",
     name: "Triage desk",
     instructions: "Hand billing questions to billing. Answer anything else yourself.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: [], // (1)
     handoffs: ["billing"] // (2)
   });
@@ -51,11 +51,11 @@ export async function main() {
     id: "billing",
     name: "Billing",
     instructions: "Answer billing questions in one sentence.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: []
   });
   const app = createOmega({
-    providers: [createProviderFromModel("openai:gpt-4o-mini")],
+    providers: [createProviderFromModel("openai:gpt-6-luna")],
     agents: [triage, billing]
   });
 
@@ -132,7 +132,7 @@ Billing got its own instructions, not triage's tools. Both agents got the [ask t
 
 <details><summary>Source</summary>
 
-The tool schema and the conversion of its call (`packages/core/src/runtime.ts:11190-11231`, `packages/core/src/runtime.ts:11409-11429`, `:6219-6256`), where the tool is offered (`packages/core/src/runtime.ts:4831-4840`), and where the run ends on a request (`packages/core/src/runtime.ts:9126-9140`). The routing loop is `OmegaApp.run` (`packages/core/src/framework.ts:1956-2055`), the request a hop repeats is at `packages/core/src/framework.ts:5207-5218`, and the payload and `handoffFrom` are passed on at `packages/core/src/framework.ts:2026-2028`. A caller's own `handoffFrom` is dropped at `packages/core/src/framework.ts:5495-5499`, and the target reads it at `packages/core/src/contexts.ts:631-635`. `HandoffRequest` (`packages/core/src/types.ts:963-968`).
+The tool schema and the conversion of its call (`packages/core/src/runtime.ts:11386-11427`, `packages/core/src/runtime.ts:11605-11625`, `:6332-6376`), where the tool is offered (`packages/core/src/runtime.ts:4891-4900`), and where the run ends on a request (`packages/core/src/runtime.ts:9299-9313`). The routing loop is `OmegaApp.run` (`packages/core/src/framework.ts:1956-2055`), the request a hop repeats is at `packages/core/src/framework.ts:5207-5218`, and the payload and `handoffFrom` are passed on at `packages/core/src/framework.ts:2026-2028`. A caller's own `handoffFrom` is dropped at `packages/core/src/framework.ts:5495-5499`, and the target reads it at `packages/core/src/contexts.ts:640-644`. `HandoffRequest` (`packages/core/src/types.ts:969-974`).
 
 </details>
 
@@ -142,7 +142,7 @@ Every desk below asks to hand off; what `app.run` does depends on the options an
 
 <!-- include: examples/docs/orchestration/handoffs-and-teams/when-routing-stops.ts#L11-L44 -->
 ```ts
-const model = "openai:gpt-4o-mini";
+const model = "openai:gpt-6-luna";
 const desk = (id: string, handoffs: string[], handoffPolicies: HandoffRoutePolicy[] = []) =>
   agent({ id, name: id, instructions: `Desk ${id}.`, model, tools: [], handoffs, handoffPolicies });
 
@@ -271,19 +271,19 @@ export async function main() {
     id: "planner",
     name: "Planner",
     instructions: "List the facts a changelog entry needs, one per line.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: []
   });
   const writer = agent({
     id: "writer",
     name: "Writer",
     instructions: "Write a one-line changelog entry from the facts you are given.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: []
   });
   const team = defineTeam({ name: "Changelog team", agents: [planner, writer], handoff: "previous" }); // (1)
   const app = createOmega({
-    providers: [createProviderFromModel("openai:gpt-4o-mini")],
+    providers: [createProviderFromModel("openai:gpt-6-luna")],
     agents: [planner, writer] // (2)
   });
 
@@ -347,6 +347,7 @@ By default each later agent gets the original input and the previous answer (`ha
 > - CI sends a routed handoff to the Vertex AI Gemini provider over a recorded-shape wire (`packages/core/src/vertex-routed-handoff.test.ts`), not to Vertex itself; the live runs, such as `handoffs.live.test.ts`, are opt-in.
 > - Team agents do not see an earlier agent's tool results, only its answers (all of them with `handoff: "transcript"`; only the previous one with `handoff: "previous"`).
 > - Only the graph object `defineTeam` returned carries its agents' tool code. A copy or a graph read from JSON needs the agents registered on the app or passed as `app.runWorkflow(team, input, { agents })`.
+> - An agent that is stopped for going in circles does not fail the team, nor an agent flow. The next agent gets what it wrote, if anything, with one sentence more: that it did not finish, and why.
 > - Teams are strictly sequential; for parallel branches, use a fan-out [workflow](workflows.md).
 > - The society-membership, quorum and resolution judges of a team protocol fail on any run that records no society, decision or resolution receipt, even with a minimum of 0.
 

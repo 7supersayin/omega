@@ -9,7 +9,7 @@
  *   X12  A late answer to the launch's OSC 11 query was typed into the composer and sent to the model
  *        (`]11;rgb:ffff/ffff/ffff\#shell list files`). The App's input guard now drops it.
  *   X13  NO_COLOR still wrote ESC[37m / ESC[90m / ESC[97m. The plain theme now writes no colour SGR at
- *        all: dim (2) and bold (1) carry the hierarchy.
+ *        all: bold (1) marks what matters and only frames are dim (2).
  *
  * The pty proof of the same three, against the CLI itself, is `terminal-appearance.pty.test.ts`.
  */
@@ -32,10 +32,16 @@ import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
 import { COMPOSER_ALT_ENTER_MS } from "./terminal-input.js";
 import { DEFAULT_TUI_THEME_NAME, resolveTuiTheme, setAutoThemeBackground } from "./theme.js";
 import type { ChatTuiController, TuiEventHandlers, TuiModelOption, TuiStatus } from "./types.js";
+import { TOKENS } from "./theme-tokens.js";
+import { contrastRatio } from "./readable-palette.js";
+
+/** The code that a terminal with all colours gets for `#rrggbb`. */
+const codeOf = (hex: string): string => `38;2;${[1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(";")}`;
 
 vi.mock("../reusable-login.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../reusable-login.js")>()),
   detectReusableLogins: () => [],
+  detectReusableLoginEntries: () => [],
 }));
 
 const { render, cleanup } = createTrackedInkRenderer();
@@ -116,18 +122,16 @@ function foregroundAt(frame: string, needle: string): string {
 }
 
 describe("X02 — body text uses the terminal's own foreground (ROB-01)", () => {
-  it("on a LIGHT terminal the answer, the `omega` header and the user's `you` header carry no colour code", async () => {
+  it("on a LIGHT terminal the answer and the person's words carry no colour code", async () => {
     setAutoThemeBackground("light"); // what entry.tsx registers after the terminal answers OSC 11 with white
     const { lastFrame } = render(
-      <ChatApp controller={conversation()} initialStatus={STATUS} columns={80} theme={resolveTuiTheme("auto")}
+      <ChatApp stepsOpen controller={conversation()} initialStatus={STATUS} columns={80} theme={resolveTuiTheme("auto")}
         env={{ TERM: "xterm-256color" } as NodeJS.ProcessEnv} />
     );
     await settle();
     const frame = lastFrame() ?? "";
     expect(foregroundAt(frame, ANSWER)).toBe("default");
-    expect(foregroundAt(frame, "▌ omega")).toBe("default");
-    expect(foregroundAt(frame, "▌ you")).toBe("default");
-    expect(frame).toContain(USER_TEXT);
+    expect(foregroundAt(frame, USER_TEXT), "on their band the words have the ink of the band").toBe(codeOf(TOKENS.mine.light));
     // The old default's near-white (#ececec) is nowhere in the frame.
     expect(frame).not.toContain(`${ESC}[38;2;236;236;236m`);
   });
@@ -135,7 +139,7 @@ describe("X02 — body text uses the terminal's own foreground (ROB-01)", () => 
   it("with the background UNKNOWN, no panel is filled and the answer is still the terminal's foreground", async () => {
     setAutoThemeBackground(undefined); // no OSC 11 answer, no COLORFGBG, no remembered measurement
     const { lastFrame } = render(
-      <ChatApp controller={conversation()} initialStatus={STATUS} columns={80} theme={resolveTuiTheme("auto")}
+      <ChatApp stepsOpen controller={conversation()} initialStatus={STATUS} columns={80} theme={resolveTuiTheme("auto")}
         env={{ TERM: "xterm-256color" } as NodeJS.ProcessEnv} />
     );
     await settle();
@@ -156,8 +160,8 @@ describe("X02 — `/access off` restores the shipped default theme, `auto`, not 
     stdin.write(line);
     await vi.waitFor(() => expect(plainText(lastFrame())).toContain(line), WAIT);
     await settle(60);
-    if (/· esc(?: dismiss)?\s*$/mu.test(plainText(lastFrame()))) stdin.write(ESC);
-    await vi.waitFor(() => expect(plainText(lastFrame())).not.toMatch(/run command|run typed/i), WAIT);
+    if (/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu.test(plainText(lastFrame()))) stdin.write(ESC);
+    await vi.waitFor(() => expect(plainText(lastFrame())).not.toMatch(/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu), WAIT);
     await settle(COMPOSER_ALT_ENTER_MS + 10);
     stdin.write("\r");
   }
@@ -168,10 +172,10 @@ describe("X02 — `/access off` restores the shipped default theme, `auto`, not 
     try {
       const omegaHome = path.join(dir, "omega-home");
       const { lastFrame, stdin, unmount } = render(
-        <ChatApp controller={conversation()} initialStatus={STATUS} columns={100} theme={resolveTuiTheme("auto")}
+        <ChatApp stepsOpen controller={conversation()} initialStatus={STATUS} columns={100} theme={resolveTuiTheme("auto")}
           workspaceRoot={dir} env={{ TERM: "xterm-256color", OMEGA_HOME: omegaHome } as NodeJS.ProcessEnv} />
       );
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"), WAIT);
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"), WAIT);
       await submitLine(stdin, lastFrame, "/access on");
       await vi.waitFor(() => expect(plainText(lastFrame())).toContain("accessibility on"), WAIT);
       await submitLine(stdin, lastFrame, "/access off");
@@ -181,11 +185,11 @@ describe("X02 — `/access off` restores the shipped default theme, `auto`, not 
       await submitLine(stdin, lastFrame, "/access status");
       await vi.waitFor(() => expect(plainText(lastFrame())).toContain(`${DEFAULT_TUI_THEME_NAME} theme`), WAIT);
       const frame = lastFrame() ?? "";
-      // The dark palette's muted #a1a1a1 (2.6:1 on white) and accent #4d9dff (2.8:1) are gone; the
-      // light palette's muted #4b5563 is what the secondary text is drawn in.
-      expect(frame).not.toContain(`${ESC}[38;2;161;161;161m`);
-      expect(frame).not.toContain(`${ESC}[38;2;77;157;255m`);
-      expect(frame).toContain(`${ESC}[38;2;75;85;99m`);
+      // The dark palette's secondary text and accent, which nobody can read on white, are gone; the
+      // light palette's is what the secondary text is drawn in.
+      expect(frame).not.toContain(`${ESC}[${codeOf(TOKENS.soft.dark)}m`);
+      expect(frame).not.toContain(`${ESC}[${codeOf(TOKENS.blue.dark)}m`);
+      expect(frame).toContain(`${ESC}[${codeOf(TOKENS.soft.light)}m`);
       unmount();
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -194,9 +198,9 @@ describe("X02 — `/access off` restores the shipped default theme, `auto`, not 
 });
 
 describe("X13 — NO_COLOR writes no colour SGR at all (ROB-02)", () => {
-  it("a whole exchange renders with zero 3x / 9x / 38 / 4x / 10x / 48 codes; dim and bold carry the hierarchy", async () => {
+  it("a whole exchange renders with zero 3x / 9x / 38 / 4x / 10x / 48 codes; bold marks what matters, and nothing is faint", async () => {
     const { lastFrame } = render(
-      <ChatApp controller={conversation()} initialStatus={STATUS} columns={80}
+      <ChatApp stepsOpen controller={conversation()} initialStatus={STATUS} columns={80}
         env={{ TERM: "xterm-256color", NO_COLOR: "1" } as NodeJS.ProcessEnv} />
     );
     await settle();
@@ -205,7 +209,7 @@ describe("X13 — NO_COLOR writes no colour SGR at all (ROB-02)", () => {
     expect(frame).toContain("EACCES");
     expect(colourCodes(frame)).toEqual([]);
     const codes = sgrRuns(frame).flat();
-    expect(codes).toContain(2); // dim: hints, secondary text, borders
+    expect(codes).not.toContain(2); // no word and no line that one cannot read
     expect(codes).toContain(1); // bold: headers, accents, errors
   });
 });
@@ -231,7 +235,7 @@ describe("X12 — a late OSC 11 answer never reaches the draft or the model (ROB
     const { lastFrame, stdin } = render(
       <ChatApp controller={controller} initialStatus={STATUS} columns={80} env={{ TERM: "xterm-256color" } as NodeJS.ProcessEnv} />
     );
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("type a task"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(answer); // the terminal's answer, 0.7 s late over a slow link
     await settle(30);
     stdin.write(`${ESC}[?62;22c`); // and the DA1 answer behind it
@@ -257,37 +261,36 @@ function savedPreferences(prefs?: Record<string, unknown>): { readonly root: str
 const WAIT_LONG = { timeout: 10_000, interval: 20 };
 
 /**
- * The crash card's own bytes in a frame: from the start of the line holding its top border to the end.
+ * The crash card's own bytes in a frame: from the start of its first line to the end.
  * ink-testing-library frames repeat every static line written since mount before the live output, and
  * those lines keep the palette they were drawn in.
  */
 function crashCard(frame: string): string {
-  const title = frame.indexOf("omega chat crashed");
+  const title = frame.indexOf("Omega broke off");
   expect(title, "the crash card is on screen").toBeGreaterThanOrEqual(0);
-  const top = frame.lastIndexOf("╭", title);
-  return frame.slice(frame.lastIndexOf("\n", top) + 1);
+  return frame.slice(frame.lastIndexOf("\n", title) + 1);
 }
 const stripSgr = (frame: string | undefined): string => (frame ?? "").replace(new RegExp(`${ESC}\\[[0-9;:]*m`, "g"), "");
 
-describe("the mono skin draws the brand and the user's prefix in the terminal's own colour", () => {
-  it("on a LIGHT terminal at 24-bit colour, `▌ omega` and `▌ you` carry no foreground code, and no white or grey is written", async () => {
+describe("the mono skin draws the answer and the person's words in the terminal's own colour", () => {
+  it("on a LIGHT terminal at 24-bit colour, they carry no foreground code, and no white or grey is written", async () => {
     setAutoThemeBackground("light"); // the terminal answered OSC 11 with white
     const { root, omegaHome } = savedPreferences({ skin: "mono" });
     try {
       const { lastFrame } = render(
-        <ChatApp controller={conversation()} initialStatus={STATUS} columns={80} theme={resolveTuiTheme("auto")}
+        <ChatApp stepsOpen controller={conversation()} initialStatus={STATUS} columns={80} theme={resolveTuiTheme("auto")}
           workspaceRoot={root} env={{ TERM: "xterm-256color", OMEGA_HOME: omegaHome } as NodeJS.ProcessEnv} />
       );
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ANSWER), WAIT_LONG);
       await settle();
       const frame = lastFrame() ?? "";
-      expect(foregroundAt(frame, "▌ omega")).toBe("default"); // was 37 (white on white)
-      expect(foregroundAt(frame, "▌ you")).toBe("default"); // was 37
+      expect(foregroundAt(frame, ANSWER)).toBe("default"); // was 37 (white on white)
+      expect(foregroundAt(frame, USER_TEXT), "on their band the words have the ink of the band").toBe(codeOf(TOKENS.mine.light));
       // The skin's accents were white (37), bright white (97) and grey (90): none is written now.
       const named = colourCodes(frame).filter((code) => code === 37 || code === 97 || code === 90);
       expect(named, "no white, bright white or grey from the skin").toEqual([]);
-      // Control: the light palette under the skin still draws its own hues (secondary text #4b5563).
-      expect(frame).toContain(`${ESC}[38;2;75;85;99m`);
+      // Control: the light palette under the skin still draws its own hues (the second words).
+      expect(frame).toContain(`${ESC}[${codeOf(TOKENS.soft.light)}m`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -297,12 +300,12 @@ describe("the mono skin draws the brand and the user's prefix in the terminal's 
     const { root, omegaHome } = savedPreferences({ theme: "plain", skin: "mono", motion: "off", indicator: "line" });
     try {
       const { lastFrame, frames } = render(
-        <ChatApp controller={conversation()} initialStatus={STATUS} columns={80}
+        <ChatApp stepsOpen controller={conversation()} initialStatus={STATUS} columns={80}
           workspaceRoot={root} env={{ TERM: "xterm-256color", OMEGA_HOME: omegaHome } as NodeJS.ProcessEnv} />
       );
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ANSWER), WAIT_LONG);
       await settle();
-      expect(lastFrame() ?? "").toContain("> OMEGA"); // the mono skin's ASCII mark is on
+      expect(lastFrame() ?? "").toContain(`You: ${USER_TEXT}`); // who speaks is said in words
       expect(colourCodes(frames.join(""))).toEqual([]); // was 37, 97 and 90 from the skin
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -353,8 +356,8 @@ describe("NO_COLOR: every main screen of the whole App writes no colour SGR, the
     stdin.write(line);
     await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain(line), WAIT_LONG);
     await settle(60);
-    if (/· esc(?: dismiss)?\s*$/mu.test(stripSgr(lastFrame()))) stdin.write(ESC);
-    await vi.waitFor(() => expect(stripSgr(lastFrame())).not.toMatch(/run command|run typed/i), WAIT_LONG);
+    if (/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu.test(stripSgr(lastFrame()))) stdin.write(ESC);
+    await vi.waitFor(() => expect(stripSgr(lastFrame())).not.toMatch(/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu), WAIT_LONG);
     await settle(COMPOSER_ALT_ENTER_MS + 10);
     stdin.write("\r");
   }
@@ -367,7 +370,7 @@ describe("NO_COLOR: every main screen of the whole App writes no colour SGR, the
       const live = crashableController();
       const { lastFrame, frames, stdin } = render(
         <TuiCrashBoundary env={env}>
-          <ChatApp controller={live.controller} initialStatus={STATUS} columns={100} workspaceRoot={root} env={env} />
+          <ChatApp stepsOpen controller={live.controller} initialStatus={STATUS} columns={100} workspaceRoot={root} env={env} />
         </TuiCrashBoundary>
       );
       const seen = (needle: string): Promise<void> =>
@@ -375,30 +378,30 @@ describe("NO_COLOR: every main screen of the whole App writes no colour SGR, the
       const screens: Record<string, number> = {};
       const mark = (name: string): void => { screens[name] = frames.length; };
 
-      await seen("type a task"); // the composer
+      await seen("What should we do?"); // the composer
       await seen("EACCES"); // the failed tool card
       mark("composer + tool cards");
 
       stdin.write("/"); // the slash-command picker
-      await vi.waitFor(() => expect(stripSgr(lastFrame())).toMatch(/· esc(?: dismiss)?\s*$/mu), WAIT_LONG);
+      await vi.waitFor(() => expect(stripSgr(lastFrame())).toMatch(/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu), WAIT_LONG);
       mark("slash picker");
       stdin.write(ESC);
-      await vi.waitFor(() => expect(stripSgr(lastFrame())).not.toMatch(/· esc(?: dismiss)?\s*$/mu), WAIT_LONG);
+      await vi.waitFor(() => expect(stripSgr(lastFrame())).not.toMatch(/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu), WAIT_LONG);
       stdin.write("\u007f"); // clear the `/` the picker was opened with
       await settle(60);
 
       await submitLine(stdin, lastFrame, "/model"); // the model picker
-      await seen("select model");
+      await seen("Choose a model");
       mark("model picker");
       stdin.write(ESC);
-      await seen("type a task");
+      await seen("What should we do?");
 
       live.approve(); // an approval card
       await seen("rm -rf build");
       mark("approval card");
 
       live.crash(); // and the crash card
-      await seen("omega chat crashed");
+      await seen("Omega broke off");
       mark("crash card");
 
       const all = frames.join("");
@@ -406,7 +409,7 @@ describe("NO_COLOR: every main screen of the whole App writes no colour SGR, the
       expect(colourCodes(all)).toEqual([]); // was [31, 39, …]: the crash card's hard-coded red
       expect(colourCodes(crashCard(lastFrame() ?? ""))).toEqual([]);
       expect(sgrRuns(all).flat()).toContain(1); // bold still carries the hierarchy
-      expect(stripSgr(lastFrame())).toContain("✗ omega chat crashed");
+      expect(stripSgr(lastFrame())).toContain("Stopped    Omega broke off");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -420,20 +423,20 @@ describe("NO_COLOR: every main screen of the whole App writes no colour SGR, the
       const live = crashableController();
       const { lastFrame, frames, stdin } = render(
         <TuiCrashBoundary env={env}>
-          <ChatApp controller={live.controller} initialStatus={STATUS} columns={100} workspaceRoot={root} env={env} />
+          <ChatApp stepsOpen controller={live.controller} initialStatus={STATUS} columns={100} workspaceRoot={root} env={env} />
         </TuiCrashBoundary>
       );
-      await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain("type a task"), WAIT_LONG);
+      await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain("What should we do?"), WAIT_LONG);
       await submitLine(stdin, lastFrame, "/theme plain");
       await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain("theme → plain"), WAIT_LONG);
       await settle();
       const before = frames.length;
       live.crash();
-      await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain("omega chat crashed"), WAIT_LONG);
-      const cards = frames.slice(before).filter((frame) => stripSgr(frame).includes("omega chat crashed")).map(crashCard);
+      await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain("Omega broke off"), WAIT_LONG);
+      const cards = frames.slice(before).filter((frame) => stripSgr(frame).includes("Omega broke off")).map(crashCard);
       expect(cards.length).toBeGreaterThan(0);
       expect(colourCodes(cards.join(""))).toEqual([]); // was [31, 39, …]: red under `/theme plain`
-      expect(stripSgr(cards.at(-1))).toContain("✗ omega chat crashed");
+      expect(stripSgr(cards.at(-1))).toContain("Stopped    Omega broke off");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -465,15 +468,16 @@ describe("ruling 272 — an explicitly chosen theme always wins, whether or not 
   }
 
   /**
-   * A tool card's colour SGRs (each distinct `38;…`/`48;…` or named colour it sets, sorted) and how many
-   * of its inner rows carry a fill, from the line of the top border above the last `needle` to its bottom.
+   * An open step's colour SGRs (each distinct `38;…`/`48;…` or named colour it sets, sorted), its rows and how
+   * many of them carry a fill: the rows round the last `needle`, up to the empty row on each side.
    */
-  function card(frame: string, needle: string): { readonly colours: string[]; readonly rows: number; readonly filled: number } {
-    const at = frame.lastIndexOf(needle);
-    expect(at, `"${needle}" is on screen`).toBeGreaterThanOrEqual(0);
-    const top = frame.lastIndexOf("╭", at);
-    const end = frame.indexOf("\n", frame.indexOf("╰", at));
-    const bytes = frame.slice(frame.lastIndexOf("\n", top) + 1, end < 0 ? undefined : end);
+  function step(frame: string, needle: string): { readonly colours: string[]; readonly rows: number; readonly filled: number } {
+    const all = frame.split("\n"), isEmpty = (row: string | undefined): boolean => row === undefined || stripSgr(row).trim() === "";
+    let from = all.map((row) => row.includes(needle)).lastIndexOf(true), to = from + 1;
+    expect(from, `"${needle}" is on screen`).toBeGreaterThanOrEqual(0);
+    while (!isEmpty(all[from - 1])) from -= 1;
+    while (!isEmpty(all[to])) to += 1;
+    const bytes = all.slice(from, to).join("\n");
     const colours = new Set<string>();
     for (const run of sgrRuns(bytes)) {
       for (let i = 0; i < run.length; i += 1) {
@@ -487,15 +491,14 @@ describe("ruling 272 — an explicitly chosen theme always wins, whether or not 
         }
       }
     }
-    const inner = bytes.split("\n").slice(1, -1);
-    return { colours: [...colours].sort(), rows: inner.length, filled: inner.filter((row) => row.includes(`${ESC}[48;`)).length };
+    const rows = bytes.split("\n");
+    return { colours: [...colours].sort(), rows: rows.length, filled: rows.filter((row) => row.includes(`${ESC}[48;`)).length };
   }
 
-  // A tool card's SGR codes, pinned per palette: the edge and the name in the accent, the detail in muted,
-  // the elapsed time in dim, and, where the palette is drawn in full, the fill behind every inner row.
-  const DARK_CARD = ["38;2;77;157;255", "38;2;161;161;161", "38;2;110;110;110", "48;2;23;23;23"].sort(); // #4d9dff #a1a1a1 #6e6e6e on #171717
-  const LIGHT_CARD = ["38;2;11;87;208", "38;2;75;85;99", "38;2;106;106;106", "48;2;247;247;247"].sort(); // #0b57d0 #4b5563 #6a6a6a on #f7f7f7
-  const NEUTRAL_CARD = ["38;2;47;124;246", "38;2;118;118;118", "38;2;128;128;128"].sort(); // #2f7cf6 #767676 #808080, no fill
+  // An open step's SGR codes, pinned per palette: its check mark in green, the name in the accent, the detail in muted, the elapsed time in dim. No row is filled.
+  const stepOf = (half: "dark" | "light"): string[] => [...new Set([TOKENS.blue, TOKENS.green, TOKENS.soft, TOKENS.dim].map((token) => codeOf(token[half])))].sort();
+  const [DARK_STEP, LIGHT_STEP] = [stepOf("dark"), stepOf("light")]; // the dark ones read on black and on #282c34
+  const NEUTRAL_STEP = ["38;2;30;135;74", "38;2;84;105;239"]; // #1e874a #5469ef; the detail and the time in the terminal's own text colour
   const UP = `${ESC}[A`;
 
   /** Type a slash line, close its menu if one opened, wait out the Alt+Enter window, press Enter. */
@@ -503,8 +506,8 @@ describe("ruling 272 — an explicitly chosen theme always wins, whether or not 
     stdin.write(line);
     await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain(line), WAIT_LONG);
     await settle(60);
-    if (/· esc(?: dismiss)?\s*$/mu.test(stripSgr(lastFrame()))) stdin.write(ESC);
-    await vi.waitFor(() => expect(stripSgr(lastFrame())).not.toMatch(/run command|run typed/i), WAIT_LONG);
+    if (/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu.test(stripSgr(lastFrame()))) stdin.write(ESC);
+    await vi.waitFor(() => expect(stripSgr(lastFrame())).not.toMatch(/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu), WAIT_LONG);
     await settle(COMPOSER_ALT_ENTER_MS + 10);
     stdin.write("\r");
   }
@@ -514,58 +517,55 @@ describe("ruling 272 — an explicitly chosen theme always wins, whether or not 
     const saved = savedPreferences(prefs);
     const live = liveConversation();
     const mounted = render(
-      <ChatApp controller={live.controller} initialStatus={STATUS} columns={80} theme={resolveTuiTheme(DEFAULT_TUI_THEME_NAME)}
+      <ChatApp stepsOpen controller={live.controller} initialStatus={STATUS} columns={80} theme={resolveTuiTheme(DEFAULT_TUI_THEME_NAME)}
         workspaceRoot={saved.root} env={{ TERM: "xterm-256color", OMEGA_HOME: saved.omegaHome, ...env } as NodeJS.ProcessEnv} />
     );
     return { ...mounted, ...saved, live };
   }
 
   it.each([
-    ["dark", DARK_CARD],
-    ["color", DARK_CARD],
-    ["light", LIGHT_CARD],
-  ])("a saved `/theme %s`, with nothing reporting the background: the card is drawn in that palette, its fill included", async (name, expected) => {
+    ["dark", DARK_STEP],
+    ["color", DARK_STEP],
+    ["light", LIGHT_STEP],
+  ])("a saved `/theme %s`, with nothing reporting the background: the step is drawn in that palette", async (name, expected) => {
     setAutoThemeBackground(undefined); // no OSC 11 answer (or TERM=dumb, never asked), no COLORFGBG, no remembered measurement
     const { lastFrame, root } = launch({ theme: name });
     try {
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ANSWER), WAIT_LONG);
       await settle();
-      const drawn = card(lastFrame() ?? "", "README.md");
-      expect(drawn.colours).toEqual(expected); // was the same without its 48;2 fill
-      expect(drawn.rows).toBe(4);
-      expect(drawn.filled).toBe(drawn.rows); // was 0
+      expect(step(lastFrame() ?? "", "README.md")).toEqual({ colours: expected, rows: 3, filled: 0 });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("`/theme dark` typed in the session, with nothing reporting the background: the next card is drawn in full", async () => {
+  it("`/theme dark` typed in the session, with nothing reporting the background: the next step is drawn in it", async () => {
     setAutoThemeBackground(undefined);
     const { lastFrame, stdin, root, live } = launch(undefined);
     try {
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ANSWER), WAIT_LONG);
-      expect(card(lastFrame() ?? "", "README.md")).toEqual({ colours: NEUTRAL_CARD, rows: 4, filled: 0 }); // nothing chosen yet
+      expect(step(lastFrame() ?? "", "README.md")).toEqual({ colours: NEUTRAL_STEP, rows: 3, filled: 0 }); // nothing chosen yet
       await submitLine(stdin, lastFrame, "/theme dark");
       await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain("theme → dark"), WAIT_LONG);
       live.tool();
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("AFTER.md"), WAIT_LONG);
       await settle();
-      expect(card(lastFrame() ?? "", "AFTER.md")).toEqual({ colours: DARK_CARD, rows: 4, filled: 4 }); // was filled: 0
+      expect(step(lastFrame() ?? "", "AFTER.md")).toEqual({ colours: DARK_STEP, rows: 3, filled: 0 });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
 
-  it("the theme configurator's kept choice, with nothing reporting the background: its preview and the next card are drawn in full", async () => {
+  it("the theme configurator's kept choice, with nothing reporting the background: its preview and the next step are drawn in it", async () => {
     setAutoThemeBackground(undefined);
     const { lastFrame, stdin, root, live, omegaHome } = launch(undefined);
     try {
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ANSWER), WAIT_LONG);
       await submitLine(stdin, lastFrame, "/theme");
-      await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain("theme — live preview"), WAIT_LONG);
+      await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain("The screen shows each one while you look."), WAIT_LONG);
       await settle(80); // let the overlay's useInput settle before the arrow key
-      stdin.write(UP); // from `auto` up to `dark`: previewed live
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`${ESC}[48;2;23;23;23m`), WAIT_LONG); // was never filled
+      stdin.write(UP); // from `auto` up to `dark`: previewed live, so the marked line is drawn in its colours
+      await vi.waitFor(() => expect(stripSgr(lastFrame())).toMatch(/❯ dark/u), WAIT_LONG);
       await settle(60);
       stdin.write("\r"); // keep it
       await vi.waitFor(() => expect(stripSgr(lastFrame())).toContain("theme → dark (saved)"), WAIT_LONG);
@@ -574,20 +574,20 @@ describe("ruling 272 — an explicitly chosen theme always wins, whether or not 
       live.tool();
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("AFTER.md"), WAIT_LONG);
       await settle();
-      expect(card(lastFrame() ?? "", "AFTER.md")).toEqual({ colours: DARK_CARD, rows: 4, filled: 4 }); // was filled: 0
+      expect(step(lastFrame() ?? "", "AFTER.md")).toEqual({ colours: DARK_STEP, rows: 3, filled: 0 });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
 
-  it("control: with no theme chosen and nothing reporting the background, `auto` keeps the neutral palette, with no fill", async () => {
+  it("control: with no theme chosen and nothing reporting the background, `auto` keeps the neutral palette", async () => {
     setAutoThemeBackground(undefined);
     for (const prefs of [undefined, { theme: "auto" }]) {
       const { lastFrame, root, unmount } = launch(prefs);
       try {
         await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ANSWER), WAIT_LONG);
         await settle();
-        expect(card(lastFrame() ?? "", "README.md"), JSON.stringify(prefs)).toEqual({ colours: NEUTRAL_CARD, rows: 4, filled: 0 });
+        expect(step(lastFrame() ?? "", "README.md"), JSON.stringify(prefs)).toEqual({ colours: NEUTRAL_STEP, rows: 3, filled: 0 });
         unmount();
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -596,27 +596,31 @@ describe("ruling 272 — an explicitly chosen theme always wins, whether or not 
   });
 
   it.each([
-    ["light", LIGHT_CARD],
-    ["dark", DARK_CARD],
-  ])("control: with no theme chosen, a %s answer chooses the palette as before, its fill included", async (ground, expected) => {
+    ["light", LIGHT_STEP],
+    ["dark", DARK_STEP],
+  ])("control: with no theme chosen, a %s answer chooses the palette as before", async (ground, expected) => {
     setAutoThemeBackground(ground as "light" | "dark");
     const { lastFrame, root } = launch(undefined);
     try {
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ANSWER), WAIT_LONG);
       await settle();
-      expect(card(lastFrame() ?? "", "README.md")).toEqual({ colours: expected, rows: 4, filled: 4 });
+      expect(step(lastFrame() ?? "", "README.md")).toEqual({ colours: expected, rows: 3, filled: 0 });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("pin: a saved dark theme on a terminal that reports LIGHT keeps its hues and leaves off only the fill, under which the terminal's own text would vanish", async () => {
+  it("pin: a saved dark theme on a terminal that reports LIGHT is drawn dark enough to read", async () => {
     setAutoThemeBackground("light");
     const { lastFrame, root } = launch({ theme: "dark" });
     try {
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ANSWER), WAIT_LONG);
       await settle();
-      expect(card(lastFrame() ?? "", "README.md")).toEqual({ colours: DARK_CARD.filter((c) => !c.startsWith("48;")), rows: 4, filled: 0 });
+      const { colours, rows, filled } = step(lastFrame() ?? "", "README.md");
+      expect([rows, filled]).toEqual([3, 0]);
+      expect(colours.length).toBeGreaterThan(1);
+      const hexOf = (code: string): string => `#${code.split(";").slice(2).map((one) => Number(one).toString(16).padStart(2, "0")).join("")}`;
+      expect(colours.filter((code) => contrastRatio(hexOf(code), "#ffffff") < 4.5)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -629,7 +633,7 @@ describe("ruling 272 — an explicitly chosen theme always wins, whether or not 
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain(ANSWER), WAIT_LONG);
       await settle();
       expect(colourCodes(frames.join(""))).toEqual([]);
-      expect(sgrRuns(frames.join("")).flat()).toContain(2); // dim still carries the hierarchy
+      expect(sgrRuns(frames.join("")).flat()).not.toContain(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

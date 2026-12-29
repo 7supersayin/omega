@@ -4,24 +4,25 @@ import {
   type AgentWorkflowRunInput, type AgentWorkflowRunOutput, type AgentWorkflowStreamEvent,
   type JsonObject, type WorkflowBreakpoints, type WorkflowChildCheckpointStore, type WorkflowRunRecord, type WorkflowRunStore
 } from "@omega/core";
+import { runRow } from "./runs/run-row.js";
 import type { StudioAskedRunRecorder, StudioAskedRunStore } from "./runs/asked-run-store.js";
 import {
   publishedRequestMetadata, StudioProtocolError, type StudioActiveRun, type StudioContinueRequest, type StudioDurability, type StudioResumeRequest, type StudioRunRequest
 } from "@omega/studio-protocol";
-import { keepLateSubagentEnd } from "./subagents/late-events.js";
+import { askedRunRecorder, keptLate, lateEvents } from "./runs/late-attempt.js";
 import { ActiveStudioRun, StudioRunRegistry } from "./active-runs.js";
 import { ownField } from "./own-fields.js";
 import { STUDIO_LANGGRAPH_ANSWERS } from "./interrupts/langgraph-pause.js";
 import { resumeApprovalInput, studioLangGraphAnswers, studioResumeInput, studioResumeInputs, type StudioSelectedApproval } from "./resume-input.js";
 import { discardUnsupportedBreakpoints, mayHoldStaleBreakpoints, requestBreakpointSource, type StudioBreakpointSource } from "./runs/breakpoint-source.js";
 import { isStudioCancellation } from "./runs/cancel.js";
-import { type StudioRecordedEvent, type StudioRecordedEventResult, type StudioRunAttempt } from "./runs/checkpoint-persistence.js";
+import { type OpenedAttempt, type StudioRecordedEvent, type StudioRecordedEventResult, type StudioRunAttempt } from "./runs/checkpoint-persistence.js";
 import { createStudioAttemptRecorder, type StudioAttemptRecorder } from "./runs/async-checkpoint-persistence.js";
-import { claimStudioContinuation, indexResumeApprovals, releaseStudioContinuation, type StudioContinueAnswer, sameStudioContinuationWorkflow, saveStudioContinuation } from "./runs/continue.js";
+import { claimStudioContinuation, indexResumeApprovals, type OpenedRun, openResumedRun, putBackResumedRun, releaseStudioContinuation, type StudioContinueAnswer, sameStudioContinuationWorkflow, saveStudioContinuation } from "./runs/continue.js";
 import { savesCheckpointsAsTheyHappen } from "./runs/durability.js";
 import { NOBODY, runStudioAttempt, type StudioResumePoint } from "./runs/executor.js";
 import { importLegacyRun, type LegacyStudioRuns } from "./runs/legacy-runs.js";
-import { StudioRunOwnershipLost, type StudioRunOwner } from "./runs/run-index.js";
+import type { StudioRunOwner } from "./runs/run-index.js";
 import type { StudioRunEventStore, StudioRunIndexStore } from "./runs/run-store.js";
 import { hasSqliteRunCore, sqliteRunCore } from "./runs/sqlite-run-store.js";
 import type { StudioWorkflowFixture } from "./server.js";
@@ -29,7 +30,7 @@ import type { StudioAttemptCalls } from "./tool-approvals/attempt-scope.js";
 import type { StudioToolApprovals } from "./tool-approvals/registry.js";
 import { StudioStoppedWhileToolWaited, watchStopWhileToolWaits } from "./tool-approvals/shutdown.js";
 import type { StudioLocalTrace } from "./calls/local-trace.js";
-import { askedRunLaneEvent, contentLaneEvent } from "./content-lane/content-lane.js";
+import { contentLaneEvent } from "./content-lane/content-lane.js";
 import { StudioReviewerNotes, type ReviewerNotesTarget } from "./content-lane/reviewer-notes.js";
 import { withRunNoticeRedaction } from "./runs/run-notice-body.js";
 import type { StudioPriceLookup } from "./prices/price-book.js";
@@ -43,6 +44,7 @@ import { bridgeReplayCheckpointId, isBridgeWorkflow } from "@omega/studio-adapte
 import type { StudioDeploymentStop } from "./deployment-stop.js";
 import { copyRuntimeIdentity, revisionOwner, type RuntimeIdentity } from "./store/revision-ownership.js";
 import type { ServeAuthUser } from "./receipts/auth-user.js";
+import { metadataWithCaller, signedInOf } from "./receipts/run-caller.js";
 import type { StudioAskHandleBinding } from "./runs/ask-handle-scope.js";
 import { revisionOverlapEnabled } from "./store/revision-work.js";
 
@@ -189,7 +191,7 @@ export function startStudioExecution(ctx: StudioExecutionContext, what: StudioEx
   /** Whether a cancel decided the attempt's result; unknown until the runner returns. */
   let cancelDecided: boolean | undefined;
   const attemptEvents: JsonObject[] = [];
-  const settleAfterSave: Array<() => unknown> = [];
+  const settleAfterSave: Array<() => unknown> = [], whenOver: Array<() => void> = [];
   let releaseAdmission: (() => void) | undefined;
   let releaseContinuation: (() => void) | undefined;
   const execute = async (plan: AttemptPlan): Promise<AgentWorkflowRunOutput> => {
@@ -232,35 +234,12 @@ export function startStudioExecution(ctx: StudioExecutionContext, what: StudioEx
     // Core's runner awaits what this returns before it takes the next step (workflow-event-hook-await.test.ts), so a
     // recorder that answers with a promise can be awaited here. The SQLite recorder answers at once, and then nothing
     // below is deferred: the run's first event still registers the run in the same turn.
-    /** Whether the runner returned (or threw): only then is the log's refusal of a subagent's end the settled attempt's. */
-    let runnerReturned = false;
-    const askedRuns: StudioAskedRunRecorder | undefined = ctx.askedRuns === undefined ? undefined : async (update) => {
-      const parentId = attemptRecorder.runId;
-      if (parentId === undefined || ctx.registry.abandoned) return false;
-      if (update.kind === "start") {
-        const { run } = update;
-        const origin = { ...run.askedBy };
-        const question = Object.hasOwn(origin, "question") ? origin.question : undefined;
-        delete origin.question;
-        // A worker's content settings cannot override the serving lane or masking source.
-        const askedBy = ctx.contentLane !== "off" && typeof question === "string"
-          ? { ...origin, question: redactStudioValue(question, ctx.secrets) } : origin;
-        if (Object.hasOwn(update, "nested") && update.nested === true) {
-          // The store binds the caller to its root and attempt, even if that attempt settled.
-          if (askedBy.runId === parentId) return false;
-          update = { ...update, run: { ...run, askedBy } };
-        } else {
-          if (runnerReturned) return false;
-          update = { kind: "start", run: { ...run, askedBy: { ...askedBy, runId: parentId } } };
-        }
-      } else {
-        const event = pricedCallEvent(update.event as unknown as AgentWorkflowStreamEvent, ctx.prices);
-        const laned = askedRunLaneEvent(event, ctx.contentLane ?? "local");
-        if (laned === undefined) return true;
-        update = { ...update, event: redactStudioValue(laned, ctx.secrets) as unknown as JsonObject };
-      }
-      return ctx.askedRuns!.record(parentId, owner.attempt, update);
-    };
+    // What is kept of this attempt once it is over is made elsewhere, so that it holds nothing of the run (runs/late-attempt.ts).
+    const standing = { returned: false }, lateParts = { registry: ctx.registry, recorder: attemptRecorder, standing, contentLane: ctx.contentLane ?? "local", prices: ctx.prices };
+    const late = lateEvents(lateParts);
+    whenOver.push(late.over);
+    const askedRuns: StudioAskedRunRecorder | undefined = ctx.askedRuns === undefined ? undefined
+      : askedRunRecorder({ ...lateParts, store: ctx.askedRuns, attempt: owner.attempt, secrets: ctx.secrets });
     const onEvent = (runnerEvent: AgentWorkflowStreamEvent): void | Promise<void> => {
       // Price and apply the selected content lane; only the lane's display text is masked in the stored copy.
       const laned = contentLaneEvent(pricedCallEvent(runnerEvent, ctx.prices), ctx.contentLane ?? "local");
@@ -270,13 +249,11 @@ export function startStudioExecution(ctx: StudioExecutionContext, what: StudioEx
       // end of that run that comes after the runner returned is kept aside (late-events.ts). Any other record error, and
       // the same refusal while the runner still runs (another attempt took the run over), fails the attempt.
       let recording: StudioRecordedEventResult;
-      try { recording = attemptRecorder.record(event); } catch (error) { if (keptLate(error, event)) return; throw error; }
+      try { recording = attemptRecorder.record(event); } catch (error) { if (keptLate(lateParts, error, event)) return; throw error; }
       return isPromiseLike(recording)
-        ? Promise.resolve(recording).then((recorded) => afterRecorded(event, recorded), (error: unknown) => { if (!keptLate(error, event)) throw error; })
+        ? Promise.resolve(recording).then((recorded) => afterRecorded(event, recorded), (error: unknown) => { if (!keptLate(lateParts, error, event)) throw error; })
         : afterRecorded(event, recording);
     };
-    const keptLate = (error: unknown, event: AgentWorkflowStreamEvent): boolean => runnerReturned && error instanceof StudioRunOwnershipLost
-      && attemptRecorder.runId !== undefined && error.runId === attemptRecorder.runId && keepLateSubagentEnd(ctx.registry, event, attemptRecorder.runId);
     const afterRecorded = (event: AgentWorkflowStreamEvent, recorded: StudioRecordedEvent): void | Promise<void> => {
       attemptEvents.push(recorded.json);
       ctx.localTrace?.record(recorded.runId, redactStudioValue(redactLogLane(recorded.json as unknown as AgentWorkflowStreamEvent), ctx.secrets) as unknown as JsonObject, owner.attempt);
@@ -338,12 +315,12 @@ export function startStudioExecution(ctx: StudioExecutionContext, what: StudioEx
     let returned: AgentWorkflowRunOutput;
     try {
       returned = await runStudioAttempt(ctx.fixture, {
-        input: { ...plan.input, signal: controller.signal }, onEvent, ...(askedRuns === undefined ? {} : { askedRuns }), ...(breakpoints === undefined ? {} : { breakpoints }),
+        input: { ...plan.input, signal: controller.signal }, onEvent, lateEvents: late, ...(askedRuns === undefined ? {} : { askedRuns }), ...(breakpoints === undefined ? {} : { breakpoints }),
         ...(ctx.contentLane === undefined ? {} : { contentLane: ctx.contentLane !== "off" }),
         ...(sessionRevision === undefined ? {} : { sessionRevision }),
         ...(reviewerNotes === undefined ? {} : { reviewerNotes }),
         ...(calls === undefined ? {} : { calls }),
-        ...(attemptRecorder.runId === undefined ? {} : { runId: attemptRecorder.runId }),
+        ...(attemptRecorder.runId === undefined ? {} : { runId: attemptRecorder.runId }), server: ctx.server,
         ...(ctx.serverAuthUser === undefined ? {} : { serverAuthUser: ctx.serverAuthUser }),
         ...(admittedAskHandles === undefined ? {} : { askHandles: admittedAskHandles }),
         ...(ctx.outputTruncationBytes === undefined ? {} : { outputTruncationBytes: ctx.outputTruncationBytes }),
@@ -351,7 +328,9 @@ export function startStudioExecution(ctx: StudioExecutionContext, what: StudioEx
         // A run that continues keeps its id, but this attempt's own id differs: its descendants are recorded under the run's.
         ...(ctx.childCheckpoints === undefined || attemptRecorder.runId === undefined ? {} : { childCheckpointsRunId: attemptRecorder.runId })
       }, plan.from);
-    } finally { runnerReturned = true; approvals?.ended(owner.attempt); } // Tool calls this attempt left undecided stop waiting.
+    } finally { standing.returned = true; approvals?.ended(owner.attempt); } // Tool calls this attempt left undecided stop waiting.
+    // A result too large for its worker to return comes back without its steps and checkpoints: the run keeps those stored as they happened.
+    returned = keepTooLargeRun(returned, recordedProgress(attemptRecorder), !isBridgeWorkflow(ctx.fixture.workflow) && !isOmegaAgentWorkflow(ctx.fixture.workflow));
     if (stoppedWhileToolWaited()) throw new StudioStoppedWhileToolWaited();
     // A cancel that reached the run before it ended makes it `cancelled` in Studio's index (core's record
     // keeps the runner's own failed result); one that arrived after it succeeded or paused changes nothing.
@@ -359,6 +338,7 @@ export function startStudioExecution(ctx: StudioExecutionContext, what: StudioEx
     cancelDecided = cancelled;
     const run = cancelled ? returned : finalRun(returned, ctx, controller.signal);
     if (cancelled && ctx.registry.abandoned) throw new Error("Shutdown deadline exceeded; refusing to begin a late persistence operation");
+    if (holdsCheckpoints(recordedProgress(attemptRecorder), run.checkpoints)) markCheckpointsStored(run.checkpoints);
     settleAfterSave.push(() => withRunNoticeRedaction(reviewerNotes, () => attemptRecorder.settle(run, cancelled ? "cancelled" : undefined)));
     return run;
   };
@@ -405,6 +385,7 @@ export function startStudioExecution(ctx: StudioExecutionContext, what: StudioEx
         ctx.registry.touch(active.snapshot.id);
       }
       releaseContinuation?.();
+      for (const over of whenOver) over();
       ctx.registry.controllers.delete(controller);
       // The final reply is now durable, or the failed attempt has been accounted for. A pre-event failure
       // releases only the reservation: no admission event exists, so it cannot become a conversation tail.
@@ -484,7 +465,7 @@ function completionStore(ctx: StudioExecutionContext, owner: StudioRunOwner): Wo
 async function executeRun(
   ctx: StudioExecutionContext, request: StudioRunRequest, owner: StudioRunOwner, execute: Execute, events: JsonObject[], queued?: StudioExecutionHooks["queued"]
 ): Promise<WorkflowRunRecord> {
-  const requestMetadata = Object.hasOwn(request, "metadata") ? request.metadata : undefined;
+  const requestMetadata = metadataWithCaller(Object.hasOwn(request, "metadata") ? request.metadata : undefined, toolCallerOf(ctx));
   const metadata = publishedRequestMetadata(requestMetadata);
   const published = metadata === undefined ? {} : { metadata };
   const input: AgentWorkflowRunInput = {
@@ -502,9 +483,9 @@ async function executeRun(
   // The record is created when the run started (the index row's time), not when its final save happens. A run
   // that was queued keeps the id and creation time it was given then; its runner attempt id is its execution id.
   if (queued !== undefined) {
-    return (completionStore(ctx, owner) ?? ctx.runs).save({ workflow: ctx.fixture.workflow, input, run: { ...run, id: queued.runId }, streamEvents: events, createdAt: queued.createdAt, ...published });
+    return (completionStore(ctx, owner) ?? ctx.runs).save(recordToSave({ workflow: ctx.fixture.workflow, input, run: { ...run, id: queued.runId }, streamEvents: events, createdAt: queued.createdAt, ...published }));
   }
-  return (completionStore(ctx, owner) ?? ctx.runs).save({ workflow: ctx.fixture.workflow, input, run, streamEvents: events, createdAt: run.startedAt, ...published });
+  return (completionStore(ctx, owner) ?? ctx.runs).save(recordToSave({ workflow: ctx.fixture.workflow, input, run, streamEvents: events, createdAt: run.startedAt, ...published }));
 }
 
 // A fork or replay runs the current code from its planned checkpoint as a new run, seeded with what it inherits; the
@@ -516,6 +497,10 @@ async function executeFork(
   const seed = { steps: from.previousSteps, checkpoints: from.previousCheckpoints };
   // A fork or replay answers nothing: it never carries the answers its parent's resume recorded.
   input = resumeApprovalInput(withoutLangGraphAnswers(input));
+  if (signedInOf(ctx) !== undefined) {
+    const metadata = metadataWithCaller(input.metadata, toolCallerOf(ctx));
+    input = metadata === undefined ? input : { ...input, metadata };
+  }
   const pause = breakpoints === undefined ? {} : { breakpoints: { ...breakpoints } };
   // Core's resume() skips `before` breakpoint checks on the initial resumed frontier (Continue must advance past a pause
   // there), so a fork/replay whose `before` breakpoint targets a node in `from.checkpoint.nextNodeIds` pauses first. A
@@ -533,7 +518,12 @@ async function executeFork(
     if (refusal !== undefined) throw refusal;
     throw error;
   }
-  return (completionStore(ctx, owner) ?? ctx.runs).save({ workflow: ctx.fixture.workflow, input, run, streamEvents: events, createdAt: run.startedAt });
+  return (completionStore(ctx, owner) ?? ctx.runs).save(recordToSave({ workflow: ctx.fixture.workflow, input, run, streamEvents: events, createdAt: run.startedAt }));
+}
+
+/** The caller a new run's tools are told of. A bridge entry's graph has its own verified user (receipts/auth-user.ts), an Omega Agents session none. */
+function toolCallerOf(ctx: StudioExecutionContext): ReturnType<typeof signedInOf> {
+  return isBridgeWorkflow(ctx.fixture.workflow) || isOmegaAgentWorkflow(ctx.fixture.workflow) ? null : signedInOf(ctx);
 }
 
 function withoutLangGraphAnswers(input: AgentWorkflowRunInput): AgentWorkflowRunInput {
@@ -542,6 +532,32 @@ function withoutLangGraphAnswers(input: AgentWorkflowRunInput): AgentWorkflowRun
   return { ...input, metadata };
 }
 
+/**
+ * For a run of an agent in its own process: the run's row learns of the resume, with its answers, before core's record is claimed
+ * (openResumedRun). Undefined for any other run, and for one that cannot be resumed as it is: core's claim then says why.
+ */
+async function openBeforeClaim(
+  ctx: StudioExecutionContext, runId: string, request: StudioResumeRequest, owner: StudioRunOwner, batch: readonly StudioResumeRequest[] | undefined
+): Promise<OpenedRun | undefined> {
+  if (!isBridgeWorkflow(ctx.fixture.workflow)) return undefined;
+  const prior = await ctx.index.get(runId), stored = await ctx.runs.get(runId);
+  if (prior === undefined || (prior.status !== "waiting" && prior.status !== "paused") || prior.lastCheckpointId !== request.checkpointId) return undefined;
+  if (stored?.status !== "waiting" || workflowRunClaimId(stored) !== undefined || stored.run.checkpoints.at(-1)?.id !== request.checkpointId
+    || !sameStudioContinuationWorkflow(stored.workflow, ctx.fixture.workflow)) return undefined;
+  const record = withIndexedCheckpoints(stored, prior.checkpoints), claimId = createId("workflow_claim"), selected: StudioSelectedApproval[] = [];
+  const { input } = studioLangGraphAnswers(record, batch ?? [request], batch === undefined ? studioResumeInput(record, request, selected) : studioResumeInputs(record, batch, selected));
+  return openResumedRun(ctx, prior, {
+    kind: "resume", record, workflow: ctx.fixture.workflow, input: indexResumeApprovals(input, claimId, selected), coreClaimId: claimId,
+    ...(prior.breakpoints === undefined ? {} : { breakpoints: prior.breakpoints })
+  }, owner);
+}
+
+/**
+ * Per resume request, a check that refuses a selected approval its caller may not decide (step approvers: the run's resume
+ * route sets it). resumeRun runs it on the gates the resume selected, before execution, so a refusal releases the claim.
+ */
+export const resumeApprovalChecks = new WeakMap<StudioResumeRequest, (record: WorkflowRunRecord, approval: StudioSelectedApproval) => void>();
+
 async function resumeRun(
   ctx: StudioExecutionContext, runId: string, request: StudioResumeRequest, owner: StudioRunOwner, execute: Execute, events: JsonObject[],
   batch?: readonly StudioResumeRequest[], onApproval?: (approval: StudioSelectedApproval) => void
@@ -549,7 +565,7 @@ async function resumeRun(
   const store = ctx.runs;
   if (typeof store.saveIf !== "function") throw new StudioProtocolError("invalid_run", "Studio resume requires a store with atomic saveIf claims", 409);
   await importLegacyRun(store, ctx.legacy, runId);
-  const entry = await ctx.index.get(runId);
+  const entry = await runRow(ctx.index, runId);
   if (entry !== undefined) await omegaAgentExpectedRevision(ctx, entry.input, { continuingRunId: runId });
   if (mayHoldStaleBreakpoints(ctx.fixture.workflow)) {
     // A pre-index waiting record can also have a live override. Do not migrate a different workflow's run.
@@ -559,18 +575,37 @@ async function resumeRun(
       await discardUnsupportedBreakpoints(ctx, previous.workflow, runId, owner);
     }
   }
-  let claim;
-  try { claim = await claimWaitingWorkflowRun(store, runId, { expectedCheckpointId: request.checkpointId, source: "omega-studio" }); }
-  catch (error) {
-    if (error instanceof WorkflowRunClaimError) throw new StudioProtocolError("invalid_run", error.message, 409);
+  const opened = await openBeforeClaim(ctx, runId, request, owner, batch);
+  let claim: Awaited<ReturnType<typeof claimWaitingWorkflowRun>>;
+  try {
+    claim = await claimWaitingWorkflowRun(store, runId, { expectedCheckpointId: request.checkpointId, source: "omega-studio", ...(opened === undefined ? {} : { claimId: opened.claimId }) });
+  } catch (error) {
+    if (error instanceof WorkflowRunClaimError) {
+      if (opened !== undefined) await putBackResumedRun(ctx, opened.prior, owner);
+      throw new StudioProtocolError("invalid_run", error.message, 409);
+    }
+    // The row names the claim, whether it is there or not: the run is cut off, and Continue carries it on with its answers.
+    if (opened !== undefined) await endUnsettledAttempt(ctx, runId, owner, false);
     // A thrown write may have committed its claim. Do not release or execute on an unknown outcome.
     throw new StudioProtocolError("storage_unavailable", `Could not claim run: ${error instanceof Error ? error.message : String(error)}`, 503, { retryable: true, operation: "claim", outcome: "unknown" });
   }
   let executing = false;
+  // Nothing ran: the core claim goes first, so that a server that dies in between leaves no run that waits behind a claim.
+  const giveBack = async (): Promise<void> => {
+    await releaseStudioClaim(store, runId, claim.claimId);
+    if (opened !== undefined) await putBackResumedRun(ctx, opened.prior, owner);
+  };
   try {
+    if (opened !== undefined && (await ctx.index.get(runId))?.owner?.attempt !== owner.attempt) {
+      throw new StudioProtocolError("invalid_run", `Run ${runId} is being resumed by another caller.`, 409, { refusal: "already_claimed", runId });
+    }
+    // An earlier release that went on with a long run saved its record with the checkpoints it could see: the index has the others.
+    claim = { ...claim, record: withIndexedCheckpoints(claim.record, (await ctx.index.get(runId))?.checkpoints) };
     if (!sameStudioContinuationWorkflow(claim.record.workflow, ctx.fixture.workflow)) throw new StudioProtocolError("invalid_run", "Workflow changed since this run; load its original workflow before resuming", 409);
     const selected: StudioSelectedApproval[] = [];
     const resumed = batch === undefined ? studioResumeInput(claim.record, request, selected) : studioResumeInputs(claim.record, batch, selected);
+    const checkApproval = resumeApprovalChecks.get(request);
+    selected.forEach((approval) => checkApproval?.(claim.record, approval));
     // The LangGraph interrupts this resume answers: the attempt sends only those answers, and the run records them so a
     // Continue that recovers this attempt at the same checkpoint sends them again.
     const { answers, input } = studioLangGraphAnswers(claim.record, batch ?? [request], resumed);
@@ -584,29 +619,29 @@ async function resumeRun(
       ...(ownField(request, "allowUnfingerprintedCheckpoint") === true ? { allowUnfingerprintedCheckpoint: true } : {})
     };
     // A resume keeps the breakpoints the run was started with.
-    const stored = (await ctx.index.get(runId))?.breakpoints;
+    const stored = (await runRow(ctx.index, runId))?.breakpoints;
     const breakpoints = stored === undefined ? {} : { breakpoints: stored };
     executing = true;
-    const attempt: StudioRunAttempt = {
+    const attempt: StudioRunAttempt & OpenedAttempt = {
       kind: "resume", record: claim.record, workflow: ctx.fixture.workflow,
-      input: indexResumeApprovals(input, claim.claimId, selected), coreClaimId: claim.claimId, ...breakpoints
+      input: indexResumeApprovals(input, claim.claimId, selected), coreClaimId: claim.claimId, ...breakpoints, ...(opened === undefined ? {} : { opened: true as const })
     };
     selected.forEach(approval => onApproval?.(approval));
     const executionInput = resumeApprovalInput(input, selected);
     const run = await execute({ attempt, input: executionInput, from, base: claim.record, history, ...breakpoints });
-    return await saveClaimedWorkflowRun(completionStore(ctx, owner) ?? store, continueWorkflowRunRecord({
+    return await saveClaimedWorkflowRun(completionStore(ctx, owner) ?? store, recordToSave(continueWorkflowRunRecord({
       record: claim.record, workflow: ctx.fixture.workflow, input, run, streamEvents: events,
-      checkpointId: checkpoint.id, source: "omega-studio"
-    }), claim.claimId);
+      checkpointId: checkpoint.id, source: "omega-studio", metadata: boundApprovalReceipts(claim.record, input)
+    })), claim.claimId);
   } catch (error) {
     // After execution, a failed save has an unknown commit outcome and side effects may exist.
     // Keep the claim, fail closed, and require explicit recovery rather than replay them: nothing retries the
     // save, and only an explicit Continue (which recovers this claim) runs the interrupted run again.
     // Core refused the checkpoint's graph before any step ran (no fingerprint, or a changed graph): nothing happened, so
     // release the claim and answer 409, and the same resume can be retried with allowUnfingerprintedCheckpoint.
-    const graphRefusal = events.length === 0 ? graphChangedRefusal(error) : undefined;
+    const graphRefusal = events.length === 0 ? graphChangedRefusal(error, runId) : undefined;
     if (graphRefusal !== undefined) {
-      try { await releaseStudioClaim(store, runId, claim.claimId); }
+      try { await giveBack(); }
       catch (cleanupError) { throw new AggregateError([graphRefusal, cleanupError], "Resume refusal and claim release failed"); }
       throw graphRefusal;
     }
@@ -614,7 +649,7 @@ async function resumeRun(
     if (executing && !refusedBeforeExecution(ctx, error, events)) {
       throw new StudioProtocolError("run_failed", `Continuation could not be finalized; claim retained for recovery: ${error instanceof Error ? error.message : String(error)}`, 503);
     }
-    try { await releaseStudioClaim(store, runId, claim.claimId); }
+    try { await giveBack(); }
     catch (cleanupError) { throw new AggregateError([error, cleanupError], "Resume validation and claim release failed"); }
     throw error;
   }
@@ -624,7 +659,7 @@ async function continueRun(
   ctx: StudioExecutionContext, runId: string, request: StudioContinueRequest, owner: StudioRunOwner, execute: Execute, events: JsonObject[],
   answer?: StudioContinueAnswer
 ): Promise<WorkflowRunRecord> {
-  const entry = await ctx.index.get(runId);
+  const entry = await runRow(ctx.index, runId);
   if (entry !== undefined) await omegaAgentExpectedRevision(ctx, entry.input, { continuingRunId: runId });
   const continuation = await claimStudioContinuation(ctx, runId, request, owner, answer);
   let executing = false;
@@ -641,7 +676,7 @@ async function continueRun(
     return await saveStudioContinuation(ctx, continuation, run, events);
   } catch (error) {
     // Core refused the checkpoint's graph before any step ran: release the claim and answer 409.
-    const graphRefusal = events.length === 0 ? graphChangedRefusal(error) : undefined;
+    const graphRefusal = events.length === 0 ? graphChangedRefusal(error, runId) : undefined;
     if (graphRefusal !== undefined) {
       await releaseStudioContinuation(ctx, continuation);
       throw graphRefusal;
@@ -665,7 +700,7 @@ function refusedBeforeExecution(ctx: StudioExecutionContext, error: unknown, eve
   if (isOmegaAgentWorkflow(ctx.fixture.workflow)) return error.code === "invalid_run"
     && (error.details?.refusal === "omega_agent_history_mismatch" || error.details?.refusal === "omega_agent_approval_mismatch");
   return isBridgeWorkflow(ctx.fixture.workflow) && ((error.code === "thread_busy" && error.details?.refusal === "bridge_thread_busy_before_execution")
-    || (error.code === "invalid_run" && error.details?.refusal === "bridge_state_edit_uncertain"));
+    || (error.code === "invalid_run" && (error.details?.refusal === "bridge_state_edit_uncertain" || error.details?.refusal === "bridge_resume_refused_before_execution")));
 }
 
 /** Validation has no execution side effects; a transient release failure may safely be retried. */
@@ -685,9 +720,10 @@ const GRAPH_REFUSAL_CODES = ["workflow_graph_unfingerprinted", "workflow_graph_c
 /**
  * 409 for core's graph refusal of a resume: a `WorkflowGraphChangedError`, or (from a worker, which rebuilds errors with
  * their own name and `code`) an error named `WorkflowGraphChangedError` whose own `code` is one of its two codes. Any
- * other error, whatever its code, is not a refusal. The message is core's fixed text for the code, not the error's own.
+ * other error, whatever its code, is not a refusal. The message is core's fixed text for the code, not the error's own;
+ * for a resume or Continue of run `runId` under a changed graph it names the fork, since those routes take no `allowGraphChange`.
  */
-function graphChangedRefusal(error: unknown): StudioProtocolError | undefined {
+function graphChangedRefusal(error: unknown, runId?: string): StudioProtocolError | undefined {
   if (error instanceof Error && ownField(error, "name") === "WorkflowApprovalBindingError") {
     return new StudioProtocolError("invalid_run", error.message, 409, { refusal: "approval_binding_mismatch" });
   }
@@ -695,5 +731,21 @@ function graphChangedRefusal(error: unknown): StudioProtocolError | undefined {
   const raw: unknown = error instanceof WorkflowGraphChangedError ? error.code : Object.hasOwn(error, "code") ? ownField(error, "code") : undefined;
   const code = GRAPH_REFUSAL_CODES.find((known) => known === raw);
   if (code === undefined) return undefined;
-  return new StudioProtocolError("invalid_run", new WorkflowGraphChangedError(code, "", undefined, undefined).message, 409, { refusal: code });
+  const message = code === "workflow_graph_changed" && runId !== undefined
+    ? `The workflow graph changed since this checkpoint was written. ${forkUnderNewGraph(runId)}`
+    : new WorkflowGraphChangedError(code, "", undefined, undefined).message;
+  return new StudioProtocolError("invalid_run", message, 409, { refusal: code });
 }
+
+/** What to do with a stopped or waiting run whose graph is no longer the project's. */
+export function forkUnderNewGraph(runId: string): string {
+  return "To run it under the new graph, fork its last checkpoint: " +
+    `POST /studio/v1/runs/${runId}/fork with checkpointId, "allowGraphChange": true and "acknowledgeDrift": true. The fork is a new run and asks for its approval again.`;
+}
+
+// Declared last so the line numbers above are unchanged (the docs cite this file by line number).
+import { boundApprovalReceipts } from "./interrupts/bound-approvals.js";
+import { withIndexedCheckpoints } from "./runs/completed-checkpoints.js";
+import { markCheckpointsStored, recordToSave } from "./runs/long-run-record.js";
+import { holdsCheckpoints, recordedProgress } from "./runs/recorded-progress.js";
+import { keepTooLargeRun } from "./runs/too-large-run.js";

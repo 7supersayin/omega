@@ -69,7 +69,7 @@ export async function main() {
     {
       name: "Order desk",
       instructions: "Look orders up with get_order, then answer in one sentence.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [getOrder]
     },
     "Where is order 1001?"
@@ -107,7 +107,7 @@ The model read the hint in the message, called `get_order` again with `A-1001`, 
 
 <details><summary>Source</summary>
 
-`ToolRegistry.execute` turns a thrown error into a result with `ok: false`, `content: null` and the error's message (`packages/core/src/tools.ts:941-971`). The runtime sends a failed call to the model as `{ ok: false, error }` and a successful one as its content (`packages/core/src/runtime.ts:8562-8569`).
+`ToolRegistry.execute` turns a thrown error into a result with `ok: false`, `content: null` and the error's message (`packages/core/src/tools.ts:943-973`). The runtime sends a failed call to the model as `{ ok: false, error }` and a successful one as its content (`packages/core/src/runtime.ts:8735-8742`).
 
 </details>
 
@@ -146,7 +146,7 @@ Arguments that break the tool's schema fail before the body runs, with `Invalid 
 
 <details><summary>Source</summary>
 
-The `tool.finished` trace event carries the call's name, id, `ok` and metadata, and for a failed call its error, redacted and bounded (`packages/core/src/runtime.ts:8551-8561`). The registry races the tool body against a timer only when a limit is set (`packages/core/src/tools.ts:785`, `packages/core/src/tools.ts:828-839`), and the timer aborts the call's signal (`packages/core/src/tool-guards.ts:78-107`). A failed call's message goes in `{ ok: false, error }`, injection-screened by default (`packages/core/src/runtime-tool-result-screen.ts:403-413`).
+The `tool.finished` trace event carries the call's name, id, `ok` and metadata, and for a failed call its error, redacted and bounded (`packages/core/src/runtime.ts:8724-8734`). The registry races the tool body against a timer only when a limit is set (`packages/core/src/tools.ts:787`, `packages/core/src/tools.ts:830-841`), and the timer aborts the call's signal (`packages/core/src/tool-guards.ts:78-107`). A failed call's message goes in `{ ok: false, error }`, injection-screened by default (`packages/core/src/runtime-tool-result-screen.ts:625-635`).
 
 </details>
 
@@ -158,7 +158,7 @@ The `tool.finished` trace event carries the call's name, id, `ok` and metadata, 
 
 <details><summary>Source</summary>
 
-`maxTurns` bounds the turns that may call tools, 8 by default (`packages/core/src/runtime.ts:1693-1701`, `packages/core/src/runtime.ts:2383`); the allowlist check refuses a call before any body runs (`packages/core/src/runtime.ts:7138-7168`).
+`maxTurns` bounds the turns that may call tools, 8 by default (`packages/core/src/runtime.ts:1697-1705`, `packages/core/src/runtime.ts:2387`); the allowlist check refuses a call before any body runs (`packages/core/src/runtime.ts:7278-7308`).
 
 </details>
 

@@ -21,17 +21,22 @@ import { assertFileEditText, readFileEditText } from "./file-edit-text.js";
 import { defineTool, ToolRegistry } from "./tools.js";
 import { createCorePersonalTools, FILE_READ_MAX_BYTES, type CorePersonalToolOptions } from "./personal-tools.js";
 import { COMMAND_OUTPUT_DEFAULT_CHARS, COMMAND_OUTPUT_SANDBOX_KEEP_BYTES, COMMAND_STDERR_DEFAULT_CHARS, spillCommandOutput } from "./command-output-spill.js";
+import { secretAround, withoutKeysCutBySearch } from "./runtime-tool-result-screen.js";
 import { unifiedDiff } from "./unified-diff.js"; import { withBuiltInToolIdentity } from "./built-in-tool-identity.js";
-import { applyFileEdits, type FileEditRequest } from "./file-edit-apply.js";
-import { fileMutationKey, withFileMutationLock, withSandboxFileLock, type FileMutationGuard } from "./file-mutation-queue.js";
+import { sandboxRefusal } from "./sandbox-refusal.js"; import { applyFileEdits, type FileEditRequest } from "./file-edit-apply.js"; import { sha256Hex } from "./file-write-replaced.js";
+import { fileMutationKey, withFileMutationLock, withSandboxFileLock } from "./file-mutation-queue.js";
 import { filterPathsByGlob, ripgrepFileListArgs } from "./file-glob.js";
-import { buildGrepArgs, type GrepOutputMode, type GrepToolRequest } from "./file-grep-args.js";
-import { detectShellNetworkIsolation } from "./network-isolation.js";
+import { buildGrepArgs, type GrepOutputMode, type GrepToolRequest } from "./file-grep-args.js"; import { allowedGrepOutput, findStart, firstAllowed, posixGrepExitCode, protectedGrepOptions, PROTECTED_POSIX_GREP, protectedFindTests, ProtectedPathsSkipped, protectedRipgrepGlobs, searchPathArgument, searchPathFromRoot, unprotectedFindTests } from "./protected-search.js";
+import { detectShellNetworkIsolation } from "./network-isolation.js"; import { withSearchText } from "./sandbox-request.js";
+import { detectScratchWriteRefusal, noteTemporaryFiles } from "./scratch-write-refusal.js";
+import { checkWrittenDocuments } from "./written-document-check.js";
 import { createFetchUrlTool, type FetchUrlAllowOptions, type FetchUrlResolver } from "./fetch-url-tool.js";
+import { describedShellName } from "./shell-line-wrappers.js"; import { resolveShellForTarget, shellExecutableForSandbox, shellResolutionTarget, type ResolvedShell } from "./shell-resolution.js";
 import { withoutEvidenceFields } from "./tool-evidence-projection.js";
 import { guardBaselineBashTools } from "./baseline-bash-permission-guard.js";
+import { inspectWslSearch, searchWithoutWslMounts, takeWslWorkspaceNotice, wslMountSkipHint } from "./wsl-mounts.js";
 import type { PermissionController, ToolPermissionEnforcementOptions } from "./permissions.js";
-import type { JsonObject, JsonValue, SandboxRunCommand, ToolApprovalPolicy, ToolDefinition, ToolExecutionContext } from "./types.js";
+import type { JsonObject, JsonValue, SandboxCommandResult, SandboxRunCommand, SandboxSearchProtection, ToolApprovalPolicy, ToolDefinition, ToolExecutionContext } from "./types.js";
 
 export interface BaselineBashToolOptions {
   /**
@@ -58,13 +63,13 @@ export interface BaselineBashToolOptions {
   /** With `backgroundJobs`: the jobs one run may have running at once, 1 to 16. @default 4 */ readonly maxBackgroundJobs?: number;
   /** Default working directory for shell/grep/find (default "."). */
   readonly cwd?: string;
-  /** Run bash as a login shell (`-lc`). Default true; disable to preserve an injected PATH with `-c`. */
+  /** Run bash (or the shell `OMEGA_SHELL` names) as a login shell (`-lc`). Default true; disable to preserve an injected PATH with `-c`. */
   readonly loginShell?: boolean;
+  /** Internal seam for callers that already resolved the shell; omitted callers get `OMEGA_SHELL`, else bash. */
+  readonly shell?: ResolvedShell;
   /** Approval policy for `shell`. `editApproval` covers `edit_file`, and `networkApproval` covers `fetch_url`. */
   readonly shellApproval?: ToolApprovalPolicy;
   readonly editApproval?: ToolApprovalPolicy;
-  /** Checked under the file's lock before `edit_file` reads it; a returned reason refuses the edit. */
-  readonly fileMutationGuard?: FileMutationGuard;
   readonly multiFilePatch?: boolean; // Host/model opt-in to UTF-8 create/update operations; not a transaction.
   /** Approval policy for `fetch_url`. It decides who is asked; `fetch_url` refuses non-public destinations either way. */
   readonly networkApproval?: ToolApprovalPolicy;
@@ -109,7 +114,9 @@ const DEFAULT_OUTPUT_CHARS = 20_000;
 const DEFAULT_TIMEOUT_MS = 60_000;
 
 function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max)}\n…[truncated ${text.length - max} chars]`;
+  if (text.length <= max) return text;
+  const end = secretAround(text, max)?.start ?? max;
+  return `${text.slice(0, end)}\n…[truncated ${text.length - end} chars]`;
 }
 
 function reqString(input: JsonObject, key: string): string {
@@ -135,15 +142,17 @@ function optPath(input: JsonObject, key: string): string | undefined {
  * this an absolute or ../ path searched outside the workspace: on 2026-10-19 grep and find_files run from a LocalSandbox
  * read another project's files. A sandbox that resolves paths (realPath) refuses a path that escapes its root, or
  * reaches outside it through a symlink, and says when the path does not exist (rg reported that as zero matches).
+ * Returns what the search must leave out: the paths file_read refuses. A search path that is one of them is refused here.
  */
-async function confineSearchPath(context: ToolExecutionContext, searchPath: string): Promise<void> {
-  if (context.sandbox.realPath === undefined) return;
+async function confineSearchPath(context: ToolExecutionContext, searchPath: string, cwd: string): Promise<SandboxSearchProtection | undefined> {
   try {
-    await context.sandbox.realPath(searchPath);
+    const protection = await context.sandbox.searchProtection?.(searchPathFromRoot(cwd, searchPath));
+    await context.sandbox.realPath?.(searchPath);
+    return protection;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (/escapes root/u.test(message)) {
-      throw new Error(`Sandbox path escapes root: ${searchPath}. Search inside the workspace (omit path to search all of it).`);
+      throw sandboxRefusal(`Sandbox path escapes root: ${searchPath}. Search inside the workspace (omit path to search all of it).`, error);
     }
     if (/ENOENT|no such file/iu.test(message)) throw new Error(`No such file or directory in the workspace: ${searchPath}`);
     throw error;
@@ -156,6 +165,13 @@ function optNumber(input: JsonObject, key: string): number | undefined {
 function optBool(input: JsonObject, key: string): boolean | undefined {
   const v = declaredField(input, key);
   return typeof v === "boolean" ? v : undefined;
+}
+function jsonRecord(value: Record<string, unknown>): JsonObject {
+  const result: JsonObject = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (item !== undefined) result[key] = item as JsonValue;
+  }
+  return result;
 }
 
 /**
@@ -207,7 +223,9 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
   const timeoutMs = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const findFilesTimeoutMs = options.findFilesTimeoutMs ?? timeoutMs;
   const baseCwd = options.cwd ?? ".";
+  const configuredShell = options.shell; const shellName = describedShellName(configuredShell?.executable ?? process.env.OMEGA_SHELL);
   const bashCommandFlag = options.loginShell === false ? "-c" : "-lc";
+  const resolveConfiguredShell = (target: "local" | "sandbox"): ResolvedShell => configuredShell ?? resolveShellForTarget({}, target);
   const spill = {
     budget: options.maxOutputChars ?? COMMAND_OUTPUT_DEFAULT_CHARS,
     readToolName: options.fileReadToolName ?? "file_read",
@@ -217,18 +235,18 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
 
   const tools: ToolDefinition[] = [
     defineTool({
-      name: "shell", mutating: true,
+      name: "shell", mutating: true, isConcurrencySafe: shellCallsRunAlone,
       // evidence.stdoutPreview is the head of `stdout`, already in the result; the saved-file paths are in its notice.
       projectResultForModel: withoutEvidenceFields(["stdoutPreview", "stdoutFile", "stderrFile"]),
       description:
-        "Run a full bash command line in the sandbox — supports pipes |, globs *, redirection >, and chaining &&. " +
+        `Run a full ${shellName} command line in the sandbox — supports pipes |, globs *, redirection >, and chaining &&. ` +
         "Use this (not terminal_exec) when you need shell features. Returns exit code, stdout, and stderr.",
       inputSchema: {
         type: "object",
         properties: {
-          command: { type: "string", description: `The bash command line to run (evaluated by \`bash ${bashCommandFlag}\`).` },
+          command: { type: "string", description: `The ${shellName} command line to run (evaluated by \`${shellName} ${bashCommandFlag}\`).` },
           cwd: { type: "string", description: "Working directory (default the sandbox root)." },
-          timeoutMs: { type: "number" },
+          timeoutMs: { type: "number", description: `Milliseconds before the command is stopped (${timeoutMs > 0 ? `default ${timeoutMs}` : "no limit by default"}). A typecheck, test suite or build in a large repository can take several minutes: give it 600000.` },
           stdin: { type: "string" }, ...(options.backgroundJobs === true ? SHELL_BACKGROUND_PROPERTIES : {}),
         },
         required: ["command"],
@@ -250,7 +268,11 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
         approval: options.shellApproval ?? { mode: "on-risk", reason: "A shell line can mutate files, reach the network, or read secrets." },
       }),
       async execute(input, context): Promise<JsonValue> {
-        const command = reqString(input, "command"); if (options.backgroundJobs === true && optBool(input, "background") === true) return startBackgroundShell(context, { command, cwd: optString(input, "cwd") ?? baseCwd, bashCommandFlag, ...(optString(input, "stdin") !== undefined ? { stdin: optString(input, "stdin") as string } : {}), wallClockMs: declaredField(input, "wallClockMs"), ...(options.maxBackgroundJobs !== undefined ? { maxRunning: options.maxBackgroundJobs } : {}) });
+        const command = reqString(input, "command");
+        const target = shellResolutionTarget(context.sandbox);
+        const selectedShell = resolveConfiguredShell(target);
+        const shellExecutable = shellExecutableForSandbox(selectedShell, target);
+        if (options.backgroundJobs === true && optBool(input, "background") === true) return startBackgroundShell(context, { command, cwd: optString(input, "cwd") ?? baseCwd, shellCommand: shellExecutable, bashCommandFlag, ...(optString(input, "stdin") !== undefined ? { stdin: optString(input, "stdin") as string } : {}), wallClockMs: declaredField(input, "wallClockMs"), ...(options.maxBackgroundJobs !== undefined ? { maxRunning: options.maxBackgroundJobs } : {}) });
         const stdin = optString(input, "stdin");
         let effectiveTimeoutMs = optNumber(input, "timeoutMs") ?? timeoutMs;
         if (context.deadlineAtMs !== undefined) {
@@ -260,17 +282,21 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
           if (remaining <= 0 && !context.signal?.aborted) return { exitCode: 1, timedOut: true, stdout: "", stderr: "Command not started: deadline reserve exhausted." };
           effectiveTimeoutMs = Math.min(effectiveTimeoutMs > 0 ? effectiveTimeoutMs : Infinity, Math.max(1, remaining));
         }
-        const blockingWatch = observeBlockingShell(context, command); const r = await context.sandbox.run({
-          command: "bash",
+        const startedAtMs = Date.now(); const blockingWatch = observeBlockingShell(context, command); let hasLeft = false; const r = await context.sandbox.run({
+          command: shellExecutable,
           args: [bashCommandFlag, command],
           cwd: optString(input, "cwd") ?? baseCwd,
           timeoutMs: effectiveTimeoutMs, maxOutputBytes: COMMAND_OUTPUT_SANDBOX_KEEP_BYTES,
           ...(stdin !== undefined ? { stdin } : {}),
           ...(context.signal !== undefined ? { signal: context.signal } : {}), ...blockingWatch.fields,
-        }).finally(blockingWatch.settled);
+        }).finally(() => { hasLeft = blockingWatch.settled(); });
         // Environment honesty: a network-isolated sandbox returns only a resolver error, which reads
         // as transient — say out loud that this shell has no network and where the web routes live.
         const networkIsolation = detectShellNetworkIsolation(r);
+        // A refused write to /tmp is easy to miss when a later step of the line exits 0: say so, and where scratch goes.
+        const scratchWriteRefused = detectScratchWriteRefusal(r, command), temporaryFiles = noteTemporaryFiles(context.sandbox, { command, startedAtMs });
+        // A document that the command wrote and that will not open: the model learns it here, before it says it is done.
+        const brokenDocument = r.timedOut || r.cancelled === true ? undefined : await checkWrittenDocuments(context.sandbox, { command, output: r.stdout, cwd: optString(input, "cwd") ?? baseCwd, startedAtMs });
         // Nothing the command printed is lost: an over-budget stream is saved whole and shown as head + tail.
         const saving = { tool: "shell", ...spill, redactSecrets: context.redactToolResultSecrets === true };
         const stdout = await spillCommandOutput(context.sandbox, r.stdout, {
@@ -286,12 +312,17 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
         });
         return {
           exitCode: r.exitCode,
-          timedOut: r.timedOut, ...(r.timedOut ? { timeoutHint: `Command timed out after ${effectiveTimeoutMs}ms. For slow builds/downloads/runs, re-run with a larger timeoutMs (e.g. 300000) or background: true.` } : {}),
+          timedOut: r.timedOut,
+          ...(r.signal !== undefined ? { signal: r.signal } : {}),
+          ...(r.cancelled === true ? { cancelled: true } : {}),
+          ...(r.timedOut ? { timeoutHint: `Command timed out after ${effectiveTimeoutMs}ms.${options.backgroundJobs === true ? " A server or a watcher never ends by itself: start it with background: true." : ""}${effectiveTimeoutMs < 300_000 ? " For slow builds/downloads/runs, re-run with a larger timeoutMs (e.g. 300000)." : ""}` } : {}),
           stdout: stdout.text,
           stderr: stderr.text,
           ...(networkIsolation !== undefined ? { networkIsolation } : {}),
+          ...(scratchWriteRefused !== undefined ? { scratchWriteRefused } : {}), ...(temporaryFiles !== undefined ? { temporaryFiles } : {}),
+          ...(brokenDocument !== undefined ? { brokenDocument } : {}), ...(options.backgroundJobs === true && (hasLeft || putsBehind(command)) ? { doesNotStay: DOES_NOT_STAY } : {}),
           evidence: {
-            commandLine: ["bash", bashCommandFlag, command],
+            commandLine: [shellExecutable, bashCommandFlag, command],
             stdoutPreview: truncate(r.stdout, 2_000),
             ...(stdout.savedTo !== undefined ? { stdoutFile: stdout.savedTo } : {}),
             ...(stderr.savedTo !== undefined ? { stderrFile: stderr.savedTo } : {}),
@@ -326,7 +357,26 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
       annotations: withBuiltInToolIdentity("grep", { title: "Grep", readOnly: true, risk: "low", approval: { mode: "never", reason: "Content search is read-only within the sandbox." } }),
       async execute(input, context): Promise<JsonValue> {
         const searchPath = optPath(input, "path") ?? baseCwd;
-        await confineSearchPath(context, searchPath);
+        const protection = await confineSearchPath(context, searchPath, baseCwd);
+        const skipped = protection === undefined ? undefined : new ProtectedPathsSkipped(protection, baseCwd);
+        const wsl = inspectWslSearch({ ...(context.sandbox.root === undefined ? {} : { workspaceRoot: context.sandbox.root }), searchPath: searchPathFromRoot(baseCwd, searchPath) });
+        const workspaceWarning = takeWslWorkspaceNotice(context.sandbox, wsl);
+        const notice = workspaceWarning === undefined ? {} : { warning: workspaceWarning };
+        const requestedOutsideWorkspaceMount = wsl.searchMount !== undefined && wsl.searchMount !== wsl.workspaceMount;
+        if (requestedOutsideWorkspaceMount) {
+          return jsonRecord({
+            exitCode: 0,
+            engine: "wsl",
+            matches: "",
+            matchCount: 0,
+            truncated: false,
+            skipped: true,
+            stopReason: "wsl_windows_mount",
+            ...notice,
+            hint: wslMountSkipHint(),
+            evidence: { pattern: reqString(input, "pattern"), path: searchPath, engine: "wsl" },
+          });
+        }
         const request: GrepToolRequest = {
           pattern: reqString(input, "pattern"),
           path: searchPath,
@@ -339,45 +389,66 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
           ...(optBool(input, "includeHidden") !== undefined ? { includeHidden: optBool(input, "includeHidden") as boolean } : {}),
           ...(optNumber(input, "maxColumns") !== undefined ? { maxColumns: optNumber(input, "maxColumns") as number } : {}),
         };
-        const plan = buildGrepArgs(request);
+        // The walk also leaves out the Windows mounts below the search path.
+        const left = searchWithoutWslMounts(protection, wsl, searchPathFromRoot(baseCwd, searchPath), context.sandbox.root);
+        const leftOut = leftOutOf(protection), plan = buildGrepArgs(request, left === undefined ? undefined : { ripgrepGlobs: [...protectedRipgrepGlobs(left, baseCwd), ...(leftOut?.ripgrepGlobs ?? [])], grepOptions: [...protectedGrepOptions(left), ...(leftOut?.grepOptions ?? [])] });
         const cap = String(Math.max(1, optNumber(input, "maxMatches") ?? 500));
         // $1 is the line cap; everything after it is the searcher's own argv, passed positionally so
         // no pattern, glob or path is ever interpolated into a shell string. Preserve real searcher
         // errors (rc >= 2) instead of masking them with `head`'s exit 0; treat no-match (1) and
         // head's early-close SIGPIPE (141) as clean 0.
-        const capped = (binary: string) =>
-          `cap="$1"; shift; command -v ${binary} >/dev/null 2>&1 || exit 127; ${binary} "$@" | head -n "$cap"; rc=\${PIPESTATUS[0]}; if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || [ "$rc" -eq 141 ]; then exit 0; fi; exit "$rc"`;
-        let result = await context.sandbox.run({
+        // `cappedSearch` and `ripgrepProblem` are shared with find_files, so both give up on ripgrep in the same cases.
+        const named = searchPathArgument(protection, searchPath);
+        const asked = named.without(plan.ripgrep);
+        let result = noRipgrepIn(context.sandbox, bashCommandFlag) ?? await context.sandbox.run({
           command: "bash",
-          args: [bashCommandFlag, capped("rg"), "grep", cap, ...plan.ripgrep],
-          cwd: baseCwd,
+          args: withSearchText([bashCommandFlag, named.read + cappedSearch("rg"), "grep", cap, ...asked]),
+          cwd: baseCwd, ...named.input,
           timeoutMs,
           ...(context.signal !== undefined ? { signal: context.signal } : {}),
         });
         let engine = "ripgrep";
-        if (result.exitCode === 127) {
+        const problem = ripgrepProblem(result, context.sandbox, bashCommandFlag);
+        if (problem !== undefined) {
           engine = "grep";
+          const start = findStart(searchPath);
+          const root = searchPathArgument(protection, start);
+          const walk = left === undefined ? [] : unprotectedFindTests(left, start);
           result = await context.sandbox.run({
             command: "bash",
-            args: [bashCommandFlag, capped("grep"), "grep", cap, ...plan.posix],
-            cwd: baseCwd,
+            // The words of the ripgrep search come first and are passed over: grep cannot follow every one of them, and what the sandbox
+            // refuses there has to be refused here too, whether or not the ripgrep search ran before.
+            args: withSearchText(left === undefined
+              ? [bashCommandFlag, `shift "$1"; ${cappedSearch("grep")}`, "grep", String(asked.length + 1), ...asked, cap, ...plan.posix]
+              : [bashCommandFlag, `shift "$1"; ${root.read}${PROTECTED_POSIX_GREP}`, "grep", String(asked.length + 1), ...asked, cap, String(walk.length), String(plan.posix.length), ...walk, ...plan.posix, ...root.without([start])], asked.length + 4),
+            cwd: baseCwd, ...root.input,
             timeoutMs,
             ...(context.signal !== undefined ? { signal: context.signal } : {}),
           });
         }
-        const lines = result.stdout.split("\n").filter((line) => line.length > 0);
-        return {
-          exitCode: result.exitCode,
+        const printed = result.stdout.split("\n").filter((line) => line.length > 0).length;
+        // Checked again here by resolved path, whatever the engine printed.
+        const matches = left === undefined ? result.stdout : await allowedGrepOutput(result.stdout, request.mode ?? "content", searchPath, async (file) => leftOut?.hides(fromSearched(baseCwd, searchPath, file)) !== true && (skipped === undefined || await skipped.allows(file)), result.truncated === true);
+        const notSearched = leftOut?.says({ hidden: engine === "grep" || request.includeHidden === true, ...(request.glob === undefined ? {} : { glob: request.glob }) }), matchCount = matches.split("\n").filter((line) => line.length > 0).length;
+        const exitCode = engine === "grep" && left !== undefined ? posixGrepExitCode(result.exitCode, printed >= Number(cap)) : result.exitCode;
+        // A searcher that failed (a bad pattern, a file it could not read) and shows nothing may have missed a match:
+        // say so, so the result never reads as a clean "nothing found". Matches printed before a failure still count.
+        const failed = exitCode !== 0 && matchCount === 0;
+        return jsonRecord({
+          exitCode,
+          ...(failed ? { error: `The search failed or was incomplete (${engine} exit ${exitCode}), so finding nothing does not mean there is no match: ${truncate(result.stderr.trim() || "no error output", 500)}` } : {}),
           engine,
-          matches: truncate(result.stdout, maxOut),
-          matchCount: lines.length,
-          truncated: lines.length >= Number(cap),
+          matches: truncate(withoutKeysCutBySearch(matches), maxOut),
+          matchCount,
+          truncated: printed >= Number(cap), ...skipped?.field(), ...(notSearched === undefined ? {} : { notSearched }),
+          ...notice,
+          ...(wsl.skippedMounts.length > 0 ? { skippedMounts: wsl.skippedMounts, hint: wslMountSkipHint() } : {}),
           ...(engine === "grep" && plan.posixDropped.length > 0
-            ? { degraded: `ripgrep is not installed; this search did not apply: ${plan.posixDropped.join("; ")}` }
+            ? { degraded: `${problem}; this search did not apply: ${plan.posixDropped.join("; ")}` }
             : {}),
           ...(result.stderr.length > 0 ? { stderr: truncate(result.stderr, 2_000) } : {}),
           evidence: { pattern: request.pattern, path: request.path, engine, ...(request.glob !== undefined ? { glob: request.glob } : {}) },
-        };
+        });
       },
     }),
 
@@ -410,60 +481,86 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
       async execute(input, context): Promise<JsonValue> {
         const name = reqString(input, "name");
         const path = optPath(input, "path") ?? baseCwd;
-        await confineSearchPath(context, path);
+        const protection = await confineSearchPath(context, path, baseCwd);
+        const skipped = protection === undefined ? undefined : new ProtectedPathsSkipped(protection, baseCwd);
+        const wsl = inspectWslSearch({ ...(context.sandbox.root === undefined ? {} : { workspaceRoot: context.sandbox.root }), searchPath: searchPathFromRoot(baseCwd, path) });
+        const workspaceWarning = takeWslWorkspaceNotice(context.sandbox, wsl);
+        const notice = workspaceWarning === undefined ? {} : { warning: workspaceWarning };
+        const requestedOutsideWorkspaceMount = wsl.searchMount !== undefined && wsl.searchMount !== wsl.workspaceMount;
+        if (requestedOutsideWorkspaceMount) {
+          return jsonRecord({
+            count: 0,
+            paths: [],
+            engine: "wsl",
+            truncated: false,
+            skipped: true,
+            stopReason: "wsl_windows_mount",
+            ...notice,
+            hint: wslMountSkipHint(),
+            evidence: { name, path, engine: "wsl" },
+          });
+        }
         const cap = Math.max(1, optNumber(input, "maxResults") ?? 500);
         const search = {
           ...(optBool(input, "includeIgnored") === true ? { includeIgnored: true } : {}),
           ...(optBool(input, "includeHidden") === true ? { includeHidden: true } : {}),
         };
-        const capped = (binary: string) =>
-          `cap="$1"; shift; command -v ${binary} >/dev/null 2>&1 || exit 127; ${binary} "$@" | head -n "$cap"; rc=\${PIPESTATUS[0]}; if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || [ "$rc" -eq 141 ]; then exit 0; fi; exit "$rc"`;
+        // Shared with grep: how the search is run, and when `find` takes over (`cappedSearch`, `ripgrepProblem`).
+        // A search that failed for another reason keeps its own words in `stderr`.
         const rgArgs = ripgrepFileListArgs(name, path, search);
         const rgSepIndex = rgArgs.indexOf("--");
+        const left = searchWithoutWslMounts(protection, wsl, searchPathFromRoot(baseCwd, path), context.sandbox.root);
         // Exclude `.git` inside rg itself using `[.]git` (no literal `.git` token to trip anti-leak) so
-        // `includeHidden` never traverses or starves `head` on Git internals.
+        // `includeHidden` never traverses or starves `head` on Git internals. Protected paths and WSL drive mounts
+        // are left out with the same globs.
         const safeRgArgs = rgSepIndex >= 0
-          ? [...rgArgs.slice(0, rgSepIndex), "--glob", "![.]git", "--glob", "![.]git/**", ...rgArgs.slice(rgSepIndex)]
+          ? [...rgArgs.slice(0, rgSepIndex), "--glob", "![.]git", "--glob", "![.]git/**", ...(left === undefined ? [] : protectedRipgrepGlobs(left, baseCwd)).flatMap((glob) => ["--glob", glob]), ...rgArgs.slice(rgSepIndex)]
           : rgArgs;
-        let result = await context.sandbox.run({
+        const named = searchPathArgument(protection, path);
+        const asked = named.without(safeRgArgs);
+        let result = noRipgrepIn(context.sandbox, bashCommandFlag) ?? await context.sandbox.run({
           command: "bash",
-          args: [bashCommandFlag, capped("rg"), "find", String(cap), ...safeRgArgs],
-          cwd: baseCwd,
+          args: withSearchText([bashCommandFlag, named.read + cappedSearch("rg"), "find", String(cap), ...asked]),
+          cwd: baseCwd, ...named.input,
           timeoutMs: findFilesTimeoutMs,
           ...(context.signal !== undefined ? { signal: context.signal } : {}),
         });
         let engine = "ripgrep";
         let paths = result.stdout.split("\n").filter((line) => line.length > 0);
-        if (result.exitCode === 127 || result.exitCode === 126) {
-          // No ripgrep (or unexecutable binary): `find` LISTS and we do the globbing, because `find -name` matches
+        if (ripgrepProblem(result, context.sandbox, bashCommandFlag) !== undefined) {
+          // No ripgrep that runs: `find` LISTS and we do the globbing, because `find -name` matches
           // the basename only — the exact reason `**/*.ts` used to return zero against a tree of .ts.
           // Prune hidden entries (unless includeHidden) and large ignored directories (unless includeIgnored),
           // so `head` is not starved by `.git` / `node_modules` / `.venv` / `.cache` / build trees.
           engine = "find";
           const findTarget = path.replace(/\/+$/u, "") || ".";
+          const root = searchPathArgument(protection, findTarget);
           // Unconditionally prune `.git` metadata in every search mode (using `[.]git` so no literal `.git`
           // token trips sandbox anti-leak rules) so find_files never traverses or leaks Git internals.
           const findScript =
             search.includeIgnored === true && search.includeHidden === true
-              ? 'cap="$1"; shift; find "$1" \\( -name "[.]git" \\) -prune -o -type f -print 2>/dev/null | head -n "$cap"'
+              ? 'cap="$1"; root="${@: -1}"; set -- "${@:2:$#-2}"; find "$root" \\( -name "[.]git" "$@" \\) -prune -o -type f -print 2>/dev/null | head -n "$cap"'
               : search.includeIgnored === true
-              ? 'cap="$1"; shift; find "$1" \\( -name "[.]git" -o ! -path "$1" -name ".*" \\) -prune -o -type f -print 2>/dev/null | head -n "$cap"'
+              ? 'cap="$1"; root="${@: -1}"; set -- "${@:2:$#-2}"; find "$root" \\( -name "[.]git" "$@" -o ! -path "$root" -name ".*" \\) -prune -o -type f -print 2>/dev/null | head -n "$cap"'
               : search.includeHidden === true
-              ? 'cap="$1"; shift; find "$1" \\( -name "[.]git" -o -name node_modules -o -name .venv -o -name __pycache__ -o -name target -o -name dist -o -name build \\) -prune -o -type f -print 2>/dev/null | head -n "$cap"'
-              : 'cap="$1"; shift; find "$1" \\( -name "[.]git" -o ! -path "$1" -name ".*" -o -name node_modules -o -name __pycache__ -o -name target -o -name dist -o -name build \\) -prune -o -type f -print 2>/dev/null | head -n "$cap"';
+              ? 'cap="$1"; root="${@: -1}"; set -- "${@:2:$#-2}"; find "$root" \\( -name "[.]git" "$@" -o -name node_modules -o -name .venv -o -name __pycache__ -o -name target -o -name dist -o -name build \\) -prune -o -type f -print 2>/dev/null | head -n "$cap"'
+              : 'cap="$1"; root="${@: -1}"; set -- "${@:2:$#-2}"; find "$root" \\( -name "[.]git" "$@" -o ! -path "$root" -name ".*" -o -name node_modules -o -name __pycache__ -o -name target -o -name dist -o -name build \\) -prune -o -type f -print 2>/dev/null | head -n "$cap"';
           result = await context.sandbox.run({
             command: "bash",
-            args: [bashCommandFlag, findScript, "find", String(cap * 40), findTarget],
-            cwd: baseCwd,
+            // The words of the ripgrep search come first and are passed over: `find` lists without the name that is asked for, and a
+            // name the sandbox refuses has to be refused here too, whether or not the ripgrep search ran before.
+            args: withSearchText([bashCommandFlag, `shift "$1"; ${root.read}${findScript}`, "find", String(asked.length + 1), ...asked, String(cap * 40), ...(left === undefined ? [] : protectedFindTests(left, findTarget)), ...root.without([findTarget])]),
+            cwd: baseCwd, ...root.input,
             timeoutMs: findFilesTimeoutMs,
             ...(context.signal !== undefined ? { signal: context.signal } : {}),
           });
-          paths = filterPathsByGlob(
+          const listed = filterPathsByGlob(
             result.stdout.split("\n").filter((line) => line.length > 0 && !/(?:^|\/)\.git(?:\/|$)/.test(line)),
             name,
             findTarget,
             search
-          ).slice(0, cap);
+          );
+          paths = skipped === undefined ? listed.slice(0, cap) : await firstAllowed(listed, cap, (file) => skipped.allows(file));
         } else {
           const normalizedSearch = path.replace(/\\/gu, "/").replace(/\/{2,}/gu, "/").replace(/\/+$/u, "");
           const prefix = normalizedSearch === "." || normalizedSearch === "" ? "." : normalizedSearch.replace(/^\.\//u, "");
@@ -476,12 +573,15 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
             }
             return true;
           });
+          if (skipped !== undefined) paths = await firstAllowed(paths, cap, (file) => skipped.allows(file));
         }
-        return {
+        return jsonRecord({
           count: paths.length,
           paths: paths as JsonValue,
           engine,
-          truncated: paths.length >= cap,
+          truncated: paths.length >= cap, ...skipped?.field(),
+          ...notice,
+          ...(wsl.skippedMounts.length > 0 ? { skippedMounts: wsl.skippedMounts, hint: wslMountSkipHint() } : {}),
           ...(result.timedOut
             ? {
                 timedOut: true,
@@ -500,12 +600,12 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
             : {}),
           ...(result.stderr.length > 0 ? { stderr: truncate(result.stderr, 2_000) } : {}),
           evidence: { name, path, engine },
-        };
+        });
       },
     }),
 
     defineTool({
-      name: "edit_file", mutating: true,
+      name: "edit_file", mutating: true, projectResultForModel: withoutEvidenceFields(["previousSha256"]), // for /undo
       description:
         "Replace selected text in a UTF-8 file, preserving the BOM and untouched line endings. " +
         "Pass one oldString/newString, or an `edits` array to apply several hunks in ONE call — the batch is " +
@@ -515,7 +615,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
         type: "object",
         properties: {
           path: { type: "string" },
-          ...(options.multiFilePatch === true ? { operations: { type: "array", minItems: 1, maxItems: 32, description: "Use alone: sequential create/update overlay, all contents preflighted before writes. Apply failure reports an acknowledged committed prefix, never rollback. newString is create content; update requires oldString.", items: { type: "object", properties: { operation: { type: "string", enum: ["create", "update"] }, path: { type: "string" }, oldString: { type: "string" }, newString: { type: "string" } }, required: ["operation", "path", "newString"], additionalProperties: false } } } : {}),
+          ...(options.multiFilePatch === true ? { operations: { type: "array", minItems: 1, maxItems: 32, description: "Use alone: sequential create/update overlay. All contents are preflighted before writes, and an apply failure rolls back every file already written. newString is create content; update requires oldString.", items: { type: "object", properties: { operation: { type: "string", enum: ["create", "update"] }, path: { type: "string" }, oldString: { type: "string" }, newString: { type: "string" } }, required: ["operation", "path", "newString"], additionalProperties: false } } } : {}),
           oldString: { type: "string", description: "The exact text to replace (include enough context to be unique)." },
           newString: { type: "string", description: "The replacement text." },
           replaceAll: { type: "boolean", description: "Replace every occurrence (default false: require a unique match)." },
@@ -560,8 +660,6 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
         // The whole read-match-write runs under the file's lock. Without it two parallel edits both
         // report success and one is silently discarded — a lost update presented as a win.
         return withSandboxFileLock(context.sandbox, path, async (): Promise<JsonValue> => {
-          const refused = await options.fileMutationGuard?.({ toolName: "edit_file", path, ...(context.toolCallId !== undefined ? { toolCallId: context.toolCallId } : {}) });
-          if (refused !== undefined) return { ok: false, path, error: refused };
           let content: string;
           try {
             content = await readFileEditText(context.sandbox, path, FILE_READ_MAX_BYTES);
@@ -573,7 +671,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
           if (options.editFormatter !== undefined) {
             context.signal?.throwIfAborted();
           }
-          await context.sandbox.writeFile(path, outcome.updated);
+          await context.sandbox.writeFile(path, outcome.updated); await rememberFileContent(context.sandbox, path, outcome.updated, content);
           let verification: JsonObject = { status: "unavailable", reason: "bounded_read_unavailable" };
           if (typeof context.sandbox.readFileBytes === "function") {
             const byteLength = Buffer.byteLength(outcome.updated, "utf8");
@@ -645,7 +743,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
             catch (error) { return { ok: false, path, editApplied: true, formatting, error: `final bytes unavailable: ${truncate(error instanceof Error ? error.message : String(error), 2000)}` }; }
           }
           // UI-G5: carry a real unified diff so the TUI renders a clean diff card (not a JSON blob).
-          const diff = unifiedDiff(path, content, finalContent, { editRanges: finalContent === outcome.updated ? outcome.editRanges ?? [] : [] });
+          if (finalContent !== outcome.updated) await rememberFileContent(context.sandbox, path, finalContent, outcome.updated); const diff = unifiedDiff(path, content, finalContent, { editRanges: finalContent === outcome.updated ? outcome.editRanges ?? [] : [] });
           const replacements = outcome.applied.reduce((total, edit) => total + edit.replacements, 0);
           const loose = outcome.applied.filter((edit) => edit.strictness !== "exact");
           return {
@@ -656,12 +754,12 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
             replacements,
             edits: outcome.applied.length,
             ...(editDiagnostics ? { editDiagnostics } : {}),
-            ...(loose.length > 0
-              ? { matchedLoosely: loose.map((edit) => `edit ${edit.index + 1} matched ignoring ${edit.strictness}`) as JsonValue }
-              : {}),
-            evidence: { path, replacements, ...(diff.length > 0 ? { diff } : {}) },
+            ...(loose.length > 0 ? { matchedLoosely: loose.map((edit) => `edit ${edit.index + 1} matched ignoring ${edit.strictness}`) as JsonValue } : {}),
+            // A no-op edit beside real ones is dropped instead of failing the batch; tell the model which.
+            ...(outcome.skipped !== undefined ? { skippedEdits: outcome.skipped.map((index) => `edit ${index + 1} skipped: oldString and newString are identical`) } : {}),
+            evidence: { path, replacements, ...(diff.length > 0 ? { diff } : {}), previousSha256: sha256Hex(content) },
           };
-        });
+        }, context.signal);
       },
     }),
   ];
@@ -688,7 +786,8 @@ export function registerBaselineBashTools(registry = new ToolRegistry(), options
 export function createCoreAgentToolkit(
   options: CorePersonalToolOptions & BaselineBashToolOptions = {},
 ): ToolDefinition[] {
-  options = ownOptions(options, "createCoreAgentToolkit options"); const personal = createCorePersonalTools(options); // P-POLL: own options only, failing closed
+  options = ownOptions(options, "createCoreAgentToolkit options");
+  const personal = createCorePersonalTools(options); // P-POLL: own options only, failing closed
   const bash = createBaselineBashTools(options);
   const bashNames = new Set(bash.map((t) => t.name));
   return [...personal.filter((t) => !bashNames.has(t.name)), ...bash];
@@ -704,9 +803,12 @@ async function applyMultiFilePatch(input: JsonObject, context: ToolExecutionCont
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 32 || Object.keys(input).some((key) => key !== "operations")) return { ok: false, error: "Use only 1..32 operations" };
   const keyed = await Promise.all(raw.map(async (value) => { if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected operation object"); const op = value as JsonObject, path = reqString(op, "path"); return { op, path, key: await fileMutationKey(context.sandbox, path) }; }));
   const keys = [...new Set(keyed.map(({ key }) => key))].sort();
-  const lock = (i: number, run: () => Promise<JsonValue>): Promise<JsonValue> => i === keys.length ? run() : withFileMutationLock(keys[i]!, () => lock(i + 1, run));
+  const lock = (i: number, run: () => Promise<JsonValue>): Promise<JsonValue> => i === keys.length ? run() : withFileMutationLock(keys[i]!, () => lock(i + 1, run), context.signal);
   return lock(0, async (): Promise<JsonValue> => {
-    const overlay = new Map<string, { path: string; content: string }>(); const committed: string[] = []; let phase = "preflight", failedPath = "";
+    const overlay = new Map<string, { path: string; content: string }>();
+    const snapshots = new Map<string, { path: string; existed: boolean; content?: string }>();
+    const committed: string[] = [];
+    let phase = "preflight", failedPath = "";
     try {
       for (const { op, path, key } of keyed) {
         context.signal?.throwIfAborted(); failedPath = path;
@@ -716,27 +818,52 @@ async function applyMultiFilePatch(input: JsonObject, context: ToolExecutionCont
         if (operation === "create") {
           if (content !== undefined || declaredField(op, "oldString") !== undefined) throw new Error("Create requires an absent file and no oldString");
           try { await readFileEditText(context.sandbox, path, FILE_READ_MAX_BYTES); throw new Error("Create target exists"); } catch (error) { if (error === null || typeof error !== "object" || !Object.hasOwn(error, "code") || (error as { code: unknown }).code !== "ENOENT") throw error; }
+          if (!snapshots.has(key)) snapshots.set(key, { path, existed: false });
           assertFileEditText(text); content = text;
         } else {
-          const plan = applyFileEdits(content ?? await readFileEditText(context.sandbox, path, FILE_READ_MAX_BYTES), readEditBatch(op));
+          if (content === undefined) {
+            content = await readFileEditText(context.sandbox, path, FILE_READ_MAX_BYTES);
+            if (!snapshots.has(key)) snapshots.set(key, { path, existed: true, content });
+          }
+          const plan = applyFileEdits(content, readEditBatch(op));
           if (!plan.ok) throw new Error(plan.error); content = plan.updated;
         }
         if (Buffer.byteLength(content, "utf8") > FILE_READ_MAX_BYTES) throw new Error("File exceeds the edit byte limit");
         overlay.set(key, { path: overlay.get(key)?.path ?? path, content });
       }
       phase = "apply";
-      for (const { path, content } of overlay.values()) { failedPath = path; context.signal?.throwIfAborted(); await context.sandbox.writeFile(path, content); committed.push(path); }
-      return { ok: true, committed, atomic: false };
-    } catch (error) { return { ok: false, phase, committed, failedPath, failedWriteMayHaveChanged: phase === "apply", error: error instanceof Error ? error.message : String(error) }; }
+      for (const [key, { path, content }] of overlay) { failedPath = path; context.signal?.throwIfAborted(); await context.sandbox.writeFile(path, content); await rememberFileContent(context.sandbox, path, content, snapshots.get(key)?.content); committed.push(key); }
+      return { ok: true, committed: committed.map((key) => overlay.get(key)!.path), atomic: true };
+    } catch (error) {
+      if (phase !== "apply" || committed.length === 0) {
+        return { ok: false, phase, committed: committed.map((key) => overlay.get(key)!.path), failedPath, failedWriteMayHaveChanged: phase === "apply", error: error instanceof Error ? error.message : String(error) };
+      }
+      const rollbackErrors: string[] = [];
+      for (const key of [...committed].reverse()) {
+        const snapshot = snapshots.get(key);
+        if (snapshot === undefined) continue;
+        try {
+          if (snapshot.existed) await context.sandbox.writeFile(snapshot.path, snapshot.content!);
+          else if (typeof context.sandbox.deleteFile === "function") await context.sandbox.deleteFile(snapshot.path);
+          else throw new Error("Sandbox does not support deleting a newly created file");
+        } catch (rollbackError) {
+          rollbackErrors.push(`${snapshot.path}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+        }
+      }
+      if (rollbackErrors.length === 0) {
+        return { ok: false, phase, committed: [], failedPath, attempted: [...committed].map((key) => overlay.get(key)!.path), rolledBack: true, rollback: "rolled back", atomic: true, failedWriteMayHaveChanged: false, error: `Multi-file patch failed; rolled back: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      return { ok: false, phase, committed: committed.map((key) => overlay.get(key)!.path), failedPath, attempted: [...committed].map((key) => overlay.get(key)!.path), rolledBack: false, rollback: "failed", atomic: false, failedWriteMayHaveChanged: true, rollbackErrors, error: `Multi-file patch failed and could not be fully rolled back: ${error instanceof Error ? error.message : String(error)}` };
+    }
   });
 }
 
 // Background shell jobs. At the end so that no line above it moves (the docs cite this file by line number).
-import { createShellJobTools, observeBlockingShell, startBackgroundShell } from "./shell-background-jobs.js";
+import { createShellJobTools, observeBlockingShell, startBackgroundShell } from "./shell-background-jobs.js"; import { fromSearched, leftOutOf } from "./left-out-of-searches.js";
 // Kept to the bare schema: the chat's lean core surface carries `shell` on every request; `shell_output` describes the jobs.
 const SHELL_BACKGROUND_PROPERTIES = {
   background: { type: "boolean" },
-  wallClockMs: { type: "integer" }
+  wallClockMs: { type: "integer", description: "Ends the background job after this time (ms). Leave it out for a server or anything that has to keep running." }
 } as const;
 
 function readEditArray(raw: readonly unknown[]): FileEditRequest[] {
@@ -792,4 +919,70 @@ function missingEditStringsMessage(missing: string): string {
     'and any `replaceAll` on that item. Use `newString: ""` only to delete. ' +
     "If you already sent `edits` and got this error, stop retrying and report that no edit was made."
   );
+}
+
+// Imported last so that no line above it moves (the docs cite this file by line number).
+import { rememberFileContent } from "./file-last-seen.js";
+
+// Declared last so the lines above keep their numbers (docs cite them).
+/**
+ * `shell`'s `isConcurrencySafe`: never. A command line can write files, start processes or read what a sibling call
+ * writes, so every `shell` call runs alone, in order, whatever its annotations say.
+ */
+function shellCallsRunAlone(): boolean {
+  return false;
+}
+
+/**
+ * The `bash` line of a search: `$1` is the line cap, the rest is the searcher's own argv. Keep its text: a sandbox policy
+ * reads it (a denylist, or `trustedCommandLines`, which holds the exact line), so another word in it can refuse the search.
+ */
+function cappedSearch(binary: string): string {
+  return `cap="$1"; shift; command -v ${binary} >/dev/null 2>&1 || exit 127; ${binary} "$@" | head -n "$cap"; rc=\${PIPESTATUS[0]}; if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || [ "$rc" -eq 141 ]; then exit 0; fi; exit "$rc"`;
+}
+
+/** Exit codes of a `rg` that is there but does not run: it cannot be started, or it crashes, as a damaged file or one built for another processor does. */
+const RIPGREP_DOES_NOT_RUN: ReadonlySet<number> = new Set([126, 127, 132, 134, 135, 139]);
+
+/**
+ * Why {@link cappedSearch} could not use ripgrep, so that `grep` or `find` must search; undefined when ripgrep ran.
+ * 127 means two things: no `rg` on the PATH, which prints nothing, or one whose interpreter or library is missing, which the
+ * shell or the loader names after `rg: `. A login profile that calls a missing `rg` prints "command not found" there.
+ */
+function ripgrepProblem(result: Pick<SandboxCommandResult, "exitCode" | "stderr">, sandbox: object, shellFlag: string): string | undefined {
+  if (!RIPGREP_DOES_NOT_RUN.has(result.exitCode)) return undefined;
+  const words = /\brg: (?!command not found)(\S[^\n]*)/u.exec(result.stderr)?.[1];
+  if (result.exitCode === 127 && words === undefined) {
+    // Other words are from something else, such as a container that starts anew: that says nothing about the next search.
+    const isSure = result.stderr.trim() === "" || result.stderr.includes("command not found");
+    if (isSure && noRipgrepIn(sandbox, shellFlag) === undefined) searchedWithout.set(sandbox, { ...searchedWithout.get(sandbox), [shellFlag]: performance.now() });
+    return "ripgrep is not installed";
+  }
+  return `ripgrep is installed but does not run here (${truncate(words ?? `exit ${result.exitCode}`, 200)})`;
+}
+
+/**
+ * Where a search found no ripgrep, and when. Without this every search there is two commands, the first only to find that out again, and
+ * with many agents at work each command is dear. After ten minutes it is asked again: it can be installed meanwhile. By the flag of the
+ * shell: a login shell can have another PATH.
+ */
+const searchedWithout = new WeakMap<object, Readonly<Record<string, number>>>();
+const ASK_AGAIN_MS = 600_000;
+
+/** What {@link cappedSearch} would answer in this sandbox, as far as a search shortly before has shown that there is no ripgrep. */
+function noRipgrepIn(sandbox: object, shellFlag: string): SandboxCommandResult | undefined {
+  const at = searchedWithout.get(sandbox)?.[shellFlag];
+  if (at === undefined || performance.now() - at > ASK_AGAIN_MS) return undefined;
+  return { exitCode: 127, stdout: "", stderr: "", timedOut: false };
+}
+
+/** Said with the result of a line that put something behind itself: a model that reads a process number says that it runs. */
+const DOES_NOT_STAY = "What this line put in the background does not stay: it ends with this command or, at the latest, with this answer. Do not say that it is running. To leave it running, call shell with background: true and the plain command, without nohup and &.";
+
+/** `nohup npm start & echo $!`: a line that wants to leave something behind, and does not wait for it itself. */
+function putsBehind(line: string): boolean {
+  if (line.includes("<<")) return false; // the text of a here-document is no command: `&copy;`, `a & b`
+  const words = line.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/gu, "''");
+  if (/(?:^|[\s;&|({])wait(?:$|[\s;)}])/u.test(words)) return false;
+  return /(?:^|[\s;&|({])(?:nohup|setsid)\s/u.test(words) || /(?<![&|<>\d])&(?![&>\d])/u.test(words);
 }

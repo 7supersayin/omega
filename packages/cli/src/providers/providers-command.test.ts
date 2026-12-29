@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { providersCommand } from "./providers-command.js";
 import { OmegaProviderStore } from "./provider-store.js";
+import { RedactedSecret } from "../connect/redacted-secret.js";
 
 /**
  * The command surface is where a leak would actually reach a human — a terminal, a log scrape, a
@@ -32,6 +33,11 @@ function io(extra: Partial<Parameters<typeof providersCommand>[1]> = {}) {
 }
 
 const all = (): string => `${out.join("")}${err.join("")}`;
+
+async function storedKey(accountId: string): Promise<string | undefined> {
+  const material = await store.resolveSecret(accountId);
+  return material?.kind === "api-key" ? material.secret.reveal() : undefined;
+}
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), "omega-providers-cmd-"));
@@ -85,6 +91,27 @@ describe("omega providers add", () => {
     const account = (await store.list()).accounts[0];
     expect(account?.authMethod).toBe("none");
     expect((await store.resolveSecret(account!.id))?.kind).toBe("none");
+  });
+
+  it("asks for the key at a terminal, and never waits for one in a script", async () => {
+    // No address answers here, so the check before saving cannot decide and the key is kept, as `omega login` keeps it.
+    const env = { OPENAI_BASE_URL: "http://127.0.0.1:9/v1" };
+    const asked: string[] = [];
+    const prompt = async (question: string) => { asked.push(question); return ` ${SENTINEL} `; };
+    expect(await providersCommand(["add", "openai"], io({ env, prompt }))).toBe(1);
+    expect(asked).toEqual([]);
+    expect(err.join("")).toContain("No key supplied");
+    expect(await providersCommand(["add", "openai"], io({ env, isTty: true, prompt }))).toBe(0);
+    expect(asked).toEqual(["Paste your openai API key (input hidden): "]);
+    const material = await store.resolveSecret((await store.list()).accounts[0]!.id);
+    expect(material?.kind === "api-key" && material.secret.reveal()).toBe(SENTINEL);
+    expect(all()).not.toContain(SENTINEL);
+  });
+
+  it("stores nothing when the question is left with Ctrl-C", async () => {
+    expect(await providersCommand(["add", "groq"], io({ isTty: true, prompt: async () => 130 }))).toBe(130);
+    expect((await store.list()).accounts).toEqual([]);
+    expect(err.join("")).toContain("Cancelled; nothing stored.");
   });
 });
 
@@ -218,11 +245,17 @@ describe("omega providers capabilities", () => {
   it("shows every capability with its value AND its source", async () => {
     expect(await providersCommand(["capabilities", "openai/codex/gpt-5.6-terra"], io())).toBe(0);
     const text = out.join("");
-    expect(text).toMatch(/temperature\s+no\s+builtin/);
+    expect(text).toMatch(/audioInput\s+no\s+builtin/);
+    expect(text).toMatch(/temperature\s+no\s+endpoint/);
     expect(text).toMatch(/nonStreaming\s+no\s+endpoint/);
     expect(text).toContain('Stream must be set to true');
     expect(text).toContain("context=1050000");
     expect(text).toContain("input=922000");
+  });
+
+  it("shows the limits that ship with Omega for a model its own list does not know", async () => {
+    expect(await providersCommand(["capabilities", "openai/api/gpt-5.6", "--json"], io())).toBe(0);
+    expect(JSON.parse(out.join(""))).toMatchObject({ limits: { outputTokens: { value: 128_000, source: "inferred" } } });
   });
 
   it("refuses a bare model id, because a capability answer needs a route", async () => {
@@ -247,6 +280,111 @@ describe("omega providers check", () => {
     expect(await providersCommand(["check", "mistral/mistral-large-latest"], io())).toBe(1);
     expect(err.join("")).toContain("no_credential");
     expect(err.join("")).toContain("MISTRAL_API_KEY");
+  });
+});
+
+describe("omega providers edit / rotate", () => {
+  it("edits account metadata without changing its stored key", async () => {
+    await providersCommand(["add", "groq", "--key", "old-key", "--label", "old"], io());
+    const account = (await store.list()).accounts[0]!;
+    out = [];
+    expect(await providersCommand(["edit", account.id, "--label", "work"], io())).toBe(0);
+    expect(out.join("")).toContain('"work"');
+    expect((await store.account(account.id))?.label).toBe("work");
+    expect(await storedKey(account.id)).toBe("old-key");
+  });
+
+  it("verifies a replacement before committing it", async () => {
+    await providersCommand(["add", "openrouter", "--key", "old-key"], io());
+    const account = (await store.list()).accounts[0]!;
+    const rejected = await providersCommand(["rotate", account.id, "--key-stdin"], io({
+      readStdin: async () => "new-key",
+      fetch: async () => new Response(JSON.stringify({ error: "invalid" }), { status: 401 }),
+    }));
+    expect(rejected).toBe(1);
+    expect(await storedKey(account.id)).toBe("old-key");
+    expect(all()).not.toContain("new-key");
+  });
+
+  it("refuses to replace a sign-in account with a key, and asks nobody", async () => {
+    const signedIn = await store.addAccount({
+      providerId: "openai",
+      label: "Plan",
+      authMethod: "oauth",
+      material: {
+        kind: "oauth",
+        access: new RedactedSecret("access-value", "test"),
+        refresh: new RedactedSecret("refresh-value", "test")
+      }
+    });
+    const code = await providersCommand(["rotate", signedIn.id, "--key-stdin"], io({
+      readStdin: async () => { throw new Error("no key is read"); },
+      fetch: (async () => { throw new Error("nothing is sent"); }) as typeof fetch
+    }));
+    expect(code).toBe(1);
+    expect(err.join("")).toContain("has no API key to replace");
+    expect(await store.account(signedIn.id)).toMatchObject({ authMethod: "oauth" });
+  });
+
+  it("rotates through stdin after a successful check", async () => {
+    await providersCommand(["add", "openrouter", "--key", "old-key"], io());
+    const account = (await store.list()).accounts[0]!;
+    expect(await providersCommand(["rotate", account.id, "--key-stdin"], io({
+      readStdin: async () => "new-key",
+      fetch: async () => new Response(null, { status: 200 }),
+    }))).toBe(0);
+    expect(await storedKey(account.id)).toBe("new-key");
+    expect(out.join("")).toContain("after verification");
+  });
+
+  // A check that cannot run saves the key, as `omega login` does, and says so.
+  const rotate = async (providerId: string, env: NodeJS.ProcessEnv, status: number, extra: readonly string[] = []) => {
+    await providersCommand(["add", providerId, "--key", "old-key", ...extra], io());
+    const account = (await store.list()).accounts[0]!;
+    const asked: string[] = [];
+    const code = await providersCommand(["rotate", account.id, "--key-stdin"], io({
+      env,
+      readStdin: async () => "new-key",
+      fetch: async (url) => {
+        asked.push(String(url));
+        return new Response("{}", { status });
+      },
+    }));
+    return { code, asked, key: await storedKey(account.id) };
+  };
+
+  it.each([
+    ["openai", { OPENAI_BASE_URL: "https://proxy.example/v1" }, "proxy.example"],
+    ["anthropic", { ANTHROPIC_BASE_URL: "https://proxy.example" }, "proxy.example"],
+    ["openrouter", { OMEGA_OFFLINE: "1" }, "OMEGA_OFFLINE=1"],
+  ])("sends nothing for %s when the environment says so, and saves the key as not checked", async (providerId, env, why) => {
+    expect(await rotate(providerId, env, 200)).toEqual({ code: 0, asked: [], key: "new-key" });
+    expect(out.join("")).toContain("the new key was not checked (");
+    expect(out.join("")).toContain(why);
+    expect(out.join("")).not.toContain("after verification");
+    expect(all()).not.toContain("new-key");
+  });
+
+  it("reads the process environment when the caller passes none", async () => {
+    vi.stubEnv("OPENAI_BASE_URL", "https://proxy.example/v1");
+    try {
+      expect(await rotate("openai", undefined as never, 200)).toEqual({ code: 0, asked: [], key: "new-key" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("sends nothing for an account on an endpoint of its own", async () => {
+    const run = await rotate("openai", {}, 200, ["--endpoint", "codex"]);
+    expect(run).toEqual({ code: 0, asked: [], key: "new-key" });
+    expect(out.join("")).toContain("the new key was not checked (the account uses ");
+  });
+
+  it("saves a key the vendor answers with a 403, and refuses one it answers with a 401", async () => {
+    expect(await rotate("openrouter", {}, 403)).toMatchObject({ code: 0, key: "new-key" });
+    expect(out.join("")).toContain("the new key was not checked (HTTP 403");
+    expect(await rotate("openrouter", {}, 401)).toMatchObject({ code: 1 });
+    expect(err.join("")).toContain("The old key is still active");
   });
 });
 
@@ -276,5 +414,96 @@ describe("omega providers remove / default", () => {
     const id = (await store.list()).accounts[0]!.id;
     expect(await providersCommand(["default", "mistral", id], io())).toBe(1);
     expect(err.join("")).toContain("is not an account for provider");
+  });
+});
+
+describe("omega provider, the way people type it", () => {
+  const KEY = "sk-TYPEDCANARY-0123456789";
+  it.each([[["--key", KEY]], [[`--key=${KEY}`]], [["--api-key", KEY]], [[`--api-key=${KEY}`]], [[KEY]]])("add openai %j stores the key and warns about the command line", async (words) => {
+    expect(await providersCommand(["add", "openai", ...words], io())).toBe(0);
+    const material = await store.resolveSecret((await store.list()).accounts[0]!.id);
+    expect(material?.kind === "api-key" && material.secret.reveal()).toBe(KEY);
+    expect(err.join("")).toContain("recorded in shell history");
+    expect(all()).not.toContain(KEY);
+  });
+
+  it.each([
+    ["openai", "someone@mycompany.example.com"],
+    ["openai", "--key-file", "/Users/someone/Downloads/OpenAI-key-2.txt"],
+    ["openai", "--key-file", KEY],
+    ["openai", "--organization", "org-0123456789abcdef"],
+    ["openai", "--env", "OPENAI_API_KEY_PRODUCTION"],
+    ["openrouter", "meta-llama/Llama-3.1-70B-Instruct"],
+    ["azure", "--resource", "my-azure-openai-resource"],
+    ["azure", KEY]
+  ])("add %j %j %j stores nothing and exits 1 as before", async (...words) => {
+    expect(await providersCommand(["add", ...words], io())).toBe(1);
+    expect(err.join("")).toContain("No key supplied.");
+    expect((await store.list()).accounts).toEqual([]);
+  });
+
+  it("add takes a word without the first letters of a key only when the provider has no account yet", async () => {
+    const words = ["aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF", "my_Mistral_key_file_2024_backup"] as const;
+    expect(await providersCommand(["add", "mistral", words[0]], io())).toBe(0);
+    const before = await store.list();
+    const material = await store.resolveSecret(before.accounts[0]!.id);
+    expect(material?.kind === "api-key" && material.secret.reveal()).toBe(words[0]);
+    expect(await providersCommand(["add", "mistral", words[1], "--default"], io())).toBe(1);
+    expect(err.join("")).toContain("No key supplied.");
+    expect(await store.list()).toEqual(before);
+    expect(await providersCommand(["add", "mistral", KEY], io())).toBe(0);
+    expect((await store.list()).accounts).toHaveLength(2);
+    expect(all()).not.toContain(words[0]);
+  });
+
+  it.each([["ollama", "http://192.168.1.50:11434"], ["lmstudio", "--base-url", "http://localhost:1234/v1"]])("add %j %j stays an account without a key", async (...words) => {
+    expect(await providersCommand(["add", ...words], io())).toBe(0);
+    expect((await store.list()).accounts[0]?.authMethod).toBe("none");
+    expect(err).toEqual([]);
+  });
+
+  it("add without a key names a command for this system, with the provider's name in it", async () => {
+    const system = Object.getOwnPropertyDescriptor(process, "platform")!;
+    for (const [platform, words] of [["win32", "omega provider add groq --key"], ["linux", '| omega provider add groq --key-stdin']] as const) {
+      err = [];
+      Object.defineProperty(process, "platform", { ...system, value: platform });
+      try {
+        expect(await providersCommand(["add", "groq"], io())).toBe(1);
+      } finally {
+        Object.defineProperty(process, "platform", system);
+      }
+      expect(err.join("")).toContain("No key supplied. In a terminal run: omega login groq.");
+      expect(err.join("")).toContain(words);
+      expect(err.join("").includes("printf")).toBe(platform === "linux");
+    }
+  });
+
+  it.each([
+    [["openai"], "omega login openai"],
+    [["login", "gemini"], "omega login google"],
+    [["use", "groq"], "omega chat --backend groq"],
+    [["status"], "omega provider list"],
+    [["test", "openai"], "omega provider check openai/"],
+    [["check", "openai"], "omega provider check openai/"],
+    [["capabilities", "openai"], "omega provider capabilities openai/"],
+    [["add", "openia"], "Closest: openai."]
+  ])("%j exits 1 as before and names the command that was meant", async (args, words) => {
+    expect(await providersCommand(args, io())).toBe(1);
+    expect(err.join("").split("\n")[0]).toContain(words);
+  });
+
+  it("remove and default with a provider's name show its account", async () => {
+    await providersCommand(["add", "groq", "--key", "a"], io());
+    const id = (await store.list()).accounts[0]!.id;
+    for (const [args, words] of [[["remove", "groq"], `omega provider remove ${id}`], [["default", "groq"], `omega provider default groq ${id}`]] as const) {
+      expect(await providersCommand(args, io())).toBe(1);
+      expect(err.join("")).toContain(words);
+    }
+    expect((await store.list()).accounts).toHaveLength(1);
+  });
+
+  it("add --openai-compatible says that http:// is missing before a local address", async () => {
+    expect(await providersCommand(["add", "--openai-compatible", "localhost:1234/v1"], io({ env: { OMEGA_HOME: dir } }))).toBe(2);
+    expect(err.join("")).toContain("--openai-compatible http://localhost:1234/v1");
   });
 });

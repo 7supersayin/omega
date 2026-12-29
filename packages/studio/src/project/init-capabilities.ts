@@ -9,10 +9,10 @@
 // createOmega app over the same tool registry and skills with Studio's hooks (a tool that needs a person asks the
 // one using Studio). It is no module export, so the workflow entry keeps its bare-runner path unchanged.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import {
-  EchoModelProvider, OmegaRuntime, PROJECT_CAPABILITIES_FILENAME, ProviderRegistry, ToolRegistry,
+  OmegaRuntime, PROJECT_CAPABILITIES_FILENAME, ToolRegistry,
   createOmega, parseProjectCapabilities, registerProjectCapabilities
 } from "@omega/core";
 import type { StudioRuntimeHooks } from "../tool-approvals/attempt-scope.js";
@@ -30,7 +30,7 @@ export function jsonEntryModule(entryFile: string, root: string, spec: unknown):
   // Stubs name the file relative to the project, so a run's output never carries a host path.
   const declaredIn = relativeTo(root, file);
   let capabilities;
-  try { capabilities = parseProjectCapabilities(JSON.parse(readFileSync(file, "utf8")), declaredIn); }
+  try { capabilities = parseProjectCapabilities(readProjectJson(file), declaredIn); }
   catch (error) {
     const reason = error instanceof SyntaxError ? `is not valid JSON: ${jsonReason(error)}` : `cannot be used: ${(error as Error).message}`;
     throw new StudioEntryLoadFailure("invalid_entry", `${declaredIn} ${reason}`);
@@ -39,8 +39,7 @@ export function jsonEntryModule(entryFile: string, root: string, spec: unknown):
   const skills = registered.skills === undefined ? {} : { skills: registered.skills };
   // Declared stubs replace companion tools, not native models. Keep echo for default/mixed workflows and
   // share the entry's provider registry with its chat app; provider construction happens after project env loading.
-  const providers = new ProviderRegistry().register(new EchoModelProvider());
-  for (const provider of modelProviders([spec])) providers.register(provider);
+  const providers = modelProviders([spec]);
   const entryModule: Readonly<Record<string, unknown>> = { runtime: new OmegaRuntime({ providers, tools: registered.tools, ...skills }) };
   chatApps.set(entryModule, (studio: StudioRuntimeHooks) => createOmega({ providers, tools: registered.tools, ...skills, ...studio }));
   return entryModule;
@@ -50,3 +49,6 @@ export function jsonEntryModule(entryFile: string, root: string, spec: unknown):
 export function jsonEntryChatApp(module: object): ((studio: StudioRuntimeHooks) => unknown) | undefined {
   return chatApps.get(module);
 }
+
+// Imported last (imports are hoisted) so the cited line numbers above are unchanged.
+import { readProjectJson } from "./project-text.js";

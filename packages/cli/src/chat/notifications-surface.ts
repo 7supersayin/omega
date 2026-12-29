@@ -15,6 +15,7 @@ import {
   type NotifySettings,
   type NotifySettingsStore
 } from "./notify-sinks.js";
+import { type ChildFacts, waitsForReply } from "./child-status.js";
 import { NOTIFY_EVENT_KINDS, type NotifyEventKind } from "./tui/notify-policy.js";
 
 const CHAT_NOTIFICATIONS_STATUS_PROTOCOL = "omega-chat-notifications-status/v0";
@@ -56,6 +57,7 @@ export interface ChatNotificationBackgroundTask {
   readonly status: ChatNotificationBackgroundTaskStatus;
   readonly artifact?: { readonly id: string };
   readonly error?: string;
+  readonly workflowRun?: NonNullable<ChildFacts["workflowRun"]>;
 }
 
 export interface NotificationsSlashCommandInput {
@@ -575,7 +577,9 @@ export function formatChatNotificationsStatusReceipt(
   // internals stay in --json only.
   const tasks = receipt.summary.backgroundTasks;
   const taskLine = tasks.attention > 0
-    ? `Background tasks: ${tasks.failed} failed, ${tasks.stale} stalled — review them with /tasks`
+    ? tasks.failed + tasks.stale === 0
+      ? `Background tasks: ${tasks.attention} ${tasks.attention === 1 ? "needs" : "need"} your reply — see /tasks`
+      : `Background tasks: ${tasks.failed} failed, ${tasks.stale} stalled${repliesOf(tasks) > 0 ? `, ${repliesOf(tasks)} waiting for your reply` : ""} — review them with /tasks`
     : tasks.running > 0
       ? `Background tasks: ${tasks.running} running — /tasks shows progress`
       : tasks.total === 0
@@ -710,7 +714,10 @@ function backgroundTaskRow(counts: ChatNotificationTaskCounts): ChatNotification
       connectionState: "next-action",
       available: true,
       attention: true,
-      detail: `${counts.failed} failed and ${counts.stale} stale task(s) need operator review`,
+      detail: [
+        ...(counts.failed + counts.stale > 0 ? [`${counts.failed} failed and ${counts.stale} stale task(s) need operator review`] : []),
+        ...(repliesOf(counts) > 0 ? [`${repliesOf(counts)} task(s) wait for your reply`] : [])
+      ].join("; "),
       commands: ["/tasks --json", "/ps --json", "/task <id> --json", "/cancel-task <id> --json"],
       nextSafeCommand: "/tasks --json",
       nextSafeReason: "Inspect background task artifacts before cancelling, resuming, or merging anything.",
@@ -750,6 +757,10 @@ function backgroundTaskRow(counts: ChatNotificationTaskCounts): ChatNotification
   };
 }
 
+/** Those that need you and have not ended. */
+const repliesOf = (counts: Pick<ChatNotificationTaskCounts, "attention" | "failed" | "stale">): number =>
+  counts.attention - counts.failed - counts.stale;
+
 function countBackgroundTasks(tasks: readonly ChatNotificationBackgroundTask[]): ChatNotificationTaskCounts {
   const counts = {
     total: tasks.length,
@@ -763,7 +774,10 @@ function countBackgroundTasks(tasks: readonly ChatNotificationBackgroundTask[]):
   for (const task of tasks) {
     counts[task.status] += 1;
   }
-  counts.attention = counts.failed + counts.stale;
+  const waiting = tasks.filter(waitsForReply);
+  // A lane that waits is not one of those that ended, however it was saved.
+  for (const { status } of waiting) if (status !== "running") { counts[status] -= 1; counts.running += 1; }
+  counts.attention = counts.failed + counts.stale + waiting.length;
   return counts;
 }
 

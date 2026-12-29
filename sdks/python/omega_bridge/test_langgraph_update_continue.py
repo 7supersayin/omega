@@ -25,7 +25,7 @@ from unittest.mock import patch
 
 import _pg_reads as P
 
-STATE_EDIT_SHA256 = "3743f9c99f1df67dbe6376d37c4a57589dd14dcc9a8d0e0bb12eaa4dd095c09a"
+STATE_EDIT_SHA256 = "3b436d16df139a17df26b10c8316153681219656bfb4bb6764e3a96a4d63b8fa"
 E = S = None
 EDIT = {"note": "edited"}  # Changed channels only: never a copied node output/state.
 
@@ -644,9 +644,8 @@ if os.environ.get("LANGGRAPH_BRIDGE_TEST_FAIL_AFTER_PERSISTED_EDIT") == "1":
                 self.assertEqual(json.loads(markers["state-edit-intent.json"])[:2], ["stable", selected["checkpoint_id"]])
                 with S.child(root) as restarted:
                     self.ready(restarted, ["chosen"])
-                    # A plain run recovers the committed edit; it must not reapply
-                    # the edit or this request's ordinary additive input.
-                    status, frames = E.request(restarted, identity=True)
+                    # A plain run with an empty input recovers the committed edit; it must not reapply the edit.
+                    status, frames = E.request(restarted, identity=True, given=E.GO_ON)
                     self.assertEqual(status, 200)
                     self.assertEqual(self.terminal(frames)["output"], native["final"])
                     self.assertEqual(E.counts(root), native["counts"])
@@ -909,7 +908,7 @@ agent = builder.compile()
                 (E.scope(root) / "state-edit.json").unlink()
                 with S.child(root) as restarted:
                     self.ready(restarted, ["chosen"])
-                    status, frames = E.request(restarted, identity=True)
+                    status, frames = E.request(restarted, identity=True, given=E.GO_ON)
                     self.assertEqual(status, 200)
                     self.assertEqual(self.terminal(frames)["output"], native["final"])
                     self.assertEqual(E.counts(root)["middle"], middle_before + 2)

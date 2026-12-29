@@ -48,7 +48,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/62-signed-webhook-agent/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/62-signed-webhook-agent/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/62-signed-webhook-agent/index.mjs
 ```
 
@@ -61,8 +61,9 @@ Only the first request reaches the agent, so the run makes one model call and re
 
 <details><summary>Imports</summary>
 
-<!-- include: examples/cookbook/62-signed-webhook-agent/index.mjs#L16-L26 -->
+<!-- include: examples/cookbook/62-signed-webhook-agent/index.mjs#L16-L27 -->
 ```js
+import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { agent, createOmega } from "@future-agi/omega-core";
 import {
@@ -78,7 +79,7 @@ import { liveOrScripted } from "@future-agi/omega-core/testing";
 
 </details>
 
-<!-- include: examples/cookbook/62-signed-webhook-agent/index.mjs#L50-L68 -->
+<!-- include: examples/cookbook/62-signed-webhook-agent/index.mjs#L51-L69 -->
 ```js
 export function createSupportBrain({ model = createModel() } = {}) {
   const support = agent({
@@ -118,13 +119,13 @@ If `runTurn` throws, the caller gets the fixed text `⚠️ Something went wrong
 
 <details><summary>Source</summary>
 
-`GatewayBrain.runTurn` (`packages/gateway/src/types.ts:158-178`); the session key (`packages/gateway/src/session-key.ts:26-34`); a throwing brain becomes the fixed reply (`packages/gateway/src/runner.ts:130-133`). The workspace manifest is private (`packages/gateway/package.json:4`); the release library is `@future-agi/omega-gateway`.
+`GatewayBrain.runTurn` (`packages/gateway/src/types.ts:158-188`); the session key (`packages/gateway/src/session-key.ts:26-34`); a throwing brain becomes the fixed reply (`packages/gateway/src/runner.ts:211-214`). The workspace manifest is private (`packages/gateway/package.json:4`); the release library is `@future-agi/omega-gateway`.
 
 </details>
 
 ### 2. The gateway: who may talk, and how a request is checked
 
-<!-- include: examples/cookbook/62-signed-webhook-agent/index.mjs#L70-L83 -->
+<!-- include: examples/cookbook/62-signed-webhook-agent/index.mjs#L71-L84 -->
 ```js
 // 2. The gateway. The runner allows only the listed user ids (its default is to deny everyone). The
 //    registry maps a platform name to its secret and decoder. `echo` is the generic platform: a JSON
@@ -154,14 +155,17 @@ export function createGateway({ brain, secret = DEMO_SECRET, allowed = ALLOWED_U
 
 <details><summary>Source</summary>
 
-Deny by default (`packages/gateway/src/runner.ts:100`); dedupe, then `authorize`, then the turn (`packages/gateway/src/runner.ts:144-182`); one turn at a time per session (`packages/gateway/src/runner.ts:192-195`); `onEvent` errors swallowed (`packages/gateway/src/runner.ts:103`). The echo decoder (`packages/gateway/src/adapters/echo.ts:33-53`); the default verifier (`packages/gateway/src/webhook-registry.ts:284-287`, `packages/gateway/src/signature.ts:46-65`).
+Deny by default (`packages/gateway/src/runner.ts:155`); dedupe, then `authorize`, then the turn (`packages/gateway/src/runner.ts:260-298`); one turn at a time per session (`packages/gateway/src/runner.ts:308-311`); `onEvent` errors swallowed (`packages/gateway/src/runner.ts:158`). The echo decoder (`packages/gateway/src/adapters/echo.ts:33-53`); the default verifier (`packages/gateway/src/webhook-registry.ts:297-300`, `packages/gateway/src/signature.ts:46-65`).
 
 </details>
 
 ### 3. The server: pass the raw bytes
 
-<!-- include: examples/cookbook/62-signed-webhook-agent/index.mjs#L85-L106 -->
+<!-- include: examples/cookbook/62-signed-webhook-agent/index.mjs#L86-L110 -->
 ```js
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
+
 // 3. The HTTP server. It hands the registry the RAW body, byte for byte, because the signature is
 //    over those bytes, and a header reader. The registry answers every refusal with a status and a
 //    JSON body, which the server writes back; only a callback of yours that throws rejects the call.
@@ -200,19 +204,19 @@ The signature covers the exact bytes the sender sent. If you parse the JSON and 
 
 An empty secret never means "accept unsigned": the platform answers 503 until you configure one. The 64 KiB body cap and its 413 are this recipe's, not the registry's.
 
-Only a failure inside your brain's `runTurn` becomes a reply. A throw from `authorize`, `gate`, `resolveAccount`, `sessionKey`, a custom `verify` or `intercept`, or an outbound adapter's final `send` rejects `handle`. Keep those callbacks from throwing, or catch around `handle` and answer 500 ([How a message is handled](../../../docs/public-docs/integrations/channels/gateway.md#how-a-message-is-handled)).
+Only a failure inside your brain's `runTurn` becomes a reply. A throw from `authorize`, `gate`, `resolveAccount`, `sessionKey`, a custom `verify` or `intercept`, or an outbound adapter's final `send` rejects `handle`. This server then answers 500 and logs nothing: catch around `handle` to log the reason, and always in a server without `EventEmitter.captureRejections` ([How a message is handled](../../../docs/public-docs/integrations/channels/gateway.md#how-a-message-is-handled)).
 
 No command in the open-source CLI serves this endpoint: you host it, as here. The server that hosts the gateway inside the Omega daemon is part of the hosted Future AGI product.
 
 <details><summary>Source</summary>
 
-Every outcome of `handle` (`packages/gateway/src/webhook-registry.ts:274-329`); the 503 for an empty secret (`packages/gateway/src/webhook-registry.ts:279-282`); the callbacks that reject `handle` (`packages/gateway/src/webhook-registry.ts:11-16`, `packages/gateway/src/runner.ts:52-58`). `omega gateway` accepts only `--platform telegram` (`packages/cli/src/gateway/gateway-config.ts:41-43`), and the hosted gateway needs a hosted Omega server (`packages/gateway/package.json:7`).
+Every outcome of `handle` (`packages/gateway/src/webhook-registry.ts:286-342`); the 503 for an empty secret (`packages/gateway/src/webhook-registry.ts:291-295`); the callbacks that reject `handle` (`packages/gateway/src/webhook-registry.ts:11-16`, `packages/gateway/src/runner.ts:87-93`). `omega gateway` accepts only `--platform telegram` (`packages/cli/src/gateway/gateway-config.ts:41-43`), and the hosted gateway needs a hosted Omega server (`packages/gateway/package.json:7`).
 
 </details>
 
 ### 4. The sender
 
-<!-- include: examples/cookbook/62-signed-webhook-agent/index.mjs#L118-L124 -->
+<!-- include: examples/cookbook/62-signed-webhook-agent/index.mjs#L122-L128 -->
 ```js
 // 4. A client. The sender signs a timestamp together with the exact bytes it sends:
 //    `signTimestampedRequest` returns the timestamp and signature headers. Pass `sign: null` to send none.
@@ -245,7 +249,7 @@ export async function post(url, rawBody, { sign = signTimestampedRequest(DEMO_SE
 
 <details><summary>Source</summary>
 
-The body-only scheme (`packages/gateway/src/signature.ts:43-44`); only a string `messageId` is kept (`packages/gateway/src/adapters/echo.ts:51`); the 4096-id ring (`packages/gateway/src/runner.ts:21`, `packages/gateway/src/runner.ts:107-114`) and its key (`packages/gateway/src/runner.ts:151-153`); `register` replaces an entry (`packages/gateway/src/webhook-registry.ts:246-248`).
+The body-only scheme (`packages/gateway/src/signature.ts:43-44`); only a string `messageId` is kept (`packages/gateway/src/adapters/echo.ts:51`); the 4096-id ring (`packages/gateway/src/runner.ts:24`, `packages/gateway/src/runner.ts:162-169`) and its key (`packages/gateway/src/runner.ts:267-269`); `register` replaces an entry (`packages/gateway/src/webhook-registry.ts:251-253`).
 
 </details>
 

@@ -67,7 +67,7 @@ export async function main() {
     {
       name: "Order support",
       instructions: "Call lookup_order, then answer.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [lookupOrder]
     },
     "Where is order A-1042?",
@@ -128,7 +128,7 @@ A sink is a `TraceSink`: `record(event)` returns nothing or a promise, and the r
 
 <details><summary>Source</summary>
 
-`TraceEvent` and `TraceSink` (`packages/core/src/types.ts:2589-2600`); `TraceStore` (`packages/core/src/tracing.ts:7-18`); the evals' trace judges and their `trace unavailable` reason (`packages/core/src/eval-judge-checks.ts:10-38`).
+`TraceEvent` and `TraceSink` (`packages/core/src/types.ts:2626-2637`); `TraceStore` (`packages/core/src/tracing.ts:7-18`); the evals' trace judges and their `trace unavailable` reason (`packages/core/src/eval-judge-checks.ts:10-38`).
 
 </details>
 
@@ -163,7 +163,7 @@ When a [`beforeTool` middleware](middleware-and-wrappers.md#run-middleware) edit
 
 <details><summary>Source</summary>
 
-The existing handler types (`packages/core/src/runtime.ts:1063-1317`) and hook options (`packages/core/src/runtime.ts:1339-1381`), plus the merged `onSelectedToolPlan` declaration (`packages/core/src/runtime.ts:12675-12687`). The selected-plan argument and routed frame (`packages/core/src/runtime-selected-tool-plan.ts:4-76`), allocation checkpoint (`packages/core/src/runtime-tool-journal-checkpoint.ts:173-191`), and hook call sites (`packages/core/src/runtime.ts:5988-5989`, `packages/core/src/runtime.ts:6059-6062`, `packages/core/src/runtime.ts:5988-6062`). `onToolExecutionStarted` fires at the physical execution boundary (`packages/core/src/runtime.ts:7319-7331`). The app forwards the hooks (`packages/core/src/framework.ts:612-647`, `packages/core/src/framework.ts:5187-5194`), including admitted handoff targets (`packages/core/src/framework.ts:1908-1915`, `packages/core/src/framework.ts:2030-2035`); the session and `runAgent` delegate to `app.run` (`packages/core/src/framework.ts:2752-2767`, `packages/core/src/framework.ts:2949-2974`).
+The existing handler types (`packages/core/src/runtime.ts:1061-1319`) and hook options (`packages/core/src/runtime.ts:1341-1383`), plus the merged `onSelectedToolPlan` declaration (`packages/core/src/runtime.ts:12922-12934`). The selected-plan argument and routed frame (`packages/core/src/runtime-selected-tool-plan.ts:4-76`), allocation checkpoint (`packages/core/src/runtime-tool-journal-checkpoint.ts:173-191`), and hook call sites (`packages/core/src/runtime.ts:6074-6075`, `packages/core/src/runtime.ts:6145-6148`, `packages/core/src/runtime.ts:6074-6148`). `onToolExecutionStarted` fires at the physical execution boundary (`packages/core/src/runtime.ts:7460-7472`). The app forwards the hooks (`packages/core/src/framework.ts:612-647`, `packages/core/src/framework.ts:5187-5194`), including admitted handoff targets (`packages/core/src/framework.ts:1908-1915`, `packages/core/src/framework.ts:2030-2035`); the session and `runAgent` delegate to `app.run` (`packages/core/src/framework.ts:2752-2767`, `packages/core/src/framework.ts:2949-2974`).
 
 </details>
 
@@ -173,7 +173,7 @@ One tool call and an answer, with every hook but `onSelectedToolPlan`, the strea
 
 <!-- include: examples/docs/components/events-and-hooks/run-hooks.ts#L18-L56 -->
 ```ts
-  const provider = createProviderFromModel("openai:gpt-4o-mini");
+  const provider = createProviderFromModel("openai:gpt-6-luna");
   const runtime = new OmegaRuntime({
     providers: new ProviderRegistry().register(provider),
     tools: new ToolRegistry({ validateInput: true }).register(lookupOrder)
@@ -236,7 +236,7 @@ With several calls in one turn, each call's started and settled hooks fire as it
 
 <details><summary>Source</summary>
 
-The turn's calls are dispatched, then their results applied in call order with `onToolResult` (`packages/core/src/runtime.ts:7690-7784`), then `onTurnCommitted` (`packages/core/src/runtime.ts:7798-7801`).
+The turn's calls are dispatched, then their results applied in call order with `onToolResult` (`packages/core/src/runtime.ts:7842-7936`), then `onTurnCommitted` (`packages/core/src/runtime.ts:7950-7953`).
 
 </details>
 
@@ -259,7 +259,7 @@ The turn's calls are dispatched, then their results applied in call order with `
 
 <details><summary>Source</summary>
 
-The directive and the handler's output type (`packages/core/src/runtime.ts:1214-1241`); how the runtime applies it (`packages/core/src/runtime.ts:7751-7768`); a pending finalization runs one more turn past the limit (`packages/core/src/runtime.ts:4362-4366`).
+The directive and the handler's output type (`packages/core/src/runtime.ts:1215-1242`); how the runtime applies it (`packages/core/src/runtime.ts:7903-7920`); a pending finalization runs one more turn past the limit (`packages/core/src/runtime.ts:4378-4382`).
 
 </details>
 
@@ -284,7 +284,7 @@ export async function main() {
   };
   const trace = new CompositeTraceSink([new InMemoryTraceSink(), meter]); // (2)
 
-  const agent = { name: "Helper", instructions: "Answer briefly.", model: "openai:gpt-4o-mini" };
+  const agent = { name: "Helper", instructions: "Answer briefly.", model: "openai:gpt-6-luna" };
   const first = await runAgent(agent, "What is 2 + 2?", { trace });
   const second = await runAgent(agent, "What is 3 + 3?", { trace });
 
@@ -323,7 +323,7 @@ Without `trace`, the runtime keeps events in memory. With `OMEGA_TRACE_EXPORT_MO
 
 <details><summary>Source</summary>
 
-The sinks (`packages/core/src/tracing.ts:46-133`, `packages/core/src/file-trace-sink.ts:45-57`, `packages/core/src/otel-egress.ts:401`); the runtime's default (`packages/core/src/runtime.ts:2254-2257`) and what it reads from the environment (`packages/core/src/default-trace-sink.ts:271-312`); `teeWithDefaultTraceEgress` (`packages/core/src/default-trace-sink.ts:407-416`).
+The sinks (`packages/core/src/tracing.ts:46-133`, `packages/core/src/file-trace-sink.ts:47-59`, `packages/core/src/otel-egress.ts:373`); the runtime's default (`packages/core/src/runtime.ts:2258-2261`) and what it reads from the environment (`packages/core/src/default-trace-sink.ts:271-312`); `teeWithDefaultTraceEgress` (`packages/core/src/default-trace-sink.ts:407-416`).
 
 </details>
 
@@ -428,7 +428,7 @@ The paused run made one request and ran nothing. The resumed run ran the refund 
 
 <details><summary>Source</summary>
 
-The pending turn is handed out before the approval error propagates (`packages/core/src/runtime.ts:6866-6897`); a resumed turn is traced as `run.resumed` and skips the model call (`packages/core/src/runtime.ts:5082-5095`).
+The pending turn is handed out before the approval error propagates (`packages/core/src/runtime.ts:7006-7037`); a resumed turn is traced as `run.resumed` and skips the model call (`packages/core/src/runtime.ts:5142-5155`).
 
 </details>
 
@@ -469,7 +469,7 @@ Provider-stream traces summarize text length and argument names before the hold.
 
 <details><summary>Source</summary>
 
-Without an output-stage check or active final-answer verifier, `onModelStreamEvent` receives live events. A verifier holds provider events by default, but an own run option `streamReadOnlyVerificationTurns: true` permits provisional verifier streaming while all executed completion-tool evidence is non-mutating and no output-stage check is active. Consumers must handle provisional flags and retractions; this example uses the live path (`packages/core/src/runtime.ts:9418-9427`, `packages/core/src/runtime.ts:5038-5046`, `packages/core/src/runtime.ts:12537-12544`, `packages/core/src/streaming.ts:390-445`, `packages/core/src/streaming.ts:488-501`).
+Without an output-stage check or active final-answer verifier, `onModelStreamEvent` receives live events. A verifier holds provider events by default, but an own run option `streamReadOnlyVerificationTurns: true` permits provisional verifier streaming while all executed completion-tool evidence is non-mutating and no output-stage check is active. Consumers must handle provisional flags and retractions; this example uses the live path (`packages/core/src/runtime.ts:9595-9604`, `packages/core/src/runtime.ts:5098-5106`, `packages/core/src/runtime.ts:12772-12780`, `packages/core/src/streaming.ts:395-450`, `packages/core/src/streaming.ts:493-506`).
 
 </details>
 
@@ -480,7 +480,7 @@ A workflow run reports its progress through `onEvent`. The runner waits for the 
 <!-- include: examples/docs/components/events-and-hooks/workflow-events.ts#L12-L37 -->
 ```ts
 export async function main(failOn?: string) {
-  const model = "openai:gpt-4o-mini";
+  const model = "openai:gpt-6-luna";
   const writer = { id: "writer", name: "Writer", instructions: "Reply in one sentence.", model };
   const flow = defineWorkflow({
     name: "Reply to a ticket",
@@ -529,7 +529,7 @@ A handler that throws makes the run return `status: "failed"`, with the handler'
 
 <details><summary>Source</summary>
 
-`onEvent` is awaited (`packages/core/src/workflow.ts:3329-3338`) inside the run's `try`, so a throw becomes a failed run (`packages/core/src/workflow.ts:1440-1442`, `packages/core/src/workflow.ts:2029-2067`); the option's contract (`packages/core/src/workflow.ts:598`).
+`onEvent` is awaited (`packages/core/src/workflow.ts:3332-3341`) inside the run's `try`, so a throw becomes a failed run (`packages/core/src/workflow.ts:1440-1442`, `packages/core/src/workflow.ts:2029-2067`); the option's contract (`packages/core/src/workflow.ts:598`).
 
 </details>
 
@@ -547,7 +547,7 @@ A host that runs managed agents with the governed runtime's agent-loop executor 
 | `maxDataBytes` | `number` | No | `4096` | Per-event serialized `data` cap. Default `MANAGED_OBSERVATION_DEFAULT_MAX_DATA_BYTES`. |
 | `dispatch` | `"inline"` \| `"deferred"` | No | `"inline"` | Delivery mode. Default `"inline"`. |
 | `maxQueued` | `number` | No | `1000` | Bound on the deferred queue. Default `MANAGED_OBSERVATION_DEFAULT_MAX_QUEUED`. |
-| `kinds` | `("span.custom" \| "tool.replayed" \| "tool_journal.scope_ignored" \| "model.context_window_exceeded" \| "tool.journal_preexecution_retry" \| "tool.journal_media_bypassed" \| "workflow.child_history.unrecorded" \| "run.queued" \| "run.dispatching" \| "run.checkpointed" \| "run.paused" \| "run.resumed" \| "run.cancelled" \| "run.control" \| "agent.contract.evaluated" \| "agent.contract.policy.evaluated" \| "run.started" \| "memory.recalled" \| "retriever.started" \| "retriever.finished" \| "retriever.failed" \| "memory.procedures.admitted" \| "memory.selection.fallback" \| "runtime.budget_warning" \| "runtime.tool_guidance" \| "runtime.epistemic_pivot" \| "runtime.pid_budget_advisory" \| "clth.fusion.completed" \| "model.contract_verify.completed" \| "model.spend_budget.blocked" \| "model.spend_budget.warned" \| "model.spend_budget.reserved" \| "model.spend_budget.settled" \| "model.adversarial_verify.refuted" \| "model.adversarial_verify.exhausted" \| "model.adversarial_verify.continued" \| "model.adversarial_verify.continue_skipped" \| "model.adversarial_verify.deferred_to_official_grader" \| "model.responses_chain.fallback" \| "model.adversarial_verify.accepted" \| "model.adversarial_verify.declined" \| "model.adversarial_verify.skipped" \| "model.finalization_tool_call.denied" \| "model.finalization_tool_call.rejected" \| "model.completion_contract.continued" \| "model.verify_before_finish.continued" \| "model.pre_finish_verify.continued" \| "model.completion_audit" \| "model.action_follow_through.continued" \| "model.action_follow_through.skipped" \| "model.completion_contract.unmet" \| "model.context_overflow.trimmed" \| "model.context_compacted_for_limit" \| "model.requested" \| "model.tool_result_media.projected" \| "model.tool_result_media.degraded" \| "model.responded" \| "model.embedded" \| "model.route.policy_applied" \| "model.route.failover" \| "model.subagent.served" \| "model.retry" \| "model.generate.resent" \| "model.call.retried" \| "model.stream.started" \| "model.stream.raw" \| "model.stream.delta" \| "model.stream.truncated" \| "model.stream.reasoning" \| "model.stream.tool_call_delta" \| "model.stream.tool_call" \| "model.stream.handoff" \| "model.stream.learning_signal" \| "model.stream.completed" \| "model.stream.retracted" \| "model.stream.failed" \| "tool.approval.requested" \| "tool.approval.resolved" \| "tool.started" \| "tool.lifecycle_hook.failed" \| "tool.repeat_suppressed" \| "tool.finished" \| "tool.withdrawn" \| "tool.restored" \| "tool.projection_failed" \| "tool.result.redacted" \| "tool.result.screened" \| "tool.result.injection_flagged" \| "tool.output.selected" \| "context.rot.detected" \| "tool.reliability.applied" \| "tool.preaction.authorized" \| "tool.syscall.authorized" \| "agent.message.sent" \| "agent.task.delegated" \| "agent.task.completed" \| "agent.commitment.updated" \| "agent.context_lease.created" \| "agent.negotiation.updated" \| "agent.society.formed" \| "agent.society.deliberation" \| "agent.society.decision" \| "agent.ask.started" \| "agent.ask.offered" \| "agent.ask.finished" \| "agent.ask.refused" \| "agent.ask.not_sent" \| "agent.ask.received" \| "agent.ask.collect" \| "agent.ask.collected" \| "subagent.started" \| "subagent.finished" \| "subagent.failed" \| "subagent.timed_out" \| "subagent.cancelled" \| "subagent.refused" \| "subagent.session_persist_failed" \| "learning.captured" \| "memory.written" \| "memory.write.rejected" \| "memory.write.failed" \| "memory.write.admitted" \| "memory.write.retracted" \| "guardrail.blocked" \| "guardrail.redacted" \| "guardrail.flagged" \| "guardrail.unenforced" \| "guardrail.passed" \| "eval.suite.started" \| "eval.case.finished" \| "eval.suite.finished" \| "simulation.started" \| "simulation.turn.finished" \| "simulation.finished" \| "optimization.started" \| "optimization.candidate.finished" \| "optimization.finished" \| "optimization.generate.started" \| "optimization.generate.round" \| "optimization.generate.finished" \| "workflow.started" \| "workflow.checkpointed" \| "workflow.step.started" \| "workflow.step.retrying" \| "workflow.step.waiting" \| "workflow.step.finished" \| "workflow.step.failed" \| "workflow.model.stream" \| "workflow.waiting" \| "workflow.finished" \| "workflow.failed" \| "run.finished" \| "remote_a2a.conversation_evicted" \| "run.failed" \| "run.steer.delivered" \| "run.steer.not_delivered" \| "run.model_call_limit" \| "run.middleware_end" \| "run.middleware_jump" \| "run.deadline_reached" \| "voice.latency.governed" \| "model.dual_process.routed" \| "embodiment.recalled" \| "embodiment.remembered" \| "embodiment.exploration_proposed" \| "tool_forge.proposed" \| "tool_forge.adopted" \| "tool_forge.name_conflict" \| "tool_forge.offer_refused" \| "context.assembled" \| "context.reviewed" \| "context.fresh_start" \| "context.compacted" \| "context.compaction_skipped" \| "hook.failed" \| "context.consolidated" \| "context.escalated" \| "context.admitted" \| "curiosity.observed" \| "foraging.researched" \| "pressure.observed" \| "goal_stack.snapshot_ignored" \| "tool_skill.recalled" \| "session.rewound" \| "session.cleared")[]` | No | — | The trace event kinds to observe. When absent, every kind is observed, so a host does not have to list every kind to see the one that explains a failure. |
+| `kinds` | `("span.custom" \| "tool.replayed" \| "tool_journal.scope_ignored" \| "model.context_window_exceeded" \| "tool.journal_preexecution_retry" \| "tool.journal_media_bypassed" \| "workflow.child_history.unrecorded" \| "run.queued" \| "run.dispatching" \| "run.checkpointed" \| "run.paused" \| "run.resumed" \| "run.cancelled" \| "run.control" \| "agent.contract.evaluated" \| "agent.contract.policy.evaluated" \| "run.started" \| "memory.recalled" \| "retriever.started" \| "retriever.finished" \| "retriever.failed" \| "memory.procedures.admitted" \| "memory.selection.fallback" \| "runtime.budget_warning" \| "runtime.tool_guidance" \| "runtime.epistemic_pivot" \| "runtime.pid_budget_advisory" \| "clth.fusion.completed" \| "model.contract_verify.completed" \| "model.spend_budget.blocked" \| "model.spend_budget.warned" \| "model.spend_budget.reserved" \| "model.spend_budget.settled" \| "model.adversarial_verify.refuted" \| "model.adversarial_verify.exhausted" \| "model.adversarial_verify.continued" \| "model.adversarial_verify.continue_skipped" \| "model.adversarial_verify.deferred_to_official_grader" \| "model.responses_chain.fallback" \| "model.adversarial_verify.accepted" \| "model.adversarial_verify.declined" \| "model.adversarial_verify.skipped" \| "model.finalization_tool_call.denied" \| "model.finalization_tool_call.rejected" \| "model.completion_contract.continued" \| "model.verify_before_finish.continued" \| "model.pre_finish_verify.continued" \| "model.completion_audit" \| "model.action_follow_through.continued" \| "model.action_follow_through.skipped" \| "model.completion_contract.unmet" \| "model.context_overflow.trimmed" \| "model.context_compacted_for_limit" \| "model.requested" \| "model.tool_result_media.projected" \| "model.tool_result_media.degraded" \| "model.responded" \| "model.embedded" \| "model.route.policy_applied" \| "model.route.failover" \| "model.subagent.served" \| "model.retry" \| "model.generate.resent" \| "model.call.retried" \| "model.stream.started" \| "model.stream.raw" \| "model.stream.delta" \| "model.stream.truncated" \| "model.stream.reasoning" \| "model.stream.tool_call_delta" \| "model.stream.tool_call" \| "model.stream.handoff" \| "model.stream.learning_signal" \| "model.stream.completed" \| "model.stream.retracted" \| "model.stream.failed" \| "tool.approval.requested" \| "tool.approval.resolved" \| "tool.started" \| "tool.lifecycle_hook.failed" \| "tool.repeat_suppressed" \| "tool.finished" \| "tool.withdrawn" \| "tool.restored" \| "tool.projection_failed" \| "tool.result.redacted" \| "tool.result.screened" \| "tool.result.injection_flagged" \| "tool.output.selected" \| "context.rot.detected" \| "tool.reliability.applied" \| "tool.preaction.authorized" \| "tool.syscall.authorized" \| "agent.control" \| "agent.message.sent" \| "agent.task.delegated" \| "agent.task.completed" \| "agent.commitment.updated" \| "agent.context_lease.created" \| "agent.negotiation.updated" \| "agent.society.formed" \| "agent.society.deliberation" \| "agent.society.decision" \| "agent.ask.started" \| "agent.ask.offered" \| "agent.ask.finished" \| "agent.ask.refused" \| "agent.ask.not_sent" \| "agent.ask.received" \| "agent.ask.collect" \| "agent.ask.collected" \| "subagent.started" \| "subagent.finished" \| "subagent.failed" \| "subagent.timed_out" \| "subagent.cancelled" \| "subagent.refused" \| "subagent.session_persist_failed" \| "learning.captured" \| "memory.written" \| "memory.write.rejected" \| "memory.write.failed" \| "memory.write.admitted" \| "memory.write.retracted" \| "guardrail.blocked" \| "guardrail.redacted" \| "guardrail.flagged" \| "guardrail.unenforced" \| "guardrail.passed" \| "eval.suite.started" \| "eval.case.finished" \| "eval.suite.finished" \| "simulation.started" \| "simulation.turn.finished" \| "simulation.finished" \| "optimization.started" \| "optimization.candidate.finished" \| "optimization.finished" \| "optimization.generate.started" \| "optimization.generate.round" \| "optimization.generate.finished" \| "workflow.started" \| "workflow.checkpointed" \| "workflow.step.started" \| "workflow.step.retrying" \| "workflow.step.waiting" \| "workflow.step.finished" \| "workflow.step.failed" \| "workflow.model.stream" \| "workflow.waiting" \| "workflow.finished" \| "workflow.failed" \| "run.finished" \| "remote_a2a.conversation_evicted" \| "run.failed" \| "run.steer.delivered" \| "run.steer.not_delivered" \| "run.model_call_limit" \| "run.middleware_end" \| "run.middleware_jump" \| "run.deadline_reached" \| "voice.latency.governed" \| "model.dual_process.routed" \| "embodiment.recalled" \| "embodiment.remembered" \| "embodiment.exploration_proposed" \| "tool_forge.proposed" \| "tool_forge.adopted" \| "tool_forge.name_conflict" \| "tool_forge.offer_refused" \| "context.assembled" \| "context.reviewed" \| "context.fresh_start" \| "context.compacted" \| "context.compaction_skipped" \| "hook.failed" \| "context.consolidated" \| "context.escalated" \| "context.admitted" \| "curiosity.observed" \| "foraging.researched" \| "pressure.observed" \| "goal_stack.snapshot_ignored" \| "tool_skill.recalled" \| "session.rewound" \| "session.cleared")[]` | No | — | The trace event kinds to observe. When absent, every kind is observed, so a host does not have to list every kind to see the one that explains a failure. |
 
 <!-- /fields -->
 
@@ -564,7 +564,7 @@ The smallest example sets a budget:
 export async function main(ctx: ManagedTaskExecutionContext) {
   const observed: ManagedRuntimeObservation[] = [];
   const executor = createAgentLoopExecutor({
-    provider: createProviderFromModel("openai:gpt-4o-mini"),
+    provider: createProviderFromModel("openai:gpt-6-luna"),
     buildTools: () => [],
     observations: {
       sink: { record: (observation) => observed.push(observation) }, // (1)
@@ -611,7 +611,7 @@ type LaneOptions = Omit<ManagedRuntimeObservationOptions, "sink">;
 async function drive(ctx: ManagedTaskExecutionContext, options: LaneOptions) {
   const observed: ManagedRuntimeObservation[] = [];
   const executor = createAgentLoopExecutor({
-    provider: createProviderFromModel("openai:gpt-4o-mini"),
+    provider: createProviderFromModel("openai:gpt-6-luna"),
     buildTools: () => [],
     observations: { sink: { record: (o) => observed.push(o) }, ...options }
   });
@@ -664,7 +664,7 @@ So the lane does not carry the answer's text; use `onModelStreamEvent` for that.
 
 <details><summary>Source</summary>
 
-The options and defaults (`packages/core/src/harness-os/managed/agent-loop/observations.ts:58-73`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:195-213`); caps, `seq`, queue shedding and the warning, whose counts are read before it enters the queue (`packages/core/src/harness-os/managed/agent-loop/observations.ts:277-333`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:362-392`); the fallback for a value that is not positive (`packages/core/src/harness-os/managed/agent-loop/observations.ts:472-474`); the payload summary (`packages/core/src/harness-os/managed/agent-loop/observations.ts:480-524`); the token-stream kinds (`packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:138-143`); the envelope (`packages/core/src/harness-os/managed/agent-loop/observations.ts:83-168`); the classes (`packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:38`, `packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:155-160`); the executor option (`packages/core/src/harness-os/managed/agent-loop/executor.ts:419`). `textChars` counts only a string or a list of text parts (`packages/core/src/harness-os/managed/agent-loop/observations.ts:458-470`), and the runtime traces stream content as a summary (`packages/core/src/streaming.ts:488-494`). The redactor runs before the cap (`packages/core/src/harness-os/managed/agent-loop/observations.ts:477-497`): the key patterns (`packages/core/src/harness-os/managed/agent-loop/activity.ts:7-14`), the dropped `callId`, the replaced values and the string scan (`packages/core/src/harness-os/managed/agent-loop/activity.ts:132-165`), and the URL reduction (`packages/core/src/harness-os/managed/agent-loop/activity.ts:184-199`). The unit tests are `packages/core/src/harness-os/managed/agent-loop/observations.test.ts` and `observation-spine.test.ts` beside it.
+The options and defaults (`packages/core/src/harness-os/managed/agent-loop/observations.ts:58-73`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:195-213`); caps, `seq`, queue shedding and the warning, whose counts are read before it enters the queue (`packages/core/src/harness-os/managed/agent-loop/observations.ts:277-333`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:362-392`); the fallback for a value that is not positive (`packages/core/src/harness-os/managed/agent-loop/observations.ts:472-474`); the payload summary (`packages/core/src/harness-os/managed/agent-loop/observations.ts:480-526`); the token-stream kinds (`packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:138-143`); the envelope (`packages/core/src/harness-os/managed/agent-loop/observations.ts:83-168`); the classes (`packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:38`, `packages/core/src/harness-os/managed/agent-loop/observation-kinds.ts:155-160`); the executor option (`packages/core/src/harness-os/managed/agent-loop/executor.ts:428`). `textChars` counts only a string or a list of text parts (`packages/core/src/harness-os/managed/agent-loop/observations.ts:458-470`), and the runtime traces stream content as a summary (`packages/core/src/streaming.ts:493-499`). The redactor runs before the cap (`packages/core/src/harness-os/managed/agent-loop/observations.ts:477-497`): the key patterns (`packages/core/src/harness-os/managed/agent-loop/activity.ts:7-14`), the dropped `callId`, the replaced values and the string scan (`packages/core/src/harness-os/managed/agent-loop/activity.ts:132-165`), and the URL reduction (`packages/core/src/harness-os/managed/agent-loop/activity.ts:184-199`). The unit tests are `packages/core/src/harness-os/managed/agent-loop/observations.test.ts` and `observation-spine.test.ts` beside it.
 
 </details>
 
@@ -705,7 +705,7 @@ export function attribute(observed: readonly ManagedRuntimeObservation[]) {
 export async function main(ctx: ManagedTaskExecutionContext) {
   const observed: ManagedRuntimeObservation[] = [];
   const executor = createAgentLoopExecutor({
-    provider: createProviderFromModel("openai:gpt-4o-mini"),
+    provider: createProviderFromModel("openai:gpt-6-luna"),
     buildTools: (_provider, _spec, _task, nested) => [
       tool({
         name: "ask_shipping",
@@ -753,7 +753,7 @@ The public package defines `TaskEvent` records with a per-task `seq`. Whether a 
 
 <details><summary>Source</summary>
 
-Drive identity and ordering (`packages/core/src/harness-os/managed/agent-loop/observations.ts:82-106`); host observations take the drive's id as `runId` and `traceId` (`packages/core/src/harness-os/managed/agent-loop/observations.ts:347-353`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:362-381`). The member lifecycle and what it carries (`packages/core/src/harness-os/managed/agent-loop/nested-observation.ts:56-118`). The member's session id and run options, which have no `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2181-2223`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2518-2525`); targets come from the root run's `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2251-2261`). `run.started` carries the session id (`packages/core/src/runtime.ts:2860`). The task log's types (`packages/core/src/harness-os/managed/types.ts:982-1036`); the durable service is private (`packages/core/src/harness-os-managed-agents.ts:1-8`).
+Drive identity and ordering (`packages/core/src/harness-os/managed/agent-loop/observations.ts:82-106`); host observations take the drive's id as `runId` and `traceId` (`packages/core/src/harness-os/managed/agent-loop/observations.ts:347-353`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:362-381`). The member lifecycle and what it carries (`packages/core/src/harness-os/managed/agent-loop/nested-observation.ts:56-118`). The member's session id and run options, which have no `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2195-2237`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2530-2537`); targets come from the root run's `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2265-2275`). `run.started` carries the session id (`packages/core/src/runtime.ts:2867`). The task log's types (`packages/core/src/harness-os/managed/types.ts:988-1042`); the durable service is private (`packages/core/src/harness-os-managed-agents.ts:1-8`).
 
 </details>
 
@@ -768,7 +768,7 @@ One more surface reports events, on its own page:
 
 <details><summary>Source</summary>
 
-The gateway's events and its fail-soft `emit` (`packages/gateway/src/types.ts:218-224`, `packages/gateway/src/runner.ts:99-103`).
+The gateway's events and its fail-soft `emit` (`packages/gateway/src/types.ts:230-237`, `packages/gateway/src/runner.ts:154-158`).
 
 </details>
 
@@ -794,7 +794,7 @@ LangChain reports a run through callback handler methods. In Omega, a run hook o
 
 <details><summary>Source</summary>
 
-The trace kinds (`packages/core/src/types.ts:2424-2587`); `run.failed` (`packages/core/src/runtime.ts:9085-9089`); the retry wrapper's `onRetry` (`packages/core/src/model-retry.ts:334-352`); the tool context has no event emitter (`packages/core/src/types.ts:1677-1741`).
+The trace kinds (`packages/core/src/types.ts:2459-2624`); `run.failed` (`packages/core/src/runtime.ts:10517-10519`); the retry wrapper's `onRetry` (`packages/core/src/model-retry.ts:334-352`); the tool context has no event emitter (`packages/core/src/types.ts:1703-1767`).
 
 </details>
 
@@ -841,7 +841,7 @@ Tool calls of earlier turns have run whichever hook throws. Nothing is retried. 
 
 <details><summary>Source</summary>
 
-The execution hooks are wrapped and their failure traced without its content (`packages/core/src/runtime.ts:6084-6109`). `onToolPlan` and `onSelectedToolPlan` are awaited without that guard before dispatch (`packages/core/src/runtime.ts:5988-5989`, `packages/core/src/runtime.ts:6059-6062`, `packages/core/src/runtime.ts:5988-6062`). The result and turn hooks are also awaited (`packages/core/src/runtime.ts:7751-7753`, `packages/core/src/runtime.ts:7798-7801`); a runtime failure is rethrown (`packages/core/src/runtime.ts:9032-9045`, `packages/core/src/runtime.ts:9085-9089`). The existing example checks are in `examples/docs/components/events-and-hooks/hook-errors.test.ts` and `trace-sinks.test.ts`; neither covers `onSelectedToolPlan`.
+The execution hooks are wrapped and their failure traced without its content (`packages/core/src/runtime.ts:6170-6202`). `onToolPlan` and `onSelectedToolPlan` are awaited without that guard before dispatch (`packages/core/src/runtime.ts:6074-6075`, `packages/core/src/runtime.ts:6145-6148`, `packages/core/src/runtime.ts:6074-6148`). The result and turn hooks are also awaited (`packages/core/src/runtime.ts:7903-7905`, `packages/core/src/runtime.ts:7950-7953`); a runtime failure is rethrown (`packages/core/src/runtime.ts:9205-9218`, `packages/core/src/runtime.ts:10517-10526`). The existing example checks are in `examples/docs/components/events-and-hooks/hook-errors.test.ts` and `trace-sinks.test.ts`; neither covers `onSelectedToolPlan`.
 
 </details>
 

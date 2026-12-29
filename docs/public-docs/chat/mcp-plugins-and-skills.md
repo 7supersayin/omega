@@ -5,7 +5,7 @@
 
 <!-- glance -->
 - **Surface:** `omega chat`, set up with `omega mcp`, `omega plugins` and `omega skill`; in a checkout, `omega` is `node packages/cli/dist/index.js`
-- **Where it is kept:** MCP servers in `~/.omega/config.json`, plugins in `~/.omega/plugins.json`, skill files in `<project>/.omega/skills/`
+- **Where it is kept:** MCP servers in `~/.omega/config.json`, plugins in `~/.omega/plugins.json`, skill files in [these folders](#skill-folders)
 - **Evidence:** keyless CI examples use a real stdio MCP server; the larger example substitutes a scripted model.
 - **Run it:** `node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/chat/ch2/mcp.ts`
 - **Errors:** see [How it behaves under failure](#how-it-behaves-under-failure)
@@ -49,7 +49,7 @@ In the chat, ask what it loaded:
 /tools
 ```
 
-The script repeats these steps in a temporary home and prints their results:
+The same steps in a temporary home:
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/chat/ch2/mcp.ts timeout=120 -->
 ```text
@@ -68,7 +68,7 @@ connected true, 4 tools: close_issue, comment_on_issue, get_issue, list_issues
 
 <details><summary>Source</summary>
 
-`omega mcp add` and `omega mcp test` are `packages/cli/src/mcp-command.ts:144-213` and `packages/cli/src/mcp-command.ts:390-428`. The bridge prefixes each tool with the server name at `packages/cli/src/chat/mcp-bridge.ts:395-399`. A tool that is not a shell command goes through `approveNonShellTool`, `packages/cli/src/chat/approval-gate.ts:1354-1470`, which grades it with `assessNonShellToolApproval` and asks when the grade is above moderate.
+`omega mcp add` and `omega mcp test` are `packages/cli/src/mcp-command.ts:200-278` and `packages/cli/src/mcp-command.ts:569-607`. The bridge prefixes each tool with the server name at `packages/cli/src/chat/mcp-bridge.ts:693-697`. A tool that is not a shell command goes through `approveNonShellTool`, `packages/cli/src/chat/approval-gate.ts:1755-1898`, which grades it with `assessNonShellToolApproval` and asks when the grade is above moderate.
 
 </details>
 
@@ -113,7 +113,7 @@ export const TOOLS = [
 ];
 ```
 
-Omega believes those claims only for a server you add with `--trusted`. Add the same server that way, after you have read its code, and the grades change:
+Omega believes those claims only for a server you add with `--trusted`. Read its code, add it that way, and the grades change:
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/chat/ch2/mcp.ts --trusted timeout=120 -->
 ```text
@@ -128,17 +128,19 @@ connected true, 4 tools: close_issue, comment_on_issue, get_issue, list_issues
         tracker_close_issue       risk high  read-only false
 ```
 
-Trust changes two things. A trusted server's read-only tools, the ones it marks read-only and not destructive, then run without an approval card in the default, auto-edit and full-access modes, except in a directory with [reduced trust](approvals-and-safety.md#directory-trust), and `/mode plan` refuses them. They also join the [read-only tool sets](approvals-and-safety.md#read-only-tool-sets): a read-only sub-agent, an in-process team's members and `--preaction-deny` may use them. These sets exclude untrusted servers' tools.
+Trust changes two things. A trusted server's read-only tools then run without an approval card in the default, auto-edit and full-access modes, except in a directory with [reduced trust](approvals-and-safety.md#directory-trust), and `/mode plan` refuses them. They also join the [read-only tool sets](approvals-and-safety.md#read-only-tool-sets): a read-only sub-agent, an in-process team's members and `--preaction-deny` may use them. These sets exclude untrusted servers' tools.
 
-Tools that change something still ask every time in the default and auto-edit modes. Trust does not reach the approval gate. `/mode plan` refuses every MCP tool, and in the default and auto-edit modes the gate asks about an MCP tool's call that reaches it, rated high risk or higher, whatever the server says. A server you add inside the full-screen terminal with `/mcp add` is not trusted.
+Tools that change something still ask every time in the default and auto-edit modes, rated high risk or higher, whatever the server says. `/mode plan` refuses every MCP tool. A server you add inside the full-screen terminal with `/mcp add` is not trusted.
 
 The tracker sets no `openWorldHint`, so even trusted, each of its tools counts as open-world, the MCP default ([Hints a server leaves out](../integrations/tools/mcp-options.md#hints-a-server-leaves-out)).
 
-Chat names a server's tools `<server>_<tool>`. When one of those names is a name Omega reserves for its own tools, such as `file_write` from a server named `file`, chat does not bridge the server. Its note says to rename the server ([Upgrading](../help/upgrading.md#an-mcp-tool-may-not-take-a-name-omega-reserves)).
+Chat names a server's tools `<server>_<tool>`. When Omega reserves one of those names for its own tools, such as `file_write` from a server named `file`, chat does not bridge the server and says to rename it ([Upgrading](../help/upgrading.md#an-mcp-tool-may-not-take-a-name-omega-reserves)).
+
+Two servers can give one name: the tool `send` of `my mail` and of `my_mail` is `my_mail_send` for both. The first server keeps it, the other goes without that tool, and a line at the start names both. To use both, rename a server.
 
 <details><summary>Source</summary>
 
-Servers added in chat are forced to untrusted: `packages/cli/src/chat/mcp-add.ts:1-13`. A read-only sub-agent keeps only tools annotated read-only from a source whose claim counts, a trusted server among them: `packages/cli/src/chat/subagents.ts:80-82` and `countsAsReadOnlyTool`, `packages/core/src/tool-source.ts:51-91`. The line `omega mcp add --trusted` prints: `packages/cli/src/mcp-command.ts:815-825`. The gate does not take an MCP tool's own hints: `packages/core/src/tool-source.ts:1-49`.
+Servers added in chat are forced to untrusted: `packages/cli/src/chat/mcp-add.ts:1-17`. A read-only sub-agent keeps only tools annotated read-only from a source whose claim counts, a trusted server among them: `packages/cli/src/chat/subagents.ts:82-84` and `countsAsReadOnlyTool`, `packages/core/src/tool-source.ts:51-91`. The line `omega mcp add --trusted` prints: `packages/cli/src/mcp-command.ts:1365-1375`. The gate does not take an MCP tool's own hints: `packages/core/src/tool-source.ts:1-49`.
 
 </details>
 
@@ -166,7 +168,7 @@ Deselected tools are not bridged: no model offer, agent call or schema context c
 
 <details><summary>Source</summary>
 
-The entry's fields are `ChatMcpServerConfig`, `packages/cli/src/chat/config.ts:15-58`. The selection rules and the checklist defaults are `packages/cli/src/chat/mcp-tool-selection.ts:1-30`, and the checklist builders are `packages/cli/src/chat/mcp-tool-selection.ts:114-160`.
+The entry's fields are `ChatMcpServerConfig`, `packages/cli/src/chat/config.ts:29-102`. The selection rules and the checklist defaults are `packages/cli/src/chat/mcp-tool-selection.ts:1-30`, and the checklist builders are `packages/cli/src/chat/mcp-tool-selection.ts:114-170`.
 
 </details>
 
@@ -226,7 +228,7 @@ On Gemini 3.5 Flash the researcher named the two open blockers from the tracker,
 
 <details><summary>Source</summary>
 
-`/delegate` runs a sub-agent with its own tool set: `packages/cli/src/chat/subagents.ts:32-115`. A request with no way to ask is declined: `requestChatConfirmationOutcome`, `packages/cli/src/chat/approval-gate.ts:2434-2477`.
+`/delegate` runs a sub-agent with its own tool set: `packages/cli/src/chat/subagents.ts:33-117`. A request with no way to ask is declined: `requestChatConfirmationOutcome`, `packages/cli/src/chat/approval-gate.ts:2994-3039`.
 
 </details>
 
@@ -259,6 +261,7 @@ A plugin is a directory with an `omega.plugin.json` that declares an MCP server.
         "command": "node",
         "args": ["${pluginRoot}/tracker-server.ts"],
         "env": { "TRACKER_FILE": "${config:TRACKER_FILE}" },
+        "confine": false,
         "tools": ["list_issues", "get_issue", "comment_on_issue"]
       }
     ]
@@ -266,11 +269,14 @@ A plugin is a directory with an `omega.plugin.json` that declares an MCP server.
 }
 ```
 
+`"confine": false` asks to run the server outside the sandbox, as it writes a file you choose; `--unconfined` below says yes ([Limits](../integrations/plugins-and-packs.md#limits)).
+
 Install it, then start the chat before and after its setting is in the environment:
 
 <!-- verified-by: examples/docs/chat/ch2/plugin.test.ts -->
 ```bash
 omega plugins add ./examples/docs/chat/ch2/tracker --yes
+omega plugins enable docs.tracker --unconfined
 omega chat
 TRACKER_FILE=$PWD/tracker.json omega chat
 ```
@@ -278,9 +284,11 @@ TRACKER_FILE=$PWD/tracker.json omega chat
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/chat/ch2/plugin.ts timeout=120 -->
 ```text
 $ omega plugins add ./tracker --yes
-exit 0; Status: needs-config (set the environment variable TRACKER_FILE in the shell that starts omega, e.g. TRACKER_FILE=<value> omega chat)
+exit 0; Status: needs-config (set the environment variable TRACKER_FILE in the shell that starts omega, e.g. TRACKER_FILE=<value> omega chat, or run omega plugins enable <id> to save them)
+$ omega plugins enable docs.tracker --unconfined
+exit 0
 $ omega chat
-  startup note: plugin docs.tracker: needs-config (set the environment variable TRACKER_FILE in the shell that starts omega, e.g. TRACKER_FILE=<value> omega chat)
+  startup note: plugin docs.tracker: needs-config (set the environment variable TRACKER_FILE in the shell that starts omega, e.g. TRACKER_FILE=<value> omega chat, or run omega plugins enable <id> to save them)
   bridged tools: 0
 $ TRACKER_FILE=$PWD/tracker.json omega chat
   server docs.tracker.tracker, trusted false
@@ -289,15 +297,15 @@ $ TRACKER_FILE=$PWD/tracker.json omega chat
   servers in your MCP config: 1
 ```
 
-- A plugin's server starts only when its required settings are set and its files have not changed since you installed it.
-- A plugin's server is not trusted, and its manifest's `tools` list works like `enabledTools`.
-- Its tools are named `<plugin id>.<server>_<tool>`. `/mcp` shows the plugin server in `servers`, `bridgedTools`, and `diagnostics` so you can inspect or disable it alongside configured servers.
+- A plugin's server starts only when its required settings are set and its files are the ones you installed.
+- It is not trusted, and its manifest's `tools` list works like `enabledTools`.
+- Its tools are named `<plugin id>.<server>_<tool>`. `/mcp` shows it in `servers`, `bridgedTools` and `diagnostics`.
 
-Plugin code does not load into the chat process: the server runs as its own process. [Plugins and capability packs](../integrations/plugins-and-packs.md) covers the manifest, `omega plugins inspect` and `verify`.
+The server runs as its own process. [Plugins and capability packs](../integrations/plugins-and-packs.md) covers the manifest, `omega plugins inspect` and `verify`.
 
 <details><summary>Source</summary>
 
-Installed plugins become MCP servers, untrusted and with the manifest's tools as the allowlist, at `packages/cli/src/chat/plugin-mcp-servers.ts:1-104`. The CLI's description of the out-of-process rule is `omega plugins --help`.
+Installed plugins become MCP servers, untrusted and with the manifest's tools as the allowlist, at `packages/cli/src/chat/plugin-mcp-servers.ts:1-267`. The CLI's description of the out-of-process rule is `omega plugins --help`.
 
 </details>
 
@@ -324,6 +332,7 @@ Omega reads these folders in order, and the first skill of a name wins:
 | 2 | `$CLAUDE_CONFIG_DIR/skills`, else `~/.claude/skills` | user | in every directory trust state |
 | 3 | `<project>/.omega/skills` | project | the directory is trusted, or has no decision (as for `AGENTS.md`) |
 | 4 | `<project>/.claude/skills` | project | the directory is trusted, or has no decision (as for `AGENTS.md`) |
+| 5 | `<project>/.agents/skills` | project | the directory is trusted, or has no decision (as for `AGENTS.md`) |
 
 | Rule | What Omega does |
 |---|---|
@@ -367,7 +376,7 @@ The `/skills` file inventory reads names and manifests, not a `SKILL.md` body, a
 
 <details><summary>Source</summary>
 
-The skill inventory, and the reason activation is not offered, are `packages/cli/src/chat/file-backed-inventory.ts:148-246` and `packages/cli/src/chat/file-backed-inventory.ts:394-445` and `packages/cli/src/chat/file-backed-inventory.ts:487-526`. The full-screen `/skills` is `packages/cli/src/chat/tui/slash.ts:141`. The skill folders, their order, the link and size checks and the skip reasons are `packages/cli/src/chat/skill-files.ts:1-310`; the withheld folder list is `packages/cli/src/chat/skill-files.ts:312-353`. What loads, and the admission and directory checks, are `packages/cli/src/chat/learned-skills-loader.ts:127-232`; the trust read at each use is `packages/cli/src/chat/learned-skills-loader.ts:347-410`; the index, the `/skills` rows and `load_skill` are `packages/cli/src/chat/learned-skills-loader.ts:412-644`. Line mode adds them at `packages/cli/src/chat-command.ts:1318` and lists them in `/skills` at `packages/cli/src/chat/capability-surface.ts:396`, the full-screen terminal adds them at `packages/cli/src/chat/tui/live-controller.ts:6204`, and `omega run` at `packages/cli/src/cli-main.ts:1473`.
+The skill inventory, and the reason activation is not offered, are `packages/cli/src/chat/file-backed-inventory.ts:148-246` and `packages/cli/src/chat/file-backed-inventory.ts:394-445` and `packages/cli/src/chat/file-backed-inventory.ts:487-526`. The full-screen `/skills` is `packages/cli/src/chat/tui/slash.ts:182`. The skill folders, their order, the link and size checks and the skip reasons are `packages/cli/src/chat/skill-files.ts:1-560`; the withheld folder list is `packages/cli/src/chat/skill-files.ts:562-603`. What loads, and the admission and directory checks, are `packages/cli/src/chat/learned-skills-loader.ts:129-234`; the trust read at each use is `packages/cli/src/chat/learned-skills-loader.ts:350-413`; the index, the `/skills` rows and `load_skill` are `packages/cli/src/chat/learned-skills-loader.ts:415-659`. Line mode adds them at `packages/cli/src/chat-command.ts:1603` and lists them in `/skills` at `packages/cli/src/chat/capability-surface.ts:437`, the full-screen terminal adds them at `packages/cli/src/chat/tui/live-controller.ts:5332`, and `omega run` at `packages/cli/src/cli-main.ts:1522`.
 
 </details>
 
@@ -409,7 +418,7 @@ The forge, tool memory and the tool lifecycle are on [Tool forge](../components/
 
 <details><summary>Source</summary>
 
-The forge the flag wires in is built by `createChatForgeWiring`, `packages/cli/src/chat/chat-forge-wiring.ts:324-446`, called at `packages/cli/src/chat/omega-runtime.ts:1080-1089`; the store is `packages/cli/src/chat/chat-forge-wiring.ts:98-148`, the approval policy `:94-101`, the threshold and the refusal `:67-69`, the directory rule `:357-368` and the `tool_search` sync `:369-384`. The full-screen terminal's store passes over the forge's records at `packages/cli/src/chat/forged-tools-store.ts:56`, and writes them back as-is, refusing a team tool named like one, at `:67-93`. `/forge` is `packages/cli/src/chat/forge-surface.ts:88-172`, and the transcript card `:180-198`. Governed adoption is `packages/cli/src/chat/forge-governed-wiring.ts:1-17`. The team-written tools are `packages/cli/src/chat/forged-tools.ts:1-28`, graded high risk at `packages/cli/src/chat/forged-tools.ts:247-262`, stored by `packages/cli/src/chat/forged-tools-store.ts:1-16`, and loaded at `packages/cli/src/chat/tui/live-controller.ts:6210-6212`. The format the members are asked for is `packages/cli/src/society/society-turn.ts:304-313`. The reserved names are `packages/core/src/built-in-tool-identity.ts:48-76`, checked by the admission check at `packages/cli/src/chat/forge-admission.ts:43-44`. The gate, its limits and its reasons are `packages/cli/src/chat/forged-tool-tests.ts:1-123`, with the budget refusal at `:147-153`; the approval is `packages/cli/src/chat/forged-tool-test-approval.ts:1-49`, built at `packages/cli/src/chat/tui/live-controller.ts:6993`; a test's run, with the network denied, is `packages/cli/src/chat/forged-tools.ts:166-245`. The digest and the start checks are `packages/cli/src/chat/forged-tools.ts:289-321`, and the store saves and loads at `packages/cli/src/chat/forged-tools-store.ts:54-93`. A turn saves or refuses them at `packages/cli/src/chat/tui/live-controller.ts:10172-10187`; the refusals reach the next turn at `packages/cli/src/chat/tui/live-controller.ts:9996-9997`, `packages/cli/src/society/society-turn.ts:604-607` and `packages/cli/src/society/elastic-turn.ts:424-425`; the records not attached are named at start at `packages/cli/src/chat/tui/live-controller.ts:6213`. The messages are `packages/cli/src/chat/forged-tool-tests.ts:125-145`.
+The forge the flag wires in is built by `createChatForgeWiring`, `packages/cli/src/chat/chat-forge-wiring.ts:321-443`, called at `packages/cli/src/chat/omega-runtime.ts:1230-1239`; the store is `packages/cli/src/chat/chat-forge-wiring.ts:95-145`, the approval policy `:95-98`, the threshold and the refusal `:68-70`, the directory rule `:354-365` and the `tool_search` sync `:366-381`. The full-screen terminal's store passes over the forge's records at `packages/cli/src/chat/forged-tools-store.ts:69`, and writes them back as-is, refusing a team tool named like one, at `:80-113`. `/forge` is `packages/cli/src/chat/forge-surface.ts:88-172`, and the transcript card `:180-198`. Governed adoption is `packages/cli/src/chat/forge-governed-wiring.ts:1-17`. The team-written tools are `packages/cli/src/chat/forged-tools.ts:1-30`, graded high risk at `packages/cli/src/chat/forged-tools.ts:261-279`, stored by `packages/cli/src/chat/forged-tools-store.ts:1-16`, and loaded at `packages/cli/src/chat/tui/live-controller.ts:5346-5348`. The format the members are asked for is `packages/cli/src/society/society-turn.ts:310-319`. The reserved names are `packages/core/src/built-in-tool-identity.ts:48-76`, checked by the admission check at `packages/cli/src/chat/forge-admission.ts:43-44`. The gate, its limits and its reasons are `packages/cli/src/chat/forged-tool-tests.ts:1-123`, with the budget refusal at `:147-153`; the approval is `packages/cli/src/chat/forged-tool-test-approval.ts:1-55`, built at `packages/cli/src/chat/tui/live-controller.ts:6185`; a test's run, with the network denied, is `packages/cli/src/chat/forged-tools.ts:173-259`. The digest and the start checks are `packages/cli/src/chat/forged-tools.ts:306-338`, and the store saves and loads at `packages/cli/src/chat/forged-tools-store.ts:67-113`. A turn saves or refuses them at `packages/cli/src/chat/tui/live-controller.ts:10389-10404`; the refusals reach the next turn at `packages/cli/src/chat/tui/live-controller.ts:10209-10210`, `packages/cli/src/society/society-turn.ts:629-632` and `packages/cli/src/society/elastic-turn.ts:432-433`; the records not attached are named at start at `packages/cli/src/chat/tui/live-controller.ts:5349`. The messages are `packages/cli/src/chat/forged-tool-tests.ts:125-145`.
 
 </details>
 
@@ -419,7 +428,7 @@ Full-screen `/import agents` scans Claude Code, Codex, Gemini CLI and Cursor con
 
 <details><summary>Source</summary>
 
-The command's summary is `packages/cli/src/chat/tui/slash.ts:145`. The readers are `packages/cli/src/import/index.ts:1-12`. The login lines: `packages/cli/src/chat/auth-actions.ts:97-114`, `packages/cli/src/chat/auth-actions.ts:139-142`; the `--reuse` import: `packages/cli/src/auth-command.ts:916-921`.
+The command's summary is `packages/cli/src/chat/tui/slash.ts:182`. The readers are `packages/cli/src/import/index.ts:1-12`. The login lines: `packages/cli/src/chat/auth-actions.ts:97-114`, `packages/cli/src/chat/auth-actions.ts:140-143`; the `--reuse` import: `packages/cli/src/auth-command.ts:1987-1992`.
 
 </details>
 
@@ -456,28 +465,30 @@ In chat:
 
 - `/mcp` lists servers, `/mcp get <name>` shows one, and `/tools` lists available tools and risk. In full-screen chat, `/mcp` and `/tools --mcp` identify [tools withheld from dead or restarting MCP servers](../help/troubleshooting/tools-and-mcp.md#check-the-mcp-supervisor-in-full-screen-chat). Line mode does not run the supervisor.
 - `/resources` and `/prompts` list offers; add `--live` to ask the servers. Use `/resources read <uri> --live` or `/prompts get <name> --live` to fetch one, `--server <name>` to pick a server and `--arg key=value` to pass prompt arguments.
+- The model gets `<server>_mcp_resources`, which lists resources and templates or reads one by URI, when that server has any, and `<server>_mcp_prompts`, which lists prompts or renders one, when it has prompts. Omega asks once when it connects; a server that is empty, refuses, or takes more than a second longer than its tool list gets no such tool. When a server announces later that a list changed, the tool joins from your next message. Each call asks the server, so the lists stay current. The two never count towards the 12 server tools above which chat keeps server tools behind `tool_search`. When they bring all server tools together above 12, only these two wait behind it. Like the server's own tools, they ask before they run unless the server is trusted, and `enabledTools` and `disabledTools` choose them by the names `mcp_resources` and `mcp_prompts`.
 - `/capabilities` lists tools, MCP, apps, plugins and skills.
 
 <details><summary>Source</summary>
 
-The flags are `MCP_ADD_FLAGS`, `packages/cli/src/mcp-command.ts:691-695`, and the entry fields `packages/cli/src/chat/config.ts:15-58`. The server's minimal environment is `packages/core/src/mcp.ts:1029-1051`; empty values are filled by `resolvePlaceholderEnv`, `packages/cli/src/chat/mcp-bridge.ts:763-796`, from the shell and then the key store `/mcp key` writes (`packages/cli/src/chat/mcp-secrets.ts:1-14`, `packages/cli/src/chat/tui/slash.ts:941-947`). The forge flags are in `omega chat --help`. The `/mcp` arguments are parsed at `packages/cli/src/chat/capability-surface.ts:607-636`, and the `/resources` and `/prompts` arguments at `packages/cli/src/chat/capability-surface.ts:1396-1470`. The subcommands are in `omega mcp --help`.
+The flags are `MCP_ADD_FLAGS`, `packages/cli/src/mcp-command.ts:941-961`, and the entry fields `packages/cli/src/chat/config.ts:29-102`. The server's minimal environment is `packages/core/src/mcp.ts:1043-1099`; empty values are filled by `resolvePlaceholderEnv`, `packages/cli/src/chat/mcp-bridge.ts:1521-1555`, from the shell and then the key store `/mcp key` writes (`packages/cli/src/chat/mcp-secrets.ts:1-14`, `packages/cli/src/chat/tui/slash.ts:1035-1041`). The forge flags are in `omega chat --help`. The `/mcp` arguments are parsed at `packages/cli/src/chat/capability-surface.ts:664-693`, and the `/resources` and `/prompts` arguments at `packages/cli/src/chat/capability-surface.ts:1420-1494`. The subcommands are in `omega mcp --help`.
 
 </details>
 
 ## How it behaves under failure
 
-- At launch the status line names a slow server; Esc skips it, and `/mcp reconnect <name>` retries.
-- `/mcp` shows `unavailable` for startup failures. If `tracker` exits after loading, `/mcp` can show `restarting` and withhold `tracker_list_issues`. See [MCP recovery in full-screen and line mode](../help/troubleshooting/tools-and-mcp.md#check-the-mcp-supervisor-in-full-screen-chat).
-- A tool call that needs approval and gets none does not run; the model reads a failed result with the reason.
-- A plugin contributes nothing, and the startup notes and `/mcp` name the reason, when it is disabled, misses a required setting, needs another Omega version, or changed on disk since install. So does a plugin whose server name (`<plugin id>.<server>`) one of your own servers already uses; yours runs.
-- An MCP server declared in a project's `.omega/chat.config.json` is ignored with a warning, so a cloned repository cannot start one; see [Customize the terminal agent](customize.md).
-- `/mcp add` in line mode prints the `omega mcp add` command instead of adding.
+- `/mcp` shows `unavailable` for startup failures. If `tracker` exits after loading, `/mcp` can show `restarting` and list `tracker_list_issues` among the withheld tools. See [MCP recovery in full-screen and line mode](../help/troubleshooting/tools-and-mcp.md#check-the-mcp-supervisor-in-full-screen-chat).
+- Full-screen chat opens without a server [still connecting](../help/troubleshooting/tools-and-mcp.md#mcp-server-is-still-connecting).
+- An unapproved tool call does not run: the model reads a failed result with the reason.
+- A plugin contributes nothing, and the startup notes and `/mcp` name the reason, when it is disabled, misses a required setting, needs another Omega version, or changed on disk since you installed it. So does a plugin whose server name (`<plugin id>.<server>`) one of your own servers already uses; yours runs.
+- An MCP server declared in a project's `.omega/chat.config.json` is ignored with a warning, so opening a chat in a cloned repository does not start one; see [Customize the terminal agent](customize.md).
+- `/mcp add` in line mode writes the server, untrusted, to your user config; its tools load next start.
+- `/mcp remove`, `test`, `login` and `logout` only print the command for your shell.
 
 The docs tests cover the line-mode cases above.
 
 <details><summary>Source</summary>
 
-The reconnect policy is `DEFAULT_MCP_SUPERVISOR_POLICY`, `packages/cli/src/chat/mcp-supervisor.ts:43-48`, used by the full-screen terminal at `packages/cli/src/chat/tui/live-controller.ts:6358-6364`. The plugin cases, including the name clash, are `packages/cli/src/chat/plugin-mcp-servers.ts:1-104`: your servers reserve their names first. The project-config rule is `packages/cli/src/chat/config.ts:674-730`. The line-mode `/mcp add` guidance is `packages/cli/src/chat/capability-surface.ts:339-346`. `/mcp enable` and `/mcp disable` write the config at `packages/cli/src/chat/capability-surface.ts:959-998`, and the full-screen terminal handles `add`, `key`, `reconnect`, `enable` and `disable` itself (`packages/cli/src/chat/tui/slash.ts:937-966`); its `/mcp add` probes the server, saves it and offers to load the tools at `packages/cli/src/chat/tui/App.tsx:4345-4376`.
+The reconnect policy is `DEFAULT_MCP_SUPERVISOR_POLICY`, `packages/cli/src/chat/mcp-supervisor.ts:43-48`, used by the full-screen terminal at `packages/cli/src/chat/tui/live-controller.ts:5250-5256`. The plugin cases, including the name clash, are `packages/cli/src/chat/plugin-mcp-servers.ts:1-267`: your servers reserve their names first. The project-config rule is `packages/cli/src/chat/config.ts:1072-1128`. The line-mode `/mcp add` guidance is `packages/cli/src/chat/capability-surface.ts:341-377`. `/mcp enable` and `/mcp disable` write the config at `packages/cli/src/chat/capability-surface.ts:990-1029`, and the full-screen terminal handles `add`, `key`, `reconnect`, `enable` and `disable` itself (`packages/cli/src/chat/tui/slash.ts:1009-1042`); its `/mcp add` probes the server, saves it and offers to load the tools at `packages/cli/src/chat/tui/App.tsx:6676-6711`.
 
 </details>
 
@@ -486,9 +497,9 @@ The reconnect policy is `DEFAULT_MCP_SUPERVISOR_POLICY`, `packages/cli/src/chat/
 > [!WARNING]
 > **Limits.**
 >
-> - In line mode, `/mcp add` and `/mcp reconnect` print what to run instead, and `/mcp enable <name>` and `/mcp disable <name>` write your config for the next start while this session keeps its tools.
+> - In line mode, `/mcp reconnect` prints what to run instead, and `/mcp add`, `/mcp enable <name>` and `/mcp disable <name>` write your config for the next start while this session keeps its tools.
 >
->   Full-screen chat supports in-session toggles. See [disable, verify and re-enable in full-screen chat](../help/troubleshooting/tools-and-mcp.md#mcp-server-disabled-in-full-screen-chat). It also supports in-session `add`, `reconnect` and `/mcp key`.
+>   Full-screen chat supports in-session `add`, `reconnect`, `/mcp key` and [toggles](../help/troubleshooting/tools-and-mcp.md#mcp-server-disabled-in-full-screen-chat).
 >
 > - A signed skill artifact dropped into `.omega/skills/` is listed, not loaded, in the chat; `/skills add` installs it. A `SKILL.md` folder loads as guidance only and grants nothing.
 >

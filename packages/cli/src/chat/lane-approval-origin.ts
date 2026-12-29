@@ -1,6 +1,6 @@
 /** Approval routing and grant state for a lane that shares the chat runtime. */
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { ChatCommandIo, ChatConfirmRequest } from "./types.js"; import { ownField } from "../own-fields.js";
+import type { ChatCommandIo, ChatConfirmRequest } from "./types.js"; import { ownField } from "../own-fields.js"; import type { SessionToolApprovals } from "./session-tool-approvals.js";
 
 type ChatConfirm = NonNullable<ChatCommandIo["confirm"]>;
 type ApprovalGrant = NonNullable<ChatConfirmRequest["onApprovalScope"]>;
@@ -12,7 +12,8 @@ export interface LaneApprovalScope {
   readonly io: ChatCommandIo;
   readonly isTty: boolean;
   readonly confirm: LaneConfirm;
-  readonly commandPrefixes: Set<string>;
+  /** The answers a person gave this lane; the chat's own are not for it, and these are not for the chat. */
+  readonly answers: SessionToolApprovals;
   readonly orchestration: { approved: boolean };
   readonly grants: WeakSet<ApprovalGrant>;
 }
@@ -35,7 +36,13 @@ export function laneLocalApprovalGrant(grant: ApprovalGrant): ApprovalGrant {
   return grant;
 }
 
+/** Every card a person answers is asked through this, so the time limits of the helper that asks stand still meanwhile. */
 export function laneAwareConfirm(confirm: ChatConfirm): ChatConfirm {
+  const ask = asLaneConfirm(confirm);
+  return (request) => whilePersonIsAsked(async () => ask(request));
+}
+
+function asLaneConfirm(confirm: ChatConfirm): ChatConfirm {
   const scope = laneAsking.getStore();
   if (scope === undefined) return confirm;
   if (typeof scope === "function") {
@@ -61,3 +68,10 @@ export function laneAwareConfirm(confirm: ChatConfirm): ChatConfirm {
     return true;
   };
 }
+
+/** True while a background lane or a society member asks, also through a gate of its own: the chat's answers are not for it. */
+export function asksAsLane(): boolean {
+  return laneAsking.getStore() !== undefined;
+}
+// Imported last (imports are hoisted) so the lines above keep their numbers.
+import { whilePersonIsAsked } from "../society/person-wait.js";

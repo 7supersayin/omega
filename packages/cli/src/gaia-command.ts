@@ -120,6 +120,11 @@ export interface GaiaModelTiersOptions {
 
 /** The tiers a GAIA run solves with: the one `--model` tier, or the credential-driven fallback chain. */
 export function gaiaModelTiers(options: GaiaModelTiersOptions): ModelTier[] {
+  const tiers = gaiaTiers(options);
+  for (const tier of tiers) requirePermittedModel(options.env, tier.spec, undefined, { oneKey: "environment" }); // the fallbacks too: any of them may answer
+  return tiers;
+}
+function gaiaTiers(options: GaiaModelTiersOptions): ModelTier[] {
   if (options.model !== undefined) {
     const factory = options.providerFactory ?? ((spec, env) => createProviderFromModel(spec, { env }));
     return [{ name: options.model, spec: options.model, provider: factory(options.model, options.env) }];
@@ -231,7 +236,7 @@ export async function gaiaCommand(argv: string[], options: { readonly fetchFn?: 
   const json = argv.includes("--json");
   const model = flag(argv, "--model");
   if (model !== undefined && !/^[^:\s]+:\S+$/.test(model)) {
-    process.stderr.write(`error: --model must be <provider>:<model>, for example openai:gpt-4o-mini (got ${maskEchoedSpan(JSON.stringify(model))})\n`);
+    process.stderr.write(`error: --model must be <provider>:<model>, for example openai:gpt-6-luna (got ${maskEchoedSpan(JSON.stringify(model))})\n`);
     return 2;
   }
   const maxRaw = flag(argv, "--max");
@@ -244,7 +249,7 @@ export async function gaiaCommand(argv: string[], options: { readonly fetchFn?: 
   // Load tasks (gold lives here, host-side — never handed to the solver).
   let tasks: GaiaTask[];
   try {
-    const parsed: unknown = JSON.parse(await readFile(tasksPath, "utf8"));
+    const parsed: unknown = parseJsonText(await readTextFile(tasksPath));
     if (!Array.isArray(parsed)) throw new Error("tasks file must be a JSON array");
     tasks = parsed as GaiaTask[];
   } catch (err) {
@@ -315,3 +320,7 @@ export async function gaiaCommand(argv: string[], options: { readonly fetchFn?: 
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { maskCaughtErrorText, maskEchoedSpan } from "./environment-variable-name.js";
+import { requirePermittedModel } from "./model-policy.js";
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { parseJsonText, readTextFile } from "./json-file.js";

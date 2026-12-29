@@ -57,7 +57,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/69-a2a-client/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/69-a2a-client/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/69-a2a-client/index.mjs
 ```
 
@@ -170,7 +170,7 @@ A JSON-RPC error from the peer is thrown as `A2AClientError`, and so is an HTTP 
 
 <details><summary>Source</summary>
 
-`sendMessage` (`packages/core/src/a2a-client.ts:1155-1164`); the message it builds (`packages/core/src/a2a-client.ts:1915-1937`); the exchange it returns (`packages/core/src/a2a-client.ts:1870-1913`); JSON-RPC errors (`packages/core/src/a2a-client.ts:3852-3856`); a thrown tool error as `ok: false` (`packages/core/src/tools.ts:912-972`).
+`sendMessage` (`packages/core/src/a2a-client.ts:1155-1164`); the message it builds (`packages/core/src/a2a-client.ts:1915-1937`); the exchange it returns (`packages/core/src/a2a-client.ts:1870-1913`); JSON-RPC errors (`packages/core/src/a2a-client.ts:3852-3856`); a thrown tool error as `ok: false` (`packages/core/src/tools.ts:914-974`).
 
 </details>
 
@@ -239,7 +239,7 @@ Two of these exit 1 on purpose: the `send` without the token, and `task cancel`.
 
 <details><summary>Source</summary>
 
-`auth-profile` and its exit code (`packages/cli/src/a2a-command.ts:219-243`); the text output of `send` and `task get` (`packages/cli/src/a2a-command.ts:1436-1466`); a reply in `artifacts` becomes a message from the peer in the trace (`packages/core/src/agent-interaction-adapters.ts:200-227`); the connection flags (`packages/cli/src/a2a-command.ts:444-466`); `push verify-payload` routed before any connection is built (`packages/cli/src/a2a-command.ts:362-373`); `--trace-out` written redacted (`packages/cli/src/a2a-command.ts:500-509`, `packages/cli/src/a2a-command.ts:1386-1388`).
+`auth-profile` and its exit code (`packages/cli/src/a2a-command.ts:220-244`); the text output of `send` and `task get` (`packages/cli/src/a2a-command.ts:1433-1463`); a reply in `artifacts` becomes a message from the peer in the trace (`packages/core/src/agent-interaction-adapters.ts:200-227`); the connection flags (`packages/cli/src/a2a-command.ts:445-467`); `push verify-payload` routed before any connection is built (`packages/cli/src/a2a-command.ts:363-374`); `--trace-out` written redacted (`packages/cli/src/a2a-command.ts:501-510`, `packages/cli/src/a2a-command.ts:1383-1385`).
 
 </details>
 
@@ -275,7 +275,7 @@ The report's `recommendedStatus` is what to answer the sender: 202, or 401 when 
 
 <details><summary>Source</summary>
 
-`verifyA2APushNotification` (`packages/core/src/a2a-client.ts:3095-3169`); the payload shape (`packages/core/src/a2a-client.ts:3467-3503`); where the token is read (`packages/core/src/a2a-client.ts:3655-3664`); the command and its exit code (`packages/cli/src/a2a-command.ts:410-441`).
+`verifyA2APushNotification` (`packages/core/src/a2a-client.ts:3095-3169`); the payload shape (`packages/core/src/a2a-client.ts:3467-3503`); where the token is read (`packages/core/src/a2a-client.ts:3655-3664`); the command and its exit code (`packages/cli/src/a2a-command.ts:411-442`).
 
 </details>
 

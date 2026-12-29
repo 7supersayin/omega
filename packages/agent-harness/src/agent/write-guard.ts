@@ -46,6 +46,7 @@
 // joining `-./@:+,` (so `12` is not named by `123`, `B-12` or `12.5`, and `B-100.` at a sentence end names `b-100`).
 
 import type { JsonObject, Message, RuntimeMiddleware, ToolCall, ToolDefinition, ToolResult } from "@omega/core";
+import { answeredWords, answersToApprovals } from "./approval-answers.js";
 
 export type WriteGuardReason = "id_not_from_lookup" | "no_confirmation" | "repeated_read";
 
@@ -121,7 +122,7 @@ export function mergeWriteGuardReports(reports: readonly WriteGuardReport[]): Wr
 export const WRITE_GUARD_REPEAT_LIMIT = 3;
 const MAX_ATOMS = 100_000;
 const TOKEN_SPLIT = /[\s,;:()[\]{}"'`<>=|]+/u;
-const EDGE_PUNCTUATION = /^[.,;:!?]+|[.,;:!?]+$/gu;
+const EDGE_PUNCTUATION = /^[.,;:!?]+|(?<![.,;:!?])[.,;:!?]+$/gu;
 // A letter, digit, mark or `_` continues a token; letters of scripts written without spaces between words do not, so a
 // value written straight after one still counts as named. A joiner continues a token only when a token character follows.
 const TOKEN_CHAR = /(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}])[\p{L}\p{N}\p{M}_]/u;
@@ -241,8 +242,8 @@ function keyText(value: unknown): string | undefined {
 }
 
 function callKey(name: string, input: JsonObject): string {
-  const { callId: _callId, ...args } = input ?? {};
-  return `${name}:${keyText(args) ?? "null"}`;
+  // The model's own arguments, without the id of the call: a `callId` among them belongs to the tool.
+  return `${name}:${keyText(input ?? {}) ?? "null"}`;
 }
 
 // The reader below follows core's `annotationRead` and `harnessApprover` in governance.ts: the tool's own property, or one
@@ -375,7 +376,7 @@ export function createWriteGuard(): WriteGuard {
       return out;
     }
     for (const [key, value] of Object.entries(record)) {
-      if (key === "callId") continue;
+      // A `callId` counts too: these are the model's arguments, without the id of the call.
       if (typeof value === "string" || typeof value === "number" || Array.isArray(value)) {
         add(value);
       }
@@ -407,7 +408,9 @@ export function createWriteGuard(): WriteGuard {
         if (!namesValue(text, value, ends)) return false;
       }
     }
-    const userReplies = conversation.slice(named + 1).filter((message) => message.role === "user");
+    // The words a person answered an approval with are about that one call, and may be a reviewer's.
+    const answers = answersToApprovals(conversation);
+    const userReplies = conversation.slice(named + 1).filter((message) => message.role === "user" && !answers.has(message));
     if (userReplies.length === 0) return false;
     const latestReply = textOf(userReplies[userReplies.length - 1]!).trim().replace(TYPOGRAPHIC_APOSTROPHE, "'");
     if (latestReply.length === 0 || NEGATIVE_REPLY.test(latestReply) || HEDGED_REPLY.test(latestReply)) return false;
@@ -451,7 +454,8 @@ export function createWriteGuard(): WriteGuard {
           for (const message of request.messages) {
             if (message.role !== "tool" || record.scanned.has(message)) continue;
             record.scanned.add(message);
-            atomsOf(textOf(message), record.atoms);
+            // What a person wrote in place of a call is no lookup.
+            if (answeredWords(message).length === 0) atomsOf(textOf(message), record.atoms);
           }
           return undefined;
         },

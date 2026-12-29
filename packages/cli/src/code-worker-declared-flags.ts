@@ -51,7 +51,7 @@ export const CODE_WORKER_DECLARED_FLAGS: ReadonlySet<string> = new Set(
 --max-files --max-idle-polls --max-pending --max-retries --max-stderr-chars --max-stdout-chars --max-tokens
 --max-turns --max-untracked-files --memory-ref --message-file --message-id --message-metadata-json --metadata-json
 --min-score --minimal --minimum-score --model --model-retries --name --name-only --native-dispatch-run-eval
---native-worker-pool-eval --no-ack --no-auto-compact --no-auto-resume --no-command-approval --no-diff --no-eval --no-ext-diff --no-forge-governed
+--native-worker-pool-eval --no-ack --no-auto-compact --no-auto-resume --no-command-approval --no-diff --no-eval --no-ext-diff --no-filters --no-forge-governed
 --no-idle-limit --no-index --no-learning --no-memory --no-model-retry --no-patch-diff --no-redact-patch
 --no-require-ack --no-resume --no-resume-interactive-session --no-resume-worker-session --no-save --no-save-eval
 --no-save-interactive-session --no-save-worker-session --no-textconv --no-ui-prototype-readiness-out --now --null
@@ -59,7 +59,7 @@ export const CODE_WORKER_DECLARED_FLAGS: ReadonlySet<string> = new Set(
 --orchestration-receipt --orchestration-scripts --out --owner-id --pair --parent-delivery-id --participant --participant-id --paste
 --patch-base --patch-capture-id --patch-capture-record-id --patch-out --patch-record-id --patch-source
 --patch-summary --peer-edge --pending --permission-mode --plain --plan-id --policy-metadata-json --poll-ms --preaction-deny
---priority --profile --prompt --prompt-file --proof-learning-out --proof-out --proof-record-id
+--priority --profile --project --prompt --prompt-file --proof-learning-out --proof-out --proof-record-id
 --proof-release-evidence-out --proof-source --proof-tag --prototype-readiness-id --prototype-readiness-out
 --provider --provider-id --question-delivery-id --quiet --readiness-out --realtime-speech-conformance
 --reasoning-effort --recent --recent-deliveries --recent-turns --record-id --recover-before-run
@@ -82,7 +82,7 @@ export const CODE_WORKER_DECLARED_FLAGS: ReadonlySet<string> = new Set(
 --require-terminal-cockpit --require-terminal-repl --require-top5-benchmark-ready --require-worker-pool-eval-ready
 --require-worker-recovery-execution-ready --require-worker-recovery-ready --require-worker-supervisor-pool-eval
 --require-working-prototype-ready --responses-api --resume-interactive-session --resume-session-record
---resume-worker-session --reuse --reviewer --reviewer-id --role --runbook --runtime-session-orchestration-receipt
+--resume-worker-session --retry-window --reuse --reviewer --reviewer-id --role --runbook --runtime-session-orchestration-receipt
 --sandbox-root --save-case-file --save-interactive-session --save-proof-record --save-recovery-record
 --save-repl-record --save-session-record --save-worker-session --scope --score-ladder-cycle-run-receipt
 --score-ladder-run-chain-receipt --score-loop-cycle-run-receipt --score-loop-repair-chain-receipt
@@ -97,7 +97,7 @@ export const CODE_WORKER_DECLARED_FLAGS: ReadonlySet<string> = new Set(
 --terminal-bench-top5-priority-plan --terminal-bench-top5-priority-run-next-receipt --terminal-profile --thread-id
 --timeout-ms --timestamp --to --to-id --to-kind --token-budget --token-file --tool-concurrency --tool-timeout-ms
 --top5-priority-plan --top5-priority-run-next-receipt --trace-id --trace-out --trace-ref --ttl --updated-at
---verbose --watch --with-mailbox-context --work-item-id --worker --worker-capability --worker-control-answer
+--vendor --verbose --watch --with-mailbox-context --work-item-id --worker --worker-capability --worker-control-answer
 --worker-control-answer-arg --worker-control-answer-command --worker-control-answer-cwd --worker-control-answer-file
 --worker-control-answer-json --worker-control-answer-timeout-ms --worker-control-file --worker-control-poll
 --worker-control-poll-hosted --worker-control-poll-ms --worker-control-poll-server --worker-control-poll-timeout-ms

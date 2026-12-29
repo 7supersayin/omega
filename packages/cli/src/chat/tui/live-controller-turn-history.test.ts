@@ -5,6 +5,9 @@
  * leaves the unanswered copy and its marker in place, as /retry promises. The withheld-draft rows
  * are covered in turn-failure-disposition.test.ts.
  */
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   InMemoryDurableRunStore,
@@ -18,7 +21,6 @@ import {
 import { createLiveTuiController } from "./live-controller.js";
 import { restoreModelHistory } from "../session-controls.js";
 import { withoutSettledSteeringRows } from "../transcript-turns.js";
-import { TOOL_LOOP_NO_ANSWER_HEADLINE } from "./turn-failure-disposition.js";
 import { collector, settledCount } from "./settle-fixture.test-helper.js";
 import type { ChatTuiController } from "./types.js";
 import {
@@ -59,7 +61,6 @@ function conversationRows(request: ModelRequest): string[] {
  *  - "hold …" the first time: no text, wait for the abort; later times: answer.
  *  - "fail …" the first time: throw; later times: answer.
  *  - "draft …": stream a draft, call a tool, then reply with nothing (the runtime fails the turn).
- *  - "loop …": call the same tool every time and never answer (omega stops the loop and withholds the turn).
  *  - anything else: answer.
  */
 class ScriptedProvider implements ModelProvider {
@@ -69,7 +70,6 @@ class ScriptedProvider implements ModelProvider {
   private readonly seen = new Map<string, number>();
   /** How many requests are holding (or held) until their abort. */
   holds = 0;
-  private loops = 0;
 
   async generate(request: ModelRequest): Promise<ModelResponse> {
     return isSideCall(request) ? SKEPTIC_RESPONSE : { content: "unused" };
@@ -125,18 +125,6 @@ class ScriptedProvider implements ModelProvider {
       yield { kind: "model.stream.completed", response: { content: "" } };
       return;
     }
-    // The runtime may restate the request after its guard (a fresh start, anchored to the goal).
-    if (/^(?:\[ANCHOR:GOAL\] )?loop/u.test(user)) {
-      this.loops += 1;
-      const toolCall = {
-        id: `loop-${this.loops}`,
-        name: "file_read",
-        arguments: { path: "missing-file.txt" },
-      };
-      yield { kind: "model.stream.tool_call", toolCall };
-      yield { kind: "model.stream.completed", response: { content: "", toolCalls: [toolCall] } };
-      return;
-    }
     const reply = `answered: ${user}`;
     yield { kind: "model.stream.delta", content: reply };
     yield { kind: "model.stream.completed", response: { content: reply } };
@@ -145,23 +133,31 @@ class ScriptedProvider implements ModelProvider {
 
 describe("model history after a turn with no accepted reply", () => {
   let controller: ChatTuiController | undefined;
+  let dir: string | undefined;
   afterEach(async () => {
     await controller?.shutdown?.();
     controller = undefined;
+    if (dir !== undefined) await rm(dir, { recursive: true, force: true });
+    dir = undefined;
   });
 
   async function start(provider: ModelProvider) {
     const c = collector();
     const sessionStore = new InMemoryDurableRunStore();
+    dir = await mkdtemp(path.join(tmpdir(), "omega-turn-history-"));
+    const workspace = path.join(dir, "ws");
+    const home = path.join(dir, "home");
+    await mkdir(workspace);
     const live = createLiveTuiController({
       io: {
         provider,
         memory: new InMemoryMemoryStore(),
         sessionStore,
-        workspace: process.cwd(),
+        workspace,
+        env: { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega"), OMEGA_BRAIN_DIR: path.join(home, "brain") },
       },
       args: ["--model", "fixture", "--max-retries", "0", "--no-society-auto"],
-      workspaceRoot: process.cwd(),
+      workspaceRoot: workspace,
     });
     controller = live;
     await live.start(c.handlers);
@@ -280,7 +276,6 @@ describe("model history after a turn with no accepted reply", () => {
   it.each([
     { disposition: "no reply", request: "fail india" },
     { disposition: "cut off", request: "draft juliet" },
-    { disposition: "discard", request: "loop kilo" },
   ])(
     "a $disposition failure gives the model and the saved session the same single failure row",
     async ({ disposition, request }) => {
@@ -325,21 +320,12 @@ describe("model history after a turn with no accepted reply", () => {
           `user: ${request}`,
           "assistant: Turn failed: upstream rejected the request",
         ]);
-      } else if (disposition === "cut off") {
+      } else {
         expect(sent.slice(1, 3)).toEqual([
           `assistant: ${DRAFT}`,
           `system: ${TURN_FAILED_CUT_OFF_MARKER}`,
         ]);
         expect(sent.at(-1)).not.toContain("Partial answer:");
-      } else {
-        expect(
-          c.messages.map((message) => message.text),
-          JSON.stringify(sent),
-        ).toContainEqual(expect.stringContaining(TOOL_LOOP_NO_ANSWER_HEADLINE));
-        expect(sent).toEqual([
-          `user: ${request}`,
-          "assistant: Turn failed: Omega stopped the turn's tool calls and the model returned no answer.",
-        ]);
       }
     },
     45_000,

@@ -3,7 +3,7 @@
 // beside omega.mjs and studio-worker.mjs, bundle.mjs), never from the project, the current directory or a node_modules
 // lookup. A marked checkout-staged image admits only its validated dependency directory, not its enclosing CLI/app tree.
 // The project root comes from the target the host names. Both are canonical real paths, and they are the only
-// two roots the bootstrap packet admits; a project root with no real path is left out, never admitted as a raw path. A
+// two roots the bootstrap packet admits, beside what a workspace holds for its packages (project/workspace-root.ts); a project root with no real path is left out, never admitted as a raw path. A
 // missing worker entry, one whose real path leaves the package, or a location that vanishes while it is resolved, is
 // refused, typed.
 
@@ -30,6 +30,14 @@ export interface InstalledRuntime {
   readonly runtimeProfileId: StudioRuntimeProfileId;
 }
 
+/**
+ * The spelling the worker's own checks compare with (worker-main.ts canonicalDirectory). On Windows only the native call
+ * restores the drive letter's case, a short (8.3) name and the folder behind a `subst` drive.
+ */
+function canonicalPath(file: string): string {
+  return realpathSync.native(file);
+}
+
 /** Segment containment, never a string prefix: /a/omega-x is not inside /a/omega. */
 export function withinRoot(root: string, target: string): boolean {
   const relative = path.relative(root, target);
@@ -45,7 +53,7 @@ function workspaceRoot(packageRoot: string, stage: StartupStage): string | undef
   const root = path.dirname(packages);
   if (path.basename(packages) !== "packages" || !existsSync(path.join(root, "pnpm-workspace.yaml"))) return undefined;
   try {
-    return realpathSync(root);
+    return canonicalPath(root);
   } catch {
     throw refused(stage, "Omega's own workspace could not be found from its real path; rebuild omega.");
   }
@@ -94,14 +102,14 @@ export function resolveInstalledRuntime(anchor: string | URL, entry: string, sta
   let cliRealpath: string;
   let packageRoot: string;
   try {
-    cliRealpath = realpathSync(fileURLToPath(anchor));
-    packageRoot = realpathSync(ownPackage(anchor).root);
+    cliRealpath = canonicalPath(fileURLToPath(anchor));
+    packageRoot = canonicalPath(ownPackage(anchor).root);
   } catch {
     throw refused(stage, "Omega's own installed package could not be found from its real path; reinstall omega.");
   }
   let bootstrapRealpath: string;
   try {
-    bootstrapRealpath = realpathSync(entry);
+    bootstrapRealpath = canonicalPath(entry);
   } catch {
     throw refused(stage, "The worker entry is missing from omega's installed package; reinstall omega.");
   }
@@ -129,7 +137,7 @@ export function resolveInstalledRuntime(anchor: string | URL, entry: string, sta
 export function studioProjectRoot(target: StudioWorkerTarget): string | undefined {
   const named = target.kind === "project" ? target.path : target.cwd;
   try {
-    const real = realpathSync(path.resolve(named));
+    const real = canonicalPath(path.resolve(named));
     return target.kind === "project" && statSync(real).isFile() ? path.dirname(real) : real;
   } catch {
     return undefined;

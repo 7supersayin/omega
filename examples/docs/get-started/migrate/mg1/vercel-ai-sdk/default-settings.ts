@@ -13,7 +13,7 @@ export function withDefaultTemperature(inner: ModelProvider, temperature: number
     supports: inner.supports,
     ...modelProviderDeclaration(inner),
     ...(inner.toolResultMedia ? { toolResultMedia: inner.toolResultMedia } : {}),
-    ...(inner.honorsMaxOutputTokens ? { honorsMaxOutputTokens: true } : {}),
+    ...(inner.honorsMaxOutputTokens !== undefined ? { honorsMaxOutputTokens: inner.honorsMaxOutputTokens } : {}),
     ...(inner.hardBudget ? { hardBudget: inner.hardBudget } : {}),
     ...(inner.billing ? { billing: inner.billing } : {}),
     generate: (request) =>
@@ -22,7 +22,7 @@ export function withDefaultTemperature(inner: ModelProvider, temperature: number
 }
 
 export async function main() {
-  const model = withDefaultTemperature(createProviderFromModel("openai:gpt-4o-mini"), 0.2);
+  const model = withDefaultTemperature(createProviderFromModel("anthropic:claude-sonnet-4-6"), 0.2);
   const result = await runAgent(
     { name: "Namer", instructions: "Answer with one name.", model: model.id },
     "Name a bakery.",

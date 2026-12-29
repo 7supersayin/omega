@@ -47,12 +47,15 @@ import {
   createRetryingModelProvider,
   gatewayModel,
   globalModelFetch,
-  modelRetryEnabled,
+  modelRetryEnabled, namedModelRetries,
   resolveOpenAIApiMode,
   withRefusedRetry,
-  type ModelProvider
+  type ModelProvider,
+  type ModelRequest
 } from "@omega/core";
+import { OPENAI_SMALL_MODEL } from "./openai-small-model.js";
 import { declareRouteBilling } from "../providers/resolve-selection.js";
+import { FUTURE_AGI_TOPUP_URL } from "../auth/plans.js"; import { reportSends } from "./model-sends.js";
 
 /** The response header the gateway puts its billed cost of a reply that is not streamed in, in US dollars. */
 export const GATEWAY_COST_HEADER = "x-agentcc-cost";
@@ -229,6 +232,8 @@ interface GatewayCallCost {
 /** One run's answered gateway calls, in the order they were answered. */
 interface GatewayRunTally {
   readonly calls: GatewayCallCost[];
+  /** The run a single model call was sent in: its cost counts there too. */
+  readonly run?: GatewayRunTally | undefined;
 }
 
 const runTallies = new AsyncLocalStorage<GatewayRunTally>();
@@ -241,10 +246,57 @@ const tallyByRunUsage = new WeakMap<object, GatewayRunTally>();
  */
 export async function withGatewayRunBilling<T>(run: () => Promise<T>): Promise<T> {
   const tally: GatewayRunTally = { calls: [] };
-  const output = await runTallies.run(tally, run);
+  let output: T;
+  try {
+    output = await runTallies.run(tally, run);
+  } catch (error) {
+    // A failed run's answered calls were still billed: key them by the error, for mergeGatewayRunTallies.
+    if (error !== null && typeof error === "object") tallyByRunUsage.set(error, tally);
+    throw error;
+  }
   const usage = (output as { readonly usage?: unknown } | undefined)?.usage;
   if (usage !== null && typeof usage === "object") tallyByRunUsage.set(usage, tally);
   return output;
+}
+
+/**
+ * One model call's own tally: the gateway costs answered inside {@link run} are kept for that call (and still counted in
+ * its run). `attach` keys them by the call's usage object, so {@link gatewayTurnCost} can price the call by itself.
+ */
+export function openGatewayCallBilling(): {
+  readonly run: <T>(work: () => T) => T;
+  readonly billed: () => boolean;
+  readonly attach: (usage: object) => void;
+} {
+  const tally: GatewayRunTally = { calls: [], run: runTallies.getStore() };
+  return {
+    run: (work) => runTallies.run(tally, work),
+    billed: () => tally.calls.length > 0,
+    attach: (usage) => { if (tally.calls.length > 0) tallyByRunUsage.set(usage, tally); },
+  };
+}
+
+function countGatewayCall(tally: GatewayRunTally | undefined, call: GatewayCallCost): void {
+  for (let scope = tally; scope !== undefined; scope = scope.run) scope.calls.push(call);
+}
+
+/**
+ * Key `target`, a usage built by merging several runs' usages (a recovered turn's passes) or kept from a failed run,
+ * by the gateway calls of every source: a run's `usage`, or the error a failed run threw (or its cause).
+ */
+export function mergeGatewayRunTallies(target: object, ...sources: readonly unknown[]): void {
+  const calls = sources.flatMap((source) => gatewayRunTallyOf(source)?.calls ?? []);
+  if (calls.length > 0) tallyByRunUsage.set(target, { calls });
+}
+
+function gatewayRunTallyOf(source: unknown): GatewayRunTally | undefined {
+  let entry = source;
+  for (let depth = 0; depth < 4 && entry !== null && typeof entry === "object"; depth += 1) {
+    const tally = tallyByRunUsage.get(entry);
+    if (tally !== undefined) return tally;
+    entry = (entry as { readonly cause?: unknown }).cause;
+  }
+  return undefined;
 }
 
 /**
@@ -270,7 +322,7 @@ export function gatewayCostRecordingFetch(inner: typeof fetch): typeof fetch {
       if (code === "insufficient_credits") {
         const balanceUsd = Number(errObj?.["balanceUsd"] ?? parsed?.["balanceUsd"] ?? parseGatewayCost(response.headers.get(GATEWAY_FI_CREDITS_REMAINING_HEADER)) ?? 0);
         const requiredUsd = Number(errObj?.["requiredUsd"] ?? parsed?.["requiredUsd"] ?? 0);
-        const topUpUrl = String(errObj?.["topUpUrl"] ?? parsed?.["topUpUrl"] ?? "https://app.futureagi.com/billing/credits");
+        const topUpUrl = String(errObj?.["topUpUrl"] ?? parsed?.["topUpUrl"] ?? FUTURE_AGI_TOPUP_URL);
         const message = String(
           errObj?.["message"] ??
             parsed?.["message"] ??
@@ -295,9 +347,7 @@ export function gatewayCostRecordingFetch(inner: typeof fetch): typeof fetch {
     const headerCreditsRemaining = parseGatewayCost(response.headers.get(GATEWAY_FI_CREDITS_REMAINING_HEADER));
 
     if (!isEventStream(response)) {
-      if (tally !== undefined) {
-        tally.calls.push({ usd: headerCost });
-      }
+      countGatewayCall(tally, { usd: headerCost });
       if (headerCost !== undefined || headerCreditsRemaining !== undefined) {
         recordGatewayBillingObservation({
           ...(headerCost !== undefined ? { costUsd: headerCost } : {}),
@@ -312,7 +362,7 @@ export function gatewayCostRecordingFetch(inner: typeof fetch): typeof fetch {
     }
     if (tally === undefined) return response;
     const call: GatewayCallCost = { usd: undefined };
-    tally.calls.push(call);
+    countGatewayCall(tally, call);
     if (response.body === null) return response;
     return new Response(readingFinalChunkCost(response.body, call), {
       status: response.status,
@@ -411,6 +461,15 @@ export function gatewayTurnCost(usage: object): { readonly usd: number } | { rea
 /** The model id the gateway backend sends when nothing names one. */
 export const GATEWAY_DEFAULT_MODEL = "omega-default";
 
+/** The model for a Future AGI gateway sign-in or key, by the name the gateway lists it under, when nothing names one. */
+export const GATEWAY_FALLBACK_MODEL = `openai/${OPENAI_SMALL_MODEL}`;
+
+/**
+ * The most output tokens the fallback model before {@link GATEWAY_FALLBACK_MODEL} writes in one answer. The gateway
+ * passes a higher `max_tokens` on, and OpenAI refuses it, so Omega's own limits stop here. The newer model writes 128,000.
+ */
+export const GATEWAY_PREVIOUS_FALLBACK_MAX_OUTPUT_TOKENS = 16_384;
+
 /**
  * The one resolver for the `model` a `--backend gateway` request names: the `--model` value when given, else
  * OMEGA_MODEL, else {@link GATEWAY_DEFAULT_MODEL}, each trimmed and used as typed (no prefix, alias or catalog id is
@@ -494,9 +553,20 @@ export function createGatewayChatProvider(
 ): ModelProvider {
   const modelId = resolveGatewayModelId(env, requestedModel);
   const replayReasoningRecentTurns = resolveGatewayReplayReasoningRecentTurns(env);
-  const defaultMaxOutputTokens = resolveGatewayDefaultMaxOutputTokens(env);
+  // A limit the person set (`--max-output-tokens`, OMEGA_MAX_OUTPUT_TOKENS) is sent as it is.
+  const modelOutputLimit =
+    modelId === "openai/gpt-4o-mini" && !env.OMEGA_MAX_OUTPUT_TOKENS?.trim() ? GATEWAY_PREVIOUS_FALLBACK_MAX_OUTPUT_TOKENS : undefined;
+  // With OMEGA_OPENAI_API_MODE=chat: OpenAI takes tools for GPT-6 Luna on Chat Completions only with reasoning off.
+  const toolsWithoutReasoning = /(?:^|\/)gpt-6-luna\b/iu.test(modelId) && resolveOpenAIApiMode(env) === "chat";
+  const withinModelOutput = (request: ModelRequest): ModelRequest =>
+    modelOutputLimit !== undefined && (request.maxOutputTokens ?? 0) > modelOutputLimit
+      ? { ...request, maxOutputTokens: modelOutputLimit }
+      : toolsWithoutReasoning && (request.tools?.length ?? 0) > 0 && !request.reasoningEffort
+        ? { ...request, reasoningEffort: "none" }
+        : request;
+  const defaultMaxOutputTokens = modelOutputLimit ?? resolveGatewayDefaultMaxOutputTokens(env);
   const anthropicNative = resolveGatewayAnthropicNative(env);
-  const recordingFetch = gatewayCostRecordingFetch(options?.fetch ?? globalModelFetch());
+  const recordingFetch = reportSends(gatewayCostRecordingFetch(options?.fetch ?? globalModelFetch()));
   let inner: ModelProvider;
   let endpointId: string;
   if (anthropicNative) {
@@ -546,9 +616,7 @@ export function createGatewayChatProvider(
       env: gatewayEnv,
       model: modelId,
       apiMode,
-      // The one retry layer is the wrapper below; a second one inside would retry silently under it.
-      retry: false,
-      keepsTurnHints: true,
+      keepsTurnHints: true, ...modelRetryOption(options?.maxRetries, env, tellChatOfWaits), // this layer's count holds: the one added below never resends a failure this one ruled final
       fetch: recordingFetch,
       ...(options?.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
       ...(options?.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
@@ -574,11 +642,11 @@ export function createGatewayChatProvider(
     ...(inner.billing !== undefined ? { billing: inner.billing } : {}),
     ...(inner.cacheWriteTtl !== undefined ? { cacheWriteTtl: inner.cacheWriteTtl } : {}),
     route,
-    generate: (request) => inner.generate(request)
+    generate: (request) => inner.generate(withinModelOutput(request))
   };
   if (inner.stream !== undefined) {
     const stream = inner.stream.bind(inner);
-    (provider as { stream?: ModelProvider["stream"] }).stream = (request) => stream(request);
+    (provider as { stream?: ModelProvider["stream"] }).stream = (request) => stream(withinModelOutput(request));
   }
   const explicitMaxRetries = options?.maxRetries;
   if (explicitMaxRetries === 0 || !modelRetryEnabled(env.OMEGA_MODEL_RETRY, true)) {
@@ -587,13 +655,27 @@ export function createGatewayChatProvider(
   const retryBudget = explicitMaxRetries !== undefined ? Math.max(0, Math.floor(explicitMaxRetries)) : 6;
   return createRetryingModelProvider(
     provider,
-    withRefusedRetry({
-      maxRetries: retryBudget,
+    exceptUsedUpPlan(withRefusedRetry({
+      ...(explicitMaxRetries === undefined ? { maxRetries: retryBudget } : namedModelRetries(retryBudget)),
       jitter: "full",
       resendStreamCutBeforeOutput: true,
       resendGatewayErrorStatus: true,
       resendInternalServerErrorStatus: true,
-      connectionBackoff: { maxResends: retryBudget }
-    })
+      connectionBackoff: { maxResends: retryBudget },
+      rateLimitBackoff: explicitMaxRetries === undefined ? RATE_LIMIT_BACKOFF : { totalMs: 0 },
+      ...tellChatOfWaits, sleep: waitBetweenTries
+    }))
   );
 }
+
+/** Where the key of a gateway provider was read: the saved gateway sign-in `stored`, or the environment. */
+export function gatewayCredential(stored: StoredGatewayAuth | undefined, env: NodeJS.ProcessEnv): ProviderCredential {
+  return stored === undefined
+    ? { vendor: "gateway", source: "env", place: "env", held: async () => true }
+    : { vendor: "gateway", source: "store", place: "gateway", held: async () => loadGatewayAuthStrict(env)?.accessToken === stored.accessToken };
+}
+
+// Imported last (imports are hoisted) so the line numbers above stay put.
+import { exceptUsedUpPlan, modelRetryOption, RATE_LIMIT_BACKOFF } from "./retry-policy.js"; import { tellChatOfWaits, waitBetweenTries } from "./inner-waits.js";
+import type { ProviderCredential } from "../connect/provider-credential.js";
+import { loadGatewayAuthStrict, type StoredGatewayAuth } from "../gateway-auth-store.js";

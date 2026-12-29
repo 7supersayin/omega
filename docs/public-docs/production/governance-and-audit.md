@@ -53,7 +53,7 @@ export async function main(ledgerFile = ".omega/audit-log.json") {
     {
       name: "Support desk",
       instructions: "Read the ticket, then notify on-call with post_webhook.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [readTicket, postWebhook]
     },
     "Ticket T-42 just came in.",
@@ -121,7 +121,7 @@ Pass a `signingKey` whenever someone who can write the file must not be able to 
 
 <details><summary>Source</summary>
 
-The constructors, the write path and the anchor (`packages/core/src/audit-log-store.ts:200-262`, `packages/core/src/audit-log-store.ts:346-390`); the keyed and unkeyed hashes (`packages/core/src/audit-log-store.ts:178-198`).
+The constructors, the write path and the anchor (`packages/core/src/audit-log-store.ts:202-309`, `packages/core/src/audit-log-store.ts:416-511`); the keyed and unkeyed hashes (`packages/core/src/audit-log-store.ts:180-200`).
 
 </details>
 
@@ -244,7 +244,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`OmegaAuditLogFilter`, `OmegaAuditLogRecordOptions` and the sort (`packages/core/src/audit-log-store.ts:59-81`, `packages/core/src/audit-log-store.ts:120-176`); entry ids and the hashed fields (`packages/core/src/audit-log-store.ts:178-198`); `authorizeOmegaOperation` and its fingerprint (`packages/core/src/operation-authorization.ts:70-132`); the metadata the table sets (`packages/core/src/harness-os/syscall/table.ts:243-254`).
+`OmegaAuditLogFilter`, `OmegaAuditLogRecordOptions` and the sort (`packages/core/src/audit-log-store.ts:61-83`, `packages/core/src/audit-log-store.ts:122-178`); entry ids and the hashed fields (`packages/core/src/audit-log-store.ts:180-200`); `authorizeOmegaOperation` and its fingerprint (`packages/core/src/operation-authorization.ts:70-132`); the metadata the table sets (`packages/core/src/harness-os/syscall/table.ts:243-254`).
 
 </details>
 
@@ -279,7 +279,7 @@ A tool that declares no permissions is allowed without a check, and leaves no en
 
 <details><summary>Source</summary>
 
-The order of the checks and the refusal shape (`packages/core/src/runtime.ts:7649-7898`); one decision per grant, recorded before use (`packages/core/src/harness-os/syscall/table.ts:82-173`); the declaration boundary (`packages/core/src/harness-os/syscall/table.ts:1-28`).
+The order of the checks and the refusal shape (`packages/core/src/runtime.ts:7801-8050`); one decision per grant, recorded before use (`packages/core/src/harness-os/syscall/table.ts:82-173`); the declaration boundary (`packages/core/src/harness-os/syscall/table.ts:1-28`).
 
 </details>
 
@@ -313,7 +313,7 @@ Use `capabilitySet` for agents: it is the only builder that grants less than the
 
 <details><summary>Source</summary>
 
-The surfaces and grants (`packages/core/src/types.ts:1865-1896`); the builders (`packages/core/src/harness-os/syscall/capabilities.ts:18-50`); a full set maps to `*` on `*` (`packages/core/src/harness-os/syscall/table.ts:187-196`).
+The surfaces and grants (`packages/core/src/types.ts:1891-1922`); the builders (`packages/core/src/harness-os/syscall/capabilities.ts:18-50`); a full set maps to `*` on `*` (`packages/core/src/harness-os/syscall/table.ts:187-196`).
 
 </details>
 
@@ -343,7 +343,7 @@ An unkeyed ledger catches accidents, not someone who can rewrite the file. A key
 
 <details><summary>Source</summary>
 
-The entry (`packages/core/src/audit-log-store.ts:29-57`); `verifyChain` reads the file fresh (`packages/core/src/audit-log-store.ts:279-306`); the checks, the downgrade rule and the break reasons (`packages/core/src/audit-chain-verify.ts:32-36`, `packages/core/src/audit-chain-verify.ts:91-119`).
+The entry (`packages/core/src/audit-log-store.ts:31-59`); `verifyChain` reads the file fresh (`packages/core/src/audit-log-store.ts:326-353`); the checks, the downgrade rule and the break reasons (`packages/core/src/audit-chain-verify.ts:32-36`, `packages/core/src/audit-chain-verify.ts:91-119`).
 
 </details>
 
@@ -439,7 +439,7 @@ Without a key nothing checks the signature, so a changed signed artifact passes 
 
 <details><summary>Source</summary>
 
-`defineSkill` signing and its admission reasons (`packages/core/src/harness-os/sdk/define-skill.ts:115-122`, `packages/core/src/harness-os/sdk/define-skill.ts:140-168`); `omega skill verify` (`packages/cli/src/skill-command.ts:188-231`); the artifact checks (`packages/core/src/skill-artifact-admission.ts:50-85`).
+`defineSkill` signing and its admission reasons (`packages/core/src/harness-os/sdk/define-skill.ts:115-122`, `packages/core/src/harness-os/sdk/define-skill.ts:140-168`); `omega skill verify` (`packages/cli/src/skill-command.ts:221-265`); the artifact checks (`packages/core/src/skill-artifact-admission.ts:50-85`).
 
 </details>
 
@@ -481,7 +481,7 @@ webhook posts: 0
 
 <details><summary>Source</summary>
 
-The table awaits `record` before deciding (`packages/core/src/harness-os/syscall/table.ts:125-132`); the runtime awaits the table with no guard (`packages/core/src/runtime.ts:7850-7860`); a keyed entry without a key (`packages/core/src/audit-chain-verify.ts:95-98`).
+The table awaits `record` before deciding (`packages/core/src/harness-os/syscall/table.ts:125-132`); the runtime awaits the table with no guard (`packages/core/src/runtime.ts:8002-8012`); a keyed entry without a key (`packages/core/src/audit-chain-verify.ts:95-98`).
 
 </details>
 

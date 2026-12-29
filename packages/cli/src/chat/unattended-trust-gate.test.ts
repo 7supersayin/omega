@@ -381,14 +381,18 @@ describe("ruling 92 — the forge's tools in a REDUCED directory", () => {
       chatReducedTrustNotice({ workspaceRoot: workspace, env: process.env, ...input });
     expect(line({})).toContain("omega chat: this directory is running REDUCED (directory trust), so commands and network tools ask before they run, unless you chose full access. To trust it");
     expect(line({ nobodyCanAnswer: "this session has no terminal" })).toContain("so commands and network tools ask before they run, and nobody here can answer, so the run stops at the first one. To trust it");
+    // A `!` line is the person's own command and does not stop there, so the line does not say that it does.
+    for (const printed of [line({}), line({ nobodyCanAnswer: "this session has no terminal" })]) {
+      expect(printed).toMatch(/\. Lines you start with ! do not wait for this: they have checks of their own\.\n$/);
+    }
     // --dangerously-allow-all-tools: full access approves every call, and the line says so, piped or not.
     for (const nobodyCanAnswer of [undefined, "this session has no terminal"]) {
       const fullAccess = line({ fullAccess: true, ...(nobodyCanAnswer !== undefined ? { nobodyCanAnswer } : {}) });
       expect(fullAccess).toContain("omega chat: this directory is running REDUCED (directory trust), but full access approves every call, commands and network tools included. To trust it");
       expect(fullAccess).not.toContain("ask before they run");
     }
-    // The page quotes each surface's own line exactly (docs/public-docs/chat/sandbox-and-safety.md, Directory trust).
-    const page = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../docs/public-docs/chat/sandbox-and-safety.md"), "utf8");
+    // The page quotes each surface's own line exactly (docs/public-docs/chat/sandbox-and-safety-trust.md, Directory trust).
+    const page = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../docs/public-docs/chat/sandbox-and-safety-trust.md"), "utf8");
     const quoted = (line: string) => line.trimEnd().replace(resolveDirectoryKey(workspace), "*directory*");
     for (const printed of [
       line({}),

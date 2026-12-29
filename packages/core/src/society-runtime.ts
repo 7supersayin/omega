@@ -28,7 +28,7 @@
  * @module society-runtime
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto"; import { MemberWriteRefusedError } from "./society-member-write-refusal.js";
 import { ownField, setOwn } from "./own-fields.js";
 import { dedupeSocietyLearningHits } from "./society-learning-dedup.js";
 import { renderSocietyChildHandoffs, type SocietyChildHandoff } from "./society-child-handoff.js";
@@ -36,11 +36,12 @@ import { societyCriterionExactClaims } from "./society-criterion-contract.js";
 import { inheritSocietyDeadlineIdentity, isSocietyDeadlineError } from "./society-deadline-error.js";
 import { projectModelRequestForProviderToolResultMedia } from "./model-provider-media.js";
 import { assertManagedSocietyMemberRoute, assertManagedSocietyMemberTools, currentManagedMemberTaskPin, managedMemberModelScopeOf } from "./managed-member-model-scope.js";
-import { createSocietyPlanningDeadline, societyPlanningTimeoutResult, type SocietyPlanningSnapshot } from "./society-planning-deadline.js"; import { createSocietyMemberDeadline } from "./society-member-deadline.js";
+import { createSocietyPlanningDeadline, societyPlanningTimeoutResult, type SocietyPlanningSnapshot } from "./society-planning-deadline.js";
 
 import { formSociety } from "./society-emergence.js";
 import type { ToolSynthesisProposal } from "./tool-forge.js";
 import { createDefaultBidder } from "./society-default-bidder.js";
+import { GIVEN_SEATS, LOCAL_SEATS, type GivenSeats } from "./society-local-seats.js";
 import { createSocietyDissentRecorder, type SocietyDissentOutcome, type SocietyDissentRuntimeOptions } from "./society-dissent-wiring.js";
 import type {
   SocietyCandidate,
@@ -181,7 +182,7 @@ import { renderMeshInbox } from "./society-mesh-bus.js";
 import { recordInteractionTraceToTraceSink } from "./a2a-client.js";
 import type { TraceSink } from "./types.js";
 import { startSocietyLeaseRenewal, type SocietyLeaseRenewal } from "./society-lease-renewal.js";
-import { openSocietyDurableQueueFile, releaseSocietyDurableQueueFile, removeSocietyDurableQueueFile } from "./society-durable-queue-file.js";
+import { openSocietyDurableQueueFile, releaseSocietyDurableQueueFile, removeSocietyDurableQueueFile } from "./society-durable-queue-file.js"; import { openSocietyLeftOutRecord } from "./society-left-out-record.js";
 import type { SocietyMeshBus } from "./society-mesh-bus.js";
 import type {
   SocietyMemberTaskLifecycleInput,
@@ -269,6 +270,7 @@ import type { LayeredMemoryPolicy } from "./memory-layers.js";
 import type { MemoryEmbedder } from "@omega/memory/machinery";
 import { priceTokensUsd, spendBudgetLedgerForProvider } from "./spend-budget.js";
 import { modelProviderDeclaration } from "./model-provider-declaration.js";
+import { registerSteerableRun, type SteerableRunHandle } from "./run-steer.js";
 
 // ---------------------------------------------------------------------------
 // Protocol constant
@@ -321,7 +323,7 @@ import {
   readSocietyWorkDirectoryPath,
   removeSocietyWorkDirectoryCopy,
   resolveSocietyMemberWorkDirectoryOptions,
-  sameSocietyWorkDirectoryEntry,
+  sameSocietyWorkDirectoryEntry, societyMergeLeftWorkOut, markArrivedSocietyPaths,
   snapshotSocietyWorkDirectory,
   type SocietyWorkDirectoryCopy,
   type SocietyWorkDirectorySnapshot,
@@ -665,6 +667,73 @@ function abortableSocietyOperation<T>(promise: Promise<T>, signal: AbortSignal |
   });
 }
 
+/**
+ * The run-steer registry key of one member lane. It carries the tree run id, so a society that runs twice (or two
+ * societies with the same declared id) never share a lane, and a bare task id or another run's id never reaches it.
+ */
+export function societyMemberSteerRunId(runId: string, taskId: string): string {
+  return `society:${runId}:${taskId}`;
+}
+
+interface SocietyMemberSteerLane {
+  readonly handle: SteerableRunHandle;
+  readonly taskId: string; readonly assignee: string;
+  /** What was said to the member in this lane, for its later requests and for a second run of it. */
+  readonly said: SaidToMember;
+  readonly onDelivered: (input: {
+    readonly actor: string;
+    readonly note: string;
+  }) => void;
+}
+
+/** The lane's queued steers, delivered at `step`: one user message each (memberSteerText says in which form), each recorded. */
+function takeMemberSteers(lane: SocietyMemberSteerLane, step: number): string[] {
+  if (!lane.handle.hasPending()) return [];
+  return lane.handle.deliver(step, undefined).steers.map((steer) => {
+    const actor = steer.from !== undefined && steer.from.trim().length > 0 ? steer.from : "user:unknown";
+    lane.onDelivered({ actor, note: steer.message });
+    return memberSteerText(actor, steer.message);
+  });
+}
+
+/**
+ * The provider of one run of a member: each request holds what was said to the member so far, where it came in. The
+ * member's own conversation does not hold it (society-member-steers.ts).
+ */
+function modelProviderWithMemberSteer(
+  provider: ModelProvider,
+  lane: SocietyMemberSteerLane | undefined,
+): ModelProvider {
+  if (lane === undefined) return provider;
+  let step = 0; lane.said.begin();
+  const requestWithSteers = (request: ModelRequest): ModelRequest => {
+    step += 1;
+    const messages = lane.said.into(request.agent.id, request.messages, () => takeMemberSteers(lane, step));
+    return messages === request.messages ? request : carryProviderRequestMask(request, { ...request, messages: [...messages] });
+  };
+  const physicalMap = provider[OMEGA_MODEL_PROVIDER_PHYSICAL_MAP];
+  const spendBinding = provider[OMEGA_MODEL_PROVIDER_SPEND_BINDING];
+  return keepInternalCallsOnGenerate(provider, {
+    id: provider.id,
+    get supports() { return provider.supports; },
+    get toolResultMedia() { return provider.toolResultMedia; },
+    ...(provider.honorsMaxOutputTokens !== undefined ? { honorsMaxOutputTokens: provider.honorsMaxOutputTokens } : {}),
+    ...(provider.hardBudget !== undefined ? { hardBudget: provider.hardBudget } : {}),
+    ...modelProviderDeclaration(provider),
+    ...(provider.billing !== undefined ? { billing: provider.billing } : {}),
+    ...(physicalMap !== undefined ? { [OMEGA_MODEL_PROVIDER_PHYSICAL_MAP]: physicalMap } : {}),
+    ...(spendBinding !== undefined ? { [OMEGA_MODEL_PROVIDER_SPEND_BINDING]: spendBinding } : {}),
+    generate: (request: ModelRequest) => provider.generate(requestWithSteers(request)),
+    ...(provider.stream !== undefined
+      ? {
+          async *stream(request: ModelRequest) {
+            yield* provider.stream!(requestWithSteers(request));
+          },
+        }
+      : {}),
+  });
+}
+
 function modelProviderWithSignal(
   provider: ModelProvider,
   signal: AbortSignal | undefined,
@@ -886,6 +955,14 @@ export interface SocietyWorkerExecutorContext {
    * as they were before that wave. Absent when there are none.
    */
   readonly workDirectoryConflicts?: readonly SocietyWorkDirectoryConflict[];
+  /**
+   * The steers queued for the subtask's owner (Society Watch, `SocietyTreeControl.steer`) since the last call, each a user
+   * message: the person's words as typed, anybody else's as untrusted input. A second run of the member gets those of the
+   * first one again. A tool-running executor calls it at each model boundary (after a tool turn) with the 1-based number of
+   * the model call that reads the messages, and appends them to that call; the createToolCapableSocietyMemberRunner in the
+   * CLI does. A steer still queued when the member's run ends is answered `not_delivered`.
+   */
+  readonly takeSteers?: (step: number) => readonly string[];
 }
 
 /**
@@ -915,6 +992,13 @@ export interface SocietyWorkerCriterionDecision {
   readonly evidence: readonly SocietyCriterionToolEvidence[];
   /** Why the verifier decided as it did. It is recorded on the verification receipt. */
   readonly reason: string;
+  /**
+   * `false`, next to `satisfied: false`, when the host had nothing to check the criterion against: an opinion, pros
+   * and cons, a summary. The member then counts as done and not checked, never as failed and never as verified.
+   * Decide it from the host's own evidence, never from what the member or the lead wrote, and leave it out when
+   * something was checked and did not hold: a test or command that failed, a file that is missing or different.
+   */
+  readonly checked?: boolean;
 }
 
 /** Exact execution binding supplied to the host criterion verifier. */
@@ -1004,11 +1088,12 @@ function classifyArtifact(artifact: string): ArtifactOutcome {
     };
   }
   if (artifact.startsWith("executor-error:")) {
+    const message = artifact.split(":").slice(3).join(":").trim();
     return {
       kind: "executor_error",
       ok: false,
       state: "failed",
-      reason: "worker executor failed before producing a usable artifact",
+      reason: message.length > 0 ? `worker executor failed: ${message}` : "worker executor failed before producing a usable artifact",
     };
   }
   if (artifact.startsWith("worker-error:")) {
@@ -1058,6 +1143,7 @@ async function issueSocietyCriterionReceipt(
       ? normalizeCriterionToolEvidence(decision.evidence)
       : undefined;
     const satisfied = decision?.satisfied === true && evidence !== undefined && evidence.length > 0;
+    const unchecked = evidence !== undefined && decision.satisfied === false && ownField(decision, "checked") === false;
     return createSocietyCriterionReceipt({
       status: satisfied ? "verified" : "unverified",
       societyId: input.societyId,
@@ -1070,6 +1156,7 @@ async function issueSocietyCriterionReceipt(
       reason: evidence === undefined
         ? "host criterion verifier returned malformed tool-evidence bindings"
         : decision.reason,
+      ...(unchecked ? { checked: false as const } : {}),
     });
   } catch (error) {
     return createSocietyCriterionReceipt({
@@ -1090,7 +1177,7 @@ function criterionReceiptEvidenceSummary(
   receipt: SocietyCriterionVerificationReceipt,
   artifact: string
 ): string {
-  return `${receipt.status} criterion receipt ${receipt.receiptId}: ${receipt.reason}; advisory artifact: ${artifact}`;
+  return `${receipt.checked === false ? "not checked" : receipt.status} criterion receipt ${receipt.receiptId}: ${receipt.reason}; advisory artifact: ${artifact}`;
 }
 
 function subtaskMayFeedDependents(state: SubtaskState | undefined): boolean {
@@ -1574,8 +1661,8 @@ export interface SocietyRuntimeOptions {
   readonly childHandoffs?: readonly SocietyChildHandoff[];
   /**
    * The roles required to solve this goal. Unset, and with a model (`workerProvider`, else a
-   * `decompositionProvider` that is not a `createMockDecompositionProvider` plan), one model call proposes 2 to 5
-   * roles from the goal, and the best bid fills each, one member per role. No role gets a second member: that needs
+   * `decompositionProvider` that is not a `createMockDecompositionProvider` plan), one model call proposes the
+   * roles the goal needs, and the best bid fills each, one member per role. No role gets a second member: that needs
    * a plan with parallel subtasks for the role, and the society forms before it plans. Without a model, when that
    * call fails, when the proposed roles cannot be formed from the candidates (a required role gets no bid that
    * reaches `roleMinimumFitScore`, or every bid for it fails), with `roleSource: "fixed"`, or when the plan is fixed
@@ -1803,13 +1890,13 @@ export interface SocietyRuntimeOptions {
   /**
    * The task's work directory: a directory on this machine's file system. Each `workerExecutor` member gets it as
    * `context.workDirectory`. With `maxConcurrentSubtasks` above 1, each subtask of a wave that runs two or more
-   * subtasks gets its own copy instead (`context.workDirectoryIsCopy`), made before any member of the wave starts;
+   * subtasks gets its own copy instead (`context.workDirectoryIsCopy`), made before any member of the wave starts (a wave of more than `maxConcurrentSubtasks` runs in slices of that many, each with copies for its own members only);
    * after the wave each copy is compared with the work directory as the wave found it, by content hash, and what the
    * member added, changed or deleted is brought in. Two members that changed one path differently are a conflict
    * (`SocietyRunResult.workDirectory.conflicts`, naming the path and both members): the work directory keeps the
    * bytes it had when the wave started, each member's version is saved (under `conflictsDirectory`, which the host
    * removes once it has read it), and the run is not `completed`. The paths under a conflicted path are held back
-   * too. The next wave starts from the merged directory. A wave of one subtask, and every wave at width 1, works in
+   * too. The next wave, and a wave's next slice, starts from the merged directory, so members of different slices are not compared and cannot conflict. A wave of one subtask, and every wave at width 1, works in
    * the work directory itself, as before, with no copy. Members that are models (`workerProvider`) get no directory.
    *
    * In a git repository each copy is the member's own detached git worktree at the work directory's HEAD, holding
@@ -1823,7 +1910,7 @@ export interface SocietyRuntimeOptions {
    *
    * A skip-named entry a member makes in its copy itself (a `node_modules` where it was given none or its own in place
    * of the link, a `.git`), and a file that holds the copy's own path, are not merged: each is a failed path named for
-   * its member, and the run is not `completed`. Tool caches are never copied, compared or merged. `node_modules` is
+   * its member. Only the file keeps the run from `completed`, whatever a later step does to its path. `node_modules` is
    * linked into each copy, read-only by convention: dependencies and environments are installed by a subtask of their
    * own before the parts. See `memberWorkDirectories` for what is copied and the limits.
    *
@@ -1913,7 +2000,7 @@ export interface SocietyRuntimeOptions {
   readonly debateJudge?: SocietyDebateJudge;
   /**
    * Keep the disagreement. Each debater whose final answer was not kept (`assignmentPolicy: "debate"`) and each member
-   * artifact the `workerCriterionVerifier` did not confirm is raised as a dissent on a register, the integrator signs a
+   * artifact the `workerCriterionVerifier` rejected is raised as a dissent on a register, the integrator signs a
    * receipt that disposes every one, and the minority report is appended to `mergedArtifact` and returned as
    * `dissent`. Off, a losing answer is only visible in `debates` and a rejected artifact in the criterion receipts.
    */
@@ -1952,6 +2039,11 @@ export interface SocietyRuntimeOptions {
    * inbox (cross-branch messages addressed to this member) is passed through so the executor can use it.
    * Falls back to the runAgent worker when absent (byte-identical default). For a managed fixed or
    * allowed-list subagent policy, use `createManagedSocietyWorker` with that task's nested runtime.
+   *
+   * An executor whose members may only read, and that does not start one because its task includes writing, throws
+   * `MemberWriteRefusedError`. `delegate_to_society` then tells the lead why, and lets it send such members again
+   * once. Text that the executor returns is the member's answer or its failure, never this refusal, whatever it
+   * says: only the host can throw.
    */
   readonly workerExecutor?: (input: {
     /** Physical executor invocation within this part, including revisions/fixes; supplied when phase tracing is enabled. */
@@ -1963,12 +2055,13 @@ export interface SocietyRuntimeOptions {
     readonly meshInbox: string;
     readonly context: SocietyWorkerExecutorContext;
     readonly signal?: AbortSignal; readonly onModelStreamEvent?: RuntimeModelStreamEventHandler;
-    /** Pauses this member's `perSubtaskMs` budget (not the wall clock) until the returned function is called: call it while the member waits on a person, such as a tool approval card. Holds may overlap. */ readonly pauseTimeout?: () => () => void; }) => Promise<string>;
+    /** Stands this member's clock, as a question to a person does, until the returned function is called: call it while the member waits on a person, such as a tool approval card. Holds may overlap. */ readonly pauseTimeout?: () => () => void; }) => Promise<string>;
   /**
    * Trusted host boundary for criterion satisfaction. When present, non-empty worker output is advisory until
    * this verifier binds the exact declared success criterion to canonical tool evidence. Missing, malformed,
    * thrown, or negative decisions produce an `unverified` receipt and a failed member terminal outcome while
-   * retaining the artifact for root consolidation. Unset, no receipt is issued, and `checkQuotedCriteria`
+   * retaining the artifact for root consolidation. A negative decision with `checked: false` (the host had nothing to
+   * check against) produces an `unverified` receipt that says so, and the member is done. Unset, no receipt is issued, and `checkQuotedCriteria`
    * checks quoted criteria against the member's own artifact.
    */
   readonly workerCriterionVerifier?: (
@@ -1998,6 +2091,8 @@ export interface SocietyRuntimeOptions {
    * this context for each owning node.
    */
   readonly memberTaskLifecycle?: SocietyRuntimeMemberTaskLifecycle;
+  /** Host control callbacks for the private abort controller of each member task. */
+  readonly memberTaskControl?: SocietyRuntimeMemberTaskControl;
   /**
    * LIVE per-agent event hook (additive; default-undefined ⇒ byte-identical). Fired as each member is
    * ASSIGNED a subtask and when it COMPLETES — the per-agent stream the recursive tree's `onEvent` lacked
@@ -2040,14 +2135,25 @@ export interface SocietyRuntimeMemberTaskLifecycle {
   readonly afterTask?: (input: SocietyMemberTaskTerminalLifecycleInput) => void | Promise<void>;
 }
 
+/** Runtime seam for the tree's per-member stop and abandonment controls. */
+export interface SocietyRuntimeMemberTaskControl {
+  /** Register a task's private abort callback after its lifecycle start boundary. */
+  readonly register: (input: SocietyMemberTaskLifecycleInput, abort: (reason?: unknown) => void) => void;
+  /** Remove the callback after the task's execution lifecycle ends. */
+  readonly unregister: (input: SocietyMemberTaskLifecycleInput) => void;
+  /** Report a worker that ignored cancellation past the bounded drain grace period. */
+  readonly abandoned: (input: SocietyMemberTaskLifecycleInput) => void;
+}
+
 /**
  * A member-lifecycle event streamed live during a society run (assigned → completed per subtask). A `member.completed`
- * event's `spend` is what the subtask's member runs spent so far (`SocietySpend`), absent when none of their calls reported usage.
+ * event's `spend` is what the subtask's member runs spent so far (`SocietySpend`), absent when none of their calls reported usage;
+ * its `checked: false` means the host's verifier had nothing to check the member's work against: done, not verified.
  */
 export type SocietyMemberEvent =
   | { readonly kind: "member.assigned"; readonly memberId: string; readonly subtaskId: string; readonly objective: string }
   | { readonly kind: "member.delta"; readonly memberId: string; readonly subtaskId: string; readonly text: string; /** Which member call streamed: `subtask` (the owner or a debater), `peer` (a peer's reply; `subtaskId` is the negotiated subtask, "" when none), `review` and `fix` (the subtask), `ask` (the asking subtask), `integrate` (`subtaskId` is "(integrate)"). Absent on older hosts. */ readonly callKind?: "subtask" | "peer" | "review" | "ask" | "integrate" | "fix"; readonly turn?: number; readonly model?: string }
-  | { readonly kind: "member.completed"; readonly memberId: string; readonly subtaskId: string; readonly ok: boolean; readonly summary: string; readonly spend?: SocietySpend };
+  | { readonly kind: "member.completed"; readonly memberId: string; readonly subtaskId: string; readonly ok: boolean; readonly summary: string; readonly checked?: false; readonly spend?: SocietySpend };
 
 /** One failure of the managed shared-memory plane during a run. */
 export interface SocietySharedMemoryFailure {
@@ -2369,7 +2475,7 @@ export interface SocietyRunResult {
    */
   readonly planSubstituted?: true;
 
-  /** The termination reason when a guard fired (not set on normal completion). */
+  /** The termination reason when a guard fired (not set on normal completion). Above `maxConcurrentSubtasks` 1 it is also `maxMessages:<n>` when its members' own messages (an ask, a mesh post) took a wave past `termination.maxMessages`, even if every subtask completed. */
   readonly terminatedBy?: string;
 
   /**
@@ -2747,7 +2853,7 @@ function composeSocietyFinalAnswer(input: {
     for (const part of input.unfinished) notes.push(`- ${part.subtaskId}, owned by ${part.assignee}, ${part.state}: ${part.reason}`);
   }
   const notMerged = input.merges.flatMap((merge) => [
-    ...(merge.failed ?? []).map((failure) => `- ${failure.path} from ${merge.memberId} (${merge.subtaskId}): ${failure.reason}`),
+    ...(merge.failed ?? []).filter((failure) => failure.arrivedLater !== true).map((failure) => `- ${failure.path} from ${merge.memberId} (${merge.subtaskId}): ${failure.reason}`),
     ...(merge.notMerged !== undefined ? [`- nothing from ${merge.memberId} (${merge.subtaskId}): ${merge.notMerged}`] : []),
   ]);
   if (input.conflicts.length > 0 || notMerged.length > 0) {
@@ -2845,7 +2951,7 @@ const admittedManagedSocietyOptions = new WeakSet<SocietyRuntimeOptions>();
  * 5. Merge: the artifacts are merged into `mergedArtifact`, and the interaction trace yields an
  *    orchestration receipt and a society receipt bundle.
  *
- * Roles: without `roles`, one model call proposes 2 to 5 roles from the goal and every candidate that fits one
+ * Roles: without `roles`, one model call proposes the roles the goal needs and every candidate that fits one
  * is seated (`formation.source` `"goal"`); without a model, the fixed researcher, implementer and critic roles
  * (`"fixed"`). The planner is the society planner (`decomposeSocietyGoal`): it is told the members, their roles
  * and what they can really do, plans no execution for members that cannot execute, and names each subtask's
@@ -2903,7 +3009,7 @@ export async function runSociety(
   } = {},
   options: SocietyRuntimeOptions = {}
 ): Promise<SocietyRunResult> {
-  const pin = currentManagedMemberTaskPin();
+  if (!insideTurn()) return asTurn(() => runSociety(goal, candidates, policy, options), ({ status }) => status === "completed" && options.signal?.aborted !== true); if (societyRunStartsInsideTurn(options, options.runLimiter)) return runSociety(goal, candidates, policy, inheritedSocietyRunOptions(options)); const pin = currentManagedMemberTaskPin();
   if (pin !== undefined && !admittedManagedSocietyOptions.has(options)) {
     return pin.runRoot(() => {
       const snapshot = { ...options };
@@ -2925,7 +3031,7 @@ export async function runSociety(
   // Spend per part (`SocietySpend`): every call of the run is made inside the run's own spend scope, opened here by
   // calling the implementation inside it; that call claims it. A run started inside a member opens its own.
   const spendRun = claimSocietySpendRun();
-  if (spendRun === undefined) return runSocietyInSpendScope(() => runSociety(goal, candidates, policy, options));
+  if (spendRun === undefined) return runSocietyInSpendScope(() => onWorkClock("team", options.clock, () => runSociety(goal, candidates, policy, options)));
   const memberTaskPin = currentManagedMemberTaskPin();
   // --- inject helpers ---
   const clock = options.clock ?? Date.now;
@@ -2933,7 +3039,11 @@ export async function runSociety(
   // Random by default: a per-run counter gave every default-id society the id `sr-1`, so two unrelated
   // runs on one durable queue file deduplicated against each other's work items.
   const idGen = options.idGen ?? (() => randomUUID());
-  const startMs = clock();
+  let progressExtensionMs = 0;
+  const startMs = clock(), teamClock = currentWorkClock();
+  const memberPausesForModel = (): boolean => !teamClock.isCountingEverything() && termination.perSubtaskMs >= TEAM_MODEL_PAUSE_MIN_MS, teamPausesForModel = (): boolean => memberPausesForModel() && (wallClockIsDefault || termination.maxWallClockMs >= TEAM_MODEL_PAUSE_MIN_MS);
+  const teamStoodMs = (): number => teamPausesForModel() ? teamClock.stoodMs() : teamClock.wallStoodMs();
+  const workedMs = (nowMs: number = clock()): number => nowMs - startMs - teamStoodMs(), effectiveMaxWallClockMs = (): number => termination.maxWallClockMs + progressExtensionMs; const runAdmissionBlockReason = (nowMs: number = clock()): string | undefined => options.getWorkBlockReason?.() ?? (workedMs(nowMs) >= effectiveMaxWallClockMs() ? `maxWallClockMs:${termination.maxWallClockMs}` : undefined); // checked right before each member starts
   const planningStartedAtMs = Date.now();
   const signal = options.signal;
   throwIfSocietyAborted(signal);
@@ -2993,7 +3103,7 @@ export async function runSociety(
       `maxConcurrentSubtasks must be a positive integer, got ${String(options.maxConcurrentSubtasks)}.`
     );
   }
-  const workDirectory: string | undefined = options.workDirectory;
+  const workDirectory: string | undefined = options.workDirectory; const runLimiter = options.runLimiter ?? createLocalSocietyRunLimiter(maxConcurrentSubtasks); // the run's members at once (society-run-limiter.ts)
   if (workDirectory !== undefined && (typeof workDirectory !== "string" || workDirectory.length === 0)) {
     throw new TypeError("workDirectory must be a non-empty path when supplied.");
   }
@@ -3094,7 +3204,7 @@ export async function runSociety(
     } catch (error) { end(input.signal?.aborted ? "abort" : "failure"); throw error; }
   } };
   try {
-  const signal = planningDeadline.signal;
+  const signal = planningDeadline.signal; const { onRunTurn, onBidTurns, afterWaves } = societyRunTurns(options, signal, runAdmissionBlockReason); // the society's own model calls take turns too
   throwIfSocietyAborted(signal);
   const emergenceProvider = modelProviderWithSignal(configuredEmergenceProvider, signal, true);
   const meshBus = options.meshBus;
@@ -3122,7 +3232,7 @@ export async function runSociety(
   const roleModel = orchestrationProvider ?? (options.decompositionProvider?.id === "mock-decomposition-provider"
     ? undefined
     : configuredDecompositionProvider);
-  const resolvedFormation = withSpecialistRoles(await abortableSocietyOperation(societySpendIn(spendRun, { kind: "roles" }, () => resolveSocietyRoles({
+  const resolvedFormation = withSpecialistRoles(await onRunTurn(roleModel !== undefined && options.roles === undefined && options.roleSource !== "fixed", (blocked) => abortableSocietyOperation(societySpendIn(spendRun, { kind: "roles" }, () => resolveSocietyRoles({
     goal,
     ...(options.roles !== undefined ? { roles: options.roles } : {}),
     // A fixed, already-admitted plan names its lanes' roles itself: no proposal is spent before it.
@@ -3133,13 +3243,13 @@ export async function runSociety(
         : options.decompositionProvider?.id === "mock-decomposition-provider"
           ? { roleSource: "fixed" as const, fixedReason: SCRIPTED_PLAN_ROLE_REASON }
           : {}),
-    ...(roleModel !== undefined ? { model: modelProviderWithSignal(roleModel, signal, true) } : {}),
-    noModelReason: "no model to propose roles from the goal: the society has no workerProvider and no decompositionProvider model",
+    ...(roleModel !== undefined && blocked === undefined ? { model: modelProviderWithSignal(roleModel, signal, true) } : {}),
+    noModelReason: blocked !== undefined ? `the run starts no more work: ${blocked}` : "no model to propose roles from the goal: the society has no workerProvider and no decompositionProvider model",
     ...(options.successCriteria !== undefined ? { successCriteria: options.successCriteria } : {}),
     ...(options.workerExecutor === undefined ? { context: NO_TOOLS_ROLE_CONTEXT } : {}),
     ...(options.roleBiddingTimeoutMs !== undefined ? { timeoutMs: options.roleBiddingTimeoutMs } : {}),
     ...(signal !== undefined ? { signal } : {}),
-  })), signal), options.specialistRoles);
+  })), signal)), options.specialistRoles);
   throwIfSocietyAborted(signal);
   // Roles from the goal, like any roles: each takes its best bid, one member per role. No role gets a second member:
   // that needs a plan with parallel subtasks for the role (formSociety's seatEveryFitCandidate),
@@ -3183,12 +3293,14 @@ export async function runSociety(
       provider: emergenceProvider,
       // The default bidder gives each role its own member; an injected bidder keeps its own assignment.
       ...(options.emergenceProvider === undefined || options.emergenceProvider.id === "capability-scorer" ? { distinctMembers: true } : {}),
+      // No bidder given and no model to ask: the built-in scorer decides every seat here, without a bid for every pair.
+      ...(options.emergenceProvider === undefined && orchestrationProvider === undefined ? { [LOCAL_SEATS]: true } : {}), ...({ [GIVEN_SEATS]: (options as { readonly [GIVEN_SEATS]?: GivenSeats })[GIVEN_SEATS] } as object),
       ...(options.roleBiddingTimeoutMs !== undefined ? { bidTimeoutMs: options.roleBiddingTimeoutMs } : {}),
       ...(options.roleMinimumFitScore !== undefined ? { minimumFitScore: options.roleMinimumFitScore } : {}),
       planId: idGen(),
       createdAt: nowIsoFn(),
     }), signal);
-  let formedPlan: FormedSocietyPlan = await societySpendIn(spendRun, { kind: "bids" }, () => formWith(roles));
+  const bidsCallModel = options.roleBiddingModel !== undefined || configuredEmergenceProvider.id !== "capability-scorer"; let formedPlan: FormedSocietyPlan = await societySpendIn(spendRun, { kind: "bids" }, () => onBidTurns(bidsCallModel, () => formWith(roles)));
   throwIfSocietyAborted(signal);
   // Roles proposed from the goal that this roster cannot form (a required role no candidate's bid reaches
   // roleMinimumFitScore): form the fixed set instead, as when no proposal is made, and record why.
@@ -3202,7 +3314,7 @@ export async function runSociety(
     }, options.specialistRoles);
     roles = formation.roles;
     planningSnapshot.formation = formation;
-    formedPlan = await societySpendIn(spendRun, { kind: "bids" }, () => formWith(roles));
+    formedPlan = await societySpendIn(spendRun, { kind: "bids" }, () => onBidTurns(bidsCallModel, () => formWith(roles)));
     throwIfSocietyAborted(signal);
   }
 
@@ -3273,13 +3385,13 @@ export async function runSociety(
   const minimumSubtasks = typeof options.minimumSubtasks === "number" && Number.isFinite(options.minimumSubtasks)
     ? Math.max(1, Math.floor(options.minimumSubtasks))
     : 1;
-  const rawDecomposition = await abortableSocietyOperation(societySpendIn(spendRun, { kind: "planner" }, () => decomposeSocietyGoal({
+  const rawDecomposition = await onRunTurn(decompositionModel !== undefined, (blocked) => abortableSocietyOperation(societySpendIn(spendRun, { kind: "planner" }, () => decomposeSocietyGoal({
     taskInstruction,
     preferDecomposition: true,
     minimumSubtasks,
     onDiagnostic: recordDecompositionDiagnostic,
     ...(decompositionIsFixed ? { refuseInstructionDecomposition: true } : {}),
-    ...(decompositionModel !== undefined ? { model: decompositionModel } : {}),
+    ...(decompositionModel !== undefined && blocked === undefined ? { model: decompositionModel } : {}), // blocked: no call is made, and the waves record why nothing starts
     // The society planner, not the Terminal-Bench one: it is told who the members are and what they can do.
     members: societyPlannerMembers(formedPlan.assignments, roles, candidates),
     memberExecution: options.workerExecutor !== undefined ? "executor" : workerProvider !== undefined ? "model" : "placeholder",
@@ -3290,7 +3402,7 @@ export async function runSociety(
     onPlanShape: (record) => { plannedShape.record = record; },
     // An admitted plan is the host's, not the planner's: a chain in it is not judged.
     ...(decompositionIsFixed ? { fixedPlan: true } : {}), requireChainReason: options.requireChainReason ?? maxConcurrentSubtasks > 1,
-  })), signal);
+  })), signal));
   throwIfSocietyAborted(signal);
 
   let subtasks: readonly OrderedSubtask[];
@@ -3530,7 +3642,15 @@ export async function runSociety(
   // by matching the subtask's role to the formation plan's role assignments.
   //
   // Priority: (1) role match in formedPlan.assignments, (2) round-robin fallback.
-  const ownerMap = new Map<string, string>();
+  const ownerMap = new Map<string, string>(); const stoppedParts = new Map<string, string>(); // parts whose member the person stopped (memberTaskControl), with that member
+
+  const rolesByMember = new Map<string, string[]>();
+  for (const { endpoint, role } of society.members) {
+    const roles = rolesByMember.get(endpoint.id) ?? [];
+    roles.push(role);
+    rolesByMember.set(endpoint.id, roles);
+  }
+  const bestOwnerByRole = new Map<string, string | undefined>();
 
   /**
    * Resolve a subtask to a real society member agent id.
@@ -3544,14 +3664,20 @@ export async function runSociety(
     // Role-based match, alias-aware: the roster speaks "researcher/implementer/
     // critic" and subtasks speak "explore/implement/review" — the same set once
     // read through subtaskRoleAffinity.
-    let best: { candidateId: string; affinity: number } | undefined;
-    for (const assignment of formedPlan.assignments) {
-      const affinity = subtaskRoleAffinity(subtask.role, assignment.roleName);
-      if (affinity > 0 && (best === undefined || affinity > best.affinity)) {
-        best = { candidateId: assignment.candidateId, affinity };
+    if (!bestOwnerByRole.has(subtask.role)) {
+      let best = 0;
+      let owner: string | undefined;
+      for (const assignment of formedPlan.assignments) {
+        const affinity = subtaskRoleAffinity(subtask.role, assignment.roleName);
+        if (affinity > best) {
+          best = affinity;
+          owner = assignment.candidateId;
+        }
       }
+      bestOwnerByRole.set(subtask.role, owner);
     }
-    if (best !== undefined) return best.candidateId;
+    const owner = bestOwnerByRole.get(subtask.role);
+    if (owner !== undefined) return owner;
 
     // Round-robin fallback
     const member = society.members[idx % society.members.length];
@@ -3562,11 +3688,12 @@ export async function runSociety(
   function plannedOwnerOf(subtask: OrderedSubtask): string | undefined {
     const planned = plannedOwners.get(subtask.id);
     return planned !== undefined && planned.objective === subtask.objective &&
-      society.members.some((member) => member.endpoint.id === planned.owner)
+      rolesByMember.has(planned.owner)
       ? planned.owner
       : undefined;
   }
 
+  const subtaskById = new Map(subtasks.map((part) => [part.id, part]));
   for (let i = 0; i < subtasks.length; i++) {
     const subtask = subtasks[i];
     if (subtask !== undefined) {
@@ -3582,41 +3709,62 @@ export async function runSociety(
   // part of the wave that names a member keeps it and counts as one of its parts; a later part that names it goes to a
   // member with no part, or, once every member has one, stays with it. Contract-net spreads by its own load-aware bids.
   if (maxConcurrentSubtasks > 1 && assignmentPolicy !== "contract-net") {
-    const memberOrder = [...new Set(society.members.map((member) => member.endpoint.id))];
-    const roleFit = (memberId: string, kind: string): number => society.members
-      .filter((member) => member.endpoint.id === memberId)
-      .reduce((best, member) => Math.max(best, subtaskRoleAffinity(kind, member.role)), 0);
     for (const wave of waves) {
-      if (wave.length < 2) continue;
-      const busy = new Map<string, number>(); // each member's parts of this wave so far
-      const toSpread: OrderedSubtask[] = [];
-      for (const subtaskId of wave) {
-        const subtask = subtasks.find((candidate) => candidate.id === subtaskId);
-        if (subtask === undefined) continue;
-        const named = plannedOwnerOf(subtask);
-        if (named === undefined || busy.has(named)) { toSpread.push(subtask); continue; }
-        busy.set(named, 1);
-        ownerMap.set(subtask.id, named);
-      }
-      while (toSpread.length > 0 && memberOrder.length > 0) {
-        // Once every member has a part of this wave, a part that names a member stays with it; only the rest are dealt.
-        if (memberOrder.every((id) => busy.has(id))) {
-          for (const stay of toSpread.filter((candidate) => plannedOwnerOf(candidate) !== undefined)) {
-            ownerMap.set(stay.id, plannedOwnerOf(stay)!);
-            busy.set(plannedOwnerOf(stay)!, (busy.get(plannedOwnerOf(stay)!) ?? 0) + 1);
-          }
-          toSpread.splice(0, toSpread.length, ...toSpread.filter((candidate) => plannedOwnerOf(candidate) === undefined));
-          if (toSpread.length === 0) break;
+      if (wave.length < 2 || rolesByMember.size === 0) continue;
+      const busy = new Map<string, number>();
+      // Only the first pending part of each role can win. Keep plan order for ties across roles.
+      type Pending = { part: OrderedSubtask; index: number };
+      const pending = new Map<string, Pending[]>();
+      for (const [index, id] of wave.entries()) {
+        const part = subtaskById.get(id);
+        if (part === undefined) continue;
+        const named = plannedOwnerOf(part);
+        if (named !== undefined && !busy.has(named)) {
+          busy.set(named, 1); // resolveOwner already assigned this part
+          continue;
         }
-        // The member with the fewest parts of this wave so far; on a tie, the first in society order.
-        const memberId = memberOrder.reduce((least, id) => ((busy.get(id) ?? 0) < (busy.get(least) ?? 0) ? id : least));
-        // The waiting part whose kind fits that member's role best; on a tie, the first in plan order.
-        const pick = toSpread.reduce((best, candidate, index) =>
-          (roleFit(memberId, candidate.role) > roleFit(memberId, toSpread[best]!.role) ? index : best), 0);
-        const part = toSpread.splice(pick, 1)[0];
-        if (part === undefined) break;
-        ownerMap.set(part.id, memberId);
-        busy.set(memberId, (busy.get(memberId) ?? 0) + 1);
+        const queue = pending.get(part.role) ?? [];
+        queue.push({ part, index });
+        pending.set(part.role, queue);
+      }
+      for (const queue of pending.values()) queue.reverse();
+
+      // Visit members in ascending load, then roster order. Each skipped seat corresponds
+      // to an already assigned part. No repeated minimum scan or splice of the entire wave.
+      for (let load = 0; pending.size > 0; load += 1) {
+        if (load === 1) {
+          // Everyone has work now. Keep any remaining named parts with their owners.
+          for (const [role, queue] of pending) {
+            const free = queue.filter(({ part }) => {
+              const named = plannedOwnerOf(part);
+              if (named === undefined) return true;
+              busy.set(named, (busy.get(named) ?? 0) + 1);
+              return false;
+            });
+            if (free.length === 0) pending.delete(role);
+            else pending.set(role, free);
+          }
+        }
+        for (const [memberId, roles] of rolesByMember) {
+          if (pending.size === 0) break;
+          if ((busy.get(memberId) ?? 0) > load) continue;
+          let pick: Pending | undefined;
+          let best = -1;
+          for (const [kind, queue] of pending) {
+            const next = queue[queue.length - 1]!;
+            const fit = roles.reduce((max, role) => Math.max(max, subtaskRoleAffinity(kind, role)), 0);
+            if (fit > best || (fit === best && next.index < pick!.index)) {
+              best = fit;
+              pick = next;
+            }
+          }
+          if (pick === undefined) break;
+          const queue = pending.get(pick.part.role)!;
+          queue.pop();
+          if (queue.length === 0) pending.delete(pick.part.role);
+          ownerMap.set(pick.part.id, memberId);
+          busy.set(memberId, load + 1);
+        }
       }
     }
   }
@@ -3690,11 +3838,17 @@ export async function runSociety(
   const weakTaskByMember = new Map<string, string>();
 
   if (societyLearningEnabled) {
+    const typesByOwner = new Map<string, Set<string>>();
+    for (const part of subtasks) {
+      const owner = ownerMap.get(part.id);
+      if (owner === undefined) continue;
+      const types = typesByOwner.get(owner) ?? new Set<string>();
+      types.add(taskTypeForSubtask(part));
+      typesByOwner.set(owner, types);
+    }
     const workers: EvolvingSocietyMember[] = society.members.map((member) => {
       const memberId = member.endpoint.id;
-      const assignedTaskTypes = subtasks
-        .filter((subtask) => ownerMap.get(subtask.id) === memberId)
-        .map((subtask) => taskTypeForSubtask(subtask));
+      const assignedTaskTypes = typesByOwner.get(memberId) ?? [];
       return {
         id: memberId,
         name: candidateById.get(memberId)?.name ?? memberId,
@@ -3944,10 +4098,11 @@ export async function runSociety(
   const memberExecutionControls = new Map<string, {
     readonly controller: AbortController;
     readonly signal: AbortSignal;
-    readonly timeoutMs: number; readonly pauseTimeout: () => () => void; readonly pausedMs: () => number;
+    readonly timeoutMs: number; readonly clock: WorkClock; readonly pauseTimeout: () => () => void;
     readonly executionSettled: Promise<void>;
     readonly markExecutionSettled: () => void;
   }>();
+  const memberSteerLanes = new Map<string, SocietyMemberSteerLane>(); options = withExecutorMemberSteers(options, memberSteerLanes);
 
   function memberTaskInputFor(
     subtask: OrderedSubtask,
@@ -4154,7 +4309,7 @@ export async function runSociety(
 
       const memberHandle = memberHandles.get(toId);
       const subtaskObjective = (payloadObj["objective"] as string | undefined) ?? subtaskId;
-      const currentSubtask = subtasks.find((s) => s.id === subtaskId);
+      const currentSubtask = subtaskById.get(subtaskId);
       const subtaskContract: SocietyRuntimeSubtaskContract = currentSubtask !== undefined
         ? {
             id: currentSubtask.id,
@@ -4209,7 +4364,7 @@ export async function runSociety(
           tools: [...(agentOptions.tools ?? []), ...askTools],
         };
       };
-      const laneStartedAt = clock(), laneDeadlineAt = (): number => laneStartedAt + (memberExecutionControl?.timeoutMs ?? termination.perSubtaskMs) + (memberExecutionControl?.pausedMs() ?? 0); // moves with the member's waits on a person
+      const laneEndsAt = clock() + (memberExecutionControl?.timeoutMs ?? termination.perSubtaskMs), laneDeadlineAt = (): number => laneEndsAt + (memberExecutionControl === undefined ? 0 : memberPausesForModel() ? memberExecutionControl.clock.stoodMs() : memberExecutionControl.clock.wallStoodMs());
       const askToolsFor = (memberId: string): ToolDefinition[] =>
         askMember.enabled && workerProvider !== undefined && options.workerExecutor === undefined
           ? createSocietyMemberAskTools({
@@ -4347,7 +4502,10 @@ export async function runSociety(
             askAgentFor(memberId, debate === undefined ? askToolsFor(memberId) : []),
             memberSignal !== undefined ? { input: memberInput, signal: memberSignal } : memberInput,
             {
-              providers: [modelProviderWithSignal(workerProvider, memberSignal)],
+              providers: [modelProviderWithSignal(
+                modelProviderWithMemberSteer(workerProvider, memberId === toId ? memberSteerLanes.get(subtaskId) : undefined),
+                memberSignal
+              )],
               ...memberApprovalRunOptions(options.memberApproval, memberExecutionControl?.pauseTimeout),
               // Text deltas of the owner reach `onMemberEvent` as `member.delta`; every member call (the owner and any debater)
               // also forwards to an enclosing run that listens, tagged `member:<id>`. With neither listener nothing is passed,
@@ -4404,7 +4562,10 @@ export async function runSociety(
       const reviseDraft = workerExecutor === undefined
         ? (review: SocietyPeerReviewContext, revisionSignal: AbortSignal): Promise<string> =>
             runMemberAgent(subtaskId, toId, workerAgentFor(toId), { input: societyPeerReviewRevisionInput(workerInputWithMesh, review), signal: revisionSignal },
-              { providers: [modelProviderWithSignal(workerProvider!, revisionSignal)], ...memberStreamRun(memberStream("review", toId, subtaskId)) })
+              { providers: [modelProviderWithSignal(
+                modelProviderWithMemberSteer(workerProvider!, memberSteerLanes.get(subtaskId)),
+                revisionSignal
+              )], ...memberStreamRun(memberStream("review", toId, subtaskId)) })
               .then((result) => (typeof result.content === "string" ? result.content : JSON.stringify(result.content)))
         : executorRevision
           ? (review: SocietyPeerReviewContext, revisionSignal: AbortSignal): Promise<string> => workerExecutor({
@@ -4423,21 +4584,33 @@ export async function runSociety(
           });
 
       let artifact = `artifact:${subtaskId}:${toId}`;
-      let memberExecutionError: { readonly error: unknown } | undefined;
+      let memberExecutionError: { readonly error: unknown } | undefined; const runsMember = assignmentPolicy === "debate" || options.workerExecutor !== undefined || workerProvider !== undefined; const notStarted = runsMember && memberSignal?.aborted !== true ? runAdmissionBlockReason(laneEndsAt - (memberExecutionControl?.timeoutMs ?? termination.perSubtaskMs)) : undefined; // the run stopped admitting members (budget, time) after this one was dispatched: it does not start (the time is the clock read that set this lane's deadline)
       if (memberSignal?.aborted === true) {
         memberExecutionControl?.markExecutionSettled();
         memberExecutionError = { error: societyAbortError(memberSignal) };
         artifact = `worker-error:${subtaskId}:${toId}:${societyAbortError(memberSignal).message}`;
-      } else if (assignmentPolicy === "debate" || options.workerExecutor !== undefined || workerProvider !== undefined) {
+      } else if (notStarted !== undefined) { memberExecutionControl?.markExecutionSettled(); terminatedBy ??= notStarted; memberExecutionError = { error: new Error(`not started: ${notStarted}`) }; artifact = `worker-error:${subtaskId}:${toId}:not started: ${notStarted}`; } else if (runsMember) {
         try {
           const execution = Promise.resolve().then(() =>
             assignmentPolicy === "debate" ? debateSubtask() : runMemberOnce(toId).then(reviewWithPeers)
           );
           void execution.then(
-            () => memberExecutionControl?.markExecutionSettled(),
+            () => {
+              const memberOverdue = memberExecutionControl?.clock.flushDue() === true;
+              const teamOverdue = teamClock.flushDue();
+              if ((memberOverdue || teamOverdue) && memberExecutionControl !== undefined && !memberExecutionControl.signal.aborted) {
+                const timeoutError = new Error(`member execution timed out after ${memberExecutionControl.timeoutMs}ms`);
+                timeoutError.name = "AbortError";
+                memberExecutionControl.controller.abort(timeoutError);
+              }
+              memberExecutionControl?.markExecutionSettled();
+            },
             () => memberExecutionControl?.markExecutionSettled()
           );
           artifact = await abortableSocietyOperation(execution, memberSignal);
+          if (memberExecutionControl?.signal.aborted === true) {
+            throw societyAbortError(memberExecutionControl.signal);
+          }
         } catch (err) {
           memberExecutionError = { error: err };
           // An executor failure is `executor-error:`; a model failure is `worker-error:`. Was `catch { artifact =
@@ -4478,10 +4651,12 @@ export async function runSociety(
           ...(memberToolResults.has(debateWinner ?? toId) ? { toolResults: memberToolResults.get(debateWinner ?? toId)! } : {}),
         }, verifiedOutcome, verifier));
         criterionVerificationReceipts.push(criterionReceipt);
-        if (criterionReceipt.status !== "verified") {
+        // A criterion the host could not check is no rejection: the member is done, and its receipt says not checked.
+        const rejected = criterionReceipt.status !== "verified" && criterionReceipt.checked !== false;
+        if (rejected) {
           dissentRecorder?.recordVerifierRejection({ subtaskId, memberId: debateWinner ?? toId, artifact, reason: criterionReceipt.reason });
         }
-        if (criterionReceipt.status !== "verified" && artifactOutcome.ok) {
+        if (rejected && artifactOutcome.ok) {
           artifactOutcome = {
             kind: "criterion_unverified",
             ok: false,
@@ -4582,8 +4757,9 @@ export async function runSociety(
         }
       }
 
-      const completedSubtask = subtasks.find((s) => s.id === subtaskId);
-      if (completedSubtask !== undefined && artifactOutcome.ok) {
+      const completedSubtask = subtaskById.get(subtaskId);
+      // Work the host could not check does not hand its capabilities to the other members.
+      if (completedSubtask !== undefined && artifactOutcome.ok && criterionReceipt?.checked !== false) {
         // The artifact's author: in a debate, the member whose answer was kept, not the lane's owner.
         await processForgedCapabilitiesAfterDelivery({
           societyId,
@@ -4613,6 +4789,7 @@ export async function runSociety(
         summary: (criterionReceipt !== undefined
           ? criterionReceiptEvidenceSummary(criterionReceipt, artifact)
           : artifact).slice(0, 200),
+        ...(criterionReceipt?.checked === false ? { checked: false as const } : {}),
         // What the subtask's member runs spent so far, as on its completion event in the trace; absent with none.
         ...societySpendEventField(spendRun, subtaskId),
       });
@@ -4637,11 +4814,12 @@ export async function runSociety(
           content: artifact,
           metadata: {
             subtaskId,
-            societyId,
+            societyId, ...(memberExecutionError?.error instanceof MemberWriteRefusedError ? { refused: true } : {}), // the host's own refusal, by its class: no member text sets it
             ...(criterionReceipt !== undefined
               ? {
                   criterionReceiptId: criterionReceipt.receiptId,
                   criterionVerified: criterionReceipt.status === "verified",
+                  ...(criterionReceipt.checked === false ? { criterionChecked: false } : {}),
                 }
               : {}),
             // What the subtask's member runs spent so far (the row's `spend` adds a later fix round); absent with none.
@@ -4747,7 +4925,7 @@ export async function runSociety(
       draft: input.draft, rounds: maxPeerRounds,
       onNotRun: (notRun) => recordRuntimeDecision({ type: "society-peer-review-not-run", ...notRun, societyId, subtaskId, memberId: ownerId }),
       peers: society.members.map((member) => member.endpoint.id).filter((id) => id !== ownerId),
-      timeLeftMs: () => Math.min(input.laneDeadlineAt(), startMs + termination.maxWallClockMs) - reviewMarginMs - clock(),
+      timeLeftMs: () => Math.min(input.laneDeadlineAt(), startMs + teamStoodMs() + effectiveMaxWallClockMs()) - reviewMarginMs - clock(),
       mayStartRound: () => input.signal?.aborted !== true,
       messageBudget: () => ({ messagesUsed: totalMessages, maxMessages: termination.maxMessages, needed: workerProvider !== undefined ? 2 : 1 }),
       yieldBetweenRounds: () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
@@ -5324,7 +5502,7 @@ export async function runSociety(
   }
 
   function outcomeForSubtask(waveIndex: number, subtaskId: string): MemberRoundOutcome | undefined {
-    const subtask = subtasks.find((s) => s.id === subtaskId);
+    const subtask = subtaskById.get(subtaskId);
     const progress = progressLedger.perSubtask.get(subtaskId);
     if (subtask === undefined || progress === undefined) {
       return undefined;
@@ -5411,7 +5589,7 @@ export async function runSociety(
       for (const reassignment of proposal.roleOptimization.reassignments) {
         const affectedSubtaskIds: string[] = [];
         for (const subtask of subtasks) {
-          if (taskTypeForSubtask(subtask) !== reassignment.taskType || ownerMap.get(subtask.id) === (plannedOwnerOf(subtask) ?? null) ||
+          if (taskTypeForSubtask(subtask) !== reassignment.taskType || [...stoppedParts.values()].includes(ownerMap.get(subtask.id) ?? "") || ownerMap.get(subtask.id) === (plannedOwnerOf(subtask) ?? null) ||
             (maxConcurrentSubtasks > 1 && subtask.id === integratingSubtaskId)) {
             continue;
           }
@@ -5612,7 +5790,7 @@ export async function runSociety(
 
     // The tests run inside the run's time: they stop when the lane's signal fires (the run aborts or the lane
     // is cut) and when the budget ends, which is the smaller of the wall clock left and SOCIETY_CAPABILITY_TESTS_BUDGET_MS.
-    const budgetMs = Math.max(0, Math.min(startMs + termination.maxWallClockMs - clock(), SOCIETY_CAPABILITY_TESTS_BUDGET_MS));
+    const budgetMs = Math.max(0, Math.min(effectiveMaxWallClockMs() - workedMs(), SOCIETY_CAPABILITY_TESTS_BUDGET_MS));
     const budget = new AbortController();
     const budgetTimer = setTimeout(() => {
       budget.abort(new Error(budgetMs < SOCIETY_CAPABILITY_TESTS_BUDGET_MS
@@ -5772,7 +5950,7 @@ export async function runSociety(
     if (workDirectory === undefined || memberWorkDirectoryOptions === undefined || maxConcurrentSubtasks <= 1 ||
       options.workerExecutor === undefined) return [];
     const runnable = wave.filter((subtaskId) => {
-      const subtask = subtasks.find((s) => s.id === subtaskId);
+      const subtask = subtaskById.get(subtaskId);
       return subtask !== undefined && progressLedger.perSubtask.get(subtaskId)?.state === "pending" &&
         subtask.dependsOn.every((depId) => subtaskMayFeedDependents(progressLedger.perSubtask.get(depId)?.state));
     });
@@ -5789,7 +5967,7 @@ export async function runSociety(
         // Timed on the run's clock: what each copy cost is on its merge record (copyBytes, copyMs).
         memberCopyBySubtaskId.set(subtaskId, await createSocietyWorkDirectoryCopy(snapshot, memberWorkDirectoryOptions!, clock));
       }
-      endCopy("success");
+      endCopy("success"); leftOutRecord.copied(waveIndex, runnable.map((subtaskId) => ({ subtaskId, memberId: ownerMap.get(subtaskId) ?? "unknown" })));
       return { kind: "copies", snapshot };
     } catch (error) {
       endCopy("failure");
@@ -5840,7 +6018,7 @@ export async function runSociety(
       workDirectoryConflictsPath = outcome.conflictsDirectory ?? workDirectoryConflictsPath;
       workDirectoryMerges.push(...outcome.merges);
       workDirectoryConflicts.push(...outcome.conflicts);
-      endMerge(outcome.merges.some((merge) => (merge.failed?.length ?? 0) > 0 || merge.notMerged !== undefined || merge.conflicted.length > 0) ? "failure" : "success");
+      endMerge(outcome.merges.some((merge) => societyMergeLeftWorkOut(merge) || merge.conflicted.length > 0) ? "failure" : "success");
     } catch (error) {
       endMerge("failure");
       const reason = `the merge failed, so nothing from this copy was merged: ${error instanceof Error ? error.message : String(error)}`;
@@ -5855,7 +6033,7 @@ export async function runSociety(
       for (const [, copy] of copies) await removeSocietyWorkDirectoryCopy(copy);
       endCleanup("success");
     }
-    for (const merge of workDirectoryMerges.filter((record) => record.waveIndex === waveIndex)) {
+    leftOutRecord.merged(workDirectoryMerges, workDirectoryConflicts); for (const merge of workDirectoryMerges.filter((record) => record.waveIndex === waveIndex)) {
       recordRuntimeDecision({
         type: "society-work-directory-merge",
         societyId,
@@ -5940,7 +6118,7 @@ export async function runSociety(
   }
 
   /** Map a subtask's declared priority to a queue priority; falls back to the configured default. */
-  const durablePriorityFor = (subtask: OrderedSubtask): WorkQueueItemPriority => {
+  const leftOutRecord = openSocietyLeftOutRecord({ queueFilePath: durableQueueFilePath, workDirectory, resume: durableResume, onError: (message) => void durableErrors.push(message) }); const durablePriorityFor = (subtask: OrderedSubtask): WorkQueueItemPriority => {
     const declared = (subtask as { readonly priority?: unknown }).priority;
     return declared === "critical" || declared === "high" || declared === "normal" || declared === "low"
       ? declared
@@ -6071,7 +6249,7 @@ export async function runSociety(
     if (durablePlane === undefined) {
       return { kind: "refused", reason: `durable dispatch plane unavailable, so ${subtaskId} was not run: ${durableSetupError ?? "not set up"}` };
     }
-    const subtask = subtasks.find((s) => s.id === subtaskId);
+    const subtask = subtaskById.get(subtaskId);
     if (subtask === undefined) return { kind: "refused", reason: `subtask ${subtaskId} is not in the plan` };
     const workItemId = durableWorkItemId(subtaskId);
     try {
@@ -6145,7 +6323,7 @@ export async function runSociety(
     if (durableLeaseFailures.has(subtaskId)) return;
     const prog = progressLedger.perSubtask.get(subtaskId);
     // Degraded advisory artifacts may feed a dependent that can independently recover/verify them, but they do
-    // not fulfill the leased assignment. Only exact criterion-verified `done` work settles as completed.
+    // not fulfill the leased assignment. Only `done` work settles as completed: verified, or not checkable by the host.
     const ok = prog?.state === "done";
     try {
       // Check current ownership before the society-first settlement path. A blocked event loop may
@@ -6195,7 +6373,7 @@ export async function runSociety(
   let abortFailure: { readonly error: object } | undefined;
   // Each conflicted path just before the plan's integrating subtask ran; set only when it ran with conflicts.
   let conflictPathsBeforeIntegratingSubtask: ReadonlyMap<SocietyWorkDirectoryConflict, ConflictPathState> | undefined;
-  try {
+  const takeTurnBack = giveBackSocietyRunTurn(runLimiter); try { // a society started in a member's work planned on its turn; its members need it now
     for (let waveIndex = 0; waveIndex < waves.length; waveIndex++) {
       throwIfSocietyAborted(signal);
       const wave = waves[waveIndex]!;
@@ -6211,7 +6389,7 @@ export async function runSociety(
       const waveStartedAny = wave.length > 0;
       let waveCompletedAny = false;
       const executedSubtaskIdsThisWave = new Set<string>();
-
+      const awaitingPost = new Set<string>(); // pool dispatches whose delegation message is not posted yet (maxMessages)
       // Termination budgets are checked at DISPATCH time (before a subtask starts), exactly as the
       // strictly-sequential loop always did; subtasks already in flight are allowed to settle after
       // a trip. `inFlightCount` keeps maxSubtaskRuns an upper bound on TOTAL executions under concurrency.
@@ -6222,7 +6400,7 @@ export async function runSociety(
         if (totalMessages >= termination.maxMessages) return `maxMessages:${termination.maxMessages}`;
         const nowMs = clock();
         settleWorkerWallClockDefault(nowMs);
-        if (nowMs - startMs >= termination.maxWallClockMs) return `maxWallClockMs:${termination.maxWallClockMs}`;
+        if (workedMs(nowMs) >= effectiveMaxWallClockMs()) return `maxWallClockMs:${termination.maxWallClockMs}`;
         return undefined;
       };
 
@@ -6232,7 +6410,7 @@ export async function runSociety(
       // a single-threaded counter bump, so overlapping lifecycles never race on a shared entry.
       const runWaveSubtask = async (subtaskId: string): Promise<void> => {
         throwIfSocietyAborted(signal);
-        const subtask = subtasks.find((s) => s.id === subtaskId);
+        const subtask = subtaskById.get(subtaskId);
         if (subtask === undefined) return;
 
         const prog = progressLedger.perSubtask.get(subtaskId);
@@ -6249,7 +6427,7 @@ export async function runSociety(
           return;
         }
 
-        const assignee = ownerMap.get(subtaskId) ?? society.members[0]?.endpoint.id ?? "unknown";
+        const assignee = memberForPart(subtaskId, ownerMap, society.members.map((member) => member.endpoint.id), new Set(stoppedParts.values()));
         prog.assignee = assignee;
 
         // DURABLE RESUME (opt-in): a subtask the queue file shows completed by an earlier run of this society,
@@ -6266,7 +6444,7 @@ export async function runSociety(
         if (resumeCheck?.kind === "reuse") {
           prog.state = "done";
           prog.artifact = resumeCheck.artifact;
-          durableResumedSubtaskIds.push(subtaskId);
+          durableResumedSubtaskIds.push(subtaskId); const leftBefore = leftOutRecord.reused(subtaskId, assignee); workDirectoryMerges.push(...leftBefore.merges); workDirectoryConflicts.push(...leftBefore.conflicts);
           recordRuntimeDecision({
             kind: "durable-resume",
             societyId,
@@ -6278,7 +6456,7 @@ export async function runSociety(
           return;
         }
         prog.state = "claimed";
-        prog.attempts += 1;
+        prog.attempts += 1; leftOutRecord.started(subtaskId);
         seatMeshLanes();
 
         // Enqueue the delivery in the mailbox (Linda atomic claim)
@@ -6326,6 +6504,15 @@ export async function runSociety(
             );
             throw societyAbortError(signal);
           }
+          // beforeTask may have parked the task (a pause or a hold): work blocked meanwhile ends like undispatched work.
+          const blockedWhileParked = options.getWorkBlockReason?.();
+          if (blockedWhileParked !== undefined) {
+            terminatedBy ??= blockedWhileParked;
+            prog.state = "pending";
+            prog.attempts -= 1;
+            await settleMemberTask(memberTaskInput, "canceled", blockedWhileParked);
+            return;
+          }
         }
         throwIfSocietyAborted(signal);
 
@@ -6355,23 +6542,63 @@ export async function runSociety(
         const executionSettled = new Promise<void>((resolve) => {
           markExecutionSettled = resolve;
         });
-        const elapsedMs = Math.max(0, clock() - startMs);
-        const remainingWallMs = Math.max(0, termination.maxWallClockMs - elapsedMs);
-        const memberTimeoutMs = Math.min(termination.perSubtaskMs, remainingWallMs), memberDeadline = createSocietyMemberDeadline(termination.perSubtaskMs, remainingWallMs);
+        const memberStartedAt = clock();
+        const elapsedMs = Math.max(0, workedMs(memberStartedAt)), memberClock = new WorkClock("member", clock);
+        const remainingWallMs = Math.max(0, effectiveMaxWallClockMs() - elapsedMs);
+        const memberTimeoutMs = Math.min(termination.perSubtaskMs, remainingWallMs);
+        const maxAgentWallClockMs = Math.max(termination.perSubtaskMs, MAX_AGENT_WALL_CLOCK_MS);
         memberExecutionControls.set(subtaskId, {
           controller: memberAbortController,
-          signal: memberSignal, // time the member waits on a person (an approval card) does not count toward perSubtaskMs:
-          timeoutMs: memberTimeoutMs, pauseTimeout: memberDeadline.hold, pausedMs: memberDeadline.pausedMs,
+          signal: memberSignal,
+          // A hold (an approval card waiting on a person) is a question on the member's clock, so its time does not count.
+          timeoutMs: memberTimeoutMs, clock: memberClock, pauseTimeout: () => memberClock.asks(),
           executionSettled,
           markExecutionSettled,
         });
+        if (memberTaskInput !== undefined) {
+          options.memberTaskControl?.register(memberTaskInput, (reason) => { stoppedParts.set(subtaskId, assignee); memberAbortController.abort(reason); });
+        }
+        if (memberTaskInput !== undefined && (workerProvider !== undefined || options.workerExecutor !== undefined)) {
+          const lane: SocietyMemberSteerLane = {
+            handle: registerSteerableRun({
+              runId: societyMemberSteerRunId(memberTaskInput.runId, memberTaskInput.taskId),
+              agentId: assignee,
+              agentName: `worker-${assignee}`,
+            }),
+            taskId: memberTaskInput.taskId, assignee, said: new SaidToMember(),
+            onDelivered: ({ actor, note }) => {
+              traceEvents.push(createAgentInteractionEvent("agent.control", {
+                id: idGen(),
+                timestamp: nowIsoFn(),
+                control: {
+                  action: "steered",
+                  actor,
+                  taskId: memberTaskInput.taskId,
+                  scope: "member",
+                  receipt: {
+                    noteLength: note.length,
+                    noteSha256: createHash("sha256").update(note).digest("hex"),
+                  },
+                },
+              }));
+            },
+          };
+          memberSteerLanes.set(subtaskId, lane);
+          void executionSettled.then(() => {
+            if (memberSteerLanes.get(subtaskId) === lane) {
+              memberSteerLanes.delete(subtaskId);
+              lane.handle.settle();
+            }
+          });
+        }
 
         // DURABLE DISPATCH (opt-in): produce this subtask onto the durable queue and lease it back BEFORE the
         // in-process worker runs, so the lease is held across execution (real coordination, not a shadow copy).
         // No lease, no run: a refused subtask fails with the reason and its member is never reached.
         const durableAdmission = durableProduceAndLease(subtaskId, assignee);
         if (durableAdmission?.kind === "refused") {
-          memberExecutionControls.delete(subtaskId);
+          if (memberTaskInput !== undefined) options.memberTaskControl?.unregister(memberTaskInput);
+          memberExecutionControls.delete(subtaskId); memberClock.stop();
           subtaskCompletionMap.delete(subtaskId);
           markExecutionSettled();
           prog.state = "failed";
@@ -6386,19 +6613,24 @@ export async function runSociety(
         // Post the subtask to the room (fires onDeliver async for the designated owner). It is posted inside the part's
         // spend scope, so every call the member's run makes is charged to this subtask (SocietySpend).
         try {
-          societySpendIn(spendRun, { part: subtaskId }, () => agentRoom.sendTo("sr-coordinator", [assignee], {
+          memberClock.run(() => societySpendIn(spendRun, { part: subtaskId }, () => agentRoom.sendTo("sr-coordinator", [assignee], {
             subtaskId,
             objective: subtask.objective,
             societyId,
           } as JsonObject, {
             intent: "delegation",
-          }));
-          totalMessages += 1;
+          })));
+          totalMessages += 1; awaitingPost.delete(subtaskId);
 
           // Bound the real worker/provider operation. Once it settles, lifecycle persistence may finish
           // without the worker deadline racing and overwriting its terminal outcome.
-          const memberCut = await memberDeadline.wait(durableRenewal === undefined
-            ? executionSettled : Promise.race([executionSettled, durableRenewal.lost])), executionFinished = memberCut === undefined;
+          let wallCeilingHit = false;
+          const executionFinished = await settlesInTime(durableRenewal === undefined
+            ? executionSettled : Promise.race([executionSettled, durableRenewal.lost]), [
+              [memberClock, termination.perSubtaskMs, teamPausesForModel() && !teamClock.isCountingEverything() ? "work" : "wall"],
+              ...(teamPausesForModel() && !teamClock.isCountingEverything() ? [[memberClock, maxAgentWallClockMs, "wall", () => { wallCeilingHit = true; }] as const] : []),
+              [teamClock, remainingWallMs, teamPausesForModel() ? "work" : "wall"],
+            ]);
           if (executionFinished && !durableLeaseFailures.has(subtaskId)) {
             // Lease ownership also spans criterion/lifecycle persistence after the worker returns.
             // A loss during that tail must enter the same bounded cancellation path below.
@@ -6411,13 +6643,15 @@ export async function runSociety(
             // The member budget is min(perSubtaskMs, remaining wall clock): when the WALL clock is what cut it,
             // say so on the result. Otherwise a cut inside the last dispatched subtask ended with no
             // `terminatedBy`, because only the dispatch-time check ever sets it.
-            if (leaseFailure === undefined && terminatedBy === undefined
-              && memberCut === "wall"
-              && clock() - startMs >= termination.maxWallClockMs - 5) { // timers may fire a few ms early
+            if (leaseFailure === undefined && !wallCeilingHit && terminatedBy === undefined
+              && (memberTimeoutMs < termination.perSubtaskMs || (memberPausesForModel() ? memberClock.stoodMs() : memberClock.wallStoodMs()) > 0)
+              && workedMs() >= effectiveMaxWallClockMs() - 5) { // timers may fire a few ms early
               terminatedBy = `maxWallClockMs:${termination.maxWallClockMs}`;
             }
             prog.state = "failed";
-            prog.failReason = leaseFailure ?? `member execution timed out after ${memberTimeoutMs}ms`;
+            prog.failReason = leaseFailure ?? (wallCeilingHit
+              ? `member execution exceeded hard wall-clock ceiling of ${maxAgentWallClockMs}ms`
+              : `member execution timed out after ${memberTimeoutMs}ms`);
             const timeoutError = new Error(prog.failReason);
             timeoutError.name = "AbortError";
             memberAbortController.abort(timeoutError);
@@ -6436,6 +6670,7 @@ export async function runSociety(
             if (!drained) {
               abandonedSubtaskIds.add(subtaskId);
               prog.failReason = `${prog.failReason}; worker did not honor cancellation within ${SOCIETY_ABORT_DRAIN_MS}ms (abandoned)`;
+              if (memberTaskInput !== undefined) options.memberTaskControl?.abandoned(memberTaskInput);
             }
             if (memberTaskInput !== undefined) {
               await settleMemberTask(
@@ -6457,7 +6692,8 @@ export async function runSociety(
             });
           }
         } finally {
-          memberExecutionControls.delete(subtaskId);
+          if (memberTaskInput !== undefined) options.memberTaskControl?.unregister(memberTaskInput);
+          memberExecutionControls.delete(subtaskId); memberClock.stop();
           // Abort may reject the completion tail. Its dispatched lease must still
           // settle from the canonical progress state rather than remain leased.
           durableSettle(subtaskId);
@@ -6506,6 +6742,22 @@ export async function runSociety(
         const finalProg = progressLedger.perSubtask.get(subtaskId);
         if (finalProg?.state === "done") {
           waveCompletedAny = true;
+          // Ensure a team continues while at least one agent keeps making progress (not for --max-seconds or tiny explicit bounds).
+          if (
+            !teamClock.isCountingEverything() && memberPausesForModel() &&
+            (wallClockIsDefault || (termination.maxWallClockMs >= termination.perSubtaskMs && termination.maxWallClockMs >= TEAM_MODEL_PAUSE_MIN_MS))
+          ) {
+            const grantMs = Math.max(termination.perSubtaskMs, Math.min(termination.maxWallClockMs, 30 * 60_000));
+            const endedAt = clock();
+            const needed = workedMs(endedAt) + grantMs - effectiveMaxWallClockMs();
+            // A late result after an event-loop stall cannot buy another full team deadline.
+            const inTime = endedAt - memberStartedAt - memberClock.stoodMs() <= memberTimeoutMs && workedMs(endedAt) <= effectiveMaxWallClockMs();
+            if (inTime && needed > 0) {
+              progressExtensionMs += needed;
+              // The team clock propagates this grant to any enclosing helper clock.
+              teamClock.extend(grantMs);
+            }
+          }
         }
         executedSubtaskIdsThisWave.add(subtaskId);
 
@@ -6521,62 +6773,65 @@ export async function runSociety(
       // A wave whose members write at the same time gets copies of the work directory, merged back after it
       // however it ends; a wave that cannot have copies runs one member at a time (isolateWaveWorkDirectory).
       // Any other wave, and every wave at width 1, dispatches exactly as before, with no await in front of it.
-      const toIsolate = waveSubtasksToIsolate(wave);
-      const isolation = toIsolate.length > 0 ? await isolateWaveWorkDirectory(waveIndex, toIsolate) : undefined;
-      const waveWidth = isolation?.kind === "sequential" ? 1 : maxConcurrentSubtasks;
-      try {
-        if (waveWidth <= 1) {
-          // Default: strictly sequential — dispatch, settle, then next (the legacy byte-identical path).
-          for (const subtaskId of wave) {
-            const tripped = checkWaveBudgets(0);
-            if (tripped !== undefined) {
-              terminatedBy = tripped;
-              break;
+      for (const slice of memberCopySlices(wave, maxConcurrentSubtasks, workDirectory !== undefined && memberWorkDirectoryOptions !== undefined && options.workerExecutor !== undefined)) {
+        if (terminatedBy !== undefined) break; // a slice after a stop starts nothing and makes no copies
+        const toIsolate = waveSubtasksToIsolate(slice);
+        const isolation = toIsolate.length > 0 ? await isolateWaveWorkDirectory(waveIndex, toIsolate) : undefined;
+        const waveWidth = isolation?.kind === "sequential" ? 1 : maxConcurrentSubtasks; const waveAdmission = runAdmissionBlockReason; const refuseWaveSubtask = (reason: string): void => { terminatedBy ??= reason; };
+        try {
+          if (waveWidth <= 1) {
+            // Default: strictly sequential — dispatch, settle, then next (the legacy byte-identical path).
+            for (const subtaskId of slice) {
+              const tripped = checkWaveBudgets(0);
+              if (tripped !== undefined) {
+                terminatedBy = tripped;
+                break;
+              }
+              await limitedWaveSubtask(runLimiter, signal, waveAdmission, refuseWaveSubtask, () => runWaveSubtask(subtaskId));
             }
-            await runWaveSubtask(subtaskId);
-          }
-        } else {
-          // Bounded worker pool: dispatch strictly in wave order with at most N lifecycles in flight.
-          // The wave completes only when every dispatched subtask settles; a timed-out/failed subtask
-          // resolves through settleOrTimeout exactly as in the sequential path, so it cannot sink peers.
-          // A lifecycle REJECTION (an infrastructure throw, e.g. a failing mailbox store — worker errors
-          // are already caught inside onDeliver) stops new dispatches, lets in-flight siblings drain so
-          // no side effects continue past the throw, then propagates the FIRST error — the pool must
-          // never leave detached lifecycles or surface a second rejection as unhandled.
-          const inFlight = new Map<string, Promise<void>>();
-          let lifecycleErrored = false;
-          let firstLifecycleError: unknown;
-          for (const subtaskId of wave) {
-            while (inFlight.size >= waveWidth && !lifecycleErrored) {
-              await Promise.race(inFlight.values());
+          } else {
+            // Bounded worker pool: dispatch strictly in wave order with at most N lifecycles in flight. The wave completes
+            // only when every dispatched subtask settles; a timed-out/failed subtask resolves through settleOrTimeout as in
+            // the sequential path, so it cannot sink peers. A lifecycle REJECTION (an infrastructure throw, e.g. a failing
+            // mailbox store; worker errors are caught inside onDeliver) stops new dispatches, lets in-flight siblings drain,
+            // then propagates the FIRST error: no detached lifecycles, no second rejection left unhandled. maxMessages: a
+            // dispatch whose delegation is not posted yet (awaitingPost) will send it, so the next dispatch waits for a sibling
+            // to settle while those would reach the budget, as at width 1; a wave its members' own messages still take past it says so.
+            const inFlight = new Map<string, Promise<void>>();
+            let lifecycleErrored = false;
+            let firstLifecycleError: unknown;
+            for (const subtaskId of slice) {
+              while ((inFlight.size >= waveWidth || (awaitingPost.size > 0 && totalMessages + awaitingPost.size >= termination.maxMessages)) && !lifecycleErrored) {
+                await Promise.race(inFlight.values());
+              }
+              if (lifecycleErrored) break;
+              const tripped = checkWaveBudgets(inFlight.size);
+              if (tripped !== undefined) {
+                terminatedBy = tripped;
+                break;
+              }
+              awaitingPost.add(subtaskId); // released when its delegation is posted, or when it settles without posting one
+              const lifecycle = limitedWaveSubtask(runLimiter, signal, waveAdmission, refuseWaveSubtask, () => runWaveSubtask(subtaskId))
+                .catch((err: unknown) => {
+                  if (!lifecycleErrored) {
+                    lifecycleErrored = true;
+                    firstLifecycleError = err;
+                  }
+                })
+                .finally(() => {
+                  inFlight.delete(subtaskId); awaitingPost.delete(subtaskId);
+                });
+              inFlight.set(subtaskId, lifecycle);
             }
-            if (lifecycleErrored) break;
-            const tripped = checkWaveBudgets(inFlight.size);
-            if (tripped !== undefined) {
-              terminatedBy = tripped;
-              break;
+            if (inFlight.size > 0) await Promise.all(inFlight.values());
+            if (terminatedBy === undefined && totalMessages > termination.maxMessages) terminatedBy = `maxMessages:${termination.maxMessages}`;
+            if (lifecycleErrored) {
+              throw firstLifecycleError;
             }
-            const lifecycle = runWaveSubtask(subtaskId)
-              .catch((err: unknown) => {
-                if (!lifecycleErrored) {
-                  lifecycleErrored = true;
-                  firstLifecycleError = err;
-                }
-              })
-              .finally(() => {
-                inFlight.delete(subtaskId);
-              });
-            inFlight.set(subtaskId, lifecycle);
           }
-          if (inFlight.size > 0) {
-            await Promise.all(inFlight.values());
-          }
-          if (lifecycleErrored) {
-            throw firstLifecycleError;
-          }
+        } finally {
+          if (isolation?.kind === "copies") await mergeWaveWorkDirectory(waveIndex, isolation.snapshot);
         }
-      } finally {
-        if (isolation?.kind === "copies") await mergeWaveWorkDirectory(waveIndex, isolation.snapshot);
       }
 
       // Chaos handling: detect failed/unclaimed subtasks and re-delegate once
@@ -6588,7 +6843,7 @@ export async function runSociety(
           // Worker did not process (simulated crash) — re-delegate to another member
           const originalAssignee = prog.assignee;
           const altMember = society.members.find((m) => m.endpoint.id !== originalAssignee);
-          if (altMember !== undefined && prog.attempts < 2) {
+          if (altMember !== undefined && prog.attempts < 2 && !stoppedParts.has(subtaskId) && !isStalledSubtaskReason(prog.failReason)) {
             const newAssignee = altMember.endpoint.id;
             ownerMap.set(subtaskId, newAssignee);
             prog.assignee = newAssignee;
@@ -6597,7 +6852,7 @@ export async function runSociety(
             redelegatedSubtaskIds.push(subtaskId);
 
             // Re-post to the new owner
-            const reSubtask = subtasks.find((s) => s.id === subtaskId);
+            const reSubtask = subtaskById.get(subtaskId);
             societySpendIn(spendRun, { part: subtaskId }, () => agentRoom.sendTo("sr-coordinator", [newAssignee], {
               subtaskId,
               objective: reSubtask?.objective ?? subtaskId,
@@ -6634,7 +6889,7 @@ export async function runSociety(
     if (signal?.aborted !== true || !memberTaskErrorWasCanceled(error)) throw error;
     abortFailure = { error: error as object };
   } finally {
-    meshBus?.seat?.(societyId, []);
+    meshBus?.seat?.(societyId, []); await takeTurnBack().catch(() => undefined); // the member canceled while it waits: no turn
   }
 
   // ==========================================================================
@@ -6736,7 +6991,7 @@ export async function runSociety(
   // task's own check runs on it. Each is a host step with a time bound and the run's signal; neither runs on an
   // aborted run, which rejects with its snapshot as before.
   const hostStepBoundMs = (): number =>
-    Math.max(0, Math.min(termination.perSubtaskMs, termination.maxWallClockMs - (clock() - startMs)));
+    Math.max(0, Math.min(termination.perSubtaskMs, effectiveMaxWallClockMs() - workedMs()));
   const runHostStep = async <T>(boundMs: number, step: (stepSignal: AbortSignal) => T | Promise<T>): Promise<
     { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string }
   > => {
@@ -6744,7 +6999,7 @@ export async function runSociety(
     const timeoutError = new Error(`it did not finish within ${boundMs}ms`);
     timeoutError.name = "AbortError";
     const stepSignal = signal !== undefined ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-    const timer = setTimeout(() => controller.abort(timeoutError), Math.min(boundMs, MAX_NODE_TIMEOUT_MS));
+    const clearLimit = teamClock.after(boundMs, () => controller.abort(timeoutError));
     try {
       const value = await abortableSocietyOperation(Promise.resolve().then(() => step(stepSignal)), stepSignal);
       return { ok: true, value };
@@ -6754,7 +7009,7 @@ export async function runSociety(
         reason: controller.signal.aborted ? timeoutError.message : error instanceof Error ? error.message : String(error),
       };
     } finally {
-      clearTimeout(timer);
+      clearLimit();
     }
   };
   const modelIntegrator: SocietyIntegrator = async (input) => {
@@ -6772,7 +7027,7 @@ export async function runSociety(
   // least one checked: both start again at 0 and false for each pass, so a pass that cannot run keeps no earlier figure.
   let integratorChecksRun = 0, integratorVerified = false;
   const integrationVerifier = ownField(options, "integrationVerifier"); // Own only: Object.prototype cannot supply one.
-  const integrateSocietyParts = async (): Promise<{ readonly record: SocietyIntegrationRecord; readonly answer?: string }> => {
+  const integrateSocietyParts = async (blocked?: string): Promise<{ readonly record: SocietyIntegrationRecord; readonly answer?: string }> => {
     integratorChecksRun = 0;
     integratorVerified = false;
     const endIntegration = timing.start("integrator", { partId: "(integrate)", memberId: integratorRecord?.memberId ?? memberIdsInOrder[0] ?? "unknown" });
@@ -6821,7 +7076,7 @@ export async function runSociety(
     };
     if (read.length === 0) return settle({ outcome: "not-run", readSubtaskIds: [], reason: "no member produced a result to integrate" });
     const boundMs = hostStepBoundMs();
-    if (boundMs <= 0) return settle({ outcome: "not-run", readSubtaskIds: [], reason: "no time was left on the run's clock" });
+    if (boundMs <= 0) return settle({ outcome: "not-run", readSubtaskIds: [], reason: "no time was left on the run's clock" }); if (blocked !== undefined && !(integratorMode === "verifier-only" && integrationVerifier === undefined)) return settle({ outcome: "not-run", readSubtaskIds: [], reason: `the run starts no more work: ${blocked}` }); // a step that only joins the parts asks nobody
     const integrator = options.integrate === true ? modelIntegrator : options.integrate!;
     // Spend: the integrating step is the society's own (societySpend.byKind.integration).
     integrationRuns += 1;
@@ -7024,15 +7279,15 @@ export async function runSociety(
   };
 
   // `integrate` is an integrating step too: what it changes in the work directory is read around each call.
-  const integrateSocietyPartsAndRecordChanges = async () => {
+  const integrateSocietyPartsAndRecordChanges = async (blocked?: string) => {
     // A verifier-only step writes nothing, so it settles no conflict: its paths are not read around it.
-    const before = integratorMode !== "verifier-only" && workDirectoryConflicts.length > 0 ? await readConflictPaths() : undefined;
-    const outcome = await integrateSocietyParts();
+    const before = blocked === undefined && integratorMode !== "verifier-only" && workDirectoryConflicts.length > 0 ? await readConflictPaths() : undefined;
+    const outcome = await integrateSocietyParts(blocked);
     if (before !== undefined && outcome.record.outcome === "integrated") await recordIntegratingStepChanges(before);
     return outcome;
   };
   let integration = abortFailure === undefined && options.integrate !== undefined
-    ? await integrateSocietyPartsAndRecordChanges()
+    ? await afterWaves(integrateSocietyPartsAndRecordChanges)
     : undefined;
   let answerBody = integration?.answer ?? joinedWorkOf();
   let completionCheckRecord = abortFailure === undefined && options.completionCheck !== undefined && signal?.aborted !== true
@@ -7040,14 +7295,14 @@ export async function runSociety(
     : undefined;
   let fixRound: SocietyFixRoundRecord | undefined;
   if (completionCheckRecord !== undefined && !completionCheckRecord.passed && signal?.aborted !== true) {
-    fixRound = await runFixRound(completionCheckRecord);
+    const failedCheck = completionCheckRecord; fixRound = await afterWaves<SocietyFixRoundRecord>(async () => signal?.aborted === true ? { outcome: "not-run", parts: [], reason: "the run was canceled" } : runFixRound(failedCheck)); // it asks the admission itself
     if (fixRound.outcome === "ran" && !societySignalAborted(signal)) {
       // The fixed parts are joined, and integrated, again; then the check runs once more, and only once.
       collectContributions();
       fusedArtifact = weightedFusion(contributions);
       mergedArtifact = fusedArtifact + dissentReport;
       unfinishedSubtasks = unfinishedOf();
-      if (options.integrate !== undefined) integration = await integrateSocietyPartsAndRecordChanges();
+      if (options.integrate !== undefined) integration = await afterWaves(integrateSocietyPartsAndRecordChanges);
       answerBody = integration?.answer ?? joinedWorkOf();
       completionCheckRecord = await checkSocietyCompletion(answerBody);
       fixRound = { ...fixRound, checkPassed: completionCheckRecord.passed };
@@ -7098,14 +7353,14 @@ export async function runSociety(
   }
   const reportedConflicts: SocietyWorkDirectoryConflict[] = workDirectoryConflicts.map((conflict) =>
     (resolvedConflicts.has(conflict) ? { ...conflict, resolved: true as const } : conflict));
-  const openConflicts = workDirectoryConflicts.filter((conflict) => !resolvedConflicts.has(conflict));
+  const openConflicts = workDirectoryConflicts.filter((conflict) => !resolvedConflicts.has(conflict)); const reportedMerges = await markArrivedSocietyPaths(workDirectory, workDirectoryMerges); leftOutRecord.merged(reportedMerges, openConflicts);
 
   const finalAnswer = composeSocietyFinalAnswer({
     body: answerBody,
     totalParts: subtasks.length,
     unfinished: unfinishedSubtasks,
     conflicts: openConflicts,
-    merges: workDirectoryMerges,
+    merges: reportedMerges,
     ...(workDirectoryConflictsPath !== undefined
       ? { conflictsFolder: { path: workDirectoryConflictsPath, temporary: conflictsFolderIsTemporary } }
       : {}),
@@ -7125,9 +7380,9 @@ export async function runSociety(
     terminatedBy = `shared-memory-degraded:${sharedMemoryFailures[0]!.code}`;
   }
   // A member's change to the work directory that was held back (a conflict the integrator did not resolve) or could
-  // not be brought in.
+  // not be brought in, unless its path has that version after all. An entry that is never merged is not one.
   const workDirectoryShortfall = openConflicts.length > 0 ||
-    workDirectoryMerges.some((merge) => merge.failed !== undefined || merge.notMerged !== undefined);
+    reportedMerges.some(societyMergeLeftWorkOut);
   const status =
     abortFailure !== undefined
       ? (doneCount > 0 || degradedCount > 0 ? "partial" : "failed")
@@ -7270,7 +7525,7 @@ export async function runSociety(
     orchestrationReceipt,
     societyReceiptBundle,
     status,
-    ...(planSubstituted ? { planSubstituted: true as const } : {}),
+    ...(planSubstituted ? { planSubstituted: true as const, ...planningFailureOf(recordDecompositionDiagnostic) } : {}),
     ...(terminatedBy !== undefined ? { terminatedBy } : {}),
     ...(terminationDiagnostics.length > 0 ? { terminationDiagnostics } : {}),
     totalAttempts,
@@ -7340,7 +7595,7 @@ export async function runSociety(
     ...(workDirectory !== undefined ? {
       workDirectory: {
         path: workDirectory,
-        merges: [...workDirectoryMerges],
+        merges: [...reportedMerges],
         conflicts: reportedConflicts,
         sequentialWaves: [...sequentialWorkDirectoryWaves],
         ...(workDirectoryConflictsPath !== undefined ? { conflictsDirectory: workDirectoryConflictsPath } : {}),
@@ -7816,19 +8071,25 @@ function societySpendProvider(provider: ModelProvider, run: SocietySpendRun): Mo
     async generate(request: ModelRequest): Promise<ModelResponse> {
       const tally = tallyNow();
       tally.modelCalls += 1;
-      const response = await provider.generate(request);
-      addReportedSocietySpend(tally, response.usage, provider.id);
-      return response;
+      const doneModelWait = pauseWorkClockForModel();
+      try {
+        const response = await provider.generate(request);
+        addReportedSocietySpend(tally, response.usage, provider.id);
+        return response;
+      } finally { doneModelWait(); }
     },
     ...(provider.stream !== undefined
       ? {
           async *stream(request: ModelRequest) {
             const tally = tallyNow();
             tally.modelCalls += 1;
-            for await (const event of provider.stream!(request)) {
-              if (event.kind === "model.stream.completed") addReportedSocietySpend(tally, event.response?.usage, provider.id);
-              yield event;
-            }
+            const doneModelWait = pauseWorkClockForModel();
+            try {
+              for await (const event of provider.stream!(request)) {
+                if (event.kind === "model.stream.completed") addReportedSocietySpend(tally, event.response?.usage, provider.id);
+                yield event;
+              }
+            } finally { doneModelWait(); }
           },
         }
       : {}),
@@ -8510,4 +8771,158 @@ function memberStreamRun(sink: RuntimeModelStreamEventHandler | undefined): { re
 /** A `workerExecutor` input field carrying a member's stream sink; empty when there is none. */
 function memberStreamInput(sink: RuntimeModelStreamEventHandler | undefined): { readonly onModelStreamEvent?: RuntimeModelStreamEventHandler } {
   return sink === undefined ? {} : { onModelStreamEvent: sink };
+}
+
+/** The society's options with its `workerExecutor` handing the owner of a steer lane that lane's `takeSteers`. */
+function withExecutorMemberSteers(
+  options: SocietyRuntimeOptions,
+  lanes: ReadonlyMap<string, SocietyMemberSteerLane>,
+): SocietyRuntimeOptions {
+  const executor = options.workerExecutor;
+  if (executor === undefined) return options;
+  return {
+    ...options,
+    workerExecutor: (input) => {
+      const lane = lanes.get(input.subtaskId);
+      return executor(lane === undefined || lane.assignee !== input.assignee
+        ? input
+        : { ...input, context: { ...input.context, takeSteers: lane.said.forExecutor((step) => takeMemberSteers(lane, step)) } });
+    },
+  };
+}
+
+/** The run-wide member limit (society-run-limiter.ts), declared here so the cited lines above keep their numbers. */
+export interface SocietyRuntimeOptions {
+  /**
+   * The run's limit on work at once (`createSocietyRunLimiter(n)`), shared by every society of the run: each member of a
+   * wave, each planning call (the roles, the plan, a member's bid), the integrating step and a fix round takes a turn
+   * from it before it starts and gives it back when it settles, so `n` bounds the whole run, not each society. Pass it
+   * in `runSocietyTree`'s `runtimeOptions` and every node of the tree shares it. Absent, the society runs
+   * `maxConcurrentSubtasks` members at once on a limit of its own, as before, which a society its member starts does not
+   * share. A society started from inside a member's work takes that member's run's admission (`getWorkBlockReason`),
+   * and, on a run-wide limiter, that limiter: it plans on the member's turn (several started at once plan side by side on
+   * that one turn, so more than `n` calls can run then) and gives it back while its members work. A step whose turn comes
+   * when the run starts no more work (`getWorkBlockReason`, or its time is up) calls no model.
+   */
+  readonly runLimiter?: SocietyRunLimiter;
+}
+
+/**
+ * One wave subtask under the run's member limit. When every turn is taken it waits for one, in order; once it has
+ * one it starts only while the run admits members (`admission`), else `refuse` gets the reason and it does not
+ * start. Canceled while it waits, it fails as a canceled dispatch does and holds no turn.
+ */
+function limitedWaveSubtask(
+  limiter: SocietyRunLimiter,
+  signal: AbortSignal | undefined,
+  admission: () => string | undefined,
+  refuse: (reason: string) => void,
+  run: () => Promise<void>
+): Promise<void> {
+  // A free turn dispatches exactly as without the limiter: no admission check and no await in front of it.
+  if (limiter.waiting() === 0 && limiter.active() < limiter.size) return limiter.run(run, undefined, admission);
+  let started = false;
+  return limiter.run(() => {
+    started = true;
+    const reason = admission();
+    if (reason !== undefined) {
+      refuse(reason);
+      return Promise.resolve();
+    }
+    return run();
+  }, signal, admission).catch((error: unknown) => {
+    if (!started && signal?.aborted === true) throw societyAbortError(signal);
+    throw error;
+  });
+}
+
+/**
+ * The turns a society's own model calls take of the run-wide limit (`runLimiter`), with the run's hold when a tree gives
+ * one: proposing roles and planning (`onRunTurn`: `work` gets the reason the run starts no more work, if any, once its
+ * turn comes, and then calls no model), each bid (`onBidTurns`), and the steps after the waves (`afterWaves`: the step
+ * gets that reason too, or why the run ended while it waited, and then only records it). A step that calls no model (`asks` false), and a society with no run-wide
+ * limit, waits for nothing.
+ */
+function societyRunTurns(options: SocietyRuntimeOptions, signal: AbortSignal | undefined, admission: () => string | undefined) {
+  const limiter = options.runLimiter;
+  const request: SocietyRunTurnRequest = {
+    limiter, signal, blockReason: admission,
+    gate: (options as { readonly [SOCIETY_RUN_GATE]?: SocietyRunGate })[SOCIETY_RUN_GATE],
+  };
+  const onRunTurn = <T>(asks: boolean, work: (blocked: string | undefined) => Promise<T>): Promise<T> => {
+    if (limiter === undefined || !asks) return work(undefined);
+    let started = false;
+    return onSocietyRunTurn(request, () => { started = true; return work(admission()); }).catch((error: unknown) => {
+      if (!started && signal?.aborted === true) throw societyAbortError(signal);
+      throw error;
+    });
+  };
+  return {
+    onRunTurn,
+    onBidTurns: <T>(asks: boolean, form: () => Promise<T>): Promise<T> =>
+      limiter === undefined || !asks ? form() : withSocietyBidTurns(request, form),
+    afterWaves: <T>(step: (blocked: string | undefined) => Promise<T>): Promise<T> => {
+      if (limiter === undefined) return step(undefined);
+      let started = false;
+      return onSocietyRunTurn(request, () => { started = true; return step(admission()); }).catch((error: unknown) => {
+        if (!started && signal?.aborted === true) return step(societyAbortError(signal).message);
+        throw error;
+      });
+    },
+  };
+}
+/** A flat society started from inside a member's work: it takes that member's run's limiter and admission. */
+function inheritedSocietyRunOptions(options: SocietyRuntimeOptions): SocietyRuntimeOptions {
+  const limiter = options.runLimiter ?? currentSocietyRunLimiter();
+  const parentAdmission = currentSocietyRunAdmission();
+  return nestedSocietyRunOptions({
+    ...options,
+    ...(limiter !== undefined ? { runLimiter: limiter } : {}),
+    ...(parentAdmission !== undefined ? { getWorkBlockReason: () => parentAdmission() ?? options.getWorkBlockReason?.() } : {}),
+  });
+}
+
+/**
+ * With member copies (`workDirectory`), a wave larger than the width runs in slices of `width` parts: copies are made
+ * for one slice's members just before they start and merged back once they end, so a node never holds more copies
+ * than members it can run at once. It is still one wave (its index, stall count and evolution are unchanged), and a
+ * later slice starts from what the earlier ones merged. Any other wave is one slice, exactly as before.
+ */
+function memberCopySlices(wave: readonly string[], width: number, copies: boolean): readonly (readonly string[])[] {
+  if (!copies || width <= 1 || wave.length <= width) return [wave];
+  return Array.from({ length: Math.ceil(wave.length / width) }, (_, i) => wave.slice(i * width, (i + 1) * width));
+}
+
+/** The planning failure, merged into the result declared above (declared here so the lines above do not move). */
+export interface SocietyRunResult {
+  /**
+   * Why the planning call failed, with `planSubstituted`: the provider refused it or it threw, so the lanes that ran are
+   * the runtime's own and not a plan. Absent when the planner answered (with a plan or without one) or was never asked.
+   */
+  readonly planningFailure?: string;
+}
+// Imports for the run-wide member limit, at the end so the lines above do not move.
+import { planningFailureOf } from "./planner-call-failure.js";
+import {
+  createLocalSocietyRunLimiter,
+  currentSocietyRunAdmission,
+  currentSocietyRunLimiter,
+  giveBackSocietyRunTurn,
+  nestedSocietyRunOptions,
+  onSocietyRunTurn,
+  SOCIETY_RUN_GATE,
+  societyRunStartsInsideTurn,
+  withSocietyBidTurns,
+  type SocietyRunGate,
+  type SocietyRunLimiter,
+  type SocietyRunTurnRequest,
+} from "./society-run-limiter.js";
+// Imported last (imports are hoisted) so the lines above do not move.
+import { memberForPart } from "./society-tree-stopped-parts.js";
+import { memberSteerText, SaidToMember } from "./society-member-steers.js";
+import { currentWorkClock, MAX_AGENT_WALL_CLOCK_MS, onWorkClock, pauseWorkClockForModel, settlesInTime, TEAM_MODEL_PAUSE_MIN_MS, WorkClock } from "./work-clock.js";
+import { asTurn, insideTurn } from "./shell-background-jobs.js";
+
+function isStalledSubtaskReason(reason: string | undefined): boolean {
+  return reason !== undefined && (reason.includes("Model stream stalled") || reason.includes("MODEL_STREAM_STALLED"));
 }

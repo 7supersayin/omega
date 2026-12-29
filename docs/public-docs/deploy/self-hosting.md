@@ -59,14 +59,14 @@ omega worker --run-store .omega/runs.sqlite --worker-id host-1 --max-runs 1
 
 ### Point the worker at a real model
 
-The worker serves one provider: `echo`, `chat-completions`, `anthropic`, `vertex`, or a vendor such as `bedrock` with `--model`. A queued spec's `model` must equal the provider id: for `local-llm`, pass `--provider-id local-llm`.
+The worker serves one provider: `echo`, `chat-completions`, `anthropic`, `vertex`, or a vendor such as `bedrock` with `--model`. A queued spec's `model` must equal the provider id: for `local-llm`, pass `--provider-id local-llm`. For replicas of one OpenAI-compatible model, repeat `--base-url` or set comma-separated `OMEGA_MODEL_BASE_URLS`: runs go to the least-busy endpoint and skip failing ones temporarily.
 
 > [!CAUTION]
 > These workers call model endpoints with your key, billing its account.
 
 ```text title="Not run by CI: a worker for an OpenAI-compatible endpoint"
-OMEGA_MODEL_BASE_URL=https://llm.internal/v1 OMEGA_MODEL=qwen3-32b OMEGA_MODEL_API_KEY="<your key>" \
-  omega worker --run-store .omega/runs.sqlite --provider chat-completions --provider-id local-llm --watch
+OMEGA_MODEL_BASE_URLS=https://llm-a.internal/v1,https://llm-b.internal/v1 OMEGA_MODEL=qwen3-32b OMEGA_MODEL_API_KEY="<your key>" \
+  omega worker --run-store .omega/runs.sqlite --provider chat-completions --provider-id local-llm --concurrency 2 --watch
 ```
 
 ### Keep state on durable storage
@@ -88,7 +88,7 @@ The CLI has no scheduler that runs by itself: cron starts each tick. [Cookbook 4
 
 <details><summary>Source</summary>
 
-`omega run --durable --queued` submits to the run store (`packages/cli/src/cli-main.ts:1540-1554`). The worker's providers and their default ids are `packages/cli/src/cli-main.ts:7822-7888`, and a claim is atomic, so several workers can drain one store ([Durable runs](../orchestration/durable-runs.md#durable-runs-and-workers)).
+`omega run --durable --queued` submits to the run store (`packages/cli/src/cli-main.ts:1589-1603`). The worker's providers and their default ids are `packages/cli/src/cli-main.ts:7870-7936`, and a claim is atomic, so several workers can drain one store ([Durable runs](../orchestration/durable-runs.md#durable-runs-and-workers)).
 
 </details>
 
@@ -116,17 +116,19 @@ These commands require a managed Future AGI server; the public CLI refuses or re
 
 | Command | What the public CLI does |
 | --- | --- |
-| `omega personal start` | Prints `… is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not included in the open-source packages.` and exits 1 |
+| `omega personal start`, `omega personal supervise` | Prints `… is not included in the public CLI. It needs a hosted Omega server (--server), which is part of the hosted Future AGI product, not included in the open-source packages.` and exits 1 |
 | `omega worker --server <url>` | Claims runs from that server's queue; with no server there, exits 1 |
 | `omega runtime-session …`, `omega realtime …`, `omega permissions watch` | Asks for `--server` and exits 1 |
 | `omega os …` | Calls an OS daemon at `OMEGA_OS_URL`; with none reachable, exits 1 |
 | `omega gateway connect \| approve \| status \| disconnect` | Writes and reads the gateway server's configuration in `~/.omega/` |
 
+For an unattended assistant, run `omega gateway` [under a supervisor](gateway-bot.md#run-it-under-a-supervisor).
+
 [Open core](../concepts/open-core.md) explains the split, and the [CLI reference](../reference/cli.md) marks each command that needs a server.
 
 <details><summary>Source</summary>
 
-`examples/docs/deploy/self-hosting/host-check.test.ts` runs every refusal in the second table. The `personal start` refusal is `packages/cli/src/cli-main.ts:782-785`; `omega serve`'s token check is `packages/agent-server/src/serve/token.ts:97`.
+`examples/docs/deploy/self-hosting/host-check.test.ts` runs every refusal in the second table. The `omega personal` refusals are `packages/cli/src/cli-main.ts:786-789`; `omega serve`'s token check is `packages/agent-server/src/serve/token.ts:97`.
 
 </details>
 
@@ -141,7 +143,7 @@ These commands require a managed Future AGI server; the public CLI refuses or re
 
 <details><summary>Source</summary>
 
-The SQLite stores load `node:sqlite` and refuse to open without it, as the core stores (`packages/core/src/sqlite.ts:2581-2592`) and the lease store (`packages/core/src/harness-os/tenant-lease/sqlite-store.ts:387-398`) show; [Installation](../get-started/installation.md) gives the Node.js release that ships it. The pnpm version is the `packageManager` field (`package.json:144`). The installation guide builds and runs the checkout (`docs/public-docs/get-started/installation.md:80-105`); configured npm coordinates are declared in `release/distribution.json:2-7`, and publication receipts for the shipped `@future-agi/omega*` packages are recorded in `release/npm-publish-receipts.json`. Each query of the memory event log's default Postgres bridge is one `psql` process (`packages/memory/src/event-log/postgres-store.ts:322-358`); the harness stores share the worker-thread bridge in `packages/core/src/harness-os/runtime/psql-bridge.ts`.
+The SQLite stores load `node:sqlite` and refuse to open without it, as the core stores (`packages/core/src/sqlite.ts:2587-2598`) and the lease store (`packages/core/src/harness-os/tenant-lease/sqlite-store.ts:387-398`) show; [Installation](../get-started/installation.md) gives the Node.js release that ships it. The pnpm version is the `packageManager` field (`package.json:147`). The installation guide builds and runs the checkout (`docs/public-docs/get-started/installation.md:85-110`); configured npm coordinates are declared in `release/distribution.json:2-7`, and publication receipts for the shipped `@future-agi/omega*` packages are recorded in `release/npm-publish-receipts.json`. Each query of the memory event log's default Postgres bridge is one `psql` process (`packages/memory/src/event-log/postgres-store.ts:322-358`); the harness stores share the worker-thread bridge in `packages/core/src/harness-os/runtime/psql-bridge.ts`.
 
 </details>
 
@@ -153,8 +155,9 @@ The SQLite stores load `node:sqlite` and refuse to open without it, as the core 
 | `~/.omega/connect.json` | `omega login`, `omega setup`, `omega auth` | A secret: stored model credentials, mode `0600` in a `0700` directory |
 | `~/.omega/store.key` | the first save of a run, session or approval file store when `OMEGA_STORE_KEY` is unset | A secret: the key that encrypts those stores, mode `0600`. Back it up with the stores; hosts or containers that share a store set the same `OMEGA_STORE_KEY` instead. It does not separate processes of one user ([Encryption at rest](../orchestration/durable-runs.md#encryption-at-rest)) |
 | `~/.omega/config.json`, `~/.omega/providers.json` | `omega mcp`, you | Configuration; custom providers can hold keys |
-| `~/.omega/update-check.json`, `~/.omega/models-dev.json` | the update check, full-screen `omega chat` | Caches |
+| `~/.omega/update-check.json`, `~/.omega/models-dev.json`, `~/.omega/compile-cache/` | the update check, full-screen `omega chat` | Caches |
 | `~/.omega/gateway.json`, `gateway-pairing.json`, `gateway-identity.json`, `gateway-salt` | `omega gateway connect \| approve`, the pairing gate | Secrets for the gateway server: bot tokens, webhook secrets, pairing records. Each is mode `0600`. The local Telegram bot does not read them |
+| `~/.omega/gateway-dedupe.json` | `omega gateway` (the local Telegram bot) | State: the ids of the last 4096 messages the bot answered or is answering, so one Telegram sends again after a restart is not answered twice, and one without a reply is run again. Mode `0600` |
 
 See [Encrypted stores](encrypted-stores.md).
 
@@ -164,7 +167,7 @@ On servers, log in with an API key or its environment variable. Without a termin
 
 <details><summary>Source</summary>
 
-Credential file modes: `packages/cli/src/connect/store.ts:131-132`; the gateway files and their mode: `packages/gateway/src/fs-stores.ts:6-20`. `OMEGA_HOME` and `OMEGA_PROFILE`: `packages/cli/src/connect/store.ts:147-178`. The refusal without a terminal: `packages/cli/src/auth-command.ts:1078-1082`.
+Credential file modes: `packages/cli/src/connect/store.ts:142-143`; the gateway files and their mode: `packages/gateway/src/fs-stores.ts:6-22`. `OMEGA_HOME` and `OMEGA_PROFILE`: `packages/cli/src/connect/store.ts:180-211`. The refusal without a terminal: `packages/cli/src/auth-command.ts:2234-2238`.
 
 </details>
 
@@ -187,7 +190,7 @@ See [Network](self-hosting-check-and-network.md#network-what-omega-contacts-on-i
 | What you see | Why | Do this |
 | --- | --- | --- |
 | `omega serve needs a bearer token. …`, exit 1 | It does not start without one | Pass `--token-file <path> --create-token-file` |
-| A worker run fails with `Agent contract blocked: $.model: No provider is registered for model '…'. Pass --provider-id … on omega worker, or queue the run with --backend <vendor> --model ….`, exit 2 | The spec's `model` is not a model this worker runs | Start the worker with `--model` equal to the spec's `model` (or pass `--provider-id` when the worker already runs that model), or queue with `--backend <vendor> --model …` |
+| `omega worker: queued run … needs model '…', and this worker has no provider for it`, exit 2 | The spec's `model` is not a model this worker runs. The run stays queued | Run the command the message prints, or queue with `--backend <vendor> --model …` |
 | `Missing --base-url or OMEGA_MODEL_BASE_URL for chat-completions provider.`, exit 1 | The worker has no endpoint | Set `OMEGA_MODEL_BASE_URL`, or pass `--base-url` |
 | `Refusing without acknowledgment. …`, exit 1 | A subscription login with no terminal | Use `omega login <vendor> --api-key`, or the vendor's key variable |
 

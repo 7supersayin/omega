@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import diagnosticsChannel from "node:diagnostics_channel";
 import { types as utilTypes } from "node:util";
-import { directPostTransport } from "./model-http-fetch.js";
+import { directPostTransport, keepDirectPost } from "./model-http-fetch.js";
 import type { ModelProvider, ModelRequest } from "./types.js";
 
 type ModelMethod = ModelProvider["generate"] | NonNullable<ModelProvider["stream"]>;
@@ -138,7 +138,9 @@ export function trackModelAttemptRequest(init?: RequestInit, input?: string | UR
   attempt.url = url;
   // Mirror the physical wire body/URL to enclosing scopes (e.g. runtime retry around a retrying provider)
   // without leaking single-POST proof counters; once an enclosing scope sees a vetoed body, keep it sticky.
-  const vetoed = carriesProviderSideTools(init?.body) || searchesOnEveryRequest(init?.body, url) || carriesApprovalGrant(init?.body);
+  // Only an enclosing scope asks, and the body is read once for the three questions: it holds the whole conversation.
+  const read = attempt.parent === undefined ? undefined : readBody(init?.body);
+  const vetoed = attempt.parent !== undefined && (carriesProviderSideTools(init?.body, read) || searchesOnEveryRequest(init?.body, url, read) || carriesApprovalGrant(init?.body, read));
   for (let outer = attempt.parent; outer !== undefined; outer = outer.parent) {
     if (outer.body === undefined || vetoed) {
       outer.body = init?.body;
@@ -240,30 +242,34 @@ function passthroughNamesProviderWork(value: unknown, depth = 0): boolean {
   return Object.entries(value).some(([key, entry]) => PROVIDER_SIDE_KEY.test(key) || passthroughNamesProviderWork(entry, depth + 1));
 }
 
+/** What a request body says, when it is JSON text; undefined when it is not. */
+function readBody(body: unknown): { readonly value: unknown } | undefined {
+  if (typeof body !== "string") return undefined;
+  try { return { value: JSON.parse(body) as unknown }; } catch { return undefined; }
+}
+
 /** A request to a model or host that searches the web on every call (`:online`, `sonar`, a search-preview model, Perplexity's API). */
-function searchesOnEveryRequest(body: unknown, url: string | undefined): boolean {
+function searchesOnEveryRequest(body: unknown, url: string | undefined, read = readBody(body)): boolean {
   if (url !== undefined && isAlwaysSearchingHost(url)) return true;
-  if (typeof body !== "string") return false;
-  let model: unknown;
-  try { model = (JSON.parse(body) as { model?: unknown } | null)?.model; } catch { return false; }
+  if (read === undefined) return false;
+  const model = (read.value as { model?: unknown } | null)?.model;
   return typeof model === "string" && isAlwaysSearchingModel(model);
 }
 
 /** A request body whose provider-executed tools cannot be ruled out: not JSON text, or JSON with any such tool. */
-function carriesProviderSideTools(body: unknown): boolean {
-  if (typeof body !== "string") return true;
-  let parsed: unknown;
-  try { parsed = JSON.parse(body); } catch { return true; }
+function carriesProviderSideTools(body: unknown, read = readBody(body)): boolean {
+  if (read === undefined) return true;
+  const parsed = read.value;
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return true;
   const fields = parsed as Record<string, unknown>;
   if (PROVIDER_SIDE_BODY_FIELDS.some((key) => fields[key] !== undefined && fields[key] !== null && !(Array.isArray(fields[key]) && (fields[key] as unknown[]).length === 0))) return true;
   // OpenRouter's `:online` model variants search the web on the provider side.
   if (typeof fields.model === "string" && /:online$/i.test(fields.model)) return true;
   if (passthroughNamesProviderWork(fields.extra_body)) return true;
-  // Bedrock Converse: client tools are `toolConfig.tools[].toolSpec`; any other entry is the provider's.
+  // Bedrock Converse: client tools are `toolConfig.tools[].toolSpec`, `cachePoint` only marks the cache; any other entry is the provider's.
   const toolConfig = fields.toolConfig as { tools?: unknown } | undefined;
   if (toolConfig !== undefined && toolConfig !== null && (!Array.isArray(toolConfig.tools) ||
-      toolConfig.tools.some((tool) => tool === null || typeof tool !== "object" || Object.keys(tool).some((key) => key !== "toolSpec")))) return true;
+      toolConfig.tools.some((tool) => tool === null || typeof tool !== "object" || Object.keys(tool).some((key) => key !== "toolSpec" && key !== "cachePoint")))) return true;
   const tools = fields.tools;
   if (tools === undefined || tools === null) return false;
   if (!Array.isArray(tools)) return true;
@@ -276,7 +282,7 @@ function isClientTool(tool: unknown): boolean {
   const entry = tool as Record<string, unknown>;
   const keys = Object.keys(entry);
   if (keys.length === 1 && keys[0] === "functionDeclarations") return true;
-  if (entry.type === "function" || entry.type === "custom") return true;
+  if (entry.type === "function" || entry.type === "custom" || isAnthropicClientTool(entry)) return true;
   return entry.type === undefined && typeof entry.name === "string" && entry.input_schema !== undefined;
 }
 // The routes that search on every request, as the deny checks know them.
@@ -337,10 +343,9 @@ export function trackModelFetch(fetchImpl: typeof fetch): typeof fetch {
  * True when a JSON request body grants a remote MCP approval (an OpenAI Responses `mcp_approval_response` input item):
  * sending it again could run the approved tool again. A body that is not JSON text cannot be ruled out.
  */
-function carriesApprovalGrant(body: unknown): boolean {
-  if (typeof body !== "string") return true;
-  let parsed: unknown;
-  try { parsed = JSON.parse(body); } catch { return true; }
+function carriesApprovalGrant(body: unknown, read = readBody(body)): boolean {
+  if (read === undefined) return true;
+  const parsed = read.value;
   const input = parsed !== null && typeof parsed === "object" ? (parsed as { input?: unknown }).input : undefined;
   return Array.isArray(input) && input.some((item) => item !== null && typeof item === "object" && (item as { type?: unknown }).type === "mcp_approval_response");
 }
@@ -453,4 +458,33 @@ export function isModelResendVetoed(attempt: ModelResendVetoAttempt | undefined,
   return attempt?.sentProviderSideTools?.() !== false
     || attempt.sentApprovalGrant?.() !== false
     || isMarkedNonIdempotentRequest(request);
+}
+
+/**
+ * @internal The `fetch` of a model provider, following redirects only on the provider's own host. The first send
+ * stays the same request to {@link trackModelFetch} and to the no-send proof; a redirect it follows is a second one.
+ */
+export function keepModelFetchOnHost(fetchImpl: typeof fetch): typeof fetch {
+  if (sameHostFetch(fetchImpl) === fetchImpl) return fetchImpl; // it keeps to its host already
+  const kept = markKeepsToHost(notingSentHeaders(sameHostFetch(fetchImpl, { onFirstSend: (asked, sent) => {
+    const attempt = asked === undefined ? undefined : requestsInFlight.get(asked);
+    if (attempt !== undefined) requestsInFlight.set(sent, attempt);
+  } })));
+  keepDirectPost(fetchImpl, kept, notingSentHeaders);
+  return kept;
+}
+import { markKeepsToHost, sameHostFetch } from "./same-host-fetch.js";
+import { notingSentHeaders } from "./sent-key-mask.js";
+
+/**
+ * Anthropic's typed tools that run on this machine (`AnthropicClientToolType` in models.ts), with the names they are
+ * sent under. Any other typed tool, such as its web search, runs at the provider.
+ */
+const ANTHROPIC_CLIENT_TOOLS = new Map<unknown, string>([
+  ["bash_20250124", "bash"],
+  ["text_editor_20250728", "str_replace_based_edit_tool"],
+  ["memory_20250818", "memory"],
+]);
+function isAnthropicClientTool(tool: Record<string, unknown>): boolean {
+  return ANTHROPIC_CLIENT_TOOLS.has(tool.type) && ANTHROPIC_CLIENT_TOOLS.get(tool.type) === tool.name;
 }

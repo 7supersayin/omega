@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatApp, type ChatAppProps } from "./App.js";
 import { Composer } from "./components/Composer.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
+import { allSlashCommandEntries, allSlashCommandNames, unlistedSlashTokens } from "./slash.js";
 import { defaultTuiTheme } from "./theme.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
 
@@ -25,6 +26,25 @@ const STATUS: TuiStatus = {
   busy: false,
   statusLabel: "ready",
 };
+
+/** Resolves once React has no redraw left to run: several turns of its queue pass with no new ChatApp render. */
+async function redrawsDone(renders: () => number): Promise<void> {
+  for (let quiet = 0; quiet < 5; ) {
+    const before = renders();
+    await new Promise((r) => setImmediate(r));
+    quiet = renders() === before ? quiet + 1 : 0;
+  }
+}
+
+/**
+ * Resolves once the chat has finished starting. ChatApp loads its command lists when it mounts and redraws for each;
+ * on a cold start they can take longer than any fixed wait. `started` turns true in the same pass that begins the loads.
+ */
+async function startupDone(started: () => boolean, renders: () => number): Promise<void> {
+  await vi.waitFor(() => expect(started()).toBe(true), { timeout: 4_000 });
+  await Promise.all([allSlashCommandNames(), allSlashCommandEntries(), unlistedSlashTokens()]);
+  await redrawsDone(renders);
+}
 
 describe("TUI render isolation & latency budgets", () => {
   it("isolates typing keystrokes: 0 ChatApp re-renders across 30 characters and < 5ms p99 Composer render", async () => {
@@ -57,7 +77,10 @@ describe("TUI render isolation & latency budgets", () => {
     const view = render(
       <TrackedChatApp controller={controller} initialStatus={STATUS} columns={100} rows={32} />,
     );
-    await new Promise((r) => setTimeout(r, 80));
+    await startupDone(
+      () => handlers !== undefined,
+      () => chatAppRenders,
+    );
 
     const rendersBeforeTyping = chatAppRenders;
     const typed = "fast typing speed in omega tui";
@@ -65,10 +88,12 @@ describe("TUI render isolation & latency budgets", () => {
       view.stdin.write(ch);
       await new Promise((r) => setTimeout(r, 2));
     }
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain(typed));
+    // A redraw that a keystroke set on a timer must show up too.
     await new Promise((r) => setTimeout(r, 30));
+    await redrawsDone(() => chatAppRenders);
 
     expect(chatAppRenders - rendersBeforeTyping).toBe(0);
-    expect(view.lastFrame() ?? "").toContain(typed);
 
     // Also verify direct Composer render p99 budget (< 5ms after warmup).
     const durations: number[] = [];
@@ -88,15 +113,20 @@ describe("TUI render isolation & latency budgets", () => {
         />
       </Profiler>,
     );
-    for (const ch of typed) {
-      draftBox.stdin.write(ch);
-      await new Promise((r) => setTimeout(r, 2));
+    // Seven passes give 200+ renders, so p99 is a real percentile: with one pass (30 renders) it was the single
+    // slowest render, and one GC pause on a shared runner (5.2 ms) failed the run.
+    for (let pass = 0; pass < 7; pass += 1) {
+      for (const ch of typed) {
+        draftBox.stdin.write(ch);
+        await new Promise((r) => setTimeout(r, 2));
+      }
     }
     const steady = durations.slice(3).sort((a, b) => a - b);
+    expect(steady.length).toBeGreaterThanOrEqual(200);
     const p99 = steady[Math.min(steady.length - 1, Math.floor(steady.length * 0.99))] ?? 0;
     expect(p99).toBeLessThan(5);
     expect(handlers).toBeDefined();
-  });
+  }, 20_000);
 
   it("isolates streaming deltas and thinking updates: 0 ChatApp re-renders across live chunks", async () => {
     let handlers: TuiEventHandlers | undefined;
@@ -128,10 +158,15 @@ describe("TUI render isolation & latency budgets", () => {
         <TrackedChatApp controller={controller} initialStatus={STATUS} columns={100} rows={32} />
       </Profiler>,
     );
-    await new Promise((r) => setTimeout(r, 80));
+    await startupDone(
+      () => handlers !== undefined,
+      () => chatAppRenders,
+    );
 
+    const rendersBeforeBusy = chatAppRenders;
     handlers?.onStatus?.({ busy: true, statusLabel: "streaming" });
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => expect(chatAppRenders).toBeGreaterThan(rendersBeforeBusy));
+    await redrawsDone(() => chatAppRenders);
 
     const rendersBeforeStream = chatAppRenders;
     const chunksBefore = streamDurations.length;
@@ -140,13 +175,13 @@ describe("TUI render isolation & latency budgets", () => {
       handlers?.onStreamDelta?.(`token${i} `);
       await new Promise((r) => setTimeout(r, 20));
     }
+    // The row that is full stands there; the one that is being written comes when it is full, or with the end.
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("token10"));
     expect(chatAppRenders - rendersBeforeStream).toBe(0);
     expect(streamDurations.length - chunksBefore).toBeGreaterThan(0);
-    expect(view.lastFrame() ?? "").toContain("token19");
 
     handlers?.onStreamEnd?.();
     handlers?.onStatus?.({ busy: false, statusLabel: "ready", settledTurn: true });
-    await new Promise((r) => setTimeout(r, 40));
-    expect(view.lastFrame() ?? "").toContain("token0");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("token0"));
   });
 });

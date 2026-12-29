@@ -62,7 +62,7 @@ export interface ModelVendorInfo {
 }
 
 const KNOWN_MODEL_VENDORS: readonly ModelVendorInfo[] = [
-  { vendor: "openai", apiKeyEnv: "OPENAI_API_KEY", example: "openai:gpt-4o-mini" },
+  { vendor: "openai", apiKeyEnv: "OPENAI_API_KEY", example: "openai:gpt-6-luna" },
   { vendor: "anthropic", apiKeyEnv: "ANTHROPIC_API_KEY", example: "anthropic:claude-sonnet-4-6" },
   { vendor: "google", apiKeyEnv: "GEMINI_API_KEY", example: "google:gemini-3.5-flash", requiredEnv: [["GEMINI_API_KEY", "GOOGLE_API_KEY"]] },
   { vendor: "groq", apiKeyEnv: "GROQ_API_KEY", example: "groq:openai/gpt-oss-120b" },
@@ -152,7 +152,7 @@ function resolveVertexCredsPath(env: NodeJS.ProcessEnv): string {
 }
 
 function loadServiceAccount(path: string): VertexServiceAccountFile {
-  const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<VertexServiceAccountFile>;
+  const parsed = parseJsonOfFile(readFileSync(path, "utf8"), path) as Partial<VertexServiceAccountFile>;
   if (typeof parsed.client_email !== "string" || typeof parsed.private_key !== "string") {
     throw new ProviderResolutionError(`Service-account file at ${path} lacks client_email/private_key.`);
   }
@@ -419,3 +419,6 @@ function clientModelTotalTimeoutMs(explicit: number | undefined, env: NodeJS.Pro
   const fromEnv = raw === undefined || raw === "" ? undefined : Number(raw);
   return fromEnv !== undefined && !Number.isNaN(fromEnv) ? fromEnv : 600_000;
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { parseJsonOfFile } from "@omega/memory/json-fault";

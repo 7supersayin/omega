@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guessLanguage, highlightLines, type LanguageId, type SyntaxKind, type SyntaxToken } from "./syntax-highlight.js";
+import { guessLanguage, highlightLines, languageOfFile, type LanguageId, type SyntaxKind, type SyntaxToken } from "./syntax-highlight.js";
 
 /** Reconstruct each line's visible text from its spans (the losslessness contract). */
 const flatten = (out: readonly SyntaxToken[][]): string[] => out.map((toks) => toks.map((t) => t.text).join(""));
@@ -110,8 +110,23 @@ describe("highlightLines — token classification", () => {
   it("recognizes go types and shell builtins", () => {
     const [g] = highlightLines(["var count int = 0"], "go");
     expect(kindOf(g!, "int")).toBe("type");
-    const [s] = highlightLines(['echo "hello"'], "shell");
-    expect(kindOf(s!, "echo")).toBe("builtin");
+    const [s] = highlightLines(['if test -f x; then exit 1; fi'], "shell");
+    expect(kindOf(s!, "if")).toBe("keyword");
+  });
+
+  it("knows the program that a shell runs, and no word behind it", () => {
+    const [a, b, c] = highlightLines(['$ docker-compose up -d', 'FOO=1 && cat a.txt | grep -n test', 'curl localhost:4000'], "shell");
+    expect(kindOf(a!, "docker-compose")).toBe("function");
+    expect(a!.some((t) => t.text.includes("up") && t.kind !== "plain")).toBe(false);
+    expect(kindOf(b!, "cat")).toBe("function");
+    expect(kindOf(b!, "grep")).toBe("function");
+    expect(c!.filter((t) => t.kind !== "plain").map((t) => t.text)).toEqual(["curl"]);
+  });
+
+  it("tells the names of a document from its values", () => {
+    const [line] = highlightLines(['{ "name": "shop", "count": 3 }'], "json");
+    expect(kindOf(line!, '"name"')).toBe("type");
+    expect(kindOf(line!, '"shop"')).toBe("string");
   });
 
   it("hash starts a comment in shell but not in javascript", () => {
@@ -180,5 +195,15 @@ describe("highlightLines — diff", () => {
     const out = highlightLines(["+++ b/file", "--- a/file"], "diff");
     expect(out[0]![0]!.kind).toBe("diffMeta");
     expect(out[1]![0]!.kind).toBe("diffMeta");
+  });
+});
+
+describe("Object.prototype safety in language lookup", () => {
+  it("ignores Object.prototype keys in guessLanguage, languageOfFile, and highlightLines", () => {
+    for (const key of ["__proto__", "constructor", "toString", "valueOf"]) {
+      expect(guessLanguage(key)).toBe("generic");
+      expect(languageOfFile(`file.${key}`)).toBeUndefined();
+      expect(highlightLines(["const x = 1;"], guessLanguage(key))).toHaveLength(1);
+    }
   });
 });

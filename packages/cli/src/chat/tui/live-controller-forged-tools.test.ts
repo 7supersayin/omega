@@ -11,6 +11,7 @@
  * (d46780388): the tests ran without asking, also headless, and a record carrying a well-formed test was attached
  * at start whatever happened to it after saving.
  */
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryMemoryStore, type ModelProvider, type ModelRequest, type ModelResponse, type ModelStreamEvent } from "@omega/core";
 import { createLiveTuiController } from "./live-controller.js";
-import { ForgedToolStore, resolveForgedToolStorePath } from "../forged-tools-store.js";
+import { FORGED_TOOL_FILE_UNREADABLE_REASON, ForgedToolStore, resolveForgedToolStorePath } from "../forged-tools-store.js";
 import { forgedToolTestDigest } from "../forged-tools.js";
 import { FORGED_TOOL_TESTS_HEADLESS_REASON } from "../forged-tool-test-approval.js";
 import type { LiveControllerLifecycleEvent } from "./live-controller.js";
@@ -61,6 +62,8 @@ function collector(): { handlers: TuiEventHandlers; messages: TuiMessage[]; stat
 
 const SUM = "function run(input){ return input.a + input.b; }";
 const ADDS = { name: "adds 2 and 3", input: { a: 2, b: 3 }, expected: 5 };
+/** The card for sum2's one test: what runs, the code it runs and that code's sha256. */
+const SUM_CARD = `sum2 run="its 1 test in the forge sandbox, network denied, before it is saved" codeSha256="${createHash("sha256").update(SUM).digest("hex")}" code=${JSON.stringify(SUM)}`;
 const marker = (fields: Record<string, unknown>): string => `FORGED_TOOL: ${JSON.stringify({ name: "sum2", description: "adds a and b", code: SUM, ...fields })}`;
 const NO_TEST = 'it has no test: a FORGED_TOOL marker needs "tests", at least one {"name", "input", "expected"}';
 const forgeNotices = (messages: readonly TuiMessage[]): string[] => messages.filter((m) => m.role === "system" && m.text.startsWith("🔧")).map((m) => m.text);
@@ -88,12 +91,12 @@ describe("the full-screen terminal: a society FORGED_TOOL marker needs a test th
   });
 
   /** `approval`: what the card answers ("once" or "deny"), or "headless" (nobody can answer; the card never opens). */
-  const start = async (provider: ScriptedSocietyProvider, society = true, approval: "once" | "deny" | "headless" = "once") => {
+  const start = async (provider: ScriptedSocietyProvider, society = true, approval: "once" | "deny" | "headless" = "once", flags = ["--forge-tools"]) => {
     const c = collector();
     const lifecycle: LiveControllerLifecycleEvent[] = [];
     const controller = createLiveTuiController({
       io: { provider, memory: new InMemoryMemoryStore(), workspace: ws },
-      args: ["--model", "fixture", "--society-depth", "0", "--forge-tools", "--no-society-roster-seed"], // one reply for every call: no roster derive
+      args: ["--model", "fixture", "--society-depth", "0", ...flags, "--no-society-roster-seed"], // one reply for every call: no roster derive
       workspaceRoot: ws,
       onLifecycleEvent: (event) => { lifecycle.push(event); },
       ...(approval === "headless" ? { headless: true } : {})
@@ -126,9 +129,9 @@ describe("the full-screen terminal: a society FORGED_TOOL marker needs a test th
     const tool = { name: "sum2", description: "adds a and b", code: SUM, tests: [ADDS] };
     expect(new ForgedToolStore(resolveForgedToolStorePath(ws)).load()).toEqual([{ ...tool, testResultDigest: forgedToolTestDigest(tool) }]);
     // One card, for this tool's tests, and it came before they started.
-    expect(first.approvals.map((a) => a.command)).toEqual(['sum2 run="its 1 test in the forge sandbox, network denied, before it is saved"']);
+    expect(first.approvals.map((a) => a.command)).toEqual([SUM_CARD]);
     const order = first.stages("").filter((s) => s.startsWith("approval.requested") || s.startsWith("forge.tests"));
-    expect(order).toEqual(['approval.requested sum2 run="its 1 test in the forge sandbox, network denied, before it is saved"', "forge.tests.started sum2: 1 test(s)"]);
+    expect(order).toEqual([`approval.requested ${SUM_CARD}`, "forge.tests.started sum2: 1 test(s)"]);
 
     const second = await start(new ScriptedSocietyProvider(["ok"]), false);
     expect(second.controller.listForgedSkills?.().map((t) => t.name)).toEqual(["sum2"]);
@@ -202,6 +205,36 @@ describe("the full-screen terminal: a society FORGED_TOOL marker needs a test th
       "A team-written tool is attached only while the test-result digest saved when its tests passed matches the record; its tests are not run again at start."
     ].join("\n")]);
     expect(JSON.parse(readFileSync(file, "utf8")).map((t: { name: string }) => t.name)).toEqual(records.map((r) => r.name));
+  }, 120_000);
+
+  it("starts and answers in a project whose .omega is a file, and says that saved tools are left out", async () => {
+    await trustWorkspaceForForgedTools(ws);
+    writeFileSync(path.join(ws, ".omega"), "mine");
+    const provider = new ScriptedSocietyProvider(["ok"]);
+    const run = await start(provider, false, "once", []);
+    const said = run.messages.filter((message) => message.text.includes("Tools saved for this project are left out"));
+    expect(said).toHaveLength(1);
+    const floor = run.status.length;
+    run.controller.submit("hello");
+    await settle(run.status, floor);
+    expect(provider.requests).not.toHaveLength(0);
+    expect(readFileSync(path.join(ws, ".omega"), "utf8")).toBe("mine");
+  }, 120_000);
+
+  it.each(["file", "folder"] as const)("a team's turn ends well where its tool cannot be saved (a %s is in the way), and the person reads why", async (kind) => {
+    await trustWorkspaceForForgedTools(ws);
+    if (kind === "file") writeFileSync(path.join(ws, ".omega"), "mine");
+    else mkdirSync(resolveForgedToolStorePath(ws), { recursive: true });
+    const provider = new ScriptedSocietyProvider([`Here is a reusable helper.\n${marker({ tests: [ADDS] })}`]);
+    const run = await start(provider, true, "once", []);
+    const floor = run.status.length;
+    run.controller.submit("write a sum tool");
+    await settle(run.status, floor);
+    await vi.waitFor(() => expect(forgeNotices(run.messages)).toEqual([
+      `🔧 forged tool(s) refused, nothing saved for them:\n- sum2: ${FORGED_TOOL_FILE_UNREADABLE_REASON}`
+    ]), { timeout: 30_000 });
+    expect(run.approvals).toEqual([]);
+    expect(run.messages.map((message) => message.text).join("\n")).not.toContain("Message failed");
   }, 120_000);
 
   it.each(["undecided", "reduced"] as const)("%s folder: a saved record with a matching digest is not attached", async (decision) => {

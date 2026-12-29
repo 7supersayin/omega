@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import {
   diffStudioSourceLines, StudioClientError, type StudioGraphDocument, type StudioNodeSource, type StudioSourceSaved
 } from "@omega/studio-protocol/client";
-import { useConnection } from "../connection/ConnectionProvider.js";
+import { useConnection } from "../connection/ConnectionProvider.js"; import { perPerson } from "../connection/account.js";
 import { refusedOnAttempt } from "../connection/caller-may.js";
 import { useDevState } from "../drift/DevEvents.js";
 import { reloadOffNote } from "./reload-off-note.js";
@@ -22,6 +22,7 @@ import { RerunFromStep } from "../fork/RerunFromStep.js";
 import { nodeName } from "../graph/node-words.js";
 import { stepCheckpoints, type RunModel } from "../run/run-model.js";
 import { changeWords, codeRegion, fileWithCode, rerunIndexOf, whereWords } from "./code-edit.js";
+import { sharedSourceRead } from "./shared-edit.js";
 import type { MountedCodeEditor } from "./code-view.js";
 import { DiffView } from "./DiffView.js";
 import "./editor.css";
@@ -42,9 +43,9 @@ export interface CodeEditorProps {
  * Unsaved edits per node, for this page's life: a window made narrow (where the editor is absent) and wide again, or a
  * step view opened in between, gives the edit back, never loses it, while the file still has the hash it was edited from.
  */
-const drafts = new Map<string, { readonly hash: string; readonly text: string; readonly reviewing: boolean }>();
+const drafts = perPerson(() => new Map<string, { readonly hash: string; readonly text: string; readonly reviewing: boolean }>());
 /** The last write per node, for this page's life: a remounted editor still knows its save and waits for the reload. */
-const writes = new Map<string, Written>();
+const writes = perPerson(() => new Map<string, Written>());
 /** Each node's name from the last graph that had it: an entry whose code stopped loading has no graph to name it by. */
 const names = new Map<string, string>();
 
@@ -69,9 +70,10 @@ export function CodeEditor({ entryId, nodeId, graph, run, where, load, close, op
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
-  const [written, setWrittenState] = useState<Written | undefined>(() => writes.get(`${entryId}\u0000${nodeId}`));
+  const [remoteConflict, setRemoteConflict] = useState(false);
+  const [written, setWrittenState] = useState<Written | undefined>(() => writes().get(`${entryId}\u0000${nodeId}`));
   const setWritten = (next: Written | undefined) => {
-    if (next === undefined) writes.delete(draftKey); else writes.set(draftKey, next);
+    if (next === undefined) writes().delete(draftKey); else writes().set(draftKey, next);
     setWrittenState(next);
   };
   const title = useRef<HTMLHeadingElement>(null);
@@ -79,10 +81,11 @@ export function CodeEditor({ entryId, nodeId, graph, run, where, load, close, op
   useEffect(() => {
     let live = true;
     setLoaded({ state: "loading" });
+    setRemoteConflict(false);
     connection.call((api) => api.nodeSource(entryId, nodeId)).then(
       (source) => {
         if (!live) return;
-        const kept = drafts.get(draftKey);
+        const kept = drafts().get(draftKey);
         setLoaded({ state: "ready", source });
         setText(kept?.hash === source.hash ? kept.text : codeRegion(source).text);
         setReviewing(kept?.hash === source.hash ? kept.reviewing : false);
@@ -93,6 +96,37 @@ export function CodeEditor({ entryId, nodeId, graph, run, where, load, close, op
     return () => { live = false; };
   }, [connection, entryId, nodeId, reads]); // eslint-disable-line react-hooks/exhaustive-deps
   const source = loaded.state === "ready" ? loaded.source : undefined;
+  // A second Studio window can save while this editor is open. Poll the source endpoint so a clean editor follows that
+  // save immediately, while a dirty editor keeps its draft and makes the conflict explicit instead of silently losing it.
+  useEffect(() => {
+    if (source === undefined) return;
+    let live = true;
+    let inFlight = false;
+    const check = () => {
+      if (inFlight) return;
+      inFlight = true;
+      void connection.api.nodeSource(entryId, nodeId).then((remote) => {
+        if (!live) return;
+        const draftHash = drafts().get(draftKey)?.hash;
+        const state = sharedSourceRead(source.hash, remote.hash, draftHash);
+        if (state === "advanced-with-draft") {
+          // Move the base to the other editor's version but keep this editor's text. The next save then splices only
+          // this node into the current file, preserving unrelated work made by the other editor.
+          setLoaded({ state: "ready", source: remote });
+          setText((current) => current ?? codeRegion(remote).text);
+          setReviewing(true);
+          setRemoteConflict(true);
+        } else if (state === "advanced") {
+          setLoaded({ state: "ready", source: remote });
+          setText(codeRegion(remote).text);
+          setReviewing(false);
+          setRemoteConflict(false);
+        }
+      }).catch(() => undefined).finally(() => { inFlight = false; });
+    };
+    const timer = setInterval(check, 2_000);
+    return () => { live = false; clearInterval(timer); };
+  }, [connection, draftKey, entryId, nodeId, source]);
   const region = source === undefined ? undefined : codeRegion(source);
   const after = source === undefined || text === undefined ? undefined : fileWithCode(source, text);
   const diff = useMemo(() => (source === undefined || after === undefined ? undefined : diffStudioSourceLines(source.content, after)), [source, after]);
@@ -100,7 +134,7 @@ export function CodeEditor({ entryId, nodeId, graph, run, where, load, close, op
   // An unsaved edit is kept for this page's life until it is saved or discarded (calm rule 11).
   useEffect(() => {
     if (source === undefined || text === undefined) return;
-    if (changed) drafts.set(draftKey, { hash: source.hash, text, reviewing }); else drafts.delete(draftKey);
+    if (changed) drafts().set(draftKey, { hash: source.hash, text, reviewing }); else drafts().delete(draftKey);
   }, [draftKey, source, text, reviewing, changed]);
   // The new code has loaded once omega dev's worker moved past the generation the write was made under and loaded this
   // entry with it. A worker that moved on without this entry (its code does not load), or none at all, is said as it is.
@@ -124,12 +158,12 @@ export function CodeEditor({ entryId, nodeId, graph, run, where, load, close, op
     const { generation, problem: workerProblem } = dev;
     connection.call((api) => api.saveNodeSource(entryId, nodeId, { baseHash: source.hash, content: after })).then((saved) => {
       setBusy(false);
-      drafts.delete(draftKey);
+      drafts().delete(draftKey);
       setWritten({ saved, generation, undone: false, problem: workerProblem });
       // Read again: the server finds the node's code in the file as it is now (its lines may have moved).
       setReads((count) => count + 1);
     }, failed);
-  }, [source, after, busy, changed, dev, connection, entryId, nodeId, draftKey]);
+  }, [source, after, busy, changed, remoteConflict, dev, connection, entryId, nodeId, draftKey]);
   const undo = () => {
     const hash = written?.saved.undo?.hash ?? source?.undo?.hash;
     if (hash === undefined || busy) return;
@@ -156,6 +190,13 @@ export function CodeEditor({ entryId, nodeId, graph, run, where, load, close, op
       {source !== undefined && region !== undefined && (
         <>
           <p className="step-view-meta quiet" data-testid="code-editor-where">{whereWords(source)}</p>
+          {remoteConflict && (
+            <p className="problem" role="alert" data-testid="code-editor-remote-conflict">
+              Another editor saved this step while you were working. Your draft is kept; review it against the newer file before saving.
+              <button type="button" className="link-button" onClick={() => { drafts().delete(draftKey); setRemoteConflict(false); setReads((count) => count + 1); }}
+                data-testid="code-editor-remote-reread">Discard this draft and read the newer file</button>
+            </p>
+          )}
           {!reviewing && (
             <CodeBox key={editorKey} initial={text ?? region.text} firstLine={region.firstLine} label={`Code of ${name}`} onChange={setText}
               onSubmit={() => { if (changed) setReviewing(true); }} />
@@ -180,7 +221,7 @@ export function CodeEditor({ entryId, nodeId, graph, run, where, load, close, op
                 <button type="button" className="text-button" onClick={() => setReviewing(false)} data-testid="code-back-to-edit">Back to editing</button>
               </>
             )}
-            {changed && <button type="button" className="text-button" onClick={() => { drafts.delete(draftKey); setText(region.text); setReviewing(false); setReads((count) => count + 1); }}
+            {changed && <button type="button" className="text-button" onClick={() => { drafts().delete(draftKey); setText(region.text); setReviewing(false); setReads((count) => count + 1); }}
               data-testid="code-discard">Discard changes</button>}
             {!changed && canUndo && (
               <button type="button" className="text-button" aria-busy={busy} onClick={undo} data-testid="code-undo">Undo Studio's last save</button>

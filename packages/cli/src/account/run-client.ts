@@ -1,6 +1,7 @@
 import { createPrefixedIdentifier } from "../identifiers.js";
 import { authorizedHeaders, normalizeServerUrl, AccountAuthError, type FetchLike } from "./attach-client.js";
 import type { RedactedSecret } from "../connect/redacted-secret.js";
+import { chatInitiatorHeader, type ChatInitiator } from "../chat/run-initiator.js";
 
 /**
  * The HTTP client for an ATTACHED run — a turn the terminal starts but the SERVER executes, under the
@@ -117,7 +118,7 @@ const TERMINAL_STATUSES = new Set(["done", "completed", "failed", "denied", "can
 export async function runAttached(
   serverUrl: string,
   token: RedactedSecret,
-  input: { readonly prompt: string; readonly agentId?: string },
+  input: { readonly prompt: string; readonly agentId?: string; readonly initiator?: ChatInitiator },
   fetchImpl: FetchLike,
   watch: WatchOptions = {}
 ): Promise<AttachedRun> {
@@ -125,7 +126,10 @@ export async function runAttached(
   const created = await postJson(base, token, "/workspace/conversations", {
     input: input.prompt,
     ...(input.agentId !== undefined ? { agentId: input.agentId } : {})
-  }, fetchImpl, "The server refused to start this run.", { [SURFACE_HEADER]: TUI_SURFACE });
+  }, fetchImpl, "The server refused to start this run.", {
+    [SURFACE_HEADER]: TUI_SURFACE,
+    ...(input.initiator !== undefined ? { "x-omega-initiator": chatInitiatorHeader(input.initiator) } : {})
+  });
 
   // The create route answers `{conversation: {...}, firstMessage: {...}}`; older/other shapes put the
   // record at the top level. Read both, because a terminal that cannot find the id it was just given
@@ -161,7 +165,7 @@ export async function watchRun(
       // happen — and name the conversation so the user can pick the watch back up.
       throw new AccountAuthError(
         504,
-        `Still running after ${Math.round(timeoutMs / 1000)}s. The run was NOT stopped; watch it again with \`omega account watch ${conversationId}\`.`
+        `Still running after ${Math.round(timeoutMs / 1000)}s. The run was NOT stopped; watch it again with \`omega account watch ${wordToCopy(conversationId, "ID")}\`.`
       );
     }
     watch.onPhase?.(String(last.phase ?? last.status));
@@ -177,7 +181,7 @@ async function getConversation(
   conversationId: string,
   fetchImpl: FetchLike
 ): Promise<AttachedRun & { readonly phase?: string }> {
-  const body = await getJson(base, token, `/workspace/conversations/${encodeURIComponent(conversationId)}`, fetchImpl, "Could not read the run.");
+  const body = await getJson(base, token, `/workspace/conversations/${pathSegment(conversationId)}`, fetchImpl, "Could not read the run.");
   const conversation = (isObject(body.conversation) ? body.conversation : body) as Record<string, unknown>;
   const managed = isObject(conversation.managedExecution) ? conversation.managedExecution : undefined;
   return {
@@ -239,7 +243,7 @@ export async function fetchUsage(
   // "obviously" sends is the shape that fails.
   const window = currentMonthWindow(now());
   const query = new URLSearchParams({ start: window.start, end: window.end, by: "model" });
-  const path = `/billing/accounts/${encodeURIComponent(billingAccountId)}/usage/attribution?${query.toString()}`;
+  const path = `/billing/accounts/${pathSegment(billingAccountId)}/usage/attribution?${query.toString()}`;
   const body = await getJson(base, token, path, fetchImpl, "Could not read this period's usage.");
   const period = isObject(body.period) ? body.period : {};
   const totals = isObject(body.totals) ? body.totals : {};
@@ -297,7 +301,7 @@ async function postJson(
   fallback: string,
   extraHeaders: Readonly<Record<string, string>> = {}
 ): Promise<Record<string, unknown>> {
-  const response = await fetchImpl(`${base}${path}`, {
+  const response = await onItsServer(fetchImpl)(`${base}${path}`, {
     method: "POST",
     headers: authorizedHeaders(token, {
       "content-type": "application/json",
@@ -316,7 +320,7 @@ async function getJson(
   fetchImpl: FetchLike,
   fallback: string
 ): Promise<Record<string, unknown>> {
-  const response = await fetchImpl(`${base}${path}`, { method: "GET", headers: authorizedHeaders(token) });
+  const response = await onItsServer(fetchImpl)(`${base}${path}`, { method: "GET", headers: authorizedHeaders(token) });
   return await readOrThrow(response, fallback);
 }
 
@@ -376,3 +380,6 @@ function optional<K extends string>(key: K, value: string | undefined): Record<K
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import type { JsonObject } from "@omega/core";
 import { maskServerPostBody } from "../omega-server-client.js";
+import { pathSegment } from "../path-segment.js";
+import { wordToCopy } from "../copy-line.js";
+import { onItsServer } from "./attach-client.js";

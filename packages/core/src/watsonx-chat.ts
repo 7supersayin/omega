@@ -20,7 +20,7 @@
  * field, so `JSON.stringify` and `util.inspect` of the provider never show it.
  */
 import { maskModelRequestForProvider as maskModelRequestSecrets } from "./provider-secret-mask.js"; import { ChatCompletionsCompatibleProvider, withHiddenSecretFields } from "./models.js";
-import { globalModelFetch } from "./model-http-fetch.js";
+import { globalModelFetch } from "./model-http-fetch.js"; import { shareImageCosts } from "./request-image-tokens.js";
 import { modelServerEndpoints } from "./trace-context/active-embedding-recorder.js";
 import { modelCallDeadlineOptions, type ModelCallDeadlineOptions } from "./model-call-deadline.js";
 import { createIbmIamTokenSource, type IbmIamTokenSource } from "./watsonx-iam.js";
@@ -141,7 +141,7 @@ export class WatsonxChatProvider implements ModelProvider {
       model: options.model,
       baseUrl: `${(options.baseUrl ?? WATSONX_DEFAULT_BASE_URL).replace(/\/+$/, "")}/ml/v1/text`,
       token: userToken ?? (() => iam!.get()),
-      fetch: watsonxTransport(fetchImpl, options.apiVersion ?? WATSONX_DEFAULT_API_VERSION, scope, iam),
+      fetch: markKeepsToHost(watsonxTransport(keepModelFetchOnHost(fetchImpl), options.apiVersion ?? WATSONX_DEFAULT_API_VERSION, scope, iam)),
       ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),
       ...(options.defaultHeaders !== undefined ? { defaultHeaders: options.defaultHeaders } : {}),
       ...modelCallDeadlineOptions(options)
@@ -151,7 +151,7 @@ export class WatsonxChatProvider implements ModelProvider {
     // The inner estimate serializes the body before the transport renames `model` and `tool_choice`
     // and adds the project or space, so those bytes are added here to keep it an upper bound.
     const added = new TextEncoder().encode(JSON.stringify(scope)).byteLength + "_id".length + "_option".length;
-    this.hardBudget = { estimateInputTokens: (request: ModelRequest) => this.inner.hardBudget.estimateInputTokens(request) + added };
+    this.hardBudget = { estimateInputTokens: (request: ModelRequest) => this.inner.hardBudget.estimateInputTokens(request) + added }; shareImageCosts(this.hardBudget, this.inner.hardBudget);
   }
 
   /** The `id` given in the options, or `watsonx:<model>`. */
@@ -244,3 +244,5 @@ function watsonxBody(chat: Record<string, unknown>, scope: JsonObject): Record<s
 
 // The dispatch-snapshot masking import is grouped with the value imports above.
 // Provider masking imports are kept with the other value imports above.
+import { keepModelFetchOnHost } from "./model-no-send.js";
+import { markKeepsToHost } from "./same-host-fetch.js";

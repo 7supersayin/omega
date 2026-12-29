@@ -172,7 +172,7 @@ describe("workflow receipt HUD chip", () => {
   });
 
   it("promotes merge-pending work as ONE needs-action command", () => {
-    expect(workflowReceiptHudChip(receipt({
+    const pending = receipt({
       routeMode: "organism",
       taskTreeRoute: "elastic",
       source: "classifier",
@@ -190,10 +190,12 @@ describe("workflow receipt HUD chip", () => {
           mergeRequestTool: "request_background_merge",
         },
       },
-    }))).toEqual({
+    });
+    expect(workflowReceiptHudChip(pending)).toEqual({
       label: "needs action · /merge-task bg-implement",
       tone: "warn",
     });
+    expect(workflowReceiptSettledLine(pending)?.label).toBe("background changes are ready · /merge-task bg-implement brings them in");
   });
 
   it("keeps plain done labels for completed plans with archived next actions", () => {
@@ -472,7 +474,20 @@ describe("workflow receipt settled line (the one optional line under a reply)", 
     });
   });
 
-  it("keeps warn states visible with a pointer to the full report", () => {
+  it("does not call a message failed whose agents did not finish their plan", () => {
+    // Omega had made the game itself and played it, and "failed" stood under its answer.
+    const line = workflowReceiptSettledLine(receipt({
+      routeMode: "organism",
+      source: "classifier",
+      execution: { modelTurn: true, taskTree: { expected: true, toolCalled: true, ok: false } },
+    }));
+    expect(line).toEqual({
+      label: "the agents did not finish their own plan",
+      tone: "warn",
+    });
+  });
+
+  it("keeps warn states visible", () => {
     const line = workflowReceiptSettledLine(receipt({
       routeMode: "organism",
       source: "classifier",
@@ -484,7 +499,6 @@ describe("workflow receipt settled line (the one optional line under a reply)", 
     }));
     expect(line?.tone).toBe("warn");
     expect(line?.label).toContain("plan not run yet");
-    expect(line?.label).toContain("/verbose");
   });
 
   it("never leaks internal vocabulary into chip or settled-line labels", () => {

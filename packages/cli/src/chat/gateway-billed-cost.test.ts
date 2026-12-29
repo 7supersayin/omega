@@ -20,6 +20,7 @@ import {
   GATEWAY_STREAM_METADATA_FIELD,
   gatewayCostRecordingFetch,
   gatewayTurnCost,
+  mergeGatewayRunTallies,
   parseGatewayCost,
   parseGatewayStreamCost,
   withGatewayRunBilling
@@ -103,6 +104,27 @@ describe("the gateway's per-run tally of x-agentcc-cost", () => {
     expect(gatewayTurnCost({ inputTokens: 1 })).toEqual({ unpricedReason: GATEWAY_NO_COST_REASON });
     const none = await withGatewayRunBilling(async () => ({ usage: { inputTokens: 1 } }));
     expect(gatewayTurnCost(none.usage)).toEqual({ unpricedReason: GATEWAY_NO_COST_REASON });
+  });
+
+  it("prices a recovered turn's merged usage at the calls of every pass, including a failed one", async () => {
+    const fetchStub = gatewayCostRecordingFetch((async () => new Response("{}", { headers: { [GATEWAY_COST_HEADER]: "0.100000" } })) as unknown as typeof fetch);
+    // The first pass answered one call, then failed; the continuation answered two.
+    const failure = await withGatewayRunBilling(async () => {
+      await fetchStub("http://127.0.0.1:1/");
+      throw new Error("stream cut");
+    }).catch((error: unknown) => error);
+    const failedPassUsage = { inputTokens: 1 };
+    mergeGatewayRunTallies(failedPassUsage, new Error("wrapped", { cause: failure }));
+    const continuation = await withGatewayRunBilling(async () => {
+      await fetchStub("http://127.0.0.1:1/");
+      await fetchStub("http://127.0.0.1:1/");
+      return { usage: { inputTokens: 2 } };
+    });
+    const merged = { inputTokens: 3 };
+    mergeGatewayRunTallies(merged, failedPassUsage, continuation.usage);
+    const cost = gatewayTurnCost(merged);
+    expect("usd" in cost ? cost.usd : undefined).toBeCloseTo(0.3, 10);
+    expect(gatewayTurnCost({ inputTokens: 3 })).toEqual({ unpricedReason: GATEWAY_NO_COST_REASON });
   });
 
   it("keeps a run's calls in that run: a nested run counts its own, and a call outside every run counts in none", async () => {
@@ -229,6 +251,29 @@ describe("createGatewayChatProvider — the --backend gateway provider declares 
       modalities: ["text"]
     })).rejects.toThrow(/503/);
     expect(calls).toBe(1);
+  });
+
+  it("asks an account whose plan is used up once; a rate limit is still asked again", async () => {
+    const asked = async (error: { type: string; message: string }, headers: Record<string, string>, options: { maxRetries?: number }, env: Record<string, string> = {}) => {
+      let calls = 0;
+      const provider = createGatewayChatProvider(
+        { OMEGA_MODEL_BASE_URL: "http://127.0.0.1:1/v1", OMEGA_MODEL: "gemini-3.5-flash", ...env } as NodeJS.ProcessEnv,
+        undefined,
+        { ...options, fetch: (async () => {
+          calls += 1;
+          return Response.json({ error }, { status: 429, headers });
+        }) as typeof fetch }
+      );
+      await expect(provider.generate({ messages: [{ role: "user", content: "hi" }] } as never)).rejects.toThrow(error.message);
+      return calls;
+    };
+    const plan = { type: "usage_limit_reached", message: "The usage limit has been reached" };
+    expect(await asked(plan, {}, {})).toBe(1);
+    expect(await asked(plan, {}, { maxRetries: 1 })).toBe(1);
+    expect(await asked(plan, {}, {}, { OMEGA_ANTHROPIC_NATIVE: "1" })).toBe(1);
+    const rate = { type: "rate_limit_exceeded", message: "Rate limit reached for requests" };
+    expect(await asked(rate, { "retry-after": "0" }, { maxRetries: 1 })).toBe(2);
+    expect(await asked(rate, { "retry-after": "0" }, {}, { OMEGA_MODEL_RETRY: "off" })).toBe(1);
   });
 });
 

@@ -10,3 +10,14 @@ export function markDecidedHere(ids: readonly string[]): void { for (const id of
 export function unmarkDecidedHere(ids: readonly string[]): void { for (const id of ids) here.delete(id); }
 
 export function decidedHere(id: string): boolean { return here.has(id); }
+
+const listeners = new Set<(runId: string) => void>();
+
+/** The server took an answer that this window gave to a question of this run. */
+export function saidAnswered(runId: string): void { for (const listener of listeners) listener(runId); }
+
+/** Calls `listener` after each such answer, until the function it gives back is called. */
+export function onAnswered(listener: (runId: string) => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}

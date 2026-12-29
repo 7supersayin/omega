@@ -4,7 +4,7 @@
 
 This page lists what you can import: the runtime (value) exports of `@omega/sdk`, and every subpath that `@omega/core` exports. Summaries are quoted from the source. For an SDK export, the summary is the first sentence of the doc comment above its declaration, and **Declared at** cites that line. A dash means the declaration has no doc comment yet.
 
-The SDK and core libraries are published as `@future-agi/omega-sdk` (version `1.9.0`) and `@future-agi/omega-core` (version `1.9.0`). Install them in your project to import them by package name. The checkout-based examples can instead import a built file by path, such as `packages/sdk/dist/index.js`.
+The SDK and core libraries are published as `@future-agi/omega-sdk` (version `1.16.0`) and `@future-agi/omega-core` (version `1.16.0`). Install them in your project to import them by package name. The checkout-based examples can instead import a built file by path, such as `packages/sdk/dist/index.js`.
 
 To import `@omega/sdk` by package name from a built checkout in your own project, [link the SDK package](../how-to/deploy/add-dataset-rows-in-bulk.md#install-the-typescript-sdk).
 
@@ -25,8 +25,8 @@ The result names `protocol: "studio-datasets/1"` and `dataset`. `added` and `bat
 | `Client` | class | A LangGraph-style constructor over one existing connect client; construction sends no request. | `./remote/index.js` | `packages/sdk/src/remote/client.ts:43` |
 | `DeploymentClient` | class | An HTTP client for creating and managing project deployments through an `omega-deploy/1` control plane. | `./deployments.js` | `packages/agent-server/src/deploy/client.ts:902` |
 | `DeploymentClientError` | class | An error carrying a deployment-client failure code and optional control-plane refusal details. | `./deployments.js` | `packages/agent-server/src/deploy/client.ts:855` |
-| `FleetClient` | class | Ubiquitous client for Omega Fleet across Console (/os/*), Workspace (/workspace/*), and Core Agent Server (/studio/v1/*). | `./fleet.js` | `packages/sdk/src/fleet.ts:725` |
-| `FleetClientError` | class | Typed error thrown by FleetClient on HTTP, transport, validation, or stream errors. | `./fleet.js` | `packages/sdk/src/fleet.ts:559` |
+| `FleetClient` | class | Ubiquitous client for Omega Fleet across Console (/os/*), Workspace (/workspace/*), and Core Agent Server (/studio/v1/*). | `./fleet.js` | `packages/sdk/src/fleet.ts:962` |
+| `FleetClientError` | class | Typed error thrown by FleetClient on HTTP, transport, validation, or stream errors. | `./fleet.js` | `packages/sdk/src/fleet.ts:573` |
 | `HarnessSdkError` | class | A typed SDK error. The `HarnessSdkErrorCode` is stable for programmatic handling; `details` carries structured context (never secrets). | `@omega/core/harness-os-sdk` | `packages/core/src/harness-os/sdk/errors.ts:67` |
 | `RealtimeRoomError` | class | Error thrown by every guard; carries a stable `RealtimeRoomErrorCode`. | `@omega/core/harness-os-realtime-rooms` | `packages/core/src/harness-os/realtime/errors.ts:56` |
 | `RemoteAgentError` | class | A request to a deployed agent that did not succeed: the server's refusal, a network failure, or an answer the client cannot use. | `./remote/index.js` | `packages/sdk/src/remote/errors.ts:8` |
@@ -36,12 +36,12 @@ The result names `protocol: "studio-datasets/1"` and `dataset`. `added` and `bat
 | `asTool` | function | Wraps a deployed agent as a tool in core's shape, so one agent can call another agent's deployment like a local tool. | `./remote/index.js` | `packages/sdk/src/remote/as-tool.ts:63` |
 | `connect` | function | Creates a client for a deployed Omega agent (an `omega serve` agent server) at `url` with its bearer token, without sending a request. | `./remote/index.js` | `packages/sdk/src/remote/client.ts:211` |
 | `compilePrompt` | function | Fills the `{{variables}}` of a version's template. | `./remote/index.js` | `packages/sdk/src/remote/prompts.ts:170` |
-| `createFleetClient` | function | Factory helper for creating a FleetClient. | `./fleet.js` | `packages/sdk/src/fleet.ts:2044` |
+| `createFleetClient` | function | Factory helper for creating a FleetClient. | `./fleet.js` | `packages/sdk/src/fleet.ts:2439` |
 | `createOmega` | function | Create an Omega app: a registry of agents, model providers and tools over one runtime. | `@omega/core/framework` | `packages/core/src/framework.ts:2894` |
 | `createRunStreamStore` | function | Creates a run stream store over `client`; nothing is sent until `submit` or `join`. | `./remote/index.js` | `packages/sdk/src/remote/stream-store.ts:222` |
 | `defineHarness` | function | Validate a harness config and return a not-yet-started definition. | `@omega/core/harness-os-sdk` | `packages/core/src/harness-os/sdk/define-harness.ts:75` |
 | `evaluate` | function | Runs `target` on each example and scores each output with `evaluators`, up to `concurrency` examples at once. | `./evaluate.js` | `packages/sdk/src/evaluate.ts:233` |
-| `isFleetClientError` | function | Type guard for FleetClientError, optionally narrowing by error code. | `./fleet.js` | `packages/sdk/src/fleet.ts:582` |
+| `isFleetClientError` | function | Type guard for FleetClientError, optionally narrowing by error code. | `./fleet.js` | `packages/sdk/src/fleet.ts:602` |
 | `isHarnessSdkError` | function | Type guard: is `value` a `HarnessSdkError` (optionally of a specific code)? | `@omega/core/harness-os-sdk` | `packages/core/src/harness-os/sdk/errors.ts:107` |
 | `isRealtimeRoomError` | function | Type guard for `RealtimeRoomError`. | `@omega/core/harness-os-realtime-rooms` | `packages/core/src/harness-os/realtime/errors.ts:97` |
 | `isRemoteAgentError` | function | Whether `value` is a RemoteAgentError, and, when `code` is given, one with that code. | `./remote/index.js` | `packages/sdk/src/remote/errors.ts:83` |
@@ -71,14 +71,14 @@ The result names `protocol: "studio-datasets/1"` and `dataset`. `added` and `bat
 
 | Import path | Summary | Source | Values |
 | --- | --- | --- | --- |
-| `@omega/core` | The package root. | `packages/core/src/index.ts` | 6718 |
+| `@omega/core` | The package root. | `packages/core/src/index.ts` | 6831 |
 | `@omega/core/agent-contract` | No module comment. Values include `OMEGA_AGENT_CONTRACT_POLICIES`, `assertAgentContractPolicy`, `assertAgentContractReady`, `createAgentContract`, `createAgentContractVersion` and 10 more. | `packages/core/src/agent-contract.ts` | 15 |
 | `@omega/core/schema` | JSON Schemas and runtime validators for Omega's portable documents: the agent spec, the Agent Interaction Protocol documents, and the runtime-adapter documents. | `packages/core/src/schema.ts` | 15 |
 | `@omega/core/schema-versioning` | Schema versions for Omega's portable artifacts, and migration plans for artifacts written against an older, newer or missing version. | `packages/core/src/schema-versioning.ts` | 15 |
 | `@omega/core/sdk-bindings` | No module comment. Values include `OMEGA_SDK_BINDING_LANGUAGES`, `createOmegaSdkBindingPlan`, `formatOmegaSdkBindingPlan`, `listOmegaSdkBindingLanguages`, `renderOmegaSdkBindingFiles`. | `packages/core/src/sdk-bindings.ts` | 5 |
 | `@omega/core/sdk-codegen` | No module comment. Values include `createOmegaSdkClientConformanceFixtures`, `createOmegaSdkCodegenPlan`, `createOmegaSdkConformanceReport`, `createOmegaSdkEnumDescriptors`, `createOmegaSdkModelDescriptors` and 9 more. | `packages/core/src/sdk-codegen.ts` | 14 |
 | `@omega/core/prompts` | No module comment. Values include `FilePromptRegistry`, `InMemoryPromptRegistry`, `applyPromptVersionToAgentSpec`, `createPromptVersion`, `createPromptVersionFromAgentSpec` and 5 more. | `packages/core/src/prompts.ts` | 10 |
-| `@omega/core/contexts` | No module comment. Values include `ASSEMBLY_ONLY_KEYS`, `FileContextRepairPolicyStore`, `FileContextVersionRegistry`, `FileContextVersionRepairPolicyApplicationStore`, `InMemoryContextRepairPolicyStore` and 72 more. | `packages/core/src/contexts.ts` | 77 |
+| `@omega/core/contexts` | No module comment. Values include `ASSEMBLY_ONLY_KEYS`, `FileContextRepairPolicyStore`, `FileContextVersionRegistry`, `FileContextVersionRepairPolicyApplicationStore`, `InMemoryContextRepairPolicyStore` and 73 more. | `packages/core/src/contexts.ts` | 78 |
 | `@omega/core/releases` | Agent releases: a fingerprinted record of one agent version, judged ready or not ready to ship to an environment. | `packages/core/src/releases.ts` | 117 |
 | `@omega/core/online-evals` | Online evaluation of a released agent: turn production runs and eval results into observations, then judge a release against a window of them. | `packages/core/src/online-evals.ts` | 5 |
 | `@omega/core/online-eval-worker` | A scheduled worker that re-judges releases against their online observations and, when allowed, promotes the ones that pass. | `packages/core/src/online-eval-worker.ts` | 8 |
@@ -120,16 +120,16 @@ The result names `protocol: "studio-datasets/1"` and `dataset`. `added` and `bat
 | `@omega/core/harness-os-memory-mgmt` | Memory management (Phase 4D.1 consolidation/rest cycles, 4D.5 export/backup, 4D.6 retention policy). | `packages/core/src/harness-os-memory-mgmt.ts` | 22 |
 | `@omega/core/harness-os-artifact-fs` | Re-exports `packages/core/src/harness-os/artifact/index.ts`. | `packages/core/src/harness-os-artifact-fs.ts` | 5 |
 | `@omega/core/harness-os-deck` | Re-exports `packages/core/src/harness-os/deliverables/deck/index.ts`. | `packages/core/src/harness-os-deck.ts` | 22 |
-| `@omega/core/harness-os-deliverables` | Re-exports `packages/core/src/harness-os/deliverables/index.ts`. | `packages/core/src/harness-os-deliverables.ts` | 42 |
+| `@omega/core/harness-os-deliverables` | Re-exports `packages/core/src/harness-os/deliverables/index.ts`. | `packages/core/src/harness-os-deliverables.ts` | 43 |
 | `@omega/core/harness-os-sandbox` | Re-exports `packages/core/src/harness-os/sandbox/index.ts`. | `packages/core/src/harness-os-sandbox.ts` | 38 |
 | `@omega/core/harness-os-sandbox-docker` | Re-exports `packages/core/src/harness-os/sandbox-docker/index.ts`. | `packages/core/src/harness-os-sandbox-docker.ts` | 33 |
 | `@omega/core/harness-os-sandbox-conformance` | Sandbox provider CONFORMANCE suite (Phase 6B.1/6D). | `packages/core/src/harness-os-sandbox-conformance.ts` | 6 |
 | `@omega/core/harness-os-sandbox-secrets` | Sandbox SECRET BROKER (Phase 6B.3). Re-export shim: the implementation lives under `./harness-os/sandbox-secrets/` (broker, types). | `packages/core/src/harness-os-sandbox-secrets.ts` | 3 |
 | `@omega/core/harness-os-forge` | Forge — GitHub connect + self-improve + PR seam (Pillar 3, P7). | `packages/core/src/harness-os-forge.ts` | 5 |
-| `@omega/core/harness-os-managed-sandbox` | Managed SANDBOX runtime (Phase 6C). Re-export shim: the implementation lives under `./harness-os/managed-sandbox/` (registry, lifecycle, snapshot, metering). | `packages/core/src/harness-os-managed-sandbox.ts` | 48 |
+| `@omega/core/harness-os-managed-sandbox` | Managed SANDBOX runtime (Phase 6C). Re-export shim: the implementation lives under `./harness-os/managed-sandbox/` (registry, lifecycle, snapshot, metering). | `packages/core/src/harness-os-managed-sandbox.ts` | 49 |
 | `@omega/core/harness-os-society-scheduler` | Compatibility shim. The society mesh + scheduler module was decomposed into `./harness-os/society/`; this file preserves the original public import path. | `packages/core/src/harness-os-society-scheduler.ts` | 34 |
 | `@omega/core/harness-os-realtime-rooms` | Compatibility shim. The realtime room provider module was decomposed into `./harness-os/realtime/`; this file preserves the original public import path. | `packages/core/src/harness-os-realtime-rooms.ts` | 33 |
-| `@omega/core/harness-os-runtime` | Omega Agent Harness OS - runtime composition root (stable public import path). | `packages/core/src/harness-os-runtime.ts` | 53 |
+| `@omega/core/harness-os-runtime` | Omega Agent Harness OS - runtime composition root (stable public import path). | `packages/core/src/harness-os-runtime.ts` | 55 |
 | `@omega/core/harness-os-sdk` | Omega Agent Harness OS - SDK (stable public import path). | `packages/core/src/harness-os-sdk.ts` | 18 |
 | `@omega/core/harness-os-managed-agents` | Managed Deployable Agents (Phase 11) — stable public import path. | `packages/core/src/harness-os-managed-agents.ts` | 137 |
 | `@omega/core/harness-os-model-planner` | Model-Driven Planner (Phase 11, executor lane) — stable public import path. | `packages/core/src/harness-os-model-planner.ts` | 9 |

@@ -11,10 +11,13 @@ import {
 } from "@omega/core";
 import {
   runDelegatedWorkWorkerPoolJobs,
+  warnOfWorkersNotRun,
   type DelegatedWorkLaneExecutor,
   type DelegatedWorkWorkerPoolJob
 } from "./delegated-work-lane-runner.js";
 import { withDelegatedWorkArtifactStore } from "./delegated-work-artifact-store.js";
+import { idRefusal } from "./cli-arg-forwarding.js";
+import { setAsideRefusedWorkers } from "./delegated-work-refused-worker.js";
 import type { DelegatedWorkDispatchLearnedPolicy } from "./delegated-work-routing-policy.js";
 
 interface DelegatedWorkWorkerPoolServerAuth {
@@ -140,7 +143,7 @@ export interface DelegatedWorkWorkerPoolCommandDeps {
   readonly executeDelegatedWorkLaneJob: (job: {
     readonly runArgs: readonly string[];
     readonly executor: DelegatedWorkLaneExecutor;
-  }) => Promise<number>;
+  }, onDeliveryFailed: (failure: { readonly stops: boolean; readonly lasts: boolean; readonly delivered: boolean }) => void) => Promise<number>;
 }
 
 export async function delegatedWorkWorkerPoolCommand(
@@ -198,7 +201,9 @@ export async function delegatedWorkWorkerPoolCommand(
   const initialSnapshot = serverUrl !== undefined && auth !== undefined
     ? await getRemoteAgentMailboxSnapshot(serverUrl, auth, sessionId)
     : await new FileAgentMailboxStore(delegatedWorkWorkerPoolMailboxStorePath(args, config)).snapshot(sessionId);
-  const initialWorkers = delegatedWorkWorkerPoolWorkers(args, config, initialSnapshot);
+  const namedWorkers = delegatedWorkWorkerPoolWorkers(args, config, initialSnapshot);
+  const refusedWorkers = namedWorkers.filter((worker) => idRefusal(worker.workerId) !== undefined);
+  const initialWorkers = namedWorkers.filter((worker) => !refusedWorkers.includes(worker));
   const learnedWorkerPoolPolicy = await delegatedWorkWorkerPoolLearnedPolicyFromArgs(
     args,
     delegatedWorkStorePath,
@@ -215,12 +220,12 @@ export async function delegatedWorkWorkerPoolCommand(
   const learnedWorkers = learnedWorkerPoolPolicy !== undefined
     ? delegatedWorkWorkerPoolApplyLearnedPolicy(initialWorkers, learnedWorkerPoolPolicy, directWorkerAdapterRoutes, cleanCliJson)
     : initialWorkers;
-  const workers = await delegatedWorkWorkerPoolResolveRuntimeAdmissions(
+  const workers = [...refusedWorkers, ...await delegatedWorkWorkerPoolResolveRuntimeAdmissions(
     args,
     config,
     learnedWorkers,
     serverUrl !== undefined && auth !== undefined ? { serverUrl, auth } : undefined
-  );
+  )];
   if (workers.length === 0) {
     throw new Error("Delegated-work worker pool requires at least one --worker or one claimable delivery in the session.");
   }
@@ -240,13 +245,26 @@ export async function delegatedWorkWorkerPoolCommand(
       .filter((delivery) => delivery.message.to.id === worker.workerId && (delivery.status === "queued" || delivery.status === "claimed"))
       .map((delivery) => delivery.id);
     supervisedDeliveryIdsByWorker.set(worker.workerId, new Set(deliveryIds));
-    activeDeliveryIdsByWorker.set(worker.workerId, deliveryIds);
+    // The messages of a refused worker are set aside below, so a retry has none of them to send again.
+    activeDeliveryIdsByWorker.set(worker.workerId, refusedWorkers.includes(worker) ? [] : deliveryIds);
   }
+  await setAsideRefusedWorkers(
+    "worker-pool",
+    serverUrl !== undefined && auth !== undefined
+      ? { kind: "server", serverUrl, auth }
+      : { kind: "file", mailboxStorePath: delegatedWorkWorkerPoolMailboxStorePath(args, config) },
+    refusedWorkers.map(({ workerId }) => ({
+      workerId,
+      refusal: idRefusal(workerId)!,
+      deliveries: initialSnapshot.deliveries.filter((delivery) => delivery.message.to.id === workerId && delivery.status === "queued")
+    }))
+  );
   const retryDeliveryIds: string[] = [];
-  const workerRuns: JsonObject[] = [];
+  const workerRuns: JsonObject[] = [], lastingFailures = new Set<string>(), failedWorkers = new Set<string>();
   let activeWorkers = workers;
   for (let attempt = 1; activeWorkers.length > 0 && attempt <= maxRetries + 1; attempt += 1) {
     const jobs = activeWorkers.map((worker) => {
+      const refusal = idRefusal(worker.workerId);
       const activeDeliveryIds = activeDeliveryIdsByWorker.get(worker.workerId) ?? [];
       const laneWorker = cleanCliJson({
         ...worker,
@@ -255,7 +273,8 @@ export async function delegatedWorkWorkerPoolCommand(
       return cleanCliJson({
         workerId: worker.workerId,
         attempt,
-        runArgs: nativeCodeWorker
+        refusal,
+        runArgs: refusal !== undefined ? [] : nativeCodeWorker
           ? delegatedWorkWorkerPoolNativeCodeWorkerMailboxArgs(args, config, laneWorker, sessionId)
           : delegatedWorkWorkerPoolMailboxArgs(args, config, laneWorker, sessionId, serverUrl),
         executor: nativeCodeWorker ? "native_code_worker" : "delegated_work_mailbox",
@@ -273,7 +292,9 @@ export async function delegatedWorkWorkerPoolCommand(
       continueOnFailure,
       executeJob: executeDelegatedWorkLaneJob
     });
-    workerRuns.push(...runResult.workerRuns);
+    workerRuns.push(...runResult.workerRuns); for (const workerId of runResult.lastingFailures) lastingFailures.add(workerId);
+    for (const job of jobs) failedWorkers.delete(job.workerId); // a worker counts by its last run
+    for (const workerId of runResult.failedWorkers) failedWorkers.add(workerId);
     if (!runResult.failure || attempt > maxRetries) {
       break;
     }
@@ -316,9 +337,9 @@ export async function delegatedWorkWorkerPoolCommand(
   const finalRunByWorker = new Map<string, JsonObject>();
   for (const workerRun of workerRuns) {
     const workerId = typeof workerRun.workerId === "string" ? workerRun.workerId : "agent:worker";
-    finalRunByWorker.set(workerId, workerRun);
+    finalRunByWorker.set(workerId, workerRun.exitCode === 0 && lastingFailures.has(workerId) ? { ...workerRun, exitCode: 1 } : workerRun);
   }
-  const failure = [...finalRunByWorker.values()].some((workerRun) => typeof workerRun.exitCode === "number" && workerRun.exitCode !== 0);
+  if (failedWorkers.size === 0) warnOfWorkersNotRun("worker-pool", workers.map((worker) => worker.workerId), finalRunByWorker);
   const endedAt = new Date().toISOString();
   const finalSnapshot = serverUrl !== undefined && auth !== undefined
     ? await getRemoteAgentMailboxSnapshot(serverUrl, auth, sessionId)
@@ -475,7 +496,7 @@ export async function delegatedWorkWorkerPoolCommand(
   } else {
     process.stdout.write(`Worker supervisor pool: ${poolRecord.id} ${receipt.status}; processed ${receipt.metrics.processed}/${receipt.metrics.dispatched} deliveries across ${receipt.metrics.workers} workers.\n`);
   }
-  return failure || receipt.status === "blocked" ? 1 : 0;
+  return failedWorkers.size > 0 || receipt.status === "blocked" ? 1 : 0;
 }
 
 function delegatedWorkWorkerPoolDirectAdapterRoutes(

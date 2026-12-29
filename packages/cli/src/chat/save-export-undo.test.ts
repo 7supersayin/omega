@@ -48,9 +48,9 @@ describe("/save and /export refuse silent overwrite and support /undo after --fo
       recordFileUndo
     });
     const editCmds = createEditHistorySlashCommands({
+      workspaceRoot: root,
       io: cap.io,
       json: false,
-      sandbox,
       undoStack,
       redoStack
     });
@@ -115,9 +115,9 @@ describe("/save and /export refuse silent overwrite and support /undo after --fo
       afterResume: async () => {}
     });
     const editCmds = createEditHistorySlashCommands({
+      workspaceRoot: root,
       io: cap.io,
       json: false,
-      sandbox,
       undoStack,
       redoStack
     });

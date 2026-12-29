@@ -1,8 +1,9 @@
-import { chmod, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { connectHomeDir } from "../connect/store.js";
+import { renameWithRetry } from "@omega/core";
 import { RedactedSecret } from "../connect/redacted-secret.js";
 
 /**
@@ -92,8 +93,8 @@ export class OmegaAccountStore {
 
   /** Persist a session atomically (temp 0600 → rename) inside a 0700 dir, replacing any previous one. */
   async save(session: AccountSession): Promise<void> {
-    await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
-    await chmod(this.dir, DIR_MODE).catch(() => undefined);
+    const made = await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
+    if (mayClose(this.dir, made)) await chmod(this.dir, DIR_MODE).catch(() => undefined);
     // A name no other save shares, even in this process: overlapping saves must not open, replace or remove each other's temp file.
     const tmp = `${this.file}.tmp-${process.pid.toString(36)}-${randomUUID()}`;
     try {
@@ -103,7 +104,7 @@ export class OmegaAccountStore {
       } finally {
         await handle.close();
       }
-      await rename(tmp, this.file);
+      await renameWithRetry(tmp, this.file);
     } catch (error) {
       await unlink(tmp).catch(() => undefined); // never leave a token on disk under a temp name
       throw error;
@@ -239,3 +240,4 @@ import { credentialOriginUrl, environmentCredential } from "../store-environment
 
 // Imported last (imports are hoisted).
 import { ownField } from "../own-fields.js";
+import { mayClose } from "../chat/omega-dir.js";

@@ -13,6 +13,8 @@
  * omitting it preserves the line-only contract for existing document adapters.
  */
 
+import { secretAround } from "./runtime-tool-result-screen.js";
+
 /** Ceiling on returned characters. A caller may ask for less; nothing may ask for more. */
 export const FILE_READ_HARD_CHAR_CAP = 120_000;
 /** Lines returned when the caller does not say. Matches the field's 2,000-line convention. */
@@ -124,10 +126,12 @@ export function windowFileContent(content: string, request: FileReadWindowReques
       break;
     }
     if (used + cost > budget) {
+      // Half a key is no key for the screen that looks for one: it stands whole in the next window.
+      const end = secretAround(rendered, budget)?.start || budget;
       if (characterPaging) {
-        const nextCharOffset = charOffset + budget;
+        const nextCharOffset = charOffset + end;
         return {
-          text: rendered.slice(0, budget), startLine, endLine: startLine, totalLines,
+          text: rendered.slice(0, end), startLine, endLine: startLine, totalLines,
           truncated: true, nextOffset: startLine, nextCharOffset,
           notice: `Line ${startLine} continues beyond the ${budget}-character window. ` +
             `Use file_read with offset=${startLine} and charOffset=${nextCharOffset} to continue; keep lineNumbers unchanged.`
@@ -135,7 +139,7 @@ export function windowFileContent(content: string, request: FileReadWindowReques
       }
       // A single line larger than the entire budget: hand back a prefix AND the exact shell command
       // that retrieves the rest, so "the tool cannot show me this" is never a dead end.
-      const slice = rendered.slice(0, budget);
+      const slice = rendered.slice(0, end);
       const target = request.path === undefined ? "<file>" : request.path;
       return {
         text: slice,
@@ -147,7 +151,7 @@ export function windowFileContent(content: string, request: FileReadWindowReques
         notice:
           `Line ${startLine} is ${rendered.length} characters — larger than the ${budget}-character window, so it was cut. ` +
           (request.oversizedLineHint ??
-            `For the remainder run: shell { command: "sed -n '${startLine}p' '${target}' | cut -c${budget + 1}-${rendered.length}" }`)
+            `For the remainder run: shell { command: "sed -n '${startLine}p' '${target}' | cut -c${end + 1}-${rendered.length}" }`)
       };
     }
     collected.push(rendered);

@@ -97,6 +97,8 @@ export interface HubEntryResult {
   readonly id: string;
   readonly manifest: HubManifest | null;
   readonly findings: HubFinding[];
+  /** What a reader should look at, such as code that no other file names. It refuses nothing. */
+  readonly warnings?: readonly HubFinding[];
   readonly imports: string[];
 }
 
@@ -106,6 +108,8 @@ export interface HubValidateOptions {
   readonly hubDir?: string;
   readonly where?: string;
   readonly words?: readonly (readonly [string, RegExp])[];
+  /** The entry is published already, so the rules that are only for new versions are left out. A name that begins with a dot is refused all the same. */
+  readonly published?: boolean;
 }
 
 export interface HubCatalogFile {

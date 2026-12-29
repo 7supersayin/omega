@@ -1,4 +1,5 @@
 import type { RuntimeToolCallBudget } from "@omega/core";
+import { teamClock } from "./person-wait.js";
 
 /** A zero-size claim inspects the captured admission view without spending or replenishing it. */
 export function elasticToolCallAllowanceAvailable(budget: RuntimeToolCallBudget | undefined): boolean {
@@ -9,32 +10,58 @@ export function elasticToolCallAllowanceAvailable(budget: RuntimeToolCallBudget 
   } catch { return false; }
 }
 
+/**
+ * How long an elastic team works when its caller names no time, as every one of a chat does. Work, not waiting: two minutes
+ * cut a team of many off in the middle. A helper that goes round in a circle is ended by its own watch, long before this.
+ */
+export const ELASTIC_TEAM_DEADLINE_MS = 60 * 60_000;
+
 /** One deadline/caller boundary for the complete fork-join execution, including awaited stages. */
 export function createElasticExecutionBound(caller: AbortSignal | undefined, durationMs: number, label = "elastic society") {
   if (!Number.isFinite(durationMs) || durationMs < 0) throw new RangeError("Elastic deadline must be a finite non-negative duration.");
   const controller = new AbortController();
   const startedAt = Date.now();
-  const deadlineAt = startedAt + durationMs;
-  let reason: "deadline" | "aborted" | "tool_budget_exhausted" | "spend_budget" | undefined;
-  /** `detail` names the session budget a `spend_budget` stop reached (`session token budget`). */
+  // It stands still while everybody who works in it waits for a person (person-wait.ts).
+  const clock = teamClock();
+  let reason: "deadline" | "aborted" | "tool_budget_exhausted" | "spend_budget" | "provider_refusal" | "members_unable" | undefined;
+  /** `detail` names the session budget a `spend_budget` stop reached (`session token budget`), or what a
+   *  `provider_refusal` or `members_unable` stop found. */
   const stop = (next: NonNullable<typeof reason>, detail?: string) => {
     if (reason !== undefined) return;
     reason = next;
     controller.abort(new Error(`${label} ${next === "deadline" ? "stopped at its wall-clock deadline"
       : next === "tool_budget_exhausted" ? "stopped because no delegated tool-call allowance remains"
+      : next === "provider_refusal" || next === "members_unable" ? `stopped: ${detail ?? (next === "provider_refusal" ? "the provider refused the content" : "no member could do its part")}`
       : next === "spend_budget" ? `stopped at the ${detail ?? "session budget"}` : "aborted by the caller"}`));
   };
   const onCallerAbort = () => stop("aborted");
   caller?.addEventListener("abort", onCallerAbort, { once: true });
   if (caller?.aborted) onCallerAbort();
+  const pausesForModel = durationMs >= 5 * 60_000;
+  const stoodMs = () => (pausesForModel ? clock.stoodMs() : (clock.wallStoodMs?.() ?? clock.stoodMs()));
   if (durationMs === 0) stop("deadline");
-  const timer = setTimeout(() => stop("deadline"), Math.min(durationMs, 2_147_483_647));
+  if (pausesForModel) clock.after(durationMs, () => stop("deadline"));
+  else (clock.afterWall ?? clock.after).call(clock, durationMs, () => stop("deadline"));
+  let progressExtensionMs = 0;
+  const timeLeftMs = () => startedAt + durationMs + progressExtensionMs + stoodMs() - Date.now();
   const check = () => {
-    if (Date.now() >= deadlineAt) stop("deadline");
+    if (timeLeftMs() <= 0) stop("deadline");
     controller.signal.throwIfAborted();
   };
+  const noteProgress = (grantMs = Math.min(durationMs, 30 * 60_000)) => {
+    if (reason !== undefined || clock.isCountingEverything?.() === true || grantMs <= 0) return;
+    const left = timeLeftMs();
+    if (left < grantMs) {
+      progressExtensionMs += grantMs - left;
+      clock.extend?.(grantMs);
+    }
+  };
   return {
-    startedAt, deadlineAt, signal: controller.signal, stop, check,
+    startedAt, signal: controller.signal, stop, check, timeLeftMs, noteProgress,
+    /** Runs `work` on the bound's clock: the questions asked in it, and the teams started in it, belong to it. */
+    within: <T>(work: () => T): T => clock.run(work),
+    /** How long the bound stood still so far. */
+    stoodMs,
     reason: () => reason,
     async run<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
       check();
@@ -49,7 +76,7 @@ export function createElasticExecutionBound(caller: AbortSignal | undefined, dur
         );
       });
     },
-    dispose() { clearTimeout(timer); caller?.removeEventListener("abort", onCallerAbort); },
+    dispose() { clock.stop(); caller?.removeEventListener("abort", onCallerAbort); },
   };
 }
 

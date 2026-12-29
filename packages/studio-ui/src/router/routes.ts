@@ -7,10 +7,12 @@
 //   #/runs?project=&status=                       the Runs page (runs/RunsSheet.tsx RunsScreen): every run, or one project's
 //                                                 (`none`: runs with no project, `deleted`: runs whose project was deleted)
 //   #/e/<entry>?run=&step=&node=&tab=&xray=       an entry's graph (a stateless run, or none yet)
+//   ...&node=<node>&pass=<n>                      one run of a node that ran more than once, in a graph without a step strip
 //   #/t/<thread>?run=&step=&node=&tab=&xray=      a thread and the run selected on it
 //   ...&view=graph                                an agent entry's graph instead of its chat (chat/)
 //   ...&view=transcript                           a bridge entry's run as a read-only conversation (chat/BridgeChatScreen.tsx)
 //   ...&subagent=<session>                        the run's Subagents drawer, open at that session (subagentDeepLink)
+//   ...&focus=<node>&item=<node>,<n>,...          a step's own graph, and which of its runs is shown: item 2 of a list is 2
 //
 // The 10x spec's paths (STUDIO-10X §5.1) open the same screens and are accepted as links, from docs or from Future
 // AGI: `#/a/<agent>` is an entry, `#/a/<agent>/c/<conversation>` a thread (the thread names its own entry). Links the
@@ -47,14 +49,20 @@ export interface RouteSelection {
   readonly xray: number;
   /** The step's number in the strip (1-based); undefined for the latest. */
   readonly step?: number | undefined;
+  /** Which run of the selected node (1 for its first), where no step of the strip shows it: a graph that ran in its own process has none. */
+  readonly pass?: number | undefined;
   readonly nodeId?: string | undefined;
   /** The workflow/map whose child graph is shown, independent of the selected node. */
   readonly focusId?: string | undefined;
+  /** Which run of a repeated step is shown, by the step's node id: an item of a map, or a call of a bridged graph (0 is the first). Absent: the last one. */
+  readonly items?: Readonly<Record<string, number>> | undefined;
   readonly tab?: PanelTab | undefined;
   /** An agent graph, a bridge transcript, or a read-only run trace. */
   readonly view?: "graph" | "transcript" | "trace" | undefined;
   /** Two checkpoints compared side by side (`cmp=<run>,<checkpoint>,<run>,<checkpoint>`, each part encoded), or the left one alone (`cmp=<run>,<checkpoint>,,`). */
   readonly compare?: CompareLink | undefined;
+  /** The waiting question whose card is open, of several in one run (`ask=<interrupt id>`): a row of the waiting list opens its own. */
+  readonly ask?: string | undefined;
   /** A subagent of the selected run (its session id or row id): the Subagents drawer opens at it (`subagent=<id>`). */
   readonly subagent?: string | undefined;
   /** The page that opened this run from an ask_agent call (`from=<hash>`): an asked run's page leads back to it. */
@@ -66,13 +74,21 @@ export type ThreadRoute = { readonly kind: "thread"; readonly threadId: string }
 /** The tracing projects page, and one tracing project's page. */
 export type ProjectsRoute = { readonly kind: "projects" };
 export type ProjectRoute = { readonly kind: "project"; readonly projectId: string };
+/** The runs that ended with an error, as Monitor counts them. */
+export const RUN_ERRORS = "failed,interrupted";
 /** The run statuses the Runs page filters by. */
-export const RUN_STATUSES: readonly string[] = ["running", "waiting", "succeeded", "failed", "cancelled"];
+export const RUN_STATUSES: readonly string[] = ["running", "waiting", "succeeded", "failed", "cancelled", "interrupted", RUN_ERRORS, "queued", "paused"];
+/** How far back the Runs page's `started` reaches, in ms. */
+export const RUNS_STARTED: Readonly<Record<string, number>> = { "1h": 3_600_000, "24h": 86_400_000, "7d": 7 * 86_400_000, "30d": 30 * 86_400_000 };
+const RUNS_FILTERS = ["project", "status", "started", "since", "until", "entry", "model", "feedbackKey", "feedbackValue"] as const;
+/** What the Runs page is filtered by, each part as text; empty: not filtered. */
+export type RunsFilter = Readonly<Record<(typeof RUNS_FILTERS)[number], string>>;
 /**
  * The Runs page: every run, or the runs of one project (its id), of no project (`none`) or of a deleted project (`deleted`),
- * and of one status. Absent parts are not filtered.
+ * of one status, started lately (`started`) or between two instants (`since`, `until`), of one agent (`entry`), of one model
+ * and with one feedback key and value. Absent parts are not filtered.
  */
-export type RunsRoute = { readonly kind: "runs"; readonly project?: string; readonly status?: string };
+export type RunsRoute = { readonly kind: "runs" } & Partial<RunsFilter>;
 export type StudioPageRoute = { readonly kind: "home" } | ProjectsRoute | ProjectRoute | RunsRoute | EntryRoute | ThreadRoute;
 /** A screen that shows an entry's graph: the entry itself, or one of its threads. */
 export type GraphRoute = EntryRoute | ThreadRoute;
@@ -102,13 +118,23 @@ function parseHash(hash: string, readFrom: boolean): StudioPageRoute {
   return place.kind === "entry" ? { kind: "entry", entryId: place.id, ...selection } : { kind: "thread", threadId: place.id, ...selection };
 }
 
+/** The filters of a Runs page's address or of a component's props, the absent ones empty. */
+export const runsFilterOf = (parts: Partial<RunsFilter>): RunsFilter =>
+  Object.fromEntries(RUNS_FILTERS.map((name) => [name, Object.hasOwn(parts, name) ? parts[name] ?? "" : ""])) as RunsFilter;
+
+/** The Runs page with these filters. */
+export const runsRouteOf = (filter: RunsFilter): RunsRoute =>
+  ({ kind: "runs", ...Object.fromEntries(RUNS_FILTERS.flatMap((name) => filter[name] === "" ? [] : [[name, filter[name]]])) });
+
 function runsRoute(params: URLSearchParams): RunsRoute {
-  const project = params.get("project"), status = params.get("status");
-  return {
-    kind: "runs",
-    ...(project === null || project === "" ? {} : { project }),
-    ...(status !== null && RUN_STATUSES.includes(status) ? { status } : {})
-  };
+  const text = (name: string) => params.get(name) ?? "";
+  const instant = (name: string) => { const ms = Date.parse(text(name)); return Number.isFinite(ms) ? new Date(ms).toISOString() : ""; };
+  const lately = Object.hasOwn(RUNS_STARTED, text("started")), status = text("status"), feedbackKey = text("feedbackKey");
+  return runsRouteOf({
+    project: text("project"), status: RUN_STATUSES.includes(status) ? status : "",
+    started: lately ? text("started") : "", since: lately ? "" : instant("since"), until: lately ? "" : instant("until"),
+    entry: text("entry"), model: text("model"), feedbackKey, feedbackValue: feedbackKey === "" ? "" : text("feedbackValue")
+  });
 }
 
 /** The entry or thread a hash path names: `/e/<entry>`, `/t/<thread>`, `/a/<agent>` or `/a/<agent>/c/<conversation>`. */
@@ -140,15 +166,31 @@ function parseCompare(text: string | null): CompareLink | undefined {
   return rightRun === "" || rightCheckpoint === "" ? undefined : { left, right: { runId: rightRun, checkpointId: rightCheckpoint } };
 }
 
+/** `<node>,<n>,<node>,<n>`, each node encoded and n from 1; undefined when it is anything else. */
+function parseItems(text: string | null): Readonly<Record<string, number>> | undefined {
+  const parts = text === null || text === "" ? [] : text.split(",");
+  if (parts.length === 0 || parts.length % 2 !== 0 || parts.length > 2 * MAX_XRAY) return undefined;
+  const items: [string, number][] = [];
+  for (let at = 0; at < parts.length; at += 2) {
+    const id = decoded(parts[at]!), nth = Number(parts[at + 1]);
+    if (id === undefined || id === "" || !Number.isInteger(nth) || nth < 1 || nth > MAX_STEP) return undefined;
+    items.push([id, nth - 1]);
+  }
+  return Object.fromEntries(items);
+}
+
 function parseSelection(params: URLSearchParams, readFrom: boolean): RouteSelection {
   const run = params.get("run");
   const xray = Number(params.get("xray") ?? "0");
   const step = Number(params.get("step") ?? "");
+  const pass = Number(params.get("pass") ?? "");
   const node = params.get("node");
   const focus = params.get("focus");
   const tab = params.get("tab");
+  const items = parseItems(params.get("item"));
   const compare = parseCompare(params.get("cmp"));
   const subagent = params.get("subagent");
+  const ask = params.get("ask");
   const from = readFrom ? fromOf(params.get("from")) : undefined;
   const runId = run === null || run === "" ? undefined : run;
   const mode = params.get("view");
@@ -158,11 +200,14 @@ function parseSelection(params: URLSearchParams, readFrom: boolean): RouteSelect
     runId,
     xray: Number.isInteger(xray) && xray >= 0 && xray <= MAX_XRAY ? xray : 0,
     step: Number.isInteger(step) && step >= 1 && step <= MAX_STEP ? step : undefined,
+    ...(Number.isInteger(pass) && pass >= 1 && pass <= MAX_STEP ? { pass } : {}),
     nodeId: node === null || node === "" ? undefined : node,
     focusId: focus === null || focus === "" ? undefined : focus,
+    ...(items === undefined ? {} : { items }),
     tab: tab !== null && (PANEL_TABS as readonly string[]).includes(tab) ? tab as PanelTab : undefined,
     ...(view === undefined ? {} : { view }),
     ...(compare === undefined ? {} : { compare }),
+    ...(ask === null || ask === "" ? {} : { ask }),
     ...(subagent === null || subagent === "" ? {} : { subagent }),
     ...(from === undefined ? {} : { from })
   };
@@ -180,17 +225,18 @@ export function routeHash(route: StudioPageRoute): string {
   if (route.kind === "projects") return "#/projects";
   if (route.kind === "project") return `#/projects/${encodeURIComponent(route.projectId)}`;
   if (route.kind === "runs") {
-    const params = new URLSearchParams();
-    if (route.project !== undefined && route.project !== "") params.set("project", route.project);
-    if (route.status !== undefined && route.status !== "") params.set("status", route.status);
-    const query = params.toString();
+    const { kind: _kind, ...filter } = runsRouteOf(runsFilterOf(route));
+    const query = new URLSearchParams(filter).toString();
     return `#/runs${query === "" ? "" : `?${query}`}`;
   }
   const params = new URLSearchParams();
   if (route.runId !== undefined) params.set("run", route.runId);
   if (route.step !== undefined) params.set("step", String(route.step));
+  if (route.pass !== undefined) params.set("pass", String(route.pass));
   if (route.nodeId !== undefined) params.set("node", route.nodeId);
   if (route.focusId !== undefined) params.set("focus", route.focusId);
+  const items = Object.entries(route.items ?? {});
+  if (items.length > 0) params.set("item", items.flatMap(([id, item]) => [encodeURIComponent(id), String(item + 1)]).join(","));
   if (route.tab !== undefined) params.set("tab", route.tab);
   if (route.xray > 0) params.set("xray", String(route.xray));
   if (route.view !== undefined) params.set("view", route.view);
@@ -199,6 +245,7 @@ export function routeHash(route: StudioPageRoute): string {
     const parts = [left.runId, left.checkpointId, right?.runId ?? "", right?.checkpointId ?? ""];
     params.set("cmp", parts.map(encodeURIComponent).join(","));
   }
+  if (route.ask !== undefined && route.ask !== "") params.set("ask", route.ask);
   if (route.subagent !== undefined && route.subagent !== "") params.set("subagent", route.subagent);
   if (route.from !== undefined && route.from !== "") params.set("from", route.from);
   const query = params.toString();

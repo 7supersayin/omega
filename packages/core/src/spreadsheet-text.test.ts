@@ -9,8 +9,11 @@ const MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships";
 
-function workbook(options: { readonly date1904?: boolean } = {}): Uint8Array {
-  const sheet = (rows: string) => `<worksheet xmlns="${MAIN}"><sheetData>${rows}</sheetData></worksheet>`;
+/** What Excel 2013 and later write at the end of a workbook for themselves. */
+const OF_EXCEL_2013 = `<extLst><ext uri="{140A7094-0E35-4892-8432-C4D2E57EDEB5}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:workbookPr chartTrackingRefBase="1"/></ext></extLst>`;
+
+function workbook(options: { readonly date1904?: boolean; readonly atEnd?: string; readonly behindCells?: string } = {}): Uint8Array {
+  const sheet = (rows: string) => `<worksheet xmlns="${MAIN}"><sheetData>${rows}</sheetData>${options.behindCells ?? ""}</worksheet>`;
   return zipPackage([
     {
       name: "[Content_Types].xml",
@@ -27,7 +30,7 @@ function workbook(options: { readonly date1904?: boolean } = {}): Uint8Array {
       name: "xl/workbook.xml",
       data: `<workbook xmlns="${MAIN}" xmlns:r="${REL}">${options.date1904 === true ? '<workbookPr date1904="1"/>' : ""}<sheets>
         <sheet name="Terms" sheetId="1" r:id="s1"/><sheet name="Workings" sheetId="2" state="hidden" r:id="s2"/><sheet name="Chart" sheetId="3" r:id="s3"/>
-      </sheets></workbook>`
+      </sheets>${options.atEnd ?? ""}</workbook>`
     },
     {
       name: "xl/_rels/workbook.xml.rels",
@@ -164,4 +167,27 @@ describe("XLSX text for file_read", () => {
     expect(refusal.format).toBe("XLSX spreadsheet");
     expect(String(refusal.error)).toContain("workbook text exceeds the 16000000-character limit for a whole-workbook read");
   }, 120_000);
+});
+
+describe("a workbook that Excel 2013 or later has saved", () => {
+  it("is read as one without the entry for newer versions, and keeps its own properties", () => {
+    for (const date1904 of [false, true]) {
+      const { text } = extractDocumentText(workbook({ date1904, atEnd: OF_EXCEL_2013 }), "prices.xlsx");
+      expect(text).toContain(date1904 ? "2028-01-02" : "2024-01-01");
+      expect(text).toBe(extractDocumentText(workbook({ date1904 }), "prices.xlsx").text);
+    }
+  });
+
+  it("is read when a button or an embedded file stands on a sheet, whose place is given in rows as well", () => {
+    const place = '<from><xdr:col>1</xdr:col><xdr:row>4</xdr:row></from><to><xdr:col>3</xdr:col><xdr:row>6</xdr:row></to>';
+    const control = `<controls xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><control><controlPr><anchor>${place}</anchor></controlPr></control></controls>`;
+    const { text } = extractDocumentText(workbook({ behindCells: control }), "prices.xlsx");
+    expect(text).toBe(extractDocumentText(workbook(), "prices.xlsx").text);
+  });
+
+  it("is still refused when it says its own properties twice", () => {
+    expect(() =>
+      extractDocumentText(workbook({ date1904: true, atEnd: "<workbookPr/>" }), "prices.xlsx"),
+    ).toThrow(/duplicate workbook properties/u);
+  });
 });

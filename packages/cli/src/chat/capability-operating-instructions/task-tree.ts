@@ -2,6 +2,12 @@ import type { CapabilityInstructionInput } from "./types.js";
 import { omegaTaskDistributionInventory } from "../task-distribution-catalog.js";
 import { omegaTaskTreeCoreInventory } from "../task-tree-core-catalog.js";
 
+/** A plan has eight steps at most: a wish for many agents goes another way. */
+export const manyAgentsInstead = (names: CapabilityInstructionInput["names"]): string =>
+  names.has("delegate_to_society")
+    ? " Not when the person asks for a number of agents, a swarm or as many agents as possible: that is `delegate_to_society` with one entry in `children` for each."
+    : "";
+
 export function taskTreeCapabilityInstructions(input: CapabilityInstructionInput): readonly string[] {
   const { names } = input;
   const taskTree = omegaTaskTreeCoreInventory(names);
@@ -11,7 +17,7 @@ export function taskTreeCapabilityInstructions(input: CapabilityInstructionInput
     lines.push("For complex work that needs an explicit dependency tree before execution, call `plan_task_tree`; it plans nodes, waves, and lane hints only, and does not verify or run subtasks.");
   }
   if (taskTree.organismEntrypoints.includes("run_task_tree")) {
-    lines.push("For a new complex task that should start now, prefer `run_task_tree`; it plans, dispatches dependency-ready background lanes, drives ready direct coordinator nodes through `run_task_tree_direct` when available, and drives ready society nodes when no background lane is running yet.");
+    lines.push("For a new complex task that should start now, prefer `run_task_tree`; it plans, dispatches dependency-ready background lanes, drives ready direct coordinator nodes through `run_task_tree_direct` when available, and drives ready society nodes when no background lane is running yet." + manyAgentsInstead(names));
   }
   if (
     taskTree.organismEntrypoints.includes("dispatch_task_tree") &&
@@ -60,7 +66,7 @@ export function taskTreeCapabilityInstructions(input: CapabilityInstructionInput
   if (taskTree.organismEntrypoints.includes("run_task_tree") || taskTree.coreTools.includes("drive_task_tree") || taskTree.organismEntrypoints.includes("advance_task_tree")) {
     lines.push(
       "When you intentionally route a ready society node through delegated fixed society and the work has " +
-      "independent isolated or merge-gated approaches, pass `parallelTeams` (up to 4 short team goals, with " +
+      "independent isolated or merge-gated approaches, pass `parallelTeams` (any number of short team goals, with " +
       "`depth` 2+) so chat seeds real parallel root sub-societies instead of only a flat role roster.",
     );
   }

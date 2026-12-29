@@ -60,7 +60,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/60-bench-your-agent/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/60-bench-your-agent/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/60-bench-your-agent/index.mjs
 ```
 
@@ -71,7 +71,7 @@ A live model may still answer wrongly, so in live mode the recipe prints the sco
 
 <details><summary>Source</summary>
 
-The three-call cap on the live model (`packages/core/src/testing/live-model.ts:185-190`); the refused tool call on an answer turn and its one retry (`packages/core/src/runtime.ts:6136-6200`).
+The three-call cap on the live model (`packages/core/src/testing/live-model.ts:185-190`); the refused tool call on an answer turn and its one retry (`packages/core/src/runtime.ts:6229-6316`).
 
 </details>
 
@@ -114,7 +114,7 @@ The three adversaries are the cheapest possible baselines. Whatever they score, 
 
 <details><summary>Source</summary>
 
-The task input (`packages/agent-harness/src/agent/contract.ts:61-106`), the required result fields (`packages/agent-harness/src/agent/contract.ts:109-140`) and `AgentRunner` (`packages/agent-harness/src/agent/contract.ts:245`); the default timeout (`packages/agent-harness/src/bench/runner.ts:27`).
+The task input (`packages/agent-harness/src/agent/contract.ts:61-106`), the required result fields (`packages/agent-harness/src/agent/contract.ts:109-140`) and `AgentRunner` (`packages/agent-harness/src/agent/contract.ts:247`); the default timeout (`packages/agent-harness/src/bench/runner.ts:27`).
 
 </details>
 

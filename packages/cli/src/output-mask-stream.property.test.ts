@@ -594,8 +594,8 @@ describe("[wrapper] property: the real stdout/stderr boundary, with the exit-hoo
       await wrap!(["status"], async () => { process.stdout.write("Proceed? [y/N] "); process.stdout.write("the quick brown fox 0123\n"); });
       expect(reads.store).toBe(0);
       const runMain = (cliMain as unknown as { readonly runMain: (args: readonly string[]) => Promise<void> }).runMain;
-      await runMain(["first-run", "evidence", "--secret=OMEGA_MODEL_API_KEY"]).catch(() => undefined);
-      expect(reads.store).toBe(0);
+      reads.read = 0; await runMain(["first-run", "evidence", "--secret=OMEGA_MODEL_API_KEY"]).catch(() => undefined);
+      expect([reads.read, reads.store]).toEqual([0, 1]); // the check at the start looks whose the file is, and opens none
     } finally {
       process.stdout.write = savedWrites[0];
       process.stderr.write = savedWrites[1];

@@ -6,7 +6,7 @@
 // page already shown that is a quiet banner under the header; the page behind it keeps its words and shows no controls.
 // A card over a page already shown is modal (aria-modal; Tab stays in it; App makes the header and view inert).
 
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactElement, type RefObject } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactElement, type RefObject } from "react"; import { lazyPart } from "../app/lazy-part.js";
 import { isStudioToken } from "@omega/studio-protocol/client";
 import { useModalFocus } from "../app/useModalFocus.js";
 import { useBootShellRelease } from "../app/boot-shell.js";
@@ -39,9 +39,10 @@ export function ReconnectView({ overlay }: { readonly overlay: boolean }): React
   useEffect(() => {
     if (project !== undefined && project.trim() !== "") rememberKeyProject(isEmbedded() ? undefined : tabStorage(), project);
   }, [project]);
-  // Not answering: ask again every 2 s until it does (then the gate says ready, or that the key is old).
+  // Not answering: ask again every 2 s until it does (then the gate says ready, or that the key is old). Also while the browser
+  // says it has no network: an omega dev on this computer can answer again without it, and then no `online` event comes.
   useEffect(() => {
-    if (gate.kind !== "unreachable") return;
+    if (gate.kind !== "unreachable" && gate.kind !== "offline") return;
     const timer = setInterval(() => void connection.probe(), RECONNECT_POLL_MS);
     return () => clearInterval(timer);
   }, [connection, gate.kind]);
@@ -79,7 +80,7 @@ export function ReconnectView({ overlay }: { readonly overlay: boolean }): React
       <div className="reconnect-card" role="alertdialog" aria-modal={overlay ? true : undefined} aria-labelledby="gate-title" aria-describedby="gate-body"
         tabIndex={-1} ref={card}>
         {overlay && <KeepFocus card={card} />}
-        <p className="reconnect-mark"><StudioMark /> <span>Studio</span></p>
+        <p className="reconnect-mark"><StudioMark /> <span className="brand-name">Studio</span></p>
         {(gate.kind === "no-token" || gate.kind === "rejected") && (gate.served !== true && gate.via === undefined && gate.server !== undefined && !isEmbedded()
           ? <ServerKeyForm rejected={gate.kind === "rejected"} server={gate.server} />
           : <KeyForm rejected={gate.kind === "rejected"} served={gate.served === true} via={gate.via} />)}
@@ -158,6 +159,8 @@ function KeyForm({ rejected, served, via }: { readonly rejected: boolean; readon
   // Editing the key field takes a stale problem away: what it said was about the key before the edit.
   const [edited, setEdited] = useState(false);
   const [shown, setShown] = useState(false);
+  // A link's key refused while the card was open says so too, whatever was typed or said before it came.
+  useEffect(() => { if (rejected) { setEdited(false); setProblem(undefined); } }, [rejected]);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { field.current?.focus(); }, []);
   useEffect(() => { if (sent && rejected) { setProblem(oldKey); field.current?.focus(); } }, [sent, rejected, oldKey]);
@@ -271,7 +274,7 @@ function KeepFocus({ card }: { readonly card: RefObject<HTMLDivElement> }): null
   return null;
 }
 
-const KeyDialogs = lazy(() => import("./KeyDialogs.js"));
+const KeyDialogs = lazyPart("The question about the key", async () => (await import("./KeyDialogs.js")).default, true);
 
 /** The Another key dialog and its refusal alert load with their first use, so the first page carries only this shell.
  * Once loaded they stay, so the kept status can speak after the dialog closes. */

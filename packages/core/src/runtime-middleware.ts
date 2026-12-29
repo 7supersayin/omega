@@ -247,6 +247,13 @@ export interface RuntimeMiddleware {
    * skips it: one refused, failing validation, answered by its repeat policy or replayed from a journal.
    */
   readonly afterTool?: (result: ToolResult, context: RuntimeMiddlewareToolResultContext) => RuntimeMiddlewareResult<ToolResult>;
+  /**
+   * Whether `beforeTool` or `wrapToolCall` may edit this call's arguments, refuse it, supply its result, or needs calls one at
+   * a time. Read only when the runtime sets `approvalRequired`: a call then runs beside other read-only calls only when every
+   * middleware with one of these hooks answers `false`. Left out, `true`, or a predicate that throws keeps the call alone, in
+   * order. A call that ran beside others is refused if a hook edits it after answering `false`; the tool does not run.
+   */
+  readonly editsArguments?: boolean | ((call: ToolCall, context: RuntimeMiddlewareContext) => boolean);
 }
 
 /**
@@ -734,7 +741,7 @@ export async function applyWrapToolMiddleware(
   call: ToolCall,
   context: RuntimeMiddlewareContext,
   terminal: (call: ToolCall) => Promise<ToolResult>,
-  options?: ApplyWrapToolMiddlewareOptions
+  options?: ApplyWrapToolMiddlewareOptions, track: TrackToolNext = (run) => run()
 ): Promise<ToolResult> {
   let next = terminal;
   for (const entry of [...middleware].reverse()) {
@@ -775,7 +782,7 @@ export async function applyWrapToolMiddleware(
       const wrapContext: RuntimeMiddlewareToolWrapContext = canDeclareExecuted
         ? { ...context, declareToolExecuted: () => { options!.onExternalToolExecuted!(); } }
         : context;
-      const result = await applyMiddlewareHook(callback, entry, [input, proceed, wrapContext]);
+      const result = await applyMiddlewareHook(callback, entry, [input, (edit) => track(() => proceed(edit)), wrapContext]);
       if (!isObject(result) || typeof result.ok !== "boolean" || !("content" in result)) {
         throw invalid(entry.name, "wrapToolCall", "a tool result with ok and content");
       }
@@ -793,7 +800,7 @@ export async function applyWrapToolExecutionMiddleware(
   middleware: readonly RuntimeMiddleware[],
   call: ToolCall,
   context: RuntimeMiddlewareToolExecutionContext,
-  terminal: () => Promise<ToolResult>
+  terminal: () => Promise<ToolResult>, track: TrackToolNext = (run) => run()
 ): Promise<ToolResult> {
   let next = terminal;
   for (const entry of [...middleware].reverse()) {
@@ -804,7 +811,7 @@ export async function applyWrapToolExecutionMiddleware(
       // A copy per hook: a hook that changes the object it got changes neither what the tool runs with nor what the
       // other hooks see.
       const seen: ToolCall = { id: call.id, name: call.name, arguments: structuredClone(call.arguments) };
-      const result = await applyMiddlewareHook(callback, entry, [seen, () => inner(), context]);
+      const result = await applyMiddlewareHook(callback, entry, [seen, () => track(inner), context]);
       if (!isObject(result) || typeof result.ok !== "boolean" || !("content" in result)) {
         throw invalid(entry.name, "wrapToolExecution", "a tool result with ok and content");
       }
@@ -950,3 +957,35 @@ export interface RuntimeMiddlewareContext {
   /** The `runContext` run option, by reference; absent when the run was not given one. */
   readonly runContext?: object;
 }
+
+/** The refusal of a call whose arguments a middleware changed after it declared, with `editsArguments`, that it would not. */
+export const UNDECLARED_ARGUMENTS_EDIT = "A middleware changed this call's arguments after declaring that it does not, so the call was not run.";
+
+/** Whether `middleware` may edit `call`. Anything but an own `false`, or a predicate that returns `false`, is a yes. */
+export function runtimeMiddlewareMayEditArguments(middleware: RuntimeMiddleware, call: ToolCall, context: RuntimeMiddlewareContext): boolean {
+  if (declaredField(middleware, "beforeTool") === undefined && declaredField(middleware, "wrapToolCall") === undefined) return false;
+  const declaration = declaredField(middleware, "editsArguments");
+  if (typeof declaration !== "function") return declaration !== false;
+  try {
+    return applyMiddlewareHook(declaration, middleware, [structuredClone(call), context]) !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** `applyBeforeToolMiddleware` for a call every host hook declared it leaves alone: an edit, returned or made in place, refuses the call. */
+export async function applyUneditedBeforeToolMiddleware(
+  middleware: readonly RuntimeMiddleware[],
+  call: ToolCall,
+  context: RuntimeMiddlewareContext
+): Promise<RuntimeMiddlewareApplied<ToolCall>> {
+  const declared = canonicalJson(call.arguments);
+  const applied = await applyBeforeToolMiddleware(middleware, call, context);
+  if (canonicalJson(applied.value.arguments) === declared) return applied;
+  return { value: applied.value, editedBy: applied.editedBy, limit: "refuse", limitMessage: UNDECLARED_ARGUMENTS_EDIT };
+}
+
+import { canonicalJson } from "./canonical-json.js";
+
+/** Runs each `next` of a tool hook, so the runtime knows when none is running any more. */
+type TrackToolNext = (run: () => Promise<ToolResult>) => Promise<ToolResult>;

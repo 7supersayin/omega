@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path"; import { omegaToolCallEnv } from "./tool-call-ancestry.js"; import { chatOwnShellOnHost, type ChatOwnShell } from "./sandbox-start-line.js"; import type { ChatCommandIo } from "./types.js";
+import type { ChatShellEnvironmentConfig } from "./config.js";
 import {
   classifyProtectedPath,
   describeSandboxNetworkNoneHost,
@@ -16,7 +17,7 @@ import {
 } from "@omega/core";
 
 export const CHAT_DENIED_COMMANDS: readonly string[] = ["rm", "sudo", "shutdown", "reboot", "mkfs", "dd"];
-export const CHAT_FORBIDDEN_PATHS: readonly string[] = [".git", ".env", ".ssh", "secrets", ".omega"];
+export const CHAT_FORBIDDEN_PATHS: readonly string[] = [".git", ".env", ".ssh", "secrets", ".omega"]; /** The names protected at any depth. The others count at the root only: a `secrets` folder further down is often ordinary source code, a project loads its other env files (`.env.local`, `packages/api/.env`) in everyday commands, and a package has an `.omega` of its own. */ export const CHAT_FORBIDDEN_NAMES: readonly string[] = [".ssh"]; /** The names that may be read at any depth and never written: a nested repository, a submodule or a worktree has a `.git` of its own. */ export const CHAT_READ_ONLY_NAMES: readonly string[] = [".git"];
 
 /** Credential stores (directories and single files) under the user's home that chat never reads or writes (shell and file tools): the list core's kernel denies. */
 export const CHAT_HOME_SECRET_DIRS: readonly string[] = SANDBOX_DEFAULT_HOME_SECRET_PATHS;
@@ -32,7 +33,7 @@ function chatHomeSecretPaths(): string[] {
  * path) so a shell command cannot exfiltrate `auth.json`, `connect.json`, or stored API keys from
  * Omega's own home directory.
  */
-function chatOmegaVaultPaths(
+export function chatOmegaVaultPaths(
   workspaceRoot?: string,
   env: Record<string, string | undefined> = process.env
 ): string[] {
@@ -105,11 +106,48 @@ export const CHAT_SHELL_CONFINEMENT_ENV_VAR = "OMEGA_SHELL_CONFINEMENT";
  */
 export const CHAT_SHELL_KERNEL_READABLE_ENV_VAR = "OMEGA_SHELL_KERNEL_READABLE";
 
+/** Comma- or space-separated names of credentials the chat shell may receive. Values come from the
+ * launch environment or the governed 0600 secret store; no other host variables are forwarded. */
+export const CHAT_SHELL_SECRET_ENV_VAR = "OMEGA_CHAT_SECRET_ENV";
+
+const CHAT_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
+export function resolveChatSecretEnvNames(
+  env: Record<string, string | undefined> = process.env
+): readonly string[] {
+  return [...new Set((env[CHAT_SHELL_SECRET_ENV_VAR] ?? "")
+    .split(/[,\s]+/u)
+    .map((entry) => entry.trim())
+    .filter((entry) => regExpTest(CHAT_ENV_NAME, entry)))];
+}
+
 export function resolveChatShellConfinement(
   env: Record<string, string | undefined> = process.env
 ): SandboxShellConfinementMode {
-  const requested = env[CHAT_SHELL_CONFINEMENT_ENV_VAR]?.trim().toLowerCase();
-  return requested === "off" || requested === "auto" || requested === "required" ? requested : "auto";
+  const word = env[CHAT_SHELL_CONFINEMENT_ENV_VAR]?.trim().toLowerCase() ?? "";
+  if (word === "") return "auto";
+  // Whoever sets a switch for safety and mistypes it must not get less than was asked for: "requried" is closed.
+  return word === "off" || word === "auto" ? word : "required";
+}
+
+/**
+ * What a person is told at the start when a word for the confinement of the shell names no mode: one in the managed settings
+ * ({@link managedSettingsNotice}), or `OMEGA_SHELL_CONFINEMENT` where it decides the mode and neither the managed settings nor
+ * `chosen` (a flag, a permission profile) do. Undefined when all is understood. One line, whatever the value holds.
+ * `saysManaged` is false where the start of a chat has named the managed settings itself (managed-launch-policy.ts).
+ */
+export function unknownShellConfinementNotice(
+  env: Record<string, string | undefined> = process.env,
+  chosen?: SandboxShellConfinementMode,
+  saysManaged = true
+): string | undefined {
+  const managed = saysManaged ? managedSettingsNotice(env as NodeJS.ProcessEnv) : undefined;
+  const word = env[CHAT_SHELL_CONFINEMENT_ENV_VAR]?.trim() ?? "";
+  if (word === "" || ["auto", "required", "off"].includes(word.toLowerCase())) return managed;
+  if (chosen !== undefined || loadManagedSettings(env as NodeJS.ProcessEnv).settings.sandbox?.confineShell !== undefined) return managed;
+  const shown = maskEchoedSpan(word).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "?").slice(0, 60);
+  return `${managed === undefined ? "" : `${managed} `}${CHAT_SHELL_CONFINEMENT_ENV_VAR} is set to "${shown}", which Omega does not know. Use auto, required or off. ` +
+    "Until then it counts as required: where this computer cannot confine a command, no command runs.";
 }
 
 /** Secret protected paths the operator downgraded to write-only, parsed from the environment. */
@@ -142,10 +180,46 @@ export function ignoredChatKernelReadablePaths(
 
 export interface ChatSandboxPolicyOptions {
   readonly confineShell?: SandboxShellConfinementMode;
+  /** Project-selected venv/conda directory or BASH_ENV file for every chat shell command. */
+  readonly shellEnvironment?: ChatShellEnvironmentConfig;
   /** Absolute paths a confined command may write to on top of the workspace and scratch dirs. */
   readonly extraWritablePaths?: readonly string[];
   /** Secret protected paths to downgrade to write-only (reads restored). */
   readonly kernelReadableProtectedPaths?: readonly string[];
+  /** The project whose folder for build caches the commands use, for a copy of it that Omega made. Default: the root. */
+  readonly cachesOf?: string;
+  /** Treat Git's current ignored paths as protected from writes. */
+  readonly protectIgnoredPaths?: boolean;
+  /** Explicit credential names to pass to chat shell commands. */
+  readonly secretEnv?: readonly string[];
+  /** A person is asked about every command here: the git commands of an ordinary day may change the repository once they said yes. */ readonly gitWork?: boolean; /** Stable per-lane variables inherited by every command in an isolated lane. */
+  readonly laneEnvironment?: Readonly<Record<string, string>>;
+}
+
+/** Resolve the configured project environment into the minimal variables a shell needs. */
+export function resolveChatShellEnvironment(
+  root: string,
+  config: ChatShellEnvironmentConfig | undefined,
+  hostPath: string | undefined = process.env.PATH
+): { readonly path: string; readonly env: Readonly<Record<string, string>> } | undefined {
+  if (config === undefined) return undefined;
+  const configuredPath = config.path ?? (config.kind === "venv" ? ".venv" : undefined);
+  if (configuredPath === undefined || configuredPath.trim().length === 0) return undefined;
+  const resolvedPath = path.resolve(root, configuredPath);
+  if (config.kind === "bash-env") {
+    return { path: resolvedPath, env: { BASH_ENV: resolvedPath } };
+  }
+  const bin = path.join(resolvedPath, process.platform === "win32" ? "Scripts" : "bin");
+  const effectivePath = [bin, hostPath].filter((entry): entry is string => entry !== undefined && entry.length > 0).join(path.delimiter);
+  return {
+    path: resolvedPath,
+    env: {
+      PATH: effectivePath,
+      ...(config.kind === "venv"
+        ? { VIRTUAL_ENV: resolvedPath }
+        : { CONDA_PREFIX: resolvedPath, CONDA_DEFAULT_ENV: path.basename(resolvedPath) })
+    }
+  };
 }
 
 export function chatSandboxPolicy(root: string, options: ChatSandboxPolicyOptions = {}): LocalSandboxPolicy {
@@ -153,7 +227,7 @@ export function chatSandboxPolicy(root: string, options: ChatSandboxPolicyOption
     forbiddenPaths: containerFullAccess
       ? [".omega", ...chatHomeSecretPaths(), ...chatOmegaVaultPaths(root)]
       : chatForbiddenPaths(root),
-    forbiddenCommandTokens: [...CHAT_FORBIDDEN_COMMAND_TOKENS],
+    forbiddenNames: containerFullAccess ? [] : CHAT_FORBIDDEN_NAMES, readOnlyNames: containerFullAccess ? [] : CHAT_READ_ONLY_NAMES, forbiddenCommandTokens: [...CHAT_FORBIDDEN_COMMAND_TOKENS], [READABLE_FOLDERS]: chatSkillFolders(root), ...(containerFullAccess ? {} : { [LEFT_OUT_OF_SEARCHES]: searchesLeaveOut(root) }),
     // Reading every Git object and runtime-state artifact before and after each terminal command
     // makes one shell turn proportional to repository history + local session history, and can
     // transiently buffer multi-gigabyte files. Keep both trees forbidden and mutation-checked, but
@@ -174,17 +248,27 @@ export function chatSandboxPolicy(root: string, options: ChatSandboxPolicyOption
     mode: "local",
     root,
     inheritEnv: containerFullAccess,
+    secretEnv: [...(options.secretEnv ?? resolveChatSecretEnvNames(options.env))],
     // `git status` refreshes the stat cache in .git/index, which the .git mutation check reports as a
     // write, so `!git status` failed in a fresh checkout. Git's own switch for readers that must not
     // write turns that refresh off; commits, checkouts and other real writes are still refused.
-    env: { ...(containerFullAccess ? {} : { GIT_OPTIONAL_LOCKS: "0" }), ...omegaToolCallEnv("omega chat") }, // OMEGA_TOOL_CALL: `omega permissions trust-directory` refuses under it
+    env: {
+      ...(containerFullAccess ? {} : { GIT_OPTIONAL_LOCKS: "0" }),
+      ...omegaToolCallEnv("omega chat"),
+      ...(resolveChatShellEnvironment(root, options.shellEnvironment)?.env ?? {}),
+      ...(options.laneEnvironment ?? {})
+    }, // OMEGA_TOOL_CALL: `omega permissions trust-directory` refuses under it
     commandDenylist: containerFullAccess ? [] : [...CHAT_DENIED_COMMANDS],
     // Asked instead of refused ONLY while shell confinement is active; LocalSandbox checks that itself.
     confinedDeletePrograms: containerFullAccess ? [] : [...CHAT_CONFINED_DELETE_PROGRAMS],
-    antiLeak,
+    antiLeak: {
+      ...antiLeak, [PROTECTED_LOOK_MS]: CHAT_PROTECTED_LOOK_MS, ...(options.gitWork === true ? { [GIT_WORK]: isSecretForGit, [GIT_READS]: readWithoutAsking } : {}),
+      ...(options.protectIgnoredPaths === true ? { protectIgnoredPaths: true } : {})
+    },
     confineShell: (() => { const eff = resolveEffectiveChatShellConfinement(options); return eff === "required" ? "required" : containerFullAccess ? "off" : eff; })(),
     ...(options.extraWritablePaths !== undefined ? { extraWritablePaths: options.extraWritablePaths } : {}), ...resolveEffectiveChatNetworkFields(options),
-    kernelReadableProtectedPaths: options.kernelReadableProtectedPaths ?? resolveChatKernelReadablePaths(options.env)
+    ...(containerFullAccess ? {} : withBuildCaches(options.cachesOf ?? root, options.env)),
+    kernelReadableProtectedPaths: [...new Set([...(options.kernelReadableProtectedPaths ?? resolveChatKernelReadablePaths(options.env)), ...chatSkillFolders(root).filter((folder) => existsSync(folder))])]
   };
 }
 
@@ -220,7 +304,7 @@ export function chatNetworkNoneHost(networkHost?: SandboxNetworkNoneHostInput): 
 }
 
 export function chatSandboxNetworkHost(
-  project: { readonly mode: "local" | "docker"; readonly network: "none" | "egress"; readonly egressAllowlist?: readonly string[] } | undefined,
+  project: { readonly mode: "local" | "docker"; readonly network: "none" | "egress" | "full"; readonly egressAllowlist?: readonly string[] } | undefined,
   networkHost?: SandboxNetworkNoneHostInput
 ): SandboxNetworkNoneHostReport {
   if (project?.mode !== "local" || project.network !== "egress") return chatNetworkNoneHost(networkHost);
@@ -386,12 +470,28 @@ export function chatOwnShell(
   runtime: { readonly tools: readonly { readonly name: string }[]; readonly hardIsolationProven: boolean },
   io: Pick<ChatCommandIo, "sandboxShellMountNamespace"> = {}
 ): ChatOwnShell {
+  let cachedReport: ReturnType<ChatReceiptSandbox["describeConfinement"]> | undefined;
+  const report = (): ReturnType<ChatReceiptSandbox["describeConfinement"]> => {
+    if (cachedReport !== undefined) return cachedReport;
+    const root = path.resolve(workspaceRoot);
+    cachedReport = new ChatReceiptSandbox(chatSandboxPolicy(root), [root]).describeConfinement();
+    return cachedReport;
+  };
   return {
     onHost: chatOwnShellOnHost(runtime),
-    mountNamespace: () => {
-      if (io.sandboxShellMountNamespace !== undefined) return io.sandboxShellMountNamespace();
-      const root = path.resolve(workspaceRoot);
-      return new ChatReceiptSandbox(chatSandboxPolicy(root), [root]).describeConfinement().shell.mountNamespace;
+    mountNamespace: () => io.sandboxShellMountNamespace !== undefined
+      ? io.sandboxShellMountNamespace()
+      : report().shell.mountNamespace,
+    confinement: () => {
+      const current = report();
+      const shell = {
+        writeConfinement: current.shell.writeConfinement,
+        ...(current.shell.mountNamespace === undefined ? {} : { mountNamespace: current.shell.mountNamespace })
+      };
+      const mountNamespace = io.sandboxShellMountNamespace?.();
+      return mountNamespace === undefined
+        ? { shell }
+        : { shell: { ...shell, mountNamespace } };
     }
   };
 }
@@ -418,7 +518,7 @@ export function isIsolatedLinuxContainer(
 }
 
 import type { SandboxNetworkPolicy } from "@omega/core";
-import { loadManagedSettings, normalizeSandboxNetworkPolicy } from "./managed-settings.js";
+import { loadManagedSettings, normalizeSandboxNetworkPolicy, managedSettingsNotice } from "./managed-settings.js";
 
 export const CHAT_SANDBOX_NETWORK_ENV_VAR = "OMEGA_SANDBOX_NETWORK";
 export const CHAT_SANDBOX_EGRESS_ALLOWLIST_ENV_VAR = "OMEGA_SANDBOX_EGRESS_ALLOWLIST";
@@ -466,14 +566,15 @@ function resolveEffectiveChatNetworkFields(
 ): Partial<Pick<LocalSandboxPolicy, "network" | "egressAllowlist">> {
   const env = options.env ?? process.env;
   const network = resolveChatSandboxNetworkPolicy(env, ownField(options, "network"));
-  const egressAllowlist = resolveChatSandboxEgressAllowlist(env, options.egressAllowlist);
+  const noHosts = network === "none" && options.egressAllowlist?.length === 0; // a launch that is off whatever list is set
+  const egressAllowlist = noHosts ? undefined : resolveChatSandboxEgressAllowlist(env, options.egressAllowlist);
   return {
     ...(network !== undefined ? { network } : {}),
     ...(egressAllowlist !== undefined ? { egressAllowlist } : {})
   };
 }
 
-import { ownField } from "../own-fields.js";
+import { ownField, regExpTest } from "../own-fields.js"; import { isSecretForGit } from "./looking-commands.js"; import { LEFT_OUT_OF_SEARCHES, searchesLeaveOut } from "./searches-leave-out.js"; import { readWithoutAsking } from "./read-without-asking.js";
 
 /** `entry` with the user's home written as `~` (`$HOME/.aws` → `~/.aws`) for display; any other path unchanged. */
 export function homeRelativeDisplayPath(entry: string): string {
@@ -489,4 +590,239 @@ export function homeRelativeRuleList(text: string): string {
     if (colon < 0) return segment;
     return `${segment.slice(0, colon + 2)}${segment.slice(colon + 2).split(", ").map(homeRelativeDisplayPath).join(", ")}`;
   }).join("; ");
+}
+
+/** Read by core's `LocalSandbox` alone (`sandbox.ts`, the look at the protected paths before a command). */
+const PROTECTED_LOOK_MS: symbol = Symbol.for("omega.sandbox.protected-look-ms"), GIT_WORK: symbol = Symbol.for("omega.sandbox.git-work"), GIT_READS: symbol = Symbol.for("omega.sandbox.git-reads");
+/** A command of the chat starts at once in any folder: in the home folder the protected paths can hold a million files. */
+const CHAT_PROTECTED_LOOK_MS = 200;
+/**
+ * The folders of skills in Omega's own home folder: a skill is text and programs for the agent, so a command may read and start
+ * what is there. The sandbox knows this by the name of the symbol; it is no option. The kernel hides all other parts of that
+ * folder from a confined command, so the rules above name these folders too.
+ */
+const READABLE_FOLDERS: symbol = Symbol.for("omega.sandbox.readable-folders");
+export function chatSkillFolders(root: string): string[] {
+  const home = os.homedir();
+  return [...new Set([...(home === "" ? [] : [path.join(home, ".omega")]), ...chatOmegaVaultPaths(root)])].map((folder) => path.join(folder, "skills"));
+}
+
+/**
+ * What a command of the chat could reach although it is held: a group of the person, such as docker, opens the socket of another
+ * program, and only root can take the group away from a command. The socket is hidden, but one that the program makes anew while
+ * the command runs is not, until core sees it and ends the command. Undefined where that is not so.
+ */
+export function commandReach(mount: SandboxMountNamespaceReport | undefined): string | undefined {
+  if (mount === undefined || !mount.enforced || mount.groupIsolation !== "exposed-groups") return undefined;
+  const mine = new Set(process.getgroups?.() ?? []);
+  const groups = new Set<string>();
+  for (const { path: socket } of mount.socketMechanisms ?? []) {
+    try {
+      const { gid, mode } = statSync(socket);
+      if (mine.has(gid) && (mode & 0o020) !== 0) groups.add(nameOfGroup(gid));
+    } catch { /* it is gone */ }
+  }
+  const names = [...groups].filter((name) => name !== "").sort();
+  const behind = names.length === 0 ? "one of your groups" : `your ${names.length === 1 ? "group" : "groups"} ${names.join(", ")}`;
+  return `If the program behind ${behind} starts again while a command runs, the command could reach it. Omega ends such a command when it sees that.`;
+}
+
+function nameOfGroup(gid: number): string {
+  try {
+    const line = readFileSync("/etc/group", "utf8").split("\n").find((one) => one.split(":")[2] === String(gid));
+    return /^[\w.-]{1,40}$/u.exec(line?.split(":")[0] ?? "")?.[0] ?? "";
+  } catch {
+    return "";
+  }
+}
+import { readFileSync, statSync } from "node:fs"; import type { SandboxMountNamespaceReport } from "@omega/core";
+import { maskEchoedSpan } from "../environment-variable-name.js";
+
+/** A limit for commands that a computer cannot hold: then every command is refused. */
+export type RequiredLimit = "shell" | "network";
+
+/** What asks for `limit`, and how a person changes it. The order is the one in which the policy reads them. */
+export function whoAsksForLimit(
+  limit: RequiredLimit,
+  env: Record<string, string | undefined> = process.env
+): { readonly asks: string; readonly change: string } {
+  const [key, variable, open, then, launch] = limit === "shell"
+    ? ["confineShell", CHAT_SHELL_CONFINEMENT_ENV_VAR, "auto", "a command then also runs where it cannot be confined", "--confine-shell"] as const
+    : ["network", CHAT_SANDBOX_NETWORK_ENV_VAR, "full", "a command then reaches every host", "--sandbox-network"] as const;
+  const { settings, sourcePath } = loadManagedSettings(env as NodeJS.ProcessEnv);
+  if (settings.sandbox !== undefined && ownField(settings.sandbox, key) !== undefined) {
+    return {
+      asks: `the managed settings${sourcePath === undefined ? "" : ` (${sourcePath})`} ask for it with sandbox.${key}`,
+      change: `Whoever manages this computer can set that to ${open}: ${then}.`
+    };
+  }
+  const word = env[variable]?.trim() ?? "";
+  const asks = limit === "shell" ? resolveChatShellConfinement(env) === "required" : ["none", "egress"].includes(normalizeSandboxNetworkPolicy(word) ?? "");
+  if (word !== "" && asks) {
+    const shown = maskEchoedSpan(word).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "?").slice(0, 60);
+    return { asks: `${variable} is set to "${shown}"`, change: `Set it to ${open} and start Omega again: ${then}.` };
+  }
+  return { asks: `${launch} or a permission profile asks for it`, change: `Start Omega without that: ${then}.` };
+}
+
+/** What this computer cannot do, for the person. */
+export const LIMIT_NOT_HELD: Readonly<Record<RequiredLimit, string>> = {
+  shell: "this computer cannot confine a command",
+  network: "this computer cannot limit the network of a command"
+};
+
+/** The limit in a refusal of core's sandbox that says the computer cannot hold it (sandbox-shell-confinement.ts, sandbox-network-confinement.ts). */
+export function limitNotHeld(refusal: string): RequiredLimit | undefined {
+  if (refusal.startsWith("Sandbox shell confinement is required but unavailable")) return "shell";
+  return /^Sandbox network '\w+' cannot be enforced for a local command on this host/u.test(refusal) ? "network" : undefined;
+}
+
+/** What asks for `limit` and the ways out, a line for each. Only Linux has a setting of its own that lets it confine a command. */
+export function wayOutOfLimit(
+  limit: RequiredLimit,
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform
+): readonly string[] {
+  const { asks, change } = whoAsksForLimit(limit, env);
+  const own = platform === "linux" ? ["Or let this computer do it: omega doctor sandbox says how."] : [];
+  return [`${asks.charAt(0).toUpperCase()}${asks.slice(1)}.`, change, ...own];
+}
+
+/** For the person, in place of core's `refusal`, when it means that no command runs here. Undefined for any other. */
+export function noCommandRunsHere(refusal: string, env: Record<string, string | undefined> = process.env): readonly string[] | undefined {
+  const limit = limitNotHeld(refusal);
+  return limit === undefined ? undefined : [`No command runs here: ${LIMIT_NOT_HELD[limit]}.`, ...wayOutOfLimit(limit, env)];
+}
+
+const toldNoCommand = new WeakSet<object>();
+/**
+ * Said once in `chat` (any object that lasts as long as it does), at the first command of the model that this computer refuses:
+ * the list of steps shows the way out only when the person opens it.
+ */
+export function noCommandRunsNoticeOnce(chat: object, error: string | undefined): string | undefined {
+  const lines = error === undefined || toldNoCommand.has(chat) ? undefined : noCommandRunsHere(error);
+  if (lines === undefined) return undefined;
+  toldNoCommand.add(chat);
+  return `⚠ ${lines.join("\n  ")}`;
+}
+
+/** The limit of this environment that a computer has to hold, or every command of the chat is refused: a flag and a permission profile are not looked at. */
+export function requiresLimit(limit: RequiredLimit, env: Record<string, string | undefined> = process.env): boolean {
+  if (limit === "shell") return resolveEffectiveChatShellConfinement({ env: env as NodeJS.ProcessEnv }) === "required";
+  return ["none", "egress"].includes(resolveChatSandboxNetworkPolicy(env) ?? "");
+}
+
+// Where the commands of a chat keep the caches of build tools (build-caches.ts says why there).
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+
+const BUILD_CACHES: symbol = Symbol.for("omega.sandbox.build-caches");
+
+/** The folder that holds the folders of all projects: `~/.cache/omega/builds`. */
+export function buildCachesFolder(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | undefined {
+  const named = Object.hasOwn(env, "XDG_CACHE_HOME") ? env.XDG_CACHE_HOME : undefined;
+  const base =
+    named !== undefined && path.isAbsolute(named) ? named : path.join(homedir(), ".cache");
+  return path.isAbsolute(base) ? path.join(base, "omega", "builds") : undefined;
+}
+
+/** `place` with every link on the way followed, also when its last parts are not there yet. */
+const realOf = (place: string): string => {
+  for (
+    let at = path.resolve(place), rest = "";
+    ;
+    rest = path.join(path.basename(at), rest), at = path.dirname(at)
+  ) {
+    try {
+      return path.join(realpathSync(at), rest);
+    } catch {
+      if (at === path.dirname(at)) return path.resolve(place);
+    }
+  }
+};
+
+/** The text of a small plain file. A pipe of that name would let its reader wait for ever. */
+const textOf = (file: string): string => {
+  try {
+    const found = statSync(file);
+    return found.isFile() && found.size < 10_000 ? readFileSync(file, "utf8").trim() : "";
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * The project that `root` is a working copy of, so that the copies Omega makes for its own work do not download everything
+ * again. A `.git` file can name any folder, so the repository has to name this copy too.
+ */
+export function projectOfCopy(root: string): string {
+  const real = realOf(root);
+  const named = /^gitdir: (.+)$/u.exec(textOf(path.join(real, ".git")))?.[1];
+  if (named === undefined) return real;
+  const entry = realOf(path.resolve(real, named)),
+    worktrees = path.dirname(entry),
+    git = path.dirname(worktrees);
+  if (path.basename(worktrees) !== "worktrees" || path.basename(git) !== ".git") return real;
+  return realOf(textOf(path.join(entry, "gitdir"))) === path.join(real, ".git")
+    ? path.dirname(git)
+    : real;
+}
+
+/** The project's folder for caches, or `undefined` where it would lie in the project itself. */
+export function buildCachesOfProject(
+  root: string,
+  env?: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  const folder = buildCachesFolder(env);
+  if (folder === undefined) return undefined;
+  const project = projectOfCopy(root),
+    real = realOf(root);
+  if (
+    [project, real].some((at) =>
+      `${realOf(path.dirname(path.dirname(folder)))}${path.sep}`.startsWith(
+        at.endsWith(path.sep) ? at : `${at}${path.sep}`,
+      ),
+    )
+  )
+    return undefined;
+  const name = path
+    .basename(project)
+    .replace(/[^A-Za-z0-9._-]+/gu, "-")
+    .replace(/^[.-]+/u, "")
+    .slice(0, 40);
+  return path.join(
+    folder,
+    `${name === "" ? "project" : name}-${createHash("sha256").update(project).digest("hex").slice(0, 16)}`,
+  );
+}
+
+/** Whether `place` is in a folder for temporary files, which nobody comes back to. */
+function isTemporary(place: string): boolean {
+  return [tmpdir(), "/tmp", "/var/tmp"].some((folder) =>
+    realOf(place).startsWith(`${realOf(folder)}${path.sep}`),
+  );
+}
+
+/**
+ * The folder in which the commands of a chat in `root` keep these caches between runs, or `undefined`: then they go with the
+ * chat. So it is for a project in a folder for temporary files, and where that folder would be in one: a held command has its own.
+ */
+export function buildCachesOfChat(
+  root: string,
+  env?: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  const directory = isTemporary(root) ? undefined : buildCachesOfProject(root, env);
+  return directory === undefined || isTemporary(directory) ? undefined : directory;
+}
+
+/** The field for a sandbox's policy. */
+export function withBuildCaches(
+  root: string,
+  env?: Readonly<Record<string, string | undefined>>,
+): object {
+  const directory = buildCachesOfChat(root, env);
+  return { [BUILD_CACHES]: directory === undefined ? {} : { directory } };
 }

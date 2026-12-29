@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Box } from "ink";
+import { Box, type DOMElement } from "ink";
+import { drawnRows } from "../drawn-text.js";
 import { render } from "ink-testing-library";
 import { Markdown } from "./Markdown.js";
-import { defaultTuiTheme } from "../theme.js";
+import { insideMargins, marginOf } from "../page.js";
+import { defaultTuiTheme, plainTuiTheme } from "../theme.js";
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -21,6 +23,23 @@ describe("Markdown (Ink renderer)", () => {
     expect(frame).not.toContain("**");
     expect(frame).not.toContain("# Hi");
     expect(frame).not.toContain("```");
+    unmount();
+  });
+
+  it("draws code inside bold and italic words without its backticks, in a table too", () => {
+    const text = "See **`/cost`** or **run `npm test` now**, *`add.js`*.\n\n| Command | What |\n|---|---|\n| **`/cost` now** | shows it |";
+    const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={text} />);
+    const frame = lastFrame() ?? "";
+    expect(frame).toContain("See /cost or run npm test now, add.js.");
+    expect(frame).toMatch(/^\/cost now   shows it/mu);
+    expect(frame).not.toMatch(/[`*]/u);
+    unmount();
+  });
+
+  it("keeps the stars of a product and of a power", () => {
+    const lines = ["2*3*4 = 24", "10 * 5 * 2 = 100", "2 ** 3 ** 2 = 512", "2**3**2 = 512", "area = w*h*d", "f(x)*g(x)*h(x)", "x**2 + y**2 = z**2", "2**n + 3**n", "files *.js,*.ts", "char *a,*b;", "f(*args, **kwargs)"];
+    const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={[...lines, "**a** * **b** and (*so*)", "3**种方法** and the 1**st** place, Hyper**T**ext"].join("\n")} />);
+    expect((lastFrame() ?? "").split("\n")).toEqual([...lines, "a * b and (so)", "3种方法 and the 1st place, HyperText"]);
     unmount();
   });
 
@@ -49,24 +68,22 @@ describe("Markdown (Ink renderer)", () => {
     unmount();
   });
 
-  it("renders a blockquote with a muted bar", () => {
-    const { lastFrame, unmount } = render(
-      <Markdown theme={defaultTuiTheme} text={"> quoted text"} />
-    );
+  it("sets a quotation in, with no sign and no line before it, and as high at every drawing", () => {
+    const quote = <Markdown theme={defaultTuiTheme} text={"> quoted text\n> and more"} />;
+    const { lastFrame, rerender, unmount } = render(quote);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("quoted text");
-    expect(frame).toContain("│");
+    expect(frame.split("\n")).toEqual(["    quoted text", "    and more"]);
+    rerender(<Markdown theme={plainTuiTheme} text={"> quoted text\n> and more"} />);
+    expect((lastFrame() ?? "").split("\n")).toEqual(["    quoted text", "    and more"]);
     unmount();
   });
 
-  it("renders a whole-message JSON dump as a code card, not a pipe table", () => {
+  it("renders a whole-message JSON dump as code, not as a pipe table", () => {
     const { lastFrame, unmount } = render(
       <Markdown theme={defaultTuiTheme} text={'{"name":"omega","pipe":"a | b"}'} />
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("json");
-    expect(frame).toContain('"name"');
-    expect(frame).toContain("omega");
+    expect(frame).toContain('{"name":"omega","pipe":"a | b"}');
     expect(frame).not.toContain("| Name |");
     unmount();
   });
@@ -93,13 +110,11 @@ describe("Markdown (Ink renderer)", () => {
     unmount();
   });
 
-  it("renders --- as a hairline rule, not literal dashes (W1-14)", () => {
+  it("--- is one more empty row, no line (W1-14)", () => {
     const { lastFrame, unmount } = render(
-      <Markdown theme={defaultTuiTheme} text={"above\n---\nbelow"} />
+      <Markdown theme={defaultTuiTheme} text={"above\n\n---\n\nbelow"} />
     );
-    const frame = lastFrame() ?? "";
-    expect(frame).toMatch(/─{10,}/);
-    expect(frame).not.toContain("---");
+    expect((lastFrame() ?? "").split("\n").map((row) => row.trim())).toEqual(["above", "", "", "below"]);
     unmount();
   });
 
@@ -144,19 +159,17 @@ describe("Markdown (Ink renderer)", () => {
     unmount();
   });
 
-  it("renders a fitting pipe table as a real grid (W2-14)", () => {
+  it("renders a fitting pipe table in columns, with no line (W2-14)", () => {
     const { lastFrame, unmount } = render(
       <Markdown theme={defaultTuiTheme} text={"| Name | Role |\n|------|------|\n| Ada  | eng  |"} />
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("Name │ Role");
-    expect(frame).toContain("─┼─");
-    expect(frame).toContain("Ada");
+    expect(frame.split("\n")).toEqual(["Name   Role", "Ada    eng"]);
     expect(frame).not.toContain("|"); // raw source pipes are gone
     unmount();
   });
 
-  it("transposes an over-wide table to key/value records at a narrow width (W2-14)", () => {
+  it("makes an entry of each row of a table that does not fit, with no column lost (W2-14)", () => {
     const wide = [
       "| Name | Role | Team | Location | Started | Notes |",
       "|---|---|---|---|---|---|",
@@ -166,8 +179,7 @@ describe("Markdown (Ink renderer)", () => {
     const frame = lastFrame() ?? "";
     expect(frame).not.toContain("|"); // never the raw over-wide grid
     const lines = frame.split("\n");
-    expect(lines.some((l) => l.includes("Name") && l.includes("Ada"))).toBe(true);
-    expect(lines.some((l) => l.includes("Location") && l.includes("Berlin"))).toBe(true);
+    expect(lines).toEqual(["Ada", "Role       eng", "Team       core", "Location   Berlin", "Started    2021", "Notes      writes the kernels"]);
     unmount();
   });
 
@@ -178,7 +190,6 @@ describe("Markdown (Ink renderer)", () => {
     // Every character of the source survives verbatim — highlighting only adds (stripped-in-test) color.
     expect(frame).toContain('const greeting = "hi"; // note');
     expect(frame).toContain("function run() { return 42 }");
-    expect(frame).toContain("ts"); // the language label still shows
     expect(frame).not.toContain("```");
     unmount();
   });
@@ -227,6 +238,16 @@ describe("Markdown (Ink renderer)", () => {
     unmount();
   });
 
+  it("shows a model's formula in brackets as a sentence a person can read", () => {
+    const text = "Calculate it by:\n\n\\[\n\\frac{2+4+6}{3}=4\n\\]\n\n- for \\(2, 4, 6\\) the mean is **\\(4\\)**";
+    const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={text} />);
+    const frame = lastFrame() ?? "";
+    expect(frame).toContain("    (2 + 4 + 6) / 3 = 4");
+    expect(frame).toContain("• for 2, 4, 6 the mean is 4");
+    expect(frame).not.toMatch(/[\\*{}]/u);
+    unmount();
+  });
+
   it("renders inline math in a heading (W4-07)", () => {
     const { lastFrame, unmount } = render(
       <Markdown theme={defaultTuiTheme} text={"# The identity $\\alpha + \\beta$"} />
@@ -270,12 +291,25 @@ describe("Markdown (Ink renderer)", () => {
     const { lastFrame, unmount } = render(
       <Markdown theme={defaultTuiTheme} text={`\`\`\`ts\n${sig}\n\`\`\``} columns={64} />
     );
-    const frame = lastFrame() ?? "";
+    const frame = (lastFrame() ?? "").replace(/\s+/gu, " ");
     expect(frame).toContain("withRetry");
     expect(frame).toContain("maxDelayMs: number");
     expect(frame).toContain("Promise<T>");
     expect(frame).not.toContain("…");
     unmount();
+  });
+
+  it("shows bold names in a table whole, with no star, when a long cell beside them wraps, and room between the rows", () => {
+    const table = ["| Day | Workout |", "|---|---|", "| **Monday** | **Easy run:** 20–30 minutes at a conversational pace |",
+      "| **Wednesday** | **Intervals:** 5-minute warm-up, then 6 × 1 minute brisk running / 2 minutes easy walking or jogging, followed by a cool-down |"];
+    for (const columns of [60, 80, 98]) {
+      const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={table.join("\n")} columns={columns} />);
+      const frame = lastFrame() ?? "";
+      expect(frame).toMatch(columns < 72 ? /^Monday$\nWorkout {3}Easy run: /mu : /^Monday {6}Easy run: /mu);
+      expect(frame).toMatch(columns < 72 ? /^ *$\nWednesday$/mu : /^ *$\nWednesday {3}Intervals: /mu);
+      expect(frame).not.toMatch(/[*│─]/u);
+      unmount();
+    }
   });
 
   it("renders inline markdown inside table cells without raw backticks or asterisks", () => {
@@ -292,29 +326,6 @@ describe("Markdown (Ink renderer)", () => {
     expect(frame).toContain("Math.min(delay, maxDelayMs)");
     expect(frame).not.toContain("`");
     expect(frame).not.toContain("**");
-    unmount();
-  });
-
-  it("follows CommonMark inline rules: literal asterisks, ***x***, escapes, `` spans, _/__, ~~", () => {
-    const md = [
-      "And 2 * 3 * 4 alone.",
-      "Plain ***both*** end.",
-      "\\*escaped\\*",
-      "`` a`b ``",
-      "__dbl__ and _sgl_ and snake_case",
-      "~~strike~~ ~5 min"
-    ].join("\n");
-    const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={md} columns={80} />);
-    const frame = lastFrame() ?? "";
-    expect(frame).toContain("And 2 * 3 * 4 alone.");
-    expect(frame).toContain("Plain both end.");
-    expect(frame).toContain("*escaped*");
-    expect(frame).not.toContain("\\");
-    expect(frame).toContain("a`b");
-    expect(frame).not.toContain("``");
-    expect(frame).toContain("dbl and sgl and snake_case");
-    expect(frame).toContain("strike ~5 min");
-    expect(frame).not.toContain("~~");
     unmount();
   });
 
@@ -349,28 +360,205 @@ describe("Markdown (Ink renderer)", () => {
     unmount();
   });
 
-  it("renders unified diffs inside markdown fences with line-number gutter divider", () => {
+  it("draws changed lines without numbers when the agent wrote none", () => {
+    const text = ["```diff", " <h1>Shop</h1>", "+<p>new</p>", "```"].join("\n");
+    const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={text} columns={80} />);
+    // eslint-disable-next-line no-control-regex
+    const frame = (lastFrame() ?? "").replace(/\u001b\[[0-9;]*m/gu, "");
+    expect(frame.split("\n").map((line) => line.trimEnd()).filter((line) => !/^(?:▄*|▀*)$/u.test(line))).toEqual([" <h1>Shop</h1>", "+<p>new</p>"]);
+    unmount();
+  });
+
+  it("renders unified diffs inside markdown fences with their line numbers", () => {
     const diff = ["```diff", "@@ -1,2 +1,3 @@", " const a = 1;", "-const b = 2;", "+const b = 3;", "```"].join("\n");
     const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={diff} columns={80} />);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("│ -const b = 2;");
-    expect(frame).toContain("│ +const b = 3;");
+    expect(frame).toMatch(/^ 2 {5}-const b = 2; *$/mu);
+    expect(frame).toMatch(/^ {4}2 {2}\+const b = 3; *$/mu);
     unmount();
   });
 });
 
-describe("Markdown tabs (a tab must not corrupt the code-block border)", () => {
-  it("expands tab-indented code lines so the right border stays on its row", () => {
+describe("Markdown: a block of code", () => {
+  const code = ["```ts title=a.ts", "const a = 1;", "", "    return a;", "```"].join("\n");
+  const cells = (text: string): string => text.replace(/\u001b\[[0-9;]*m/gu, "");
+
+  it("stands under the name of its file, between the two edges of its surface, in both ways of scrolling", () => {
+    for (const wholeCode of [true, false]) {
+      const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={code} columns={60} wholeCode={wholeCode} />);
+      const rows = cells(lastFrame() ?? "").split("\n");
+      expect(rows.map((row) => row.trimEnd())).toEqual([expect.stringMatching(/^▄{60,}$/u), "a.ts", "", "const a = 1;", "", "    return a;", expect.stringMatching(/^▀{60,}$/u)]);
+      unmount();
+    }
+  });
+
+  it("has nothing round it where the palette has no fill, and no name when the model wrote none", () => {
+    const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={code} columns={60} wholeCode />);
+    expect(cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd())).toEqual(["a.ts", "", "const a = 1;", "", "    return a;"]);
+    unmount();
+    const plain = render(<Markdown theme={plainTuiTheme} text={"```ts\nconst a = 1;\n```"} columns={60} />);
+    expect(cells(plain.lastFrame() ?? "")).toBe("const a = 1;");
+    plain.unmount();
+  });
+
+  it("looks from its first line on as it does at the end", () => {
+    const rowsOf = (text: string): readonly string[] => {
+      const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={text} columns={60} />);
+      const rows = (lastFrame() ?? "").split("\n");
+      unmount();
+      return rows;
+    };
+    const lines = code.split("\n");
+    const whole = rowsOf(code);
+    expect(rowsOf(lines.slice(0, -1).join("\n"))).toEqual(whole);
+    // One line less: every row above the last one stands already, in the same colours.
+    expect(rowsOf(lines.slice(0, 2).join("\n")).slice(0, 4)).toEqual(whole.slice(0, 4));
+  });
+
+  it("goes on in the next row, set in by two, with nothing cut", () => {
+    const line = `  if (${"value && ".repeat(9)}done) return;`;
+    const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={`\`\`\`js\n${line}\n\`\`\``} columns={50} />);
+    const rows = cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd()).filter((row) => !/^(?:▄+|▀+)$/u.test(row));
+    expect(rows.slice(0, 2)).toEqual(["JavaScript", ""]);
+    const codeRows = rows.slice(2);
+    expect(codeRows.length).toBeGreaterThan(1);
+    expect(codeRows[0]).toMatch(/^ {2}if \(value/u);
+    for (const row of codeRows.slice(1)) expect(row).toMatch(/^ {4}\S/u);
+    expect(codeRows.map((row) => row.trim()).join(" ")).toBe(line.trim());
+    unmount();
+  });
+
+  it("shows a soft language label on surfaced code fences without a file name, and omits it on diff fences", () => {
+    const cmd = render(<Markdown theme={defaultTuiTheme} text={"```bash\npnpm test\n```"} columns={60} />);
+    const cmdRows = cells(cmd.lastFrame() ?? "").split("\n").map((r) => r.trimEnd()).filter((r) => !/^(?:▄+|▀+)$/u.test(r));
+    expect(cmdRows).toEqual(["Command", "", "pnpm test"]);
+    cmd.unmount();
+
+    let boxNode: DOMElement | undefined;
+    const copyCheck = render(
+      <Box ref={(node) => { boxNode = node ?? undefined; }} flexDirection="column">
+        <Markdown theme={defaultTuiTheme} text={"Run:\n\n```bash\npnpm test\n```"} columns={60} />
+      </Box>,
+    );
+    const copied = drawnRows(boxNode!).flatMap((row) => row.map((piece) => piece.text)).join("\n");
+    expect(copied).toContain("pnpm test");
+    expect(copied).not.toContain("Command");
+    copyCheck.unmount();
+
+    const diff = render(<Markdown theme={defaultTuiTheme} text={"```diff\n--- a/app.ts\n+++ b/app.ts\n@@ -1,1 +1,1 @@\n-const port = 3000;\n+const port = 8080;\n```"} columns={60} />);
+    const diffPlain = cells(diff.lastFrame() ?? "");
+    expect(diffPlain).not.toContain("Diff");
+    expect(diffPlain).toContain("-const port = 3000;");
+    expect(diffPlain).toContain("+const port = 8080;");
+    diff.unmount();
+
+    for (const tag of ["__proto__", "constructor", "toString"]) {
+      const protoFence = render(<Markdown theme={defaultTuiTheme} text={`\`\`\`${tag}\nconst x = 1;\n\`\`\``} columns={60} />);
+      const protoRows = cells(protoFence.lastFrame() ?? "").split("\n").map((r) => r.trimEnd()).filter((r) => !/^(?:▄+|▀+)$/u.test(r));
+      expect(protoRows).toEqual(["const x = 1;"]);
+      protoFence.unmount();
+    }
+  });
+
+  it("renders <br> inside markdown table cells as stacked lines rather than raw HTML tags", () => {
+    const table = [
+      "| Log | Event |",
+      "|---|---|",
+      "| msg-broker.log:12096<br>05:40:33 | **start<br/>done** |",
+    ].join("\n");
+    const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={table} columns={80} />);
+    const plain = cells(lastFrame() ?? "");
+    expect(plain).not.toContain("<br");
+    expect(plain.split("\n").map((r) => r.trimEnd())).toEqual([
+      "Log                    Event",
+      "msg-broker.log:12096   start",
+      "05:40:33               done",
+    ]);
+    unmount();
+  });
+
+  it("never breaks between two brackets, and breaks behind a comma", () => {
+    const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={"```js\nconst prices = await getPrices(items.map((item) => item.id));\ncall(first,second,third,fourth,fifth,sixth)\n```"} columns={36} />);
+    expect(cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd())).toEqual([
+      "const prices = await getPrices(", "  items.map((item) => item.id));", "call(first,second,third,fourth,", "  fifth,sixth)"]);
+    unmount();
+  });
+
+  it("stands in one piece from the first column on where the terminal marks and copies by itself", () => {
+    const line = `curl ${"--header 'a: b' ".repeat(6)}end`;
+    const { lastFrame, unmount } = render(
+      <Box paddingX={marginOf(68)}><Markdown theme={defaultTuiTheme} text={`\`\`\`bash\n${line}\n\`\`\``} columns={insideMargins(68)} wholeCode /></Box>
+    );
+    expect(cells(lastFrame() ?? "").trimEnd()).toBe(line);
+    unmount();
+  });
+});
+
+describe("Markdown: the room between the parts", () => {
+  it("a heading stands on the words and the list that belong to it, and one row apart from everything else", () => {
+    const text = "Words.\n## One\n\n1. first\n2. second\n\n\n\n## Two\n\n| a | b |\n|---|---|\n| c | d |\nmore words\n\n";
+    const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={text} columns={60} />);
+    expect((lastFrame() ?? "").split("\n").map((row) => row.trimEnd())).toEqual(
+      ["Words.", "", "One", "1  first", "2  second", "", "Two", "a   b", "c   d", "", "more words"]);
+    unmount();
+  });
+
+  it("the words after 9 and after 10 begin in one column", () => {
+    const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={"9. nine\n10. ten"} columns={60} />);
+    expect((lastFrame() ?? "").split("\n")).toEqual(["9  nine", "10 ten"]);
+    unmount();
+  });
+
+  it("strikes out what no longer counts, without its signs", () => {
+    const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={"~~old~~ new, ~/a and ~/b"} columns={60} />);
+    expect((lastFrame() ?? "").replace(/\u001b\[[0-9;]*m/gu, "")).toBe("old new, ~/a and ~/b");
+    unmount();
+  });
+});
+
+describe("Markdown with a long line", () => {
+  it("takes time in proportion to the length of the line", () => {
+    const milliseconds = (length: number) => {
+      const text = `see ${"[".repeat(length)} end`;
+      return Math.min(...[1, 2, 3].map(() => {
+        const started = performance.now();
+        // Hidden: only the reading of the line is measured, not the wrapping of what it shows.
+        render(<Box display="none"><Markdown theme={defaultTuiTheme} text={text} /></Box>).unmount();
+        return performance.now() - started;
+      }));
+    };
+    const short = milliseconds(8_192);
+    expect(milliseconds(65_536)).toBeLessThan(short * 20 + 20);
+  });
+
+  it.each(["", ` ${"word ".repeat(220)}`])("keeps the order of links, pictures and markers", (rest) => {
+    const frameOf = (text: string) => {
+      const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={text + rest} />);
+      const frame = lastFrame();
+      unmount();
+      return frame;
+    };
+    expect(frameOf("[[a](b) []( [c]() ***e** `f`")).toContain("[a (b) []( [c]() *e f");
+    expect(frameOf("[[a](b) []( [c]() ![](d) ***e** `f`")).toContain("[a (b) []( [c]()\nPicture: d\n*e f");
+  });
+});
+
+describe("Markdown tabs (Ink measures a raw tab as 0 cells)", () => {
+  it("expands tab-indented code lines", () => {
     const { lastFrame, unmount } = render(
       <Markdown theme={defaultTuiTheme} text={"```py\nif x:\n\treturn 1\n```"} columns={40} />
     );
     const frame = (lastFrame() ?? "").replace(/\u001b\[[0-9;]*m/g, "");
     expect(frame).not.toContain("\t");
     expect(frame).toContain("    return 1");
-    const rows = frame.split("\n").filter((row) => row.trim().length > 0);
-    expect(rows.length).toBe(5);
-    const widths = new Set(rows.map((row) => row.trimEnd().length));
-    expect(widths.size).toBe(1);
+    unmount();
+  });
+
+  it("expands a tab in prose to the next tab stop", () => {
+    const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={"ab\tcd"} columns={40} />);
+    const frame = lastFrame() ?? "";
+    expect(frame).not.toContain("\t");
+    expect(frame).toContain("ab  cd");
     unmount();
   });
 });
@@ -384,22 +572,27 @@ describe("Markdown blocks (diff gutter, nested quote, indented fence, dumb termi
     unmount();
   });
 
-  it("draws one bar per level for a nested blockquote", () => {
-    const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={"> > nested"} columns={80} />);
-    const frame = lastFrame() ?? "";
-    expect(frame).toContain("│ │ nested");
-    expect(frame).not.toContain(">");
-    unmount();
+  it("sets a nested blockquote in once more per level, without its markers", () => {
+    const rowOf = (text: string): string => {
+      const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={text} columns={80} />);
+      const row = (lastFrame() ?? "").split("\n").find((line) => line.includes("quoted")) ?? "";
+      unmount();
+      return row;
+    };
+    const once = rowOf("> quoted");
+    const twice = rowOf("> > quoted");
+    expect(twice).not.toContain(">");
+    expect(twice.indexOf("quoted")).toBeGreaterThan(once.indexOf("quoted"));
   });
 
-  it("nests a list item's indented fence under the item without the opener's indent inside", () => {
-    const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={"- item\n  ```\n  code\n  ```"} columns={80} />);
-    const lines = (lastFrame() ?? "").split("\n");
-    const top = lines.find((l) => l.includes("╭")) ?? "";
-    const body = lines.find((l) => l.includes("code")) ?? "";
-    expect(top.indexOf("╭")).toBe(2);
-    expect(body).toMatch(/^ {2}│ code/);
-    unmount();
+  it("paints an indented fence's lines without the opener's indent", () => {
+    const codeRow = (text: string): string => {
+      const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={text} columns={80} />);
+      const row = (lastFrame() ?? "").split("\n").find((line) => line.includes("code")) ?? "";
+      unmount();
+      return row;
+    };
+    expect(codeRow("- item\n  ```\n  code\n  ```")).toBe(codeRow("- item\n```\ncode\n```"));
   });
 
   it("emits no OSC-8 sequence when TERM is dumb", () => {

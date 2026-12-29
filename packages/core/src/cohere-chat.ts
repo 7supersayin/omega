@@ -30,9 +30,9 @@ import { globalModelFetch } from "./model-http-fetch.js";
 import { modelServerEndpoints, parseGenAiServerEndpoint } from "./trace-context/active-embedding-recorder.js";
 import { rejectNamedToolChoice } from "./named-tool-choice.js";
 import { modelCall, modelCallDeadlineOptions, type ModelCall, type ModelCallDeadlineOptions } from "./model-call-deadline.js";
-import { ModelStreamInterruptedError } from "./model-stream-integrity.js";
+import { ModelStreamInterruptedError } from "./model-stream-integrity.js"; import { isLocalModelBaseUrl } from "./model-stream-stall.js";
 import { toolResultMessageToSafeText } from "./model-provider-media.js";
-import { estimateSerializedInputTokensUpperBound } from "./spend-budget.js";
+import { estimateSerializedInputTokensUpperBound } from "./spend-budget.js"; import { withoutBodyImages } from "./request-image-tokens.js";
 import { CohereChatStreamState, cohereResponse } from "./cohere-chat-stream.js";
 import {
   isJsonObject,
@@ -144,10 +144,10 @@ export class CohereChatProvider implements ModelProvider {
     this.options = withHiddenSecretFields(options, ["apiKey"]);
     declareToolWireAliasRoute(this, "cohere", nativeToolAliasRules);
     modelServerEndpoints.set(this, parseGenAiServerEndpoint(this.baseUrl()));
-    this.fetchImpl = options.fetch ?? globalModelFetch();
+    this.fetchImpl = keepModelFetchOnHost(options.fetch ?? globalModelFetch());
     this.hardBudget = {
-      estimateInputTokens: (request: ModelRequest) =>
-        estimateSerializedInputTokensUpperBound(this.body(request, true, nativeToolNames(request.tools, `cohere:${this.id}`)), nativeFramingAllowance(request))
+      estimateInputTokens: (request: ModelRequest) => { const images = withoutBodyImages(this.body(request, true, nativeToolNames(request.tools, `cohere:${this.id}`)), [options.model], this.hardBudget, request);
+        return estimateSerializedInputTokensUpperBound(images.body, nativeFramingAllowance(request)) + images.tokens; }
     };
   }
 
@@ -161,14 +161,14 @@ export class CohereChatProvider implements ModelProvider {
     const providerRequest = projectModelRequestForProviderToolResultMedia(this, request);
     const names = nativeToolNames(providerRequest.tools, `cohere:${this.id}`, true);
     const response = await this.post(providerRequest, false, names, modelCall(this.fetchImpl, providerRequest.signal, this.options, DEFAULT_MODEL_REQUEST_TIMEOUT_MS));
-    return cohereResponse((await response.json()) as JsonObject, names, this.id);
+    return cohereResponse((await readModelJson(response)) as JsonObject, names, this.id);
   }
 
   /** Posts one streaming request and yields text, plan and thinking deltas, tool calls and a final event with usage. */
   async *stream(unmaskedRequest: ModelRequest): AsyncIterable<ModelStreamEvent> { const request = maskModelRequestSecrets(unmaskedRequest);
     const providerRequest = projectModelRequestForProviderToolResultMedia(this, request);
     const names = nativeToolNames(providerRequest.tools, `cohere:${this.id}`, true);
-    const call = modelCall(this.fetchImpl, providerRequest.signal, this.options, DEFAULT_MODEL_REQUEST_TIMEOUT_MS, { providerId: this.id });
+    const call = modelCall(this.fetchImpl, providerRequest.signal, this.options, DEFAULT_MODEL_REQUEST_TIMEOUT_MS, { providerId: this.id, local: isLocalModelBaseUrl(this.baseUrl()) });
     const signal = call.signal;
     const response = await this.post(providerRequest, true, names, call);
     if (!response.body) throw new Error(`Model provider ${this.id} did not return a stream body.`);
@@ -176,7 +176,7 @@ export class CohereChatProvider implements ModelProvider {
     const metadata = { providerId: this.id, api: "cohere.v2.chat" };
     for await (const data of readServerSentEventData(response.body, signal)) {
       if (data === "[DONE]") break;
-      const chunk = JSON.parse(data) as unknown;
+      const chunk = parseModelJson(data);
       if (!isJsonObject(chunk)) throw new Error("Expected each Cohere stream event to be a JSON object.");
       yield { kind: "model.stream.raw", raw: chunk, metadata };
       yield* state.accept(chunk);
@@ -204,7 +204,7 @@ export class CohereChatProvider implements ModelProvider {
       },
       this.options.defaultHeaders
     );
-    const response = await call.fetch(`${this.baseUrl().replace(/\/+$/, "")}/v2/chat`, {
+    const response = await call.fetch(`${withoutTrailingSlashes(this.baseUrl())}/v2/chat`, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
@@ -335,3 +335,6 @@ function textOf(message: Message): string {
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { refuseProviderFileReference } from "./provider-file-reference.js";
+import { keepModelFetchOnHost } from "./model-no-send.js";
+import { parseModelJson, readModelJson } from "./sent-key-mask.js";
+import { withoutTrailingSlashes } from "./path-segment.js";

@@ -4,8 +4,8 @@
  * Grounded in Shannon (1948) surprisal / redundancy removal and compiler diagnostic extraction:
  *   1. Resolves carriage-return (`\r`) progress-bar overwrite frames so multi-kilobyte progress bars
  *      collapse cleanly to their final visual frame.
- *   2. Collapses consecutive runs of structurally repetitive template lines (e.g., `Downloading ...`,
- *      `Compiling ...`, `Unpacking ...`, repeated progress logs) while retaining boundary lines and count.
+ *   2. Joins lines that are exactly the same and directly behind each other into one with their count. Lines that differ
+ *      in anything, a digit too, are never joined: a table, a log or a list of commits is not repetitive.
  *   3. Extracts high-salience diagnostic hunks (errors, stack frames, assertion diffs, compiler
  *      `file:line:col` pointers, failing test summaries) with original 1-based line numbers from any
  *      omitted middle span so mid-log failures are surfaced immediately without extra paging turns.
@@ -14,8 +14,11 @@
  * always preserved separately by `spillCommandOutput`.
  */
 
+import { runAtOnce, type Steps } from "./run-in-steps.js";
+
+/** Limits for what is kept of a long output: how many lines around an error, and how many characters in all. */
 export interface SalienceCompressionOptions {
-  /** Minimum consecutive similar template lines required before collapsing a run. Default 5. */
+  /** How many lines that are exactly the same, directly behind each other, are joined into one. Default 5. */
   readonly minRepeatRun?: number;
   /** Maximum characters for extracted mid-span diagnostic hunks. Default 3200. */
   readonly maxSalienceChars?: number;
@@ -24,11 +27,11 @@ export interface SalienceCompressionOptions {
 }
 
 export interface CollapsedStreamResult {
-  /** Stream text after carriage-return resolution and repetitive-run collapsing. */
+  /** The text, with a mark in the place of each thing that was left out: how much, and which lines. */
   readonly text: string;
   /** Number of carriage-return overwrite frames discarded. */
   readonly progressFramesCollapsed: number;
-  /** Number of repetitive template lines collapsed. */
+  /** Number of lines left out because they are exactly the one above them. */
   readonly repetitiveLinesCollapsed: number;
 }
 
@@ -50,7 +53,7 @@ const HIGH_SALIENCE_PATTERNS: readonly RegExp[] = [
 const MEDIUM_SALIENCE_PATTERNS: readonly RegExp[] = [
   /^\s+File "[^"]+", line \d+/u,
   /^\s+at\s+\S+\s*\([^)]+:\d+(?::\d+)?\)/u,
-  /[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:\d+(?::\d+)?:/u,
+  /[A-Za-z0-9_./-]\.[A-Za-z0-9]+:\d+(?::\d+)?:/u,
   /\b(?:warning:|warn:|test result:|tests?:|passed|failures?:|errors?:)\b/iu,
   /^(?:---|\+\+\+)\s+\S+/u,
 ];
@@ -90,92 +93,66 @@ export function resolveCarriageReturnFrames(text: string): { readonly text: stri
 }
 
 /**
- * Normalize a line to a structural template key by replacing hex/hash literals, numbers, timestamps,
- * and version suffixes so consecutive boilerplate lines (e.g., `Unpacking pkg-1...`, `Compiling crate v0.1...`)
- * collapse cleanly without merging distinct diagnostic lines.
- */
-function lineTemplateKey(line: string): string {
-  const trimmed = line.trim();
-  if (trimmed.length === 0) return "";
-  // Never merge lines that look diagnostically salient.
-  if (scoreLineSalience(trimmed) >= 8) return `SALIENT:${trimmed}`;
-  const templated = trimmed
-    .replace(/\b0x[0-9a-f]+\b/giu, "<hex>")
-    .replace(/\b[0-9a-f]{7,64}\b/giu, "<hash>")
-    .replace(/\b\d+(?:\.\d+)?(?:ms|s|m|h|kb|mb|gb|b|%)?\b/giu, "<n>")
-    .replace(/\s+/gu, " ");
-  // Key on prefix + normalized shape (first 3 tokens + token count bucket) to catch `Compiling foo v1` runs.
-  const words = templated.split(" ");
-  if (words.length >= 2 && /^(?:compiling|downloading|fetching|unpacking|setting|preparing|reading|building|copying|installing|collecting|using|creating|generating|checking|linked|running|passed|ok|get:|hit:|ign:)/iu.test(words[0]!)) {
-    return `RUN:${words[0]!.toLowerCase()}:${words.length <= 6 ? "short" : "long"}`;
-  }
-  return templated;
-}
-
-/**
- * Collapse progress-bar `\r` overwrites and long runs of repetitive low-salience boilerplate lines.
+ * Join what repeats exactly: a line that comes again and again, unchanged, and the states of a line that a program wrote
+ * over with a carriage return (`\r`), of which the last one stays. A mark says how much is left out in its place. Every
+ * other line stays as it is, and so does a text without any line end: its carriage returns can be the line ends of a file.
  */
 export function collapseTerminalProgressAndRepeats(
   text: string,
   options: SalienceCompressionOptions = {}
 ): CollapsedStreamResult {
-  const minRepeatRun = Math.max(3, Math.floor(options.minRepeatRun ?? 5));
-  const cr = resolveCarriageReturnFrames(text);
-  const lines = cr.text.split("\n");
-  if (lines.length < minRepeatRun) {
-    return {
-      text: cr.text,
-      progressFramesCollapsed: cr.framesCollapsed,
-      repetitiveLinesCollapsed: 0
-    };
-  }
+  return runAtOnce(collapsingTerminalProgressAndRepeats(text, options));
+}
 
+/** {@link collapseTerminalProgressAndRepeats} for `runInSteps`. */
+export function* collapsingTerminalProgressAndRepeats(
+  text: string,
+  options: SalienceCompressionOptions = {}
+): Steps<CollapsedStreamResult> {
+  if (!text.includes("\n")) return { text, progressFramesCollapsed: 0, repetitiveLinesCollapsed: 0 };
+  const minRepeatRun = Math.max(3, Math.floor(options.minRepeatRun ?? 5));
+  const lines = text.replace(/\r\n/gu, "\n").split("\n");
   const out: string[] = [];
+  let progressFramesCollapsed = 0;
   let repetitiveLinesCollapsed = 0;
-  let i = 0;
-  while (i < lines.length) {
-    const key = lineTemplateKey(lines[i]!);
-    if (key.length === 0 || key.startsWith("SALIENT:")) {
-      out.push(lines[i]!);
-      i += 1;
+  let next = 0;
+  for (let i = 0; i < lines.length; ) {
+    if (i >= next) {
+      yield;
+      next = i + SHORT_LINES_A_STEP;
+    }
+    const line = lines[i]!;
+    let j = i + 1;
+    while (j < lines.length && line.length > 0 && lines[j] === line) j += 1;
+    const again = j - i - 1;
+    const shown = resolveCarriageReturnFrames(line);
+    const states = shown.framesCollapsed > 0
+      ? `[… ${shown.framesCollapsed} earlier ${shown.framesCollapsed === 1 ? "state" : "states"} of line ${i + 1}, written over with a carriage return, left out …]`
+      : undefined;
+    if (again + 1 >= minRepeatRun) {
+      out.push(shown.text, ...(states === undefined ? [] : [states]), `[… the line above ${again} times more, lines ${i + 2}-${j} …]`);
+      progressFramesCollapsed += shown.framesCollapsed * (again + 1);
+      repetitiveLinesCollapsed += again;
+      i = j;
       continue;
     }
-    let j = i + 1;
-    while (j < lines.length && lineTemplateKey(lines[j]!) === key) {
-      j += 1;
-    }
-    const runLen = j - i;
-    if (runLen >= minRepeatRun) {
-      // Keep first 2 lines + compact collapse marker + last line for full context continuity.
-      out.push(lines[i]!, lines[i + 1]!);
-      const hidden = runLen - 3;
-      repetitiveLinesCollapsed += hidden;
-      out.push(`[… ${hidden} similar lines collapsed …]`);
-      out.push(lines[j - 1]!);
-    } else {
-      for (let k = i; k < j; k += 1) out.push(lines[k]!);
-    }
-    i = j;
+    out.push(shown.text, ...(states === undefined ? [] : [states]));
+    progressFramesCollapsed += shown.framesCollapsed;
+    i += 1;
   }
-
-  return {
-    text: out.join("\n"),
-    progressFramesCollapsed: cr.framesCollapsed,
-    repetitiveLinesCollapsed
-  };
+  return progressFramesCollapsed + repetitiveLinesCollapsed === 0
+    ? { text, progressFramesCollapsed, repetitiveLinesCollapsed }
+    : { text: out.join("\n"), progressFramesCollapsed, repetitiveLinesCollapsed };
 }
+
+const isHighlySalient = (trimmed: string): boolean => HIGH_SALIENCE_PATTERNS.some((pattern) => pattern.test(trimmed));
 
 /** Diagnostic salience score for a single output line (0 = boilerplate, >=10 = primary diagnostic anchor). */
 export function scoreLineSalience(line: string): number {
   const trimmed = line.trim();
   if (trimmed.length === 0) return 0;
   let score = 0;
-  for (const pattern of HIGH_SALIENCE_PATTERNS) {
-    if (pattern.test(trimmed)) {
-      score += 10;
-      break;
-    }
-  }
+  if (isHighlySalient(trimmed)) score += 10;
   for (const pattern of MEDIUM_SALIENCE_PATTERNS) {
     if (pattern.test(trimmed)) {
       score += 4;
@@ -196,6 +173,21 @@ export function extractSalientDiagnosticHunks(
   omittedEnd: number,
   options: SalienceCompressionOptions = {}
 ): SalientHunkExtraction {
+  return runAtOnce(extractingSalientHunks(fullText, omittedStart, omittedEnd, options));
+}
+
+/** After how many lines of a text that is only compared line by line it may pause. */
+const SHORT_LINES_A_STEP = 50_000;
+/** After how many lines the search may pause. */
+const LINES_A_STEP = 2_000;
+
+/** {@link extractSalientDiagnosticHunks} for `runInSteps`: it tries several patterns on each line of the span. */
+export function* extractingSalientHunks(
+  fullText: string,
+  omittedStart: number,
+  omittedEnd: number,
+  options: SalienceCompressionOptions = {}
+): Steps<SalientHunkExtraction> {
   const maxChars = Math.max(0, Math.floor(options.maxSalienceChars ?? 3_200));
   const radius = Math.max(0, Math.min(4, Math.floor(options.contextRadius ?? 2)));
   if (maxChars < 120 || omittedEnd <= omittedStart) {
@@ -214,10 +206,10 @@ export function extractSalientDiagnosticHunks(
 
   const anchors: Array<{ readonly index: number; readonly score: number }> = [];
   for (let idx = 0; idx < rawLines.length; idx += 1) {
-    const score = scoreLineSalience(rawLines[idx]!);
-    if (score >= 10) {
-      anchors.push({ index: idx, score });
-    }
+    if (idx % LINES_A_STEP === LINES_A_STEP - 1) yield;
+    const line = rawLines[idx]!;
+    // Only a pattern of high salience makes an anchor.
+    if (isHighlySalient(line.trim())) anchors.push({ index: idx, score: scoreLineSalience(line) });
   }
   if (anchors.length === 0) return { text: "", anchorCount: 0 };
 

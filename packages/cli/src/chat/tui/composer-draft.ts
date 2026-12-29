@@ -15,6 +15,16 @@ export interface UseComposerDraftOptions {
    */
   readonly subscribeToPaint?: boolean;
   readonly initialText?: string;
+  /** Where the cursor stands in `initialText`; its end when absent. */
+  readonly initialCursor?: number;
+  readonly initialDraft?: ComposerDraft;
+  readonly onDraftChange?: (draft: ComposerDraft) => void;
+}
+
+/** What stands in a message box, and where its cursor is. */
+export interface ComposerPlace {
+  readonly text: string;
+  readonly cursor: number;
 }
 
 function joined(held: string | undefined, text: string): string {
@@ -30,14 +40,20 @@ export function useComposerDraft(options: UseComposerDraftOptions = {}) {
     listeners: Set<() => void>;
     paintedText: string;
     fullText: string;
+    /** What `giveBack` put at the start of the draft, so the next text goes after it. */
+    returned: string;
+    /** The text and the cursor of the box that shows the draft, or that showed it last. */
+    place: () => ComposerPlace;
   }>(undefined);
   if (storeRef.current === undefined) {
-    const seededText = options.initialText ?? "";
+    const initial = options.initialDraft ?? { text: options.initialText ?? "", pastes: [] };
     storeRef.current = {
-      draft: { text: seededText, pastes: [] },
+      draft: initial,
       listeners: new Set(),
-      paintedText: seededText,
-      fullText: seededText,
+      paintedText: initial.text,
+      fullText: joined(initial.held, initial.text),
+      returned: "",
+      place: () => ({ text: initial.text, cursor: options.initialCursor ?? initial.text.length }),
     };
   }
   const store = storeRef.current;
@@ -56,6 +72,7 @@ export function useComposerDraft(options: UseComposerDraftOptions = {}) {
     store.draft = next;
     store.paintedText = next.text;
     store.fullText = joined(next.held, next.text);
+    options.onDraftChange?.(next);
     if (prevText !== store.paintedText || prevFull !== store.fullText || next.held !== undefined) {
       for (const listener of store.listeners) {
         listener();
@@ -98,16 +115,23 @@ export function useComposerDraft(options: UseComposerDraftOptions = {}) {
     getPaintedText: () => string;
     hasNonWhitespace: () => boolean;
     read: () => string;
+    snapshot: () => ComposerDraft;
     editable: () => string;
     edit: (next: string) => void;
     replace: (next: string | ((previous: string) => string)) => void;
     clear: () => void;
     capture: (chunk: string) => void;
+    giveBack: (text: string) => void;
     stageCommand: (line: string) => void;
     take: (next: string) => string;
     pastes: () => readonly CollapsedPaste[];
     setPastes: (pastes: readonly CollapsedPaste[]) => void;
     retainCurrentPastes: () => void;
+    restore: (draft: ComposerDraft) => void;
+    /** Where the cursor stands, or stood last, in `text`; `undefined` when the box shows another text. */
+    cursorIn: (text: string) => number | undefined;
+    /** The box on the screen says from now on where its cursor is. */
+    follow: (place: () => ComposerPlace) => void;
   }>(undefined);
   if (apiRef.current === undefined) {
     apiRef.current = {
@@ -115,12 +139,25 @@ export function useComposerDraft(options: UseComposerDraftOptions = {}) {
       getPaintedText,
       hasNonWhitespace,
       read,
+      snapshot: (): ComposerDraft => ({ ...store.draft, pastes: [...store.draft.pastes] }),
       editable: (): string => store.draft.text,
       edit,
       replace,
       clear: (): void => write({ text: "", pastes: [] }),
       capture: (chunk: string): void => {
         const next = read() + chunk;
+        write({ text: next, boundary: next, pastes: store.draft.pastes });
+      },
+      /**
+       * Put text that was sent but did not run back, before what is typed now. Several texts keep the
+       * order they are given back in. A `/command` typed right after it is still a command.
+       */
+      giveBack: (text: string): void => {
+        const draft = read();
+        const earlier = store.returned.length > 0 && draft.startsWith(store.returned) ? store.returned : "";
+        const typed = draft.slice(earlier.length).replace(/^\n/, "");
+        store.returned = earlier.length > 0 ? `${earlier}\n${text}` : text;
+        const next = typed.length > 0 ? `${store.returned}\n${typed}` : store.returned;
         write({ text: next, boundary: next, pastes: store.draft.pastes });
       },
       stageCommand: (line: string): void => {
@@ -136,14 +173,22 @@ export function useComposerDraft(options: UseComposerDraftOptions = {}) {
       },
       pastes: (): readonly CollapsedPaste[] => store.draft.pastes,
       setPastes: (pastes: readonly CollapsedPaste[]): void => {
-        store.draft = { ...store.draft, pastes };
+        write({ ...store.draft, pastes });
       },
       retainCurrentPastes: (): void => {
         const current = read();
-        store.draft = {
+        write({
           ...store.draft,
           pastes: store.draft.pastes.filter((paste) => current.includes(paste.placeholder)),
-        };
+        });
+      },
+      restore: (draft: ComposerDraft): void => write({ ...draft, pastes: [...draft.pastes] }),
+      cursorIn: (text: string): number | undefined => {
+        const place = store.place();
+        return place.text === text ? place.cursor : undefined;
+      },
+      follow: (place: () => ComposerPlace): void => {
+        store.place = place;
       },
     };
   }

@@ -121,7 +121,7 @@ describe("live controller — a declined write binds its turn, and the next mess
     expect(approvals.map((card) => card.command)).toEqual(["write pal.test.js"]);
     const refused = [...tools.values()].find((tool) => tool.id === "s1" || (tool.name === "shell" && tool.state !== "running"));
     expect(refused?.output ?? "").toContain("[TUI-TOOL-005]");
-    expect(refused?.output ?? "").toContain("earlier in this turn");
+    expect(refused?.output ?? "").toContain("because of your no to pal.test.js");
 
     live.submit("turn two: please create pal.test.js after all");
     await vi.waitFor(() => expect(settled.length).toBeGreaterThanOrEqual(2), { timeout: 20_000 });

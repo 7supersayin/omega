@@ -157,17 +157,17 @@ describe("F-L09-05: --forge-governed", () => {
     });
     const run = await runChatSession({ root, model, args: ["--forge-tools", "--forge-governed", "--trust-directory", "trusted"], input: ["Count the words in 'a b c' with a tool.", "/forge"], confirm: approveAll });
     const ledger = path.join(root.project, ".omega", "promotions.jsonl");
-    expect(run.text).toContain(`--forge-governed: forged-tool adoption is decided by the promotion kernel (empowerment-probed, refusals durable at ${ledger})`);
-    expect(run.text).toContain("every call of one still asks first, except in full-access mode.");
+    expect(run.notes).toContain(`--forge-governed: forged-tool adoption is decided by the promotion kernel (empowerment-probed, refusals durable at ${ledger})`);
+    expect(run.notes).toContain("every call of one still asks first, except in full-access mode.");
     expect(existsSync(ledger)).toBe(true);
     expect(resultsOf(model, "forge_tool")[0]).toMatch(/governed (promotion gate|admission refused it)/);
     expect(run.text).toContain(`Governed: adoption is decided by the promotion kernel; ledger ${ledger}.`);
   }, 120_000);
 
-  it("a real launch (no injected stdout) prints the governed notice to the terminal", async () => {
+  it("a real launch (no injected stdout) of a script prints the governed notice on stderr", async () => {
     const { root, model } = await setup("socf2-governed-real-", () => ({ text: "ok" }));
     const printed: string[] = [];
-    const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => (printed.push(String(chunk)), true));
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => (printed.push(String(chunk)), true));
     try {
       await runChatSession({ root, model, args: ["--forge-tools", "--forge-governed", "--trust-directory", "trusted"], input: [], injectStdout: false });
     } finally {
@@ -179,7 +179,7 @@ describe("F-L09-05: --forge-governed", () => {
   it("--forge-governed without --forge-tools says the forge is off", async () => {
     const { root, model } = await setup("socf2-governed-off-", () => ({ text: "ok" }));
     const run = await runChatSession({ root, model, args: ["--forge-governed", "--trust-directory", "trusted"], input: [] });
-    expect(run.text).toContain("--forge-governed needs --forge-tools: the forge is off this session, so there is nothing to govern.");
+    expect(run.notes).toContain("--forge-governed needs --forge-tools: the forge is off this session, so there is nothing to govern.");
   }, 60_000);
 });
 

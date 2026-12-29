@@ -10,8 +10,10 @@
 
 import { makeEntry, type OmegaOperationAuthorization } from "@omega/core";
 import type { StudioReceipt } from "@omega/studio-protocol";
-import { openStudioSqlite, sqliteTransaction, sqliteWrite, type SqliteConnection } from "../store/sqlite.js";
+import { explainLockedStore, openStudioSqlite, sqliteTransaction, sqliteWrite, type SqliteConnection } from "../store/sqlite.js";
 import type { StudioReceiptRow } from "./receipt-chain.js";
+import type { StoredStart } from "../names/evidence.js";
+import { storedStarts } from "../names/name-table.js";
 import { checkReceiptChain, type StudioReceiptHead, type StudioReceiptPlace } from "./receipt-verify.js";
 
 // Keep both statements' text as it is: `ensureHeadSchema` compares it with what each file stores, so any edit (even
@@ -64,7 +66,7 @@ export class StudioAuditFile {
         const count = Number(db.prepare("SELECT COUNT(*) AS n FROM omega_audit_log").get()?.n ?? 0);
         if (count === 0) db.exec("INSERT INTO studio_receipt_head (id, height, last_hash) VALUES (1, 0, NULL) ON CONFLICT(id) DO NOTHING;");
       });
-    } catch (error) { db.close(); throw error; }
+    } catch (error) { db.close(); throw explainLockedStore(error, location); }
     return new StudioAuditFile(db);
   }
 
@@ -131,10 +133,13 @@ export class StudioAuditFile {
         }
         return { entryId, authorization: authorization as OmegaOperationAuthorization };
       } catch (error) {
-        return { entryId, unreadable: error instanceof Error ? error.message : String(error) };
+        return { entryId, unreadable: jsonParseReason(error) };
       }
     });
   }
+
+  /** Who started each run, by the receipts here. */
+  starts(): readonly StoredStart[] { return storedStarts(this.db); }
 
   /** The stored head, or null when it is missing or not a head. */
   head(strict = false): StudioReceiptHead | null {
@@ -211,3 +216,6 @@ function repairHeadSchema(db: SqliteConnection): boolean {
   db.exec(HEAD_TRIGGER);
   return true;
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { jsonParseReason } from "../project/parse-error.js";

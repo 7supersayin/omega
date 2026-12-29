@@ -40,7 +40,7 @@ import { agent, InMemoryMemoryStore, runAgent } from "@omega/core";
 const tripAssistant = agent({
   name: "Trip assistant",
   instructions: "Confirm travel details in one sentence. Answer questions from memory.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   memory: {
     enabled: true, // (1)
     scopes: ["session"],
@@ -124,6 +124,8 @@ Set a policy as `memory` on `agent()` or on an `AgentSpec`. `agent()` also takes
 | `sourceTimestamps` | `boolean` | No | `true` | Add `metadata.source.timestamp` (ISO-8601 UTC) to automatic conversation writes: the run's accepted-input time for the user and canonical answer production time for the assistant, before persistence delays. Pending tool turns retain known production times across checkpoints; restored/replayed answers with unknown production times omit the timestamp, never assert resume time. Automatic capture still requires `enabled` and the corresponding write flag. For explicit writes through `OmegaRuntime`'s `context.remember` (including `memory_remember`), use the time of the remember call unless the caller supplied a timestamp. On by default. Only an own data property exactly equal to `false` (including non-enumerable data) opts out; inherited values and accessors are ignored without calling getters, so the default applies. Combine with the store's `sourceTimeEnvelope` to attach asserted envelopes. |
 | `tags` | `string[]` | No | `["conversation"]` | Tags stamped on the automatic conversation records. They do not filter recall. |
 | `extractionModel` | `string` | No | — | Optional registered provider id used for this agent's memory-side fact extraction when `retrieval.factResolve` is enabled. Precedes the runtime's `memoryModel` and the agent's own `model`; an id absent from the provider registry is ignored. Read as own data only. |
+| `recallPlacement` | `"system"` \| `"turn"` | No | `"system"` | Where the run places recalled memory. `"system"` renders it in the system message, as before. `"turn"` leaves recalled memory out of the system message and puts the rendered context pack, under a heading with no version id or token estimate, in a `<recalled-memory>` block at the start of the run's input user message; a caller that stores the run's `messages` (less the system message) and passes them back as `history` keeps each turn's block in place on later turns; that history grows by one pack per turn, and forgetting a record does not remove copies already in it. Only an own data property equal to `"turn"` selects it: other values, inherited values and accessors keep `"system"`, and an accessor is not invoked. With `"turn"`, a memory block edited during a run (the agent's own working memory or a shared block) puts the refreshed context pack in the system message for the rest of that run, and a fresh start keeps the run's block in the transcript it rebuilds. `omega chat` keeps `"system"`, and agent spec files cannot set it yet. |
+| `alwaysKinds` | `("working" \| "episodic" \| "semantic" \| "procedural" \| "preference")[]` | No | — | Record kinds that are admitted into every context pack without keyword overlap. This is useful for standing procedures and other small, high-signal rules that should remain visible across unrelated tasks. Tenant, expiry and admission gates still apply. At most 8 such records join a pack, the newest first, in addition to the ranked recall's entry limit (`topK`); the token budget still applies. A record that another visible record replaces is left out, and a record in the pack only because of this option is no evidence for the answer contract. A store that cannot list them adds none. |
 
 <!-- /fields -->
 
@@ -133,7 +135,7 @@ Set a policy as `memory` on `agent()` or on an `AgentSpec`. `agent()` also takes
 
 <details><summary>Source</summary>
 
-`packages/memory/src/types.ts:208-222`, `packages/core/src/runtime.ts:2564-2566`, `packages/core/src/runtime.ts:2601-2603`, `packages/core/src/runtime.ts:5082-5086`, `packages/core/src/runtime.ts:10147-10161`, `packages/core/src/runtime.ts:8866-8880`, `packages/core/src/runtime.ts:8889-8926`.
+`packages/memory/src/types.ts:208-222`, `packages/core/src/runtime.ts:2568-2570`, `packages/core/src/runtime.ts:2605-2607`, `packages/core/src/runtime.ts:5142-5146`, `packages/core/src/runtime.ts:10332-10346`, `packages/core/src/runtime.ts:9039-9053`, `packages/core/src/runtime.ts:9062-9099`.
 
 </details>
 
@@ -157,7 +159,7 @@ A failed or malformed model reply proposes nothing (`model_failed`). An agent wi
 
 #### `enabled`
 
-`enabled` is the master switch, and it is required. With `enabled: false` the run neither recalls nor stores anything, even when `writeUserMessages` and `writeAssistantMessages` are `true`. A policy written in JavaScript that leaves `enabled` out behaves as off. Turn a policy off this way when you want to keep its settings for later; drop the `memory` field when the agent does not use memory.
+`enabled` is the master switch, and it is required. With `enabled: false` the run neither recalls nor stores anything, even when `writeUserMessages` and `writeAssistantMessages` are `true`. A policy written in JavaScript that leaves `enabled` out behaves as off. A policy turned off this way keeps its settings for later; drop the `memory` field when the agent does not use memory.
 
 <!-- include: examples/docs/memory/in-agents/options/memory-policy/enabled.ts#L22-L24 -->
 ```ts
@@ -199,9 +201,9 @@ An empty list recalls nothing and loads no shared blocks. It does not stop the a
 
 For automatic agent recall, `topK` sets the search limit; if unset, the runtime uses the assembly option `maxEntries`. With neither set, the limit is **10** when the agent has no retrieval policy: the runtime requests `{ mode: "hybrid", gistRescue: true }`. A missing or `undefined` `retrieval` counts as absent, as do inherited properties and accessors (getters are not called). To keep the **8** fallback and prevent both fields from being added, supply an own data property such as `retrieval: {}`, `{ gistRescue: false }` or `{ mode: "keyword" }`. A plain retrieval object holding only assembly options (`budgetFirstRecall`, `answerFromRecalledEvidence`, `strictAnswerSupport`, `reasonOverMemories`, `derivedNotes`, `jointAnswerSupport`, `preferenceProfile`) sets no ranking, so it keeps the default and the limit of 10; each option still takes effect, and `answerFromRecalledEvidence` still reaches the search. A whole quoted phrase or single opaque identifier still uses the exact plan without gist rescue. Answer-time selection is independent: it stays on by default with a run provider and a capable store unless disabled by the [selection settings](#retrieval).
 
-`contextBudget` is a token budget for what recall puts in the prompt. Records are added in rank order while the next one fits the budget, and the rest are dropped and counted on an `Omitted memories due to budget: N` line. The first record is not exempt: when it alone passes the budget, no record is sent, and the context is the `Memory context:` header and that line. The omitted-memories notice is outside the budget. Tokens are estimated as characters divided by 4. Shared blocks go in every time and count toward the budget. With no `contextBudget`, only `topK` bounds the block.
+`contextBudget` is a token budget for what recall puts in the prompt. Records are added in rank order while the next one fits the budget, and the rest are dropped and counted on an `Omitted memories due to budget: N` line. The first record is not exempt: when it alone passes the budget, no record is sent, and the context is the `Memory context:` header and that line, so the model knows memory exists but did not fit. The omitted-memories notice is outside the budget. Tokens are estimated as characters divided by 4. Shared blocks go in every time and count toward the budget. With no `contextBudget`, only `topK` bounds the block.
 
-Lower `topK` when recalled records crowd out the instructions; set `contextBudget` when records vary in length. A budget smaller than the first record sends no record, only the omitted line, so the model knows memory exists but did not fit.
+Lower `topK` when recalled records crowd out the instructions; set `contextBudget` when records vary in length.
 
 <!-- include: examples/docs/memory/in-agents/options/memory-policy/recall-limits.ts#L25-L30 -->
 ```ts
@@ -292,15 +294,15 @@ An automatic write adds no record of a text the store already holds in one of th
 
 A record past its `expiresAt` is not a copy, and a store whose `list` fails takes the write. A runtime with a `conversationFactWriter` writes every turn, since each turn record is the source its facts derive from. A copy in another session or scope, or one these writes did not make, is not checked. While it is live, an erase of either copy reads `verified: false` ([Erasure known limits](erasure-known-limits.md)).
 
-The stored input is the text of the input, bounded to 12,000 characters: a longer input keeps its start and its end, joined by a truncation marker. `tags` label the records; they do not filter recall. The runtime option `memoryWriteGate` screens the content first, by default: a detected secret pattern refuses the write and personal data is masked. `memoryWriteGate: false` turns that screen off. The store's own `writeGate` still screens on `put` unless the store was built with `writeGate: false`, and the store a runtime creates when `memory` is omitted follows `memoryWriteGate` ([Write guards](write-guards-scanning.md#which-write-paths-are-screened)).
+The stored input is the text of the input, bounded to 12,000 characters: a longer input keeps its start and its end, joined by a truncation marker. `tags` label the records; they do not filter recall. By default the runtime option `memoryWriteGate` screens the content first: a detected secret pattern refuses the write and personal data is masked. `false` turns that screen off. The store's own `writeGate` still screens on `put` unless the store was built with `writeGate: false`, and the store a runtime creates when `memory` is omitted follows `memoryWriteGate` ([Write guards](write-guards-scanning.md#which-write-paths-are-screened)).
 
 A run whose automatic writes or `context.remember` writes were masked lists them in its output's `memoriesMasked`. Each entry has the record's `memoryId`, the `fields` and `kinds` masked (such as `pii.email`, not the values), and `optIn`. That names the settings that keep personal data as written: `memoryWriteGate: { redactPii: false }`, and `writeGate: { redactPii: false }` on a store you pass ([Masked writes say what was masked](write-guards-scanning.md#masked-writes-say-what-was-masked)).
 
-`omega chat` writes your messages this way and reads the same field. It also writes to memory itself: a project note of each line-mode turn (a correction stores a convention instead, and a turn that only asks a question stores none), and facts its `remember` tool stores.
+`omega chat` writes your messages this way and reads the same field. It also writes to memory itself: the facts of its `remember` tool, and a project note of each line-mode turn (a correction stores a convention instead, a mere question nothing).
 
-After a turn whose writes were masked, it prints one line with the kinds and the number of masked writes, counting both, such as `memory: masked pii.email, pii.credit-card in 2 writes`, not a value. The TUI adds that line to the transcript, and each `--json` turn record carries `memoriesMasked`. The stored record keeps only the kind and location of each masked value under `metadata.memoryGuard`, no prefix, length or hash of it ([Findings and redacted previews](write-guards-scanning.md#findings-and-redacted-previews)).
+After a turn whose writes were masked, line mode prints the kinds and the number of the masked writes, both sorts together, such as `memory: masked pii.email, pii.credit-card in 2 writes`, not a value. The full-screen chat says it in plain words, such as `Omega did not save the e-mail address.`: under the answer for a fact that you asked it to remember, otherwise only in the list of all steps (`Ctrl+O`). Each `--json` turn record carries `memoriesMasked`. The stored record keeps only the kind and location of each masked value under `metadata.memoryGuard`, no prefix, length or hash of it ([Findings and redacted previews](write-guards-scanning.md#findings-and-redacted-previews)).
 
-A `remember` fact that holds a span the secret screen masked adds `memory: stored with 1 secret masked (github-token)` after the turn.
+A `remember` fact that holds a span the secret screen masked adds `memory: stored with 1 secret masked (github-token)` after the turn in line mode. The full-screen chat says `What Omega saved holds no key and no password: it left them out.`
 
 <!-- include: examples/docs/memory/in-agents/options/memory-policy/automatic-writes.ts#L14-L20 -->
 ```ts
@@ -346,7 +348,7 @@ A `remember` fact that holds a span the secret screen masked adds `memory: store
     agent({
       name: "Trip helper",
       instructions: "Answer in one sentence.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       memory: {
         enabled: true,
         scopes: ["session"],
@@ -401,7 +403,7 @@ true: {"enabled":true,"scopes":["workspace","agent","session"],"topK":8,"writeUs
 false: {"enabled":false,"scopes":[]}
 ```
 
-`true` is the `"workspace"` preset, and `false` and `"off"` turn memory off. Every enabled preset lists `"session"` in `scopes` and sets no `writeScope`, so its automatic conversation writes go to `session`. A full policy writes to `writeScope` instead when the run carries that scope's id.
+Every enabled preset lists `"session"` in `scopes` and sets no `writeScope`, so its automatic conversation writes go to `session`. A full policy writes to `writeScope` instead when the run carries that scope's id.
 
 A preset's tenant scopes return records only when the run carries the matching id: `"personal"` needs `userId`, and `"enterprise"` needs `orgId` and `workspaceId`. Pass a full policy when you need a different `topK`, `kinds`, `tags` or `retrieval`.
 
@@ -435,7 +437,7 @@ The identity of a run decides which tenant-bound records it may recall and whose
 
 <details><summary>Source</summary>
 
-The declaration is `packages/core/src/types.ts:1439-1445`; the runtime chooses the trace id at `packages/core/src/runtime.ts:2568-2569` and records the parent at `packages/core/src/runtime.ts:2858-2863`. Export parenting is `packages/core/src/otel-genai-spans.ts:92-108`, and outgoing tool headers use the caller's flag and state at `packages/core/src/trace-context/active-trace-headers.ts:83-88`.
+The declaration is `packages/core/src/types.ts:1465-1471`; the runtime chooses the trace id at `packages/core/src/runtime.ts:2572-2573` and records the parent at `packages/core/src/runtime.ts:2865-2870`. Export parenting is `packages/core/src/otel-genai-spans.ts:92-108`, and outgoing tool headers use the caller's flag and state at `packages/core/src/trace-context/active-trace-headers.ts:83-88`.
 
 </details>
 
@@ -475,7 +477,7 @@ A run answers on the wall-clock day by default: the memory answer policy prints 
 - The value is a calendar day, `"2023-06-27"`, or an ISO 8601 timestamp with `Z` or a UTC offset. A timestamp is read as its UTC day, so `"2023-06-27T22:10:00-05:00"` answers on `2023-06-28`.
 - Any other value (`"27/06/2023"`, an empty string, a number, a timestamp with no offset) rejects the run with `InvalidRunCurrentDateError` before any memory access or model call. The error omits the value, and the run does not fall back to another day.
 - A value that only `Object.prototype` holds is not the run's. A run reads `currentDate` as an own field, as it reads `userId` and `sessionId`.
-- The line appears where it already did: when the answer policy is on and the run recalled evidence. `currentDate` does not add the line to a run that had none.
+- The line appears only when the answer policy is on and the run recalled evidence. `currentDate` does not add it to another run.
 - A routed handoff target answers on the same day. An agent team (`createAgentTeam`) refuses `currentDate` rather than dropping it. `app.resumeHandoff` takes `currentDate` from its own options.
 
 `currentDate` changes the date line and nothing else: recall, ranking, validity windows and the timestamps of automatic writes still use the wall clock, and the rest of the prompt is byte-identical. To rewrite the clock of a stored record, set its source time when you write it.
@@ -497,12 +499,12 @@ For write-time contradiction checks (`MemoryWriteConflictPolicy`), see [Working 
 <!-- model-view -->
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/memory/in-agents/trip-assistant-model-view.ts -->
 ```text
-request 1: gpt-4o-mini
+request 1: gpt-6-luna
 system: Confirm travel details in one sentence. Answer questions from memory.
 tools: update_working_memory
 user: My flight to Lisbon leaves at 07:40 from gate B12.
 
-request 2: gpt-4o-mini
+request 2: gpt-6-luna
 system: Confirm travel details in one sentence. Answer questions from memory.
 
 Memory context:
@@ -530,7 +532,7 @@ tools: update_working_memory
 user: When does my flight leave?
 ```
 
-Recalled memory reaches the model only through the system prompt, after the agent's instructions; the user message is the input as it was typed. The block starts with `Memory context:` and the current date, then the answer contract: standing instructions on how to answer from recalled records. After it comes a bounded `Source basis` line per record, then each recalled record under `Relevant memory`, with its citation, scope, the time it was said (`said-at=`) and its content. Evidence rows name the record's scope, not its kind; the legacy context (with `answerFromRecalledEvidence: false`) shows `scope/kind`. Shared blocks come first under `Shared core memory:`, and each block line carries `(read-only)` or `(editable)`, so the model knows whether the block can be changed. Recalled raw conversation turns (records written with a source session and turn index) are grouped by session under `Session <n> — <date>` headers, oldest session first; other records follow under `Other memories:`. Set `retrieval.sessionGroupedContext: false` for the ungrouped list. Record ids, the dates and the times change per run, so this block shows them as `<id>`, `<date>` and `<time>`.
+By default recalled memory reaches the model through the system prompt, after the agent's instructions; the user message is the input as typed. The block starts with `Memory context:` and the current date, then the answer contract: standing instructions on how to answer from recalled records. After it comes a bounded `Source basis` line per record, then each recalled record under `Relevant memory`, with its citation, scope, the time it was said (`said-at=`) and its content. Evidence rows name the record's scope, not its kind; the legacy context (with `answerFromRecalledEvidence: false`) shows `scope/kind`. Shared blocks come first under `Shared core memory:`, and each block line carries `(read-only)` or `(editable)`, so the model knows whether the block can be changed. Recalled raw conversation turns (records written with a source session and turn index) are grouped by session under `Session <n> — <date>` headers, oldest session first; other records follow under `Other memories:`. Set `retrieval.sessionGroupedContext: false` for the ungrouped list. Record ids, the dates and the times change per run, so this block shows them as `<id>`, `<date>` and `<time>`.
 
 Each row also shows `t=`, the record's own date (its event or source date, else the date it was written), as the line under `Relevant memory` says. The rows keep rank order; rows that give different values for one fact run oldest to newest, and only then does that line also name the order. The dates are added last, only when the whole pack fits the budget. Set `retrieval.recordTimes: false` for the rows without dates.
 
@@ -545,8 +547,8 @@ With `retrieval.jointAnswerSupport: true` (non-strict gate only), each subject a
 Before the first answer call the runtime makes one recall search, and after the answer it makes the automatic writes:
 
 1. **Query.** The text of the input, or the exact phrase or identifier it quotes.
-2. **Search.** The store's `search`, with the policy's `scopes`, `kinds`, `retrieval` and `topK`, and the run's `userId` (as `ownerId`), `orgId`, `workspaceId`, `sessionId` and the agent's id. The store admits a record only when it passes every gate ([The admission law](scopes-and-tenancy.md#the-admission-law)), then ranks what is left.
-3. **Pack.** The shared blocks and the results, bounded by `contextBudget`, rendered into the system prompt.
+2. **Search.** The store's `search`, with the policy's `scopes`, `kinds`, `retrieval` and `topK`, and the run's `userId` (as `ownerId`), `orgId`, `workspaceId`, `sessionId` and the agent's id. The store admits a record only when it passes every gate ([The admission law](scopes-and-tenancy.md#the-admission-law)), then ranks what is left. `alwaysKinds` records join too.
+3. **Pack.** The shared blocks and the results, bounded by `contextBudget`, rendered into the system prompt, or the input message under `recallPlacement: "turn"`.
 4. **Report.** `result.memoriesRecalled` lists the recalled records, and is absent when nothing was recalled. The trace's `memory.recalled` event has the query, record ids, counts and scores, not the content.
 5. **Write.** The records the write flags ask for, through the conflict gate when the agent has one. `result.memoriesWritten` lists them.
 
@@ -561,7 +563,7 @@ Before the first answer call the runtime makes one recall search, and after the 
 
 <details><summary>Source</summary>
 
-The recall search and the pack: `packages/core/src/contexts.ts:181-353`. The system prompt: `packages/core/src/runtime.ts:9898-9904`. The `memory.recalled` event: `packages/core/src/runtime.ts:9848-9887`, whose summary carries the query and no record content: `packages/memory/src/stores/memory.ts:6048-6102`, `packages/memory/src/stores/memory.ts:6317-6375`. `memoriesWritten` and `memoriesRecalled` on the result: `packages/core/src/runtime.ts:8983-8986`.
+The recall search and the pack: `packages/core/src/contexts.ts:181-362`. The system prompt: `packages/core/src/runtime.ts:10083-10089`. The `memory.recalled` event: `packages/core/src/runtime.ts:10026-10072`, whose summary carries the query and no record content: `packages/memory/src/stores/memory.ts:5085-5139`, `packages/memory/src/stores/memory.ts:5354-5412`. `memoriesWritten` and `memoriesRecalled` on the result: `packages/core/src/runtime.ts:9156-9159`.
 
 </details>
 
@@ -602,7 +604,7 @@ The test saves on Monday, and a Friday run in a new session recalls `Ada prefers
 
 <details><summary>Source</summary>
 
-`context.remember` reads the record's tenancy ids as it declares them and refuses an id only a Proxy's `get` trap answers (`toolMemoryRecord` in `packages/core/src/tool-memory-record.ts:47-61`). The runtime's write screen is on by default (`packages/core/src/runtime-memory-write-screen.ts:24-35`). It captures content once and passes an immutable-content snapshot onward; original identity can be retained only for an eligible non-Proxy record with immutable own content and no findings or metadata changes (`packages/memory/src/stores/memory-store-write-gate.ts:111-134`, `packages/memory/src/stores/memory-write-snapshot.ts:21-62`). See [Known issues](../help/known-issues.md#a-proxy-is-read-through-its-property-descriptors) for the opt-out, prototype and custom-store limitations. The screened record passes through the conflict gate when the agent has one (`packages/core/src/runtime.ts:7244-7268`). `checkMemoryDurability`: `packages/memory/src/stores/memory.ts:11706-11713`.
+`context.remember` reads the record's tenancy ids as it declares them and refuses an id only a Proxy's `get` trap answers (`toolMemoryRecord` in `packages/core/src/tool-memory-record.ts:47-61`). The runtime's write screen is on by default (`packages/core/src/runtime-memory-write-screen.ts:24-35`). It captures content once and passes an immutable-content snapshot onward; original identity can be retained only for an eligible non-Proxy record with immutable own content and no findings or metadata changes (`packages/memory/src/stores/memory-store-write-gate.ts:111-134`, `packages/memory/src/stores/memory-write-snapshot.ts:21-62`). See [Known issues](../help/known-issues.md#a-proxy-is-read-through-its-property-descriptors) for the opt-out, prototype and custom-store limitations. The screened record passes through the conflict gate when the agent has one (`packages/core/src/runtime.ts:7384-7408`). `checkMemoryDurability`: `packages/memory/src/stores/memory.ts:10743-10750`.
 
 </details>
 
@@ -637,7 +639,7 @@ The recall search runs once, before the first answer call. For a lookup the mode
   const concierge = agent({
     name: "Concierge",
     instructions: "Look up the user's preferences with search_memory before you answer.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: [searchMemory] // (3)
   });
 ```
@@ -651,7 +653,7 @@ The test checks that the tool result holds `Ada prefers aisle seats.` and nothin
 
 <details><summary>Source</summary>
 
-The tool context carries the run's `userId`, `orgId`, `workspaceId` and `sessionId`, and `remember`, but no store: `packages/core/src/types.ts:1633-1741`.
+The tool context carries the run's `userId`, `orgId`, `workspaceId` and `sessionId`, and `remember`, but no store: `packages/core/src/types.ts:1659-1767`.
 
 </details>
 
@@ -666,7 +668,7 @@ export async function main(storePath = ".omega/memory.json") {
   const concierge = agent({
     name: "Concierge",
     instructions: "Save lasting preferences with memory_remember. Look them up with memory_search.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: memoryTools({ store: memory }) // (1)
   });
 
@@ -695,7 +697,7 @@ The options: `scope` (`user`, the default, or `workspace`), `kind` (default `sem
 
 <details><summary>Source</summary>
 
-`memoryTools`: `packages/core/src/memory-tools.ts:75-207`.
+`memoryTools`: `packages/core/src/memory-tools.ts:75-208`.
 
 </details>
 
@@ -709,7 +711,7 @@ A failed tool call is worth remembering, so the agent does not repeat it. Record
     id: "deployer",
     name: "Deployer",
     instructions: "Deploy what you are asked to. Follow the lessons in memory.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: [deploy],
     memory: { enabled: true, scopes: ["agent"] } // (1)
   });
@@ -763,7 +765,7 @@ export async function main(databasePath = ".omega/memory.db") {
     const helper = agent({
       name: "Trip helper",
       instructions: "Answer in one sentence.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       memory: {
         enabled: true,
         scopes: ["session"],
@@ -789,7 +791,7 @@ Every store, and the database-backed backends, is covered on [Stores](stores.md)
 
 <details><summary>Source</summary>
 
-The runtime's default store: `packages/core/src/runtime.ts:2243`. `runAgent` builds a new app for each call: `packages/core/src/framework.ts:2949-2974`.
+The runtime's default store: `packages/core/src/runtime.ts:2247`. `runAgent` builds a new app for each call: `packages/core/src/framework.ts:2949-2974`.
 
 </details>
 
@@ -810,7 +812,7 @@ The refusal messages of `put` are listed on [Stores](stores.md#what-put-refuses)
 
 <details><summary>Source</summary>
 
-Recall catches a store error around the search and records it as `recallError`: `packages/core/src/contexts.ts:241-271`. The automatic writes await `put`: `packages/core/src/runtime.ts:10063-10106`. A blocked automatic write is traced and returns nothing: `packages/core/src/runtime.ts:12077-12087`. A `"multi-tenant"` store's refusal of a learning promotion or a `remember` is traced at `packages/core/src/runtime.ts:12227-12237`, from `packages/core/src/runtime.ts:3643` and `packages/core/src/runtime.ts:7272`.
+Recall catches a store error around the search and records it as `recallError`: `packages/core/src/contexts.ts:240-280`. The automatic writes await `put`: `packages/core/src/runtime.ts:10248-10291`. A blocked automatic write is traced and returns nothing: `packages/core/src/runtime.ts:12274-12284`. A `"multi-tenant"` store's refusal of a learning promotion or a `remember` is traced at `packages/core/src/runtime.ts:12424-12434`, from `packages/core/src/runtime.ts:3653` and `packages/core/src/runtime.ts:7412`.
 
 </details>
 

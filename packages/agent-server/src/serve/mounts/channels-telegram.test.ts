@@ -1,3 +1,4 @@
+import { stoppedSteps, STOPPED_LINE } from "../../../fixtures/agent-step-record.js";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -63,7 +64,7 @@ async function serve(auth: ServeAuthHandlers = {}, channel: Partial<Channel> = {
   const seen: Array<{ method: string; path: string; authorization?: string; body: Record<string, unknown>; stamp?: string | string[]; scope?: string | string[]; runBody?: string | string[] }> = [];
   const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
   const threads: Thread[] = [], runs: Run[] = [], held: Array<() => void> = [];
-  const state = { draining: false, stopped: false, hold: false, failSend: false, throwSend: false, output: "Hello, Ada", mismatch: false, status: "succeeded",
+  const state = { steps: [] as unknown[], draining: false, stopped: false, hold: false, failSend: false, throwSend: false, output: "Hello, Ada", mismatch: false, status: "succeeded",
     script: [] as Array<() => Response>, typingFail: false, holdTyping: false, typingHeld: [] as Array<() => void>, createFailures: 0 };
   const boundAuth = bindThreadResourceAuth(auth, { records: { threads: {
     get: (id: string) => threads.find(thread => thread.id === id), linkOf: (id: string) => runs.find(run => run.id === id)
@@ -100,7 +101,7 @@ async function serve(auth: ServeAuthHandlers = {}, channel: Partial<Channel> = {
       const join = /^\/studio\/v1\/runs\/([^/]+)\/join$/.exec(url.pathname);
       if (join) {
         const run = runs.find(r => r.id === join[1]);
-        const answer = () => reply({ ...run, status: state.status, output: state.output, ...(state.mismatch ? { threadId: "foreign" } : {}) });
+        const answer = () => reply({ steps: state.steps, ...run, status: state.status, output: state.output, ...(state.mismatch ? { threadId: "foreign" } : {}) });
         if (state.hold) held.push(answer); else answer(); return;
       }
       // No approval is pending or resolved for these runs.
@@ -244,6 +245,10 @@ describe("deployed Telegram channel", () => {
     expect(f.seen.find(call => call.path.endsWith("/runs"))?.body).toMatchObject({ entry: "greet", input: "Ada" });
     expect(f.seen.every(call => call.authorization === `Bearer ${f.upstreamToken}`)).toBe(true);
     expect(JSON.stringify(f.seen)).not.toContain(f.botToken); expect(JSON.stringify(f.seen)).not.toContain(f.secretToken);
+  });
+  it("says that the agent was stopped when the output is only its text", async () => {
+    const f = await serve(); f.state.output = "Let me look."; f.state.steps = stoppedSteps("Let me look."); await f.post(); await f.settle();
+    expect(f.posts.at(-1)?.body.text).toBe(`Let me look.\n\n${STOPPED_LINE}`);
   });
   it("sends Markdown output as Telegram HTML", async () => {
     const f = await serve(); f.state.output = "**Done**: 1 < 2"; await f.post(update(1, { message_thread_id: 10 })); await f.settle();

@@ -1,4 +1,5 @@
 import type { ToolDefinition } from "@omega/core";
+import { agentWorkInstructions } from "./agent-work.js";
 import { browserCapabilityInstructions } from "./browser.js";
 import { componentCapabilityInstructions } from "./components.js";
 import { frameworkCapabilityInstructions } from "./framework.js";
@@ -32,6 +33,10 @@ export interface ChatCapabilityInstructionOptions {
    * section naming what can be loaded through `tool_search`, instead of a section per organ.
    */
   readonly deferredToolNames?: Iterable<string>;
+  /** False leaves out the facts about agents ({@link agentWorkInstructions}): a script's requests stay as they were. */
+  readonly agentFacts?: boolean;
+  /** Nobody can answer a card in this chat, so the model asks in words ({@link identityCapabilityInstructions}). */
+  readonly asksInWords?: boolean;
 }
 
 /** Every operating-instruction line for exactly `names`, in prompt order. */
@@ -43,7 +48,7 @@ export function chatCapabilityOperatingInstructionLines(
   const organismRoute = options.organismRoute !== false;
   const deferredToolNames = [...(options.deferredToolNames ?? [])];
   return [
-    ...identityCapabilityInstructions(input, { onDemand: deferredToolNames.length > 0 }),
+    ...identityCapabilityInstructions(input, { onDemand: deferredToolNames.length > 0, asksInWords: options.asksInWords === true }),
     ...generalCapabilityInstructions(input),
     ...webResearchCapabilityInstructions(input),
     ...localDocumentCapabilityInstructions(input),
@@ -62,6 +67,7 @@ export function chatCapabilityOperatingInstructionLines(
     ...taskTreeCapabilityInstructions(input),
     ...safetyCapabilityInstructions(input),
     ...deferredToolInstructions(deferredToolNames),
+    ...(options.agentFacts === false ? [] : agentWorkInstructions(new Set([...names, ...deferredToolNames]))),
   ];
 }
 
@@ -82,8 +88,11 @@ export function loadedCapabilityInstructionLines(input: {
   readonly loadedNames: AvailableToolNames;
   readonly organismRoute: boolean;
 }): string[] {
-  const base = new Set(chatCapabilityOperatingInstructionLines(input.baseNames, { organismRoute: false }));
   const combined = new Set([...input.baseNames, ...input.loadedNames]);
+  // The facts about agents stand in the base prompt, whether their tools are loaded or not.
+  const base = new Set([
+    ...chatCapabilityOperatingInstructionLines(input.baseNames, { organismRoute: false }), ...agentWorkInstructions(combined),
+  ]);
   return chatCapabilityOperatingInstructionLines(combined, { organismRoute: input.organismRoute })
     .filter((line) => !base.has(line));
 }
@@ -96,8 +105,10 @@ const DEFERRED_FAMILY_LABELS: readonly (readonly [label: string, test: (name: st
   ],
   ["read-only status and diagnostic organs (`workflow_status`, `safety_status`, `tooling_status`, ...)", (name) => name.endsWith("_status")],
   ["PDF and spreadsheet extraction", (name) => name === "extract_pdf" || name === "extract_spreadsheet"],
+  ["video/audio transcripts (`video_transcript`)", (name) => name === "video_transcript"],
   ["scheduling (`schedule_task`)", (name) => name === "schedule_task"],
-  ["fan-out research and batch fetch (`wide_research`, `web_fetch_many`)", (name) => name === "wide_research" || name === "web_fetch_many"],
+  ["batch fetch (`web_fetch_many`)", (name) => name === "web_fetch_many"],
+  ["many answers from memory, nothing looked up (`wide_research`)", (name) => name === "wide_research"],
 ];
 
 function deferredToolInstructions(names: readonly string[]): string[] {

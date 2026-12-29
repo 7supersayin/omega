@@ -37,6 +37,7 @@ import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { PromotionDecision } from "../../harness-os-contracts.js";
 import { hashCanonical } from "../../harness-os-memory-event-log.js";
+import { jsonbText } from "../../jsonb-text.js";
 import { createLockFile, lockOwnerIsGone, lockOwnerRecord, readLockFile, releaseLockFile, removeStaleLockFile } from "../../lock-file.js";
 import { createJsonlAppendLatch } from "./jsonl-append-latch.js";
 import { appendJsonlSync, ensureParentDir, readJsonlSync, syncJsonlDurabilitySync } from "./persistence.js";
@@ -169,8 +170,11 @@ export function createPromotionLedger(nowIso: () => string, options: PromotionLe
       adopt(readJsonlSync<PromotionLedgerEntry>(filePath).records);
     });
   }
-  function append(decision: PromotionDecision): PromotionDecision {
+  function append(input: PromotionDecision): PromotionDecision {
     appendLatch.assertWritable();
+    // Before the hash: the chain covers what a database can hold (no half of an emoji, no NUL).
+    const stored = jsonbText(input);
+    const decision = stored === JSON.stringify(input) ? input : (JSON.parse(stored) as PromotionDecision);
     if (filePath !== undefined) {
       // Reload, verify, seal and fsync under ONE cross-process critical section.
       const current = readJsonlSync<PromotionLedgerEntry>(filePath).records;

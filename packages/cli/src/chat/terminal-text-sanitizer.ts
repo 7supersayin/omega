@@ -12,7 +12,7 @@
  * refused to forward control chars into its OSC payloads; line mode now shares the same core.
  */
 
-import { ownField, regExpMatch, regExpReplace } from "../own-fields.js";
+import { ownField, regExpMatch, regExpReplace, regExpTest } from "../own-fields.js";
 export { redactApprovalTextWithCount } from "./sensitive-text-redaction.js";
 
 /** CSI and short ESC sequences; string sequences are handled by the linear scan below. */
@@ -71,8 +71,11 @@ const TERMINAL_UNSAFE_TEXT_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u
 /** Quick guard so clean text (the overwhelmingly common case) costs one regex test and no rewrite. */
 const NEEDS_SANITIZING_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u;
 
-/** OSC payloads are single-line and must not contain any control, bidi, or Unicode line separator. */
+/** Single-line control, bidi, and Unicode line-separator characters replaced with spaces. */
 const OSC_PAYLOAD_UNSAFE_PATTERN = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
+
+/** Zero-width format characters (ZWSP, ZWNJ, ZWJ, BOM) additionally stripped from OSC payloads. */
+const OSC_ZERO_WIDTH_PATTERN = /[\u200b-\u200d\ufeff]/gu;
 
 /** Characters JSON.stringify leaves literal but which can affect a terminal or reorder displayed JSON. */
 const JSON_TERMINAL_UNSAFE_PATTERN = /[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
@@ -86,11 +89,7 @@ export function sanitizeExternalTerminalText(text: string): string {
   if (text.length === 0 || !NEEDS_SANITIZING_PATTERN.test(text)) {
     return text;
   }
-  return regExpReplace(
-    stripTerminalSequences(regExpReplace(text, /\r\n/g, "\n")),
-    TERMINAL_UNSAFE_TEXT_PATTERN,
-    ""
-  );
+  return withoutTerminalSequences(text, "");
 }
 
 /**
@@ -99,6 +98,29 @@ export function sanitizeExternalTerminalText(text: string): string {
  */
 export function replaceControlCharsWithSpaces(text: string): string {
   return text.replace(OSC_PAYLOAD_UNSAFE_PATTERN, " ");
+}
+
+/**
+ * Sanitize text for OSC payloads (OSC-9 notifications and OSC-0 window/tab titles): replaces every
+ * control, bidi, and Unicode line-separator character with a space and strips zero-width format
+ * characters (ZWSP, ZWNJ, ZWJ, BOM) so invisible characters cannot be smuggled into OSC payloads.
+ */
+export function sanitizeOscPayloadText(text: string): string {
+  return regExpReplace(
+    regExpReplace(text, OSC_PAYLOAD_UNSAFE_PATTERN, " "),
+    OSC_ZERO_WIDTH_PATTERN,
+    "",
+  );
+}
+
+/**
+ * A name of a model or backend, from settings, a flag or the environment, as plain text on one line. A name without control
+ * characters stays as it is, byte for byte. One that holds nothing else becomes `?`, so that no other name takes its place.
+ */
+export function plainNameText(name: string): string {
+  const clean = sanitizeExternalTerminalText(name);
+  if (clean === name && !name.includes("\n") && !name.includes("\t")) return name;
+  return replaceControlCharsWithSpaces(clean).trim() || "?";
 }
 
 /**
@@ -114,6 +136,14 @@ export function stringifyTerminalSafeJson(value: unknown, space?: string | numbe
   return serialized.replace(JSON_TERMINAL_UNSAFE_PATTERN, (char) =>
     `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`
   );
+}
+
+/** A stdout for commands that print text Omega did not write: each write is made safe for a terminal, and JSON keeps its values. */
+export function terminalSafeStdout(stdout: { write(chunk: string): unknown }, json: boolean): { write(chunk: string): unknown } {
+  const safe = json
+    ? (chunk: string) => chunk.replace(JSON_TERMINAL_UNSAFE_PATTERN, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    : sanitizeExternalTerminalText;
+  return { write: (chunk: string) => stdout.write(safe(chunk)) };
 }
 
 /** Approval display provenance: inspect before escaping, redaction, folding or clipping. */
@@ -142,7 +172,7 @@ export function hasHiddenApprovalText(value: unknown, decodeUriComponent = false
   return false;
 }
 
-const REDACTED_MARKER_SPAN_RE = /\[redacted(?:-[a-z0-9-]+)?\]/giu;
+const REDACTED_MARKER_SPAN_RE = /\[redacted(?:-[a-z0-9-]+|:secret\.[a-z0-9-]+| private key)?\]/giu;
 
 /** Count `[redacted*]` spans newly introduced between `before` and `after`. */
 export function countAddedRedactionSpans(before: string, after: string): number {
@@ -153,17 +183,142 @@ export function countAddedRedactionSpans(before: string, after: string): number 
 }
 
 /** Explicit disclosure printed on any approval card whose displayed text masked one or more sensitive spans. */
-export function formatApprovalMaskedNotice(maskedSpanCount: number): string {
+export function formatApprovalMaskedNotice(maskedSpanCount: number, hidesPart = false): string {
+  if (hidesPart) return `${APPROVAL_HIDES_PART} You approve the original.`;
   const count = Math.max(1, Math.floor(maskedSpanCount));
   return `Display masked: ${count} ${count === 1 ? "span" : "spans"} redacted in view; you approve the original.`;
 }
 
+/** Stands on a card, and beside the command of a step, that hides more than a secret (card-part-hidden.ts). */
+export const APPROVAL_HIDES_PART = "A part of this line is hidden here.";
+const PART_HIDDEN_NOTE = ` # ${APPROVAL_HIDES_PART}`;
+
+/** The command of a step with that sentence at its end, as a note of a shell. */
+export const withPartHiddenNote = (command: string): string =>
+  command.endsWith(PART_HIDDEN_NOTE) ? command : `${command}${PART_HIDDEN_NOTE}`;
+
+/** The command without its note; undefined when it has none. */
+export const beforePartHiddenNote = (command: string): string | undefined =>
+  command.endsWith(PART_HIDDEN_NOTE) ? command.slice(0, -PART_HIDDEN_NOTE.length) : undefined;
+
+/** {@link APPROVAL_HIDES_PART} in the row of a step: the command has to be read there as well, in a narrow window too. */
+const PART_HIDDEN_FRONT = "(part hidden) ";
+
+/** The same text for a row that is cut at its end: it is said in front. */
+export function partHiddenFirst(command: string): string {
+  const before = beforePartHiddenNote(command);
+  return before === undefined ? command : `${PART_HIDDEN_FRONT}${before}`;
+}
+
+/** The text without those words in front, for a row that has room for a name only. */
+export const withoutPartHiddenFront = (text: string): string =>
+  text.startsWith(PART_HIDDEN_FRONT) ? text.slice(PART_HIDDEN_FRONT.length) : text;
+
 export const APPROVAL_HIDDEN_TEXT_WARNING = "Hidden characters found. View hides unsafe types; you approve the original.";
+
+function withoutTerminalSequences(text: string, unsafe: string | ((character: string) => string)): string {
+  return regExpReplace(stripTerminalSequences(regExpReplace(text, /\r\n/g, "\n")), TERMINAL_UNSAFE_TEXT_PATTERN, unsafe);
+}
+
+/** {@link sanitizeExternalTerminalText}, but direction controls and line separators are written out as codes. */
+export function sanitizeTerminalTextShowingDirection(text: string): string {
+  return NEEDS_SANITIZING_PATTERN.test(text)
+    ? withoutTerminalSequences(text, (character) => character > "\u009f" ? characterCode(character) : "") : text;
+}
+
+/** `\u200b` or `\u{e0041}`: how a card writes a character that cannot be seen. */
+export function characterCode(character: string): string {
+  const code = character.codePointAt(0)!;
+  const digits = code >= 0xd800 && code <= 0xdfff ? code.toString(16).toUpperCase() : code.toString(16);
+  return code <= 0xffff ? `\\u${digits.padStart(4, "0")}` : `\\u{${code.toString(16)}}`;
+}
 
 /** The shared sanitizer strips terminal controls; visible escapes also close format and row-spoofing gaps. */
 export function workflowApprovalTerminalText(value: string): string {
-  return regExpReplace(sanitizeExternalTerminalText(value), /[\p{Cf}\n\t\uD800-\uDFFF]/gu, (character) => {
-    const code = character.codePointAt(0)!; const digits = code >= 0xd800 && code <= 0xdfff ? code.toString(16).toUpperCase() : code.toString(16);
-    return code <= 0xffff ? `\\u${digits.padStart(4, "0")}` : `\\u{${code.toString(16)}}`;
+  return regExpReplace(sanitizeExternalTerminalText(value), /[\p{Cf}\n\t\uD800-\uDFFF]/gu, characterCode);
+}
+
+/** `invisible` with a letter or mark of `script` on each side. */
+const between = (script: string, invisible: string): string => {
+  const letter = `(?=[\\p{L}\\p{M}])\\p{scx=${script}}`;
+  return `(?<=${letter})${invisible}(?=${letter})`;
+};
+
+/**
+ * Characters that are drawn as nothing but are spelling: without them the text around them is drawn differently. Each one
+ * counts only next to the characters it belongs to, so a second one in a row, or one in Latin text, does not.
+ */
+const SPELLING = [
+  // An emoji's own form, a key cap, and emoji joined into one.
+  "(?<=\\p{Extended_Pictographic})[\\ufe0e\\ufe0f]",
+  "(?<=[0-9#*])\\ufe0f(?=\\u20e3)",
+  "(?<=\\p{Extended_Pictographic}\\ufe0f?|\\p{Emoji_Modifier})\\u200d(?=\\p{Extended_Pictographic})",
+  // Joiners in scripts whose letters join, also after the sign that ends a syllable at the end of a word.
+  ...["Arab", "Syrc", "Deva", "Beng", "Guru", "Gujr", "Orya", "Taml", "Telu", "Knda", "Mlym", "Sinh"].map(
+    (script) => between(script, "[\\u200c\\u200d]"),
+  ),
+  "(?<=[\\u094d\\u09cd\\u0a4d\\u0acd\\u0b4d\\u0bcd\\u0c4d\\u0ccd\\u0d4d\\u0dca])[\\u200c\\u200d](?![A-Za-z0-9])",
+  // The break between words in scripts written without spaces.
+  ...["Khmr", "Thai", "Laoo", "Mymr"].map((script) => between(script, "\\u200b")),
+  // The form of a Chinese or Japanese character, or of a Mongolian letter.
+  "(?<=\\p{Script=Han})[\\ufe00-\\ufe02\\u{e0100}-\\u{e01ef}]",
+  "(?<=\\p{Script=Mong})[\\u180b-\\u180e]",
+].join("|");
+
+let unseen: RegExp | undefined;
+/** Made when it is first needed: it takes Node 10 ms, and plain text has no such character ({@link PLAIN_TEXT}). */
+const unseenCharacter = (): RegExp =>
+  (unseen ??= new RegExp(
+    `(?!${SPELLING})[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]`,
+    "gu",
+  ));
+const PLAIN_TEXT = /^[\x20-\x7e]*$/u;
+
+/**
+ * Outside text as one printable line with nothing dropped: a control character (escape sequences and line breaks included),
+ * a bidi control, a lone surrogate and any character a terminal draws as nothing is written as `\uXXXX`, except where it is
+ * part of how a word or an emoji is written ({@link SPELLING}). It cannot move the
+ * cursor, clear a line, reorder or hide text. Unlike {@link sanitizeExternalTerminalText} it removes nothing, so a command
+ * shown through it is the whole command. Screens use it through `printableName` and `laidOutLine` (consent-text.ts).
+ */
+export function printableLine(name: string): string {
+  if (regExpTest(PLAIN_TEXT, name)) return name;
+  return regExpReplace(name, unseenCharacter(), (character) => {
+    const code = character.codePointAt(0)!.toString(16);
+    return code.length <= 4 ? `\\u${code.padStart(4, "0")}` : `\\u{${code}}`;
   });
 }
+
+/**
+ * `value` as JSON for a program that reads one message per line. U+2028 and U+2029, where some readers end a line, are
+ * written as escapes. Every other character stays as it is, so a program that searches the text finds what it always did.
+ */
+export function stringifyJsonLine(value: unknown): string {
+  return regExpReplace(JSON.stringify(value), /[\u2028\u2029]/gu, (character) =>
+    character === "\u2028" ? "\\u2028" : "\\u2029",
+  );
+}
+
+/** `text` without the characters a terminal draws as nothing (line breaks and tabs stay), and with two marks on a letter at most. */
+export function withoutUnseenCharacters(text: string): string {
+  if (regExpTest(PLAIN_TEXT, text)) return text;
+  const seen = regExpReplace(text, unseenCharacter(), (character) => (character === "\n" || character === "\t" ? character : ""));
+  return regExpReplace(seen, /(\p{M}{2})\p{M}+/gu, "$1");
+}
+
+/**
+ * What a terminal takes for an order, or what turns the writing direction of the text behind it. Not the marks of a language that
+ * is written from the right: names of files hold them, those of pictures out of a messenger for instance, and they turn nothing else.
+ */
+const ORDERS_IN_A_DRAFT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/gu;
+const ORDERS_IN_A_NAME = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/gu;
+
+/**
+ * A name from the disk (a file, a folder, a branch) as it is drawn. Whoever made the project chose it, and a terminal obeys what
+ * stands in it. Each such character becomes `?`, as `ls` writes it, so that nobody takes the name for that of another file. Only
+ * for the screen: the disk and the model get the name as it is.
+ */
+export const nameOnScreen = (name: string): string => regExpReplace(name, ORDERS_IN_A_NAME, "?");
+
+/** The same for the text in the message box, of the same length, so that the cursor stands where it stood. */
+export const draftOnScreen = (text: string): string => regExpReplace(text, ORDERS_IN_A_DRAFT, "?");

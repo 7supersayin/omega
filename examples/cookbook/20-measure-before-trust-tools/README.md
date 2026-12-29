@@ -54,7 +54,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/20-measure-before-trust-tools/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/20-measure-before-trust-tools/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/20-measure-before-trust-tools/index.mjs
 ```
 
@@ -63,7 +63,7 @@ Only the agent step goes to the live model. It gives the model one tool turn (`m
 
 <details><summary>Source</summary>
 
-Three calls cover a tool turn, the answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:6136-6148`). The temporary directories are removed on exit: `examples/cookbook/_shared/fixtures.mjs:39-49`. The demo key: `examples/cookbook/20-measure-before-trust-tools/index.mjs:206`.
+Three calls cover a tool turn, the answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:6229-6241`). The temporary directories are removed on exit: `examples/cookbook/_shared/fixtures.mjs:39-49`. The demo key: `examples/cookbook/20-measure-before-trust-tools/index.mjs:206`.
 
 </details>
 
@@ -300,7 +300,7 @@ A tool handle from `harness.defineTool` is not a `tool()` definition, so `runAge
 
 <details><summary>Source</summary>
 
-A promote needs only a regression-free gain: `packages/core/src/harness-os/promotion/tool-admission.ts:165-166`, `packages/core/src/harness-os/promotion/tool-admission.ts:199-201`. An admission is restored from the forged-tool store and the ledger: `packages/core/src/harness-os/sdk/define-tool.ts:232-248`. The local sandbox: `packages/core/src/harness-os/sdk/define-harness.ts:56-60`, `packages/core/src/harness-os/sandbox/exec.ts:290-314`. Sign and verify with one key: `packages/core/src/harness-os/sdk/define-skill.ts:163-168`.
+A promote needs only a regression-free gain: `packages/core/src/harness-os/promotion/tool-admission.ts:165-166`, `packages/core/src/harness-os/promotion/tool-admission.ts:199-201`. An admission is restored from the forged-tool store and the ledger: `packages/core/src/harness-os/sdk/define-tool.ts:232-248`. The local sandbox: `packages/core/src/harness-os/sdk/define-harness.ts:56-60`, `packages/core/src/harness-os/sandbox/exec.ts:319-343`. Sign and verify with one key: `packages/core/src/harness-os/sdk/define-skill.ts:163-168`.
 
 </details>
 

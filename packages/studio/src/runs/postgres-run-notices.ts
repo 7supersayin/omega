@@ -11,6 +11,7 @@ import {
   checkNoticeAttempt, noticeFromRow, StudioRunOwnershipLost, type StudioRunEventsOptions, type StudioRunNoticeRow, type StudioRunOwner
 } from "./run-index.js";
 import { buildRunNoticeBody, planRunNotice, type StudioNoticeRunFacts } from "./run-notice-body.js";
+import { postgresNoticeUsage } from "./run-notice-usage.js";
 import type { StudioRunNoticeInsert, StudioRunNoticeStore } from "./run-store-records.js";
 
 /** Queues a caller's notice inside the caller's transaction, after its write locked the run's row (run-index.ts insertNotice). */
@@ -99,7 +100,8 @@ export class PostgresStudioRunNoticeStore implements StudioRunNoticeStore {
       saved = record?.run?.output ?? null;
     }
     const { noticeId, body } = buildRunNoticeBody({
-      options, interruptCode: this.interruptCode, runId, facts, plan, at, endedAt, ...(revision === undefined ? {} : { revision }), output: () => saved
+      options, interruptCode: this.interruptCode, runId, facts, plan, at, endedAt, ...(revision === undefined ? {} : { revision }),
+      usage: await postgresNoticeUsage(sql, runId, plan.started), output: () => saved
     });
     await sql(`INSERT INTO studio_run_notices (notice_id, run_id, attempt, kind, environment, body, state, tries, next_try_at, created_at)
       VALUES ($1, $2, $3, $4, $5, $6, 'pending', 0, $7, $7)`, [noticeId, runId, plan.attempt, plan.kind, options.environment, body, at]);
@@ -130,6 +132,16 @@ export class PostgresStudioRunNoticeStore implements StudioRunNoticeStore {
     if (this.environment === undefined) return [];
     return (await this.sql("list due run notices", `SELECT * FROM studio_run_notices WHERE state = 'pending' AND environment = $1 AND next_try_at <= $2
       ORDER BY created_at ASC, notice_id ASC LIMIT $3`, [this.environment, now, limit])).rows.map(noticeFromRow);
+  }
+
+  /** One statement, so of two servers that ask at once each gets other notices, and one that was just settled is not given out. */
+  async take(now: string, until: string, limit: number): Promise<StudioRunNoticeRow[]> {
+    if (this.environment === undefined) return [];
+    const { rows } = await this.sql("take due run notices", `WITH taken AS MATERIALIZED (
+        SELECT notice_id FROM studio_run_notices WHERE state = 'pending' AND environment = $1 AND next_try_at <= $2
+        ORDER BY created_at ASC, notice_id ASC LIMIT $3 FOR UPDATE SKIP LOCKED)
+      UPDATE studio_run_notices AS notice SET next_try_at = $4 FROM taken WHERE notice.notice_id = taken.notice_id RETURNING notice.*`, [this.environment, now, limit, until]);
+    return rows.map(noticeFromRow).sort((a, b) => (a.createdAt < b.createdAt || (a.createdAt === b.createdAt && a.noticeId < b.noticeId) ? -1 : 1));
   }
 
   async pendingCount(): Promise<number> {

@@ -9,12 +9,19 @@
  * found the local server running, they list the models it has installed instead. Selecting a row
  * routes through the REAL `/model <id>` switch.
  */
+import { modelsOfOverlayProvider } from "../../connect/model-registry-providers.js";
+import { customProviderModels } from "../custom-providers/options.js";
 import { VENDOR_PROFILES, isCodexBackend } from "../../connect/backend.js";
-import { codexSupportedModels } from "../../connect/codex-models.js";
+import { codexOfferedModels, codexSupportedModels } from "../../connect/codex-models.js";
 import { canonicalizeModelAlias, modelAliasNames } from "../../connect/model-aliases.js";
-import { catalogModelIdsForVendor, catalogRatesForVendor, isNewCatalogModel } from "../../connect/models-dev.js";
+import {
+  catalogModelIdsForVendor,
+  catalogRatesForVendor,
+  isDeprecatedModel, isNewCatalogModel,
+  providerModelAvailability,
+} from "../../connect/models-dev.js";
 import { rememberedLocalServerModels } from "../../connect/local-server-probe.js";
-import { checkManagedModelPolicy, loadManagedSettings } from "../managed-settings.js";
+import { checkLoadedModelPolicy, loadManagedSettings } from "../managed-settings.js";
 import {
   isModelHidden,
   loadModelRegistry,
@@ -46,8 +53,9 @@ function isConnectVendor(vendor: string): vendor is ConnectVendor {
 export function catalogModelsForVendor(
   vendor: string,
   authMode?: "oauth" | "apiKey",
+  env: NodeJS.ProcessEnv = process.env,
 ): readonly string[] {
-  const registry = loadModelRegistry();
+  const registry = loadModelRegistry({ env });
   if (vendor === "claude-code") {
     const aliasIds = modelAliasNames("anthropic").map((name) =>
       canonicalizeModelAlias("anthropic", name),
@@ -58,15 +66,18 @@ export function catalogModelsForVendor(
       : ids.filter((id) => !isModelHidden(vendor, id, registry));
   }
   if (!isConnectVendor(vendor)) {
-    // A provider from the model registry overlay (~/.omega/models.json) lists the models filed under it there.
-    return overlayModelsForVendor(vendor, registry).map((model) => model.id);
+    // Providers from ~/.omega/models.json or ~/.omega/providers.json list their configured and discovered models here.
+    const ids = [...new Set([...modelsOfOverlayProvider(vendor, registry), ...customProviderModels(vendor, env)])];
+    return registry.hide.length === 0 && !registry.models.some((model) => model.hidden === true)
+      ? ids
+      : ids.filter((id) => !isModelHidden(vendor, id, registry));
   }
   // On the ChatGPT-account Codex backend (openai + oauth) the full OpenAI catalog does NOT apply — the
   // backend rejects everything except the Codex-supported ids. Listing gpt-5.5-pro/gpt-4o/etc. there
   // only offers picks that 400. Restrict the list so the picker shows only what actually works; the
   // api-key path keeps the full catalog (those -pro models DO work with an OpenAI API key).
   if (isCodexBackend(vendor, authMode)) {
-    return [...codexSupportedModels()].filter((id) => !isModelHidden(vendor, id, registry));
+    return [...codexOfferedModels()].filter((id) => !isModelHidden(vendor, id, registry));
   }
   const aliasIds = modelAliasNames(vendor).map((name) => canonicalizeModelAlias(vendor, name));
   // The overlay layers over the catalog at read time: its models join the list, its `hide` entries leave it.
@@ -87,6 +98,7 @@ export function modelsForVendor(
   vendor: string,
   defaultModel: string,
   authMode?: "oauth" | "apiKey",
+  env: NodeJS.ProcessEnv = process.env,
 ): readonly string[] {
   // A local server (Ollama, LM Studio) that a probe found lists the models it really has installed
   // (connect/local-server-probe.ts), not a profile default it may not have.
@@ -103,7 +115,7 @@ export function modelsForVendor(
   const ordered = [
     defaultModel,
     profileDefault,
-    ...catalogModelsForVendor(vendor, authMode),
+    ...catalogModelsForVendor(vendor, authMode, env),
   ].filter((m) => m.length > 0);
   return [...new Set(ordered), CUSTOM_MODEL_ENTRY];
 }
@@ -133,6 +145,23 @@ export function ratesForVendor(vendor: string): ModelRateTable {
   return { ...rows, ...cliModelRatesForVendor(vendor), ...overlay };
 }
 
+/** The models that a company listed for the account of this chat, by company. They are the rows of `/model`; a typed name goes its old way. */
+const ofTheAccount = new Map<string, readonly string[]>();
+
+export function rememberModelsOfAccount(vendor: string, models: readonly string[]): void {
+  ofTheAccount.set(vendor.toLowerCase(), models);
+}
+
+/** Read models remembered for a vendor during this process (e.g. from /model refresh). */
+export function rememberedModelsOfAccount(vendor: string): readonly string[] | undefined {
+  return ofTheAccount.get(vendor.toLowerCase());
+}
+
+/** Clear process-local remembered account model lists (for isolated tests). */
+export function resetModelsOfAccount(): void {
+  ofTheAccount.clear();
+}
+
 /** Whether a picked row is the custom-id sentinel (vs a real model id). */
 export function isCustomModelEntry(row: string): boolean {
   return row === CUSTOM_MODEL_ENTRY;
@@ -149,7 +178,7 @@ export interface ModelCatalogRow {
   readonly custom: boolean;
   readonly cost?: ModelCostEstimate;
   /** A model refresh added this id recently (connect/model-list-refresh.ts); the picker marks it "new". */
-  readonly isNew?: true;
+  readonly isNew?: true; /** models.dev marks the model as deprecated; the row stays, with that word. */ readonly isDeprecated?: true;
   /**
    * No rate is known for this id, so the picker says "price unknown" wherever it would show a price (a
    * new row, or any row when costs are shown) instead of a figure. Never set for a priced model.
@@ -157,6 +186,8 @@ export interface ModelCatalogRow {
   readonly priceUnknown?: true;
   /** Present when managed settings make this row unavailable; the row stays visible so the reason is clear. */
   readonly managedPolicyReason?: string;
+  /** Present when the provider's authenticated model list excludes this row; the row stays visible so the reason is clear. */
+  readonly unavailableReason?: string;
 }
 
 /**
@@ -171,6 +202,8 @@ export function modelRowsForVendor(
   rates?: ModelRateTable,
   authMode?: "oauth" | "apiKey",
   env?: NodeJS.ProcessEnv,
+  /** Whether the picker is showing a configured provider; unconfigured rows have no account list to apply. */
+  providerConfigured = true,
 ): readonly ModelCatalogRow[] {
   // Default the rate table to the vendor's models.dev-backed rates so a cost estimate can appear for
   // any priced model, not only the two hand-priced house entries. An explicit `rates` (e.g. the
@@ -179,25 +212,55 @@ export function modelRowsForVendor(
   const now = Date.now();
   const managed = loadManagedSettings(env ?? process.env);
   const managedPolicyReason = (id: string): string | undefined => {
-    if (managed.failClosed === true) return "Model switching is blocked because managed settings failed closed.";
-    const check = checkManagedModelPolicy(managed.settings, id, vendor);
+    const check = checkLoadedModelPolicy(managed, id, vendor);
     return check.allowed ? undefined : check.reason;
   };
-  return modelsForVendor(vendor, defaultModel, authMode).map((id) => {
+  const listed = providerConfigured ? ofTheAccount.get(vendor.toLowerCase()) : undefined;
+  let ids: readonly string[];
+  if (listed !== undefined) {
+    const effectiveEnv = env ?? process.env;
+    const registry = loadModelRegistry({ env: effectiveEnv });
+    const additions = isConnectVendor(vendor)
+      ? overlayModelsForVendor(vendor, registry).map((model) => model.id)
+      : [...modelsOfOverlayProvider(vendor, registry), ...customProviderModels(vendor, effectiveEnv)];
+    const merged = [...new Set([...listed, ...additions])].filter((id) => id.length > 0);
+    const visible =
+      registry.hide.length === 0 && !registry.models.some((model) => model.hidden === true)
+        ? merged
+        : merged.filter((id) => !isModelHidden(vendor, id, registry));
+    ids = [...visible, CUSTOM_MODEL_ENTRY];
+  } else {
+    ids = modelsForVendor(vendor, defaultModel, authMode, env);
+  }
+  return ids.map((id) => {
     const policyReason = isCustomModelEntry(id) ? undefined : managedPolicyReason(id);
     if (isCustomModelEntry(id)) {
       return { id, custom: true };
     }
     const cost = estimateModelDailyCost(id, usageVolume, rateTable);
+    const availability = providerConfigured ? providerModelAvailability(vendor, id, authMode, env ?? process.env) : undefined;
     // A rate is known only when the table carries this exact id; there is no family or prefix guess.
     const priced = Object.hasOwn(rateTable, id);
     return {
       id,
       custom: false,
       ...(cost !== undefined ? { cost } : {}),
-      ...(isNewCatalogModel(vendor, id, now) ? { isNew: true as const } : {}),
+      ...(isNewCatalogModel(vendor, id, now) ? { isNew: true as const } : {}), ...(isDeprecatedModel(vendor, id) ? { isDeprecated: true as const } : {}),
       ...(priced ? {} : { priceUnknown: true as const }),
-      ...(policyReason !== undefined ? { managedPolicyReason: policyReason } : {})
+      ...(policyReason !== undefined ? { managedPolicyReason: policyReason } : {}),
+      ...(availability === false ? { unavailableReason: "not listed for this account" } : {})
     };
   });
+}
+
+/** The ids a person can type for a vendor: the rows of its list, and the models a ChatGPT sign-in still takes but no longer offers. */
+export function nameableModelsForVendor(
+  vendor: string,
+  defaultModel: string,
+  authMode?: "oauth" | "apiKey",
+): readonly string[] {
+  const rows = modelsForVendor(vendor, defaultModel, authMode);
+  if (!isConnectVendor(vendor) || !isCodexBackend(vendor, authMode)) return rows;
+  const registry = loadModelRegistry();
+  return [...rows, ...codexSupportedModels().filter((id) => !isModelHidden(vendor, id, registry))];
 }

@@ -15,10 +15,11 @@
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync } from "node:fs";
 import path from "node:path";
 import { connectHomeDir } from "../connect/store.js";
+import { isOmegaFolder, mayClose } from "./omega-dir.js";
 
 import {
-  assertPrivateFileWriteSupported, PrivateFileUnsafePathError, PrivateFileUnsupportedPlatformError,
-  readPrivateFile, writePrivateFileAtomic
+  keepUnreadableOnWindows, PrivateFileUnsafePathError,
+  readPrivateFile, takeTurnsOnWindows, writePrivateFileAtomic
 } from "./private-file-write.js";
 
 const SECRETS_FILE = "mcp-secrets.json";
@@ -27,8 +28,12 @@ export function mcpSecretsPath(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(connectHomeDir(env), SECRETS_FILE);
 }
 
-function prepareSecretsHome(file: string): void {
-  // Keep the existing platform-specific read/write refusals before any filesystem changes.
+/**
+ * Check (and, for a 0755 home an older writer made, repair to 0700) the Omega home a private secrets file lives in.
+ * A home that is not Omega's own folder keeps its rights (see mayClose).
+ */
+export function prepareSecretsHome(file: string): void {
+  // Windows has no modes: the private reader and writer check the folder themselves.
   if (process.platform === "win32") return;
   let fd: number | undefined;
   try {
@@ -36,6 +41,7 @@ function prepareSecretsHome(file: string): void {
     const before = lstatSync(directory, { throwIfNoEntry: false });
     // The private writer creates a missing home with mode 0700.
     if (before === undefined) return;
+    if (before.isDirectory() && !isOmegaFolder(directory) && !mayClose(directory)) return;
     if (typeof process.getuid !== "function") throw new PrivateFileUnsafePathError();
     const uid = process.getuid();
     if (!Number.isSafeInteger(uid) || uid < 0 || !before.isDirectory() || before.uid !== uid) {
@@ -70,7 +76,20 @@ function prepareSecretsHome(file: string): void {
   }
 }
 
-function readAll(file: string): Record<string, string> {
+/**
+ * Make an Omega home that an older version created readable for others private, before the first server asks for its
+ * login. The secret store does the same when it is read, which was too late for that server. A home that is not the
+ * person's own folder stays as it is, and the stores in it refuse as before.
+ */
+export function makeMcpHomePrivate(env: NodeJS.ProcessEnv = process.env): void {
+  try {
+    prepareSecretsHome(mcpSecretsPath(env));
+  } catch {
+    // The store that is read next gives the reason.
+  }
+}
+
+function readAll(file: string, forSave = false): Record<string, string> {
   prepareSecretsHome(file);
   const raw = readPrivateFile(file);
   if (raw === undefined) return {};
@@ -80,25 +99,15 @@ function readAll(file: string): Record<string, string> {
       const out: Record<string, string> = {};
       for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
         if (typeof v === "string") out[k] = v;
+        else keepUnreadableOnWindows(forSave);
       }
       return out;
     }
-    return {};
   } catch {
-    return {};
+    // Not JSON: below, like anything else that is not a list of secrets.
   }
-}
-
-function credentialWrite<T>(operation: () => T): T {
-  try {
-    assertPrivateFileWriteSupported();
-    return operation();
-  } catch (error) {
-    if (error instanceof PrivateFileUnsupportedPlatformError) {
-      error.message = "saving this credential isn't supported on Windows in this release";
-    }
-    throw error;
-  }
+  keepUnreadableOnWindows(forSave);
+  return {};
 }
 
 function writeAll(file: string, secrets: Record<string, string>): void {
@@ -108,9 +117,9 @@ function writeAll(file: string, secrets: Record<string, string>): void {
 
 /** Store (or replace) the secret for `envVarName`. The value is never logged. */
 export function setMcpSecret(envVarName: string, value: string, env: NodeJS.ProcessEnv = process.env): void {
-  return credentialWrite(() => {
-    const file = mcpSecretsPath(env);
-    const all = readAll(file);
+  const file = mcpSecretsPath(env);
+  return takeTurnsOnWindows(file, () => {
+    const all = readAll(file, true);
     all[envVarName] = value;
     writeAll(file, all);
   });
@@ -124,14 +133,25 @@ export function getMcpSecret(envVarName: string, env: NodeJS.ProcessEnv = proces
 
 /** The NAMES of stored secrets (never the values) — safe to display. */
 export function mcpSecretNames(env: NodeJS.ProcessEnv = process.env): readonly string[] {
+  // Names only explain a server that failed: a file that cannot be trusted on Windows must not end the chat there.
+  if (process.platform === "win32" && !mcpSecretsAreReadable(env)) return [];
   return Object.keys(readAll(mcpSecretsPath(env))).sort();
+}
+
+function mcpSecretsAreReadable(env: NodeJS.ProcessEnv): boolean {
+  try { assertMcpSecretsCanBeSaved(env); return true; } catch { return false; }
+}
+
+/** On Windows, throw the sentence for the person when the saved secrets cannot be read. Creates nothing. */
+export function assertMcpSecretsCanBeSaved(env: NodeJS.ProcessEnv = process.env): void {
+  if (process.platform === "win32") readAll(mcpSecretsPath(env), true);
 }
 
 /** Remove a stored secret. Returns true if one was removed. */
 export function deleteMcpSecret(envVarName: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  return credentialWrite(() => {
-    const file = mcpSecretsPath(env);
-    const all = readAll(file);
+  const file = mcpSecretsPath(env);
+  return takeTurnsOnWindows(file, () => {
+    const all = readAll(file, true);
     if (!(envVarName in all)) return false;
     delete all[envVarName];
     writeAll(file, all);

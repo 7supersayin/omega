@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { readdirSync, rmdirSync, rmSync, statSync, type Dirent } from "node:fs";
+import { execFile, execFileSync, spawnSync } from "../own-programs.js";
+import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync, statSync, type Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -35,6 +35,8 @@ export type WorktreeSweepLaneStatus = "running" | "done" | "failed" | "stale" | 
 export interface WorktreeSweepLaneRecord {
   readonly status: WorktreeSweepLaneStatus;
   readonly worktreePath?: string;
+  /** Set after the lane's checkout diff was durably exported (or proven clean). */
+  readonly recoveryPatchPath?: string;
 }
 
 /** Resolve the orphan age threshold: `OMEGA_WORKTREE_SWEEP_MAX_AGE_H` (positive hours, fractions ok), default 24h. */
@@ -65,8 +67,8 @@ export function selectOrphanedWorktrees(input: {
     if (record.worktreePath === undefined) {
       continue;
     }
-    if (record.status !== "running" && record.status !== "stale") {
-      continue; // settled lanes (done/failed/cancelled) no longer hold their checkout
+    if (record.status !== "running" && record.status !== "stale" && record.recoveryPatchPath !== undefined) {
+      continue; // terminal lanes release only after their diff was exported (or proven clean)
     }
     heldPaths.push(path.resolve(record.worktreePath));
   }
@@ -187,7 +189,7 @@ export function createWorktreeSweepFsIo(options: {
       if (!resolved.startsWith(rootDir + path.sep)) {
         throw new Error(`refusing to delete outside worktree root: ${resolved}`);
       }
-      rmSync(resolved, { recursive: true, force: true });
+      removeCheckoutSync(resolved);
       removeEmptyParents(resolved, rootDir);
     },
     finalize: () => {
@@ -195,8 +197,9 @@ export function createWorktreeSweepFsIo(options: {
         return;
       }
       try {
-        execFileSync("git", ["-C", options.workspaceRoot, "worktree", "prune"], {
+        execFileSync("git", [...NO_GIT_PROGRAMS, "-C", options.workspaceRoot, "worktree", "prune"], {
           encoding: "utf8",
+          env: { ...process.env, ...NO_GIT_FETCH },
           stdio: ["ignore", "pipe", "pipe"]
         });
       } catch {
@@ -239,6 +242,35 @@ function directorySizeBytes(dirPath: string): number {
   return total;
 }
 
+/**
+ * `rm` of Linux and macOS works from one opened folder to the next, as `removeTree` in core does. It is named by its full path and gets
+ * no variable of the person's shell. Node's removal is for Windows and for a system without this `rm`.
+ */
+const SYSTEM_RM = "/bin/rm";
+const PLAIN = { cwd: "/", env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } } as const;
+const hasSystemRm = (): boolean => process.platform !== "win32" && existsSync(SYSTEM_RM);
+
+/** Throws when something of the folder stays: it is in use, or may not be deleted. */
+function assertGone(folder: string): void {
+  if (lstatSync(folder, { throwIfNoEntry: false }) !== undefined) throw new Error(`could not delete all of ${folder}`);
+}
+
+/** Deletes a checkout. Nothing happens when it is not there; throws when something of it stays. */
+export async function removeCheckout(folder: string): Promise<void> {
+  if (!hasSystemRm()) return rm(folder, { recursive: true, force: true });
+  await new Promise<void>((resolve) => {
+    execFile(SYSTEM_RM, ["-rf", "--", folder], PLAIN, () => resolve()); // what stays is looked at, not what it says
+  });
+  assertGone(folder);
+}
+
+/** {@link removeCheckout} for the sweep, which looks at one checkout after the other without a pause. */
+export function removeCheckoutSync(folder: string): void {
+  if (!hasSystemRm()) return rmSync(folder, { recursive: true, force: true });
+  spawnSync(SYSTEM_RM, ["-rf", "--", folder], { ...PLAIN, stdio: "ignore" });
+  assertGone(folder);
+}
+
 /** Prune now-empty session/bucket directories after a checkout is deleted (never the root itself). */
 function removeEmptyParents(deletedPath: string, rootDir: string): void {
   let parent = path.dirname(deletedPath);
@@ -251,3 +283,7 @@ function removeEmptyParents(deletedPath: string, rootDir: string): void {
     parent = path.dirname(parent);
   }
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { rm } from "node:fs/promises";
+import { NO_GIT_FETCH, NO_GIT_PROGRAMS } from "./git-programs.js";

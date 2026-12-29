@@ -17,8 +17,8 @@ Examples on this page are checked against the cited source, not executed during 
 <details>
 <summary>Source</summary>
 
-- Protocol identity, routes and connection variables: `packages/studio-adapter-bridge/src/protocol.ts:11-31`.
-- Python client's thread/run operations and connection function: `sdks/python/omega_client/src/omega_client/__init__.py:217-261`; `sdks/python/omega_client/src/omega_client/__init__.py:3358-3359`.
+- Protocol identity, routes and connection variables: `packages/studio-adapter-bridge/src/protocol.ts:11-36`.
+- Python client's thread/run operations and connection function: `sdks/python/omega_client/src/omega_client/__init__.py:238-282`; `sdks/python/omega_client/src/omega_client/__init__.py:3381-3382`.
 
 </details>
 
@@ -83,8 +83,8 @@ The deployment checker validates project paths and plans the image stages; it do
 <details>
 <summary>Source</summary>
 
-- Manifest entries and bridge validation: `packages/studio-protocol/src/manifest.ts:149-214`; `packages/studio-protocol/src/manifest.ts:431-483`.
-- Project checking and relative bridge paths: `packages/agent-server/src/deploy/project-check.ts:78-157`; `packages/agent-server/src/deploy/project-check.ts:213-233`.
+- Manifest entries and bridge validation: `packages/studio-protocol/src/manifest.ts:154-223`; `packages/studio-protocol/src/manifest.ts:440-492`.
+- Project checking and relative bridge paths: `packages/agent-server/src/deploy/project-check.ts:78-157`; `packages/agent-server/src/deploy/project-check.ts:213-235`.
 - Bridge runtime contract: `packages/agent-server/src/deploy/dockerfile.ts:67-87`.
 
 </details>
@@ -94,15 +94,15 @@ The deployment checker validates project paths and plans the image stages; it do
 The direct launcher constructs the child environment from these inputs:
 
 - `PATH`, `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ` and `TMPDIR`, when set.
-- Variables listed in `bridge.env`, when set in the worker environment. With an operator allowlist (below), a listed name takes the server's value only when the allowlist names it; otherwise it gets the project's own value (from the manifest `env`), or nothing.
+- Variables listed in `bridge.env`, when set in the worker environment. With an operator allowlist (below), a listed name takes the server's value only when the allowlist names it; otherwise it gets the project's own value (from the manifest `env`), or nothing. List a provider's address beside its key, for example `OPENAI_BASE_URL` beside `OPENAI_API_KEY`: with the key alone, `omega serve` lets it go to the provider's own address, and says so in its log ([the list](gateway-routing.md#what-goes-along-with-a-providers-key)).
 - `OMEGA_BRIDGE_PORT`: the loopback port to bind.
 - `OMEGA_BRIDGE_TOKEN`: the bearer token, generated for this process start.
 - `OMEGA_BRIDGE_DATA`: the process's state directory.
 - `OMEGA_BRIDGE_PROTOCOL`: `omega-bridge/1`.
 
-**Operator allowlist (self-hosted upgrade note).** `OMEGA_BRIDGE_ENV_PASSTHROUGH` is server configuration: a comma-separated list of variable names, for example `OMEGA_BRIDGE_ENV_PASSTHROUGH=OPENAI_API_KEY,DATABASE_URL`, set in the environment `omega serve` starts with. A project's manifest, `langgraph.json` or env files cannot set it. When it is set, a project child (the agent process, and the Python auth worker of a manifest `auth.py` or a `langgraph.json` `auth.path`) takes the server's value of a name the project declares only when the list names it. On a self-hosted server that runs projects under per-deployment child identities (`OMEGA_BRIDGE_CHILD_UID` and `OMEGA_BRIDGE_CHILD_GID`), the list is empty when unset: a `bridge.env` name that used to take the server's value gets the project's own value or nothing, so list each name the server should pass. A server without child identities and without the variable passes declared names as before. The deployment's own settings and secrets reach these children when the operator lists their names. Under a list, the agent process's environment is exactly the base names above (from the environment `omega serve` started with), each declared name with the server's value when the list names it or else the project's own value, and the `OMEGA_BRIDGE_*` variables below; a name of a refused class (listed below for the auth worker) is left out even when it is declared and listed. A discovered graph's `requiredEnv` and `optionalEnv` names follow the same rule: a required name that only the server sets, and that the list does not name, is missing, and the load fails with `Missing required variables`. The server value of a listed name is the one the worker started with: a value written to the worker's environment later, by a session or a project's env, is not passed under a list. With a list, each agent process start logs how many declared names were left out (a count only, no names or values); without one, nothing is logged for the agent process. Each Python auth worker start logs its own count.
+**Operator allowlist (self-hosted upgrade note).** `OMEGA_BRIDGE_ENV_PASSTHROUGH` is server configuration: a comma-separated list of variable names, for example `OMEGA_BRIDGE_ENV_PASSTHROUGH=OPENAI_API_KEY,DATABASE_URL`, set in the environment `omega serve` starts with. A project's manifest, `langgraph.json` or env files cannot set it. When it is set, a project child (the agent process, and the Python auth worker of a manifest `auth.py` or a `langgraph.json` `auth.path`) takes the server's value of a name the project declares only when the list names it. On a self-hosted server that runs projects under per-deployment child identities (`OMEGA_BRIDGE_CHILD_UID` and `OMEGA_BRIDGE_CHILD_GID`), the list is empty when unset: a `bridge.env` name that used to take the server's value gets the project's own value or nothing, so list each name the server should pass. A server without child identities and without the variable passes declared names as before. The deployment's own settings and secrets reach these children when the operator lists their names. Under a list, the agent process's environment is exactly the base names above (from the environment `omega serve` started with), each declared name with the server's value when the list names it or else the project's own value, and the `OMEGA_BRIDGE_*` variables below; a name of a refused class (listed below for the auth worker) is left out even when it is declared and listed, with one exception: a provider's address or setting that the server itself has, that belongs to a provider's key ([the list](gateway-routing.md#what-goes-along-with-a-providers-key)) and that the operator lists reaches the agent process with the server's value, never with a project's. List it beside the key: while the server has an address for a listed key and the list does not name that address, the key goes to the provider's own address, and the server's log says so and which name to add. A discovered graph's `requiredEnv` and `optionalEnv` names follow the same rule: a required name that only the server sets, and that the list does not name, is missing, and the load fails with `Missing required variables`. The server value of a listed name is the one the worker started with: a value written to the worker's environment later, by a session or a project's env, is not passed under a list. With a list, each agent process start logs how many declared names were left out (a count only, no names or values); without one, nothing is logged for the agent process. Each Python auth worker start logs its own count.
 
-The Python auth worker's environment is built the same way as the agent process's: the base names above, the manifest `env` values and `bridge.env` names (manifest `auth.py`), or the `langgraph.json` `env` and its env file (`auth.path`), minus names the host keeps for itself, even when declared and listed: `OMEGA_*`, `FI_*`, `LD_*`, `DYLD_*`, `PYTHON*`, `MALLOC_*`, `GIT_*`, `OPENSSL_*`, `AGENTCC_*`, `NODE_*` (auth worker only), `*_BASE_URL`, `*_API_BASE`, `*_API_HOST`, proxy and TLS trust variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and the like), name-resolution variables (`HOSTALIASES`, `LOCALDOMAIN`, `RES_OPTIONS` and the like), shell start-up variables (`BASH_ENV`, `ENV`, `SHELLOPTS`, `IFS`), and a project's own `PATH`, `HOME` or `TMPDIR`. The deployment bearer, the run-events credential and each channel's credential references are removed from the server environment the auth worker is built from. On a self-hosted server with no list, the auth worker sees the base names plus the names the project declares, and nothing else of the server's environment: declare every variable `auth.py` reads.
+The Python auth worker's environment is built the same way as the agent process's: the base names above, the manifest `env` values and `bridge.env` names (manifest `auth.py`), or the `langgraph.json` `env` and its env file (`auth.path`), minus names the host keeps for itself, even when declared and listed: `OMEGA_*`, `FI_*`, `LD_*`, `DYLD_*`, `PYTHON*`, `MALLOC_*`, `GIT_*`, `OPENSSL_*`, `AGENTCC_*`, `NODE_*` (auth worker only), `*_BASE_URL`, `*_API_BASE`, `*_API_HOST`, proxy and TLS trust variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and the like), name-resolution variables (`HOSTALIASES`, `LOCALDOMAIN`, `RES_OPTIONS` and the like), shell start-up variables (`BASH_ENV`, `ENV`, `SHELLOPTS`, `IFS`), and a project's own `PATH`, `HOME` or `TMPDIR`. The deployment bearer, the run-events credential and each channel's credential references are removed from the server environment the auth worker is built from. A provider's address never reaches the auth worker, so a provider's key of the server's goes to the provider's own address from there; when the server has another one, the worker's start says so in one line. On a self-hosted server with no list, the auth worker sees the base names plus the names the project declares, and nothing else of the server's environment: declare every variable `auth.py` reads.
 
 A manifest `env` that names a file is read inside the project, the way a `langgraph.json` env file is: a regular file under the project root, with no symbolic link on its path and at most 64 KiB. An absolute path, a `..` segment or a link refuses the project's load, and refuses the start of a manifest `auth.py` worker with `Invalid project auth configuration` (the reason, which names the file and not its contents, goes to the server's stderr).
 
@@ -115,9 +115,9 @@ The child's stdin is kept open without input. A cooperative process can watch fo
 <details>
 <summary>Source</summary>
 
-- Passed names, grace period, containment and environment construction: `packages/studio-adapter-bridge/src/process.ts:25-26`; `packages/studio-adapter-bridge/src/process.ts:226-284`.
-- Child spawning, output forwarding, per-start token and shutdown: `packages/studio-adapter-bridge/src/process.ts:805-945`.
-- Diagnostic limit and value replacement: `packages/studio-adapter-bridge/src/protocol.ts:353-354`; `packages/studio-adapter-bridge/src/protocol.ts:1441-1477`.
+- Passed names, grace period, containment and environment construction: `packages/studio-adapter-bridge/src/process.ts:25-26`; `packages/studio-adapter-bridge/src/process.ts:231-289`.
+- Child spawning, output forwarding, per-start token and shutdown: `packages/studio-adapter-bridge/src/process.ts:810-952`.
+- Diagnostic limit and value replacement: `packages/studio-adapter-bridge/src/protocol.ts:358-359`; `packages/studio-adapter-bridge/src/protocol.ts:1485-1521`.
 
 </details>
 
@@ -140,7 +140,7 @@ Closing the transport is a cancellation signal to the process, not a way to inte
 
 - Loopback HTTP, bearer token, redirects, run stream, cancel and forget requests: `packages/studio-adapter-bridge/src/client.ts:104-577`.
 - Startup timeout and readiness/description sequence: `packages/studio-adapter-bridge/src/kind.ts:18-20`; `packages/studio-adapter-bridge/src/kind.ts:111-182`.
-- Python task cancellation and request handler: `sdks/python/omega_bridge/bootstrap.py:169-174`; `sdks/python/omega_bridge/bootstrap.py:397-439`.
+- Python task cancellation and request handler: `sdks/python/omega_bridge/bootstrap.py:176-181`; `sdks/python/omega_bridge/bootstrap.py:462-504`.
 
 </details>
 
@@ -163,7 +163,7 @@ Return a JSON object with `protocol` set to `omega-bridge/1`, an `agent` object 
 <details>
 <summary>Source</summary>
 
-- Description validation, entry defaults and load errors: `packages/studio-adapter-bridge/src/protocol.ts:1059-1226`.
+- Description validation, entry defaults and load errors: `packages/studio-adapter-bridge/src/protocol.ts:1081-1260`.
 
 </details>
 
@@ -185,8 +185,8 @@ The request mapping and stream behavior are separate from any application's data
 <details>
 <summary>Source</summary>
 
-- Run-request fields: `packages/studio-adapter-bridge/src/protocol.ts:555-619`.
-- Request construction and message-text suppression: `packages/studio-adapter-bridge/src/events.ts:355-591`.
+- Run-request fields: `packages/studio-adapter-bridge/src/protocol.ts:560-624`.
+- Request construction and message-text suppression: `packages/studio-adapter-bridge/src/events.ts:367-609`.
 
 </details>
 
@@ -211,9 +211,9 @@ The bridge entry is a one-step execution envelope, not a reconstruction of a fra
 <details>
 <summary>Source</summary>
 
-- SSE event parsing and frame validation: `packages/studio-adapter-bridge/src/client.ts:603-642`; `packages/studio-adapter-bridge/src/protocol.ts:1312-1439`.
-- Frame outcomes, cancelled-frame handling and checkpoints: `packages/studio-adapter-bridge/src/events.ts:559-666`.
-- Preset, context and breakpoint checks: `packages/studio-adapter-bridge/src/events.ts:195-268`.
+- SSE event parsing and frame validation: `packages/studio-adapter-bridge/src/client.ts:603-642`; `packages/studio-adapter-bridge/src/protocol.ts:1346-1483`.
+- Frame outcomes, cancelled-frame handling and checkpoints: `packages/studio-adapter-bridge/src/events.ts:577-694`.
+- Preset, context and breakpoint checks: `packages/studio-adapter-bridge/src/events.ts:204-277`.
 
 </details>
 
@@ -240,7 +240,7 @@ Do not infer rollback, fork, replay-safe side effects or recovery of arbitrary a
 
 - Data roots and replay limit: `packages/studio-adapter-bridge/src/thread-state.ts:15-39`.
 - State revisions, deletion visibility, permanent fence and cleanup markers: `packages/studio-adapter-bridge/src/thread-state.ts:98-175`.
-- Successful-final writes: `packages/studio-adapter-bridge/src/events.ts:671-686`.
+- Successful-final writes: `packages/studio-adapter-bridge/src/events.ts:699-714`.
 - Startup cleanup and local-volume reuse: `packages/studio-adapter-bridge/src/kind.ts:172-180`; `packages/agent-server/src/deploy/local-docker.ts:1782-1788`.
 
 </details>
@@ -276,10 +276,10 @@ Earlier recorded served acceptance for this runtime established a ready `agent` 
 <summary>Source</summary>
 
 - Launcher environment, interpreter and child lifecycle; bundled Python runtime: `packages/studio-adapter-bridge/src/runtimes.ts:9-29`; `packages/studio-adapter-bridge/package.json:22-31`.
-- Environment cleanup, explicit entry and import failure: `sdks/python/omega_bridge/bootstrap.py:114-145`.
-- Request validation, awaitable results and terminal frames: `sdks/python/omega_bridge/bootstrap.py:211-256`; `sdks/python/omega_bridge/bootstrap.py:376-481`.
-- Transport readiness and authentication: `sdks/python/omega_bridge/bootstrap.py:488-546`.
-- Direct forget responses and scoped removal: `sdks/python/omega_bridge/bootstrap.py:1502-1538`; `sdks/python/omega_bridge/registry.py:1391-1414`.
+- Environment cleanup, explicit entry and import failure: `sdks/python/omega_bridge/bootstrap.py:117-148`.
+- Request validation, awaitable results and terminal frames: `sdks/python/omega_bridge/bootstrap.py:218-263`; `sdks/python/omega_bridge/bootstrap.py:441-546`.
+- Transport readiness and authentication: `sdks/python/omega_bridge/bootstrap.py:553-612`.
+- Direct forget responses and scoped removal: `sdks/python/omega_bridge/bootstrap.py:1568-1604`; `sdks/python/omega_bridge/registry.py:1521-1544`.
 - Earlier served-acceptance assertions and their explicit exclusions: `packages/studio-adapter-bridge/conformance/python-callable-c1-c2.mjs:23-24`; `packages/studio-adapter-bridge/conformance/python-callable-c1-c2.mjs:42-69`.
 - The bridge deletion fence and startup cleanup are bound in the preceding state section. Acceptance source defines assertions; it is not itself an execution result.
 

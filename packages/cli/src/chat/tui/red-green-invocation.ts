@@ -88,7 +88,7 @@ const RUNNER_HEADS: ReadonlyArray<{ readonly head: RegExp; readonly targets: Tar
   { head: /^deno test(?=\s|$)/u, targets: "explicit" },
   // pytest: 1 = tests failed; 2-5 = interrupted, internal error, usage error, nothing collected.
   { head: /^pytest(?=\s|$)/u, targets: "explicit", failureExits: [1] },
-  { head: /^python(?: -{1,2}[\w-]+)* -m unittest(?=\s|$)/u, targets: "explicit", failureExits: [1] },
+  { head: /^python(?: -[\w-]+)* -m unittest(?=\s|$)/u, targets: "explicit", failureExits: [1] },
   { head: /^vitest(?: run)?(?=\s|$)/u, targets: "filter" },
   { head: /^jest(?=\s|$)/u, targets: "filter" },
   { head: /^playwright test(?=\s|$)/u, targets: "filter" },
@@ -111,7 +111,7 @@ const OUTPUT_ONLY_FLAG = /^(?:-q|--quiet|-v+|--verbose|-s|--capture=\S+|--tb=\S+
 /** Runners whose `-v` is `--version` (prints a version, exits 0), not pytest's `--verbose`. */
 const VERSION_SHORT_FLAG_RUNNER = /^(?:jest|vitest(?: run)?|node --test)$/u;
 /** `node -v calc.test.js` / `bun -v …` print a version and never run the file. */
-const DIRECT_VERSION_RUN = /^(?:node|bun)(?:\s+-{1,2}[\w-]+)*\s+-v(?:\s|$)/u;
+const DIRECT_VERSION_RUN = /^(?:node|bun)(?:\s+-[\w-]+)*\s+-v(?:\s|$)/u;
 /** `vitest list`, `vitest bench`, `vitest typecheck`, … are not the test run `vitest` is. */
 const VITEST_NON_RUN_SUBCOMMAND = /^(?:list|bench|typecheck|init|watch|dev|related)$/u;
 
@@ -119,7 +119,7 @@ const VITEST_NON_RUN_SUBCOMMAND = /^(?:list|bench|typecheck|init|watch|dev|relat
  * Direct execution of a test FILE (`python3 test_pager.py`, `node calc.test.js`), which the
  * historical recogniser misses. Only an identical run covers one.
  */
-const DIRECT_TEST_FILE = /^(?:python|node|bun|deno(?:\s+(?:run|test))?|tsx|ts-node|ruby)(?:\s+-{1,2}[\w-]+)*\s+(?:\.\/)?(?:[\w.-]+\/)*(?:test_[\w.-]*|[\w.-]*_test|[\w.-]+\.(?:test|spec)|tests?)\.(?:py|[cm]?js|[cm]?ts|rb)(?:\s|$)/u;
+const DIRECT_TEST_FILE = /^(?:python|node|bun|deno(?:\s+(?:run|test))?|tsx|ts-node|ruby)(?:\s+-[\w-]+)*\s+(?:\.\/)?(?:[\w.-]+\/)*(?:test_[\w.-]*|[\w.-]*_test|[\w.-]+\.(?:test|spec)|tests?)\.(?:py|[cm]?js|[cm]?ts|rb)(?:\s|$)/u;
 
 export interface TestSegment {
   /** Working-directory key ("" = the workspace root). */
@@ -156,14 +156,14 @@ export interface TestInvocation {
 
 function normalizeTestSegment(segment: string): string {
   return segment
-    .replace(/\s+\d*>&\d+/gu, "")
-    .replace(/\s+(?:\d*>>?|&>)\s*\/dev\/null\b/gu, "")
+    .replace(/(?<!\s)\s+\d*>&\d+/gu, "")
+    .replace(/(?<!\s)\s+(?:\d*>>?|&>)\s*\/dev\/null\b/gu, "")
     .replace(/^(?:npx|bunx|pnpx)\s+/u, "")
     .replace(/^(?:pnpm|yarn)\s+(?:exec\s+|dlx\s+)?(?=(?:vitest|jest|mocha|pytest|playwright)(?:\s|$))/u, "")
     .replace(/^(npm|pnpm|yarn|bun)\s+run\s+test(?=\s|$)/u, "$1 test")
     .replace(/^python\d*(?:\.\d+)?\s+-m\s+pytest(?=\s|$)/u, "pytest")
     .replace(/^python\d*(?:\.\d+)?(?=\s)/u, "python")
-    .replace(/\s+--\s*$/u, "")
+    .replace(/(?<!\s)\s+--\s*$/u, "")
     .replace(/\s+/gu, " ")
     .trim();
 }
@@ -219,7 +219,7 @@ function parseTestSegment(text: string, context: string, env: readonly string[])
  */
 export function isTestCommandPiece(raw: string): boolean {
   const { rest } = splitEnvPrefix(raw);
-  return parseTestSegment(normalizeTestSegment(rest.replace(/\s+\d*>>?\s*\S+/gu, "")), "", []) !== undefined;
+  return parseTestSegment(normalizeTestSegment(rest.replace(/(?<!\s)\s+\d*>>?\s*\S+/gu, "")), "", []) !== undefined;
 }
 
 function segmentNamedPaths(segment: TestSegment, workspaceRoot?: string): string[] {

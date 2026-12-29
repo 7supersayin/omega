@@ -8,7 +8,7 @@
       "packages/core/src/harness-os/managed/spec.ts:9-10": [{ "text": "* The `schedule` string is validated for FORMAT only (standard 5-field cron) — no scheduler runs it in", "sha": "38bbbd712fa5" }],
       "packages/core/src/harness-os/managed/types.ts:262": [{ "text": "/** Optional cron-like schedule string. Validated for FORMAT only; no scheduler runs it here. */", "sha": "191715450a2a" }],
       "packages/core/src/harness-os/process/budget.ts:44-68": [{ "text": "export function firstBudgetBreach(budget: AgentProcessBudget | undefined, spend: AgentProcessSpend): AgentProcessPressureInfo | undefined {", "sha": "cb337c085ad1" }],
-      "packages/core/src/harness-os/process/kernel.ts:346-390": [{ "text": "// Synchronous read-modify-write: no await between read and write, so accumulation is atomic (I4).", "sha": "6ac6cdc7a15b" }],
+      "packages/core/src/harness-os/process/kernel.ts:356-401": [{ "text": "// Synchronous read-modify-write: no await between read and write, so accumulation is atomic (I4).", "sha": "20dbdb3ebdaf" }],
       "packages/core/src/harness-os/promotion/internal.ts:37-54": [{ "text": "export function resolveRequiredTrustTier(", "sha": "b50961dfab5d" }],
       "packages/core/src/harness-os/promotion/internal.ts:85-103": [{ "text": "export function resolveEvidenceHygiene(input: PromotionPolicyInput): PromotionEvidenceHygiene {", "sha": "fe9b1173b944" }],
       "packages/core/src/harness-os/promotion/rules.ts:196-221": [{ "text": "{", "sha": "b8b7dbf536a9" }],
@@ -40,7 +40,7 @@
       "packages/core/src/harness-os/sdk/internal.ts:60-91": [{ "text": "if (config.sandbox === \"container\") {", "sha": "6f7b48726437" }],
       "packages/core/src/harness-os/sdk/run-governed-command.ts:79-152": [{ "text": "export async function runGovernedCommand(", "sha": "d3b1039e1025" }],
       "packages/core/src/harness-os/sdk/workspace-ledger.ts:1-13": [{ "text": "// Durable record of the workspace each running agent process owns, so a workspace left behind by a", "sha": "f13473b8b42e" }],
-      "packages/memory/src/event-log/persistence.ts:120-210": [{ "text": "export function hydrateMemoryLog(", "sha": "da57af35e29b" }],
+      "packages/memory/src/event-log/persistence.ts:120-210": [{ "text": "export function hydrateMemoryLog(", "sha": "60fa06c514f9" }],
       "packages/memory/src/event-log/translator.ts:101-150": [{ "text": "export function createMemoryTranslator(config: MemoryTranslatorConfig): MemoryTranslator {", "sha": "576b6d76d2d3" }]
     }
   }

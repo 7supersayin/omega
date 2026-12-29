@@ -158,7 +158,7 @@ export function mergeHeaders(base: Record<string, string>, extra: Record<string,
 
 /**
  * Yields each line of a newline-delimited JSON body as an object. A line that is not a JSON object
- * throws. When `signal` fires, the read stops and the stream is cancelled.
+ * throws; a last line that the end of the stream cuts is left out. When `signal` fires, the read stops and the stream is cancelled.
  */
 export async function* readJsonLines(body: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncIterable<JsonObject> {
   const reader = body.getReader();
@@ -182,7 +182,7 @@ export async function* readJsonLines(body: ReadableStream<Uint8Array>, signal?: 
       }
     }
     const rest = (buffer + decoder.decode()).trim();
-    if (rest !== "") yield parseJsonLine(rest);
+    if (rest !== "" && !isCutStreamEvent(rest)) yield parseJsonLine(rest);
   } finally {
     if (!finished) await reader.cancel().catch(() => undefined);
     reader.releaseLock();
@@ -190,7 +190,7 @@ export async function* readJsonLines(body: ReadableStream<Uint8Array>, signal?: 
 }
 
 function parseJsonLine(line: string): JsonObject {
-  const parsed = JSON.parse(line) as unknown;
+  const parsed = parseModelJson(line);
   if (!isJsonObject(parsed)) throw new Error("Expected each streamed line to be a JSON object.");
   return parsed;
 }
@@ -216,3 +216,9 @@ function abortError(signal: AbortSignal): Error {
   if (reason instanceof Error) return reason;
   return new Error(typeof reason === "string" ? reason : "Model provider stream aborted.");
 }
+
+// Imported last (imports are hoisted) so the line numbers above stay put.
+import { parseModelJson } from "./sent-key-mask.js";
+
+// At the end so that no line above it moves (the docs cite this file by line number).
+import { isCutStreamEvent } from "./model-stream-integrity.js";

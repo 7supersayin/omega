@@ -142,7 +142,7 @@ export async function main(fxDesk: A2AHttpClient) {
     {
       name: "Travel desk",
       instructions: "For any currency conversion, call ask_fx_desk and answer from its reply.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [askFxDesk(fxDesk)] // (3)
     },
     "I have 250 US dollars. How many euros is that?"
@@ -342,7 +342,7 @@ push verify-payload: exit 0 with the token, 1 without
 
 <details><summary>Source</summary>
 
-The CLI maps `--header` to the client's `headers` and `--card-header` to `agentCardHeaders` (`packages/cli/src/a2a-command.ts:467-485`); the card fetch adds `headers` only on the endpoint's origin (`packages/core/src/a2a-client.ts:1943-1951`). `packages/cli/src/a2a-command.test.ts` fetches a card behind a key with each flag.
+The CLI maps `--header` to the client's `headers` and `--card-header` to `agentCardHeaders` (`packages/cli/src/a2a-command.ts:468-486`); the card fetch adds `headers` only on the endpoint's origin (`packages/core/src/a2a-client.ts:1943-1951`). `packages/cli/src/a2a-command.test.ts` fetches a card behind a key with each flag.
 
 </details>
 
@@ -466,7 +466,7 @@ The errors (`packages/core/src/a2a-client.ts:680-694`, `packages/core/src/a2a-cl
 
 <details><summary>Source</summary>
 
-The mount and its public path (`packages/agent-server/src/serve/mounts/a2a.ts:305-309`); the routes (`packages/agent-server/src/serve/mounts/a2a.ts:793`); the card (`packages/agent-server/src/serve/mounts/a2a.ts:891-911`); the method names (`packages/agent-server/src/serve/mounts/a2a.ts:1047-1058`).
+The mount and its public path (`packages/agent-server/src/serve/mounts/a2a.ts:313-317`); the routes (`packages/agent-server/src/serve/mounts/a2a.ts:801`); the card (`packages/agent-server/src/serve/mounts/a2a.ts:900-920`); the method names (`packages/agent-server/src/serve/mounts/a2a.ts:1056-1067`).
 
 </details>
 

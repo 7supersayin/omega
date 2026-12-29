@@ -1,3 +1,4 @@
+import { formatFailoverReceipt } from "../durable-turn.js";
 import { describe, expect, it } from "vitest";
 import {
   appendedChars,
@@ -169,6 +170,16 @@ describe("parsers", () => {
         "⇄ failover — gpt-5 was rate limited; switched to claude-opus-4-8, re-running this turn",
       ),
     ).toEqual({ from: "gpt-5", reason: "rate limited", to: "claude-opus-4-8" });
+    expect(
+      parseFailoverNotice(
+        formatFailoverReceipt({
+          from: "gpt-5",
+          to: "OpenRouter",
+          reason: "rate limited",
+          switchBack: "/model openai gpt-5",
+        }),
+      ),
+    ).toEqual({ from: "gpt-5", reason: "rate limited", to: "OpenRouter" });
     expect(parseFailoverNotice("hello")).toBeUndefined();
   });
 
@@ -183,6 +194,9 @@ describe("parsers", () => {
         "Insufficient Future AGI Gateway credits (balance: $0.0000, required: $0.0100).\nTop up: …\n[TUI-CREDITS-402]",
       ),
     ).toContain("Insufficient Future AGI Gateway credits");
+    expect(
+      turnFailureReason("Not finished: the last steps brought nothing new, so Omega stopped.\n[TUI-TURN-001]"),
+    ).toBe("the last steps brought nothing new, so Omega stopped");
     // A tool failure is not a turn failure.
     expect(turnFailureReason("✗ shell failed [TUI-TOOL-001]")).toBeUndefined();
     expect(turnFailureReason("[TUI-TURN-001]")).toBe("the turn could not finish");
@@ -304,6 +318,27 @@ describe("describeLiveActivity", () => {
     );
   });
 
+  it("counts a wait for the provider's own limit down, in plain words", () => {
+    const label = (error: unknown): string =>
+      formatTransportRetryStatus({ retry: 7, maxRetries: 3, delayMs: 11_400, reason: "", error });
+    const at = (ms: number, error: unknown) =>
+      describeLiveActivity(input({ statusLabel: label(error), labelSince: T0, now: T0 + ms }));
+    const limit = Object.assign(new Error("429 Too Many Requests"), { status: 429 });
+    expect(at(0, limit)).toMatchObject({
+      tone: "retry",
+      phase: "trying again in 12 s",
+      summary: "the provider asks for a pause",
+      hint: "esc to stop",
+    });
+    expect(at(9_000, limit).phase).toBe("trying again in 3 s");
+    expect(at(12_000, limit).phase).toBe("trying again now");
+    expect(at(0, Object.assign(new Error("Overloaded"), { status: 529 })).summary).toBe(
+      "the provider is overloaded",
+    );
+    const narrow = fitLiveActivity(at(0, limit), 40).map(({ text }) => text).join("");
+    expect(narrow.startsWith("trying again in 12 s")).toBe(true);
+  });
+
   it("names core's stalled-stream resend and a provider recovery", () => {
     expect(
       describeLiveActivity(input({ statusLabel: "Model stream stalled; retrying (1/1)…" })),
@@ -342,8 +377,14 @@ describe("describeLiveActivity", () => {
     };
     expect(describeLiveActivity(input({ statusNotice, now: T0 + 1_000 }))).toMatchObject({
       phase: "thinking",
-      summary: statusNotice.text,
+      summary: "this machine may go to sleep",
     });
+    // Whole at 80 columns, with the way out beside it.
+    expect(
+      fitLiveActivity(describeLiveActivity(input({ statusNotice, now: T0 + 1_000 })), 80)
+        .map((segment) => segment.text)
+        .join(""),
+    ).toMatch(/^thinking · this machine may go to sleep .*esc to interrupt$/u);
     expect(
       describeLiveActivity(input({ statusNotice, now: T0 + 9_000, lastDataAt: T0 + 8_500 }))
         .summary,
@@ -486,8 +527,9 @@ describe("fitLiveActivity", () => {
     expect([...text].length).toBe(77);
   });
 
-  it("at 30 columns keeps the phase and the elapsed time", () => {
-    expect(lineText(busy, 30)).toBe("thinking  12s");
+  it("at 30 columns keeps the short way out, at 20 the phase and the elapsed time", () => {
+    expect(lineText(busy, 30)).toBe("thinking  12s · esc to stop");
+    expect(lineText(busy, 20)).toBe("thinking  12s");
   });
 
   it("drops a summary that cannot keep 12 readable cells", () => {
@@ -501,6 +543,8 @@ describe("fitLiveActivity", () => {
     );
     expect(text).toContain("no data for 34s");
     expect(text).toContain(STALLED_HINT);
+    // ↑ alone leaves the turn running, and the message is then answered twice.
+    expect(STALLED_HINT).toMatch(/^esc to stop, then ↑/);
     expect([...text].length).toBeLessThanOrEqual(77);
   });
 
@@ -569,5 +613,133 @@ describe("formatTurnSettle", () => {
     ]) {
       expect(text).not.toMatch(/working|thinking/i);
     }
+  });
+});
+
+describe("the first word of an answer is late", () => {
+  const at = 1_000_000;
+  const line = (seconds: number, more: Partial<Parameters<typeof describeLiveActivity>[0]>) =>
+    describeLiveActivity({
+      now: at + seconds * 1_000,
+      busySince: at,
+      lastDataAt: at,
+      statusLabel: "thinking",
+      labelSince: at,
+      tools: [],
+      answerStreaming: false,
+      outputChars: 0,
+      ...more,
+    });
+  const silent = { text: "OpenAI has not answered yet", since: at, kind: "silent" } as const;
+  const server = { text: "starting the MCP server github", since: at, kind: "own" } as const;
+
+  it("after five seconds it says who has not answered, and later that nothing comes and what helps", () => {
+    expect(line(4, { answerWait: silent })).toMatchObject({ phase: "thinking", tone: "working" });
+    const said = line(5, { answerWait: silent });
+    expect(said).toMatchObject({ phase: silent.text, tone: "working", answerWait: silent });
+    expect(said.notice).toBeUndefined();
+    expect(line(18, { answerWait: silent })).toMatchObject({ phase: silent.text, notice: "no data for 18s" });
+    expect(line(45, { answerWait: silent })).toMatchObject({ phase: silent.text, tone: "stalled" });
+  });
+
+  it("a request counts from when it went out, Omega's own work from the message on", () => {
+    const sent = { ...silent, since: at + 6_000 };
+    expect(line(9, { answerWait: sent }).phase).toBe("thinking");
+    expect(line(11, { answerWait: sent }).phase).toBe(silent.text);
+    expect(line(6, { answerWait: { ...server, since: at + 5_500 } }).phase).toBe(server.text);
+  });
+
+  it("Omega's own work and a request that is held are no stall, and the start says what takes so long", () => {
+    for (const answerWait of [server, { ...silent, kind: "held" } as const]) {
+      const said = line(60, { answerWait });
+      expect(said).toMatchObject({ phase: answerWait.text, tone: "quiet" });
+      expect(said.notice).toBeUndefined();
+    }
+    expect(line(6, { answerWait: server, statusLabel: "starting" }).phase).toBe(server.text);
+    expect(line(6, { answerWait: silent, statusLabel: "running /plan" }).phase).toBe("running /plan");
+  });
+
+  it("a service that cannot be reached is named at once", () => {
+    const failed = { ...silent, text: "OpenAI cannot be reached, trying again", kind: "failed" } as const;
+    for (const statusLabel of ["thinking", "\u21bb reconnecting 1/4 \u2014 network error, waiting 1.2s"])
+      expect(line(1, { answerWait: failed, statusLabel })).toMatchObject({
+        phase: failed.text,
+        tone: "retry",
+        answerWait: failed,
+      });
+  });
+
+  it("a pass that has a name keeps it in the line, and the rows above the box still say who is silent", () => {
+    const said = line(9, { answerWait: silent, statusLabel: "verifying answer grounding" });
+    expect(said).toMatchObject({ phase: "verifying answer grounding", answerWait: silent });
+  });
+
+  it("a running step, a second try and a server that loads the model come first", () => {
+    const tools = [{ id: "t", name: "shell", state: "running", detail: "npm test" }] as const;
+    expect(line(9, { answerWait: silent, tools }).phase).toBe("running tests");
+    expect(line(9, { answerWait: silent, waitingFor: "the server is loading the model" }).answerWait).toBeUndefined();
+    const again = line(9, { answerWait: silent, statusLabel: "\u21bb retrying 1/2 \u2014 rate limited, waiting 12s" });
+    expect(again.phase).toMatch(/^retrying/u);
+  });
+});
+
+describe("the words about the model in the detailed line", () => {
+  const dead = { aboutModel: "No answer from Opus 5.6 for 40s, still waiting", now: T0 + 40_000 };
+  const again = { aboutModel: "No answer from Opus 5.6 for 12s, try 2", now: T0 + 75_000 };
+
+  it("has no turning sign over a service that sends nothing, as before", () => {
+    expect(describeLiveActivity(input(dead))).toMatchObject({ tone: "stalled", hint: "esc to stop, then ↑ to resend" });
+    expect(describeLiveActivity(input({ ...dead, now: T0 + 20_000 })).tone).toBe("quiet");
+    expect(describeLiveActivity(input(again))).toMatchObject({ tone: "stalled", hint: "esc to stop, then ↑ to resend" });
+  });
+
+  it("goes on turning while the service shows that it is there", () => {
+    const answerWait = { text: "Anthropic has not answered yet", since: T0, kind: "held" as const };
+    const view = describeLiveActivity(input({ ...dead, aboutModel: "Opus 5.6 works on your message", answerWait }));
+    expect(view.tone).not.toBe("stalled");
+  });
+
+  it("lets the sign rest in a long think, in the first try and in the second", () => {
+    for (const aboutModel of ["Opus 5.6 is thinking, no sign for 1m 05s", "Opus 5.6 is thinking, try 2, no sign for 1m 05s"]) {
+      const view = describeLiveActivity(input({ aboutModel, awaitsFirstWord: true, now: T0 + 65_000 }));
+      expect(view).toMatchObject({ rests: true, phase: aboutModel });
+      expect(view.tone).not.toBe("stalled");
+    }
+  });
+
+  it("shows a readable thought also in the second try, and one time where the words have their own", () => {
+    const thinkingText = "**Planning the migration**\nfirst I will";
+    const thinks = { aboutModel: "Opus 5.6 is thinking, try 2", awaitsFirstWord: true, thinkingText, thinkingStreaming: true };
+    expect(lineText({ ...thinks, now: T0 + 65_000, lastDataAt: T0 + 64_000 })).toBe(
+      "Opus 5.6 is thinking, try 2 · Planning the migration  1m 05s · esc to interrupt",
+    );
+    const aboutModel = "Opus 5.6 is thinking, no sign for 1m 05s";
+    expect(lineText({ aboutModel, awaitsFirstWord: true, now: T0 + 66_000 })).toBe(`${aboutModel} · esc to interrupt`);
+  });
+
+  it("gives no advice to stop a healthy think in the second try, whatever the label of the first one says", () => {
+    const aboutModel = "Opus 5.6 is thinking, try 2, no sign for 1m 05s";
+    for (const statusLabel of ["Model stream stalled; retrying", "recovering after provider error", "thinking"]) {
+      const about = { statusLabel, now: T0 + 130_000 };
+      const view = describeLiveActivity(input({ ...about, aboutModel, awaitsFirstWord: true }));
+      expect(view, statusLabel).toMatchObject({ rests: true, phase: aboutModel, hint: "esc to interrupt" });
+      expect(view.tone, statusLabel).not.toBe("stalled");
+      // Nobody answers the second one either: that is still said.
+      const dead = describeLiveActivity(input({ ...about, aboutModel: "No answer from Opus 5.6 for 1m 05s, try 2" }));
+      expect(dead, statusLabel).toMatchObject({ tone: "stalled", hint: "esc to stop, then ↑ to resend" });
+    }
+  });
+
+  it("does not hide other work of Omega behind a second try", () => {
+    const statusLabel = "compacting the chat";
+    expect(describeLiveActivity(input({ ...again, statusLabel })).phase).toBe(statusLabel);
+    expect(describeLiveActivity(input({ ...again, statusLabel: "Model stream stalled; retrying" })).phase).toBe(again.aboutModel);
+  });
+
+  it("keeps a way out in a narrow window", () => {
+    const aboutModel = "The model works on your message";
+    const line = lineText({ aboutModel, lastDataAt: T0 + 61_000, now: T0 + 62_000, outputChars: 90 }, 58);
+    expect(line).toContain("esc to stop");
+    expect(line).toContain("1m 02s");
   });
 });

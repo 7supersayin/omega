@@ -44,6 +44,44 @@ export function chatSkepticInstructions(compactVerdict: boolean): string {
     : CHAT_SKEPTIC_ROLE_INSTRUCTION;
 }
 
+const SAYS_WHO_WORKS =
+  /\b(?:(?:sub-?)?agent\w*|helpers?|swarms?|soci\w*t\w*|fan[- ]?out|workers?|team of \d+)\b/iu;
+
+/**
+ * "Make a game, use 1000s of agents": the check called a finished game wrong for the second half, sent the agent back up to
+ * three times and left "could not confirm this" under it. How many agents worked can be seen in the answer and changed by
+ * nobody afterwards. Agents that the thing itself is to have ("a support team with five agents") are another matter.
+ * Each sentence was tried with a real model: on twelve such answers, and on six where a part of the thing was missing or
+ * more agents were claimed than there were. With softer words it still refused a third of the twelve.
+ */
+export const CHAT_SKEPTIC_WHO_WORKS_RULE =
+  "One rule goes before all others here. Where the task also says who is to do the work (agents, helpers, a team, a society, a swarm), " +
+  "that wish is not part of what you judge: Omega starts as many as the work has parts, and it cannot be made up for afterwards. Read the task without it. " +
+  "This is only about who works on the task. Agents, helpers, players or teams that the finished thing itself is to have are part of the task, with their number, " +
+  "and a part of the thing that is missing stays a flaw, also when an agent was to make it. " +
+  '"Thousands of agents were not used", "only a few helpers ran" and "a plan or task tree for them is not finished" are never a flaw. ' +
+  "If that is all you find, the verdict is CORRECT. Only one thing about who worked is a flaw: the answer claims more agents than the evidence shows.";
+
+/** Behind the rule when the task is only "go on", and an earlier message says who is to do the work. */
+export const CHAT_SKEPTIC_SAID_EARLIER =
+  "All of this holds as well for what an earlier message of the user says about who is to do the work.";
+/** The messages of the person in the transcript that the check reads (core runtime-adversarial-evidence.ts). */
+const BETWEEN_MESSAGES = /\n+(?=\[[^\]\n]{1,80}\]\n)/u;
+
+/**
+ * The skeptic's prompt for `task`, with {@link CHAT_SKEPTIC_WHO_WORKS_RULE} behind it when the task says who is to work, or
+ * when an earlier message in `evidence` does.
+ */
+export function chatSkepticPrompt(task: string, prompt: string, evidence = ""): string {
+  if (SAYS_WHO_WORKS.test(task)) return `${prompt}\n\n${CHAT_SKEPTIC_WHO_WORKS_RULE}`;
+  const transcript = evidence.slice(Math.max(evidence.lastIndexOf("\n[Recent transcript:"), 0));
+  return transcript
+    .split(BETWEEN_MESSAGES)
+    .some((message) => message.startsWith("[user]\n") && SAYS_WHO_WORKS.test(message))
+    ? `${prompt}\n\n${CHAT_SKEPTIC_WHO_WORKS_RULE} ${CHAT_SKEPTIC_SAID_EARLIER}`
+    : prompt;
+}
+
 /**
  * `OMEGA_CHAT_SKEPTIC_EFFORT`: the effort the interactive skeptic requests. Absent or empty ⇒
  * {@link CHAT_SKEPTIC_EFFORT_DEFAULT}; `default` ⇒ `undefined` (no explicit effort, so the operator's
@@ -60,7 +98,7 @@ export function resolveChatSkepticEffort(
   if (raw === undefined || raw.trim().length === 0) return CHAT_SKEPTIC_EFFORT_DEFAULT;
   if (raw.trim().toLowerCase() === CHAT_SKEPTIC_EFFORT_MODEL_DEFAULT) return undefined;
   const effort = normalizeChatEffortMode(raw);
-  if (effort === undefined) {
+  if (effort === undefined || effort === "off") {
     throw new Error(
       `${CHAT_SKEPTIC_EFFORT_ENV} needs low, medium, high, xhigh, max or ${CHAT_SKEPTIC_EFFORT_MODEL_DEFAULT} ` +
         `(got ${JSON.stringify(raw)}).`,
@@ -79,5 +117,10 @@ export function chatSkepticRequestEffort(
   providerId: string,
 ): ChatNativeReasoningEffort | undefined {
   if (requested === undefined) return undefined;
-  return resolveChatRequestedReasoningEffort({ effort: requested, model: providerId, providerId });
+  const effort = resolveChatRequestedReasoningEffort({
+    effort: requested,
+    model: providerId,
+    providerId,
+  });
+  return effort === "" ? undefined : effort;
 }

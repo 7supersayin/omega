@@ -123,6 +123,42 @@ describe("omega memory erase: one set erase, one receipt per record, non-zero ex
     expect(result.stdout, "no record text on stdout").not.toContain("ZZ1123");
   });
 
+  const [CHAT, OTHER] = ["chat-0a1b2c3d-0000-4000-8000-000000000001", "chat-0a1b2c3d-0000-4000-8000-000000000002"] as const;
+  const noteIn = (store: FileMemoryStore) => (sessionId: string, content: string, more: Partial<MemoryRecord> = {}) =>
+    put(store, { scope: "workspace", workspaceId: "shop", content, tags: ["task-outcome"], metadata: { sessionId }, ...more });
+
+  it("--sessions takes what memory kept of these chats too, as /delete does, and leaves what was saved on purpose", { timeout: 60_000 }, async () => {
+    const { file, receipts } = await scratch();
+    const store = new FileMemoryStore(file), note = noteIn(store);
+    await put(store, { sessionId: CHAT, content: "sail to Oslo" });
+    const done = await note(CHAT, "Task [completed]: sail to Oslo");
+    await note(CHAT, "Two tasks: sail to Oslo and back", { metadata: { consolidatedFrom: [done] } });
+    await note("main", "Task [completed]: row to Bergen");
+    await note(CHAT, "I like boats", { tags: ["user-fact"] });
+    await note(OTHER, "Task [completed]: ride to Rome");
+    await note("main", "Task [completed]: walk to Pisa", { workspaceId: "bakery" });
+    const args = ["erase", "--store", file, "--sessions", `${CHAT},main`, "--workspace-id", "none", "--receipt-dir", receipts];
+    const look = await run([...args, "--dry-run"]);
+    expect([look.code, look.stdout]).toEqual([0, expect.stringMatching(/erase: 1 record match .*with 2 notes that memory kept of these chats.*nothing erased/su)]);
+    const result = await run(args);
+    expect([result.code, result.stdout]).toEqual([0, expect.stringMatching(/1 erased, 1 verified.*\nerased with 2 notes that memory kept of these chats/su)]);
+    // A name such as `main` is not of one chat alone: without its project nothing of the project goes.
+    const left = (await new FileMemoryStore(file).list()).map(({ content }) => content).sort();
+    expect(left).toEqual(["I like boats", "Task [completed]: ride to Rome", "Task [completed]: row to Bergen", "Task [completed]: walk to Pisa"]);
+  });
+
+  it("--sessions: the same short answer in a chat that stays is no failure, and stays", { timeout: 60_000 }, async () => {
+    const { file, receipts } = await scratch();
+    const store = new FileMemoryStore(file), note = noteIn(store);
+    const said: Partial<MemoryRecord> = { scope: "session", tags: ["conversation"] };
+    for (const sessionId of [CHAT, OTHER]) for (const content of ["Done.", `asked in ${sessionId}`]) await note(sessionId, content, { ...said, sessionId, metadata: {} });
+    const result = await run(["erase", "--store", file, "--sessions", CHAT, "--receipt-dir", receipts, "--json"]);
+    expect(JSON.parse(result.stdout)).toMatchObject({ matched: 0, erased: 0, verified: 0, receipts: [], chatNotes: { matched: 2, erased: 2 } });
+    expect([result.code, (await new FileMemoryStore(file).list()).map(({ sessionId }) => sessionId)]).toEqual([0, [OTHER, OTHER]]);
+    const again = await run(["erase", "--store", file, "--sessions", CHAT, "--receipt-dir", receipts]);
+    expect([again.code, again.stderr]).toEqual([1, expect.stringContaining("no record in")]);
+  });
+
   it("(ii) a copy outside the selection: exit 3 and the verified=false line names omega memory delete <id> --erase", { timeout: 60_000 }, async () => {
     const { file, receipts } = await scratch();
     const store = new FileMemoryStore(file);

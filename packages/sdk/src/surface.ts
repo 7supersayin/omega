@@ -268,6 +268,7 @@ interface _PublicTypeSurface {
   fleetRun: Fleet.FleetRun;
   fleetRunMessage: Fleet.FleetRunMessage;
   fleetInvokeOptions: Fleet.FleetInvokeOptions;
+  fleetWaitOptions: Fleet.FleetWaitOptions;
   fleetStreamOptions: Fleet.FleetStreamOptions;
   fleetStreamEvent: Fleet.FleetStreamEvent;
   fleetStream: Fleet.FleetStream;

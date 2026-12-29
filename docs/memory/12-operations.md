@@ -103,7 +103,7 @@ order:
 
 <details><summary>Source</summary>
 
-`JSON.stringify(document, null, 2)`: `packages/memory/src/stores/memory.ts:4859`.
+`JSON.stringify(document, null, 2)`: `packages/memory/src/stores/memory.ts:3896`.
 
 </details>
 
@@ -129,7 +129,7 @@ writer that did it reported `RESOLVED` (`packages/memory/src/memory-file-lock.ts
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:4799-4817`, `packages/memory/src/stores/memory.ts:4832`, `packages/memory/src/memory-file-lock.ts:238`, `packages/memory/src/memory-file-lock.ts:260`.
+`packages/memory/src/stores/memory.ts:3836-3854`, `packages/memory/src/stores/memory.ts:3869`, `packages/memory/src/memory-file-lock.ts:238`, `packages/memory/src/memory-file-lock.ts:260`.
 
 </details>
 
@@ -172,7 +172,7 @@ so it stops being a surprise.
 
 <details><summary>Source</summary>
 
-`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:1088-1107`.
+`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:1383-1403`.
 
 </details>
 
@@ -283,7 +283,7 @@ a sole writer skip the merge read entirely, which is why locking did not double 
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:4832`, `packages/memory/src/stores/memory.ts:4943-4950`.
+`packages/memory/src/stores/memory.ts:3869`, `packages/memory/src/stores/memory.ts:3980-3987`.
 
 </details>
 
@@ -349,7 +349,7 @@ That is evidence about **this tree**, not a claim about the standing defect list
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:4678-4682`.
+`packages/memory/src/stores/memory.ts:3715-3719`.
 
 </details>
 
@@ -368,7 +368,7 @@ any point. `put()` resolved. The UI said "stored". The fact was gone.
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:3895-3908`, `packages/memory/src/stores/memory.ts:4755-4761`.
+`packages/memory/src/stores/memory.ts:2932-2945`, `packages/memory/src/stores/memory.ts:3792-3798`.
 
 </details>
 
@@ -394,7 +394,7 @@ something an operator can act on and `metadata.samples[1] is NaN` is.
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:11045-11068`, `packages/memory/src/stores/memory.ts:10968-10985`, `packages/memory/src/stores/memory.ts:11003-11022`.
+`packages/memory/src/stores/memory.ts:10082-10105`, `packages/memory/src/stores/memory.ts:10005-10022`, `packages/memory/src/stores/memory.ts:10040-10059`.
 
 </details>
 
@@ -435,7 +435,7 @@ covered.
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:11236-11244`, `packages/memory/src/stores/memory.ts:11271-11279`.
+`packages/memory/src/stores/memory.ts:10273-10281`, `packages/memory/src/stores/memory.ts:10308-10316`.
 
 </details>
 
@@ -523,7 +523,7 @@ the CLI: the snapshot bundle and the portable bundle.
 
 <details><summary>Source</summary>
 
-`omega memory export` is `memoryExport` at `packages/cli/src/memory-portable-command.ts:67`, and `omega memory import` is the function after it. `omega memory snapshot restore` calls `store.restoreSnapshot` at `packages/cli/src/memory-command.ts:1306-1315`.
+`omega memory export` is `memoryExport` at `packages/cli/src/memory-portable-command.ts:67`, and `omega memory import` is the function after it. `omega memory snapshot restore` calls `store.restoreSnapshot` at `packages/cli/src/memory-command.ts:1317-1326`.
 
 </details>
 
@@ -603,7 +603,7 @@ the id of its last operation, not their full contents.
 
 <details><summary>Source</summary>
 
-`memorySnapshotBundleFingerprint`: `packages/memory/src/stores/memory.ts:6513-6535`.
+`memorySnapshotBundleFingerprint`: `packages/memory/src/stores/memory.ts:5550-5572`.
 
 </details>
 
@@ -616,7 +616,7 @@ shasum -a 256 backup.json     # record this next to the backup, not inside it
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:6335-6341`.
+`packages/memory/src/stores/memory.ts:5372-5378`.
 
 </details>
 
@@ -749,7 +749,7 @@ key to stdout (one line). On restore, either place the backed-up `<store>.key`
 
 <details><summary>Source</summary>
 
-`omega memory`'s default store: `packages/cli/src/memory-command.ts:141`. `omega chat`'s store: `packages/cli/src/chat/agent-runtime.ts:907-912`. Consolidation receipts: `packages/cli/src/memory-command.ts:142`. Consolidation rollbacks: `packages/cli/src/memory-command.ts:143`.
+`omega memory`'s default store: `packages/cli/src/memory-command.ts:141`. `omega chat`'s store: `packages/cli/src/chat/agent-runtime.ts:927-932`. Consolidation receipts: `packages/cli/src/memory-command.ts:142`. Consolidation rollbacks: `packages/cli/src/memory-command.ts:143`.
 
 </details>
 
@@ -860,7 +860,7 @@ things and by TTLs the writer chose to set. §12.6 is what that costs.
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:12682-12684`, `packages/cli/src/memory-command.ts:925-957`, `packages/cli/src/memory-command.ts:967-979`.
+`packages/memory/src/stores/memory.ts:11719-11721`, `packages/cli/src/memory-command.ts:936-968`, `packages/cli/src/memory-command.ts:978-990`.
 
 </details>
 
@@ -916,7 +916,7 @@ appends an operation. Same shape as the event log's tombstones, same reason.
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:4859`.
+`packages/memory/src/stores/memory.ts:3896`.
 
 </details>
 
@@ -1055,9 +1055,9 @@ pass is the floor under all four columns.
 
 <details><summary>Source</summary>
 
-`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:11765`.
+`admittedMemoryRecords`: `packages/memory/src/stores/memory.ts:10802`.
 
-File store admission and pool: `packages/memory/src/stores/memory.ts:4183-4184`; scoring loop: `packages/memory/src/stores/memory.ts:11875-11878`; the limit and the pool: `packages/memory/src/stores/recall-pool.ts:6`, `packages/memory/src/stores/recall-pool.ts:100-102`.
+File store admission and pool: `packages/memory/src/stores/memory.ts:3255-3256`; scoring loop: `packages/memory/src/stores/memory.ts:10912-10915`; the limit and the pool: `packages/memory/src/stores/recall-pool.ts:6`, `packages/memory/src/stores/recall-pool.ts:100-102`.
 
 </details>
 
@@ -1082,7 +1082,7 @@ calls `refreshRetrievalIndex` pays its warm cost inside the first query instead 
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:4190`, `packages/memory/src/memory-graph-recall.ts:187-250`, `packages/memory/src/memory-lexical-recall.ts:239-307`.
+`packages/memory/src/stores/memory.ts:3227`, `packages/memory/src/memory-graph-recall.ts:187-250`, `packages/memory/src/memory-lexical-recall.ts:239-307`.
 
 </details>
 
@@ -1110,7 +1110,7 @@ a fixed heap footprint or a universal record-count limit.
 <details><summary>Source</summary>
 
 - Default dimension: `DEFAULT_VERTEX_EMBEDDING_DIM`, `packages/core/src/vertex-embedder.ts:72`; configurable selection: `packages/core/src/vertex-embedder.ts:198-204`.
-- Declared file-store cache: `embeddingIndex`, `packages/memory/src/stores/memory.ts:4092-4094`. This is shape evidence, not an exact heap measurement.
+- Declared file-store cache: `embeddingIndex`, `packages/memory/src/stores/memory.ts:3129-3131`. This is shape evidence, not an exact heap measurement.
 
 </details>
 
@@ -1143,10 +1143,10 @@ embedding cache is the `.vectors.jsonl` sidecar ("What to actually copy", above)
 
 <details><summary>Source</summary>
 
-- In-memory store `embeddingIndex`: `packages/memory/src/stores/memory.ts:3317-3319`.
-- File store `embeddingIndex`: `packages/memory/src/stores/memory.ts:4092-4094`.
-- Snapshot inputs omit the embedding index: in-memory store, `packages/memory/src/stores/memory.ts:3747-3763`; file store, `packages/memory/src/stores/memory.ts:4616-4633`.
-- Persisted file fields omit the embedding index: `packages/memory/src/stores/memory.ts:4848-4858`.
+- In-memory store `embeddingIndex`: `packages/memory/src/stores/memory.ts:2354-2356`.
+- File store `embeddingIndex`: `packages/memory/src/stores/memory.ts:3129-3131`.
+- Snapshot inputs omit the embedding index: in-memory store, `packages/memory/src/stores/memory.ts:2784-2800`; file store, `packages/memory/src/stores/memory.ts:3653-3670`.
+- Persisted file fields omit the embedding index: `packages/memory/src/stores/memory.ts:3885-3895`.
 - Pgvector persisted vectors table and writes: `packages/memory/src/backends/memory-pgvector.ts:264-269`, `packages/memory/src/backends/memory-pgvector.ts:471-479`.
 - SQLite persisted vectors table and writes: `packages/memory/src/backends/memory-sqlite-vector.ts:210-215`, `packages/memory/src/backends/memory-sqlite-vector.ts:363-378`.
 - Event-log embedding-cache sidecar suffix: `packages/memory/src/event-log/vector-store.ts:269-278`.
@@ -1249,7 +1249,7 @@ The exact cluster index (`createClusterIndexVectorSource`) changes what a caller
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:468`, `packages/memory/src/stores/memory.ts:12457-12483`, `packages/memory/src/embedding.ts:252-274`, `packages/memory/src/embedding.ts:300-314`, `packages/memory/src/embedding.ts:300-314`, `packages/memory/src/embedding.ts:317-319`.
+`packages/memory/src/stores/memory.ts:520`, `packages/memory/src/stores/memory.ts:11494-11520`, `packages/memory/src/embedding.ts:252-274`, `packages/memory/src/embedding.ts:300-314`, `packages/memory/src/embedding.ts:300-314`, `packages/memory/src/embedding.ts:317-319`.
 
 </details>
 
@@ -1265,7 +1265,7 @@ or graph option, so it has no embedding, graph or gist leg; `SqliteVectorMemoryS
 
 <details><summary>Source</summary>
 
-`SqliteMemoryStore`: `packages/core/src/sqlite.ts:242`. `open`: `packages/core/src/sqlite.ts:249-252`. `search`: `packages/core/src/sqlite.ts:289-302`. `memoryCandidateRows`: `packages/core/src/sqlite.ts:3384-3403`. `memorySearchSql`: `packages/core/src/sqlite.ts:3410-3484`. `SqliteMemoryStoreOptions`: `packages/core/src/sqlite-memory-legs.ts:19-42`. `searchSqliteMemory`: `packages/core/src/sqlite-memory-legs.ts:75-89`. `SqliteVectorMemoryStore`: `packages/memory/src/backends/memory-sqlite-vector.ts:151`.
+`SqliteMemoryStore`: `packages/core/src/sqlite.ts:242`. `open`: `packages/core/src/sqlite.ts:249-252`. `search`: `packages/core/src/sqlite.ts:289-302`. `memoryCandidateRows`: `packages/core/src/sqlite.ts:3392-3411`. `memorySearchSql`: `packages/core/src/sqlite.ts:3418-3492`. `SqliteMemoryStoreOptions`: `packages/core/src/sqlite-memory-legs.ts:19-42`. `searchSqliteMemory`: `packages/core/src/sqlite-memory-legs.ts:75-89`. `SqliteVectorMemoryStore`: `packages/memory/src/backends/memory-sqlite-vector.ts:151`.
 
 </details>
 
@@ -1472,6 +1472,17 @@ uses its scope index, then copies or filters that scope's events before applying
 the requested tail limit; a limit on
 returned events is not a bound on that work.
 
+A log file may be longer than the longest text JavaScript can hold (512 million letters): it is read,
+erased from and repaired in pieces of 1 MB. The events of an open log stay in memory and take
+about twice the size of the file: in one sample a file of 629 MB took 1.2 GB of heap and one of
+1 258 MB took 2.4 GB. Many small values take more: 600 MB of long lists of numbers took 2.3 GB.
+For a file above 512 MB, an open stops with `MEV_INVALID_PERSISTENCE`, which names
+`NODE_OPTIONS=--max-old-space-size`, while a tenth of the memory limit of its process and up to
+130 MB more are still free. It looks between two events, so a single event of tens of megabytes
+can still fill the memory. So can long texts on Node 26 with `--max-semi-space-size` above 64. A log
+that one text can hold is never refused, because earlier versions open it: from Node 24.13.1 and
+25.5 on that goes by its letters, not its bytes, when all of it is valid UTF-8.
+
 ---
 
 ## 12.7 The hash chain — what it detects, what it does not
@@ -1677,7 +1688,7 @@ Every row was reproduced while writing this page.
 | Symptom | What it means | Confirm it | Do this |
 | --- | --- | --- | --- |
 | `omega memory list` is empty but the agent clearly remembers things | `omega memory` defaults to `.omega/memory.json`; `omega chat` writes `.omega/chat-memory.json` | `ls -la .omega/*.json` | `omega memory list --store .omega/chat-memory.json` |
-| Any `omega memory` command: `Unexpected end of JSON input` | The store file is zero-length or not JSON. Note it does not name the file | `wc -c <store>; head -c 80 <store>` | Copy the broken file aside, then `omega memory snapshot restore --bundle <backup>`; a restore replaces it (§12.10, defect 2) |
+| A program with a clear-text store: `<store> is not valid JSON at line 1 column 12` | The store file is cut off or not JSON. The error names the file and the place where it stops being JSON | `wc -c <store>; head -c 80 <store>` | Copy the broken file aside, then `omega memory snapshot restore --bundle <backup>`; a restore replaces it (§12.10, defect 2) |
 | Every `search()` throws `Temporal envelope protocol must be omega-memory-temporal/v1` | One record carries a malformed `omegaTemporal`; validation runs on every read, for every tenant | `list()` still works — dump and inspect `metadata.omegaTemporal` | §12.3's five-step repair. Back up first |
 | One `put()` took ~10 s, the next was instant | A crashed writer's orphaned lock aged out and was broken | `ls <store>.lock`; `stat` its mtime | Nothing. It is a one-off bounded by `MEMORY_FILE_LOCK_STALE_MS` (10 s). If it repeats, something is crash-looping |
 | `MemoryFileLockError: … refusing to publish …` | Another writer broke this call's lock. **The write did not land** | The message says so explicitly | Retry. Never swallow it — swallowing turns a reported failure back into silent loss |
@@ -1759,7 +1770,7 @@ the one most likely to surprise you.
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:12682-12684`, `packages/cli/src/memory-command.ts:967-979`.
+`packages/memory/src/stores/memory.ts:11719-11721`, `packages/cli/src/memory-command.ts:978-990`.
 
 </details>
 
@@ -1795,7 +1806,7 @@ says no (`:255`). `omega chat` builds a `FileMemoryStore`. End to end, through t
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:11476-11483`.
+`packages/memory/src/stores/memory.ts:10513-10520`.
 
 </details>
 
@@ -1812,7 +1823,7 @@ a FRESH store recalls it: ["The user's name is Tomasz."]
 
 <details><summary>Source</summary>
 
-`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:1088-1107`.
+`omega chat` builds a `FileMemoryStore`: `packages/cli/src/chat-command.ts:1383-1403`.
 
 </details>
 
@@ -1859,6 +1870,6 @@ context of the model: [2. Mechanisms](02-mechanisms.md).
 
 <details><summary>Source</summary>
 
-`packages/memory/src/stores/memory.ts:4312-4329`, `packages/memory/src/stores/memory.ts:3904-3920`, `packages/memory/src/stores/memory.ts:4755-4759`, `packages/cli/src/chat/memory-tools.ts:237`, `MemoryDocumentFormatError` class at `packages/memory/src/stores/memory-store-guards.ts:98`, thrown at `packages/memory/src/stores/memory-file-document.ts:66-95`.
+`packages/memory/src/stores/memory.ts:3349-3366`, `packages/memory/src/stores/memory.ts:2941-2957`, `packages/memory/src/stores/memory.ts:3792-3796`, `packages/cli/src/chat/memory-tools.ts:244`, `MemoryDocumentFormatError` class at `packages/memory/src/stores/memory-store-guards.ts:98`, thrown at `packages/memory/src/stores/memory-file-document.ts:66-95`.
 
 </details>

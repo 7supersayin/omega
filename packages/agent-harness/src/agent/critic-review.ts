@@ -266,6 +266,16 @@ function diffSnapshots(before: CriticSnapshot, after: CriticSnapshot, check?: ()
 // No subprocess or filesystem dependency below this point. Even late grader mounts and
 // paths absent during capture have no representation in this closed namespace.
 /**
+ * The shell tool spawns the POSIX shell it resolved (`bash`, `/bin/bash`, `/bin/zsh`, `C:\Git\bin\bash.exe`), so both
+ * critic sandboxes accept any bash or zsh, named the way resolveShell names them. Neither runs the named program: the
+ * read-only view answers each probe itself, and the isolated one always runs `/usr/bin/bash --noprofile --norc`.
+ */
+function criticShell(command: string): boolean {
+  const name = criticPath.basename(command.replaceAll('\\', '/')).replace(/\.(?:exe|cmd|bat)$/iu, '');
+  return (SUPPORTED_SHELL_NAMES as readonly string[]).includes(name);
+}
+
+/**
  * Build the read-only change view a critic probes when isolated execution is unavailable: a `Sandbox` over the
  * listed paths and their added text only, with no filesystem or subprocess access. It reads, lists, greps and finds
  * files within that view, answers the `pwd`, `ls`, `cat`, `wc -l` and `grep WORD PATH` shell probes, refuses writes
@@ -311,7 +321,7 @@ export function criticSandbox(changes: CriticChanges) {
     listFiles: async p => list(p), realPath: async p => resolve(p), writeFile: async () => criticRefuse(),
     async run({ command, args, cwd = '.', stdin, signal }) {
       signal?.throwIfAborted();
-      if (command !== 'bash' || !Array.isArray(args) || !['-lc', '-c'].includes(args[0]!) || cwd !== '.' || stdin !== undefined) return criticRefuse();
+      if (!criticShell(command) || !Array.isArray(args) || !['-lc', '-c'].includes(args[0]!) || cwd !== '.' || stdin !== undefined) return criticRefuse();
       if (args.length === 2) {
         const r = shellProbe(args[1]!);
         executedCommands.add(args[1]!);
@@ -346,7 +356,7 @@ export function criticSandbox(changes: CriticChanges) {
 import { lstat as criticLstat, mkdir as criticMkdir, mkdtemp as criticMkdtemp, rm as criticRm } from "node:fs/promises";
 import { join as criticJoin } from "node:path";
 import { tmpdir as criticTmpdir } from "node:os";
-import { registerTraceEventDetailConsumer, traceEventDetail } from "@omega/core";
+import { registerTraceEventDetailConsumer, SUPPORTED_SHELL_NAMES, traceEventDetail } from "@omega/core";
 
 /** The tools a critic agent may use (file read, file list, grep, find files and shell), each served by its sandbox. */
 export const CRITIC_TOOLS = Object.freeze(["file_read", "file_list", "grep", "find_files", "shell"]);
@@ -515,10 +525,15 @@ function changeView(changeSet: CriticChangeSet): CriticChanges {
   const listed = new Set(changeSet.changedFiles.slice(0, 20000).filter(p => typeof p === 'string' && p.length <= 1024 && p.split('/').every(criticSafePart)));
   const diff = Buffer.from(changeSet.diff.slice(0, 24576)).subarray(0, 24576).toString('utf8');
   const files = new Map<string,string>();
-  let name: string | undefined;
+  let name: string | undefined, coming = 0;
   for (const line of diff.split('\n')) {
+    // So many lines of the new file follow, and `+++ i;` among them is its line `++ i;`, not the name of a file.
+    const hunk = /^@@ -\d+(?:,\d+)? \+\d+(?:,(\d+))? @@/u.exec(line);
+    if (hunk) { coming = Number(hunk[1] ?? 1); continue; }
+    const isOfTheFile = coming > 0 && /^[ +]/u.test(line);
+    if (isOfTheFile) coming -= 1;
     if (/^[AMD] /u.test(line)) name = line.slice(2);
-    else if (line.startsWith('+++ ')) name = line.slice(4).replace(/^b\//u, '');
+    else if (!isOfTheFile && line.startsWith('+++ ')) name = line.slice(4).replace(/^b\//u, '');
     else if (line.startsWith('+') && name && listed.has(name)) files.set(name, (files.get(name) ?? '') + line.slice(1) + '\n');
   }
   return { diff, changedFiles: [...listed], files, listed };
@@ -1104,7 +1119,7 @@ async function cxStart(kind:CxKind,records:Buffer,runtime:string[],masks:string[
     listFiles:async p=>JSON.parse((await file('list',p)).toString()) as string[],realPath:async p=>(await file('real',p)).toString(),
     writeFile:async (p,text)=>{await file('write',p,4096,Buffer.from(text));},
     async run({command,args,cwd='.',stdin,signal:local,timeoutMs,maxOutputBytes}) {
-      if(command!=='bash'||!args||!['-c','-lc'].includes(args[0]??'')||args.length<2||cwd!=='.') return cxDeny();
+      if(!criticShell(command)||!args||!['-c','-lc'].includes(args[0]??'')||args.length<2||cwd!=='.') return cxDeny();
       const cap=Math.min(256*1024,Number.isSafeInteger(maxOutputBytes)&&maxOutputBytes!>=0?maxOutputBytes!:64*1024);
       const r=await call(['/usr/bin/bash','--noprofile','--norc','-c',...args.slice(1)],Buffer.from(stdin??''),cap,timeoutMs,local);
       const stdout=r.stdout.toString(),stderr=r.stderr.toString();

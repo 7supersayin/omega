@@ -1,3 +1,4 @@
+import { notThePerson } from "../chat/who-speaks-in-lines.js";
 import type {
   AgentSpec,
   RuntimeToolCallBudget,
@@ -9,7 +10,8 @@ import {
   elasticMemberToolEventToToolResult,
   societyMemberToolEventToToolResult,
 } from "../chat/elastic-member-tool-events.js";
-import { renderToolResultCard } from "../chat/stream-records.js";
+import { renderToolResultCard, toolResultForStdout } from "../chat/stream-records.js";
+import { speaksToPerson } from "../chat/terminal-io.js";
 import { formatTaskTreePlanBeforeDispatch, type TaskTreePlanObserver } from "../chat/task-tree-plan-origin.js";
 import type { ChatCommandIo } from "../chat/types.js";
 import { writeOut } from "../chat/utils.js";
@@ -33,6 +35,7 @@ type SocietyMemberRunnerFactory = (
 ) => ReturnType<typeof createToolCapableSocietyMemberRunner> | undefined;
 
 export interface ChatCommandMemberToolBridgeConfigureInput {
+  readonly nestingDepth?: number;
   readonly runtime: ToolCapableMemberRuntime;
   readonly baseAgent: AgentSpec;
   readonly tools: readonly ToolDefinition[];
@@ -142,11 +145,12 @@ export function createChatCommandMemberToolBridge(): ChatCommandMemberToolBridge
         ...(hooks?.onToolResult !== undefined ? { onToolResult: hooks.onToolResult } : {}), ...(input.memberCopies !== undefined ? { memberCopies: input.memberCopies } : {}),
       });
       delegateSociety.attachMemberBinding({
+        ...(input.nestingDepth !== undefined ? { nestingDepth: input.nestingDepth } : {}),
         runtime: input.runtime,
         baseAgent: input.baseAgent,
         tools: input.tools,
         sessionId: input.sessionId,
-        workspaceId: input.workspaceId,
+        workspaceId: input.workspaceId, ...(input.writing !== undefined ? { writing: input.writing } : {}),
         ...(input.userId !== undefined ? { userId: input.userId } : {}),
       });
     },
@@ -163,9 +167,10 @@ export function createChatCommandMemberToolBridge(): ChatCommandMemberToolBridge
         }
         const result = elasticMemberToolEventToToolResult(event);
         elasticMemberToolResults.push(result);
+        const shown = toolResultForStdout(input.io, result, input.json);
         if (!input.json) {
           input.activity.stop();
-          writeOut(input.io, renderToolResultCard(result, { verbose: input.verboseTools }));
+          writeOut(input.io, notThePerson(input.io, renderToolResultCard(shown, { verbose: input.verboseTools, person: speaksToPerson(input.io, input.verboseTools) })));
           input.activity.set({
             phase: "composing",
             detail: event.subtask,
@@ -178,9 +183,10 @@ export function createChatCommandMemberToolBridge(): ChatCommandMemberToolBridge
         }
         const result = societyMemberToolEventToToolResult(event);
         societyMemberToolResults.push(result);
+        const shown = toolResultForStdout(input.io, result, input.json);
         if (!input.json) {
           input.activity.stop();
-          writeOut(input.io, renderToolResultCard(result, { verbose: input.verboseTools }));
+          writeOut(input.io, notThePerson(input.io, renderToolResultCard(shown, { verbose: input.verboseTools, person: speaksToPerson(input.io, input.verboseTools) })));
           input.activity.set({
             phase: "composing",
             detail: event.objective,
@@ -216,3 +222,9 @@ export interface ChatCommandMemberToolBridgeConfigureInput {
 
 // Imports for the opt-in member copies, at the end so the cited lines above do not move.
 import type { SocietyMemberCopyTools } from "../society/tool-member-runner.js";
+import type { TeamWriting } from "../chat/writing-team.js";
+
+/** Agents that write, merged into the input declared above (declared here so the cited lines keep their numbers). */
+export interface ChatCommandMemberToolBridgeConfigureInput {
+  readonly writing?: TeamWriting;
+}

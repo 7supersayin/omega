@@ -1,5 +1,5 @@
 import { blockOrganization } from "./memory-block-tenancy.js";
-import { listLearnedStandingRules, maybeRunMemoryConsolidation, type AutoConsolidateOptions } from "./standing-rules-consolidation.js";
+import { isRetiredPlaybook, listAlwaysKindRecords, listLearnedStandingRules, maybeRunMemoryConsolidation, type AutoConsolidateOptions } from "./standing-rules-consolidation.js";
 import { effectiveWorkingMemory, isManagedWorkingBlock, resolveWorkingMemory } from "./memory-block-tools.js";
 import { createHash } from "node:crypto"; import { contextRepairPolicyScope } from "./context-repair-policy-scope.js";
 import { readFileSync, statSync } from "node:fs";
@@ -14,7 +14,7 @@ import {
   previousPolicyVersion,
   SUPERSEDED_POLICY_STATUS
 } from "./policy-promotion.js";
-import { projectSemanticGoal } from "./semantic-goal.js";
+import { projectSemanticGoal } from "./semantic-goal.js"; import { notInConversation, ownHitsFirst, ownRecallText, turnRecallQuery } from "./turn-recall-query.js";
 import { reserveFactSlots } from "./recall-fact-slots.js";
 import { DEFAULT_MULTIHOP_CANDIDATE_LIMIT, hasAnswerSubjectSupport, hasAnswerSupport, hasCalendarWeakAnswerSubjectSupport, hasCalendarWeakJointAnswerSubjectSupport, hasJointAnswerSubjectSupport, memoryAnswerBasis, memoryAnswerContract, memoryRecallEvidenceNote, reprojectMultiHopResolvedFacts, resolveExtractedFactClaims, resolveMultiHopFacts, resolveRecalledFacts, type EvidenceGate, type FactResolveExtractor, type MemoryAnswerMode, type MultiHopFactResolveDiagnostics, type ResolvedFactStep, type ResolvedFactsResult } from "@omega/memory/machinery";
 import { memoryQuestionAsksRecommendation, memoryQuestionReasoningRoute, PREFERENCE_CONTRACT_LINE } from "@omega/memory/strategy";
@@ -180,7 +180,7 @@ function defaultAssemblyProfile(memory: Pick<MemoryQuery, "retrieval"> | undefin
 
 export async function assembleContextPack(request: ContextAssemblyRequest): Promise<ContextPack> {
   request = expandObservationalMemoryRequest(request); const digestShare = sessionDigestShareOf(request); if (digestShare !== undefined) return assembleWithSessionDigests(request, digestShare); const memoryPolicy = request.agent.memory ?? { enabled: false, scopes: [] };
-  const query = assemblyRecallText(request.options) ?? projectSemanticGoal(request.input.input);
+  const query = assemblyRecallText(request.options) ?? turnRecallQuery(request.input);
   if (!memoryPolicy.enabled || memoryPolicy.scopes.length === 0) {
     return emptyContextPack(query, request.options);
   }
@@ -232,11 +232,10 @@ export async function assembleContextPack(request: ContextAssemblyRequest): Prom
   const search = async (query: MemoryQuery) => {
     signal?.throwIfAborted();
     const rawHits = await (recallMemory === undefined ? request.memory.search(query) : recallMemory(request.memory, query));
-    const hits = sessionDigestAttachedLines.has(request)
-      ? rawHits.filter((hit) => sessionDigestOf(hit.record) === undefined)
-      : rawHits;
+    const digestsAttached = sessionDigestAttachedLines.has(request); // a playbook its outcomes retired is not offered again
+    const hits = rawHits.filter((hit) => !(digestsAttached && sessionDigestOf(hit.record) !== undefined) && !isRetiredPlaybook(hit.record));
     onlyZeroHitSearches &&= (query.limit ?? 0) > 0 && hits.length === 0;
-    return hits;
+    return notInConversation(request.input, hits); // whichever search it is, also the ones that fill free places
   };
   const recallStartedAt = Date.now();
   // A store that is down must not take the run with it: recall degrades to nothing, and the detail says why.
@@ -257,6 +256,16 @@ export async function assembleContextPack(request: ContextAssemblyRequest): Prom
       ...((() => { const d = canonicalContextDay(ownDataValue(request.options, "currentDate")); return d !== undefined ? { now: d } : resolveMaxHops >= 2 ? { now: new Date().toISOString() } : {}; })()),
       limit: searchLimit()
     }; results = await search(primaryQuery);
+    const ownText = assemblyRecallText(request.options) === undefined ? ownRecallText(request.input) : undefined;
+    if (ownText !== undefined) {
+      // An extra search: if it fails, what the wider one found stands.
+      try {
+        const own = await search({ ...primaryQuery, text: ownText }), places = primaryQuery.limit ?? defaultLimit;
+        results = ownHitsFirst(ownText, own, results, Math.min(places, defaultLimit)).slice(0, places);
+      } catch (error) {
+        if (signal?.aborted === true) throw error;
+      }
+    }
     // derived episodes and playbooks never take the slots of the facts that answer the query. Skipped when
     // the caller asked for specific kinds or tags: then it chose what to recall.
     if (primaryQuery.kinds === undefined && primaryQuery.tags === undefined) {
@@ -326,14 +335,14 @@ export async function assembleContextPack(request: ContextAssemblyRequest): Prom
     const room = budgetFirst ? budgetFirstPickLimit(pool) - ranked.length : Number.POSITIVE_INFINITY;
     results = [...ranked, ...results.filter(isRecapRow).slice(0, Math.max(0, room))];
   }
-  const recallLatencyMs = Math.max(0, Date.now() - recallStartedAt); const standing = await standingDirectivesForRequest(request, memoryPolicy.scopes, query); const factResolvePool = resolveExtractor !== undefined && results.length > 0 ? await prepareFactResolveSection(request, results, query, resolveExtractor, resolveCandidateLimit, packEntryLimit(), requestedBudget ?? request.options?.tokenBudget ?? memoryPolicy.contextBudget ?? Number.POSITIVE_INFINITY, signal, primaryQuery, retrieval?.mode ?? "hybrid") : undefined, preResolved = factResolvePool?.preResolved, sectionPlan = factResolvePool?.plan; if (factResolvePool !== undefined) results = factResolvePool.results; // with factResolve on, resolve before the pack is budgeted (multi-hop when factResolveMaxHops >= 2) and plan the resolved-facts section's share of the budget
+  const recallLatencyMs = Math.max(0, Date.now() - recallStartedAt); const standing = await standingDirectivesForRequest(request, memoryPolicy.scopes, query); const factResolvePool = resolveExtractor !== undefined && results.length > 0 ? await prepareFactResolveSection(request, results, query, resolveExtractor, resolveCandidateLimit, packEntryLimit(), requestedBudget ?? request.options?.tokenBudget ?? memoryPolicy.contextBudget ?? Number.POSITIVE_INFINITY, signal, primaryQuery, retrieval?.mode ?? "hybrid") : undefined, preResolved = factResolvePool?.preResolved, sectionPlan = factResolvePool?.plan; if (factResolvePool !== undefined) results = factResolvePool.results; const always = await alwaysKindResults(request, memoryPolicy.scopes, query), withAlwaysRoom = (limit: number | undefined) => limit === undefined ? undefined : limit + always.length; if (always.length > 0) results = withAlwaysRows(always, results); // with factResolve on, resolve before the pack is budgeted (multi-hop when factResolveMaxHops >= 2) and plan the resolved-facts section's share of the budget
 
-  let confirmedEmpty = false; const buildRows = (blocks: ContextPackBlockEntry[], rows: typeof results, rowBudget: number): ContextPack => { const built = buildContextPack(rows, { query, blocks, maxEntries: resolveCandidateLimit === undefined ? (budgetFirst ? explicitMax ?? rows.length : request.options?.maxEntries ?? memoryPolicy.topK ?? rows.length) : packEntryLimit() ?? rows.length, tokenBudget: rowBudget, ...(budgetFirst ? { budgetFirstRecall: true } : {}), ...(request.options?.strictBudget === undefined ? {} : { strictBudget: request.options.strictBudget }), ...(memoryAnswerArmOn(request) ? { answerFromRecalledEvidence: true } : {}), ...(sessionGroupedContextOn(request) ? { sessionGroupedContext: true } : {}), ...assemblyPackForms(request) }); confirmedEmpty = onlyZeroHitSearches && recallError === undefined && blocks.length === 0; return budgetFirst ? withMemoryAnswerContract(built, request, recallError !== undefined, true, confirmedEmpty) : built; }; // build() below over the given rows and row budget; only a planned resolved-facts section uses it
+  let confirmedEmpty = false; const buildRows = (blocks: ContextPackBlockEntry[], rows: typeof results, rowBudget: number): ContextPack => { const built = buildContextPack(rows, { query, blocks, maxEntries: resolveCandidateLimit === undefined ? (budgetFirst ? withAlwaysRoom(explicitMax) ?? rows.length : withAlwaysRoom(request.options?.maxEntries ?? memoryPolicy.topK) ?? rows.length) : withAlwaysRoom(packEntryLimit()) ?? rows.length, tokenBudget: rowBudget, ...(budgetFirst ? { budgetFirstRecall: true } : {}), ...(request.options?.strictBudget === undefined ? {} : { strictBudget: request.options.strictBudget }), ...(memoryAnswerArmOn(request) ? { answerFromRecalledEvidence: true } : {}), ...(sessionGroupedContextOn(request) ? { sessionGroupedContext: true } : {}), ...assemblyPackForms(request) }); confirmedEmpty = onlyZeroHitSearches && recallError === undefined && blocks.length === 0; return budgetFirst ? withMemoryAnswerContract(built, request, recallError !== undefined, true, confirmedEmpty) : built; }; // build() below over the given rows and row budget; only a planned resolved-facts section uses it
   const build = (blocks: ContextPackBlockEntry[]) => {
     const built = buildContextPack(results, {
       query,
       blocks,
-      maxEntries: resolveCandidateLimit === undefined ? (budgetFirst ? explicitMax ?? results.length : request.options?.maxEntries ?? memoryPolicy.topK ?? results.length) : packEntryLimit() ?? results.length,
+      maxEntries: resolveCandidateLimit === undefined ? (budgetFirst ? withAlwaysRoom(explicitMax) ?? results.length : withAlwaysRoom(request.options?.maxEntries ?? memoryPolicy.topK) ?? results.length) : withAlwaysRoom(packEntryLimit()) ?? results.length,
       tokenBudget: requestedBudget ?? request.options?.tokenBudget ?? memoryPolicy.contextBudget ?? Number.POSITIVE_INFINITY,
       ...(budgetFirst ? { budgetFirstRecall: true } : {}),
       ...(request.options?.strictBudget === undefined ? {} : { strictBudget: request.options.strictBudget }),
@@ -535,7 +544,7 @@ function withMemoryAnswerContract(pack: ContextPack, request: ContextAssemblyReq
   const configured = request.options === undefined ? undefined : ownField(request.options, "answerContract");
   const mode = configured ?? "question-sensitive";
   if (mode === false) return pack;
-  if (configured === undefined && !recallFailed && pack.entries.length === 0 && pack.blocks.every((entry) => ownDataBoolean(entry, "workingMemory") === true)) {
+  if (configured === undefined && !recallFailed && recalledEntries(pack.entries).length === 0 && pack.blocks.every((entry) => ownDataBoolean(entry, "workingMemory") === true)) {
     if (confirmedEmpty && memoryQuestionShaped(pack.query) && answerOptionOn(request, "reasonOverMemories", pack.query)) {
       const answerPolicy = "If the question requires a remembered fact missing from the conversation, reply exactly: not in memory";
       const totalEstimatedTokens = Math.ceil(renderContextPackForBudget({ ...pack, answerPolicy }).length / 4);
@@ -555,7 +564,7 @@ function withMemoryAnswerContract(pack: ContextPack, request: ContextAssemblyReq
   const strictSupport = ownDataBoolean(request.options, "strictAnswerSupport") === true;
   // An own jointAnswerSupport true lets the anchors spread over admitted records (non-strict gate only).
   const joint = answerOptionOn(request, "jointAnswerSupport");
-  const gateFor = (entries: ContextPack["entries"]): EvidenceGate | undefined => {
+  const gateFor = (admitted: ContextPack["entries"]): EvidenceGate | undefined => { const entries = recalledEntries(admitted);
     if (entries.length === 0) return undefined; if (hasGroundedMultiHopSupport(request, entries)) return "evidence";
     const strictAbst = ownDataBoolean(request.options, "strictAbstention") === true;
     const entryTexts = entries.map(({ record }) => ownDataBoolean(request.options, "answerSupportRenderedRows") === true ? contextPackRowText(record) : record.content);
@@ -573,21 +582,21 @@ function withMemoryAnswerContract(pack: ContextPack, request: ContextAssemblyReq
   // The recommendation gate reads the same query; unfired or off is byte-identical to omitted.
   const preference = answerOptionOn(request, "preferenceAnswerContract") && memoryQuestionAsksRecommendation(pack.query).fires;
   const reasonedAbstention = reason && configured === undefined && !recallFailed && memoryQuestionShaped(subject);
-  const sameSourceNewestWins = factResolveExtractorFor(request) !== undefined && factResolveWordingOn(request), policyFor = (entries: ContextPack["entries"]) => answerPolicyFor(request, subject, gateFor(entries), (gate, abstention) => mandatoryMemoryAnswerPolicy(mode, gate, recallFailed, reason, preference, abstention, sameSourceNewestWins, reasoningLineFor(request)), reasonedAbstention, reason && configured === undefined && !recallFailed);
+  const sameSourceNewestWins = factResolveExtractorFor(request) !== undefined && factResolveWordingOn(request), policyFor = (entries: ContextPack["entries"]) => answerPolicyFor(request, subject, gateFor(entries), (gate, abstention) => mandatoryMemoryAnswerPolicy(mode, gate, recallFailed, reason, preference, abstention, sameSourceNewestWins, reasoningLineFor(request)), reasonedAbstention, reason && configured === undefined && !recallFailed) + (answersFromNotesByDefault(request, configured) ? `\n${ORDER_IS_FOR_NOTES_ONLY}` : "");
   let content = policyFor(pack.entries);
   let renderedChars = renderContextPackForBudget({ ...pack, answerPolicy: content }).length;
   if (budgetFirst && pack.entries.length > 0 && Math.ceil(renderedChars / 4) > pack.tokenBudget) {
     const entries = fittingAnswerPrefix(pack, policyFor);
     // The policy plus even the first unit overflows the budget: serve the evidence that fits on its own, without the
     // policy, and say so, rather than recalling nothing. (An own false for budgetFirstRecall or the answer arm never gets here.)
-    if (entries.length === 0 && Math.ceil(renderContextPackForBudget(pack).length / 4) <= pack.tokenBudget) {
+    const noEvidence = recalledEntries(entries).length === 0; if (noEvidence && Math.ceil(renderContextPackForBudget(pack).length / 4) <= pack.tokenBudget) {
       const { version: _version, ...bare } = pack;
       const skipped = { ...bare, answerPolicySkipped: "budget" as const };
       return { ...skipped, version: createContextPackVersion(skipped) };
     }
     pack = { ...pack, entries, omitted: pack.omitted + pack.entries.length - entries.length };
-    if (entries.length === 0 && pack.blocks.length === 0 && configured === undefined && !recallFailed) {
-      const empty = { ...pack, totalEstimatedTokens: 0, overflowTokens: 0 };
+    if (noEvidence && pack.blocks.length === 0 && configured === undefined && !recallFailed) {
+      const empty = { ...pack, totalEstimatedTokens: entries.length === 0 ? 0 : Math.ceil(renderContextPackForBudget(pack).length / 4), overflowTokens: 0 };
       return { ...empty, version: createContextPackVersion(empty) };
     }
     content = policyFor(entries);
@@ -605,7 +614,7 @@ function withMemoryAnswerContract(pack: ContextPack, request: ContextAssemblyReq
       renderedChars = datedChars;
     }
   }
-  if (factResolveExtractorFor(request) !== undefined) { factResolveBasisDeferred.add(request); } else for (const { citation, record } of pack.entries) {
+  if (factResolveExtractorFor(request) !== undefined) { factResolveBasisDeferred.add(request); } else for (const { citation, record } of recalledEntries(pack.entries)) {
     const row = JSON.stringify({ citation, ...memoryAnswerBasis(record) });
     if (row.length > 2048) continue;
     const nextChars = renderedChars + 1 + row.length;
@@ -2246,8 +2255,8 @@ export function createContextVersionRepairOptimizationPlan(
   const minScoreToPromote = options.minScoreToPromote ?? 0.9;
   const targetMaxOmitted = options.targetMaxOmitted ?? numberStat(comparison.stats, "omittedBefore") ?? 0;
   const targetMaxEstimatedTokens = options.targetMaxEstimatedTokens;
-  const contextStore = options.contextStorePath ?? ".omega/contexts.json";
-  const memoryStore = options.memoryStorePath ?? ".omega/memory.json";
+  const contextStore = quotedToCopy(options.contextStorePath ?? ".omega/contexts.json") ?? "FILE", memoryStore = quotedToCopy(options.memoryStorePath ?? ".omega/memory.json") ?? "FILE";
+  const before = wordToCopy(comparison.before, "CONTEXT"), after = wordToCopy(comparison.after, "CONTEXT"); // for the commands below
   const actions: ContextVersionRepairOptimizationAction[] = [];
   const failedChecks = comparison.checks.filter((check) => check.status === "failed");
   const warningChecks = comparison.checks.filter((check) => check.status === "warning");
@@ -2276,9 +2285,9 @@ export function createContextVersionRepairOptimizationPlan(
         summary: `Restore ${check.label.toLowerCase()} before learning from this repair.`,
         rationale: "A repaired context that crosses identity boundaries can consolidate the wrong agent, workspace, user, or session state.",
         suggestedCommands: [
-          `omega context get ${comparison.before} --store ${contextStore} --json`,
-          `omega context get ${comparison.after} --store ${contextStore} --json`,
-          `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --require-same-session --json`
+          `omega context get ${before} --store ${contextStore} --json`,
+          `omega context get ${after} --store ${contextStore} --json`,
+          `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --require-same-session --json`
         ],
         metadata: cleanObject({ check: check.kind, before: check.before, after: check.after })
       });
@@ -2291,7 +2300,7 @@ export function createContextVersionRepairOptimizationPlan(
         rationale: "Context repair should move forward in time; stale repair candidates reintroduce drift.",
         suggestedCommands: [
           `omega context list --store ${contextStore} --limit 10 --json`,
-          `omega context diff --store ${contextStore} --from ${comparison.before} --to ${comparison.after} --json`
+          `omega context diff --store ${contextStore} --from ${before} --to ${after} --json`
         ],
         metadata: cleanObject({ before: check.before, after: check.after })
       });
@@ -2303,7 +2312,7 @@ export function createContextVersionRepairOptimizationPlan(
         summary: "Tighten recall ranking, indexing, or summarization before using this repaired context.",
         rationale: "A repair that exceeds its context budget creates attention overload and makes downstream multi-agent handoffs less reliable.",
         suggestedCommands: [
-          `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --max-estimated-tokens ${String(targetMaxEstimatedTokens ?? check.limit ?? numberStat(comparison.stats, "tokensBefore") ?? 0)} --json`
+          `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --max-estimated-tokens ${String(targetMaxEstimatedTokens ?? check.limit ?? numberStat(comparison.stats, "tokensBefore") ?? 0)} --json`
         ],
         metadata: cleanObject({
           tokensBefore: numberStat(comparison.stats, "tokensBefore"),
@@ -2319,7 +2328,7 @@ export function createContextVersionRepairOptimizationPlan(
         summary: "Expand or reallocate context budget until required repair evidence is no longer omitted.",
         rationale: "A repair that omits more context than the baseline has not proven that the recovered evidence will reach the agent.",
         suggestedCommands: [
-          `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --max-omitted ${String(targetMaxOmitted)} --json`
+          `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --max-omitted ${String(targetMaxOmitted)} --json`
         ],
         metadata: cleanObject({
           omittedBefore: numberStat(comparison.stats, "omittedBefore"),
@@ -2335,7 +2344,7 @@ export function createContextVersionRepairOptimizationPlan(
         summary: "Restore missing memory/block refs or document why they were intentionally removed.",
         rationale: "Reference loss can be valid pruning, but it must be explicit before the repair can teach future retrieval policy.",
         suggestedCommands: [
-          `omega context diff --store ${contextStore} --from ${comparison.before} --to ${comparison.after} --json`,
+          `omega context diff --store ${contextStore} --from ${before} --to ${after} --json`,
           `omega memory snapshot diff --store ${memoryStore} --workspace-id <workspaceId> --json`
         ],
         metadata: cleanObject({
@@ -2352,7 +2361,7 @@ export function createContextVersionRepairOptimizationPlan(
         rationale: "No optimizer should learn from a repair packet that did not change the context state.",
         suggestedCommands: [
           `omega context list --store ${contextStore} --limit 10 --json`,
-          `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --json`
+          `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --json`
         ],
         metadata: cleanObject({ changed: comparison.diff.changed })
       });
@@ -2368,7 +2377,7 @@ export function createContextVersionRepairOptimizationPlan(
         summary: "Review token growth and prefer indexed evidence over broad context expansion.",
         rationale: "Warnings indicate the repair may be correct but less efficient; future runs should preserve exact evidence behind compact references.",
         suggestedCommands: [
-          `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --max-omitted ${String(targetMaxOmitted)} --json`
+          `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --max-omitted ${String(targetMaxOmitted)} --json`
         ],
         metadata: cleanObject({
           tokensBefore: numberStat(comparison.stats, "tokensBefore"),
@@ -2383,7 +2392,7 @@ export function createContextVersionRepairOptimizationPlan(
         summary: "Review removed context refs before accepting the repair as a learning signal.",
         rationale: "A candidate can improve freshness while quietly dropping baseline evidence; the removal must be intentional.",
         suggestedCommands: [
-          `omega context diff --store ${contextStore} --from ${comparison.before} --to ${comparison.after} --json`
+          `omega context diff --store ${contextStore} --from ${before} --to ${after} --json`
         ],
         metadata: cleanObject({
           removedRefs: numberStat(comparison.stats, "removedRefs")
@@ -2414,7 +2423,7 @@ export function createContextVersionRepairOptimizationPlan(
       summary: "Index the added repair evidence behind stable refs before broadening future context.",
       rationale: "Compact indexed evidence preserves exact source material while keeping working context bounded.",
       suggestedCommands: [
-        `omega context get ${comparison.after} --store ${contextStore} --json`,
+        `omega context get ${after} --store ${contextStore} --json`,
         `omega memory project --store ${memoryStore} --json`
       ],
       metadata: cleanObject({ addedRefs, removedRefs })
@@ -2429,7 +2438,7 @@ export function createContextVersionRepairOptimizationPlan(
       summary: "Hold learning promotion until repair evidence is ready and above score threshold.",
       rationale: "Learning from an unready repair would turn context drift into durable memory drift.",
       suggestedCommands: [
-        `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --json`
+        `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --json`
       ],
       metadata: cleanObject({
         score: comparison.score,
@@ -2446,7 +2455,7 @@ export function createContextVersionRepairOptimizationPlan(
       rationale: "A repair packet proves state movement; a replay proves the agent team behaves better with that state.",
       suggestedCommands: [
         "omega workflow eval <workflow.json> --suite <context-repair-suite.json> --json",
-        `omega context repair-compare --store ${contextStore} --before ${comparison.before} --after ${comparison.after} --json`
+        `omega context repair-compare --store ${contextStore} --before ${before} --after ${after} --json`
       ],
       metadata: cleanObject({
         score: comparison.score,
@@ -3964,7 +3973,7 @@ function isMissingFileError(error: unknown): boolean {
 }
 
 // The own-property read (P-POLL B2, PPOLL-RUNTIME). At the end so that no line above it moves (the docs cite this file by line number).
-import { ownField } from "./own-fields.js";
+import { ownField } from "./own-fields.js"; import { asksForAdvice, ORDER_IS_FOR_NOTES_ONLY, whatItTells } from "./ordinary-question.js";
 
 /** The agent's own memory namespace: one only Object.prototype holds selects no namespace's blocks (P-POLL PP-48, verify repair H1). */
 function agentMemoryNamespace(request: ContextAssemblyRequest): string | undefined {
@@ -4106,7 +4115,7 @@ export async function assembleRepairedContextPack(
     return { pack: await assembleContextPack(request) };
   }
   const { policy, preferred } = request.repairPolicy;
-  const query = assemblyRecallText(request.options) ?? projectSemanticGoal(request.input.input);
+  const query = assemblyRecallText(request.options) ?? turnRecallQuery(request.input);
   const startedAt = Date.now();
   const refIds = [...new Set(preferred.version.refs.filter((ref) => ref.kind === "record").map((ref) => ref.id))];
   const wanted = new Set(refIds);
@@ -4439,10 +4448,10 @@ export interface ContextRepairPolicyCommandPaths {
  */
 export function contextRepairPolicyRepromoteCommand(policy: ContextRepairPolicyRecord, paths: ContextRepairPolicyCommandPaths = {}): string {
   return [
-    "omega context repair-policy-promote", policy.applicationId, "--status promoted", `--policy-id ${policy.policyId}`,
-    ...(paths.contextStore !== undefined ? [`--store ${paths.contextStore}`] : []),
-    ...(paths.applicationStore !== undefined ? [`--application-store ${paths.applicationStore}`] : []),
-    ...(paths.policyStore !== undefined ? [`--policy-store ${paths.policyStore}`] : [])
+    "omega context repair-policy-promote", wordToCopy(policy.applicationId, "APPLICATION"), "--status promoted", `--policy-id ${wordToCopy(policy.policyId, "POLICY")}`,
+    ...(paths.contextStore !== undefined ? [`--store ${quotedToCopy(paths.contextStore) ?? "FILE"}`] : []),
+    ...(paths.applicationStore !== undefined ? [`--application-store ${quotedToCopy(paths.applicationStore) ?? "FILE"}`] : []),
+    ...(paths.policyStore !== undefined ? [`--policy-store ${quotedToCopy(paths.policyStore) ?? "FILE"}`] : [])
   ].join(" ");
 }
 
@@ -4722,7 +4731,7 @@ function readContextStoreFileIfChanged(filePath: string, previous: string | unde
   const signature = stat.changedAtMs !== undefined && !(Date.now() - stat.changedAtMs >= CONTEXT_STORE_RACY_MS) ? undefined : stat.signature;
   if (stat.signature === "missing") return { signature, raw: undefined };
   try {
-    return { signature, raw: JSON.parse(readFileSync(filePath, "utf8")) as unknown };
+    return { signature, raw: parseJsonOfFile(readFileSync(filePath, "utf8"), filePath) as unknown };
   } catch (error) {
     if (isMissingFileError(error)) return { signature: undefined, raw: undefined };
     throw error;
@@ -5218,6 +5227,52 @@ export interface StandingDirectivesAssemblyOptions {
   readonly includeLearnedRules?: boolean;
   /** Opt-in bounded consolidation trigger when the store meets the threshold and cooldown. */
   readonly autoConsolidate?: AutoConsolidateOptions;
+}
+
+/** The score of a row only `memory.alwaysKinds` put in the pack. A row the search also returned keeps its own. */
+const ALWAYS_ROW_SCORE = Number.POSITIVE_INFINITY;
+
+/**
+ * The always-rows ahead of ranked recall, each record once. They are added after fact resolution and get their own entry
+ * slots, so they never take a ranked row's place; tenant and admission gates and the token budget still apply.
+ */
+function withAlwaysRows(always: readonly MemorySearchResult[], ranked: readonly MemorySearchResult[]): MemorySearchResult[] {
+  const alwaysIds = new Set(always.map(({ record }) => record.id));
+  const recalled = new Map(ranked.map((row) => [row.record.id, row] as const));
+  return [...always.map((row) => recalled.get(row.record.id) ?? row), ...ranked.filter(({ record }) => !alwaysIds.has(record.id))];
+}
+
+/**
+ * The entries this turn's recall found. A standing rule is an instruction, not an answer to the question, so rows only
+ * `memory.alwaysKinds` added count in no evidence gate, answer contract, basis row or resolved fact.
+ */
+function recalledEntries(entries: ContextPack["entries"]): ContextPack["entries"] {
+  return entries.filter(({ score }) => score !== ALWAYS_ROW_SCORE);
+}
+
+/** Load policy-selected kinds without keyword overlap, keeping ordinary recall separate. */
+async function alwaysKindResults(request: ContextAssemblyRequest, scopes: readonly MemoryRecord["scope"][], query: string): Promise<MemorySearchResult[]> {
+  const policy = request.agent.memory;
+  const value = policy === undefined ? undefined : ownDataValue(policy, "alwaysKinds");
+  if (!Array.isArray(value)) return [];
+  const kinds = value.filter((kind): kind is MemoryKind => typeof kind === "string");
+  if (kinds.length === 0) return [];
+  const ownerId = ownField(request.input, "userId");
+  const identity = {
+    ...(typeof ownerId === "string" && ownerId.length > 0 ? { ownerId } : {}),
+    ...(ownField(request.input, "orgId") !== undefined ? { orgId: ownField(request.input, "orgId")! } : {}),
+    ...(ownField(request.input, "workspaceId") !== undefined ? { workspaceId: ownField(request.input, "workspaceId")! } : {}),
+    agentId: request.agent.id,
+    ...(request.context.sessionId !== undefined ? { sessionId: request.context.sessionId } : {})
+  };
+  try {
+    const records = await listAlwaysKindRecords(request.memory, scopes, kinds, identity, query);
+    return records.map((record) => ({ record, score: ALWAYS_ROW_SCORE, reason: "always included by memory.alwaysKinds" }));
+  } catch {
+    return [];
+  } finally {
+    ownField(request.input, "signal")?.throwIfAborted();
+  }
 }
 
 /**
@@ -5922,14 +5977,15 @@ async function withFactResolution(
     return plan !== undefined ? attachResolvedFactsSection(pack, plan, true) : withoutNewestWinsWording(pack);
   }
   if (plan !== undefined) return attachResolvedFactsSection(pack, plan);
-  if (pack.entries.length === 0) return withoutNewestWinsWording(pack);
+  const evidence = recalledEntries(pack.entries).map(({ record }) => record);
+  if (evidence.length === 0) return withoutNewestWinsWording(pack);
   const multiHopSteps = factResolveState.get(request)?.steps;
   let resolved: ResolvedFactsResult | undefined;
   if (preResolved === null) {
     return withoutNewestWinsWording(pack);
   } else if (preResolved !== undefined) {
-    const inPack = new Set(pack.entries.map(({ record }) => record.id));
-    const packRecords = pack.entries.map(({ record }) => record);
+    const inPack = new Set(evidence.map((record) => record.id));
+    const packRecords = evidence;
     if (preResolved.citedRecordIds.every((id) => inPack.has(id))) {
       resolved = preResolved;
     } else if (multiHopSteps !== undefined && multiHopSteps.length >= 2) {
@@ -5945,7 +6001,7 @@ async function withFactResolution(
   } else {
     resolved = await resolveRecalledFacts({
       query: pack.query,
-      records: pack.entries.map(({ record }) => record),
+      records: evidence,
       extractor,
       ...(ownField(request.input, "signal") === undefined ? {} : { signal: ownField(request.input, "signal")! })
     });
@@ -5963,7 +6019,7 @@ async function withFactResolution(
   if (Number.isFinite(pack.tokenBudget) && totalEstimatedTokens > pack.tokenBudget && multiHopSteps !== undefined && multiHopSteps.length >= 2) {
     const compact = fitMultiHopResolvedFacts(
       multiHopSteps,
-      pack.entries.map(({ record }) => record),
+      evidence,
       (candidate) => totalFor(candidate.text) <= pack.tokenBudget
     );
     if (compact !== undefined) {
@@ -6169,7 +6225,7 @@ function appendDeferredMemoryAnswerBasis(pack: ContextPack, request: ContextAsse
   const hasDerivedNotes = ownField(pack, "derivedNotes") !== undefined;
   let addedChars = 0;
   let appended = false;
-  for (const { citation, record } of pack.entries) {
+  for (const { citation, record } of recalledEntries(pack.entries)) {
     const row = JSON.stringify({ citation, ...memoryAnswerBasis(record) });
     if (row.length > 2048) continue;
     const nextChars = renderedChars + 1 + row.length;
@@ -6462,9 +6518,9 @@ function attachResolvedFactsSection(pack: ContextPack, plan: FactResolveSectionP
   if (suppress) return withFullBudget({});
   const section = plan.section;
   if (section === undefined) return withFullBudget({ resolvedFactsOmitted: "budget" });
-  if (pack.entries.length === 0) return withFullBudget({});
-  const inPack = new Set(pack.entries.map(({ record }) => record.id));
-  const packRecords = pack.entries.map(({ record }) => record);
+  const packRecords = recalledEntries(pack.entries).map(({ record }) => record);
+  if (packRecords.length === 0) return withFullBudget({});
+  const inPack = new Set(packRecords.map((record) => record.id));
   const withoutChars = renderContextPackForBudget(pack).length;
   const totalWith = (text: string): number => {
     const withChars = renderContextPackForBudget({ ...pack, resolvedFacts: text }).length;
@@ -6876,6 +6932,14 @@ function isExplicitMemoryRecallQuestion(subject: string): boolean {
   return MEMORY_RECALL_CUE.test(trimmed);
 }
 
+/** A chat whose memory holds the conversation, and that did not switch the answer contract on by a setting of its own. */
+function answersFromNotesByDefault(request: ContextAssemblyRequest, configured: unknown): boolean {
+  const tags = ownDataValue(request.agent.memory, "tags");
+  if (configured !== undefined || !Array.isArray(tags) || !tags.includes("conversation")) return false;
+  return !((request.options !== undefined && ownDataBoolean(request.options, "answerFromRecalledEvidence") === true)
+    || ownDataBoolean(ownDataRetrieval(request.agent.memory), "answerFromRecalledEvidence") === true);
+}
+
 function shouldSkipOpenBookNoSupportContract(
   request: ContextAssemblyRequest,
   pack: ContextPack,
@@ -6883,14 +6947,19 @@ function shouldSkipOpenBookNoSupportContract(
   subject: string,
   gateFor: (entries: ContextPack["entries"]) => EvidenceGate | undefined
 ): boolean {
-  if (configured !== undefined || pack.entries.length === 0) return false;
-  const tags = ownDataValue(request.agent.memory, "tags");
-  const isConversationChat = Array.isArray(tags) && tags.includes("conversation");
-  if (!isConversationChat) return false;
-  const explicitAnswerArm = (request.options !== undefined && ownDataBoolean(request.options, "answerFromRecalledEvidence") === true)
-    || ownDataBoolean(ownDataRetrieval(request.agent.memory), "answerFromRecalledEvidence") === true;
-  if (explicitAnswerArm) return false;
-  return gateFor(pack.entries) === "grounded-no-support" && !isExplicitMemoryRecallQuestion(subject);
+  if (pack.entries.length === 0 || !answersFromNotesByDefault(request, configured)) return false;
+  if (asksForAdvice(subject)) return true;
+  if (isExplicitMemoryRecallQuestion(subject) || recalledEntries(pack.entries).length === 0) return false;
+  // An earlier question, a request and Omega's own answer share words with the question and prove nothing. A digest sums up what was told.
+  const digested = (sessionDigestAttachedLines.get(request)?.length ?? 0) > 0;
+  const told = digested ? pack.entries : pack.entries.flatMap((entry) => {
+    if (ownDataValue(ownDataValue(entry.record, "metadata"), "turnRole") === "assistant") return [];
+    const content = whatItTells(entry.record.content);
+    return content === "" ? [] : [{ ...entry, record: { ...entry.record, content } }];
+  });
+  return gateFor(told) !== "evidence";
 }
 
-export { listLearnedStandingRules, maybeRunMemoryConsolidation, STANDING_RULE_TAGS, type AutoConsolidateOptions } from "./standing-rules-consolidation.js";
+export { listAlwaysKindRecords, listLearnedStandingRules, maybeRunMemoryConsolidation, STANDING_RULE_TAGS, type AutoConsolidateOptions } from "./standing-rules-consolidation.js";
+import { parseJsonOfFile } from "@omega/memory/json-fault";
+import { quotedToCopy, wordToCopy } from "./copy-line.js";

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -66,6 +66,74 @@ describe("fileTuiInputHistoryStore", () => {
     expect(store.persistent).toBe(true);
   });
 
+  const key = `sk-ant-${"api03-"}${"aB3dE5gH7jK9".repeat(7)}9f2c`; // made up
+
+  it("never stores a line that holds a key", () => {
+    const store = fileTuiInputHistoryStore(file());
+    store.append("before");
+    store.append(`use ${key}`);
+    store.append(`first line\n${key}`);
+    store.append("behind");
+    expect(readFileSync(file(), "utf8")).not.toContain("9f2c");
+    expect(fileTuiInputHistoryStore(file()).load()).toEqual(["before", "behind"]);
+  });
+
+  it("never stores what /mcp add gives a server in a header or a variable, also when it looks like no key", () => {
+    const store = fileTuiInputHistoryStore(file());
+    store.append('/mcp add docs https://h.example/mcp --header "X-Api-Key: plain words"');
+    store.append('/mcp add {\n "mcpServers": { "box": { "command": "npx", "env": { "NAME": "plain" } } }\n}');
+    store.append("/mcp add box --env=NAME=plain npx -y pkg");
+    store.append('/mcp add {"mcpServers":{"box":{"command":"npx","args":["--pin","plain"]}}}');
+    store.append("/mcp add box npx -y pkg --api-key plain");
+    store.append("/mcp add box npx -y pkg");
+    expect(fileTuiInputHistoryStore(file()).load()).toEqual(["/mcp add box npx -y pkg"]);
+  });
+
+  it("puts blanks in the place of the lines with a key in the file of an earlier version, and no other byte moves", () => {
+    const line = (text: string) => `${JSON.stringify({ at: "2025-12-01T00:00:00.000Z", text })}\n`;
+    const rest = `${line("one")}not a line of ours\n${line("two")}`;
+    writeFileSync(file(), `${line(`my key ${key}`)}${rest}${line(`a paste\n${key}\nend`)}`, { mode: 0o640 });
+    chmodSync(file(), 0o640);
+    const blanks = (text: string) => " ".repeat(line(text).length - 1) + "\n";
+    const pasted = `a paste\n${key}\nend`;
+    expect(fileTuiInputHistoryStore(file()).load()).toEqual(["one", "two"]);
+    expect(readFileSync(file(), "utf8")).toBe(`${blanks(`my key ${key}`)}${rest}${blanks(pasted)}`);
+    writeFileSync(file(), `${line('/mcp add docs https://h.example/mcp --header "X-Shop: plain words"')}${rest}`);
+    expect(fileTuiInputHistoryStore(file()).load()).toEqual(["one", "two"]);
+    expect(readFileSync(file(), "utf8").trimStart()).toBe(rest);
+    expect(statSync(file()).size).toBeGreaterThan(rest.length);
+    if (process.platform !== "win32") expect(statSync(file()).mode & 0o777).toBe(0o640);
+  });
+
+  it("leaves every other byte as it was", () => {
+    const broken = Buffer.from([0x7b, 0xff, 0xc3, 0x28, 0x0d, 0x0a]);
+    const own = Buffer.from(`${JSON.stringify({ text: "grüße 日本語" })}\r\n`);
+    const old = Buffer.from(`${JSON.stringify({ text: key })}\r\n`);
+    writeFileSync(file(), Buffer.concat([broken, old, own]));
+    expect(fileTuiInputHistoryStore(file()).load()).toEqual(["grüße 日本語"]);
+    const blanks = Buffer.from(`${" ".repeat(old.length - 1)}\n`);
+    expect(readFileSync(file())).toEqual(Buffer.concat([broken, blanks, own]));
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "recalls the other lines of a file that can not be written",
+    () => {
+      const old = `${JSON.stringify({ text: "one" })}\n${JSON.stringify({ text: key })}\n`;
+      writeFileSync(file(), old, { mode: 0o400 });
+      expect(fileTuiInputHistoryStore(file()).load()).toEqual(["one"]);
+      expect(readFileSync(file(), "utf8")).toBe(old);
+    },
+  );
+
+  it("does not write a file in which no key stands", () => {
+    const old = JSON.stringify({ text: "look at 85ddc353d73453d537231b160902adcfc311e1ae" });
+    writeFileSync(file(), old);
+    const { mtimeNs } = statSync(file(), { bigint: true });
+    fileTuiInputHistoryStore(file()).load();
+    expect(readFileSync(file(), "utf8")).toBe(old);
+    expect(statSync(file(), { bigint: true }).mtimeNs).toBe(mtimeNs);
+  });
+
   it("skips consecutive duplicates — including against the previous session's newest entry", () => {
     const first = fileTuiInputHistoryStore(file());
     first.append("same");
@@ -105,6 +173,18 @@ describe("fileTuiInputHistoryStore", () => {
     expect(fileTuiInputHistoryStore(file(), cap).load()).toEqual(
       Array.from({ length: cap }, (_, i) => `entry ${64 + 1 + i}`),
     );
+  });
+
+  it("loses no line to the ones that stand twice after a window ended in the middle of a compaction", () => {
+    const cap = 5;
+    const line = (text: string) => `${JSON.stringify({ text })}\n`;
+    const all = Array.from({ length: 70 }, (_, i) => line(`entry ${i}`));
+    writeFileSync(file(), [...all.slice(65, 69), ...all.slice(4)].join("")); // the beginning is written over, the rest not yet cut off
+    writeFileSync(`${file()}.new`, "writing over the beginning\n");
+    utimesSync(`${file()}.new`, 1, 1);
+    const store = fileTuiInputHistoryStore(file(), cap);
+    store.append("entry 68"); // one that stands there already
+    expect(fileTuiInputHistoryStore(file(), cap).load()).toEqual(["entry 65", "entry 66", "entry 67", "entry 69", "entry 68"]);
   });
 
   it("exports the advertised cap of 1000", () => {

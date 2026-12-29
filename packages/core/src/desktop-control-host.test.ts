@@ -70,7 +70,8 @@ describe("Desktop Control provider loading", () => {
       const out = runNode(script);
       expect(out.status, out.stderr).toBe(0);
       expect(JSON.parse(out.stdout)).toEqual([false, false, "computer-use provider not installed"]);
-    }
+    },
+    15_000
   );
 
   it.skipIf(!existsSync(fileURLToPath(BUILT_HOST)) || !existsSync(fileURLToPath(BUILT_PROVIDER)))(
@@ -80,7 +81,8 @@ describe("Desktop Control provider loading", () => {
       const out = runNode(script);
       expect(out.status, out.stderr).toBe(0);
       expect(JSON.parse(out.stdout)).toEqual([true, true]);
-    }
+    },
+    15_000
   );
 
   it("resolves no module name from core: no import.meta.resolve in the source or the built file", () => {

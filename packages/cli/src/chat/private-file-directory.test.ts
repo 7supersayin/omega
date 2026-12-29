@@ -88,7 +88,7 @@ describe.skipIf(process.platform === "win32")("PD", () => {
   let env: NodeJS.ProcessEnv;
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(tmpdir(), "omega-private-directory-"));
-    home = path.join(root, "home");
+    home = path.join(root, ".omega");
     fs.mkdirSync(home, { mode: 0o700 });
     env = { OMEGA_HOME: home };
     const file = mcpTokenStorePath(env);
@@ -141,7 +141,9 @@ describe.skipIf(process.platform === "win32")("PD", () => {
 
   it("PD-4", () => {
     Object.defineProperty(process, "platform", { ...platformDescriptor, value: "win32" });
-    expect(unsafe(attempt(() => assertPrivateDirectory(home))), "PD-4: Windows refuses").toBe(true);
+    const error = attempt(() => assertPrivateDirectory(home));
+    expect(error instanceof PrivateFileUnsafePathError, "PD-4: Windows refuses when it cannot check the rights").toBe(true);
+    expect(String(error).includes(home), "PD-4: the refusal names no path").toBe(false);
     expect(probe.opens === 0 && probe.closes === 0, "PD-4: no descriptor effects").toBe(true);
   });
 

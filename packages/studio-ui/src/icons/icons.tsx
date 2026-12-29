@@ -67,10 +67,7 @@ export function Icon({ name, size = 16, label, className }: IconProps): ReactEle
 export function StudioMark({ size = 20 }: { readonly size?: number }): ReactElement {
   return (
     <svg className="studio-mark" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      <rect x="1" y="1" width="18" height="18" rx="5" fill="#7857FC" />
-      <rect x="5" y="5" width="4.5" height="10" rx="1.4" fill="#fff" />
-      <rect x="11" y="5" width="4" height="4.5" rx="1.4" fill="#fff" opacity=".7" />
-      <rect x="11" y="10.5" width="4" height="4.5" rx="1.4" fill="#fff" opacity=".45" />
+      <path d="M10 3l7 7-7 7-7-7z" fill="currentColor" />
     </svg>
   );
 }

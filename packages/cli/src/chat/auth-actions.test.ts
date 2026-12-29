@@ -1,13 +1,19 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ConnectCredential } from "../connect/store.js";
 import { RedactedSecret } from "../connect/redacted-secret.js";
 import {
   API_KEY_VENDOR_CHOICES,
   API_KEY_VENDORS,
+  apiKeyRefusalNotice,
   importedProviderKeysNote,
   modelPickNeedsApiKey,
   reuseExistingLogin,
-  storeProviderApiKey
+  savedKeyNotInUseLine,
+  storeProviderApiKey,
+  vendorOfApiKey
 } from "./auth-actions.js";
 import { CONNECT_VENDORS, VENDOR_PROFILES } from "../connect/backend.js";
 
@@ -42,6 +48,8 @@ describe("auth-actions (Phase AUTH — real in-TUI auth)", () => {
     });
     expect(out).toEqual({ ok: true, vendor: "anthropic" });
     expect(store.saved[0]!.vendor).toBe("anthropic");
+    // The mark by which an open window tells this sign-in from the one it started with.
+    expect(store.saved[0]!.meta?.signInId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("reuse: imports a GitHub Copilot editor login when Codex is absent", async () => {
@@ -134,5 +142,65 @@ describe("API-key vendors (FR-03)", () => {
     expect(modelPickNeedsApiKey({ vendor: "claude-code", configured: false, via: "local", credential: "local-cli" })).toBe(false);
     expect(modelPickNeedsApiKey({ vendor: "local-llama", configured: false, via: "none" })).toBe(false);
     expect(modelPickNeedsApiKey(undefined)).toBe(false);
+  });
+});
+
+describe("a key pasted in the chat", () => {
+  const testKey = ["test", "value", "0001"].join("-");
+  const answer = (status: number, body: string): typeof fetch => (async () => new Response(body, { status })) as typeof fetch;
+
+  it("names the provider only for a prefix no other provider uses", () => {
+    expect(["sk-ant-x", "sk-or-x", "sk-proj-x", "gsk_x", "xai-x", "hf_x"].map(vendorOfApiKey))
+      .toEqual(["anthropic", "openrouter", "openai", "groq", "xai", "huggingface"]);
+    expect(["AIzaSy-x", "AQ.Ab8-x"].map(vendorOfApiKey)).toEqual(["google", "google"]);
+    expect(vendorOfApiKey("AQx")).toBeUndefined();
+    expect(vendorOfApiKey("sk-x")).toBeUndefined();
+    expect(vendorOfApiKey("x")).toBeUndefined();
+  });
+
+  it("is refused in plain words when the provider refuses it, without repeating the key", async () => {
+    const notice = await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: answer(401, "{}") });
+    expect(notice).toContain("Groq did not accept this key (");
+    expect(notice).toContain("Nothing was saved. Copy the whole key and paste it again.");
+    expect(notice).not.toContain(testKey);
+    const why = await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: answer(401, '{"error":{"message":"Invalid API Key"}}') });
+    expect(why).toContain("Groq did not accept this key (Invalid API Key).");
+  });
+
+  it("is let through when the provider accepts it or cannot be asked", async () => {
+    const offline = (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch;
+    expect(await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: answer(200, '{"data":[]}') })).toBeUndefined();
+    let unanswered = 0;
+    const onNoAnswer = (): void => { unanswered += 1; };
+    expect(await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: answer(500, "{}"), onNoAnswer })).toBeUndefined();
+    expect(unanswered).toBe(0);
+    expect(await apiKeyRefusalNotice("groq", testKey, { env: {}, fetch: offline, onNoAnswer })).toBeUndefined();
+    expect(unanswered).toBe(1); // nobody has checked this key: the chat says so
+    expect(await apiKeyRefusalNotice("ollama", testKey, { env: {}, fetch: answer(401, "{}") })).toBeUndefined();
+  });
+
+  it("is let through for GitLab without a request: its model address refuses every token that was not exchanged first", async () => {
+    let asked = 0;
+    const refuses = (async () => { asked += 1; return new Response("{}", { status: 401 }); }) as typeof fetch;
+    expect(await apiKeyRefusalNotice("gitlab", testKey, { env: {}, fetch: refuses })).toBeUndefined();
+    expect(asked).toBe(0);
+  });
+
+  it("names the variable or the key file that is used before it, and never a key", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-key-order-"));
+    try {
+      expect(await savedKeyNotInUseLine("openai", testKey, {}, dir)).toBeUndefined();
+      expect(await savedKeyNotInUseLine("openai", testKey, { OPENAI_API_KEY: ` ${testKey} ` }, dir)).toBeUndefined();
+      expect(await savedKeyNotInUseLine("openai", testKey, { OPENAI_API_KEY: "test-old-value" }, dir))
+        .toBe("OPENAI_API_KEY in the environment is used first. To use the new key, remove that variable and start omega again.");
+      const file = path.join(dir, "openai.key");
+      writeFileSync(file, "test-old-value\n");
+      expect(await savedKeyNotInUseLine("openai", testKey, {}, dir))
+        .toBe(`The key in ${file} is used first. To use the new key, remove that file and start omega again.`);
+      writeFileSync(file, `${testKey}\n`);
+      expect(await savedKeyNotInUseLine("openai", testKey, {}, dir)).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

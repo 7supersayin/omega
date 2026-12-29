@@ -37,6 +37,12 @@ export function checkoutNodeCommand(anchor: string | URL, args: readonly string[
 };
 
 // @public
+export function confinedScriptNodeCommand(args: readonly string[]): ProcessCommand;
+
+// @public
+export function confinedSourceNodeCommand(args: readonly string[]): ProcessCommand;
+
+// @public
 export function currentProcessCommand(args: readonly string[]): ProcessCommand;
 
 // @public
@@ -179,6 +185,9 @@ export function spawnInCheckout(anchor: string | URL, command: (typeof CHECKOUT_
 
 // @public
 export function spawnUserShellCommand(command: string, cwd: string, options?: Omit<SpawnOptions, "cwd" | "shell">): ChildProcess;
+
+// @public
+export function startInlineProcess(source: string): ChildProcess;
 
 // @public
 export function startInlineWorker(source: string, options?: Omit<WorkerOptions_2, "eval">): Worker_2;

@@ -168,7 +168,7 @@ async function startTui(workspaceRoot: string, io: Partial<ChatCommandIo>, args:
 async function costOf(slash: (line: string, marker: string) => Promise<string>): Promise<{ readonly cost: CostRecord; readonly text: string }> {
   const json = await slash("/cost --json", "omega-chat-cost/v0");
   const line = json.split("\n").find((l) => l.includes("omega-chat-cost/v0"))!;
-  const text = (await slash("/cost", "tok in")).split("\n").find((l) => l.includes("session:") && l.includes("tok in"))!.trim();
+  const text = (await slash("/cost", "this chat: ")).split("\n").find((l) => l.includes("this chat: "))!.trim();
   return { cost: (JSON.parse(line) as { cost: CostRecord }).cost, text };
 }
 
@@ -211,10 +211,11 @@ describe("ruling 213 (d) — the live TUI: a Codex route is billed by its plan, 
     expect(cost.usd).toBeUndefined();
     expect(cost.unpricedTurns).toBe(1);
     expect(cost.reason).toBe(PLAN_LABEL);
-    expect(text).toBe(`session: 100000 tok in · 2000 out · (${PLAN_LABEL})`);
+    expect(text).toBe(`this chat: 100,000 tokens in · 2,000 out · ${PLAN_LABEL}`);
     // /status and /usage, the TUI's other cost lines, say it too.
-    expect(await slash("/status", "turns this session:")).toContain(`turns this session: 1 · 100000 tok in · 2000 out · (${PLAN_LABEL})`);
-    expect(await slash("/usage", "tok in")).toContain(PLAN_LABEL);
+    expect(await slash("/status", "Cost  ")).toMatch(new RegExp(`^ *Cost {2,}${PLAN_LABEL} · 100,000 tokens in, 2,000 out$`, "mu"));
+    expect(await slash("/cost", "your messages: ")).toContain("your messages: 1 sent · 1 answered");
+    expect(await slash("/usage", "tokens in")).toContain(PLAN_LABEL);
     expect(c.messages.map((m) => m.text).join("\n")).not.toContain(OAUTH);
   }, 90_000);
 });
@@ -300,7 +301,7 @@ describe("ruling 213 (e) and lead ruling 261 (1) — the live TUI: --backend gat
     // tally counts. The list price of gemini-3.5-flash for the tokens is $0.0735.
     const runCalls = calls.length;
     expect(cost.usd, `${JSON.stringify(cost)} calls=${JSON.stringify(calls)}`).toBe(Number((runCalls * 0.0045).toFixed(4)));
-    expect(text).toContain(`~$${(runCalls * 0.0045).toFixed(4)}`);
+    expect(text).toContain(`about $${(runCalls * 0.0045).toFixed(4)}`);
     expect(calls.filter((call) => !call.endsWith(" asked")), JSON.stringify(calls)).toEqual([]);
     expect(calls.filter((call) => !call.includes(" verify")).every((call) => call.includes(" stream")), JSON.stringify(calls)).toBe(true);
   }, 90_000);
@@ -312,7 +313,7 @@ describe("ruling 213 (e) and lead ruling 261 (1) — the live TUI: --backend gat
     expect(cost.priced, JSON.stringify(cost)).toBe(false);
     expect(cost.usd).toBeUndefined();
     expect(cost.reason).toBe(GATEWAY_LABEL);
-    expect(text).toBe(`session: 100000 tok in · 2000 out · (${GATEWAY_LABEL})`);
+    expect(text).toBe(`this chat: 100,000 tokens in · 2,000 out · ${GATEWAY_LABEL}`);
   }, 90_000);
 
   it("one turn priced from its final chunk, then one whose final chunk reports 0: the priced dollars, then (1 turn unpriced)", async () => {
@@ -329,7 +330,7 @@ describe("ruling 213 (e) and lead ruling 261 (1) — the live TUI: --backend gat
     expect(cost.usd, JSON.stringify(cost)).toBe(first);
     expect(cost.unpricedTurns, JSON.stringify(cost)).toBe(1);
     expect(cost.reason).toBe(GATEWAY_LABEL);
-    expect(text).toBe(`session: 200000 tok in · 4000 out · ~$${first.toFixed(4)} (1 turn unpriced)`);
+    expect(text).toBe(`this chat: 200,000 tokens in · 4,000 out · about $${first.toFixed(4)}, and 1 message without a price`);
     expect(c.messages.map((m) => m.text).join("\n")).not.toContain(KEY);
   }, 90_000);
 });
@@ -353,7 +354,7 @@ describe("ruling 213 (f) — the live TUI: a session with priced and unpriced tu
     expect(cost.usd).toBeCloseTo(first, 4);
     expect(cost.unpricedTurns, JSON.stringify(cost)).toBe(1);
     expect(cost.reason).toBe("price unknown for this model");
-    expect(text).toBe(`session: 200000 tok in · 4000 out · ~$${first.toFixed(4)} (1 turn unpriced)`);
+    expect(text).toBe(`this chat: 200,000 tokens in · 4,000 out · about $${first.toFixed(4)}, and 1 message without a price`);
     expect(c.messages.map((m) => m.text).join("\n")).not.toContain(KEY);
   }, 90_000);
 });

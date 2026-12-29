@@ -32,24 +32,50 @@
       "description": "Trusted custom route and middleware declarations validated by omega serve."
     },
     "auth": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string",
-          "pattern": "^\\.\\/(?:(?!\\.{1,2}\\/)[A-Za-z0-9_.-]+\\/)*[A-Za-z0-9_.-]+(?:\\.mjs:[A-Za-z_$][A-Za-z0-9_$]*|\\.py:[A-Za-z_][A-Za-z0-9_]*)(?![\\s\\S])"
-        },
-        "storeScope": {
-          "type": "string",
-          "enum": [
-            "principal"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^\\.\\/(?:(?!\\.{1,2}\\/)[A-Za-z0-9_.-]+\\/)*[A-Za-z0-9_.-]+(?:\\.mjs:[A-Za-z_$][A-Za-z0-9_$]*|\\.py:[A-Za-z_][A-Za-z0-9_]*)(?![\\s\\S])"
+            },
+            "storeScope": {
+              "type": "string",
+              "enum": [
+                "principal"
+              ],
+              "description": "Opt in to per-user store namespaces taken from the verified storeNamespacePrefix attribute."
+            },
+            "actsForUsers": {
+              "type": "boolean",
+              "enum": [
+                false
+              ],
+              "description": "false: a caller who signed in may start runs only under names the sign-in returned, unless an auth handler lets this one caller act for users. Left out, names the caller used before in this store count too."
+            }
+          },
+          "required": [
+            "path"
           ],
-          "description": "Opt in to per-user store namespaces taken from the verified storeNamespacePrefix attribute."
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "actsForUsers": {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          },
+          "required": [
+            "actsForUsers"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
+      ]
     },
     "threads": {
       "type": "object",

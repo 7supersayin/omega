@@ -20,8 +20,9 @@
  * experimental Packet 7 flag injects a fresh stack explicitly.
  */
 
-import { AsyncLocalStorage } from "node:async_hooks";
+import { AsyncScope } from "../../../async-scope.js"; import { withLookOf } from "../../../call-cannot-run.js";
 import path from "node:path";
+import { ManagedMemoryError } from "@omega/memory";
 
 import {
   OMEGA_CANONICAL_AGENT_CONTROLLER_DEFAULT_ORGAN_PROFILE_ID,
@@ -37,7 +38,8 @@ import {
 } from "../../../execution-composition-attestation.js";
 // The surface CONTRACT, which lives in this package precisely so this file can reach it. See
 // `core/src/surface-declaration.ts` for why the contract sits low and `assembleSurface` stays high.
-import { attestOmegaSurface } from "../../../surface-declaration.js";
+import { attestOmegaSurface,
+  type AttestOmegaSurfaceInput } from "../../../surface-declaration.js";
 import type { SurfaceParityAttestation } from "../../../surface-parity-attestation.js";
 import { appendCompletionInstructions } from "../../../agent-instructions.js";
 import { FileOmegaDurableTaskJournalStore } from "../../../durable-task-journal-store.js";
@@ -46,6 +48,7 @@ import {
   OMEGA_FAN_OUT_MAX_CONCURRENCY
 } from "../../../fan-out-limits.js";
 import { createId } from "../../../id.js";
+import { ownField } from "../../../own-fields.js";
 import {
   createManagedObservationTrace,
   observationErrorChain,
@@ -156,6 +159,13 @@ import {
 } from "./workspace-artifacts/options.js";
 import { LIVE_NARRATION_CAP_CHARS } from "./live-narration.js";
 import {
+  MANAGED_RECALL_PROMPT_MARKER,
+  savedRecalledLessons,
+  withOwnSystemTextOfNow,
+  withRecallSpan,
+  withoutOwnSystemText
+} from "./recalled-lessons.js";
+import {
   createBoundedManagedNestedAgentRuntime,
   type ManagedNestedAgentModel,
   type ManagedNestedAgentRunInput,
@@ -233,7 +243,6 @@ const DEFAULT_MAX_CONCURRENT_NESTED_RUNS = OMEGA_FAN_OUT_DEFAULT_CONCURRENCY;
 const MAX_CONCURRENT_NESTED_RUNS = OMEGA_FAN_OUT_MAX_CONCURRENCY;
 export const DEFAULT_MAX_UNRESERVED_TASK_TOKENS = 50_000;
 const AGENT_LOOP_RECALL_TOKEN_BUDGET = 1024;
-const MANAGED_RECALL_PROMPT_MARKER = "## Recalled managed-task lessons";
 
 /** Payload protocol for the per-drive memory-recall observation (see {@link recallManagedTaskLessons}). */
 const MANAGED_RECALL_OBSERVATION_PROTOCOL = "omega-managed-memory-recall/v1";
@@ -862,7 +871,7 @@ function createTaskBoundModelProvider(
 function createScopedToolModelProvider(
   root: ModelProvider,
   member: ModelProvider,
-  memberCallScope: AsyncLocalStorage<string>
+  memberCallScope: AsyncScope<string>
 ): ModelProvider {
   const currentProvider = () => memberCallScope.getStore() === undefined ? root : member;
   // Inherit the route declarations and spend binding, but hide the root's physical map so a
@@ -1351,11 +1360,15 @@ function trustedWorkspaceRunContext(ctx: ManagedTaskExecutionContext): Pick<RunI
  * Recall through the host-bound scope only. Goal metadata is deliberately unavailable here, so caller-authored
  * fields cannot select another agent, account, or memory scope. Retrieval alone is not validated use and must
  * not call `reinforceMemory`.
+ *
+ * `saved` is what the run was given before it stopped. It stays when the store does not answer now, but not when the
+ * host refuses the read: then the agent may not have it any more.
  */
 async function recallManagedTaskLessons(
   ctx: ManagedTaskExecutionContext,
   goal: string,
-  observations?: ManagedObservationTrace
+  observations?: ManagedObservationTrace,
+  saved?: string
 ): Promise<string | undefined> {
   let packed: MemoryPackedContext;
   const startedAt = Date.now();
@@ -1380,7 +1393,8 @@ async function recallManagedTaskLessons(
       durationMs: Math.max(0, Date.now() - startedAt),
       ...observationErrorChain(error)
     });
-    return undefined;
+    // A refusal is an answer too: it comes as an error of the memory's own kind.
+    return error instanceof ManagedMemoryError || ownField(ctx, "memoryEnabled") === false ? undefined : saved;
   }
   observations?.emit("memory.recalled", {
     protocol: MANAGED_RECALL_OBSERVATION_PROTOCOL,
@@ -1851,7 +1865,7 @@ async function runAgentGoal(
   // The nested agent id of the member whose run is in progress on this async path; unset for the root's own calls.
   // Members on the task's provider (inherit, or no subagent fields) share its route, so their calls are told
   // apart by this scope alone.
-  const memberCallScope = new AsyncLocalStorage<string>();
+  const memberCallScope = new AsyncScope<string>();
   // Replay supplies prior attribution without recording a fresh provider response or trace event.
   const priorMemberModelAttribution = cfg.subagent === undefined ? undefined : checkpointState?.memberModelAttribution;
   let memberServedModel = priorMemberModelAttribution?.served;
@@ -1918,7 +1932,7 @@ async function runAgentGoal(
               outputTokens: settlement.chargedUsage.outputTokens,
               totalTokens: settlement.chargedUsage.totalTokens,
               costUsd: settlement.chargedSpend.usd,
-              conservative: settlement.conservative
+              conservative: settlement.conservative, ...settlement.cachedInput
             },
             {
               costUsd: settlement.reservationAdjustment.usd,
@@ -2252,13 +2266,13 @@ async function runAgentGoal(
   const allowedSet = new Set(allowlist);
   const allowedTaskTools = restricted ? taskTools.filter((tool) => allowedSet.has(tool.name)) : taskTools;
   const effectiveTools = allowedTaskTools.map((tool): ToolDefinition => {
-    const tracked = toolActivity.wrap(tool);
+    const tracked = withLookOf(tool, toolActivity.wrap(tool));
     if (memberTaskPin === undefined) return tracked;
     // Both fresh calls and approved pending calls execute the registered tool body.
-    return {
+    return withLookOf(tracked, {
       ...tracked,
       execute: (input, context) => runWithManagedMemberTaskPin(memberTaskPin, () => tracked.execute(input, context))
-    };
+    });
   });
   const effectiveToolNames = effectiveTools.map((tool) => tool.name);
 
@@ -2286,7 +2300,7 @@ async function runAgentGoal(
   const approveTool =
     ctx.spec.approvalPolicy.riskyActions === "deny"
       ? denyRiskyToolHandler(ctx.spec.id)
-      : createApprovalBridge(taskCtx).handler;
+      : createApprovalBridge(taskCtx, observations).handler;
 
   // P-14: build the syscall table + effect broker BEFORE the sandbox, so the sandbox's ACTUAL fs/exec effects are
   // brokered through it (real interposition — the effect is gated + receipted, not the tool's self-declared
@@ -2313,10 +2327,7 @@ async function runAgentGoal(
   });
   const checkpoint = checkpointState?.messages;
   const pendingToolTurn = checkpointState?.pendingToolTurn;
-  const recalledLessons = await recallManagedTaskLessons(taskCtx, input.goal, observations);
-  const checkpointCarriesRecall = checkpoint?.some(
-    (message) => message.role === "system" && messageText(message).includes(MANAGED_RECALL_PROMPT_MARKER)
-  ) === true;
+  const recalledLessons = await recallManagedTaskLessons(taskCtx, input.goal, observations, savedRecalledLessons(checkpoint));
   const builtAgentSpec: AgentSpec = {
     ...cfg.buildAgentSpec(ctx.spec, boundedProvider, effectiveToolNames),
     // Never inherit an implicit "all registered skills" or an alternative builder's
@@ -2329,7 +2340,7 @@ async function runAgentGoal(
         ...builtAgentSpec,
         instructions: appendCompletionInstructions(builtAgentSpec.instructions, cfg.completionInstructions)
       };
-  const agentSpec = recalledLessons !== undefined && !checkpointCarriesRecall
+  const agentSpec = recalledLessons !== undefined
     ? { ...baseAgentSpec, instructions: `${baseAgentSpec.instructions}\n\n${recalledLessons}` }
     : baseAgentSpec;
 
@@ -2413,7 +2424,7 @@ async function runAgentGoal(
   // Nested member runtimes get fresh organs of the SAME shape from the same factory, so the posture
   // and verifier identity declared here hold for every runtime in the drive.
   const rootOrganWiring = rootController.organWiring;
-  const attested = attestOmegaSurface({
+  const surfaceToAttest: AttestOmegaSurfaceInput = {
     declaration: createManagedSurfaceDeclaration({
       surfaceId: MANAGED_AGENT_GOAL_EXECUTION_COMPOSITION_SURFACE.surfaceName,
       sandboxKind: ctx.spec.sandboxPolicy.kind,
@@ -2465,7 +2476,8 @@ async function runAgentGoal(
         }
       }
     }
-  });
+  };
+  const attested = attestOmegaSurface(surfaceToAttest);
   // FAIL-CLOSED, exactly as before this call site was migrated: `runAgentGoal` sealed the composition
   // outside any try/catch, so a drive whose composition could not be sealed failed the drive.
   // `attestOmegaSurface` deliberately DEGRADES instead of throwing, so managed re-asserts its own
@@ -2481,7 +2493,7 @@ async function runAgentGoal(
     throw new ManagedAgentError(
       "executor_failed",
       secretSchemaRejected
-        ? "Managed agent-goal execution rejected a secret-bearing key in its execution-composition schema."
+        ? `Managed agent-goal execution rejected a secret-bearing key in its execution-composition schema${toolWithKey(surfaceToAttest)}.`
         : "Managed agent-goal execution could not seal its execution-composition attestation.",
       { taskId: ctx.task.id }
     );
@@ -2562,7 +2574,7 @@ async function runAgentGoal(
         nestedAgent,
         {
           input: nestedInput.input,
-          ...(nestedHistory !== undefined && nestedHistory.length > 0 ? { history: [...nestedHistory] } : {}),
+          ...(nestedHistory !== undefined && nestedHistory.length > 0 ? { history: [...withoutOwnSystemText(nestedHistory)] } : {}),
           sessionId: nestedSessionId,
           workspaceId: ctx.workspace.id,
           ...(workspaceRunContext.userId !== undefined ? { userId: workspaceRunContext.userId } : {}),
@@ -2585,7 +2597,7 @@ async function runAgentGoal(
             const assistant = [...messages].reverse().find((message) => message.role === "assistant");
             memberText = assistant === undefined ? memberText : messageText(assistant);
             await persistFinding("running");
-            writeTranscriptCheckpoint(hostStateDir, messages, index + 1, nestedCheckpointScope, undefined, receiptCarry);
+            writeTranscriptCheckpoint(hostStateDir, withRecallSpan(messages, recalledLessons), index + 1, nestedCheckpointScope, undefined, receiptCarry);
             if (nestedControllerInstance.activationSegment !== undefined) {
               organActivation!.commitSegment(nestedControllerInstance.activationSegment, index);
               organActivation!.persistCommitted();
@@ -2608,7 +2620,7 @@ async function runAgentGoal(
   };
 
   // --- run input: history from the durable checkpoint (resume) OR the task's own history ---
-  const history = checkpoint !== undefined && checkpoint.length > 0 ? checkpoint : input.history;
+  const history = checkpoint !== undefined && checkpoint.length > 0 ? withoutOwnSystemText(checkpoint) : input.history;
   const runInput: RunInput = {
     input: input.content === undefined ? input.goal : [{ type: "text", text: input.goal }, ...input.content],
     ...(history !== undefined && history.length > 0 ? { history: [...history] } : {}),
@@ -2662,7 +2674,7 @@ async function runAgentGoal(
       const attribution = checkpointMemberModelAttribution();
       const writePending = (memberModelAttribution: ManagedMemberModelCheckpointState | undefined): void => {
         writePendingTranscriptCheckpoint(
-          hostStateDir, messages, index, undefined, undefined, surfacedReasoningByTurn.get(index),
+          hostStateDir, withRecallSpan(messages, recalledLessons), index, undefined, undefined, surfacedReasoningByTurn.get(index),
           receiptCarry, memberModelAttribution
         );
       };
@@ -2687,14 +2699,14 @@ async function runAgentGoal(
             })()
           };
       writeTranscriptCheckpoint(
-        hostStateDir, messages, index + 1, undefined, activationState, receiptCarry, checkpointMemberModelAttribution()
+        hostStateDir, withRecallSpan(messages, recalledLessons), index + 1, undefined, activationState, receiptCarry, checkpointMemberModelAttribution()
       );
     },
     journal: { store: toolJournal, runId: ctx.task.id, epochId: "root-agent-loop" },
     // The task's declared deliverables hold the root run only (completion-contract.ts).
     ...(input.completionContract !== undefined ? { completionContract: input.completionContract } : {}),
     ...(pendingToolTurn !== undefined && checkpoint !== undefined
-      ? { pendingToolTurn: { index: pendingToolTurn.index, messages: checkpoint } }
+      ? { pendingToolTurn: { index: pendingToolTurn.index, messages: withOwnSystemTextOfNow(checkpoint) } }
       : {}),
     // The resumed run is governed by the receipts of the run it continues, including the ones a
     // compaction folded out of the transcript above before this checkpoint was written.
@@ -2721,7 +2733,7 @@ async function runAgentGoal(
     failureKind: string,
     reason: string,
     error: unknown,
-    admissionRefusal?: ManagedTaskResult["admissionRefusal"]
+    admissionRefusal?: ManagedTaskResult["admissionRefusal"], failureLimit?: OmegaRunFailureLimit
   ): void => {
     observations?.emit(kind, {
       protocol: MANAGED_TERMINAL_FAILURE_OBSERVATION_PROTOCOL,
@@ -2732,7 +2744,7 @@ async function runAgentGoal(
       failureReason: reason.slice(0, 1_000),
       committedSteps: committedResults.length,
       ...observationErrorChain(error),
-      ...(admissionRefusal !== undefined ? { admissionRefusal: { ...admissionRefusal } } : {})
+      ...(admissionRefusal !== undefined ? { admissionRefusal: { ...admissionRefusal } } : {}), ...(failureLimit !== undefined ? { failureLimit: { ...failureLimit } } : {})
     });
   };
   const assembled = (
@@ -2831,8 +2843,8 @@ async function runAgentGoal(
       const reason = error instanceof Error && error.message.length > 0
         ? error.message
         : `Task exceeded perTask.maxWallMs (${deadline.maxWallMs} ms).`;
-      observeTerminal("run.failed", "budget_exceeded", reason, error);
-      return { kind: "failed", result: assembled(committedResults, "failed", "budget_exceeded", reason, undefined, durableModelSpend(), organActivation?.receipt()) };
+      const failureLimit = { dimension: "time" as const, limit: deadline.maxWallMs! }; observeTerminal("run.failed", "budget_exceeded", reason, error, undefined, failureLimit);
+      return { kind: "failed", result: { ...assembled(committedResults, "failed", "budget_exceeded", reason, undefined, durableModelSpend(), organActivation?.receipt()), failureLimit } };
     }
     const reason = error instanceof Error ? error.message : String(error);
     const code = error instanceof OmegaSpendBudgetExceededError ||
@@ -2840,10 +2852,10 @@ async function runAgentGoal(
       ? "budget_exceeded"
       : "executor_failed";
     const admissionRefusal = error instanceof ModelProviderHttpError ? error.admissionRefusal : undefined;
-    observeTerminal("run.failed", code, reason, error, admissionRefusal);
+    const failureLimit = runFailureLimit(error) ?? turnsUsedUp(error, cfg.maxTurns); observeTerminal("run.failed", code, reason, error, admissionRefusal, failureLimit);
     return { kind: "failed", result: {
       ...assembled(committedResults, "failed", code, reason, undefined, durableModelSpend(), organActivation?.receipt()),
-      ...(admissionRefusal !== undefined ? { admissionRefusal } : {})
+      ...(admissionRefusal !== undefined ? { admissionRefusal } : {}), ...(failureLimit !== undefined ? { failureLimit } : {})
     } };
   } finally {
     deadline.dispose();
@@ -3147,7 +3159,7 @@ function inspectReportedModelUsage(
       ...(outputTokens !== undefined ? { outputTokens } : {}),
       ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
       totalTokens,
-      ...(costUsd !== undefined ? { costUsd } : {})
+      ...(costUsd !== undefined ? { costUsd } : {}), ...cachedInputUsage(usage, inputTokens)
     }
   };
 }
@@ -3371,3 +3383,36 @@ function trustedDeploymentVersion(ctx: ManagedTaskExecutionContext): number {
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { maskModelRequestForProvider } from "../../../provider-secret-mask.js"; import { isOneKeyFailoverForbidden } from "../../../one-key-gateway.js";
 import { keepInternalCallsOnGenerate, overridesOnlyGenerate } from "../../../provider-generate-layer.js";
+import { cachedInputUsage } from "../../../spend-usage.js";
+import { type OmegaRunFailureLimit, runFailureLimit } from "../../../run-failure-limit.js"; import { OmegaFinalResponseRequiredError } from "../../../runtime.js";
+
+/** A run that has used up its turns is asked once more for its answer. When that brings none, it is the turns that ran out. */
+function turnsUsedUp(error: unknown, maxTurns: number): OmegaRunFailureLimit | undefined {
+  return error instanceof OmegaFinalResponseRequiredError && error.turn >= maxTurns
+    ? { dimension: "turns", limit: maxTurns }
+    : undefined;
+}
+
+/**
+ * `: tool 'mail_send', at 'headers'`, for whoever has to repair it. In the end the tool is attested alone, so no name is read out of a sentence that
+ * holds a server's text. Of that text only the plain name of the tool is repeated, and the known name of the field that the check says itself.
+ */
+function toolWithKey({ declaration, composition }: AttestOmegaSurfaceInput): string {
+  const refusal = (tools: readonly string[]): string => {
+    const { promptHash } = attestOmegaSurface({
+      declaration,
+      composition: { ...composition, agent: { ...composition.agent, tools: [...tools] }, mountedToolNames: tools }
+    }).attestation.facts;
+    return !promptHash.known && promptHash.reason.includes("execution composition rejects secret-bearing key tool.") ? promptHash.reason : "";
+  };
+  let left = composition.mountedToolNames;
+  while (left.length > 1) {
+    const half = left.slice(0, Math.ceil(left.length / 2));
+    left = refusal(half) === "" ? left.slice(half.length) : half;
+  }
+  const [name] = left;
+  const reason = name === undefined ? "" : refusal([name]);
+  if (name === undefined || reason === "" || !/^[\w.@/-]{1,64}$/u.test(name)) return "";
+  const field = / \(below "([\w-]+)"\)$/u.exec(reason)?.[1];
+  return `: tool '${name}'${field === undefined ? "" : `, at '${field}'`}`;
+}

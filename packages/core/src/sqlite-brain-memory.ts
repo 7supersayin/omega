@@ -247,16 +247,16 @@ function isSqliteLockError(error: unknown): boolean {
 }
 
 /**
- * Spin-sleep for `ms`. `node:sqlite` is SYNCHRONOUS (DatabaseSync), so the only
- * way to back off *between* synchronous lock-failing execs without releasing the
- * event loop to interleave more writers is a bounded busy-wait. The waits are
- * small (single-digit to ~50ms) and only occur on the rare cold-init collision.
+ * Sleep for `ms` on this thread. `node:sqlite` is SYNCHRONOUS (DatabaseSync), so
+ * the back-off *between* synchronous lock-failing execs must not release the
+ * event loop, which would interleave more writers. The thread sleeps instead of
+ * spinning, so a process that waits for a held file uses no CPU. The waits are
+ * small (single-digit to ~70ms) and only occur on the rare cold-init collision.
  */
-function spinSleep(ms: number): void {
-  if (ms <= 0) return;
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    /* bounded busy-wait — see runWithColdInitRetry */
+function sleepSync(ms: number): void {
+  // Nothing ever wakes this address, so the wait always lasts its whole time.
+  if (ms > 0) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   }
 }
 
@@ -289,7 +289,7 @@ export function runWithColdInitRetry<T>(body: () => T, budgetMs: number = COLD_I
       }
       const base = 5 + Math.min(50, attempt * 8);
       const jitter = (pid % 7) * 3;
-      spinSleep(base + jitter);
+      sleepSync(base + jitter);
       attempt += 1;
     }
   }
@@ -314,7 +314,7 @@ async function openDatabase(databasePath: string, timeoutMs: number): Promise<Sq
   }
   const sqlite = await importNodeSqlite();
   const db = new sqlite.DatabaseSync(databasePath, { timeout: timeoutMs, defensive: true });
-  db.exec("PRAGMA foreign_keys = ON;");
+  db.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;"); // a removed memory's bytes are overwritten, not only unlinked
   if (databasePath !== ":memory:") {
     // The WAL switch is where a concurrent COLD init collides (SQLITE_BUSY,
     // bypassing busy_timeout). Retry-on-lock so N simultaneous cold opens
@@ -324,7 +324,7 @@ async function openDatabase(databasePath: string, timeoutMs: number): Promise<Sq
       db.exec("PRAGMA journal_mode = WAL;");
     });
   }
-  return db;
+  return withStatementCache(db);
 }
 
 function setupBrainMemorySchema(db: SqliteDatabase): void {
@@ -612,9 +612,9 @@ export class SqliteBrainMemoryBackend implements OmegaMemoryBackend {
     // Edge lookups for the one-hop spread. Cache outgoing fan per source.
     const fanCache = new Map<string, number>();
     const edgeWeight = (candidateId: string, sourceId: string): number => {
-      const row = this.db
-        .prepare("SELECT weight FROM assoc_edges WHERE src_id = ? AND dst_id = ?")
-        .get(candidateId, sourceId);
+      const row = cachedStatement(
+        this.db, "SELECT weight FROM assoc_edges WHERE src_id = ? AND dst_id = ?"
+      ).get(candidateId, sourceId);
       if (row === undefined || row === null) return 0;
       return numberColumn(asRow(row), "weight");
     };
@@ -703,7 +703,7 @@ export class SqliteBrainMemoryBackend implements OmegaMemoryBackend {
    * use -> low.
    */
   private baseLevel(id: string, nowMs: number): number {
-    const rows = this.db.prepare("SELECT ts FROM uses WHERE memory_id = ?").all(id);
+    const rows = cachedStatement(this.db, "SELECT ts FROM uses WHERE memory_id = ?").all(id);
     let sum = 0;
     for (const raw of rows) {
       const ts = numberColumn(asRow(raw), "ts");
@@ -800,17 +800,20 @@ export class SqliteBrainMemoryBackend implements OmegaMemoryBackend {
   /**
    * Forget (hard-prune) an item or every item matching a predicate. Tears down its
    * tags, association edges, and use-log so spreading stays clean. Returns false
-   * if nothing was removed.
+   * if nothing was removed. The removed bytes are overwritten and the write-ahead
+   * log is emptied; {@link physicalErasureResidual} says when a reader kept the log.
    */
   async forget(target: string | ((record: MemoryRecord) => boolean)): Promise<boolean> {
     if (typeof target === "string") {
       if (!this.exists(target)) {
+        if (this.logResidual) this.clearLog();
         return false;
       }
       this.transaction(() => {
         this.removeInTx(target);
         this.bumpCounter("total_forgotten", 1);
       });
+      this.clearLog();
       return true;
     }
     const ids: string[] = [];
@@ -820,6 +823,7 @@ export class SqliteBrainMemoryBackend implements OmegaMemoryBackend {
       }
     }
     if (ids.length === 0) {
+      if (this.logResidual) this.clearLog();
       return false;
     }
     this.transaction(() => {
@@ -828,6 +832,7 @@ export class SqliteBrainMemoryBackend implements OmegaMemoryBackend {
       }
       this.bumpCounter("total_forgotten", ids.length);
     });
+    this.clearLog();
     return true;
   }
 
@@ -867,6 +872,7 @@ export class SqliteBrainMemoryBackend implements OmegaMemoryBackend {
         this.bumpCounter("total_forgotten", pruned.length);
       }
     });
+    if (pruned.length > 0) this.clearLog();
     return pruned;
   }
 
@@ -956,7 +962,7 @@ export class SqliteBrainMemoryBackend implements OmegaMemoryBackend {
   }
 
   private tagsFor(id: string): string[] {
-    const rows = this.db.prepare("SELECT tag FROM tags WHERE memory_id = ? ORDER BY tag ASC").all(id);
+    const rows = cachedStatement(this.db, "SELECT tag FROM tags WHERE memory_id = ? ORDER BY tag ASC").all(id);
     return rows.map((raw) => stringColumn(asRow(raw), "tag"));
   }
 
@@ -999,6 +1005,20 @@ export class SqliteBrainMemoryBackend implements OmegaMemoryBackend {
       this.inTransaction = false;
     }
   }
+
+  private logResidual = false;
+
+  /**
+   * True when another connection kept the last removal's log from being emptied, so the removed text may still be in
+   * the `-wal` file next to the database. The next `forget` or `decay` tries again, and so does closing the last connection.
+   */
+  physicalErasureResidual(): boolean {
+    return this.logResidual;
+  }
+
+  private clearLog(): void {
+    this.logResidual = !checkpointSqliteWal(this.db, 100);
+  }
 }
 
 function stripUndefined<T extends object>(obj: T | undefined): Partial<T> {
@@ -1013,3 +1033,68 @@ function stripUndefined<T extends object>(obj: T | undefined): Partial<T> {
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Prepared-statement reuse for the per-row retrieve queries
+// ---------------------------------------------------------------------------
+
+// Declared last so the lines above keep their numbers (docs cite them).
+
+/**
+ * Statements reused per open handle, keyed by SQL text. `retrieve` scores every
+ * live row and asks the same three questions per row (its uses, an edge weight,
+ * its tags); preparing each statement once per handle instead of once per row is
+ * the whole saving. Only fixed SQL goes here: the `IN (...)` lists vary per query.
+ */
+const statementCaches = new WeakMap<SqliteDatabase, Map<string, SqliteStatement>>();
+
+/** A lone transaction-control statement leaves the schema alone, so it keeps the cache. */
+const TRANSACTION_CONTROL = /^\s*(BEGIN|COMMIT|ROLLBACK|END|SAVEPOINT|RELEASE)\b[^;]*;?\s*$/i;
+
+/**
+ * Wrap a freshly opened handle so its cached statements never outlive it or its
+ * schema. `close()` drops them before closing, so nothing can run a finalized
+ * statement. Any `exec()` other than transaction control (schema setup, a
+ * migration, a PRAGMA) drops them as well. SQLite already re-prepares a
+ * statement after a schema change; dropping keeps that explicit.
+ */
+function withStatementCache(raw: SqliteDatabase): SqliteDatabase {
+  const handle: SqliteDatabase = {
+    exec(sql: string): void {
+      if (!TRANSACTION_CONTROL.test(sql)) {
+        statementCaches.delete(handle);
+      }
+      raw.exec(sql);
+    },
+    prepare(sql: string): SqliteStatement {
+      return raw.prepare(sql);
+    },
+    close(): void {
+      statementCaches.delete(handle);
+      raw.close();
+    }
+  };
+  return handle;
+}
+
+/**
+ * The cached statement for `sql` on `db`, prepared on first use. After `close()`
+ * the cache is gone, so this prepares again and fails exactly as before.
+ */
+function cachedStatement(db: SqliteDatabase, sql: string): SqliteStatement {
+  const cache = statementCaches.get(db);
+  const cached = cache?.get(sql);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const statement = db.prepare(sql);
+  if (cache === undefined) {
+    statementCaches.set(db, new Map([[sql, statement]]));
+  } else {
+    cache.set(sql, statement);
+  }
+  return statement;
+}
+
+// Imported last (imports are hoisted): docs name lines of this file by number.
+import { checkpointSqliteWal } from "./sqlite-wal-checkpoint.js";

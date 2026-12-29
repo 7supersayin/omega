@@ -270,7 +270,7 @@ export async function runChild(
     child,
     {
       input: effectiveInput,
-      ...(ownField(input, "traceParent") !== undefined ? { traceParent: ownField(input, "traceParent")! } : {}),
+      ...stepTraceParent(input, context.workflowRunId),
       // An isolated child runs in its own derived session; any other child in the caller's, or a "per-thread" child's
       // derived thread (MA14). Validation refuses a step that sets both childSession "isolated" and persistence "per-thread".
       ...(isolated ? (sessionId !== undefined ? { sessionId } : {}) : childSessionField(context, scope)),
@@ -327,9 +327,9 @@ export async function runChild(
 // Stream JSON also uses this view: fork archives live in the stored run, not every emitted event.
 export function checkpointWithoutDescendantHistory(checkpoint: AgentWorkflowCheckpoint,
   copy: (value: unknown) => JsonValue = (value) => jsonOf(value as JsonValue)): AgentWorkflowCheckpoint {
-  const steps = ownField(checkpoint.state, "steps");
+  const state = ownState(checkpoint.state), steps = ownField(state, "steps");
   if (!Array.isArray(steps)) return checkpoint;
-  return { ...checkpoint, state: { ...checkpoint.state, steps: steps.map((step) => {
+  return { ...checkpoint, state: { ...state, steps: steps.map((step) => {
     if (!isJsonObject(step)) return step;
     const children = ownField(step, "childRuns");
     if (!Array.isArray(children)) return step;
@@ -623,7 +623,7 @@ function isJsonObject(value: unknown): value is JsonObject {
 
 // The read that never takes a field from Object.prototype (PPOLL-RUNTIME), by the descriptor rule: a Proxy
 // through its property descriptors. At the end so that no line above it moves (the docs cite this file by line number).
-import { ownField } from "./own-fields.js";
+import { ownField } from "./own-fields.js"; import { toOtlpWireId } from "./otel-egress.js"; import { traceRunSpanId } from "./otel-genai-spans.js";
 // Lead ruling 249 (PPOLL-DECLARED-b): the owner and workspace a child workflow run takes from its parent's run input are read
 // by rule R (declared-field.ts restrictingField): an id only a Proxy's get trap answers is refused, never dropped, which
 // would leave the child's steps and their memory writes unowned.
@@ -753,4 +753,14 @@ function resumedSharedSeed(context: NestedStepContext, previous: AgentWorkflowCh
   if (childResumeCheckpoint(context, previous) === undefined) return undefined;
   const seed = ownField(previous!, "sharedSeed");
   return isJsonObject(seed) ? seed : undefined;
+}
+import { ownState } from "./workflow-finished-steps.js";
+
+/**
+ * The trace parent of a run a workflow step starts in the caller's trace: the workflow run's own span, so the step's
+ * spans hang below the workflow, under the W3C id the exporters send for it. Nothing without a caller trace: such a step's run records a trace of its own.
+ */
+export function stepTraceParent(input: AgentWorkflowRunInput, workflowRunId: string): Pick<AgentWorkflowRunInput, "traceParent"> {
+  const caller = ownField(input, "traceParent");
+  return caller === undefined ? {} : { traceParent: { ...caller, spanId: toOtlpWireId(traceRunSpanId(workflowRunId), 16) } };
 }

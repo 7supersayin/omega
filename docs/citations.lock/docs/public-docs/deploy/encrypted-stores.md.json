@@ -3,12 +3,12 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/deploy/encrypted-stores.md": {
-      "packages/core/src/permissions.ts:589": [{ "text": "const raw = JSON.parse(await readStoreText(this.filePath, \"permissions\")) as unknown;", "sha": "4d0d4daf583d" }],
+      "packages/core/src/permissions.ts:589": [{ "text": "const raw = parseJsonOfFile(await readStoreText(this.filePath, \"permissions\"), this.filePath);", "sha": "80ed92b24670" }],
       "packages/core/src/permissions.ts:611": [{ "text": "const text = encodeStoreText(`${JSON.stringify(payload, null, 2)}\\n`, { label: \"permissions\", file: this.filePath });", "sha": "1bc3f422f0cb" }, { "text": "const text = encodeStoreText(`${JSON.stringify(payload, null, 2)}\\n`, { label: \"permissions\", file: this.filePath });", "sha": "1bc3f422f0cb" }],
       "packages/core/src/permissions.ts:614": [{ "text": "recordStoreWrite(text, { label: \"permissions\", file: this.filePath });", "sha": "f23fd6c32cc5" }],
-      "packages/core/src/runs.ts:712": [{ "text": "const raw = JSON.parse(await readStoreText(this.filePath, \"durable-runs\")) as unknown;", "sha": "b68b8335e5aa" }],
-      "packages/core/src/runs.ts:736": [{ "text": "const text = encodeStoreText(`${JSON.stringify([...records, ...this.foreign], null, 2)}\\n`, { label: \"durable-runs\", file: this.filePath });", "sha": "5a854a8f1a43" }, { "text": "const text = encodeStoreText(`${JSON.stringify([...records, ...this.foreign], null, 2)}\\n`, { label: \"durable-runs\", file: this.filePath });", "sha": "5a854a8f1a43" }],
-      "packages/core/src/runs.ts:742": [{ "text": "recordStoreWrite(text, { label: \"durable-runs\", file: this.filePath });", "sha": "6b23e7237916" }],
+      "packages/core/src/runs.ts:714": [{ "text": "const raw = parseJsonOfFile(await readStoreText(this.filePath, \"durable-runs\"), this.filePath);", "sha": "9b2eb6b948d1" }],
+      "packages/core/src/runs.ts:738": [{ "text": "const text = encodeStoreText(`${JSON.stringify([...records, ...this.foreign], null, 2)}\\n`, { label: \"durable-runs\", file: this.filePath });", "sha": "5a854a8f1a43" }, { "text": "const text = encodeStoreText(`${JSON.stringify([...records, ...this.foreign], null, 2)}\\n`, { label: \"durable-runs\", file: this.filePath });", "sha": "5a854a8f1a43" }],
+      "packages/core/src/runs.ts:744": [{ "text": "recordStoreWrite(text, { label: \"durable-runs\", file: this.filePath });", "sha": "6b23e7237916" }],
       "packages/core/src/store-encryption-binding.test.ts:117-147": [{ "text": "it(\"a sealed file moved to another store fails to open and leaves both stores unchanged\", async () => {", "sha": "88baa9359ead" }],
       "packages/core/src/store-encryption-binding.test.ts:148-160": [{ "text": "it(\"a sealed file renamed and moved to another directory opens in a store of the same kind\", async () => {", "sha": "f396c28f2edf" }],
       "packages/core/src/store-encryption-binding.test.ts:161-188": [{ "text": "it(\"a plain JSON file in a store that holds encrypted files is refused\", async () => {", "sha": "e3f9bc18522f" }, { "text": "it(\"a plain JSON file in a store that holds encrypted files is refused\", async () => {", "sha": "e3f9bc18522f" }, { "text": "it(\"a plain JSON file in a store that holds encrypted files is refused\", async () => {", "sha": "e3f9bc18522f" }],
@@ -53,12 +53,12 @@
       "packages/core/src/store-encryption.ts:251-254": [{ "text": "function markerUnwritable(marker: string, context: StoreCodecContext): StoreKeyError {", "sha": "7247d108adef" }, { "text": "function markerUnwritable(marker: string, context: StoreCodecContext): StoreKeyError {", "sha": "7247d108adef" }],
       "packages/core/src/store-encryption.ts:256-279": [{ "text": "/** The operator key from OMEGA_STORE_KEY, else the per-user key file (made when `create` and it is missing). */", "sha": "1a4ae8544a28" }],
       "packages/core/src/store-encryption.ts:257-272": [{ "text": "function resolveStoreKey(env: Env, create: boolean): Buffer | undefined {", "sha": "c577f29b3238" }],
-      "packages/core/src/store-encryption.ts:281-329": [{ "text": "/** Open the key file once (no symlink followed), check that descriptor with fstat, and read the key from it. */", "sha": "18e94b9aae6b" }],
+      "packages/core/src/store-encryption.ts:281-329": [{ "text": "/** Open the key file once (no symlink followed), check that descriptor with fstat, and read the key from it. */", "sha": "5306693f6043" }],
       "packages/core/src/store-encryption.ts:31-33": [{ "text": "* No data loss: a store file that is still plain JSON and was never encrypted is read as it is and written", "sha": "6306bd64b665" }],
-      "packages/core/src/store-encryption.ts:311-313": [{ "text": "if (process.platform !== \"win32\" && (stat.mode & 0o077) !== 0) {", "sha": "e1e7f52e630a" }],
-      "packages/core/src/store-encryption.ts:311-314": [{ "text": "if (process.platform !== \"win32\" && (stat.mode & 0o077) !== 0) {", "sha": "aa686683cd68" }],
+      "packages/core/src/store-encryption.ts:311-313": [{ "text": "if (process.platform !== \"win32\" && (stat.mode & 0o077) !== 0) {", "sha": "8d7e7b485ca4" }],
+      "packages/core/src/store-encryption.ts:311-314": [{ "text": "if (process.platform !== \"win32\" && (stat.mode & 0o077) !== 0) {", "sha": "45a36808ff83" }],
       "packages/core/src/store-encryption.ts:323": [{ "text": "throw new StoreKeyError(\"OMEGA_STORE_KEY_INVALID\", `The store key file ${file} does not hold a 32-byte key. Restore it from a backup, or set OMEGA_STORE_KEY.`);", "sha": "7d5ffc62495d" }],
-      "packages/core/src/store-encryption.ts:331-354": [{ "text": "/** Write a new key to a private temporary file, then link it into place: a concurrent creator's key is never replaced. */", "sha": "13905b4e1a16" }],
+      "packages/core/src/store-encryption.ts:331-354": [{ "text": "/** Write a new key to a private temporary file, then link it into place: a concurrent creator's key is never replaced. */", "sha": "8a64ee7d7359" }],
       "packages/core/src/store-encryption.ts:35-36": [{ "text": "* and the way out; the file is left as it was. `OMEGA_STORE_ENCRYPTION=off` writes plain JSON again (encrypted", "sha": "65a9e5283560" }],
       "packages/core/src/store-encryption.ts:356-362": [{ "text": "function notRegularFile(file: string): StoreKeyError {", "sha": "98fbcfbc29ad" }],
       "packages/core/src/store-encryption.ts:49-55": [{ "text": "const FORMAT = \"omega-encrypted-store\";", "sha": "8c664e42cd88" }],
@@ -67,13 +67,13 @@
       "packages/core/src/store-encryption.ts:63": [{ "text": "const SETUP_LINE = \"Set OMEGA_STORE_KEY to the key the store was written with (32 random bytes as base64, for example from `openssl rand -base64 32`), or restore the key file it was written with.\";", "sha": "cfb3e2247632" }],
       "packages/core/src/store-encryption.ts:64-66": [{ "text": "// O_NOFOLLOW makes the open refuse a symlink; O_NONBLOCK keeps a FIFO at store.key from blocking the open (fstat", "sha": "2aefa4deb597" }],
       "packages/core/src/store-encryption.ts:68-88": [{ "text": "export type StoreKeyErrorCode =", "sha": "d20efaceb827" }],
-      "packages/core/src/subagents.ts:664": [{ "text": "try {", "sha": "03d9aba63511" }],
-      "packages/core/src/subagents.ts:689": [{ "text": "const tmpPath = `${this.filePath}.${process.pid}.${createId(\"subagent_store_tmp\")}.tmp`;", "sha": "f9766bba5b1c" }, { "text": "const tmpPath = `${this.filePath}.${process.pid}.${createId(\"subagent_store_tmp\")}.tmp`;", "sha": "f9766bba5b1c" }],
-      "packages/core/src/subagents.ts:692": [{ "text": "await rename(tmpPath, this.filePath);", "sha": "8e83f9539525" }],
-      "packages/core/src/workflow-runs.ts:777": [{ "text": "const raw = JSON.parse(await readStoreText(this.filePath, \"workflow-runs\")) as unknown;", "sha": "0881f925091a" }],
+      "packages/core/src/subagents.ts:740": [{ "text": "try {", "sha": "03d9aba63511" }],
+      "packages/core/src/subagents.ts:765": [{ "text": "const tmpPath = `${this.filePath}.${process.pid}.${createId(\"subagent_store_tmp\")}.tmp`;", "sha": "f9766bba5b1c" }, { "text": "const tmpPath = `${this.filePath}.${process.pid}.${createId(\"subagent_store_tmp\")}.tmp`;", "sha": "f9766bba5b1c" }],
+      "packages/core/src/subagents.ts:768": [{ "text": "await rename(tmpPath, this.filePath);", "sha": "8e83f9539525" }],
+      "packages/core/src/workflow-runs.ts:777": [{ "text": "const raw = parseJsonOfFile(await readStoreText(this.filePath, \"workflow-runs\"), this.filePath);", "sha": "e9792fd3e3c8" }],
       "packages/core/src/workflow-runs.ts:854": [{ "text": "const text = encodeStoreText(`${JSON.stringify(records, null, 2)}\\n`, { label: \"workflow-runs\", file: this.filePath });", "sha": "3fb4eb971068" }, { "text": "const text = encodeStoreText(`${JSON.stringify(records, null, 2)}\\n`, { label: \"workflow-runs\", file: this.filePath });", "sha": "3fb4eb971068" }],
       "packages/core/src/workflow-runs.ts:858": [{ "text": "recordStoreWrite(text, { label: \"workflow-runs\", file: this.filePath });", "sha": "8b8f45ca13ea" }],
-      "packages/core/vitest.setup.ts:19-22": [{ "text": "// OMEGA_STORE_KEY they would make a key under the Omega home the test process started with, which the", "sha": "13e84bb9f036" }]
+      "packages/core/vitest.setup.ts:18-21": [{ "text": "// OMEGA_STORE_KEY they would make a key under the Omega home the test process started with, which the", "sha": "13e84bb9f036" }]
     }
   }
 }

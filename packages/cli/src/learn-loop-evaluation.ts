@@ -56,7 +56,7 @@ export function learnLoopGraderScorer(graderModel: string): string {
 /** Builds the provider for a `<provider>:<model>` spec. Default: {@link createProviderFromModel} reading keys from `env`. */
 export type LearnLoopProviderFactory = (spec: string, env: Record<string, string | undefined>) => ModelProvider;
 
-export const defaultLearnLoopProviderFactory: LearnLoopProviderFactory = (spec, env) => createProviderFromModel(spec, { env });
+export const defaultLearnLoopProviderFactory: LearnLoopProviderFactory = (spec, env) => { requirePermittedModel(env, spec, undefined, { oneKey: "environment" }); return createProviderFromModel(spec, { env }); };
 
 /** Recorded answers: `{ "<model id>": { "<rowId>": "<answer>" } }`. */
 export type LearnLoopRecordedOutputs = Record<string, Record<string, string>>;
@@ -195,7 +195,7 @@ export function assertLearnLoopHeldOut(
 export async function readLearnLoopOutputsFile(path: string): Promise<LearnLoopRecordedOutputs> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(path, "utf8"));
+    parsed = parseJsonText(await readTextFile(path));
   } catch (error) {
     throw new LearnLoopInputError(`cannot read --outputs ${path}: ${errorMessage(error)}`);
   }
@@ -467,3 +467,6 @@ export function resolveLearnLoopGrader(
   stderr.write(`note: no --grader-model, so the base model ${model} grades the answers, its own included; pass --grader-model <provider>:<model> to choose another grader\n`);
   return { model, provider };
 }
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { requirePermittedModel } from "./model-policy.js";
+import { parseJsonText, readTextFile } from "./json-file.js";

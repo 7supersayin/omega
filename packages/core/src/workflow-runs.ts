@@ -1,4 +1,4 @@
-import { checkpointApprovalBindings, workflowApprovalAliasReused } from "./workflow-approval-bindings.js";
+import { checkpointApprovalBindings, currentApprovalId, workflowApprovalAliasReused } from "./workflow-approval-bindings.js";
 import { appendFile, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { withFileStoreLock } from "./file-store-lock.js";
@@ -774,7 +774,7 @@ export class FileWorkflowRunStore implements WorkflowRunStore {
   private async readRecords(): Promise<Map<string, WorkflowRunRecord>> {
     let records = new Map<string, WorkflowRunRecord>();
     try {
-      const raw = JSON.parse(await readStoreText(this.filePath, "workflow-runs")) as unknown;
+      const raw = parseJsonOfFile(await readStoreText(this.filePath, "workflow-runs"), this.filePath);
       if (Array.isArray(raw)) {
         records = new Map(raw.filter(isWorkflowRunRecord).map((record) => {
           const normalized = normalizeWorkflowRunRecord(record);
@@ -1016,14 +1016,18 @@ export function workflowRunsPastExpiry(records: readonly WorkflowRunRecord[], no
   });
 }
 
-/** Finds a queued review by bound ID, or by an unambiguous native alias that has not identified a different gate. */
+/** Finds a queued review by bound ID (also one it had before another approval of its run was decided), or by an unambiguous native alias that has not identified a different gate. */
 export function workflowApprovalRequest(
   records: readonly WorkflowRunRecord[],
   runId: string,
   approvalId: string
 ): WorkflowApprovalRequest | undefined {
   const pending = workflowApprovalQueue(records).filter((request) => request.runId === runId);
-  const exact = pending.find((request) => request.id === approvalId);
+  const byId = (ids: readonly (string | undefined)[]) => pending.find((request) => ids.includes(request.id));
+  const exact = byId([approvalId]) ?? (approvalId.startsWith("approval:v1:") ? byId(records.filter((record) => record.id === runId).map((record) => {
+    const checkpoint = pendingWaitingCheckpoint(record);
+    return checkpoint === undefined ? undefined : currentApprovalId(runId, checkpoint, approvalId);
+  })) : undefined);
   // A bound id that matches no pending request is refused here, not read again as an alias.
   if (exact !== undefined || approvalId.startsWith("approval:v1:")) return exact;
   const matching = pending.filter((request) => request.approvalId === approvalId);
@@ -1257,3 +1261,6 @@ export function workflowRunStoreToolJournal(store: WorkflowRunStore | undefined,
   const databasePath = store === undefined ? undefined : (store as unknown as Record<symbol, unknown>)[SQLITE_WORKFLOW_RUN_STORE_PATH];
   return typeof databasePath === "string" ? sqliteWorkflowToolJournal(databasePath, runId) : undefined;
 }
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { parseJsonOfFile } from "@omega/memory/json-fault";

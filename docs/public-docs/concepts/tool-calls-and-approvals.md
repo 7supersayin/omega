@@ -53,7 +53,7 @@ Each call in a model's reply goes through these checks, in this order. The first
 | 3 | The model provider accepts the media the tool's results carry, when the tool declares `resultMedia` | `tool '<name>' requires tool-result media unsupported by provider '<id>': …` |
 | 4 | The tool is registered and the arguments match its input schema | `Unknown tool: <name>`, or `Invalid input for <name>: … Fix the arguments and call the tool again.` |
 | 5 | The repeat guard, on a tool with `repeatPolicy: "reuse-until-mutation"` that is marked `readOnly` (and not `idempotent: false`), or whose input schema has an idempotency key property | For a read, a note that the same call already succeeded and nothing has changed since. For a write, `Not run: an identical call with this idempotency key already succeeded in this run; call again with a new idempotencyKey to run it.` The tool does not run again, and no approval is asked |
-| 6 | The configured tool-call journal, when the run has one (`journal`) | A call that already succeeded under the run id is answered from the journal ([Durability](durability.md)) |
+| 6 | The configured tool-call journal, when the run has one (`journal`) | A call that already returned under the run id is answered from the journal, with the same result or failure ([Durability](durability.md)) |
 | 7 | Approval, decided as in the diagram above. An approval can carry edited arguments, which the later checks and the tool then get | `Tool approval is required, but no approval handler is configured.`, the reason your handler gave, or, for edited arguments that fail the input schema, the schema error |
 | 8 | A `preActionAuthorizer`, when you set one | Blocked, with the authorizer's reason |
 | 9 | Capability grants, when you set a `syscallTable` and `syscallPrincipal` | Blocked; the decision is written to the audit ledger |
@@ -82,7 +82,7 @@ export async function main() {
     {
       name: "Refund desk",
       instructions: "Refund the order the customer names, then tell them what happened.",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       tools: [refundOrder]
     },
     "Please refund order 42. It cost 900 dollars.",
@@ -133,7 +133,7 @@ The run goes on after a refusal. The model can fix its arguments, try something 
 
 <details><summary>Source</summary>
 
-The checks run in this order inside the tool loop: the budget (`packages/core/src/runtime.ts:6894-6942`), the allowlist (`packages/core/src/runtime.ts:6962-6995`), the provider's result media (`packages/core/src/runtime.ts:7170-7210`), schema preflight (`packages/core/src/runtime.ts:7230-7273`, `packages/core/src/tools.ts:623-665`), the repeat guard (`packages/core/src/runtime.ts:7274-7321`), journal replay (`packages/core/src/runtime.ts:7322-7648`), approval (`packages/core/src/runtime.ts:7649-7692`), the pre-action authorizer (`packages/core/src/runtime.ts:7784-7841`) and the syscall table (`packages/core/src/runtime.ts:7829-7880`). A tool body that throws becomes `ok: false` (`packages/core/src/tools.ts:912-972`). The approval decision is `toolApprovalReason` then `approvalRequired` (`packages/core/src/runtime.ts:10847-10849`, `packages/core/src/runtime.ts:10859-10896`); with no handler the call is denied (`packages/core/src/runtime.ts:10965-10981`); the threshold defaults to `"high"` (`packages/core/src/runtime.ts:2454`). What the model reads: `packages/core/src/runtime.ts:7734-7748`, `packages/core/src/runtime.ts:11842-11863`, and the system note after a refusal (`packages/core/src/runtime.ts:8884`, `packages/core/src/tool-approval-rejection.ts:10-15`). Approval-bearing and non-read-only calls run serially (`packages/core/src/runtime.ts:8660-8709`).
+The checks run in this order inside the tool loop: the budget (`packages/core/src/runtime.ts:7034-7082`), the allowlist (`packages/core/src/runtime.ts:7102-7135`), the provider's result media (`packages/core/src/runtime.ts:7310-7350`), schema preflight (`packages/core/src/runtime.ts:7370-7413`, `packages/core/src/tools.ts:623-665`), the repeat guard (`packages/core/src/runtime.ts:7414-7462`), journal replay (`packages/core/src/runtime.ts:7463-7800`), approval (`packages/core/src/runtime.ts:7801-7844`), the pre-action authorizer (`packages/core/src/runtime.ts:7936-7993`) and the syscall table (`packages/core/src/runtime.ts:7981-8032`). A tool body that throws becomes `ok: false` (`packages/core/src/tools.ts:914-974`). The approval decision is `toolApprovalReason` then `approvalRequired` (`packages/core/src/runtime.ts:11039-11041`, `packages/core/src/runtime.ts:11051-11090`); with no handler the call is denied (`packages/core/src/runtime.ts:11159-11175`); the threshold defaults to `"high"` (`packages/core/src/runtime.ts:2458`). What the model reads: `packages/core/src/runtime.ts:7886-7900`, `packages/core/src/runtime.ts:12036-12060`, and the system note after a refusal (`packages/core/src/runtime.ts:9057`, `packages/core/src/tool-approval-rejection.ts:150-155`). Approval-bearing and non-read-only calls run serially (`packages/core/src/runtime.ts:8833-8882`).
 
 </details>
 
@@ -154,7 +154,7 @@ The example above replays recorded replies. `examples/docs/concepts/a/concepts.l
 
 <details><summary>Source</summary>
 
-A tool with no annotations needs no approval unless the runtime sets `unannotatedTools: "ask"` (`packages/core/src/runtime.ts:11363-11368`). A workflow tool node calls `runtime.tools.execute` directly, which validates the schema and runs the body (`packages/core/src/workflow.ts:2743-2894`, `packages/core/src/tools.ts:674-682`).
+A tool with no annotations needs no approval unless the runtime sets `unannotatedTools: "ask"` (`packages/core/src/runtime.ts:11559-11564`). A workflow tool node calls `runtime.tools.execute` directly, which validates the schema and runs the body (`packages/core/src/workflow.ts:2745-2897`, `packages/core/src/tools.ts:674-682`).
 
 </details>
 

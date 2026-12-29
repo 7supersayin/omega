@@ -194,12 +194,12 @@ function contextSurface(root: string, receipt: ChatWorkflowTurnReceipt, json = f
 describe("compact and context human output uses user terms", () => {
   for (const [label, receipt] of RECEIPTS) {
     for (const line of ["/compact --dry-run", "/compact keep the synthetic plan"]) {
-      it(`${line} after a ${label} shows the last-turn line without internal words`, async () => {
+      it(`${line} after a ${label} says nothing of the way that the last message took`, async () => {
         const surface = compactSurface(receipt());
         await surface.command.run(line, undefined);
         const text = surface.out.text();
-        expect(text).toMatch(/last turn\s*:/);
-        expect(text).toContain("/route last --json");
+        expect(text).toMatch(/summed up now|would sum up/);
+        expect(text).not.toMatch(/last turn|\/route/);
         expect(text).not.toMatch(INTERNAL_WORDS);
       });
     }
@@ -229,10 +229,18 @@ describe("compact and context human output uses user terms", () => {
     }
   }
 
-  it("/compact --dry-run renders the parallel agent-team route in user terms", async () => {
-    const surface = compactSurface(societyRouteReceipt());
-    await surface.command.run("/compact --dry-run", undefined);
-    expect(surface.out.text()).toMatch(/last turn\s*: parallel agents: node-synthetic 2 teams \| details=\/route last --json \| change=\/route\n/);
+  it("/context names the parallel helpers of the last message in user terms, and /compact leaves them out", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "omega-context-user-terms-"));
+    try {
+      const context = contextSurface(root, societyRouteReceipt());
+      await context.registry.dispatch("/context", context.ctx);
+      expect(context.out.text()).toMatch(/last turn\s*: parallel agents: node-synthetic 2 teams \| details=\/route last --json \| change=\/route\n/);
+      const compact = compactSurface(societyRouteReceipt());
+      await compact.command.run("/compact --dry-run", undefined);
+      expect(compact.out.text()).not.toMatch(/parallel agents|details=|change=/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("--json receipts keep the workflow field and its route-control value", async () => {

@@ -17,7 +17,7 @@ import { ownCopy, ownField } from "./own-fields.js";
 import { OmegaRuntime } from "./runtime.js";
 import { listTraceEvents, toolSequenceMode, TRACE_READING_JUDGE_KINDS, traceUnavailableJudgeResult, validateJudges } from "./eval-judge-checks.js";
 import { traceEvent } from "./tracing.js";
-import { runOutputNonPassingVerification, verificationAccountingMetadata } from "./verification-accounting.js";
+import { nonPassingRunReason, verificationAccountingMetadata } from "./verification-accounting.js"; import { noProgressMessage } from "./no-progress.js";
 import { asEvalJudgeResult, judgeToolTrajectory, judgeToolUse, type ToolUseDefectKind, type ToolUseJudgeOptions } from "./tool-use-eval.js";
 import type {
   AgentSpec,
@@ -234,9 +234,9 @@ export interface EvalCaseResult {
   /**
    * The error message when the agent run threw (a model or provider error, for example). The case then
    * fails with score 0: every judge fails with the reason `run failed: <error>`, `output` is empty, and
-   * `runId` and `traceId` are ids made for the case record, not the failed run's.
-   */
+   * `runId` and `traceId` are ids made for the case record, not the failed run's. */
   readonly error?: string;
+  /** Why the run was stopped before it finished ({@link RunOutput.noProgress}). The case and each of its judges then fail with score 0. */ readonly stopped?: string;
   /** Set when the suite ran with `repeats` above 1: the case's pass rate and score spread over its runs. */
   readonly repeats?: EvalCaseRepeatStats;
   /** Set when the suite ran with `repeats` above 1: one result per run, in run order. */
@@ -480,10 +480,10 @@ export class EvalRunner {
         judgeResults.push(evaluateJudge(judge, output, traceEvents));
       }
     }
-    const verificationStatus = runOutputNonPassingVerification(output);
-    const score = verificationStatus === undefined ? weightedAverage(judgeResults) : 0;
+    const notPassing = nonPassingRunReason(output); const stopped = noProgressMessage(output);
+    const score = notPassing === undefined ? weightedAverage(judgeResults) : 0;
     const passThreshold = suite.passThreshold ?? 1;
-    const passed = verificationStatus === undefined && score >= passThreshold && judgeResults.every((result) => !result.required || result.passed);
+    const passed = notPassing === undefined && score >= passThreshold && judgeResults.every((result) => !result.required || result.passed);
     return {
       id: ownField(evalCase, "id")!,
       input: ownField(evalCase, "input")!,
@@ -493,7 +493,7 @@ export class EvalRunner {
       traceId: output.traceId,
       output,
       judgeSpecs,
-      judgeResults,
+      judgeResults, ...(stopped !== undefined ? { stopped } : {}),
       traceEvents,
       ...(ownField(evalCase, "tags") !== undefined ? { tags: ownField(evalCase, "tags")! } : {}),
       ...(ownField(evalCase, "metadata") !== undefined ? { metadata: ownField(evalCase, "metadata")! } : {})
@@ -528,7 +528,7 @@ export class EvalRunner {
         passed: result.passed,
         score: result.score,
         ...verificationAccountingMetadata(result.output),
-        ...(result.error !== undefined ? { error: result.error } : {}),
+        ...(result.error !== undefined ? { error: result.error } : {}), ...(result.stopped !== undefined ? { stopped: result.stopped } : {}),
         judgeResults: result.judgeResults.map((judgeResult) => ({
           id: judgeResult.id,
           kind: judgeResult.kind,
@@ -646,7 +646,7 @@ function parseModelJudgeVerdict(rawText: string): { readonly score: number; read
   const cleaned = rawText
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
+    .replace(/(?<!\s)\s*```$/i, "")
     .trim();
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
@@ -768,8 +768,8 @@ export async function evaluateJudgeAsync(
   });
   const rawVerdict = stringifyContent(response.content);
   const verdict = parseModelJudgeVerdict(rawVerdict);
-  const verificationStatus = runOutputNonPassingVerification(output);
-  const passed = verificationStatus === undefined && verdict.parsed && verdict.score >= threshold && (verdict.passedFlag === undefined || verdict.passedFlag || verdict.score >= threshold);
+  const notPassing = nonPassingRunReason(output);
+  const passed = notPassing === undefined && verdict.parsed && verdict.score >= threshold && (verdict.passedFlag === undefined || verdict.passedFlag || verdict.score >= threshold);
   const rawResponseModel =
     response.raw !== null && typeof response.raw === "object" && !Array.isArray(response.raw)
       ? ownField(response.raw as Record<string, unknown>, "model")
@@ -824,16 +824,16 @@ export async function evaluateJudgeAsync(
         }
       : {}),
     ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : usage !== undefined ? { unpriced: true } : {}),
-    ...(verificationStatus !== undefined ? verificationAccountingMetadata(output) : {})
+    ...verificationAccountingMetadata(output)
   };
   return {
     id,
     kind: spec.kind,
     passed,
-    score: verificationStatus === undefined ? verdict.score : 0,
+    score: notPassing === undefined ? verdict.score : 0,
     weight,
     required,
-    reason: verificationStatus === undefined ? verdict.reason : `verification_${verificationStatus}`,
+    reason: notPassing ?? verdict.reason,
     metadata
   };
 }
@@ -854,19 +854,19 @@ export function evaluateJudge(spec: EvalJudgeSpec, output: RunOutput, traceEvent
   const required = spec.required ?? true;
   const threshold = spec.threshold ?? 1;
   const evaluated = scoreJudge(spec, output, traceEvents);
-  const verificationStatus = runOutputNonPassingVerification(output);
-  const passed = verificationStatus === undefined && evaluated.score >= threshold;
+  const notPassing = nonPassingRunReason(output); const verification = verificationAccountingMetadata(output);
+  const passed = notPassing === undefined && evaluated.score >= threshold;
   return {
     id,
     kind: spec.kind,
     passed,
-    score: verificationStatus === undefined ? evaluated.score : 0,
+    score: notPassing === undefined ? evaluated.score : 0,
     weight,
     required,
-    reason: verificationStatus === undefined ? evaluated.reason : `verification_${verificationStatus}`,
+    reason: notPassing ?? evaluated.reason,
     ...(evaluated.metadata !== undefined ? { metadata: evaluated.metadata } : {}),
-    ...(verificationStatus !== undefined
-      ? { metadata: { ...evaluated.metadata, ...verificationAccountingMetadata(output) } }
+    ...(Object.keys(verification).length > 0
+      ? { metadata: { ...evaluated.metadata, ...verification } }
       : {})
   };
 }
@@ -1060,7 +1060,7 @@ export function summarizeEvalSuiteResult(result: EvalSuiteResult): JsonObject {
           ? { metadata: judge.metadata }
           : {})
       })),
-      ...(caseResult.error !== undefined ? { error: caseResult.error } : {}),
+      ...(caseResult.error !== undefined ? { error: caseResult.error } : {}), ...(caseResult.stopped !== undefined ? { stopped: caseResult.stopped } : {}),
       ...(caseResult.repeats !== undefined ? { repeats: repeatStatsToJson(caseResult.repeats) } : {}),
       ...(ownField(caseResult, "turnResults") !== undefined ? { turns: ownField(caseResult, "turnResults")!.map((turn) => {
         const error = ownField(turn, "error");

@@ -1,25 +1,69 @@
+import type { ModelRequest } from "@omega/core";
 import {
   DEFAULT_MODEL_TRANSPORT_RETRY_POLICY,
   isModelTransportFinal,
+  isModelTransportRetriesExhausted,
+  modelRequestDispatchState,
   isTransientModelError,
-  modelRetryDelayMs
+  modelRetryDelayMs,
+  modelRetryEnabled,
+  namedModelRetries
 } from "@omega/core";
+import { isModelUnavailableError } from "./model-unavailable-error.js";
 import { valueAfter } from "./utils.js";
 
 /** The TUI uses the core transport default unless the user explicitly overrides it. */
 export const DEFAULT_CHAT_MAX_RETRIES = DEFAULT_MODEL_TRANSPORT_RETRY_POLICY.maxRetries;
 export const CHAT_RETRY_DELAY_CAP_MS = DEFAULT_MODEL_TRANSPORT_RETRY_POLICY.maxDelayMs;
+/** Keep an opt-in retry window bounded even when a caller passes an unexpectedly large value. */
+export const MAX_CHAT_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-export function resolveMaxRetries(args: readonly string[]): number {
-  return resolveExplicitMaxRetries(args) ?? DEFAULT_CHAT_MAX_RETRIES;
+export function resolveMaxRetries(args: readonly string[], env: NodeJS.ProcessEnv): number {
+  return resolveExplicitMaxRetries(args, env) ?? DEFAULT_CHAT_MAX_RETRIES;
 }
 
-/** Undefined means the user did not select a retry count, so core defaults must apply. */
-export function resolveExplicitMaxRetries(args: readonly string[]): number | undefined {
+/**
+ * Undefined means the user did not select a retry count, so core defaults must apply. `OMEGA_MODEL_RETRY=off` selects 0,
+ * whatever number a flag gives: each request is sent once.
+ */
+export function resolveExplicitMaxRetries(args: readonly string[], env: NodeJS.ProcessEnv): number | undefined {
+  if (!modelRetryEnabled(env.OMEGA_MODEL_RETRY, true)) return 0;
   const raw = valueAfter(args, "--max-retries");
   if (raw === undefined) return undefined;
   const n = Number(raw);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
+}
+
+/** Resolve the opt-in post-budget retry window, expressed in seconds on the CLI. */
+export function resolveRetryWindowMs(args: readonly string[], env: NodeJS.ProcessEnv): number {
+  const given = resolveExplicitRetryWindowMs(args) ?? 0;
+  return modelRetryEnabled(env.OMEGA_MODEL_RETRY, true) ? given : 0;
+}
+
+/** Undefined means the user did not select a retry window. Zero explicitly disables it. */
+export function resolveExplicitRetryWindowMs(args: readonly string[]): number | undefined {
+  const raw = valueAfter(args, "--retry-window");
+  if (raw === undefined) return undefined;
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    throw new Error("--retry-window must be a non-negative finite number of seconds.");
+  }
+  return Math.min(MAX_CHAT_RETRY_WINDOW_MS, Math.floor(seconds * 1000));
+}
+
+/** The `retry` option of a core model provider. */
+export interface ModelRetryOption {
+  readonly retry?: false | ModelRetryOptions;
+}
+
+/**
+ * `maxRetries` as the `retry` option of a core model provider. Undefined leaves the provider's own default;
+ * 0, or `OMEGA_MODEL_RETRY=off`, turns its retry off. An account whose plan is used up is asked once. `waits`: told of
+ * each wait, where another layer hides them (inner-waits.ts).
+ */
+export function modelRetryOption(maxRetries: number | undefined, env: NodeJS.ProcessEnv, waits: Pick<ModelRetryOptions, "onRetry" | "onRetryResume"> = {}): ModelRetryOption {
+  if (maxRetries === 0 || !modelRetryEnabled(env.OMEGA_MODEL_RETRY, true)) return maxRetries === undefined ? {} : { retry: false };
+  return { retry: exceptUsedUpPlan({ sleep: waitBetweenTries, ...waits, ...(maxRetries === undefined ? { rateLimitBackoff: RATE_LIMIT_BACKOFF } : namedModelRetries(maxRetries)) }) };
 }
 
 export function retryDelayMs(attempt: number): number {
@@ -31,10 +75,32 @@ export function retryDelayMs(attempt: number): number {
 }
 
 export function isTransientChatError(error: unknown): boolean {
-  // The model retry wrapper already retried (or refused to resend) this request; re-running the whole
-  // turn would stack a second policy on top of it.
-  if (isModelTransportFinal(error)) return false;
+  return classifyTransientChatError(error, false);
+}
+
+/**
+ * Classify a transport-final error for the bounded turn retry window. A final marker is normally
+ * an outer-loop veto, but a wrapper that spent a retry has already consumed its own budget and may
+ * safely be given one fresh, trace-free turn pass. Replay-forbidden and non-transient errors still
+ * fail closed.
+ */
+export function isTransientChatErrorForRetryWindow(error: unknown): boolean {
+  return classifyTransientChatError(error, true);
+}
+
+function classifyTransientChatError(error: unknown, allowExhaustedFinal: boolean): boolean {
+  if (allowExhaustedFinal) {
+    // A request with captured gateway authority may already have reached the provider. The
+    // bounded turn retry is only safe when that authority explicitly proves it did not dispatch.
+    const dispatched = modelRequestDispatchState(error);
+    if (dispatched === true || dispatched === "unknown") return false;
+  }
+  if (isModelTransportFinal(error) && !(allowExhaustedFinal && (isModelTransportRetriesExhausted(error) || isRefusedForThePlan(error)))) return false;
   const chain = errorCauseChain(error);
+  // A model the account cannot use fails the same way on every attempt, even behind a 503 status.
+  if (chain.some((entry) => isModelUnavailableError(typeof entry === "string" ? entry : entry instanceof Error ? entry.message : "")) || lacksModelInPlan(error)) return false;
+  // Nor does an account without credit or quota get any back by waiting. So `--retry-window` does not wait for one.
+  if (chain.some(isSpentAccount) || (!allowExhaustedFinal && (isPlanUsedUp(error) || chain.some((entry) => entry instanceof Error && isHeldOpen(entry.message))))) return false; // held open: it would stand at the end of the queue once more
   if (chain.some((entry) => {
     if (typeof entry !== "object" || entry === null) return false;
     const metadata = entry as TransportErrorMetadata;
@@ -83,3 +149,60 @@ function isAbortShape(error: unknown): boolean {
     || record.code === "ERR_ABORTED"
     || record.code === "UND_ERR_ABORTED";
 }
+
+/** The longest wait of a refused request that a retry waits out, as in core's retry wrapper. */
+const SHORT_WAIT_MS = 60_000;
+/**
+ * True when the plan of the account, or a limit of it, is used up until it resets, so asking again at once cannot help. A
+ * limit that is counted by the minute, or for which the provider names a wait of a minute at the most, passes by itself: a
+ * rate limit. One that lasts longer than a retry waits is used up.
+ */
+export function isPlanUsedUp(error: unknown): boolean {
+  const chain = errorCauseChain(error).filter((entry): entry is Error => entry instanceof Error);
+  if (modelErrorHttpStatus(error) === 429 && usedUpMs(error) > 0) return true;
+  return chain.some((entry) => isUsageLimitError(entry.message)) && !chain.some(passesByItself);
+}
+
+function passesByItself(error: Error): boolean {
+  if (countsByTheMinute(error.message)) return true;
+  const { retryAfterMs } = error as { retryAfterMs?: unknown };
+  // ChatGPT names the wait in its answer, not in a header.
+  const wait = typeof retryAfterMs === "number" ? retryAfterMs : namedWaitMs(error);
+  return (wait > 0 || retryAfterMs === 0) && wait <= SHORT_WAIT_MS;
+}
+
+/** A plan that is used up is asked once, so no retry was spent. It resets by itself, and `--retry-window` can wait for that. */
+function isRefusedForThePlan(error: unknown): boolean {
+  return modelErrorHttpStatus(error) === 429 && isPlanUsedUp(error);
+}
+
+/** `options` of a retry wrapper that asks an account whose plan is used up only once. */
+export function exceptUsedUpPlan(options: ModelRetryOptions): ModelRetryOptions {
+  const passes = options.isTransient ?? isTransientModelError;
+  return { ...options, isTransient: (error) => !isPlanUsedUp(error) && !lacksModelInPlan(error) && passes(error) };
+}
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { modelErrorHttpStatus, type ModelRetryOptions } from "@omega/core"; import { waitBetweenTries } from "./inner-waits.js";
+import { isSpentAccount } from "../providers/quota-failover.js"; import { isHeldOpen } from "./held-open-words.js";
+import { countsByTheMinute, isNotInPlan, isUsageLimitError, namedWaitMs, RATE_LIMIT_WAIT_MS, usedUpMs } from "./usage-limit-error.js"; // not from auth-error-hint.ts, which would load the full screen into every command
+
+/**
+ * How long a model call waits for a rate limit to pass: longer than the minute that most of them count. Not when the user
+ * named the number of tries: that number then holds. And not for a plan that is used up or an account without credit,
+ * which gets nothing back in that time, nor for a call {@link BESIDE_THE_WORK}.
+ */
+export { RATE_LIMIT_WAIT_MS };
+/**
+ * The agents of the chat's own calls beside the work: a look at the answer or at the state of the turn, and a summary of
+ * the chat. The work is done or goes on without them, and no line tells of their waits, so they keep to the usual tries.
+ */
+const BESIDE_THE_WORK: ReadonlySet<string> = new Set(["chat-model-skeptic-verifier", "chat-finding-kind", "chat-metacognition-monitor", "chat-forage-relevance", "chat-compaction"]);
+export const RATE_LIMIT_BACKOFF = {
+  totalMs: ({ error, request }: { readonly error: unknown; readonly request: ModelRequest }): number =>
+    BESIDE_THE_WORK.has(request.agent.id) || isPlanUsedUp(error) || lacksModelInPlan(error) || errorCauseChain(error).some(isSpentAccount) ? 0 : RATE_LIMIT_WAIT_MS
+};
+
+/** Whether the plan of the key does not have the model that was asked ({@link isNotInPlan}). */
+export const lacksModelInPlan = (error: unknown): boolean =>
+  errorCauseChain(error).some((entry) => entry instanceof Error && isNotInPlan(entry.message));

@@ -115,13 +115,17 @@ export const SANDBOX_DEFAULT_HOME_SECRET_PATHS: readonly string[] = Object.freez
   ".npmrc", ".pypirc", ".cargo/credentials", ".cargo/credentials.toml",
   ".azure", ".terraform.d", ".config/op", "Library/Keychains",
   ".omega", ".config/omega", ".codex/auth.json", ".claude/.credentials.json",
-  ".config/anthropic", ".config/openai", ".vault-token", ".pgpass", ".config/configstore"
+  ".config/anthropic", ".config/openai", ".vault-token", ".pgpass", ".config/configstore",
+  // Where the same programs keep them on Windows. `%APPDATA%` is this folder unless an administrator moved it.
+  ...(process.platform === "win32"
+    ? ["gcloud", "GitHub CLI", "gnupg", "terraform.d", "postgresql/pgpass.conf"].map((store) => `AppData/Roaming/${store}`)
+    : [])
 ]);
 
 /** The stores of {@link SANDBOX_DEFAULT_HOME_SECRET_PATHS} that are single files, not directories. */
 const SANDBOX_HOME_SECRET_FILES: ReadonlySet<string> = new Set([
   ".docker/config.json", ".netrc", ".git-credentials", ".npmrc", ".pypirc", ".cargo/credentials", ".cargo/credentials.toml",
-  ".codex/auth.json", ".claude/.credentials.json", ".vault-token", ".pgpass"
+  ".codex/auth.json", ".claude/.credentials.json", ".vault-token", ".pgpass", "AppData/Roaming/postgresql/pgpass.conf"
 ]);
 
 /**
@@ -380,7 +384,7 @@ export interface SandboxConfinementReport {
     /** The home credential stores the kernel does not deny while writes are enforced, with why. Present exactly when non-empty. */
     readonly unconfinedHomeStores?: readonly SandboxUnconfinedHomeStore[];
     /** Linux, when shell confinement was asked for: the mount namespace's state (see {@link SandboxMountNamespaceReport}). */
-    readonly mountNamespace?: SandboxMountNamespaceReport;
+    readonly mountNamespace?: SandboxMountNamespaceReport; /** Present beside a `mountNamespace` that is not enforced: whether a command can open a Unix socket, the host's included. */ readonly unixSockets?: "open" | "blocked";
     readonly reason?: string;
     readonly warnings: readonly string[];
   };
@@ -785,8 +789,10 @@ function scanStore(store: string, writableRoots: readonly string[], holds: boole
 }
 
 /**
- * Wrap a command in the resolved mechanism. A no-op when confinement is inactive, and idempotent
- * when the command is already the mechanism's own driver, so a nested sandbox cannot double-wrap.
+ * Wrap a command in the resolved mechanism. A no-op when confinement is inactive. A command that is
+ * already the seatbelt driver with exactly this plan's profile, then the command, is left as it is;
+ * any other driver line (another profile, or more options after it) is wrapped like every command, so the
+ * caller's profile never replaces this one. An active plan this function cannot apply throws.
  */
 export function applySandboxShellConfinement(
   confinement: SandboxShellConfinement,
@@ -804,16 +810,14 @@ export function applySandboxShellConfinement(
       args
     });
   }
-  if (confinement.mechanism !== "macos-seatbelt") {
+  const profile = confinement.mechanism === "macos-seatbelt" ? confinement.profile : undefined;
+  if (profile === undefined) {
+    throw new Error(`Sandbox shell confinement ${String(confinement.mechanism)} is active but cannot be applied, so the command was refused.`);
+  }
+  if (command === MACOS_SEATBELT_EXECUTABLE && args[0] === "-p" && args[1] === profile && args[2] !== undefined && !args[2].startsWith("-")) {
     return { command, args };
   }
-  if (command === MACOS_SEATBELT_EXECUTABLE) {
-    return { command, args };
-  }
-  return {
-    command: MACOS_SEATBELT_EXECUTABLE,
-    args: ["-p", confinement.profile!, command, ...args]
-  };
+  return { command: MACOS_SEATBELT_EXECUTABLE, args: ["-p", profile, command, ...args] };
 }
 
 /**
@@ -844,7 +848,7 @@ export interface SandboxConfinementReportInput {
   /** The network line; its summary is appended to the report's. */
   readonly network?: SandboxNetworkReport;
   /** Linux only, when shell confinement was asked for: what the mount namespace enforces, or why it cannot. */
-  readonly mountNamespace?: SandboxMountNamespaceReport;
+  readonly mountNamespace?: SandboxMountNamespaceReport; /** Read where `mountNamespace` is not enforced: whether a command can open a Unix socket. */ readonly unixSockets?: "open" | "blocked";
 }
 
 /**
@@ -871,6 +875,11 @@ export interface SandboxMountNamespaceReport {
    * and one is killed if such a socket is re-created while it runs) or `no-risky-groups`. Names no gid, group or path.
    */
   readonly groupIsolation?: "helpers" | "refused-groups" | "exposed-groups" | "no-risky-groups";
+  /**
+   * The list of credential stores that were found through a link (`file`), which keeps them hidden after the link is gone: the
+   * places no link leads to now (`unlinked`), and what is wrong with the list (`problem`). Left out when neither is the case.
+   */
+  readonly linkedStores?: { readonly file: string; readonly unlinked: readonly string[]; readonly problem?: string };
 }
 
 /** Stated when the mount namespace was wanted and cannot be made: the report must not read as if it held. */
@@ -889,14 +898,14 @@ export function describeSandboxConfinement(
   const writeEnforced = input.shell.active;
   const kernelRules = writeEnforced ? input.shell.kernelRules : undefined;
   const unconfinedHomeStores = writeEnforced ? input.shell.unconfinedHomeStores ?? [] : [];
-  const mountNamespace = ownField(input, "mountNamespace");
+  const mountNamespace = ownField(input, "mountNamespace"), unixSockets = mountNamespace?.enforced === false ? ownField(input, "unixSockets") : undefined;
   const warnings = [
     ...(writeEnforced ? [] : [SANDBOX_SHELL_WRITES_UNCONFINED_WARNING, SANDBOX_SHELL_TEXT_GUARD_ONLY_WARNING]),
     ...(kernelRules !== undefined ? [] : [SANDBOX_SHELL_HOME_SECRETS_READABLE_WARNING]),
     ...unconfinedHomeStores.map((entry) => `~/${entry.store} is NOT kernel-denied: ${HOME_STORE_REASON_TEXT[entry.reason]}.`),
     SANDBOX_SHELL_READS_UNCONFINED_WARNING,
     ...(mountNamespace !== undefined && !mountNamespace.enforced
-      ? [`${SANDBOX_MOUNT_NAMESPACE_UNAVAILABLE_WARNING}${mountNamespace.reason === undefined ? "" : ` (${mountNamespace.reason})`}`]
+      ? [`${SANDBOX_MOUNT_NAMESPACE_UNAVAILABLE_WARNING}${mountNamespace.reason === undefined ? "" : ` (${mountNamespace.reason})`}`, ...(unixSockets === undefined ? [] : [unixSockets === "open" ? SANDBOX_UNIX_SOCKETS_OPEN_WARNING : "A command cannot open a Unix socket here: nobody approves this sandbox's commands one by one."])]
       : []),
     ...(mountNamespace !== undefined && mountNamespace.enforced ? [SANDBOX_MOUNT_NAMESPACE_SOCKET_SCOPE_NOTE] : [])
   ];
@@ -936,7 +945,7 @@ export function describeSandboxConfinement(
       policyEnforcement: writeEnforced ? "kernel-and-text-guard" : "text-guard-only",
       ...(kernelRules === undefined ? {} : { kernelRules }),
       ...(unconfinedHomeStores.length === 0 ? {} : { unconfinedHomeStores: unconfinedHomeStores.map((entry) => ({ ...entry })) }),
-      ...(mountNamespace === undefined ? {} : { mountNamespace }),
+      ...(mountNamespace === undefined ? {} : { mountNamespace }), ...(unixSockets === undefined ? {} : { unixSockets }),
       ...(input.shell.inactiveReason === undefined ? {} : { reason: input.shell.inactiveReason }),
       warnings
     },
@@ -959,3 +968,6 @@ void shellConfinementInputFieldsComplete;
 // PPOLL-SANDBOX: imports are hoisted; they sit here so the change leaves every earlier line where it was.
 import { ownOptionCopy, type EveryField } from "./sandbox-request.js";
 import { ownField } from "./own-fields.js";
+/** Stated where no mount namespace hides the host's Unix sockets and a command may open them. */
+export const SANDBOX_UNIX_SOCKETS_OPEN_WARNING =
+  "The host's Unix sockets (docker's, the ssh agent's, the user service manager's) are open to a command, and work it hands them runs outside the sandbox.";

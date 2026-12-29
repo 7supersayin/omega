@@ -17,6 +17,7 @@ import type {
   OmegaRequestOptions,
   OmegaTransport
 } from "./client.js";
+import { seg } from "./path-segment.js";
 
 /**
  * The deliverable verticals (mirrors `@omega/core`'s `DeliverableKind`; kept structural to stay core-free).
@@ -147,7 +148,10 @@ export interface OmegaDeliverableCompareRequest {
 export interface OmegaDeliverableCreateRequest {
   readonly kind: OmegaDeliverableKind;
   readonly prompt: string;
-  /** Kind-specific steering passed through to the engine (e.g. slideCount, theme, format). */
+  /**
+   * Kind-specific steering passed through to the engine (e.g. slideCount, theme, format). Every engine also reads
+   * `source` (the person's own data in full) and `example: true` (made-up values are allowed and marked).
+   */
   readonly options?: Record<string, unknown>;
   /** The task/chat this deliverable belongs to (recorded in meta; filters `list`). */
   readonly taskId?: string;
@@ -354,11 +358,6 @@ export class OmegaArtifactsResource {
   shared<T = OmegaJsonValue>(token: string, options?: OmegaRequestOptions): OmegaApiPromise<T> {
     return this.t.request<T>({ method: "GET", path: `/workspace/artifacts/shared/${seg(token)}`, ...overrides(options) });
   }
-}
-
-/** Encode one path segment safely. */
-function seg(value: string): string {
-  return encodeURIComponent(value);
 }
 
 /** Fold `OmegaRequestOptions` into the per-request overrides an `OmegaRequestInit` accepts. */

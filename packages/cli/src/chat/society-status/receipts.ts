@@ -21,7 +21,9 @@ import {
 } from "../workflow-status-evidence.js";
 import { workflowTaskTreeParallelTeamExecutionsJson } from "../workflow-task-tree-parallel-team-executions.js";
 import { workflowTaskTreeParallelTeamRoutesJson } from "../workflow-task-tree-parallel-team-routes.js";
+import type { LiveTeamSnapshot } from "../live-team-snapshot.js";
 import type { SocietyLaneTree } from "../society-lane-tree.js";
+import { agentsInStatus, chosenRoutes } from "../agents-in-status.js";
 import { societyStatusNextActions } from "./actions.js";
 import {
   CHAT_SOCIETY_STATUS_TOOL_PROTOCOL,
@@ -45,6 +47,7 @@ interface SocietyStatusReceiptInput {
   readonly routing: SocietyStatusRoutingState;
   readonly backgroundTasks: readonly SocietyStatusBackgroundTask[];
   readonly societyLanes?: SocietyLaneTree;
+  readonly liveTeams?: LiveTeamSnapshot;
   readonly taskTreeReceiptCount: number;
   readonly lastWorkflowReceipt?: ReturnType<NonNullable<CreateSocietyStatusToolOptions["getLastWorkflowReceipt"]>>;
   readonly flags: SocietyStatusFlags;
@@ -52,6 +55,7 @@ interface SocietyStatusReceiptInput {
 
 export function societyStatusReceipt(input: SocietyStatusReceiptInput): SocietyStatusToolResult {
   const names = new Set(input.tools.map((tool) => tool.name));
+  const agents = agentsInStatus(names, input.routing);
   const subagents = subagentStatus(input.subagents);
   const taskTree = omegaTaskTreeCoreInventory(names);
   const distribution = omegaTaskDistributionInventory(names);
@@ -62,6 +66,7 @@ export function societyStatusReceipt(input: SocietyStatusReceiptInput): SocietyS
     ok: true,
     protocol: CHAT_SOCIETY_STATUS_TOOL_PROTOCOL,
     capability: "society/task-distribution status",
+    ...(agents !== undefined ? { agents } : {}),
     projectId: input.projectId,
     sessionId: input.sessionId,
     workspaceRoot: input.workspaceRoot,
@@ -71,9 +76,7 @@ export function societyStatusReceipt(input: SocietyStatusReceiptInput): SocietyS
     },
     routing: {
       mode: input.routing.mode ?? "unknown",
-      societyModeOn: input.routing.societyModeOn ?? "unknown",
-      societyAutoMode: input.routing.societyAutoMode ?? "unknown",
-      societyElasticMode: input.routing.societyElasticMode ?? "unknown",
+      ...chosenRoutes(input.routing),
       preferredOrganismTaskTreeRoute: input.routing.preferredOrganismTaskTreeRoute ?? "unknown",
       overrides: [...CHAT_WORKFLOW_ROUTE_DISCOVERY_ORDER],
       recommended: "elastic",
@@ -99,6 +102,7 @@ export function societyStatusReceipt(input: SocietyStatusReceiptInput): SocietyS
     taskDistribution,
     background: backgroundStatus(input.backgroundTasks),
     ...(input.societyLanes === undefined ? {} : { lanes: societyLaneStatus(input.societyLanes) }),
+    ...(input.liveTeams === undefined ? {} : { live: input.liveTeams as unknown as JsonObject }),
     brain: input.brain === undefined
       ? {
           available: false,
@@ -145,7 +149,7 @@ export function societyStatusReceipt(input: SocietyStatusReceiptInput): SocietyS
 
 function subagentStatus(subagents: readonly SocietyStatusSubagentDescriptor[]): JsonObject {
   return {
-    total: subagents.length,
+    kinds: subagents.length,
     readOnly: subagents.filter((agent) => agent.scope === "read-only").length,
     allTools: subagents.filter((agent) => agent.scope === "all").length,
     roster: subagents.map((agent) => ({

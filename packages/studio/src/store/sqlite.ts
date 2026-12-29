@@ -320,7 +320,7 @@ export async function openStudioSqlite(location: string, timeoutMs = 5_000): Pro
       throw redactStoreFilesystemError(error);
     }
   }
-  const db = new sqlite.DatabaseSync(location, { timeout: timeoutMs });
+  const db = new sqlite.DatabaseSync(location, { timeout: timeoutMs }), waitUntil = Date.now() + timeoutMs;
   db.exec("PRAGMA foreign_keys = ON;");
   // A new store is incremental, so retention can give deleted runs' pages back (KI-STUDIO-03). SQLite applies this only
   // to a database with no tables yet, and only before the WAL switch writes the file's first page; an existing store
@@ -329,7 +329,7 @@ export async function openStudioSqlite(location: string, timeoutMs = 5_000): Pro
   try {
     if (Number(db.prepare("PRAGMA auto_vacuum").get()?.auto_vacuum) !== 2) db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
   } catch { /* e.g. another process is creating the same file */ }
-  if (location !== ":memory:") db.exec("PRAGMA journal_mode = WAL;");
+  if (location !== ":memory:") switchStoreToWal(db, location, waitUntil);
   return db;
 }
 
@@ -374,7 +374,7 @@ export function sqliteTransaction<T>(db: SqliteConnection, body: () => T): T {
     db.exec("COMMIT;");
     return result;
   } catch (error) {
-    db.exec("ROLLBACK;");
+    try { db.exec("ROLLBACK;"); } catch { /* SQLite already ended it: a full disk, an I/O error. The first error is the one to report. */ }
     throw error;
   }
 }
@@ -388,8 +388,8 @@ export function sqliteWrite<T>(db: SqliteConnection, body: () => T): T {
       db.exec("RELEASE studio_nested_write;");
       return result;
     } catch (error) {
-      db.exec("ROLLBACK TO studio_nested_write;");
-      db.exec("RELEASE studio_nested_write;");
+      try { db.exec("ROLLBACK TO studio_nested_write;"); db.exec("RELEASE studio_nested_write;"); }
+      catch { /* SQLite already ended the whole transaction. The first error is the one to report. */ }
       throw error;
     }
   }
@@ -398,9 +398,30 @@ export function sqliteWrite<T>(db: SqliteConnection, body: () => T): T {
     db.exec("COMMIT;");
     return result;
   } catch (error) {
-    db.exec("ROLLBACK;");
+    try { db.exec("ROLLBACK;"); } catch { /* SQLite already ended it: a full disk, an I/O error. The first error is the one to report. */ }
     throw error;
   }
+}
+
+/**
+ * Runs `body`, one write that a power cut may take back: its commit does not wait for the disk, which costs milliseconds on a
+ * cloud machine. A killed process loses nothing, the file stays sound, and the next write that does wait takes this one with it.
+ * Inside a transaction, that transaction's commit decides, and waits. So does a store without a write-ahead log, which some
+ * network folders refuse: there only the wait keeps the file sound.
+ */
+export function withoutDiskWait<T>(db: SqliteConnection, body: () => T): T {
+  const before = Number(db.prepare("PRAGMA synchronous").get()?.synchronous);
+  let waits = !(before > 1) || !isWal(db) || Reflect.get(db, "isTransaction") === true;
+  if (!waits) try { db.exec("PRAGMA synchronous = NORMAL;"); } catch { waits = true; } // refused inside a transaction, which an older Node does not tell
+  if (waits) return body();
+  try { return body(); } finally { db.exec(`PRAGMA synchronous = ${before};`); }
+}
+
+const walOf = new WeakMap<SqliteConnection, boolean>();
+function isWal(db: SqliteConnection): boolean {
+  const known = walOf.get(db) ?? db.prepare("PRAGMA journal_mode").get()?.journal_mode === "wal";
+  walOf.set(db, known);
+  return known;
 }
 
 function beganOwnTransaction(db: SqliteConnection): boolean {
@@ -424,3 +445,32 @@ function beganOwnTransaction(db: SqliteConnection): boolean {
 export function changes(result: { readonly changes: number | bigint }): number {
   return Number(result.changes);
 }
+
+/**
+ * WAL mode, tried again until `waitUntil`: SQLite refuses the switch at once while another process creates the file. The
+ * last try can wait one more busy timeout, so an open takes at most about twice its `timeoutMs`.
+ */
+function switchStoreToWal(db: SqliteConnection, location: string, waitUntil: number): void {
+  try {
+    runWithColdInitRetry(() => db.exec("PRAGMA journal_mode = WAL;"), waitUntil - Date.now());
+  } catch (error) {
+    db.close();
+    throw explainLockedStore(error, location);
+  }
+}
+
+/**
+ * Says a locked store file in words a person can act on; any other error comes back as it is. The message holds no path,
+ * because messages reach crash reports. The path is in `details`, which the `omega` command prints on the terminal.
+ */
+export function explainLockedStore(error: unknown, location: string): unknown {
+  const { code, errcode, errstr } = Object(error) as Record<"code" | "errcode" | "errstr", unknown>;
+  if (typeof errcode !== "number" || (errcode & 0xff) !== 5) return error; // 5 is SQLITE_BUSY, in the low byte
+  const message = "Another Omega process has this project's Studio database open and is using it right now (database is locked).\n" +
+    "Stop the other `omega dev` or `omega serve` of this project, or wait until it has finished. Then start this one again.\n" +
+    "If no other Omega process is running, close any other program that has the file open.";
+  return Object.assign(new Error(message, { cause: error }), { code, errcode, errstr, details: { lockedFile: location } });
+}
+
+// Imported last (imports are hoisted): docs and pins name lines of this file by number.
+import { runWithColdInitRetry } from "@omega/core";

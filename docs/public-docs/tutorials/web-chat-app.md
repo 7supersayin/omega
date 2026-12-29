@@ -182,7 +182,7 @@ export function answer(provider: ModelProvider): Turn {
   };
 }
 
-export async function main(provider = createProviderFromModel("openai:gpt-4o-mini"), port = 3000) {
+export async function main(provider = createProviderFromModel("openai:gpt-6-luna"), port = 3000) {
   const server = createAppServer({ "POST /chat": chatRoute(answer(provider)) });
   console.log(`POST ${await listen(server, port)}/chat`);
   return server;
@@ -215,7 +215,7 @@ export function pageRoutes(): Routes {
   return { "GET /": file(new URL("./public/index.html", import.meta.url), "text/html; charset=utf-8") };
 }
 
-export async function main(provider = createProviderFromModel("openai:gpt-4o-mini"), port = 3000) {
+export async function main(provider = createProviderFromModel("openai:gpt-6-luna"), port = 3000) {
   const server = createAppServer({
     ...pageRoutes(), // (1)
     "POST /chat": chatRoute(answer(provider))
@@ -516,7 +516,7 @@ export function createApprovals(timeoutMs = 300_000) {
 3. The page gets the approval id, the tool, the model's arguments and the reason. The run waits on this promise.
 4. Once `close()` has run, a new approval is refused at once and the page is not asked. Step 6 calls it when the server stops.
 
-`POST /approvals/:id` settles the call. Besides Approve and Reject, the page can approve with changed arguments: the runtime checks them against the tool's input schema, runs the call with them, and tells the model what ran ([Edit a call before it runs](../components/approvals-and-hitl.md#edit-a-call-before-it-runs)):
+`POST /approvals/:id` settles the call. A browser sends the calling page's `Origin`, and `server.ts` answers 403 when it is another site's, so no other page can approve a call. Besides Approve and Reject, the page can approve with changed arguments: the runtime checks them against the tool's input schema, runs the call with them, and tells the model what ran ([Edit a call before it runs](../components/approvals-and-hitl.md#edit-a-call-before-it-runs)):
 
 <!-- include: examples/docs/tutorials/web-chat-app/04-ask-before-acting.ts#L57-L84 -->
 ```ts
@@ -751,7 +751,7 @@ export function createChatServer(provider: ModelProvider, threads: Threads, appr
 
 export async function main(
   env: NodeJS.ProcessEnv = process.env,
-  provider = createProviderFromModel("openai:gpt-4o-mini")
+  provider = createProviderFromModel("openai:gpt-6-luna")
 ) {
   const threads = openThreads(env.THREADS_DB ?? "threads.db");
   const approvals = createApprovals();
@@ -773,7 +773,7 @@ export async function main(
 
 <!-- annotations -->
 1. The health check reads the database, so a database the server cannot read answers 500 instead of 200.
-2. 127.0.0.1 by default, so nothing outside the machine reaches a server you are trying out. In a container, set `HOST=0.0.0.0`.
+2. 127.0.0.1 by default, so nothing outside the machine reaches a server you are trying out. In a container, set `HOST=0.0.0.0`. When people open the app at another address, set `PAGE_ORIGIN` to it, such as `https://chat.example.com` with no slash at the end, or `server.ts` answers 403.
 3. `server.close()` refuses new connections and lets the turns in flight finish; then the database closes.
 4. No decision can reach a server that has stopped listening, so `approvals.close()` refuses the approvals that wait, and any asked later. The run goes on at once instead of waiting for the approval timeout, 5 minutes by default, so the model answers the customer and the turn ends.
 

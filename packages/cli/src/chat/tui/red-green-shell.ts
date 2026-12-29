@@ -230,6 +230,20 @@ export function venvActivation(text: string): string | undefined {
 export function resolveWorkspacePath(base: string, target: string, workspaceRoot?: string): string {
   if (base.startsWith("?")) return `${base}/${target}`;
   if (/^(?:~|-$)|\$/u.test(target)) return `?${target}`;
+  const isWindowsAbsolute = (value: string): boolean =>
+    (value.length >= 3 && /^[A-Za-z]:/u.test(value) && (value[2] === "\\" || value[2] === "/")) || value.startsWith("\\\\");
+  const windows = [workspaceRoot ?? "", base, target].some(isWindowsAbsolute);
+  if (windows) {
+    const root = workspaceRoot !== undefined && path.win32.isAbsolute(workspaceRoot)
+      ? path.win32.resolve(workspaceRoot)
+      : "C:\\u0000workspace";
+    const absolute = path.win32.resolve(root, base, target);
+    if (absolute.toLowerCase() === root.toLowerCase()) return "";
+    const prefix = root.endsWith("\\") ? root : `${root}\\`;
+    return absolute.toLowerCase().startsWith(prefix.toLowerCase())
+      ? absolute.slice(prefix.length).replaceAll("\\", "/")
+      : absolute.replaceAll("\\", "/");
+  }
   const root = workspaceRoot !== undefined && path.posix.isAbsolute(workspaceRoot)
     ? path.posix.resolve(workspaceRoot)
     : "/\u0000workspace";
@@ -286,6 +300,16 @@ export function isReadOnlyShellPiece(text: string, testRun: (piece: string) => b
   if (/(?:eslint|ruff check)\b/u.test(rest) && /--fix/u.test(rest)) return false;
   if (/^cargo (?:check|clippy|build)\b/u.test(rest) && /--fix/u.test(rest)) return false;
   return READ_ONLY_COMMAND.test(rest);
+}
+
+/** Commands that print what is there. Builds, checkers and test runs also change nothing, but they are work. */
+const LOOK_UP = /^(?:ls|cat|head|tail|wc|pwd|stat|du|df|grep|egrep|fgrep|which|realpath|basename|dirname|echo|printf|nl|cut|sort|find|whoami|uname|git (?:status|diff|log|show|blame|ls-files))(?=\s|$)/u;
+
+/** Did this line only look something up? Narrower than {@link shellCommandIsReadOnly}: a wrong yes skips the check of the turn. */
+export function shellCommandOnlyLooks(command: string): boolean {
+  const pieces = splitShellPieces(unwrapSubshell(command));
+  return pieces.length > 0 && pieces.every(({ text }) =>
+    LOOK_UP.test(text) && !/--output|--ext-diff|--textconv|[<>]\(/u.test(text) && isReadOnlyShellPiece(text, () => false));
 }
 
 /** Is every simple command of this line recognised as read-only (or a test run)? */

@@ -42,6 +42,8 @@ interface Script {
   /** After the steps: answer "done", or keep calling `echo` until stopped. */
   readonly then?: "done" | "loop";
   readonly delayMs?: number;
+  /** Each reply waits until this holds. */
+  readonly until?: () => boolean;
   readonly costUsd?: number;
   /** The provider's hard input-token estimate for each call (default 100). */
   readonly estimateTokens?: number;
@@ -61,6 +63,7 @@ function scripted(script: Script, log: { starts: number[] }): ModelProvider {
       // A looping script ends by itself after 60 calls, so a run nothing stops still finishes.
       const step = script.steps[call] ?? (script.then === "loop" && call < 60 ? shell(`loop-${call}`, "echo again") : { content: "done" });
       call += 1;
+      while (script.until?.() === false) await new Promise((done) => setTimeout(done, 2));
       if (script.delayMs !== undefined) await new Promise((done) => setTimeout(done, script.delayMs));
       const tokens = Math.round((script.costUsd ?? 0.001) * 1_000_000);
       return { ...step, usage: { inputTokens: tokens, outputTokens: 0, totalTokens: tokens } };
@@ -185,9 +188,12 @@ describe("runAttempts", () => {
   it("stops every attempt once the dollar budget is crossed: no call starts after it, the best so far is kept", async () => {
     const workdir = workdirWith();
     const logs: { starts: number[] }[] = [];
-    const looping = (first: ModelResponse, delayMs: number): Script => ({ steps: [first], then: "loop", costUsd: 0.3, delayMs });
+    // The first attempt asks again once its file is written. The others answer from then on, so they never cross the budget before it.
+    const written = (): boolean => (logs[0]?.starts.length ?? 0) > 1;
+    const looping = (first: ModelResponse, delayMs: number, until?: () => boolean): Script =>
+      ({ steps: [first], then: "loop", costUsd: 0.3, delayMs, ...(until === undefined ? {} : { until }) });
     const { result, attempts } = await runAttempts(
-      factoryOf([looping(shell("a", "printf partial > partial.txt"), 1), looping(shell("b", "echo b"), 10), looping(shell("c", "echo c"), 10)], [], logs),
+      factoryOf([looping(shell("a", "printf partial > partial.txt"), 1), looping(shell("b", "echo b"), 10, written), looping(shell("c", "echo c"), 10, written)], [], logs),
       { taskId: "t", goal: "g", workdir }, { attempts: 3, budgetUsd: 1, budgetMs: 60_000, priceTable: PRICES, graderPaths: [] });
     // Replies cost 0.3 each: the fourth settled reply crosses 1.0, so at most four replies settled and the calls still in flight are cut.
     const calls = logs.reduce((sum, log) => sum + log.starts.length, 0);
@@ -517,18 +523,18 @@ describe("runAttempts: an attempt still running at the hard stop, unpriced cost,
 
   it("ends the checks before the limit less the apply reserve, applies, and returns inside the limit", async () => {
     const workdir = workdirWith();
-    // The check is quick while the attempt runs and slow when re-run (the marker exists then).
-    const steps = [shell("w", "printf 'if test -e ran; then sleep 30; fi\\ntouch ran\\n' > check.sh"), shell("c", "bash check.sh")];
+    // The attempt only notes its check, so the slow run is always the re-run, however long the attempt's own steps take.
+    const steps = [shell("w", "printf 'sleep 30\\n' > check.sh"), note("c", "bash check.sh")];
     const started = Date.now();
-    // Limit 4 s, reserve 2 s: the attempts get 2 s, and the apply reserve is a quarter of the reserve, 500 ms.
-    const { attempts } = await runAttempts(factoryOf([{ steps }, { steps: [], then: "loop", delayMs: 50 }]),
-      { taskId: "t", goal: "g", workdir }, { attempts: 2, budgetUsd: 5, budgetMs: 4_000, selectionReserveMs: 2_000, priceTable: PRICES, graderPaths: [] });
+    // Limit 8 s, reserve 4 s: the attempts get 4 s, and the apply reserve is a quarter of the reserve, 1 s.
+    const { attempts } = await runAttempts(notingFactory([{ steps }, { steps: [], then: "loop", delayMs: 100 }]),
+      { taskId: "t", goal: "g", workdir }, { attempts: 2, budgetUsd: 5, budgetMs: 8_000, selectionReserveMs: 4_000, priceTable: PRICES, graderPaths: [] });
     const elapsed = Date.now() - started;
     expect(attempts.selectedIndex).toBe(0);
     expect(attempts.attemptsPassedOwnCheck).toBe(0);
     expect(existsSync(join(workdir, "check.sh"))).toBe(true);
-    expect(elapsed).toBeGreaterThanOrEqual(3_500 - 100);
-    expect(elapsed).toBeLessThan(4_000);
+    expect(elapsed).toBeGreaterThanOrEqual(7_000 - 100);
+    expect(elapsed).toBeLessThan(8_000);
   }, 20_000);
 });
 

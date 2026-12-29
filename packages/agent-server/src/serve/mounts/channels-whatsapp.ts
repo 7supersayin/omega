@@ -7,7 +7,7 @@ import { StudioClient, StudioClientError } from "@omega/studio-protocol/client";
 import { decideServeRequest, serveActionOf, serveThreadScopeOf, serveThreadStampOf, type ServeAuthHandlers } from "../auth/actions.js";
 import type { ServeUpstream } from "../proxy.js";
 import type { ServeMount } from "./types.js";
-import { channelRunFailure, channelRunNotice, sendReplyChunks } from "./channel-send.js";
+import { channelRunFailure, channelRunNotice, runReply, sendReplyChunks } from "./channel-send.js";
 import { channelCancelledText, channelRunControl } from "./channel-run-control.js";
 import { ChannelInbox, type ChannelInboxItem } from "./channel-inbox.js";
 import { recoverChannelRun } from "./channel-run-recovery.js";
@@ -359,7 +359,7 @@ function whatsappMount(config: WhatsAppChannelConfig, verifyToken: string, appSe
     const ended = channelCancelledText(ownField(joined, "status"), channelRunControl(joined)) ?? channelRunNotice(ownField(joined, "status"), { failure: channelRunFailure(joined), output: ownField(joined, "output"), codeNames: true });
     if (ended !== undefined) { await deliver(item, ended, "ending"); return; }
     if (ownField(joined, "status") !== "succeeded") throw fault();
-    await deliver(item, ownField(joined, "output"));
+    await deliver(item, runReply(joined));
   };
   const schedule = (item: ChannelInboxItem<WhatsAppEvent>) => {
     if (item.state !== "admitted" || active.has(item.eventId)) return;

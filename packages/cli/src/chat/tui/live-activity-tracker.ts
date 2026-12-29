@@ -6,24 +6,33 @@
  *
  * It also decides how a busy period ended (done ✓, failed ✗ with the reason, interrupted ■) from what
  * the controller already says: the closing label, and the classified failure copy it posts
- * (`[TUI-TURN-001]`). No controller change is needed, so every controller (live, remote workspace,
- * managed, demo) gets the same treatment.
+ * (`[TUI-TURN-001]`, or the card of the command the label names). No controller change is needed, so
+ * every controller (live, remote workspace, managed, demo) gets the same treatment.
  *
  * Mutable by design and React-free: the App keeps one instance in a ref.
  */
-import type { TuiToolState } from "./types.js";
+import type { TuiTool } from "./types.js";
+import { LeftOpen, leftOpenInShort } from "./run-left-open.js";
+import { isOwnStep, isTeamStep, runsAgents, stepAbout, stepEnd, stepKind } from "./step-words.js";
 import { reasoningStatusPhrase } from "./reasoning-status.js";
 import {
   appendedChars,
+  commandFailureReason,
+  commandOfLabel,
   isStatusNotice,
   parseFailoverNotice,
   turnFailureReason,
   type FailoverNotice,
   type TurnSettle,
 } from "./live-activity.js";
+import type { DoneStep } from "./run-state.js";
+import { QUICK_SHELL_NOT_RUN, type QuickShellNoResult } from "./quick-shell-cancel.js";
 
 /** A period shorter than this with no tool and no output settles silently (a quick `/status`). */
 export const SETTLE_REPORT_MIN_MS = 2_000;
+
+/** The closing labels of a `!` line that ended without a result. */
+const NO_RESULT: readonly QuickShellNoResult[] = [...QUICK_SHELL_NOT_RUN, "command failed"];
 
 export interface LiveActivitySnapshot {
   readonly busy: boolean;
@@ -45,7 +54,12 @@ export interface LiveActivityTracker {
    * ended (undefined when there is nothing worth reporting). A changed label counts as activity.
    */
   status(
-    patch: { readonly busy?: boolean; readonly statusLabel?: string },
+    patch: {
+      readonly busy?: boolean;
+      readonly statusLabel?: string;
+      /** How the shell line that this frame settles ended, when it did not end well (`TuiStatus.commandEnd`). */
+      readonly commandEnd?: string;
+    },
     now: number,
   ): TurnSettle | undefined;
   /** Streamed answer text. */
@@ -53,15 +67,23 @@ export interface LiveActivityTracker {
   /** The reasoning text so far (the controller re-sends the whole window each time). */
   thinking(text: string, now: number): void;
   /** A tool row changed state. */
-  tool(tool: { readonly id: string; readonly state: TuiToolState }, now: number): void;
-  /** A transcript message: a failure or a failover the controller announced. */
-  message(role: string, text: string, now: number): void;
+  tool(tool: Partial<TuiTool> & Pick<TuiTool, "id" | "state">, now: number): void;
+  /** A transcript message: a failure or a failover the controller announced. `failed`: what failed, when the text has no code for it. */
+  message(role: string, text: string, now: number, failed?: string): void;
   /** Anything else that proves the turn is alive (an approval answered). */
   touch(now: number): void;
   /** When the oldest of these running tools started; undefined when none of them is known. */
   oldestToolSince(runningIds: Iterable<string>): number | undefined;
   snapshot(): LiveActivitySnapshot;
 }
+
+type OpenCall = Pick<DoneStep, "kind" | "about" | "call" | "end">;
+const openCall = (tool: TuiTool): OpenCall => ({
+  kind: stepKind(tool),
+  about: stepAbout(tool),
+  call: tool.call,
+  end: stepEnd(tool, () => undefined),
+});
 
 export function createLiveActivityTracker(now: number = Date.now()): LiveActivityTracker {
   let busy = false;
@@ -73,12 +95,18 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
   let outputChars = 0;
   let thinkingSeen = "";
   let failureReason: string | undefined;
+  /** The line says, or will say, that a command failed: what ends next replaces that, however quick it was. */
+  let commandFailed = false;
   let failover: (FailoverNotice & { at: number }) | undefined;
   let reasoningLabel: string | undefined;
   let phaseLabel = "";
   let statusNotice: { text: string; at: number } | undefined;
   const toolStarts = new Map<string, number>();
   const toolIds = new Set<string>();
+  /** What a call said of itself when it began, until it ends. */
+  const begun = new Map<string, Partial<TuiTool>>();
+  const ended = new Set<string>();
+  let leftOpen = new LeftOpen<OpenCall>();
 
   const begin = (at: number, startLabel: string): void => {
     busy = true;
@@ -93,15 +121,23 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
     statusNotice = undefined;
     toolStarts.clear();
     toolIds.clear();
+    begun.clear();
+    ended.clear();
+    leftOpen = new LeftOpen();
   };
 
-  const end = (at: number, closingLabel: string): TurnSettle | undefined => {
+  const end = (at: number, closingLabel: string, commandEnd?: string): TurnSettle | undefined => {
     busy = false;
     const elapsedMs = Math.max(0, at - busySince);
     const tools = toolIds.size;
     toolStarts.clear();
     const closing = closingLabel.trim().toLowerCase();
     if (closing === "interrupted") return { outcome: "interrupted", elapsedMs, tools, outputChars };
+    // A turn in the same period keeps its own summary; the line's own message says what became of it.
+    const noResult = NO_RESULT.find((how) => how === closing);
+    if (noResult !== undefined && tools === 0 && outputChars === 0) {
+      return { outcome: "failed", elapsedMs, tools, outputChars, noResult };
+    }
     if (failureReason !== undefined || closing === "failed" || closing === "error") {
       return {
         outcome: "failed",
@@ -111,10 +147,19 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
         ...(failureReason !== undefined ? { reason: failureReason } : {}),
       };
     }
+    // It ran and did not end well, however quick it was.
+    if (commandEnd !== undefined && tools === 0 && outputChars === 0) {
+      return commandEnd === "stopped"
+        ? { outcome: "interrupted", elapsedMs, tools, outputChars }
+        : { outcome: "failed", elapsedMs, tools, outputChars, reason: commandEnd };
+    }
     // Booting the session is not a turn, and a blink-fast command has nothing to report.
     if (/^(?:starting|compacting\b)/iu.test(firstLabel.trim())) return undefined;
-    if (tools === 0 && outputChars === 0 && elapsedMs < SETTLE_REPORT_MIN_MS) return undefined;
-    return { outcome: "done", elapsedMs, tools, outputChars };
+    // A quick command after a failed one is reported, or the failure on screen would look like its own.
+    if (tools === 0 && outputChars === 0 && elapsedMs < SETTLE_REPORT_MIN_MS && !commandFailed)
+      return undefined;
+    const open = leftOpenInShort(leftOpen.counts());
+    return { outcome: "done", elapsedMs, tools, outputChars, ...(open === undefined ? {} : { leftOpen: open }) };
   };
 
   /**
@@ -142,8 +187,15 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
         labelSince = at;
         return undefined;
       }
+      // Another command goes on, so the one that failed beside it is not how this period ends.
+      if (patch.busy === true && commandFailed) failureReason = undefined;
       if (patch.busy === false && busy) {
-        return end(at, label);
+        const ended = end(at, label, patch.commandEnd);
+        if (ended !== undefined)
+          commandFailed =
+            ended.outcome === "failed" &&
+            (commandFailed || ended.noResult !== undefined || patch.commandEnd !== undefined);
+        return ended;
       }
       return undefined;
     },
@@ -167,15 +219,27 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
       toolIds.add(tool.id);
       if (tool.state === "running" || tool.state === "queued") {
         if (!toolStarts.has(tool.id) && tool.state === "running") toolStarts.set(tool.id, at);
+        if (tool.state === "running") begun.set(tool.id, { ...(tool.whole === undefined ? {} : { whole: tool.whole }), ...(tool.call === undefined ? {} : { call: tool.call }) });
       } else {
         toolStarts.delete(tool.id);
+        const { name } = tool;
+        if (name !== undefined && !ended.has(tool.id) && !isOwnStep(name) && !isTeamStep(name) && !runsAgents(name))
+          leftOpen.note(openCall({ ...tool, name, ...begun.get(tool.id) }));
+        ended.add(tool.id);
+        begun.delete(tool.id);
       }
     },
-    message(role, text, at) {
+    message(role, text, at, failed) {
       lastDataAt = at;
       if (role !== "system") return;
-      const reason = turnFailureReason(text);
-      if (reason !== undefined && busy) failureReason = reason;
+      // A command can run beside a turn or another command: only the one the line names can fail this period.
+      const command = commandOfLabel(label) ?? commandOfLabel(firstLabel);
+      const ofCommand = command === undefined ? undefined : commandFailureReason(text, command);
+      const reason = ofCommand ?? failed ?? turnFailureReason(text);
+      if (reason !== undefined && busy) {
+        failureReason = reason;
+        commandFailed = ofCommand !== undefined;
+      }
       const switched = parseFailoverNotice(text);
       if (switched !== undefined) {
         failover = { ...switched, at };

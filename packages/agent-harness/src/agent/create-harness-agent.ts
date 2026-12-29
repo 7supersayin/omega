@@ -731,7 +731,7 @@ export function createHarnessAgent(options: CreateHarnessAgentOptions = {}): Har
     const truncatedDraft = failOnOutputTruncation && out?.outputTruncation !== undefined;
     // The latest run's counters: a run that threw leaves them with the gate, one that returned carries them on its output.
     const gateReport = verifyGate?.rejectedReport() ?? out?.verifyGate;
-    const { status, errorMessage, failureCode } = settledOutcome(mapOutcome(out, thrown ?? check?.repairError, task, maxTurns, truncatedDraft, failOnOutputTruncation), check, !truncatedDraft && typeof out?.content === "string" && out.content.length > 0);
+    const { status, errorMessage, failureCode, failureLimit } = settledOutcome(mapOutcome(out, thrown ?? check?.repairError, task, maxTurns, truncatedDraft, failOnOutputTruncation), check, !truncatedDraft && typeof out?.content === "string" && out.content.length > 0);
     return {
       taskId: task.taskId,
       status,
@@ -769,7 +769,7 @@ export function createHarnessAgent(options: CreateHarnessAgentOptions = {}): Har
       startedAtMs,
       endedAtMs,
       ...(errorMessage !== undefined ? { error: errorMessage } : {}),
-      ...(failureCode !== undefined ? { failureCode } : {}),
+      ...(failureCode !== undefined ? { failureCode } : {}), ...(failureLimit !== undefined ? { failureLimit } : {}),
       ...(writeGuard !== undefined ? { writeGuard: writeGuard.report() } : {}),
       // The composition this number was measured on travels WITH the number.
       ...(surface !== undefined ? { surfaceParityAttestation: surface.surfaceParity } : {}),
@@ -978,7 +978,7 @@ function mapOutcome(
   maxTurns: number,
   truncatedDraft: boolean,
   failOnOutputTruncation = false
-): { status: AgentTaskStatus; errorMessage?: string; failureCode?: string } {
+): { status: AgentTaskStatus; errorMessage?: string; failureCode?: string; failureLimit?: OmegaRunFailureLimit } {
   // Abort wins over every other reading: whether the runtime threw or the loop limped to an empty
   // terminal state, a caller-aborted attempt is CANCELED (the bench timeout), never a budget verdict.
   if (task.signal?.aborted === true) {
@@ -987,7 +987,7 @@ function mapOutcome(
   if (thrown !== undefined) {
     if (thrown instanceof OmegaSpendBudgetExceededError) {
       // teamCallLimit's refusal is the only spend-budget error that is a model-call cap.
-      return { status: "budget_exhausted", errorMessage: thrown.message,
+      return { status: "budget_exhausted", errorMessage: thrown.message, ...limitOf(thrown),
         failureCode: thrown.message.startsWith("Team model-call limit") ? "model_call_limit" : "spend_budget" };
     }
     if (failOnOutputTruncation && thrown instanceof OmegaFinalResponseRequiredError && thrown.reason === "output_truncated") {
@@ -995,10 +995,10 @@ function mapOutcome(
     }
     if (thrown instanceof OmegaFinalResponseRequiredError &&
         (thrown.turn >= maxTurns || (thrown.reason === "output_truncated" && thrown.turn === maxTurns - 1))) {
-      return { status: "budget_exhausted", errorMessage: thrown.message, failureCode: "turn_budget" };
+      return { status: "budget_exhausted", errorMessage: thrown.message, failureCode: "turn_budget", failureLimit: { dimension: "turns", limit: maxTurns } };
     }
     return { status: "failed", errorMessage: thrown instanceof Error ? thrown.message : String(thrown),
-      failureCode: failureCodeOfThrown(thrown) };
+      failureCode: failureCodeOfThrown(thrown), ...limitOf(thrown) };
   }
   if (out === undefined) return { status: "failed", errorMessage: "runtime returned no output", failureCode: "no_terminal_answer" };
   if (truncatedDraft) return { status: "failed", errorMessage: "output truncated before a terminal answer", failureCode: "no_terminal_answer" };
@@ -1007,7 +1007,7 @@ function mapOutcome(
   // The provider can decline even the extra turn-limit finalization request.
   if (out.decline !== undefined) return { status: "failed", errorMessage: `provider declined: ${out.decline.providerReason}`, failureCode: "provider_declined" };
   if (out.stopReason === "turn_limit") {
-    return { status: "budget_exhausted", errorMessage: `turn budget exhausted (${maxTurns} turns, no terminal answer)`, failureCode: "turn_budget" };
+    return { status: "budget_exhausted", errorMessage: `turn budget exhausted (${maxTurns} turns, no terminal answer)`, failureCode: "turn_budget", failureLimit: { dimension: "turns", limit: maxTurns } };
   }
   return { status: "failed", errorMessage: "loop ended without a terminal answer", failureCode: "no_terminal_answer" };
 }
@@ -1019,7 +1019,7 @@ function failureCodeOfThrown(thrown: unknown): string {
     if (thrown.code === "OMEGA_MODEL_CALL_LIMIT") return "model_call_limit";
   }
   // The runtime's own refusal to accept a turn that produced no final response (empty, thinking-only, malformed).
-  if (thrown instanceof OmegaFinalResponseRequiredError) return "no_terminal_answer";
+  if (thrown instanceof OmegaFinalResponseRequiredError) return "no_terminal_answer"; if ((thrown as { readonly code?: unknown } | null | undefined)?.code === "OMEGA_OUTPUT_LIMIT_REPEATED") return "output_limit_repeated";
   const name = thrown instanceof Error ? thrown.constructor?.name : undefined;
   return `runtime_error:${typeof name === "string" && /^[A-Za-z0-9_$]{1,80}$/.test(name) ? name : "unknown"}`;
 }
@@ -1141,7 +1141,7 @@ function teamCallLimit(provider: ModelProvider, limit: number): { readonly provi
   const admit = (): void => {
     if (calls >= limit) {
       refused = true;
-      throw new OmegaSpendBudgetExceededError({ status: "block", reason: `Team model-call limit ${limit} reached: call refused before it was sent.` });
+      const error = new OmegaSpendBudgetExceededError({ status: "block", reason: `Team model-call limit ${limit} reached: call refused before it was sent.` }); teamCallLimits.set(error, limit); throw error;
     }
     calls += 1;
   };
@@ -1455,10 +1455,10 @@ function summedUsage(first: RunOutput["usage"], second: RunOutput["usage"]): Run
  * what to do next, and `failureCode` `task_check_failed`. Otherwise the mapping stands.
  */
 function settledOutcome(
-  mapped: { status: AgentTaskStatus; errorMessage?: string; failureCode?: string },
+  mapped: { status: AgentTaskStatus; errorMessage?: string; failureCode?: string; failureLimit?: OmegaRunFailureLimit },
   state: TaskCheckState | undefined,
   answerKept: boolean
-): { status: AgentTaskStatus; errorMessage?: string; failureCode?: string } {
+): { status: AgentTaskStatus; errorMessage?: string; failureCode?: string; failureLimit?: OmegaRunFailureLimit } {
   if (mapped.status === "canceled" || mapped.status === "budget_exhausted") return mapped;
   if (state?.verdict === undefined) return mapped;
   // The repair run ended in a way the check did not judge: an outcome core's mapping calls completed does not stand over the
@@ -1496,3 +1496,13 @@ function asSentence(text: string): string {
 function withVerifyGateBudget<T extends object>(gate: T, maxNudges: number | undefined): T {
   return maxNudges === undefined ? gate : Object.assign(gate, { maxNudges });
 }
+
+/** The limit of the team that refused a call: the spend budget's error has no field for a number of calls. */
+const teamCallLimits = new WeakMap<Error, number>();
+
+function limitOf(thrown: unknown): { failureLimit?: OmegaRunFailureLimit } {
+  const calls = thrown instanceof Error ? teamCallLimits.get(thrown) : undefined;
+  const failureLimit = calls === undefined ? runFailureLimit(thrown) : { dimension: "model_calls" as const, limit: calls };
+  return failureLimit === undefined ? {} : { failureLimit };
+}
+import { type OmegaRunFailureLimit, runFailureLimit } from "@omega/core"; // last, so the lines above keep their numbers

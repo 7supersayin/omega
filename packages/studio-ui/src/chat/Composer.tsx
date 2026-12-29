@@ -5,12 +5,14 @@
 // message box says the deployment is stopped and how to resume it (deployment/DeploymentStopNotice.tsx).
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { keysReach } from "../app/modal-stack.js";
 import { STUDIO_CHAT_IMAGES_LIMIT_BYTES, STUDIO_CHAT_IMAGES_MAX, STUDIO_CHAT_IMAGE_TYPES, type StudioChatImage } from "@omega/studio-protocol/client";
 import { Icon } from "../icons/icons.js";
 import { RefusedNote } from "../connection/RefusedNote.js";
 import { useOptionalConnection } from "../connection/ConnectionProvider.js";
 import { DeploymentStopNotice } from "../deployment/DeploymentStopNotice.js";
 import { servedBy } from "../deployment/stop-words.js";
+import { useUnsentText } from "../input/carried-text.js";
 import { useComposerRefusal } from "../input/composer-refusal.js";
 import { StopAndUndo } from "../run/StopAndUndo.js";
 import { ComposerBox } from "../input/ComposerBox.js";
@@ -39,10 +41,14 @@ export interface ComposerProps {
   readonly startsConversation?: boolean | undefined;
   /** Why Send cannot go yet (the chosen assistant lacks a required value): Send is disabled and this is said beside it. */
   readonly blocked?: string | undefined;
+  /** The most characters a message may have; a longer one is told while it is typed, and Send waits. */
+  readonly limit?: number | undefined;
   /** The conversation is still being read: a message now would start a new branch (useChat refuses it), so Send waits for the read. */
   readonly reading?: boolean | undefined;
   /** The conversation the box writes to: a message Enter queued while it was read is sent only to it. */
   readonly thread?: string | undefined;
+  /** The agent the chat is with: what was typed for it and not sent (on its card on Home, in its Graph) is in the box when the chat opens, and what the box still holds is kept for it when the chat closes. */
+  readonly entryId?: string | undefined;
 }
 
 interface Chosen extends StudioChatImage { readonly id: number; readonly src: string; readonly bytes: number }
@@ -72,7 +78,7 @@ export interface ComposerDraft {
 }
 
 export const Composer = forwardRef<ComposerDraft, ComposerProps>(function Composer(
-  { title, answering, sending, problem, onSend, onStop, onStopAndUndo, images = false, above, startsConversation = false, blocked, reading = false, thread }, draft
+  { title, answering, sending, problem, onSend, onStop, onStopAndUndo, images = false, above, startsConversation = false, blocked: chosenBlocked, limit, reading = false, thread, entryId }, draft
 ): ReactElement {
   const [text, setText] = useState("");
   const [tried, setTried] = useState(false);
@@ -80,10 +86,21 @@ export const Composer = forwardRef<ComposerDraft, ComposerProps>(function Compos
   const [refusal, setRefusal] = useState<string | undefined>();
   // A message Enter took while the conversation was read, and which conversation it was typed in.
   const [queuedFor, setQueuedFor] = useState<{ readonly thread: string | undefined } | undefined>();
+  const blocked = limit === undefined || text.length <= limit ? chosenBlocked
+    : `${text.length.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")} characters: shorten the message to send it.`;
   const serving = servedBy(useOptionalConnection()?.connection.info);
   const nextId = useRef(0);
   const picker = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const typed = useRef("");
+  typed.current = text;
+  // The message on its way: it is not unsent text while it goes.
+  const going = useRef<string | undefined>();
+  const handBack = useUnsentText(entryId, title, {
+    thread, wordsOnly: true,
+    show: (unsent) => { typed.current = unsent.text; setText(unsent.text); },
+    left: () => typed.current.trim() === "" || typed.current === going.current ? undefined : { text: typed.current, input: typed.current }
+  });
   useImperativeHandle(draft, () => ({ fill(question) { setText(question); setTried(false); field.current?.focus(); } }), []);
   const total = (list: readonly Chosen[]) => list.reduce((sum, image) => sum + image.bytes, 0);
   // A caller the server's list refuses to run (or, with no conversation yet, to start one) is not handed a box that takes typing and
@@ -105,9 +122,12 @@ export const Composer = forwardRef<ComposerDraft, ComposerProps>(function Compos
     const sent = text, attached = chosen;
     setTried(false);
     setRefusal(undefined);
+    going.current = sent;
     void onSend(sent, attached.map(({ mediaType, data }) => ({ mediaType, data }))).then((ok) => {
-      if (!ok) return;
-      setText((current) => (current === sent ? "" : current));
+      going.current = undefined;
+      if (!ok) { handBack({ text: sent, input: sent }); return; }
+      // What was typed on while it went stays.
+      setText((current) => (current.startsWith(sent) ? current.slice(sent.length) : current));
       setChosen((current) => (current === attached ? [] : current));
     });
   };
@@ -136,7 +156,7 @@ export const Composer = forwardRef<ComposerDraft, ComposerProps>(function Compos
   stop.current = answering ? onStop : () => undefined;
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === ".") { event.preventDefault(); stop.current(); }
+      if ((event.metaKey || event.ctrlKey) && event.key === "." && keysReach()) { event.preventDefault(); stop.current(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

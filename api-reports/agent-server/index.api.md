@@ -94,6 +94,7 @@ export interface AgentServerHandle {
 
 // @public (undocumented)
 export interface AgentServerOptions {
+    readonly actsForUsers?: false;
     readonly allowOrigins?: readonly string[];
     readonly auth?: ServeAuthHandlers;
     readonly authenticate?: ServeAuthenticate;
@@ -138,6 +139,8 @@ export interface AgentServerOptions {
     } | {
         readonly kind: "env";
     };
+    // (undocumented)
+    readonly unmatchedAuthPolicy?: "allow" | "deny";
     readonly whatsapp?: WhatsAppChannelConfig | readonly WhatsAppChannelConfig[];
     readonly workerExecArgv?: readonly string[];
 }
@@ -150,6 +153,8 @@ export interface AgentServerOptions {
     readonly memoryStore?: Omit<ServeMemoryStoreOptions, "storePolicy">;
     readonly omegaMemoryStore?: MemoryStore | undefined;
     readonly platformCredentialDigest?: string;
+    // (undocumented)
+    readonly projectMemory?: MemoryStore | undefined;
     readonly projectMemoryStorePath?: string;
     readonly stage?: AgentServerStage;
     // (undocumented)
@@ -215,6 +220,15 @@ export const BUILT_IMAGE_REVISION = 1;
 
 // @public
 export const BUNDLE_FILE_IN_CONTEXT = "project.tar.gz";
+
+// @public
+export interface BundleCredentials {
+    readonly files: () => readonly string[];
+    readonly found: (file: {
+        readonly path: string;
+        readonly leftOut: boolean;
+    }) => void;
+}
 
 // @public (undocumented)
 export class BundleError extends Error {
@@ -2108,6 +2122,9 @@ export const LABELS: {
 };
 
 // @public
+export function leaveOutOfBundles(...parts: readonly string[]): void;
+
+// @public
 export function linkOmegaPackages(target: string): string[];
 
 // @public
@@ -3070,8 +3087,7 @@ interface ManagedRevision {
 export interface ManagedRevisionOptions extends AgentServerOptions {
     readonly deploymentStopControl?: DeploymentStopControl;
     readonly getuid?: () => number;
-    // (undocumented)
-    readonly onActive?: (receipt: RevisionActivationReceipt) => void;
+    readonly onActive?: (receipt: RevisionActivationReceipt, project?: StudioProject) => void;
     // (undocumented)
     readonly revisionAdmissionGeneration?: number;
     // (undocumented)
@@ -3798,6 +3814,7 @@ type ServeAuthDecision = {
     readonly allow: true;
     readonly metadata?: Readonly<Record<string, string>>;
     readonly filter?: Readonly<Record<string, string>>;
+    readonly actsForUsers?: boolean;
 } | {
     readonly allow: false;
     readonly status: 403 | 404;
@@ -4222,9 +4239,11 @@ export interface SlackChannelHandlerConfig extends SlackChannelPostConfig {
     readonly inboundFiles?: InboundFileLimits;
     readonly indicatorReaction?: string;
     readonly indicators?: boolean;
+    readonly requireMention?: boolean;
     readonly streaming?: boolean;
     // (undocumented)
     readonly teamId: string;
+    readonly threadMentionOnly?: boolean;
 }
 
 // @public
@@ -4565,6 +4584,9 @@ interface WhatsAppChannelConfig {
 
 // @public
 export function withBundleAllowedSecretFiles<T>(paths: readonly string[], operation: () => T): T;
+
+// @public
+export function withBundleCredentials<T>(credentials: BundleCredentials, operation: () => T): T;
 
 // @public
 export function withBundleSecretFiles<T>(paths: () => readonly string[], operation: () => T): T;

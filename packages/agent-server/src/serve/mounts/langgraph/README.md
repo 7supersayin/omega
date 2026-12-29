@@ -77,9 +77,10 @@ served by `thread-stream.ts` on the existing run engine, with no run state of it
 
 - **Commands.** `run.start` is a thread run start (translated as `POST /threads/{id}/runs` is, with `if_not_exists: "create"`).
   On a thread whose run waits, its input resumes that run. `input.respond` resumes the waiting run as a LangGraph command
-  does, and waits up to 10 s for a run that is still running to be recorded as waiting (backing off from 100 ms to 1 s, and
-  stopping when the client leaves). An answer naming a LangGraph interrupt id (32 hex) resumes by that id
-  (`Command(resume={id: answer})`), so a stale or repeated answer is refused instead of answering the next interrupt.
+  does. One that names its question waits up to 10 s for a run that is still running to be recorded as waiting (backing off from
+  100 ms to 1 s, and stopping when the client leaves); one without an id does not, as it would answer whatever is asked next. An
+  answer naming a LangGraph interrupt id (32 hex) resumes by that id (`Command(resume={id: answer})`), any other id is compared
+  with the steps that wait, so a stale or repeated answer is refused (`no_such_interrupt`) instead of answering the next interrupt.
   Answers use the protocol envelope `{type: "success" | "error", id, ...}`.
 - **Event stream.** It reads Studio's thread stream with one fixed set of modes, and each frame goes through the v1/v2 frame
   translator before it is re-framed as protocol events. Each event gets a thread-wide `seq` built from the run's order and the
@@ -178,6 +179,7 @@ readinessProbe: { httpGet: { path: "/ok?check_db=1", port: 8080 } }
   | 409 | `thread_busy` (multitask reject) | `Thread is busy with a run. Wait for it to finish or choose a different multitask strategy.` |
   | 409 | `thread_exists` | `Thread already exists.` |
   | 409 | `run_not_cancellable` / idempotency codes | fixed texts in the table |
+  | 409 | `checkpoint_not_forkable` on a run start that names a checkpoint (any other request with this code: `Conflict`) | why, and what works instead: a run without a checkpoint, or `update_state` at the checkpoint first |
   | 400, 422 | a request this mount refuses | a validation reason (for example `Request body is not valid JSON`); thread joins quote the selected modes when the parameters disagree, or up to five unsupported modes and their parameter names |
   | other | 401, 403, 413, 500, 502, and any code not in the table | the HTTP status text |
 
@@ -315,7 +317,11 @@ readinessProbe: { httpGet: { path: "/ok?check_db=1", port: 8080 } }
 - Run list items carry no preset, so they show `assistant_id` as the entry id. A cancelled
   list item is read as its own run (one authorized read each) to learn whether a restart
   cancelled it, so a list and `GET` of the run agree on `error` and `interrupted`; if that
-  read fails the item shows `interrupted`.
+  read fails the item shows `interrupted`. A run list the mount filters (`status=error`,
+  `status=interrupted`, `limit=0`) reads its candidates in list order, in at most 2 rounds
+  (`offset + limit` and at least 25, or all of them when there are no more than twice that,
+  then the rest), only until `offset + limit` of them match; `limit=0` reads none. Candidates
+  after that are never read, so an auth hook sees no `getRun` decision for them.
 - An id that is both an entry id and a preset id is the entry's implicit assistant: the mount
   reads the entry first, then the preset, as Studio's resolver does.
 - `/threads/{id}/runs/wait` and join answer `{}` when the run's state cannot be read (a policy refusal
@@ -375,7 +381,9 @@ readinessProbe: { httpGet: { path: "/ok?check_db=1", port: 8080 } }
   exists and starts nothing.
 - `/threads/{id}/runs/wait` and join answer a failed run (or one cancelled by a restart) with
   `{"__error__": {"error": "RunError", "message": "The run failed."}}`. A failed run's stream ends
-  with `event: error`, and closes. The texts are fixed.
+  with `event: error`, and closes. The texts are fixed. One failure has LangGraph's own name: a run of a
+  Python LangGraph graph without an input that has nothing to go on from is
+  `{"error": "EmptyInputError", "message": "Received no input for __start__"}`.
 - Project HTTP middleware (`http.middleware`) wraps LangGraph routes as it wraps the
   Studio operations they reach.
 - `messages-tuple` reads Studio's `messages-tuple` mode through one table row. Each piece
@@ -506,12 +514,34 @@ interrupts wait.
 - A refused decision answers as the Studio route for that operation does: `resumeRun`,
   `joinRun`, `streamRun` and `listThreadRuns` hide as 404, `updateThreadState` is 403.
   Each is decided before anything is resumed.
+- A `resume` map whose keys all are interrupt ids (32 hex) answers those interrupts only: when the one that waits is not
+  among them, the answer was sent twice or is for another question, and it is a 409 with a text of its own that resumes
+  nothing. A plain `resume` names no question and answers the one that waits when it arrives.
 - An `Idempotency-Key` on a command start is refused with 422: Studio's resume keeps no
   key, so a retry would resume whatever waits next instead of replaying the answer.
-- Refused with 422: the Send form of `goto` (`{node, input}`) and `update` as
-  `[[key, value], ...]` pairs, which need the bridge capability
-  `commandInput: "send-pairs-v1"` (not on this server), and `graph` (`Command.PARENT`),
-  which Studio has no carrier for.
+- The Send form of `goto` (`{node, input}`, alone or in a list) and `update` as
+  `[[key, value], ...]` pairs reach a Python LangGraph entry: its bridge has the
+  capability `commandInput: "send-pairs-v1"`. Refused with 422: `graph`
+  (`Command.PARENT`), which Studio has no carrier for.
+
+## A run start without an input (`input=None`)
+
+For a Python LangGraph graph a run start whose `input` is absent or null goes on from where
+the thread stands, as with LangGraph's `None`:
+
+- At a breakpoint a new run goes on, with the settings and stops of its own request. The run
+  that stopped there ends: Studio records it as `cancelled`, superseded by the new run, and it
+  keeps the word `interrupted` here (LangGraph says `success`).
+- At a question (`interrupt()`) nothing runs and nothing counts as an answer. The answer is the
+  waiting run with its question: `/runs/wait` and a join say it as `__interrupt__`, `/runs`
+  answers that run, and `/runs/stream` says the graph's values and then the question. As nothing
+  runs, the start's `metadata`, `config` and stops are not used.
+  LangGraph would start a new run id that asks the same question. The waiting run takes the real
+  answer afterwards. A start that also names a checkpoint, a `webhook` or `after_seconds`, and
+  `run.start` of the v3 commands, start a run of their own that asks again. Studio's own
+  `resumeRun` refuses a resume without an answer with 409 instead.
+- With nothing waiting, the thread's values are the answer. On a thread without a state, and
+  without a thread, the run fails with `EmptyInputError`.
 
 ## Stateless runs
 
@@ -530,8 +560,9 @@ before any run starts.
 
 `POST /runs/wait` (and `POST /threads/{id}/runs/wait` and a run's `join`) answer a succeeded Python LangGraph
 run with the graph's own final values, exactly what LangGraph returns for the same graph, and `values` in the
-`/runs/stream` answer ends with the same values. No checkpoint id or Omega bookkeeping appears in them. Every other
-entry kind, and a run that did not succeed, keeps Studio's node-output answer or LangGraph's fixed `__error__`.
+`/runs/stream` answer ends with the same values. No checkpoint id or Omega bookkeeping appears in them. A run that waits,
+or that stopped on the way and is over, answers the thread's values as they are now. Every other entry kind keeps
+Studio's node-output answer, and a failed run LangGraph's fixed `__error__`.
 
 ## Thread writes
 

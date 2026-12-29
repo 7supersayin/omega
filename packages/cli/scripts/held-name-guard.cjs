@@ -55,6 +55,11 @@ const PACKAGE_DIR = realDir(__dirname);
 const PACKAGE_PREFIX = PACKAGE_DIR + path.sep;
 const PACKAGE_URL = pathToFileURL(PACKAGE_DIR).href + '/';
 
+/** Where the bundle's parts lie, how one names another, and where each name led. */
+const PARTS_URL = PACKAGE_URL + 'chunks/';
+const PART = /^\.\/[A-Za-z0-9_-]+\.mjs$/;
+const foundParts = new Map();
+
 /** A bare package name: not relative, absolute, a URL, or a builtin. */
 function isBare(specifier) {
   return (
@@ -161,9 +166,16 @@ function install() {
   if (typeof Module.registerHooks === 'function') {
     Module.registerHooks({
       resolve(specifier, context, nextResolve) {
+        // The parts of omega name each other about 20,000 times, and Node looks for the file each time. They all lie in one
+        // folder under names of their own, so what one name led to once holds for every part.
+        const isPart = PART.test(specifier) && typeof context.parentURL === 'string' && context.parentURL.startsWith(PARTS_URL) &&
+          !context.parentURL.includes('/', PARTS_URL.length);
+        const known = isPart ? foundParts.get(specifier) : undefined;
+        if (known !== undefined) return known;
         if (HELD.test(specifier)) throw refusal(specifier);
         const result = nextResolve(specifier, context);
         if (isBare(specifier) && !peer(specifier) && insideUrl(context.parentURL) && !insideUrl(result.url)) throw outside(specifier, result.url);
+        if (isPart && result.url === PARTS_URL + specifier.slice(2)) foundParts.set(specifier, { ...result, shortCircuit: true });
         return result;
       },
     });
@@ -213,9 +225,10 @@ function guardRequireResolution() {
   Module._resolveFilename = function resolveFilename(request, parent, ...rest) {
     if (typeof request === 'string' && HELD.test(request)) throw refusal(request);
     const resolved = original.call(this, request, parent, ...rest);
-    const from = parent && typeof parent.filename === 'string' ? realDir(parent.filename) : undefined;
-    if (isBare(request) && !peer(request) && insideFile(from) && !Module.isBuiltin(resolved) && !insideFile(realDir(resolved))) {
-      throw outside(request, resolved);
+    if (isBare(request) && !peer(request) && !Module.isBuiltin(resolved)) {
+      // Real paths are read only for a name that has to be checked: on Windows each one takes time.
+      const from = parent && typeof parent.filename === 'string' ? realDir(parent.filename) : undefined;
+      if (insideFile(from) && !insideFile(realDir(resolved))) throw outside(request, resolved);
     }
     return resolved;
   };

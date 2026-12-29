@@ -209,6 +209,12 @@ function sandboxHostLines(transcript: string): string[] {
   return transcript.split("\n").filter((line) => /Sandbox:|network "none"|user namespaces|omega doctor sandbox/u.test(line));
 }
 
+/** What a person reads at a start about safety: the one plain line, and the sandbox line where it says more. */
+const ASKS_ALWAYS = "  Omega asks before it edits files and before most commands that change or send something.";
+function safetyLines(transcript: string): string[] {
+  return transcript.split("\n").filter((line) => /^ {2}(?:Omega asks|Sandbox:)/u.test(line));
+}
+
 /** The full-screen chat's first launch (the default for a person in a terminal): its messages. */
 async function fullScreenLaunch(project: ProjectSandbox, host: SandboxNetworkNoneHostInput, mount: MountHost = MOUNT_HOLDS, scripts = true, launcher?: LauncherPick, setupCompleted = false): Promise<TuiMessage[]> {
   const root = await workspace(project, setupCompleted);
@@ -271,10 +277,22 @@ async function doctorSandbox(
 }
 
 describe("line mode: the launch's sandbox line, only when it matters", () => {
+  it("names a shell whose kernel write confinement is unavailable even without a Linux mount report", () => {
+    expect(startLine.chatSandboxLineFor(undefined, undefined, undefined, undefined, true)).toBe("Sandbox: restricted on this host (no filesystem confinement): the shell tool runs without filesystem isolation, so a command can change files outside the workspace. Details: omega doctor sandbox");
+  });
+
+  it("says nothing where the person switched confinement off", () => {
+    const shell = (requested: string) => ({ onHost: true, mountNamespace: () => undefined, confinement: () => ({ shell: { requested, writeConfinement: "unenforced" as const } }) });
+    const empty = path.join(tmpdir(), "omega-no-such-workspace");
+    const host = () => { throw new Error("no project asks for it"); };
+    expect(startLine.chatSandboxStartLine(empty, host, shell("off"))).toBeUndefined();
+    expect(startLine.chatSandboxStartLine(empty, host, shell("auto"))).toContain("a command can change files outside the workspace");
+  });
+
   it("restricted host, nothing in the session asks for a network-none sandbox: no sandbox line at all", async () => {
     const transcript = await lineModeLaunch("none", ubuntu(DOCKER_ABSENT));
     expect(sandboxHostLines(transcript)).toEqual([]);
-    expect(transcript).toContain("Setup is incomplete.");
+    expect(safetyLines(transcript)).toEqual([ASKS_ALWAYS]);
   });
 
   it("restricted host, a project sandbox with full network: no sandbox line", async () => {
@@ -317,7 +335,7 @@ describe("line mode: the launch's sandbox line, only when it matters", () => {
   it("restricted host, no Docker, the project's local network-none sandbox: exactly one line, its commands are refused", async () => {
     const transcript = await lineModeLaunch("local-network-none", ubuntu(DOCKER_ABSENT));
     expect(sandboxHostLines(transcript)).toEqual([`  ${LINE_REFUSED}`]);
-    expect(transcript.indexOf(LINE_REFUSED)).toBeLessThan(transcript.indexOf("Setup is incomplete."));
+    expect(safetyLines(transcript)).toEqual([`  ${LINE_REFUSED}`, ASKS_ALWAYS]);
   });
 
   it("restricted host, Docker answers, the project's local network-none sandbox: one line, refused and a docker sandbox works", async () => {
@@ -443,8 +461,9 @@ describe("omega doctor sandbox: the full detail", () => {
     expect(report.protocol).toBe("omega-doctor-sandbox/v1");
     expect(report.networkNone).toMatchObject({ enforceable: false, backend: "refused" });
     expect(report.project).toEqual({ file: path.join(root, "omega.agent.json"), mode: "local", network: "none" });
-    // chatShellAvailability is an additive field of the v1 document: whether chat's shell can start on this host now.
-    expect(Object.keys(report)).toEqual(["protocol", "networkNone", "project", "chatShellMountNamespace", "chatShellAvailability", "line"]);
+    // chatShellAvailability and shell are additive fields of the v1 document: whether chat's shell can start on this host
+    // now, and the POSIX shell chat's shell lines run in.
+    expect(Object.keys(report)).toEqual(["protocol", "networkNone", "project", "chatShellMountNamespace", "chatShellAvailability", "shell", "line"]);
     expect(report.line).toBe(LINE_REFUSED);
   });
 
@@ -468,8 +487,8 @@ describe("chat's own shell without a mount namespace: the same one line", () => 
   // "code scripts run in Docker"): where Docker answers, code scripts run there, because no user namespace means no bubblewrap.
   it("names the shell tool, and says code scripts run in Docker only where Docker answers", async () => {
     const withDocker = await lineModeLaunch("none", ubuntu(DOCKER_PRESENT), { mount: MOUNT_RESTRICTED });
-    expect(sandboxHostLines(withDocker)).toEqual([`  ${LINE_SHELL_DOCKER}`]);
-    expect(sandboxHostLines(await lineModeLaunch("none", ubuntu(DOCKER_ABSENT), { mount: MOUNT_RESTRICTED }))).toEqual([`  ${LINE_SHELL}`]);
+    expect(safetyLines(withDocker)).toEqual([ASKS_ALWAYS]);
+    expect(safetyLines(await lineModeLaunch("none", ubuntu(DOCKER_ABSENT), { mount: MOUNT_RESTRICTED }))).toEqual([ASKS_ALWAYS]);
     expect(sandboxHostLines(await lineModeLaunch("local-network-none", ubuntu(DOCKER_PRESENT), { mount: MOUNT_RESTRICTED }))).toEqual([`  ${LINE_SHELL_DOCKER_REFUSED}`]);
     expect(sandboxHostMessages(await fullScreenLaunch("none", ubuntu(DOCKER_PRESENT), MOUNT_RESTRICTED))).toEqual([{ id: "sys-network-none", role: "system", text: LINE_SHELL_DOCKER }]);
     expect(LINE_SHELL_DOCKER.match(/Sandbox:/gu)).toHaveLength(1);
@@ -477,10 +496,10 @@ describe("chat's own shell without a mount namespace: the same one line", () => 
 
   it("line mode: restricted host names shell commands without filesystem isolation, one combined line with the project's clause, none where the host confines", async () => {
     // (a) no project sandbox: the shell clause alone, and the network-"none" probe is not asked.
-    expect(sandboxHostLines(await lineModeLaunch("none", UNASKED, { mount: MOUNT_RESTRICTED }))).toEqual([`  ${LINE_SHELL}`]);
+    expect(safetyLines(await lineModeLaunch("none", UNASKED, { mount: MOUNT_RESTRICTED }))).toEqual([ASKS_ALWAYS]);
     const transcript = await lineModeLaunch("none", ubuntu(DOCKER_ABSENT), { mount: MOUNT_RESTRICTED });
-    expect(sandboxHostLines(transcript)).toEqual([`  ${LINE_SHELL}`]);
-    expect(transcript.indexOf(LINE_SHELL)).toBeLessThan(transcript.indexOf("Setup is incomplete."));
+    expect(safetyLines(transcript)).toEqual([ASKS_ALWAYS]);
+    expect(transcript).not.toContain("Setup is incomplete."); // the model answers: nothing waits for the person
     // (b) the project's local network-none sandbox too: still one line, both clauses.
     expect(sandboxHostLines(await lineModeLaunch("local-network-none", ubuntu(DOCKER_ABSENT), { mount: MOUNT_RESTRICTED }))).toEqual([`  ${LINE_SHELL_REFUSED}`]);
     // (d) a host that confines both: no line.
@@ -530,26 +549,26 @@ describe("chat's own shell without a mount namespace: the same one line", () => 
 describe("the code scripts clause is true for this session", () => {
   it("scripts off, Docker answers: the shell clause alone, in line mode and full screen, and no launcher is probed", async () => {
     launcherSeam.calls = 0;
-    expect(sandboxHostLines(await lineModeLaunch("none", ubuntu(DOCKER_PRESENT), { mount: MOUNT_RESTRICTED, scripts: false, launcher: "docker" }))).toEqual([`  ${LINE_SHELL}`]);
+    expect(safetyLines(await lineModeLaunch("none", ubuntu(DOCKER_PRESENT), { mount: MOUNT_RESTRICTED, scripts: false, launcher: "docker" }))).toEqual([ASKS_ALWAYS]);
     expect(sandboxHostMessages(await fullScreenLaunch("none", ubuntu(DOCKER_PRESENT), MOUNT_RESTRICTED, false, "docker"))).toEqual([{ id: "sys-network-none", role: "system", text: LINE_SHELL }]);
     expect(launcherSeam.calls).toBe(0);
   }, 60_000);
 
   it("scripts on, the launcher choice picks Docker: the clause, in line mode and full screen", async () => {
-    expect(sandboxHostLines(await lineModeLaunch("none", ubuntu(DOCKER_PRESENT), { mount: MOUNT_RESTRICTED, launcher: "docker" }))).toEqual([`  ${LINE_SHELL_DOCKER}`]);
+    expect(safetyLines(await lineModeLaunch("none", ubuntu(DOCKER_PRESENT), { mount: MOUNT_RESTRICTED, launcher: "docker" }))).toEqual([ASKS_ALWAYS]);
     expect(sandboxHostMessages(await fullScreenLaunch("none", ubuntu(DOCKER_PRESENT), MOUNT_RESTRICTED, true, "docker"))).toEqual([{ id: "sys-network-none", role: "system", text: LINE_SHELL_DOCKER }]);
   }, 60_000);
 
   it("scripts on, Docker answers but the choice picks bubblewrap (a setuid bwrap): no clause", async () => {
-    expect(sandboxHostLines(await lineModeLaunch("none", ubuntu(DOCKER_PRESENT), { mount: MOUNT_RESTRICTED, launcher: "bwrap" }))).toEqual([`  ${LINE_SHELL}`]);
+    expect(safetyLines(await lineModeLaunch("none", ubuntu(DOCKER_PRESENT), { mount: MOUNT_RESTRICTED, launcher: "bwrap" }))).toEqual([ASKS_ALWAYS]);
   }, 30_000);
 
   it("scripts on, Docker answers but no launcher passes its probe (the pinned image not pulled): no clause", async () => {
-    expect(sandboxHostLines(await lineModeLaunch("none", ubuntu(DOCKER_PRESENT), { mount: MOUNT_RESTRICTED, launcher: "none" }))).toEqual([`  ${LINE_SHELL}`]);
+    expect(safetyLines(await lineModeLaunch("none", ubuntu(DOCKER_PRESENT), { mount: MOUNT_RESTRICTED, launcher: "none" }))).toEqual([ASKS_ALWAYS]);
   }, 30_000);
 
   it("scripts on, Docker not answering: no clause", async () => {
-    expect(sandboxHostLines(await lineModeLaunch("none", ubuntu(DOCKER_ABSENT), { mount: MOUNT_RESTRICTED, launcher: "none" }))).toEqual([`  ${LINE_SHELL}`]);
+    expect(safetyLines(await lineModeLaunch("none", ubuntu(DOCKER_ABSENT), { mount: MOUNT_RESTRICTED, launcher: "none" }))).toEqual([ASKS_ALWAYS]);
   }, 30_000);
 
   it("chatSessionSandboxStartLine: a confined shell or scripts off probes no launcher; Docker picked gives the clause", async () => {
@@ -581,5 +600,18 @@ describe("the code scripts clause is true for this session", () => {
     expect(combined).toContain("the shell tool runs without filesystem isolation");
     expect(combined).toContain("this project's agent shell commands run in Docker (chat's own shell runs on the host)");
     expect(combined).not.toContain("this project's shell commands run in Docker");
+  });
+});
+
+describe("the launch line where only Landlock is missing", () => {
+  const namespace = (enforced: boolean): SandboxMountNamespaceReport => ({ enforced, readOnlyPaths: [], hiddenPaths: [], skipped: [] });
+  it("names Landlock and says that writes are not confined, not that nothing is isolated", () => {
+    expect(startLine.chatSandboxLineFor(undefined, undefined, namespace(true), undefined, true)).toBe(
+      "Sandbox: restricted on this host (Landlock is off: it needs python3 and a kernel that has it): shell commands can change files outside the workspace. Details: omega doctor sandbox"
+    );
+  });
+  it("prints nothing where both work, and keeps its words where there is no mount namespace", () => {
+    expect(startLine.chatSandboxLineFor(undefined, undefined, namespace(true), undefined, false)).toBeUndefined();
+    expect(startLine.chatSandboxLineFor(undefined, undefined, namespace(false), undefined, true)).toContain("(no mount namespace): the shell tool runs without filesystem isolation");
   });
 });

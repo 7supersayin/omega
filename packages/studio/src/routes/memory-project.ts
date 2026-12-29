@@ -6,7 +6,7 @@
 // Records are answered as stored: a value the store masked stays masked.
 
 import {
-  memoryDeletionReceiptToJson, memorySupersessionMarks, verifiablyDeleteMemories, type JsonObject, type MemoryBlock, type MemoryRecord, type MemoryStore,
+  memoryDeletionReceiptToJson, memorySupersessionMarks, playbooksOfUsers, verifiablyDeleteMemories, type JsonObject, type MemoryBlock, type MemoryRecord, type MemoryStore,
   type MemorySupersessionMark
 } from "@omega/core";
 import {
@@ -166,19 +166,20 @@ export const projectMemoryRoutes: readonly StudioRoute[] = [{
     const selectors = eraseSelectors(parseJsonBody(await readBody(context.req, context.state.maxBodyBytes)));
     const store = projectStore(context);
     // The selection erase-user.mjs makes: the owner's records, the workspace's, and those of the named sessions (a record
-    // written at another scope keeps its session in its metadata, as the runtime writes it).
-    const ids = await guarded(async () => (await store.list()).filter((record) => {
+    // written at another scope keeps its session in its metadata, as the runtime writes it). Before them go the playbooks that name
+    // no user and are made of a selected task: once the task is gone, nothing says whose words such a playbook has.
+    const ids = await guarded(async () => { const stored = await store.list(), selected = stored.filter((record) => {
       const sessionId = sessionOf(record);
       return (selectors.ownerId !== undefined && own(record, "ownerId") === selectors.ownerId) ||
         (selectors.workspaceId !== undefined && own(record, "workspaceId") === selectors.workspaceId) ||
         (selectors.sessionIds !== undefined && sessionId !== undefined && selectors.sessionIds.has(sessionId));
-    }).map((record) => record.id));
+    }); return [...playbooksOfUsers(stored, selected), ...selected].map((record) => record.id); });
     let answer: StudioProjectMemoryErased;
     try {
       const receipts = await verifiablyDeleteMemories(store, ids, { reason: "Erasure request through the project memory erase route", requestedBy: studioReceiptActor(context) });
       const json: JsonObject[] = receipts.map((receipt) => memoryDeletionReceiptToJson(receipt));
       answer = { erased: receipts.filter((receipt) => receipt.deleted).length, verified: receipts.filter((receipt) => receipt.verified).length, receipts: json };
-    } catch {
+    } catch (error: unknown) { if (own(error, "name") === "MemoryFileReadOnlyError") throw new StudioProtocolError("storage_unavailable", "This server only reads the project memory file. Nothing was erased; the line omega serve printed at start says why.", 503);
       // A store that fails part way has erased some of the selection: say how many (counts only, of the operator's own
       // selection), so the operator erases again with the same selection to finish and receive the remaining receipts.
       const left = await store.list().then((records) => records.filter((record) => ids.includes(record.id)).length, () => undefined);

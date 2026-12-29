@@ -16,6 +16,6 @@ export function societyCapabilityInstructions(input: CapabilityInstructionInput)
       examples: "the society lane is missing, executionCapabilities lack an elastic/delegated society route, planned society nodes are not execution proof, or the task tree is incomplete",
     }),
     "Use `society_status` for integration posture, then use `run_task_tree`, `drive_task_tree`, or `advance_task_tree` " +
-    "for actual work; do not manually simulate fixed/elastic society, background lanes, or task-tree receipts in prose.",
+    "for a plan of steps and `delegate_to_society` for many agents side by side; do not manually simulate fixed/elastic society, background lanes, or task-tree receipts in prose.",
   ];
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foldSocietyTree, foldSocietyEvent, reportSocietyCheck, summarizeSocietyRun, societyTopology } from "./fold-tree.js";
+import { createSocietyTreeFold, foldSocietyTree, foldSocietyEvent, reportSocietyCheck, summarizeSocietyRun, societyTopology } from "./fold-tree.js";
 import { EMPTY_SOCIETY_TREE, type SocietyEvent } from "./contract.js";
 import { SAMPLE_SOCIETY_RUN } from "./fixture.js";
 
@@ -47,6 +47,41 @@ describe("foldSocietyTree (Phase C)", () => {
     expect(t.nodes.get("n")?.status).toBe("failed");
   });
 
+  it("a failed member that starts again is one member, running again, with its attempts counted", () => {
+    const t = foldSocietyTree([
+      { kind: "plan", nodeId: "n", title: "t" },
+      { kind: "agent.start", nodeId: "n", agentId: "a", label: "a" },
+      { kind: "agent.end", nodeId: "n", agentId: "a", ok: false, summary: "503 overloaded" },
+      { kind: "agent.start", nodeId: "n", agentId: "a", label: "a" },
+    ]);
+    expect(t.nodes.get("n")?.agents).toHaveLength(1);
+    expect(t.nodes.get("n")?.agents[0]).toMatchObject({ status: "running", attempts: 2 });
+  });
+
+  it("a failed member that then did its part no longer fails its node", () => {
+    const t = foldSocietyTree([
+      { kind: "plan", nodeId: "n", title: "t" },
+      { kind: "agent.start", nodeId: "n", agentId: "a", label: "a" },
+      { kind: "agent.end", nodeId: "n", agentId: "a", ok: false, summary: "503 overloaded" },
+      { kind: "agent.start", nodeId: "n", agentId: "a", label: "a" },
+      { kind: "agent.end", nodeId: "n", agentId: "a", ok: true, summary: "done" },
+      { kind: "final", text: "answer" },
+    ]);
+    expect(t.nodes.get("n")).toMatchObject({ status: "ok", agents: [{ status: "ok", attempts: 2 }] });
+  });
+
+  it("a member that finished and starts its next subtask is not a retry: no attempts", () => {
+    const t = foldSocietyTree([
+      { kind: "plan", nodeId: "n", title: "t" },
+      { kind: "agent.start", nodeId: "n", agentId: "a", label: "a" },
+      { kind: "agent.end", nodeId: "n", agentId: "a", ok: true, summary: "done" },
+      { kind: "agent.start", nodeId: "n", agentId: "a", label: "a" },
+      { kind: "agent.end", nodeId: "n", agentId: "a", ok: true, summary: "done again" },
+    ]);
+    expect(t.nodes.get("n")?.agents).toHaveLength(1);
+    expect(t.nodes.get("n")?.agents[0]?.attempts).toBeUndefined();
+  });
+
   it("folds agent.tool → bumps toolCount and records the tool name + ok (per-member badge)", () => {
     const t = foldSocietyTree([
       { kind: "plan", nodeId: "root", title: "do the thing" },
@@ -81,6 +116,22 @@ describe("foldSocietyTree (Phase C)", () => {
     expect(JSON.stringify([...live.nodes.entries()])).toBe(JSON.stringify([...tree.nodes.entries()]));
     expect(live.final).toBe(tree.final);
     expect(live.totalAgents).toBe(tree.totalAgents);
+  });
+
+  it("applies a 10,000-delta flat swarm without rebuilding the public tree per event", () => {
+    const fold = createSocietyTreeFold();
+    fold.apply({ kind: "plan", nodeId: "root", title: "large flat swarm" });
+    for (let i = 0; i < 1_000; i += 1) {
+      fold.apply({ kind: "agent.start", nodeId: "root", agentId: `member-${i}`, label: `member-${i}` });
+    }
+    const beforeDeltas = fold.snapshot();
+    for (let i = 0; i < 10_000; i += 1) {
+      fold.apply({ kind: "agent.delta", nodeId: "root", agentId: `member-${i % 1_000}`, text: `delta-${i}` });
+    }
+    const afterDeltas = fold.snapshot();
+    expect(afterDeltas.totalAgents).toBe(1_000);
+    expect(afterDeltas.nodes.get("root")?.agents.at(-1)?.activity).toBe("delta-9999");
+    expect(beforeDeltas.nodes.get("root")?.agents.every((agent) => agent.activity === undefined)).toBe(true);
   });
 });
 
@@ -236,5 +287,16 @@ describe("societyTopology (v2/L2 — persist the structure)", () => {
       { kind: "agent.start", nodeId: "s", agentId: "writer", label: "writer" },
     ]);
     expect(societyTopology(tree)).toBe("research team[web-scout,doc-reader] · synthesis team[writer]");
+  });
+
+  it("keeps why a member failed, beside its tries, until it works again", () => {
+    const begun: SocietyEvent[] = [{ kind: "plan", nodeId: "n", title: "t" }, { kind: "agent.start", nodeId: "n", agentId: "a", label: "a" }];
+    const memberOf = (events: readonly SocietyEvent[]) => foldSocietyTree([...begun, ...events]).nodes.get("n")!.agents[0]!;
+    const late: SocietyEvent = { kind: "agent.end", nodeId: "n", agentId: "a", ok: false, summary: "member execution timed out after 5ms", attempts: 3, reason: "timed_out" };
+    expect(memberOf([late])).toMatchObject({ status: "failed", endReason: "timed_out", attempts: 3 });
+    expect(memberOf([late, { kind: "agent.start", nodeId: "n", agentId: "a", label: "a" }])).not.toHaveProperty("endReason");
+    // One without a reason is still failed, and one that is done has none.
+    expect(memberOf([{ kind: "agent.end", nodeId: "n", agentId: "a", ok: false }])).toMatchObject({ status: "failed" });
+    expect(memberOf([{ ...late, ok: true }])).not.toHaveProperty("endReason");
   });
 });

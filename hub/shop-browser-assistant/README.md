@@ -10,7 +10,15 @@ A browser agent that shops for lamps, with a leash. It may use only the shop's o
 omega hub run shop-browser-assistant
 ```
 
-A scripted model plays the shopper; the browser (Playwright with Chromium), both sites, the allow-list and the refusal are real. It needs Playwright's Chromium: run `pnpm --filter @omega/browser-tools-provider exec playwright install chromium` once.
+Without the Omega command line, in this folder:
+
+```bash
+npm install
+npx playwright install chromium
+node main.ts
+```
+
+A scripted model plays the shopper; the browser (Playwright with Chromium), both sites, the allow-list and the refusal are real. It needs Playwright's Chromium: in an Omega checkout run `pnpm --dir packages/browser-tools-provider exec playwright install chromium` once.
 
 It prints:
 
@@ -26,7 +34,7 @@ answer: The desk lamp is the cheapest lamp in stock: it costs 42.00 and ships wi
 
 ```bash
 export OPENAI_API_KEY=...
-omega hub run shop-browser-assistant --live openai:gpt-4o-mini
+omega hub run shop-browser-assistant --live openai:gpt-6-luna
 ```
 
 Your model drives the browser with the same four tools and the same leash. A live run makes at most eight model calls, billed to your account.

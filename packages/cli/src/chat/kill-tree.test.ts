@@ -4,7 +4,9 @@ import {
   collectProcessDescendants,
   collectProcessGroupMembers,
   governedShellCommandHint,
+  formatEndedLeftBehind,
   killGovernedShellTree,
+  killOwnGroupChildrenNow,
   killProcessGroups,
   listGovernedShellChildren,
   parsePsProcessTable,
@@ -149,11 +151,33 @@ describe("killProcessGroups", () => {
     expect(fabric.live.size).toBe(0); // SIGKILL is uncatchable — the straggler is gone
   });
 
+  it("sends no SIGTERM to a group that its own abort stops, and ends as soon as the group is gone", async () => {
+    const fabric = fakeSignals([201, 202]);
+    let naps = 0;
+    const sleep = async (): Promise<void> => {
+      naps += 1;
+      if (naps === 3) for (const pid of [201, 202]) fabric.live.delete(pid);
+    };
+    const result = await killProcessGroups([201], TABLE, { kill: fabric.kill, sleep, graceMs: 1_500, abortable: new Set([201]) });
+    expect(fabric.sent).toEqual([]);
+    expect(naps).toBe(3);
+    expect(result).toEqual({ targetedGroups: 1, killedProcesses: 2, escalatedGroups: 0 });
+  });
+
   it("an already-dead target kills nothing and sends no signals beyond the aliveness probes", async () => {
     const fabric = fakeSignals([]); // nothing alive
     const result = await killProcessGroups([201], TABLE, { kill: fabric.kill, sleep: instantSleep });
     expect(result).toEqual({ targetedGroups: 1, killedProcesses: 0, escalatedGroups: 0 });
     expect(fabric.sent).toHaveLength(0);
+  });
+});
+
+describe("formatEndedLeftBehind", () => {
+  it("names programs, never their whole line, and at most three", () => {
+    expect(formatEndedLeftBehind(["/usr/lib/postgresql/16/bin/postgres -D /data --secret=hunter2"]))
+      .toBe("⊘ also ended: postgres. The stopped command had started it in the background.");
+    expect(formatEndedLeftBehind(["postgres: checkpointer", "node a.js", "node b.js", "/opt/x/python3 -m http.server", "ruby c.rb", "\u001b[31m"]))
+      .toBe("⊘ also ended: postgres, node, python3 and 2 more. The stopped command had started them in the background.");
   });
 });
 
@@ -180,6 +204,28 @@ describe("killGovernedShellTree", () => {
     expect(fabric.sent).toContainEqual({ pid: 203, signal: "SIGTERM" });
     expect(fabric.live.has(203)).toBe(false);
     expect(fabric.live.has(401)).toBe(true); // the background lane kept its process
+  });
+
+  it("awaits an async process-table read before selecting the active command", async () => {
+    const fabric = fakeSignals([201, 202, 401]);
+    const result = await killGovernedShellTree({
+      rootPid: ROOT,
+      commandHints: ["pnpm test --filter core"],
+      io: { listProcessTable: async () => TABLE, kill: fabric.kill, sleep: instantSleep }
+    });
+    expect(result.killedProcesses).toBe(2);
+    expect(fabric.live.has(401)).toBe(true);
+  });
+
+  it("has sent SIGTERM when it returns if the process table is read at once", async () => {
+    const fabric = fakeSignals([201, 202, 401]);
+    const result = killGovernedShellTree({
+      rootPid: ROOT,
+      commandHints: ["pnpm test --filter core"],
+      io: { listProcessTable: () => TABLE, kill: fabric.kill, sleep: instantSleep }
+    });
+    expect(fabric.sent.some(({ signal }) => signal === "SIGTERM")).toBe(true);
+    expect((await result).killedProcesses).toBe(2);
   });
 
   it("no hints ⇒ zero result and NO signals sent (never guess at targets)", async () => {
@@ -215,6 +261,25 @@ describe("withKilledProcesses (salvage line stays true)", () => {
     expect(withKilledProcesses("⊘ interrupted — your next message steers from here.", 1)).toContain("killed 1 process ·");
     const untouched = "⊘ interrupted — your next message steers from here.";
     expect(withKilledProcesses(untouched, 0)).toBe(untouched);
+  });
+});
+
+describe("killOwnGroupChildrenNow", () => {
+  it("kills the servers in this process's group with what they started, and nothing else", () => {
+    const row = (pid: number, ppid: number, pgid: number): PsProcessRow => ({ pid, ppid, pgid, command: `p${pid}` });
+    const table = [
+      row(100, 50, 50), // this process, started by a script that leads the group
+      row(110, 100, 50), // an MCP server
+      row(111, 110, 50), // what it started
+      row(112, 111, 112), // and that one's child, in a group of its own
+      row(120, 100, 120), // a tool's command, or a background update
+      row(130, 50, 50), // the script's other child, for example a second bot
+      row(131, 130, 50) // that bot's server
+    ];
+    const killed: Array<[number, string | number]> = [];
+    killOwnGroupChildrenNow(100, { listProcessTable: () => table, kill: (pid, signal) => { killed.push([pid, signal]); } });
+    expect(killed.sort(([a], [b]) => a - b)).toEqual([[110, "SIGKILL"], [111, "SIGKILL"], [112, "SIGKILL"]]);
+    killOwnGroupChildrenNow(999, { listProcessTable: () => table, kill: () => { throw new Error("nothing to kill"); } });
   });
 });
 

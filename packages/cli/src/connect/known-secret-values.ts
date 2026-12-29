@@ -16,19 +16,42 @@ export function environmentSecretValues(env: NodeJS.ProcessEnv = process.env, pa
 }
 
 /**
- * {@link environmentSecretValues}, plus every key and OAuth token in the connect store `env` points at. A store
- * that cannot be read (missing, loose permissions) adds nothing.
+ * {@link environmentSecretValues}, plus every key and OAuth token in the connect store, provider store
+ * (`providers.json`), multi-provider keyring (`auth.json`), and gateway auth store `env` points at.
+ * A store that cannot be read (missing, loose permissions) adds nothing.
  */
 export async function knownSecretValues(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
-  const stored = await new OmegaConnectStore({ env }).load().then(
-    (config) => Object.values(config.credentials).flatMap((credential) => (credential === undefined ? [] : [credential.secret.reveal(), ...(credential.refreshToken !== undefined ? [credential.refreshToken.reveal()] : [])])),
-    () => [] as string[]
-  );
+  const saved = savedProfileHomeDir(env); // a chat reads and saves its keys there first (chat/key-homes.ts)
+  const ofSavedProfile = saved === undefined ? [] : await connectSecretValues(env, new OmegaConnectStore({ dir: saved }));
+  const ofHome = await connectSecretValues(env, new OmegaConnectStore({ env }));
+  const keyringSecrets = await import("../auth/keyring.js").then(({ loadAuthKeyring }) => {
+    const keyring = loadAuthKeyring(env);
+    const values: string[] = [];
+    for (const cred of Object.values(keyring.providers)) {
+      if (cred === undefined) continue;
+      if (cred.accessToken.length > 0) values.push(cred.accessToken);
+      if (cred.refreshToken !== undefined && cred.refreshToken.length > 0) values.push(cred.refreshToken);
+    }
+    if (keyring.legacyGateway !== undefined && keyring.legacyGateway.accessToken.length > 0) {
+      values.push(keyring.legacyGateway.accessToken);
+    }
+    return values;
+  }).catch(() => [] as string[]);
+  const gatewaySecrets = await import("../gateway-auth-store.js").then(({ loadGatewayAuth }) => {
+    const gw = loadGatewayAuth(env);
+    if (gw === undefined || gw.accessToken.length === 0) return [] as string[];
+    return [gw.accessToken];
+  }).catch(() => [] as string[]);
   const environment = environmentSecretValues(env);
+  const storeSecrets = [...ofSavedProfile, ...ofHome, ...keyringSecrets, ...gatewaySecrets];
   // Rotation/removal must not declassify content this process already handled. Reuse the
   // bounded held-value registry (including its trimmed forms and fail-closed capacity check).
-  registerHeldSecretValues([...environment, ...stored]);
-  return [...new Set([...environment, ...stored, ...heldSecretValues()])];
+  // Track Omega store secrets separately from ambient env vars so live terminal masking always
+  // hides Omega's own stored keys while leaving non-secret env paths/URLs/labels intact.
+  registerHeldSecretValues(storeSecrets);
+  registerAmbientEnvSecretValues(environment);
+  const collected = [...environment, ...storeSecrets];
+  return [...new Set([...collected, ...heldSecretValues()])];
 }
 
 /**
@@ -44,28 +67,80 @@ const capturedApply = Reflect.apply;
 const capturedTrim = String.prototype.trim;
 const capturedMapHas = Map.prototype.has;
 const capturedMapSet = Map.prototype.set;
+const capturedMapGet = Map.prototype.get;
 const capturedMapKeys = Map.prototype.keys;
 const capturedMapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!;
 const capturedArrayFrom = Array.from;
 const heldSecretValueMap = new Map<string, true>(); let heldAdmissionRefused = false; // NT03: set before every refusal below; never reset
+const heldStoreSecretValueMap = new Map<string, true>();
+let heldSecretValuesRevisionCounter = 0;
+let cachedHeldSecretSnapshot: readonly string[] | undefined;
+let cachedHeldStoreSecretSnapshot: readonly string[] | undefined;
 
-/** Registers credential values the process holds outside env and the connect store (see {@link knownSecretValues}). */
-export function registerHeldSecretValues(values: Iterable<string>): void {
+function recordHeldValuesInto(values: Iterable<string>, markStoreOrigin: boolean): void {
   for (const value of values) {
     if (typeof value !== "string") { heldAdmissionRefused = true; const error = new TypeError("omega: a held credential value must be a string; it was not registered."); markMcpCredentialAdmissionError(error); throw error; }
     for (const held of heldForms(value)) {
+      if (markStoreOrigin && capturedApply(capturedMapHas, heldStoreSecretValueMap, [held]) !== true) {
+        capturedApply(capturedMapSet, heldStoreSecretValueMap, [held, true]);
+        cachedHeldStoreSecretSnapshot = undefined;
+        heldSecretValuesRevisionCounter += 1;
+      }
       if (capturedApply(capturedMapHas, heldSecretValueMap, [held]) === true) continue;
       if ((capturedApply(capturedMapSize, heldSecretValueMap, []) as number) >= MAX_HELD_SECRET_VALUES) {
         heldAdmissionRefused = true; const error = new Error(`omega: more than ${MAX_HELD_SECRET_VALUES} held credential values; refused rather than persist one unmasked.`); markMcpCredentialAdmissionError(error); throw error;
       }
       capturedApply(capturedMapSet, heldSecretValueMap, [held, true]);
+      cachedHeldSecretSnapshot = undefined;
+      heldSecretValuesRevisionCounter += 1;
     }
   }
+}
+
+function registerAmbientEnvSecretValues(values: Iterable<string>): void {
+  recordHeldValuesInto(values, false);
+}
+
+/** Registers credential values the process holds outside env and the connect store (see {@link knownSecretValues}). */
+export function registerHeldSecretValues(values: Iterable<string>): void {
+  recordHeldValuesInto(values, true);
 }
 
 /** The registered held values (see {@link registerHeldSecretValues}). */
 function heldSecretValues(): string[] {
   assertHeldSecretAdmission(); return capturedArrayFrom(capturedApply(capturedMapKeys, heldSecretValueMap, []) as Iterable<string>);
+}
+
+/**
+ * {@link knownSecretValues} without reading the connect store again, for a caller that cannot wait: the environment's
+ * values and every value registered so far (a session save registers the connect store's keys).
+ */
+export function heldSecretValuesNow(env: NodeJS.ProcessEnv = process.env): string[] {
+  return [...new Set([...environmentSecretValues(env), ...heldSecretValues()])];
+}
+
+/**
+ * Synchronous read-only snapshot of every held secret value already registered in this process, for
+ * live terminal output masking. Returns already-recorded values even if admission later latched, so
+ * live rendering still hides every secret previously loaded or pasted into this process.
+ */
+export function currentHeldSecretValues(): readonly string[] {
+  cachedHeldSecretSnapshot ??= Object.freeze(capturedArrayFrom(capturedApply(capturedMapKeys, heldSecretValueMap, []) as Iterable<string>));
+  return cachedHeldSecretSnapshot;
+}
+
+/**
+ * Synchronous read-only snapshot of held secret values sourced from Omega's own credential stores
+ * or explicitly registered via {@link registerHeldSecretValues} (excludes ambient environment values).
+ */
+export function currentHeldStoreSecretValues(): readonly string[] {
+  cachedHeldStoreSecretSnapshot ??= Object.freeze(capturedArrayFrom(capturedApply(capturedMapKeys, heldStoreSecretValueMap, []) as Iterable<string>));
+  return cachedHeldStoreSecretSnapshot;
+}
+
+/** Monotonic revision of the held secret sets, for callers that memoize derived live masks. */
+export function heldSecretValuesRevision(): number {
+  return heldSecretValuesRevisionCounter;
 }
 
 /**
@@ -83,13 +158,119 @@ function heldForms(value: string): string[] {
 /**
  * `value` as JSON text with secrets masked in each string value (`values`, then the shape rules). Redacting the
  * serialized text instead would let a `name=value` rule eat the backslash that escapes a following quote, leaving
- * a file that no longer parses.
+ * a file that no longer parses. With a `memo`, a string an earlier write masked with the same `values` is not scanned again.
  */
-export function stringifyRedacted(value: unknown, values: readonly string[], space?: number): string {
+export function stringifyRedacted(value: unknown, values: readonly string[], space?: number, memo?: RedactionMemo): string {
   assertHeldSecretAdmission();
-  const text = stringifyWithPrivateKeyBodySweep(value, values, space); // fw111c: the per-string pass, then one key-body sweep of the final JSON
+  const redact = memo === undefined ? (text: string) => redactSecretsInText(text, { values }) : rememberingRedactor(memo, values);
+  const text = stringifyWithPrivateKeyBodySweep(value, redact, space); // fw111c: the per-string pass, then one key-body sweep of the final JSON
   assertHeldSecretAdmission();
   return text;
+}
+
+/**
+ * One line of JSON for a file of Omega, each text in `value` without the keys that this process holds and without what has the
+ * shape of one. Give it the value, never a line that is JSON already: there a key with a quote, a backslash or a tab in it is
+ * written in another way, and nobody finds it. Undefined when the keys are not known: then nothing may be written. `held`: which
+ * of them are looked for.
+ */
+export function maskedJsonLine(
+  value: unknown,
+  held: () => readonly string[] = heldSecretValuesNow,
+): string | undefined {
+  try {
+    return stringifyRedacted(value, held());
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The masked form of each string of a document that is written again and again (a chat record), kept between writes so
+ * that a write scans only the strings that are new. A form depends on nothing but the string and the known values.
+ */
+export interface RedactionMemo {
+  /** The values every form in `forms` was masked with, in the order given. */
+  values: readonly string[];
+  forms: Map<string, string>;
+  /** Characters held as keys of `forms`, and characters of string values in the last document. */
+  heldChars: number;
+  documentChars: number;
+}
+
+export function createRedactionMemo(): RedactionMemo {
+  return { values: [], forms: new Map(), heldChars: 0, documentChars: 0 };
+}
+
+/** Whether two value lists hold the same values in the same order (each write appends newly learned values). */
+export function sameSecretValues(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return false;
+  return true;
+}
+
+/** Forms of strings no longer in the document may take this many characters, or three documents' worth, before all are dropped. */
+const MEMO_SPARE_CHARS = 1_000_000;
+
+/**
+ * {@link redactSecretsInText} through `memo`. Every form is dropped when `values` differs in any way from the ones it was
+ * masked with, so a newly learned key is masked in old strings too, and when forms of strings that left the document pile up.
+ */
+function rememberingRedactor(memo: RedactionMemo, values: readonly string[]): (text: string) => string {
+  if (!sameSecretValues(memo.values, values) || memo.heldChars > 4 * memo.documentChars + MEMO_SPARE_CHARS) {
+    memo.values = [...values];
+    memo.forms = new Map();
+    memo.heldChars = 0;
+  }
+  memo.documentChars = 0;
+  return (text) => {
+    memo.documentChars += text.length;
+    const known = capturedApply(capturedMapGet, memo.forms, [text]) as string | undefined;
+    if (known !== undefined) return known;
+    const form = redactSecretsInText(text, { values });
+    capturedApply(capturedMapSet, memo.forms, [text, form]);
+    memo.heldChars += text.length;
+    return form;
+  };
+}
+
+/**
+ * {@link stringifyRedacted} for one document that is spelled out part by part. The parts are the whole only as long as no string and
+ * no name holds a private key (`holdsPrivateKey`): pieces of its body are looked for in the whole text, so that is given to
+ * {@link stringifyRedacted} then.
+ */
+export function maskingByParts(
+  values: readonly string[],
+  memo: RedactionMemo,
+): {
+  readonly text: (value: unknown, space?: number) => string | undefined;
+  readonly name: (name: string) => string;
+  readonly holdsPrivateKey: () => boolean;
+} {
+  assertHeldSecretAdmission();
+  const redact = rememberingRedactor(memo, values);
+  let holdsKey = false;
+  const look = (text: string): void => {
+    holdsKey ||= text.includes(PRIVATE_KEY_MARK);
+  };
+  return {
+    text: (value, space) =>
+      JSON.stringify(
+        value,
+        (key, item: unknown) => {
+          look(key);
+          if (typeof item !== "string") return item;
+          look(item);
+          return redact(item);
+        },
+        space,
+      ) as string | undefined,
+    name(name) {
+      look(name);
+      return JSON.stringify(name);
+    },
+    holdsPrivateKey: () => holdsKey,
+  };
 }
 
 /**
@@ -103,17 +284,20 @@ export function stringifyRedacted(value: unknown, values: readonly string[], spa
  * marker that no original member name and no other replacement uses, so no object loses a member when the record is read
  * back. The sweep only replaces and runs no other redactor on its result. Linear in the input.
  */
-function stringifyWithPrivateKeyBodySweep(value: unknown, values: readonly string[], space?: number): string {
-  const originals: string[] = [];
+function stringifyWithPrivateKeyBodySweep(value: unknown, redact: (text: string) => string, space?: number): string {
+  const pemOriginals: string[] = [];
+  const markerLikeNames: string[] = [];
   const out = JSON.stringify(value, (key, item: unknown) => {
-    originals.push(key);
+    // Only keys starting with "[" or "-" can collide with MARKER_CANDIDATES names in uniqueName().
+    if (key.length >= 2 && (key.charCodeAt(0) === 91 || key.charCodeAt(0) === 45)) markerLikeNames.push(key);
+    if (key.length >= 16 && key.includes("PRIVATE KEY-----")) pemOriginals.push(key);
     if (typeof item !== "string") return item;
-    originals.push(item);
-    return redactSecretsInText(item, { values });
+    if (item.length >= 16 && item.includes("PRIVATE KEY-----")) pemOriginals.push(item);
+    return redact(item);
   }, space) as string | undefined;
-  if (typeof out !== "string") return out as unknown as string; // JSON.stringify(undefined) and friends: unchanged
+  if (typeof out !== "string" || pemOriginals.length === 0) return out as unknown as string; // JSON.stringify(undefined) and friends: unchanged
   const windows = new Set<string>();
-  for (const original of originals) {
+  for (const original of pemOriginals) {
     for (const [start, end] of privateKeyBodyRanges(original)) {
       // Both spellings a body run can take in the output: raw (formatting, numbers outside strings) and JSON-escaped.
       const raw = original.slice(start, end);
@@ -123,7 +307,7 @@ function stringifyWithPrivateKeyBodySweep(value: unknown, values: readonly strin
   }
   if (windows.size === 0) return out;
   const marker = markerFree(windows);
-  const swept = sweepPrivateKeyBodiesInJson(out, windows, new Set(originals), marker);
+  const swept = sweepPrivateKeyBodiesInJson(out, windows, new Set(markerLikeNames), marker);
   // The literal invariant, checked on what is written: no window of any body occurs in the result, at a replacement's
   // edge or inside a marker either. Otherwise the whole document is one marker that holds no window.
   return holdsAnyWindow(swept, windows) ? JSON.stringify(markerFree(windows, true)) : swept;
@@ -152,6 +336,7 @@ function holdsAnyWindow(text: string, windows: ReadonlySet<string>): boolean {
 
 /** A PEM private-key block's BEGIN and END lines (the grammar of core's block rule). */
 const PRIVATE_KEY_BEGIN = /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/g;
+const PRIVATE_KEY_MARK = "PRIVATE KEY-----";
 const PRIVATE_KEY_END = /-----END (?:[A-Z ]+ )?PRIVATE KEY-----/g;
 /** A run of this many characters of a key body is masked wherever it appears (core's KEY_BODY_WINDOW). */
 const KEY_BODY_WINDOW = 8;
@@ -166,7 +351,7 @@ const KEY_BODY_MAX_CHARS = 16_384;
  */
 function privateKeyBodyRanges(text: string): Array<readonly [number, number]> {
   const ranges: Array<readonly [number, number]> = [];
-  if (!text.includes("PRIVATE KEY-----")) return ranges;
+  if (!text.includes(PRIVATE_KEY_MARK)) return ranges;
   const begins: Array<readonly [number, number]> = [];
   PRIVATE_KEY_BEGIN.lastIndex = 0;
   for (let begin = regExpExec(PRIVATE_KEY_BEGIN, text); begin !== null; begin = regExpExec(PRIVATE_KEY_BEGIN, text)) {
@@ -285,4 +470,58 @@ export function isHeldSecretAdmissionRefused(): boolean {
 /** Refuse use of an incomplete held-value set at the last synchronous effect boundary. */
 export function assertHeldSecretAdmission(): void {
   if (heldAdmissionRefused) throw heldAdmissionRefusal();
+}
+
+/** The keys and tokens in the connect store and in the provider store next to it. */
+async function connectSecretValues(env: NodeJS.ProcessEnv, connectStore: OmegaConnectStore): Promise<string[]> {
+  const stored = await connectStore.load().then(
+    (config) => Object.values(config.credentials).flatMap((credential) => (credential === undefined ? [] : [credential.secret.reveal(), ...(credential.refreshToken !== undefined ? [credential.refreshToken.reveal()] : [])])),
+    () => [] as string[]
+  );
+  const providerSecrets = await import("../providers/provider-store.js").then(async ({ OmegaProviderStore }) => {
+    const providerStore = env["OMEGA_PROVIDERS_FILE"]?.trim()
+      ? new OmegaProviderStore({ env })
+      : new OmegaProviderStore({ env, dir: connectStore.dir });
+    const view = await providerStore.list().catch(() => undefined);
+    if (view === undefined) return [] as string[];
+    const values: string[] = [];
+    for (const account of view.accounts) {
+      if (account.provenance === "connect-v1") continue;
+      const material = await providerStore.resolveSecret(account.id).catch(() => undefined);
+      if (material === undefined) continue;
+      if (material.kind === "api-key") {
+        values.push(material.secret.reveal());
+      } else if (material.kind === "oauth") {
+        values.push(material.access.reveal());
+        if (material.refresh !== undefined) values.push(material.refresh.reveal());
+      }
+    }
+    return values;
+  }).catch(() => [] as string[]);
+  return [...stored, ...providerSecrets];
+}
+import { savedProfileHomeDir } from "./store.js";
+/**
+ * Masks single strings into `memo` before the document that holds them is written with it, by the same rule and with the
+ * same `values` as {@link stringifyRedacted}. The function it gives answers false once a write has started `memo` anew
+ * (another value is known by now), and then changes nothing.
+ */
+export function maskingAhead(memo: RedactionMemo, values: readonly string[]): (text: string) => boolean {
+  assertHeldSecretAdmission();
+  if (!sameSecretValues(memo.values, values)) {
+    memo.values = [...values];
+    memo.forms = new Map();
+    memo.heldChars = 0;
+  }
+  const forms = memo.forms;
+  return (text) => {
+    if (memo.forms !== forms) return false;
+    if (capturedApply(capturedMapHas, forms, [text]) !== true) {
+      capturedApply(capturedMapSet, forms, [text, redactSecretsInText(text, { values })]);
+      memo.heldChars += text.length;
+      // The document to come holds these strings; without this its write would take them for left-over ones and drop them.
+      memo.documentChars = Math.max(memo.documentChars, memo.heldChars);
+    }
+    return true;
+  };
 }

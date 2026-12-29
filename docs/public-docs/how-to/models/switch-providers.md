@@ -39,7 +39,7 @@ import { runAgent, tool } from "@omega/core";
 
 const PLACEHOLDER = { inputPerMillionUsd: 5, outputPerMillionUsd: 20 }; // (1)
 const PRICES = {
-  "openai:gpt-4o-mini": PLACEHOLDER,
+  "openai:gpt-6-luna": PLACEHOLDER,
   "anthropic:claude-sonnet-4-6": PLACEHOLDER,
   "google:gemini-3.5-flash": PLACEHOLDER // (2)
 };
@@ -62,7 +62,7 @@ const getWeather = tool({
   execute: ({ city }: { city: string }) => ({ city, forecast: "sunny, 24 degrees" })
 });
 
-export async function main(model = process.env.AGENT_MODEL ?? "openai:gpt-4o-mini") { // (1)
+export async function main(model = process.env.AGENT_MODEL ?? "openai:gpt-6-luna") { // (1)
   const result = await runAgent(
     {
       name: "Weather helper",
@@ -103,7 +103,7 @@ AGENT_MODEL=google:gemini-3.5-flash node --import tsx examples/docs/how-to/model
 
 <details><summary>Source</summary>
 
-`runAgent` builds the provider from a model string with a colon when no `providers` are given: `packages/core/src/framework.ts:2989-2995`. The prefixes and their key variables: `packages/core/src/models.ts:6945-6955`, `packages/core/src/models.ts:7169-7170`. A missing price refuses the call: `packages/core/src/spend-budget.ts:1017-1025`. Built-in prices: `packages/core/src/spend-budget.ts:109-127`.
+`runAgent` builds the provider from a model string with a colon when no `providers` are given: `packages/core/src/framework.ts:2989-2995`. The prefixes and their key variables: `packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7201-7202`. A missing price refuses the call: `packages/core/src/spend-budget.ts:1069-1077`. Built-in prices: `packages/core/src/spend-budget.ts:110-128`.
 
 </details>
 
@@ -118,7 +118,7 @@ node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/how-
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/how-to/models/hm2/switch-providers-check.ts -->
 ```text
-openai:gpt-4o-mini: In Lisbon today it is sunny and 24 degrees.
+openai:gpt-6-luna: In Lisbon today it is sunny and 24 degrees.
   cost: $0.000900
   2 requests to https://api.openai.com/v1/responses
   key from OPENAI_API_KEY, sent in the authorization header
@@ -150,7 +150,7 @@ To run on a second vendor only when the first fails, route between them in one r
 
 <details><summary>Source</summary>
 
-`gatewayModel()` and its variables: `packages/core/src/framework.ts:4366-4383`. A supplied `priceTable` replaces the built-in prices: `packages/core/src/spend-budget.ts:667-673`.
+`gatewayModel()` and its variables: `packages/core/src/framework.ts:4366-4383`. A supplied `priceTable` replaces the built-in prices: `packages/core/src/spend-budget.ts:670-676`.
 
 </details>
 
@@ -163,11 +163,11 @@ To run on a second vendor only when the first fails, route between them in one r
 
 - `Unknown model vendor '<prefix>' in '<model>'`: the prefix is not one `runAgent` knows. Check the spelling, or pass a provider object. See [Unknown model vendor](../../help/troubleshooting/models-and-keys.md#unknown-model-vendor-olama).
 - `No API key for <vendor>. Set <ENV_VAR> and run again.` or `The model provider refused the key (401).`: the vendor's key variable is empty or wrong. The request goes out and the vendor refuses it. See [Models and keys](../../help/troubleshooting/models-and-keys.md).
-- `Paid model provider <model> has no valid positive price-table entry`: add the model to your price table. See [No valid positive price-table entry](../../help/troubleshooting/running-agents.md#omegaspendbudgetexceedederror-paid-model-provider-openaigpt-4o-mini-has-no-valid-positive-price-table-entry).
+- `Paid model provider <model> has no valid positive price-table entry`: add the model to your price table. See [No valid positive price-table entry](../../help/troubleshooting/running-agents.md#omegaspendbudgetexceedederror-paid-model-provider-openaigpt-6-luna-has-no-valid-positive-price-table-entry).
 
 <details><summary>Source</summary>
 
-The unknown-prefix error: `packages/core/src/models.ts:7195-7197`, `packages/core/src/models.ts:10075-10079`. The key is read when the provider is built, with no check that it is set: `packages/core/src/models.ts:7169-7170`, `packages/core/src/models.ts:7199-7200`. With no key, the Responses and Chat Completions providers send no `authorization` header: `packages/core/src/models.ts:3040-3044`, `packages/core/src/models.ts:1244-1246`. The providers' HTTP error, on the Chat Completions, Responses and Anthropic streams: `packages/core/src/models.ts:1409-1410`, `packages/core/src/models.ts:2648-2670`, `packages/core/src/models.ts:4963`.
+The unknown-prefix error: `packages/core/src/models.ts:7237-7239`, `packages/core/src/models.ts:10192-10196`. The key is read when the provider is built, with no check that it is set: `packages/core/src/models.ts:7201-7202`, `packages/core/src/models.ts:7241-7242`. With no key, the Responses and Chat Completions providers send no `authorization` header: `packages/core/src/models.ts:3062-3066`, `packages/core/src/models.ts:1263-1265`. The providers' HTTP error, on the Chat Completions, Responses and Anthropic streams: `packages/core/src/models.ts:1430-1431`, `packages/core/src/models.ts:2685-2706`, `packages/core/src/models.ts:4959`.
 
 </details>
 

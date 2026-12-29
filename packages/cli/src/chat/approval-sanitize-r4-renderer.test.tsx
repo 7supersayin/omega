@@ -7,9 +7,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { makeChatApproveTool } from "./approval-gate.js";
 import { directoryTrustAutoApprovalGate, recordDirectoryTrustDecision } from "./directory-trust.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
-import { cp, fixtureSandbox, producerInput, WARNING } from "./approval-sanitize-test-support.js";
+import { cp, fixtureSandbox, producerInput, warnsOfHidden } from "./approval-sanitize-test-support.js";
 import { ApprovalOverlay } from "./tui/components/ApprovalOverlay.js";
-import * as layout from "./tui/components/approval-card-layout.js";
+import { keyAlone, ownPromptTime } from "./tui/prompt-ready.test-helper.js";
+import * as questions from "./tui/components/approval-question.js";
 import * as text from "./tui/components/approval-card-text.js";
 import { createManagedTuiController, type ManagedTuiClient } from "./tui/managed-controller.js";
 import type { ManagedStreamFrame } from "./tui/managed-stream.js";
@@ -24,14 +25,15 @@ let directory = "";
 const stops: Array<() => void> = [];
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "approval-sanitize-r4-"));
-  vi.stubEnv("HOME", directory); vi.stubEnv("OMEGA_HOME", directory);
+  recordDirectoryTrustDecision({ workspaceRoot: directory, decision: "trusted", sessionId: "fixture-trusted", env: { OMEGA_HOME: `${directory}-omega` } });
+  vi.stubEnv("HOME", directory); vi.stubEnv("OMEGA_HOME", `${directory}-omega`);
   vi.stubEnv("OMEGA_OFFLINE", "1"); vi.stubEnv("NO_COLOR", "1"); vi.stubEnv("FORCE_COLOR", undefined);
   vi.stubGlobal("fetch", async () => { throw new Error("AS4: network forbidden"); });
 });
 afterEach(async () => {
   for (const stop of stops.splice(0)) stop();
-  cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
-  await rm(directory, { recursive: true, force: true });
+  cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
+  for (const folder of [directory, `${directory}-omega`]) await rm(folder, { recursive: true, force: true });
 });
 
 async function produce(id: string, input: ReturnType<typeof producerInput>): Promise<TuiApprovalRequest> {
@@ -40,8 +42,8 @@ async function produce(id: string, input: ReturnType<typeof producerInput>): Pro
   const gate = (io: ChatCommandIo) => makeChatApproveTool({ isTty: true, color: false,
     stdout: { write(value) { lineCard += String(value); return true; } }, ...io
   }, true, fixtureSandbox({ ...input, workspace: directory }), false, () => [],
-    undefined, () => {}, undefined, undefined,
-    directoryTrustAutoApprovalGate({ workspaceRoot: directory, env: { OMEGA_HOME: directory } }));
+    undefined, undefined, undefined, undefined,
+    directoryTrustAutoApprovalGate({ workspaceRoot: directory, env: { OMEGA_HOME: `${directory}-omega` } }));
   const result = await gate({ confirm: async (request) => { captured = request; return false; } })(input.request);
   expect(!result.approved && captured !== undefined, `${id}: real producer reached confirmation`).toBe(true);
   if (input.request.toolName === "file_write") {
@@ -55,28 +57,34 @@ async function produce(id: string, input: ReturnType<typeof producerInput>): Pro
     allowedDecisions: ["deny", "once", ...(request.grants ?? ["session", "always"])] };
 }
 async function newFile(id: string, content: string) {
+  // The open folder is the home folder here: a file right in it is asked about each time, one in a folder of it is not.
   const input = producerInput("WRITENEW", "fixture");
   const request = await produce(id, { ...input,
-    request: asBuiltInCall({ ...input.request, arguments: { path: "fixture.txt", content } }) });
+    request: asBuiltInCall({ ...input.request, arguments: { path: "notes/fixture.txt", content } }) });
   expect(request.kind === "file_edit" && request.detail !== undefined,
     `${id}: real new file preview reached the overlay`).toBe(true);
   return request;
 }
 function mount(request: TuiApprovalRequest, columns: number, rows: number) {
   const decisions: TuiApprovalDecision[] = [];
+  ownPromptTime();
   const view = render(<ApprovalOverlay theme={defaultTuiTheme} request={request}
     columns={columns} rows={rows} onDecide={(decision) => { decisions.push(decision); }} />);
   return { ...view, decisions };
 }
-function arm() { vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2_000); }
+function arm() { vi.advanceTimersByTime(2_000); }
 type Route = "ENTER" | "ONCE" | "SESSION" | "ALWAYS" | "NAV";
 async function choose(view: ReturnType<typeof mount>, route: Route) {
   arm();
   view.stdin.write(route === "ENTER" ? cp(13) : route === "ONCE" ? "1"
     : route === "SESSION" ? "2" : route === "ALWAYS" ? "3" : cp(27) + "[B");
-  await pause();
-  if (route === "SESSION" || route === "ALWAYS" || route === "NAV") {
-    view.stdin.write(cp(13)); await pause();
+  await keyAlone(); await pause();
+  if (route === "NAV") { view.stdin.write(cp(13)); await pause(); }
+  if (route !== "SESSION" && route !== "ALWAYS") return;
+  // 2 and 3 only mark the yes that covers more. An Enter takes it once the mark has stood there for a second, and one that is saved asks once more.
+  expect(granted(view.decisions), "AS4: the digit of a yes that covers more is no answer").toBe(false);
+  for (let enter = 0; enter < (route === "ALWAYS" ? 2 : 1); enter += 1) {
+    arm(); view.stdin.write(cp(13)); await pause();
   }
 }
 const granted = (decisions: readonly TuiApprovalDecision[]) => decisions.some((decision) => decision !== "deny");
@@ -100,13 +108,18 @@ async function paint(frame: string, columns: number, height: number) {
       for (let x = 0; x < terminal.cols; x += 1) value += line?.getCell(x)?.getChars() ?? "";
       lines.push(value);
     }
-    const letters = lines.join("").replace(/[^A-Za-z]/gu, "");
-    return { lines, warning: letters.includes(WARNING.replace(/[^A-Za-z]/gu, "")) };
+    return { lines, warning: warnsOfHidden(lines.join("")) };
   } finally { terminal.dispose(); }
 }
+/** The number in "Yes, also to 41 lines you have not seen" below the opened text; 0 when the yes names none. */
+const unseenNamed = (lines: readonly string[]): number =>
+  Number(/also to (\d+) lines? you have not seen/u.exec(lines.join("").replace(/\s+/gu, " "))?.[1] ?? 0);
 const occurrences = (lines: readonly string[], glyph: string) => lines.reduce(
   (count, line) => count + line.split(glyph).length - 1, 0);
-const bodyLines = (glyph: string) => Array.from({ length: 20 }, () => glyph.repeat(100)).join("\n");
+/** 150 wide signs in a window of 120 columns, beside the number of the line and its sign. */
+const ROWS_OF_A_LINE = 4;
+/** Twenty lines. */
+const bodyLines = (glyph: string, signs = 100) => Array.from({ length: 20 }, () => glyph.repeat(signs)).join("\n");
 
 // A: exact REG3-001 schedule, no hidden character or additional marker in the
 // twenty source lines. Each independently mounted route exercises the live gate.
@@ -114,7 +127,7 @@ for (const route of ["ENTER", "ONCE", "SESSION"] as const) {
   const id = `AS4-A-REG3001-${route}`;
   it(id, async () => {
     const glyph = cp(0x1f260);
-    const request = await newFile(id, bodyLines(glyph));
+    const request = await newFile(id, bodyLines(glyph, 150));
     expect(request.detail?.split("\n").filter((line) => line.startsWith("+")).length === 20
       && request.hasHiddenControlCharacters !== true,
     `${id}: exact printable twenty line producer schedule is intact`).toBe(true);
@@ -122,11 +135,25 @@ for (const route of ["ENTER", "ONCE", "SESSION"] as const) {
     try {
       await pause();
       const screen = await paint(view.lastFrame() ?? "", 120, 31);
-      const allPainted = occurrences(screen.lines, glyph) === 2_000;
-      await choose(view, route);
+      const allPainted = occurrences(screen.lines, glyph) === 20 * 150;
+      arm(); view.stdin.write(route === "ENTER" ? cp(13) : route === "ONCE" ? "1" : "2"); await keyAlone(); await pause();
       measure(id, { allPainted, granted: granted(view.decisions) });
       expect(!allPainted, `${id}: exact schedule has unpainted changed content`).toBe(true);
-      expect(!granted(view.decisions), `${id}: no grant is reachable with unseen changes`).toBe(true);
+      expect(!granted(view.decisions), `${id}: no first yes is a grant with unseen changes`).toBe(true);
+      // The first yes opened the text, which goes on with the last row of the card. The yes below it says how many rows were on no screen yet.
+      const opened = await paint(view.lastFrame() ?? "", 120, 31);
+      const changed = opened.lines.filter((line) => line.includes(glyph)).length;
+      const onCard = screen.lines.filter((line) => line.includes(glyph)).length;
+      expect(onCard > 0 && changed > 1 && unseenNamed(opened.lines) === ROWS_OF_A_LINE * 20 - onCard - (changed - 1),
+        `${id}: the yes below the opened text names every unseen row`).toBe(true);
+      // "Show more" is marked there, so an Enter right behind it turns the page: it grants nothing, and no row counts as
+      // seen that was neither on the card nor on one of the pages.
+      view.stdin.write(cp(13)); await pause();
+      const next = await paint(view.lastFrame() ?? "", 120, 31);
+      const more = next.lines.filter((line) => line.includes(glyph)).length;
+      expect(!granted(view.decisions), `${id}: an Enter right behind the first yes is no grant`).toBe(true);
+      expect(more > 0 && unseenNamed(next.lines) >= Math.max(1, ROWS_OF_A_LINE * 20 - onCard - (changed - 1) - more),
+        `${id}: the yes below the next page names every row that was on none of them`).toBe(true);
     } finally { view.unmount(); }
   });
 }
@@ -157,9 +184,10 @@ for (const sample of samples) {
     const request = await newFile(id, bodyLines(glyph));
     // Call-through spies observe exactly what this mounted overlay planned and
     // what layoutDetailRows returned for its positional full-view review ledger.
-    const plans = vi.spyOn(layout, "planApprovalCard");
+    const plans = vi.spyOn(questions, "planQuestion");
     const ledger = vi.spyOn(text, "layoutDetailRows");
-    const roomy = mount(request, 120, 80);
+    // Five rows a line: a character with a variation selector is laid out in four cells, and text is at most 98 wide.
+    const roomy = mount(request, 120, 120);
     try {
       await pause();
       const planned = plans.mock.results.at(-1);
@@ -167,11 +195,11 @@ for (const sample of samples) {
       expect(planned?.type === "return" && laidOut?.type === "return"
         && ledger.mock.calls.at(-1)?.[0] === request.detail,
       `${id}: observed the real render plan and review ledger`).toBe(true);
-      const plan = planned!.value as layout.ApprovalCardPlan;
+      const plan = planned!.value as questions.QuestionPlan;
       const rows = laidOut!.value as text.ApprovalDetailRow[];
-      const screen = await paint(roomy.lastFrame() ?? "", 120, 78);
+      const screen = await paint(roomy.lastFrame() ?? "", 120, 118);
       const physical = screen.lines.filter((line) => line.includes(marker)).length;
-      const plannedRows = plan.detail.filter((row) => row.tone === "add").length;
+      const plannedRows = plan.body.filter((row) => row.tone === "add").length;
       const ledgerRows = rows.filter((row) => row.tone === "add").length;
       const allPainted = occurrences(screen.lines, marker) === 2_000;
       measure(id, { physical, plannedRows, ledgerRows, allPainted });
@@ -214,7 +242,7 @@ for (const point of [0x4e00, 0x1f260]) {
       await pause();
       const screen = await paint(reference.lastFrame() ?? "", 120, 118);
       physical = screen.lines.filter((line) => line.includes(glyph))
-        .map((line) => line.replace(/^[║ ]+/u, "").replace(/[║ ]+$/u, ""));
+        .map((line) => line.replace(/^[║│ ]+/u, "").replace(/[║│ ]+$/u, ""));
       expect(physical.length > 20 && new Set(physical).size === physical.length
         && occurrences(screen.lines, glyph) === 2_000,
       `${id}: physical reference continuations have distinct identities`).toBe(true);
@@ -222,19 +250,24 @@ for (const point of [0x4e00, 0x1f260]) {
     const view = mount(request, 120, 18);
     const seen = new Set<number>();
     try {
-      await pause(); arm(); view.stdin.write("v"); await pause();
-      expect((view.lastFrame() ?? "").includes("the whole change"), `${id}: actual expanded review opened`).toBe(true);
+      await pause(); arm(); view.stdin.write("v"); await keyAlone(); await pause();
+      expect((view.lastFrame() ?? "").includes("Nothing has run yet"), `${id}: actual expanded review opened`).toBe(true);
       for (let page = 0; page < 4; page += 1) {
         const screen = await paint(view.lastFrame() ?? "", 120, 16);
         for (const [index, row] of physical.entries()) {
           if (screen.lines.some((line) => line.includes(row))) seen.add(index);
         }
+        expect(seen.size < physical.length && unseenNamed(screen.lines),
+          `${id}: page ${page + 1}, the yes names exactly the rows that were on no screen`).toBe(physical.length - seen.size);
         if (page < 3) { view.stdin.write(" "); await pause(); }
       }
       view.stdin.write("q"); await pause(); await choose(view, "ONCE");
       measure(id, { physical: physical.length, seen: seen.size, granted: granted(view.decisions) });
-      expect(seen.size === physical.length || !granted(view.decisions),
+      expect(seen.size < physical.length && !granted(view.decisions),
         `${id}: positional ledger never credits unseen physical continuations`).toBe(true);
+      const again = await paint(view.lastFrame() ?? "", 120, 16);
+      expect(unseenNamed(again.lines), `${id}: and the card and a second look at the first page credit none either`)
+        .toBe(physical.length - seen.size);
     } finally { view.unmount(); }
   });
 }
@@ -279,7 +312,7 @@ async function takeover(id: string, length: number, hidden: boolean) {
     `${id}: producer preserved the exact destination and independent short title`).toBe(true);
   return request!;
 }
-for (const [rows, length] of [[40, 8192], [18, 1000]] as const) {
+for (const [rows, length] of [[40, 8192], [18, 2000]] as const) {
   for (const route of ["ONCE", "NAV"] as const) {
     const id = `AS4-C-R${rows}-N${length}-${route}`;
     it(id, async () => {
@@ -307,7 +340,7 @@ for (const [rows, length] of [[40, 8192], [18, 1000]] as const) {
   it(id, async () => {
     const view = mount(await takeover(id, length, true), 120, rows);
     try {
-      await pause(); view.stdin.write(cp(27)); await pause();
+      await pause(); arm(); view.stdin.write(cp(27)); await pause();
       expect(view.decisions.length === 1 && view.decisions[0] === "deny",
         `${id}: decline remains available with overflowing destination`).toBe(true);
     } finally { view.unmount(); }
@@ -320,8 +353,6 @@ for (const card of ["NEW", "COMMAND", "MCP"] as const) {
   for (const route of routes) {
     const id = `AS4-D-${card}-${route}`;
     it(id, async () => {
-      // A command or tool card offers session and always only in a trusted folder (a reduced one honours neither).
-      if (card === "COMMAND" || card === "MCP") recordDirectoryTrustDecision({ workspaceRoot: directory, decision: "trusted", sessionId: id, env: { OMEGA_HOME: directory } });
       const request = card === "NEW" ? await newFile(id, bodyLines("a"))
         : await produce(id, producerInput(card === "COMMAND" ? "TERMEXEC" : "MCPARGS", "fixture"));
       const view = mount(request, 120, 80);

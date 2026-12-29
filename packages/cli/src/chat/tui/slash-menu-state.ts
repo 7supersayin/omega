@@ -1,12 +1,9 @@
 import {
   filterSlashEntries,
-  slashMenuBrowseRows,
-  slashMenuCategoryIds,
-  slashMenuEntryTabId,
   slashMenuNoMatchSuggestions,
   type SlashMenuEntry,
-  type SlashMenuEntryList,
 } from "./components/SlashMenu.js";
+import { slashMenuPlace, type SlashMenuTabId } from "./slash-menu-words.js";
 import {
   activeSlashArg,
   filterSlashArgChoices,
@@ -18,7 +15,7 @@ import {
 
 /**
  * Which slash card the composer shows for a draft, and what it holds — one pure function of the draft and
- * the few things the user did to the menu (dismissed it, picked a group tab).
+ * whether the user dismissed it.
  *
  * The composer computes this TWICE per keystroke on purpose: once to PAINT, and once inside the key
  * handler from the draft as it is at that keystroke. Keys arrive faster than frames. When `/mo` and Tab
@@ -29,21 +26,17 @@ import {
 export interface SlashMenuInputs {
   readonly value: string;
   readonly commandEntries: readonly SlashMenuEntry[];
-  readonly knownCommandTokens: ReadonlySet<string>;
+  readonly knownCommandTokens: Pick<ReadonlySet<string>, "has">;
   readonly recency?: ReadonlyMap<string, number>;
   readonly argumentChoices?: SlashArgSources;
+  /** The tab that a bare "/" stands on; without one it is All. A typed word searches every command. */
+  readonly tab?: SlashMenuTabId | "all";
   readonly menuDismissed: boolean;
-  readonly slashCategory: string | undefined;
   readonly slashArgDismissed: boolean;
 }
 
 export interface SlashMenus {
-  /** Every command matching the first token (all groups); on a bare "/", also the rows its group tabs browse. */
-  readonly rawMenuMatches: SlashMenuEntryList;
-  readonly slashCategories: readonly string[];
-  readonly defaultSlashCategory: string | undefined;
-  readonly activeSlashCategory: string | undefined;
-  /** The rows the command menu lists (the active group's, when a group tab is chosen). */
+  /** Every command matching the first token; on a bare "/", every command the menu offers. */
   readonly menuMatches: readonly SlashMenuEntry[];
   /** The typed token when nothing matches it and it is not a known command (the did-you-mean card). */
   readonly slashNoMatchToken: string | undefined;
@@ -58,50 +51,23 @@ export interface SlashMenus {
 }
 
 export function computeSlashMenus(input: SlashMenuInputs): SlashMenus {
-  const { value, commandEntries } = input;
-  const listed = input.menuDismissed
+  const { value, commandEntries } = input; const isFile = beginsWithFile(value, (word) => input.knownCommandTokens.has(word)); // dragged onto the window: no menu, no "did you mean"
+  const tab = value === "/" ? input.tab ?? "all" : "all";
+  const found = input.menuDismissed || isFile
     ? []
     : filterSlashEntries(
         value,
         commandEntries,
         input.recency !== undefined ? { recency: input.recency } : {},
       );
-  // Over the real catalog a bare "/" lists the curated core tier, Essentials. The group tabs after
-  // it browse the rest of the menu one group at a time: ←/→ reach them before anything is typed.
-  const browseRows =
-    value === "/" && listed.some((entry) => entry.coreTier === true)
-      ? slashMenuBrowseRows(commandEntries)
-      : [];
-  const rawMenuMatches: SlashMenuEntryList =
-    browseRows.length > 0 ? [...listed, ...browseRows] : listed;
-  const essentials =
-    browseRows.length > 0 && listed[0] !== undefined
-      ? slashMenuEntryTabId(listed[0], listed)
-      : undefined;
-  const slashCategories = slashMenuCategoryIds(rawMenuMatches);
-  const defaultSlashCategory =
-    value === "/" && rawMenuMatches[0] !== undefined && slashCategories.length > 1
-      ? slashMenuEntryTabId(rawMenuMatches[0], rawMenuMatches)
-      : undefined;
-  const activeSlashCategory =
-    input.slashCategory !== undefined && slashCategories.includes(input.slashCategory)
-      ? input.slashCategory
-      : defaultSlashCategory;
-  const menuMatches =
-    activeSlashCategory === undefined
-      ? rawMenuMatches
-      : activeSlashCategory === essentials
-        ? listed // the curated list itself, which still counts the commands it holds back
-        : rawMenuMatches.filter(
-            (entry) => slashMenuEntryTabId(entry, rawMenuMatches) === activeSlashCategory,
-          );
+  const menuMatches = tab === "all" ? found : found.filter((entry) => slashMenuPlace(entry) === tab);
   const slashNoMatchToken =
-    !input.menuDismissed &&
+    !input.menuDismissed && !isFile &&
     commandEntries.length > 0 &&
     value.startsWith("/") &&
     value !== "/" &&
     !/\s/.test(value) &&
-    rawMenuMatches.length === 0 &&
+    menuMatches.length === 0 &&
     // A command the composer knows is never "No command": `/m1` (an alias of the unlisted /readiness) matches no
     // menu row, yet Enter runs it.
     !input.knownCommandTokens.has(value.toLowerCase())
@@ -118,10 +84,6 @@ export function computeSlashMenus(input: SlashMenuInputs): SlashMenus {
       : [];
   const slashOpen = menuMatches.length > 0;
   return {
-    rawMenuMatches,
-    slashCategories,
-    defaultSlashCategory,
-    activeSlashCategory,
     menuMatches,
     slashNoMatchToken,
     slashNoMatchSuggestions,
@@ -149,3 +111,6 @@ export function slashTabPieces(input: string, draft: string): readonly string[] 
   }
   return input.split(/(\t)/).filter((piece) => piece.length > 0);
 }
+
+// Imported last (imports are hoisted) so that the line numbers above, which the docs cite, keep their place.
+import { beginsWithFile } from "../begins-with-file.js";

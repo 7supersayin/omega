@@ -816,12 +816,22 @@ describe("createHarnessAgent failureCode", () => {
     const result = await handle.runTask({ taskId: "fc-ok", goal: "x" });
     expect(result.status).toBe("completed");
     expect(result.failureCode).toBeUndefined();
+    expect(result).not.toHaveProperty("failureLimit");
   });
 
   it("codes turn-budget exhaustion as turn_budget", async () => {
     const provider = scriptedProvider([{ content: "", toolCalls: [{ id: "c1", name: "file_list", arguments: { dir: "." } }] }]);
     const handle = createHarnessAgent({ profile: leanProfile({ id: "lean-fc", maxTurns: 2 }), provider, sandboxKind: "local" });
-    expect((await handle.runTask({ taskId: "fc-turn", goal: "Loop." })).failureCode).toBe("turn_budget");
+    expect(await handle.runTask({ taskId: "fc-turn", goal: "Loop." })).toMatchObject({ failureCode: "turn_budget", failureLimit: { dimension: "turns", limit: 2 } });
+  });
+
+  it("codes three replies in a row cut at the output limit as output_limit_repeated", async () => {
+    const provider = scriptedProvider([{ content: "", toolCalls: [{ id: "c1", name: "file_list", arguments: {} }], raw: { finishReason: "length" } }]);
+    const result = await createHarnessAgent({ profile: leanProfile(), provider, sandboxKind: "local" }).runTask({ taskId: "fc-cut", goal: "List." });
+    expect(result.status).toBe("failed");
+    expect(result.failureCode).toBe("output_limit_repeated");
+    expect(result.failureLimit).toEqual({ dimension: "output_limit_repeated", limit: 3 });
+    expect(result.error).toContain("reached its output limit 3 times in a row");
   });
 
   it("codes an external abort as aborted", async () => {
@@ -844,6 +854,7 @@ describe("createHarnessAgent failureCode", () => {
     const result = await createHarnessAgent({ profile, provider, sandboxKind: "local" }).runTask({ taskId: "fc-spend", goal: "answer once" });
     expect(result.status).toBe("budget_exhausted");
     expect(result.failureCode).toBe("spend_budget");
+    expect(result.failureLimit).toEqual({ dimension: "tokens", limit: 11 });
   });
 
   it("codes a thrown provider error by constructor name, never by its message", async () => {
@@ -854,6 +865,7 @@ describe("createHarnessAgent failureCode", () => {
     const result = await createHarnessAgent({ profile: leanProfile(), provider, sandboxKind: "local" }).runTask({ taskId: "fc-throw", goal: "x" });
     expect(result.status).toBe("failed");
     expect(result.failureCode).toBe("runtime_error:FixtureBoom");
+    expect(result).not.toHaveProperty("failureLimit");
   });
 
   it("codes a loop that ends without an answer as no_terminal_answer", async () => {

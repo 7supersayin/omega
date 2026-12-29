@@ -89,7 +89,7 @@ export const bookCourier = tool({
 export const writer = agent({
   name: "Confirmation writer",
   instructions: "Write a one-sentence order confirmation from the facts you are given.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: []
 });
 
@@ -145,7 +145,7 @@ Build the runner the same way in the process that starts a run and in the one th
 // Step 4: build the runner the same way in every process, and start an order.
 export function orderRunner(checkpointFile: string) {
   const app = createOmega({
-    providers: [createProviderFromModel("openai:gpt-4o-mini")],
+    providers: [createProviderFromModel("openai:gpt-6-luna")],
     tools: [reserveStock, chargeCard, bookCourier]
   });
   return new AgentWorkflowRunner({
@@ -167,7 +167,7 @@ export const startOrder = (order: Order, checkpointFile: string) =>
 
 <details><summary>Source</summary>
 
-Supersteps run their steps together, then take an `after_superstep` checkpoint (`packages/core/src/workflow.ts:1528-1530`, `packages/core/src/workflow.ts:1938-1951`). `emit` awaits `onEvent` (`packages/core/src/workflow.ts:3329-3338`).
+Supersteps run their steps together, then take an `after_superstep` checkpoint (`packages/core/src/workflow.ts:1528-1530`, `packages/core/src/workflow.ts:1938-1951`). `emit` awaits `onEvent` (`packages/core/src/workflow.ts:3332-3341`).
 
 </details>
 
@@ -195,7 +195,7 @@ export async function resumeOrder(checkpointFile: string, storePath = ".omega/wo
 
 <details><summary>Source</summary>
 
-`resume`, its checks and where it starts: `packages/core/src/workflow.ts:1010-1213`, `packages/core/src/workflow.ts:4512-4523`. What a checkpoint's state holds: `packages/core/src/workflow.ts:4845-4867`.
+`resume`, its checks and where it starts: `packages/core/src/workflow.ts:1010-1213`, `packages/core/src/workflow.ts:4565-4576`. What a checkpoint's state holds: `packages/core/src/workflow.ts:4898-4920`.
 
 </details>
 
@@ -241,7 +241,7 @@ The last checkpoint on disk was taken after `charge`. The resume ran `ship` agai
 
 <details><summary>Source</summary>
 
-The steps of a superstep start together, and its checkpoint is taken after all of them finish: `packages/core/src/workflow.ts:1528-1530`, `packages/core/src/workflow.ts:1938-1951`. The trace event of a checkpoint carries its ids and step lists, not its state: `packages/core/src/workflow.ts:4737-4757`. `omega workflow run` saves the record after `runner.run` returns: `packages/cli/src/cli-main.ts:2121-2138`.
+The steps of a superstep start together, and its checkpoint is taken after all of them finish: `packages/core/src/workflow.ts:1528-1530`, `packages/core/src/workflow.ts:1938-1951`. The trace event of a checkpoint carries its ids and step lists, not its state: `packages/core/src/workflow.ts:4790-4810`. `omega workflow run` saves the record after `runner.run` returns: `packages/cli/src/cli-main.ts:2171-2188`.
 
 </details>
 

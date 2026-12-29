@@ -132,9 +132,89 @@ class TwoTurnProvider implements ModelProvider {
   }
 }
 
-async function twoTurns(git: boolean) {
+/** Turn 1 writes a.txt, turn 2 writes five files with a file tool and b.txt with the shell. */
+class MixedTurnProvider extends TwoTurnProvider {
+  override async generate(request: ModelRequest): Promise<ModelResponse> {
+    const response = await super.generate(request);
+    if (response.toolCalls?.[0]?.id !== "shell-b") return response;
+    const writes = [1, 2, 3, 4, 5].map((n) => ({
+      id: `write-c${n}`,
+      name: "file_write" as ToolCall["name"],
+      arguments: { path: `c${n}.txt`, content: `c${n}\n` },
+    }));
+    return { ...response, toolCalls: [...writes, ...response.toolCalls] };
+  }
+  override async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+    const response = await this.generate(request);
+    for (const toolCall of response.toolCalls ?? [])
+      yield { kind: "model.stream.tool_call", toolCall };
+    if (response.content.length > 0)
+      yield { kind: "model.stream.delta", content: response.content };
+    yield { kind: "model.stream.completed", response };
+  }
+}
+
+/** Turn 1 writes a.txt, turn 2 reads a file that is not there. Both calls have the same id, as some servers send. */
+class SameIdProvider extends TwoTurnProvider {
+  override async generate(request: ModelRequest): Promise<ModelResponse> {
+    if (isReviewer(request)) return { content: SKEPTIC_VERDICT };
+    const step = currentStep(request, ["turn one", "turn two"]);
+    const at = request.messages
+      .map((message) => message.role === "user" && messageText(message.content).includes(step ?? ""))
+      .lastIndexOf(true);
+    if (step === undefined || request.messages.slice(at).some((message) => message.role === "tool"))
+      return { content: "FINAL ANSWER: done" };
+    const [name, args] =
+      step === "turn one"
+        ? ["file_write", { path: "a.txt", content: "one\n" }]
+        : ["file_read", { path: "missing.txt" }];
+    return {
+      content: "",
+      toolCalls: [{ id: "call_0", name: name as ToolCall["name"], arguments: args as ToolCall["arguments"] }],
+    };
+  }
+  override async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+    const response = await this.generate(request);
+    for (const toolCall of response.toolCalls ?? [])
+      yield { kind: "model.stream.tool_call", toolCall };
+    if (response.content.length > 0)
+      yield { kind: "model.stream.delta", content: response.content };
+    yield { kind: "model.stream.completed", response };
+  }
+}
+
+/** Turn 1's file_write has these arguments too. */
+class WriteProvider extends TwoTurnProvider {
+  constructor(private readonly extra: ToolCall["arguments"]) {
+    super();
+  }
+  override async generate(request: ModelRequest): Promise<ModelResponse> {
+    const response = await super.generate(request);
+    return {
+      ...response,
+      ...(response.toolCalls !== undefined
+        ? {
+            toolCalls: response.toolCalls.map((call) =>
+              call.id === "write-a" ? { ...call, arguments: { ...call.arguments, ...this.extra } } : call,
+            ),
+          }
+        : {}),
+    };
+  }
+  override async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+    const response = await this.generate(request);
+    for (const toolCall of response.toolCalls ?? [])
+      yield { kind: "model.stream.tool_call", toolCall };
+    if (response.content.length > 0)
+      yield { kind: "model.stream.delta", content: response.content };
+    yield { kind: "model.stream.completed", response };
+  }
+}
+
+async function twoTurns(git: boolean, existing?: Buffer, provider: ModelProvider = new TwoTurnProvider(), file = "a.txt", flags: readonly string[] = []) {
   hermeticOmegaHome();
   const workspace = tempWorkspace(git);
+  if (existing !== undefined) writeFileSync(path.join(workspace, file), existing);
   recordDirectoryTrustDecision({
     workspaceRoot: workspace,
     decision: "trusted",
@@ -142,10 +222,11 @@ async function twoTurns(git: boolean) {
     env: process.env,
   });
   const messages: string[] = [];
+  const summaries: string[] = [];
   const settled: unknown[] = [];
   const controller = createLiveTuiController({
     io: {
-      provider: new TwoTurnProvider(),
+      provider,
       memory: new InMemoryMemoryStore(),
       workspace,
       env: process.env,
@@ -158,6 +239,7 @@ async function twoTurns(git: boolean) {
       "--max-retries",
       "0",
       "--no-society-auto",
+      ...flags,
     ],
     workspaceRoot: workspace,
   });
@@ -167,7 +249,9 @@ async function twoTurns(git: boolean) {
     },
     onStreamDelta: () => {},
     onStreamEnd: () => {},
-    onTool: () => {},
+    onTool: (tool) => {
+      if (tool.summary !== undefined) summaries.push(tool.summary);
+    },
     onThinking: () => {},
     onStatus: (status) => {
       if ((status as { settledTurn?: boolean }).settledTurn === true) settled.push(status);
@@ -186,7 +270,7 @@ async function twoTurns(git: boolean) {
   controller.submit("turn two: write b.txt with the shell");
   await vi.waitFor(() => expect(settled.length).toBeGreaterThanOrEqual(2), { timeout: 30_000 });
   cleanup.push(() => controller.stop());
-  return { controller, workspace, messages };
+  return { controller, workspace, messages, summaries };
 }
 
 describe("/undo after a turn that wrote files through the shell", () => {
@@ -201,9 +285,8 @@ describe("/undo after a turn that wrote files through the shell", () => {
       const before = messages.length;
       controller.undoEdits!();
       const reply = messages.slice(before).join("\n");
-      expect(reply).toContain("couldn't undo the last turn");
-      expect(reply).toContain("b.txt");
-      expect(reply).toContain("Nothing was reverted");
+      expect(reply).toContain("Nothing was taken back: your last message changed b.txt with a command");
+      expect(reply).toContain("/rewind --files");
       expect(reply).not.toMatch(/from the last turn ·|↩ (restored|removed|undid)/u);
       // Turn 1's file_write is untouched, and the shell-written file is still there.
       expect(readFileSync(a, "utf8")).toBe("one\n");
@@ -219,6 +302,143 @@ describe("/undo after a turn that wrote files through the shell", () => {
       expect(readFileSync(b, "utf8")).toBe("two\n");
     }, 90_000);
   }
+
+  it("takes back a whole reply beside what its commands wrote, and goes on to the reply before", async () => {
+    const { controller, workspace, messages } = await twoTurns(false, undefined, new MixedTurnProvider());
+    const made = ["c1.txt", "c2.txt", "c3.txt", "c4.txt", "c5.txt"];
+    const there = (): string[] =>
+      ["a.txt", "b.txt", ...made].filter((file) => existsSync(path.join(workspace, file)));
+    expect(there()).toEqual(["a.txt", "b.txt", ...made]);
+    const undone =
+      "↩ undid 5 file changes: removed c5.txt, c4.txt, c3.txt and 2 more · /redo to reapply · not taken back: b.txt, changed by a command (/rewind --files shows them and asks)";
+    controller.undoEdits!();
+    expect(messages.at(-1)).toBe(undone);
+    expect(there()).toEqual(["a.txt", "b.txt"]);
+    controller.redoEdits!();
+    expect(messages.at(-1)).toBe(
+      "↪ redid 5 file changes: reapplied c1.txt, c2.txt, c3.txt and 2 more",
+    );
+    expect(there()).toEqual(["a.txt", "b.txt", ...made]);
+    controller.undoEdits!();
+    expect(messages.at(-1)).toBe(undone);
+    controller.undoEdits!();
+    expect(messages.at(-1)).toBe("↩ undid 1 file change: removed a.txt · /redo to reapply");
+    expect(there()).toEqual(["b.txt"]);
+  }, 90_000);
+
+  it("puts back with /redo what /rewind removed, once", async () => {
+    const { controller, workspace, messages } = await twoTurns(false);
+    const a = path.join(workspace, "a.txt");
+    controller.dispatchSlash!("/rewind 2 --files --yes");
+    await vi.waitFor(() => expect(existsSync(a)).toBe(false), { timeout: 30_000 });
+    await vi.waitFor(() => expect(messages.join("\n")).toContain("Restored workspace files"), {
+      timeout: 30_000,
+    });
+    controller.redoEdits!();
+    await vi.waitFor(() => expect(messages.at(-1)).toBe("↪ put back as before /rewind: a.txt"), {
+      timeout: 30_000,
+    });
+    expect(readFileSync(a, "utf8")).toBe("one\n");
+    controller.redoEdits!();
+    await vi.waitFor(() => expect(messages.at(-1)).toContain("Nothing to redo"));
+  }, 90_000);
+
+  it("keeps a good edit when a later call with the same id fails", async () => {
+    const { controller, workspace, messages } = await twoTurns(false, undefined, new SameIdProvider());
+    expect(readFileSync(path.join(workspace, "a.txt"), "utf8")).toBe("one\n");
+    const before = messages.length;
+    controller.undoEdits!();
+    expect(messages.slice(before).join("\n")).toContain("removed a.txt");
+    expect(existsSync(path.join(workspace, "a.txt"))).toBe(false);
+  }, 90_000);
+
+  it("has nothing to undo for a file_write the tool refused", async () => {
+    // Turn 1's four bytes would delete most of this file, so file_write refuses them after the approval.
+    const existing = "a line of the file that is already there\n".repeat(200);
+    const { controller, workspace, messages, summaries } = await twoTurns(false, Buffer.from(existing));
+    expect(summaries).toContain("refused, nothing written");
+    expect(summaries.filter((summary) => summary.startsWith("wrote"))).toEqual([]);
+    const before = messages.length;
+    controller.undoEdits!(); // steps past the shell turn
+    controller.undoEdits!();
+    controller.redoEdits!();
+    const reply = messages.slice(before).join("\n");
+    expect(reply).not.toMatch(/(restored|removed|reapplied) a\.txt/u);
+    expect(readFileSync(path.join(workspace, "a.txt"), "utf8")).toBe(existing);
+  }, 90_000);
+
+  it.each([
+    ["an append it refused", "a.txt", Buffer.from("caf\u00e9\n", "latin1"), { mode: "append" }, undefined],
+    ["a write to a protected file", ".env", Buffer.from("KEPT=1\n"), {}, undefined],
+    ["an append it made", "a.txt", Buffer.from("caf\u00e9\n", "utf8"), { mode: "append" }, "caf\u00e9\none\n"],
+  ])("gives back the file of %s as it was", async (_what, name, existing, extra, appended) => {
+    const provider = new WriteProvider({ path: name, ...extra });
+    const { controller, workspace, messages } = await twoTurns(false, existing, provider, name);
+    const file = path.join(workspace, name);
+    expect(readFileSync(file).equals(appended === undefined ? existing : Buffer.from(appended, "utf8"))).toBe(true);
+    const before = messages.length;
+    controller.undoEdits!(); // steps past the shell turn
+    controller.undoEdits!();
+    const reply = messages.slice(before).join("\n");
+    if (appended !== undefined) expect(reply).toContain(`restored ${name}`);
+    else for (const word of ["restored", "removed"]) expect(reply).not.toContain(`${word} ${name}`);
+    expect(existsSync(file)).toBe(true);
+    expect(readFileSync(file).equals(existing)).toBe(true);
+  }, 90_000);
+
+  const latin1 = Buffer.from("caf\u00e9\n", "latin1");
+  it("gives back the bytes of a Latin-1 file a write replaced", async () => {
+    const { controller, workspace, messages } = await twoTurns(false, latin1);
+    const file = path.join(workspace, "a.txt");
+    expect(readFileSync(file, "utf8")).toBe("one\n");
+    controller.undoEdits!(); // steps past the shell turn
+    controller.undoEdits!();
+    expect(messages.at(-1)).toContain("restored a.txt");
+    expect(readFileSync(file).equals(latin1)).toBe(true);
+    controller.redoEdits!();
+    expect(readFileSync(file, "utf8")).toBe("one\n");
+  }, 90_000);
+
+  it("leaves a file alone that somebody changed after the write, and with --force keeps a copy of it", async () => {
+    const { controller, workspace, messages } = await twoTurns(false, Buffer.from("old\n"));
+    const file = path.join(workspace, "a.txt");
+    writeFileSync(file, "one\nmine\n");
+    controller.undoEdits!(); // steps past the shell turn
+    controller.undoEdits!();
+    expect(messages.at(-1)).toContain("couldn't undo a.txt: the file is not as Omega left it. Nothing was changed. /undo --force");
+    expect(readFileSync(file, "utf8")).toBe("one\nmine\n");
+    controller.undoEdits!(true);
+    const copy = /\.omega\/undo-copies\/\S+-a\.txt/u.exec(messages.at(-1) ?? "")?.[0];
+    expect(readFileSync(path.join(workspace, copy ?? "no copy"), "utf8")).toBe("one\nmine\n");
+    expect(readFileSync(file, "utf8")).toBe("old\n");
+    writeFileSync(file, "mine\n");
+    controller.redoEdits!();
+    expect(messages.at(-1)).toContain("couldn't redo a.txt: the file is not as Omega left it");
+    expect(readFileSync(file, "utf8")).toBe("mine\n");
+    controller.redoEdits!(true);
+    expect(readFileSync(file, "utf8")).toBe("one\n");
+  }, 90_000);
+
+  it("leaves an empty file empty with full access too", async () => {
+    const { controller, workspace } = await twoTurns(true, Buffer.from(""), undefined, "a.txt", ["--dangerously-allow-all-tools"]);
+    const file = path.join(workspace, "a.txt");
+    expect(readFileSync(file, "utf8")).toBe("one\n");
+    controller.undoEdits!();
+    controller.undoEdits!();
+    expect(readFileSync(file, "utf8")).toBe("");
+    controller.redoEdits!();
+    expect(readFileSync(file, "utf8")).toBe("one\n");
+  }, 90_000);
+
+  it("gives back the bytes of a Latin-1 file with full access too", async () => {
+    const { controller, workspace, messages } = await twoTurns(true, latin1, undefined, "a.txt", ["--dangerously-allow-all-tools"]);
+    const file = path.join(workspace, "a.txt");
+    expect(readFileSync(file, "utf8")).toBe("one\n");
+    controller.undoEdits!();
+    controller.undoEdits!();
+    expect(messages.at(-1)).toContain("restored a.txt");
+    expect(readFileSync(file).equals(latin1)).toBe(true);
+  }, 90_000);
 });
 
 /**
@@ -300,7 +520,7 @@ class ExactDraftProvider implements ModelProvider {
   }
 }
 
-async function oneTurn(provider: ModelProvider, task: string, session: string) {
+async function oneTurn(provider: ModelProvider, task: string, session: string, env: Record<string, string> = {}) {
   hermeticOmegaHome();
   const workspace = tempWorkspace(true);
   recordDirectoryTrustDecision({
@@ -312,7 +532,7 @@ async function oneTurn(provider: ModelProvider, task: string, session: string) {
   const log: Array<{ readonly role: string; readonly text: string }> = [];
   let settled = 0;
   const controller = createLiveTuiController({
-    io: { provider, memory: new InMemoryMemoryStore(), workspace, env: process.env },
+    io: { provider, memory: new InMemoryMemoryStore(), workspace, env: { ...process.env, ...env } },
     args: ["--model", "fixture", "--session", session, "--max-retries", "0", "--no-society-auto"],
     workspaceRoot: workspace,
   });
@@ -342,12 +562,27 @@ async function oneTurn(provider: ModelProvider, task: string, session: string) {
 }
 
 describe('item 3: a coding turn\'s interim "Fixed" is labelled as progress', () => {
-  it("settles the interim answer as its own block, labels it, and the audit's answer follows as the result", async () => {
+  it("a repair that the second model accepted has one answer: no second pass, no label", async () => {
+    const provider = new FixThenAuditProvider();
+    const log = await oneTurn(
+      provider,
+      "Fix the bug in parser.js: parse should split on commas.",
+      "one-answer",
+    );
+    expect(provider.auditCalls).toBe(0);
+    expect(log.some((entry) => entry.text === AUTOMATIC_CONTINUATION_PROGRESS_LABEL)).toBe(false);
+    expect(log.filter((entry) => entry.role === "assistant").map((entry) => entry.text)).toEqual([
+      "Fixed parser.js. All tests now pass.",
+    ]);
+  }, 90_000);
+
+  it("where a second pass runs, the interim answer is its own block, labelled, and the pass's answer follows as the result", async () => {
     const provider = new FixThenAuditProvider();
     const log = await oneTurn(
       provider,
       "Fix the bug in parser.js: parse should split on commas.",
       "progress-label",
+      { OMEGA_CHAT_COMPLETION_AUDIT: "always" },
     );
     expect(provider.auditCalls).toBe(1);
     const labelAt = log.findIndex(
@@ -377,6 +612,7 @@ describe('item 3: a coding turn\'s interim "Fixed" is labelled as progress', () 
       provider,
       "How many papers met the recommendation?",
       "progress-label-exact",
+      { OMEGA_CHAT_ANSWER_CHECKS: "on" },
     );
     expect(provider.calls).toBeGreaterThanOrEqual(2);
     expect(log.some((entry) => entry.text === AUTOMATIC_CONTINUATION_PROGRESS_LABEL)).toBe(false);

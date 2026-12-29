@@ -1,4 +1,4 @@
-import { limitCompactionTraceEvent, routeRequestBodyLimitBytes, unstatedLimitRefusal } from "./request-size-limit.js";
+import { limitCompactionTraceEvent, routeRequestBodyLimitBytes, unstatedLimitRefusal } from "./request-size-limit.js"; import { sanitizeUserMessageContent, sanitizeUserMessages } from "./user-message-sanitizer.js";
 import { createHmac, randomBytes } from "node:crypto"; import { isStartedTransitionConflictError, OmegaRunInProgressError } from "./run-in-progress.js"; import { isJournalStepOwnedByOtherActiveRun, registerActiveJournalRun, RUNTIME_OWNER_HOST } from "./run-in-progress-internal.js";
 import { blockEditsAdmitted, memoryBlockTools, workingMemoryUpdateTool } from "./memory-block-tools.js";
 import { blockField, blockMemoryEnabled, effectiveWorkingMemory, sharedBlockEditorsEnabled } from "./working-memory-policy.js";
@@ -12,7 +12,7 @@ import { ScopedSessionState, type ScopedSessionStateStore } from "./scoped-sessi
 import type { ArtifactService } from "./artifact-service.js";
 import { runtimeSessionId } from "./workflow-session-admission.js";
 import { agentMemorySelectionEnabled, createAgentMemoryRecall, pinRecallNow, supportsAgentMemoryRecall, type AgentMemoryRecall, type AgentMemorySelectionSkip } from "./agent-memory-recall.js";
-import { finiteRuntimeLimit } from "./runtime-finite-limit.js";
+import { finiteRuntimeLimit } from "./runtime-finite-limit.js"; import { RunNews } from "./run-news.js";
 import { THINKING_ONLY_ANSWER_NUDGE, THINKING_ONLY_ATTEMPTS, THINKING_ONLY_NUDGE, isThinkingOnlyResponse, thinkingOnlyReaskEffort } from "./thinking-only-reask.js"; import { ModelStreamInterruptedError } from "./model-stream-integrity.js"; import { createModelNoSendAttempt, isModelResendVetoed, type ModelResendVetoAttempt } from "./model-no-send.js";
 import {
   resolveRuntimeModelRetryOptions,
@@ -28,7 +28,7 @@ import {
   RuntimeToolGuidanceTracker,
   toolResultLooksLikeError,
   type ObservedToolCallOutcome
-} from "./runtime-tool-guidance.js";
+} from "./runtime-tool-guidance.js"; import { noteRestoredToolMessages, noteToolMessage } from "./context-dropped-digest.js"; import { withFinishedTurns } from "./context-dropped-digest.js";
 import { EpistemicLedger } from "./epistemic-ledger.js";
 import { PidBudgetController } from "./pid-budget-controller.js";
 import {
@@ -51,7 +51,7 @@ import { isSuspendedToolCall, type OmegaDurableTaskJournalStore } from "./durabl
 import { TOOL_JOURNAL_REQUIRED_FOR_AGENT, resolveToolJournal, toolJournalRequired, type OmegaToolJournalSource } from "./tool-journal-default.js";
 import { isSuspendableTool, isToolSuspension } from "./tool-suspension.js";
 import { canonicalJson, sha256Hex } from "./canonical-json.js";
-import { OmegaRunLimitExceededError, MIDDLEWARE_MODEL_NUDGE, RuntimeToolCallLimiter, createRuntimeCallCounts, runCallCounts, applyAfterAgentMiddleware, applyAfterModelMiddleware, applyAfterToolMiddleware, applyBeforeAgentMiddleware, applyBeforeModelMiddleware, applyBeforeToolMiddleware, applyWrapModelMiddleware, applyWrapToolExecutionMiddleware, applyWrapToolMiddleware, createEditFileContainerMiddleware, hasRuntimeMiddlewareHook, journaledMiddlewareEdits, resolveRuntimeCallControls, withRuntimeAgentMiddleware, type RuntimeCallControls, type RuntimeMiddlewareContext, type RuntimeMiddlewareOptions } from "./runtime-middleware.js";
+import { OmegaRunLimitExceededError, MIDDLEWARE_MODEL_NUDGE, UNDECLARED_ARGUMENTS_EDIT, RuntimeToolCallLimiter, createRuntimeCallCounts, runCallCounts, applyAfterAgentMiddleware, applyAfterModelMiddleware, applyAfterToolMiddleware, applyBeforeAgentMiddleware, applyBeforeModelMiddleware, applyBeforeToolMiddleware, applyUneditedBeforeToolMiddleware, applyWrapModelMiddleware, applyWrapToolExecutionMiddleware, applyWrapToolMiddleware, createEditFileContainerMiddleware, hasRuntimeMiddlewareHook, journaledMiddlewareEdits, resolveRuntimeCallControls, runtimeMiddlewareMayEditArguments, withRuntimeAgentMiddleware, type RuntimeCallControls, type RuntimeMiddleware, type RuntimeMiddlewareContext, type RuntimeMiddlewareOptions } from "./runtime-middleware.js";
 import { runtimeToolJournalEntryForRun, runtimeToolJournalIdempotencyKey, runtimeToolJournalTenancy } from "./runtime-tool-journal-tenancy.js";
 import {
   assertAgentContractPolicy,
@@ -100,6 +100,7 @@ import {
   requiredModalitiesForRequest,
   unsupportedModalities
 } from "./models.js";
+import { CONTROL_PROTOCOL_ARGUMENTS_ERROR } from "./tool-call-arguments.js";
 import type { ModelRoutePolicyStore } from "./model-route-policies.js";
 import { configuredModels, validateModelSelection } from "./model-selection.js";
 import { resolveSubagentModel, type SubagentModelPolicy, type SubagentModelSelection } from "./subagent-model.js";
@@ -135,7 +136,7 @@ import { reliabilityFailsFast, reliabilityPolicyCanHalt, resolveReliabilityDispo
 import { authorizeToolCall, type OmegaPreActionAuthorizer } from "./pre-action-authorization.js";
 import type { OmegaPrincipal } from "./operation-authorization.js";
 import { syscallForToolCall, type SyscallTable } from "./harness-os/syscall/index.js";
-import type { EmbodimentAgentProfile } from "./embodiment-profile.js";
+import type { EmbodimentAgentProfile } from "./embodiment-profile.js"; import { answerEpisode, cutOffMemory, keepLeftOut, turnOfRequest } from "./turn-recall-query.js";
 import type { EmbodiedProgressSignal } from "./embodied-curiosity-loop.js";
 import type { EmbodiedToolLoop } from "./embodied-tool-loop.js";
 import { RuntimeToolForge } from "./runtime-tool-forge.js";
@@ -145,11 +146,11 @@ import type { RuntimeCuriosity } from "./runtime-curiosity.js";
 import type { RuntimeForaging } from "./runtime-foraging.js";
 import type { RuntimePressure } from "./war-pressure.js";
 import type { RuntimeToolSkill } from "./runtime-tool-skill.js";
-import { estimateContextTokens, estimatePromptOverheadTokens } from "./context-budget.js";
+import { estimateContextTokens } from "./context-budget.js"; import { toolsSentBy } from "./model-provider-turn-hints.js";
 import { ContextOverflowGuard, markStableMessage, resolveDefaultUndeclaredWindowBytes, restoredRunStart } from "./context-overflow-guard.js";
 import { createOneKeyGatewayAttemptRecord, createOneKeyGatewayReplayScope, isOneKeyReplayForbidden, oneKeyGatewayEvidenceOf, withOneKeyGatewayEvidence, withToolRetryOneKeyRecord } from "./one-key-gateway-evidence.js";
-import { isToolResultMediaRefusalStatus, stripToolResultMedia } from "./model-provider-media.js";
-import { hasUnresolvedPhysicalRoute } from "./model-provider-physical-map.js";
+import { refusesToolResultMedia, stripToolResultMedia } from "./model-provider-media.js";
+import { hasUnresolvedPhysicalRoute } from "./model-provider-physical-map.js"; import { alwaysRefusesOutputCap, markRunOutputCap, mayRefuseOutputCap } from "./model-chain-output-cap.js"; import { markChosenOutputAllowance } from "./default-output-allowance.js";
 import { modelErrorHttpStatus, withModelTransportRetryObserver } from "./model-retry.js";
 import {
   ZERO_SPEND,
@@ -198,10 +199,10 @@ import {
   societyAnswerQualificationToJson,
 } from "./society-answer-qualification.js";
 import { createSocietyReceiptCarryLedger, type SocietyReceiptCarry } from "./society-receipt-carry.js";
-import { APPROVAL_REJECTION_CONTINUATION_INSTRUCTION, toolApprovalWasRejected } from "./tool-approval-rejection.js";
+import { actionWasRefused, personKeptACallFromRunning, refusalNote, toolCallDidNotRun } from "./tool-approval-rejection.js";
 import {
-  approvalEditedResult, approvalEditJournalMetadata, editedArgumentsProblem, editedCallMessage, journaledApprovalEdit, replayedApprovalEdit, replayedToolMessage, runNestedRuntimeToolCall, settleApprovalDecision, withApprovalEditDetail, withNestedToolCallRunner
-} from "./approval-arguments.js";
+  approvalEditedResult, approvalEditJournalMetadata, editedArgumentsProblem, editedCallMessage, journaledApprovalEdit, rememberRanCall, replayedApprovalAnswer, replayedApprovalEdit, replayedCall, replayedToolMessage, runNestedRuntimeToolCall, settleApprovalDecision, withApprovalEditDetail, withNestedToolCallRunner
+} from "./approval-arguments.js"; import { answeredCallMessage, approvalFollowUp, approvalFollowUpsOf } from "./approval-follow-up.js";
 import {
   executedCompletionClaimIssue,
   type ExecutedCompletionToolEvidence
@@ -213,10 +214,7 @@ import {
   normalizeCompletionContract,
   type CompletionContractEvaluation
 } from "./runtime-completion-contract.js";
-import {
-  OMEGA_EXECUTED_SPEC_VERIFIER_AGENT_ID,
-  createExecutedAdversarialVerifier
-} from "./spec-grounded-verify.js";
+const OMEGA_EXECUTED_SPEC_VERIFIER_AGENT_ID = "omega-executed-spec-verifier" as const;
 import { ToolRegistry, annotationsToJson, type ToolErrorPolicy, type ToolMediaAdmissionLimits, type ToolRetryOptions } from "./tools.js";
 import { createRunToolMediaWindow, resolveToolMediaBudget } from "./tool-media-window.js";
 import { InMemoryTraceSink, traceEvent } from "./tracing.js";
@@ -242,7 +240,7 @@ import type {
   JsonObject,
   JsonValue,
   LearningItem,
-  MemoryRecord,
+  MemoryRecord, MemorySearchResult,
   MemoryScope,
   Message,
   OmegaContextRotSignal,
@@ -1130,6 +1128,9 @@ export type RuntimeModelResponseHandler = (
   context: RuntimeInvocationContext & {
     readonly turn: number;
     readonly model: string;
+    /** The provider and route that produced this response, for per-call accounting. */
+    readonly providerId: string;
+    readonly route?: ModelProvider["route"];
     /** The provider defaults the call's request applied, as `model.requested` records them; absent when it applied none. */
     readonly appliedDefaults?: JsonObject;
   }
@@ -1264,7 +1265,8 @@ export type RuntimeToolResultAction = "continue" | "finalize";
 export interface RuntimeToolResultDirective {
   readonly action: RuntimeToolResultAction;
   readonly messages?: Message | readonly Message[];
-  readonly reason?: string;
+  /** Why. With "no_progress" on a "finalize", the run says in `RunOutput.noProgress` that it was stopped before it finished. */ readonly reason?: string;
+  /** What `RunOutput.noProgress` says then. Without it the runtime says it: which call came again and again, or how many rounds brought nothing new. */ readonly noProgress?: RunNoProgress;
 }
 
 export interface RuntimeToolResultContext extends RuntimeInvocationContext {
@@ -1445,11 +1447,13 @@ export interface OmegaRuntimeRunOptions {
   /**
    * Criterion receipts from an earlier part of this run that a transcript rewrite dropped, read back
    * from the same checkpoint as the restored history (see `onTurnCommitted`). When it is absent, the
-   * run starts with no carried receipts.
+   * run starts with no carried receipts, and it counts replies cut at the output limit from zero.
    */
   readonly receiptCarry?: SocietyReceiptCarry;
   /** Aborts the run, like `RunInput.signal`; the input's signal wins when both are set. */
   readonly signal?: AbortSignal;
+  /** Reuse a host-owned background shell table instead of making one that ends with this run. */
+  readonly shellJobs?: RunShellJobs;
   /**
    * The provider-enforced tool choice (`"auto"`, `"none"` or `"required"`) for the first model request
    * of this invocation only. Later turns, and the first one when it is absent, use the ordinary
@@ -2004,9 +2008,9 @@ export interface OmegaRuntimeOptions extends RuntimeMiddlewareOptions, ContextRe
    * `OMEGA_TOOL_JOURNAL_DIR`); with none, nothing is journaled. `false` turns the default off.
    *
    * Before a tool runs, the runtime records a `started` step under a key derived from the call and the
-   * run input's `orgId`, `userId`, `workspaceId` and `sessionId`, and `succeeded` when it finishes. A run
-   * with the same `journal.runId` and the same four ids (set or unset alike) replays a succeeded step's
-   * result, emitting `tool.replayed`; runs with other ids never read each other's steps, and an entry under
+   * run input's `orgId`, `userId`, `workspaceId` and `sessionId`, and its outcome when it returns. A run
+   * with the same `journal.runId` and the same four ids (set or unset alike) replays the result or the
+   * failure a step returned, emitting `tool.replayed`; runs with other ids never read each other's steps, and an entry under
    * a call's key that records other ids is refused with `OmegaDurableTaskEpochTenancyError`. Every run
    * without a `journal` of its own uses this one's `runId`: give each task its own. Keep the `runId` and the
    * ids the same across restarts. Use an `InMemoryOmegaDurableTaskJournalStore` or a `FileOmegaDurableTaskJournalStore`.
@@ -2189,10 +2193,10 @@ interface InitialMessagePlan {
   readonly messages: Message[];
   /** Exact canonical system prompt pinned for this run, including skills and recalled memory. */
   readonly systemPrompt: string;
-  readonly contextPack: ContextPack;
+  readonly contextPack: ContextPack; /** What memory found and did not give, as the history has it. */ readonly said: readonly MemorySearchResult[];
   readonly refreshBlocks?: () => Promise<ContextPack>;
   readonly capturePack: (pack: ContextPack) => Promise<ContextVersionRecord | undefined>;
-  readonly renderSystem: (pack: ContextPack) => string;
+  readonly renderSystem: (pack: ContextPack | undefined) => string; // undefined: without recalled memory
   readonly contextVersionRecord?: ContextVersionRecord;
 }
 
@@ -2230,7 +2234,7 @@ function runFinishedAnswerQualificationFields(metadata: JsonObject | undefined):
   const unverified = safeCount(record["unverifiedCriteria"]);
   const total = safeCount(record["totalCriteria"]);
   const failedDelegations = safeCount(record["failedDelegations"]);
-  const truncated = record["enumerationTruncated"];
+  const truncated = record["enumerationTruncated"], unchecked = safeCount(record["uncheckedCriteria"]);
   if (verified === undefined || unverified === undefined || total === undefined ||
     failedDelegations === undefined || typeof truncated !== "boolean") {
     return {};
@@ -2239,7 +2243,7 @@ function runFinishedAnswerQualificationFields(metadata: JsonObject | undefined):
     delegationVerifiedCriteria: verified,
     delegationUnverifiedCriteria: unverified,
     delegationTotalCriteria: total,
-    failedDelegations,
+    failedDelegations, ...(unchecked !== undefined ? { delegationUncheckedCriteria: unchecked } : {}),
     delegationReceiptEnumerationTruncated: truncated
   };
 }
@@ -2462,7 +2466,7 @@ export class OmegaRuntime {
     this.routePolicyStore = options.routePolicyStore;
     this.speechProvider = options.speechProvider;
     this.audioPartTranscription = options.audioPartTranscription ?? "utterance";
-    this.toolConcurrency = Math.max(1, Math.floor(finiteRuntimeLimit(options.toolConcurrency ?? 1, "toolConcurrency")));
+    this.toolConcurrency = Math.max(1, Math.floor(finiteRuntimeLimit(options.toolConcurrency ?? 1, "toolConcurrency"))); registerRuntimeToolRateLimits(this, options);
     this.rotDetector = options.rotDetector;
     this.onContextWindowExceeded = contextWindowMode(ownField(options, "onContextWindowExceeded"), "OmegaRuntime") ?? "error";
     this.preActionAuthorizer = runtimeGateOption(options, "preActionAuthorizer");
@@ -2571,7 +2575,7 @@ export class OmegaRuntime {
    * result the model sees, not an exception. An aborted `input.signal` rejects the run. A `sessionId`, `userId`, `orgId` or `workspaceId` that only `Object.prototype` holds is not the run's. The run reads `userId`, `orgId` and `workspaceId` once, when it starts, and throws a `TypeError` for one that only a Proxy's `get` trap answers (`runScopeChecked`).
    * Caller session ids starting with `workflow_child_session_` throw `ReservedSessionIdError` before memory access.
    */
-  async run(agent: AgentSpec, input: RunInput, options: OmegaRuntimeRunOptions = {}): Promise<RunOutput> {
+  async run(agent: AgentSpec, input: RunInput, options: OmegaRuntimeRunOptions = {}): Promise<RunOutput> { input = withFinishedTurns(sanitizedRunInput(input), this.tools); // the SDK boundary too: HTTP, scripts and embedded callers never send NUL/control bytes to a provider
     // A remoteA2aAgent spec is answered by its remote peer, not a model (remote-a2a-agent.ts), under the same
     // agent middleware and declared guardrails as a local run.
     // Checked at the public entry, before agent middleware or any memory access, for local and remote runs alike
@@ -2580,10 +2584,10 @@ export class OmegaRuntime {
     // Checked for remote agents too, which never send them: a bad value fails before the peer is called.
     runModelSettings(ownField(options, "modelSettings")); readRunContext(options);
     const remote = remoteAgentRunner(agent);
-    return withSandboxCommandApprovalGate(undefined, () => withRuntimeAgentMiddleware(this.callControls.middleware, (agentMiddleware) => remote === undefined // a run opens no gate of an outer run's tool call
+    let endedWell = (): boolean => true; return asTurn(() => withSandboxCommandApprovalGate(undefined, () => withRuntimeAgentMiddleware(this.callControls.middleware, (agentMiddleware) => remote === undefined // a run opens no gate of an outer run's tool call
       ? ((): Promise<RunOutput> => { let scope: RunScope | undefined; return withInvocationTools(this.tools, () => this.blockEditors(agent, input, () => (scope ??= runScopeChecked(input))), () => // the run's identity is read once: by the editors when they need it, else by runInvocation
-          this.runInvocation(agent, input, options, agentMiddleware, checkedSessionId, checkedCurrentDate, scope)); })()
-      : this.runRemote(remote, agent, input, options, agentMiddleware)));
+          this.runInvocation(agent, input, options, agentMiddleware, checkedSessionId, checkedCurrentDate, scope, (well) => { endedWell = well; })); })()
+      : this.runRemote(remote, agent, input, options, agentMiddleware))), () => endedWell()); // asked last: a stop in the run's last steps counts too
   }
 
   private blockEditors(agent: AgentSpec, input: RunInput, runScopeOnce: () => RunScope = () => runScopeChecked(input)): ToolDefinition[] {
@@ -2676,13 +2680,13 @@ export class OmegaRuntime {
 
   private async runInvocation(
     agent: AgentSpec, input: RunInput, options: OmegaRuntimeRunOptions, agentMiddleware: RuntimeCallControls["middleware"],
-    checkedSessionId: ReturnType<typeof runtimeSessionId>, checkedCurrentDate?: string, checkedRunScope?: RunScope
+    checkedSessionId: ReturnType<typeof runtimeSessionId>, checkedCurrentDate?: string, checkedRunScope?: RunScope, onEnd?: (endedWell: () => boolean) => void
   ): Promise<RunOutput> {
     // A provider may share a response object across concurrent runs with different route schemas.
     const capturedResponseHandoffs: ResponseHandoffCaptures = new WeakMap();
-    const requestedModel = ownField(options, "model"); const inputAuthoredByOwner = ownDataTrueOption(options, "inputAuthoredByOwner"); // read before any copy of the options can turn an accessor into data
+    const requestedModel = ownField(options, "model"); const inputAuthoredByOwner = ownDataTrueOption(options, "inputAuthoredByOwner"), typedInput = ownDataTextOption(options, "typedInput"), savesTurnNotes = turnNotesDecision(options); // read before any copy of the options can turn an accessor into data
     const toolErrors = ownField(options, "toolErrors");
-    const toolRetry = ownField(options, "toolRetry");
+    const toolRetry = runtimeToolRetryUnderLimits(this, ownField(options, "toolRetry"), (name) => this.tools.get(name)); // leaves a 429 to toolRateLimits (at the end of this file)
     const onModelRefusal = ownField(options, "onModelRefusal");
     const continueOnOutputTruncation = !this.unboundedTurns && ownField(options, "continueOnOutputTruncation") === true;
     const failOnOutputTruncation = ownField(options, "failOnOutputTruncation") === true;
@@ -2717,6 +2721,9 @@ export class OmegaRuntime {
     }
     if (verifyGate !== undefined && ownField(verifyGate, "testsRan") !== undefined && typeof ownField(verifyGate, "testsRan") !== "function") {
       throw new TypeError("verifyGate.testsRan must be a function when present");
+    }
+    if (verifyGate !== undefined && ownField(verifyGate, "readOnlyCall") !== undefined && typeof ownField(verifyGate, "readOnlyCall") !== "function") {
+      throw new TypeError("verifyGate.readOnlyCall must be a function when present");
     }
     const actionFollowThrough = ownField(options, "actionFollowThrough");
     const actionFollowThroughMax = actionFollowThrough === false ? 0
@@ -3186,7 +3193,7 @@ export class OmegaRuntime {
       );
       throw error;
     }
-    let sandboxForCleanup: Sandbox | undefined; const runShellJobs = createRunShellJobs({ onEvent: (kind, data) => this.trace.record(traceEvent(traceId, runId, kind as string as TraceEvent["kind"], data)) }); // this run's background shell jobs, reaped in `finally`; their two event kinds are plain strings outside `TraceEventKind`
+    let sandboxForCleanup: Sandbox | undefined; const runShellJobs = options.shellJobs ?? createRunShellJobs({ onEvent: (kind, data) => this.trace.record(traceEvent(traceId, runId, kind as string as TraceEvent["kind"], data)) }); const reapRunShellJobs = options.shellJobs === undefined; const blockingShellJobs = reapRunShellJobs ? runShellJobs : createRunShellJobs({ onEvent: (kind, data) => this.trace.record(traceEvent(traceId, runId, kind as string as TraceEvent["kind"], data)) }); // background jobs may outlive this invocation, but blocking-shell orphans stay run-scoped
     let unsubscribeSpendLedger: (() => void) | undefined;
     let executedVerifierSandbox: Sandbox | undefined;
     let primaryFailed = false;
@@ -3313,7 +3320,7 @@ export class OmegaRuntime {
     }> => {
       // Both callers supply every field; defaults must never consult Object.prototype.
       const activeAdversarialVerify = ownField(policy, "activeAdversarialVerify");
-      const adversarialVerifyGoal = ownField(policy, "goal")!;
+      const asked = askedOfRun(ownField(policy, "goal")!, ownField(policy, "messages")!);
       const turn = ownField(policy, "turn")!;
       const finalizationOnly = ownField(policy, "finalizationOnly")!;
       const messages = ownField(policy, "messages")!;
@@ -3349,10 +3356,13 @@ export class OmegaRuntime {
           decline
         };
       } else if (activeAdversarialVerify !== undefined && responseHandoff(response, capturedResponseHandoffs) === undefined) {
-        const claimedSolution = typeof response.content === "string" ? response.content : JSON.stringify(response.content);
-        const evidence = adversarialVerificationEvidence(messages, toolResults.map(modelBoundResult));
-        const approvalRejections = toolResults.filter(toolApprovalWasRejected)
+        // The person reads the cut parts and the last one as one answer, so they are judged as one.
+        const { parts: cutParts, before: transcript } = typeof response.content === "string" ? cutPartsAtEnd(messages) : { parts: "", before: messages };
+        const claimedSolution = typeof response.content === "string" ? joinCutText(cutParts, response.content) : JSON.stringify(response.content);
+        const evidence = adversarialVerificationEvidence(transcript, toolResults.map(modelBoundResult));
+        const approvalRejections = toolResults.filter(actionWasRefused)
           .map((result) => ({ toolName: result.name, toolCallId: result.id }));
+        const noteOnRefusals = refusalNote(toolResults, false, "at the end");
         const completionClaimIssue = executedCompletionClaimIssue(
           response.content,
           executedCompletionToolEvidence
@@ -3373,8 +3383,8 @@ export class OmegaRuntime {
               refutation: completionClaimIssue.reason
             }
           : await activeAdversarialVerify.verifier.verify({
-              task: adversarialVerifyGoal,
-              claimedSolution,
+              ...asked,
+              claimedSolution, ...(cutParts === "" ? {} : { [LAST_PART]: response.content }),
               ...(evidence !== undefined ? { evidence } : {}),
               ...(approvalRejections.length > 0 ? { approvalRejections } : {}),
               // The run's own dispatch record, so a verifier's eligibility policy can tell a run
@@ -3590,9 +3600,9 @@ export class OmegaRuntime {
             messages.push({
               role: "user",
               metadata: { runtimeContinuation: "adversarial_verify_continuation" },
-              content: "[ADVERSARIAL-VERIFY] Do NOT finish yet. An independent verifier still finds your solution WRONG or INCOMPLETE after your repair: " +
-                `${verdict.refutation ?? "the task is not verifiably solved"}. Keep working on the task: re-examine your approach, fix the cause, RUN a check that proves it, then finish.` +
-                (approvalRejections.length > 0 ? `\n${APPROVAL_REJECTION_CONTINUATION_INSTRUCTION}` : "")
+              content: (sendBackOf(verdict) ?? "[ADVERSARIAL-VERIFY] Do NOT finish yet. An independent verifier still finds your solution WRONG or INCOMPLETE after your repair: " +
+                `${verdict.refutation ?? "the task is not verifiably solved"}. Keep working on the task: re-examine your approach, fix the cause, RUN a check that proves it, then finish.`) +
+                (noteOnRefusals !== undefined ? `\n${noteOnRefusals}` : "")
             });
             return { retry: true, receipt: undefined };
           } else {
@@ -3603,13 +3613,13 @@ export class OmegaRuntime {
               metadata: { runtimeContinuation: "adversarial_verify" },
               // A verifier that could not look found no flaw: telling the agent its answer "appears
               // WRONG" would push it to change a correct answer over, say, a provider error.
-              content: "[ADVERSARIAL-VERIFY] Do NOT finish yet. " +
+              content: (sendBackOf(verdict) ?? "[ADVERSARIAL-VERIFY] Do NOT finish yet. " +
                 (verdict.verificationUnavailable === undefined
                   ? `An independent verifier checked your solution and it appears WRONG or INCOMPLETE: ${verdict.refutation ?? "the task is not verifiably solved"}. Re-examine, fix the issue, RUN a check that proves it, then finish.`
                   : "The independent verifier could not check your solution, so it found no flaw. " +
                     (verdict.refutation !== undefined ? `Its reason: ${verdict.refutation}. ` : "") +
-                    "Re-check your work, RUN a check that proves it, then finish.") +
-                (approvalRejections.length > 0 ? `\n${APPROVAL_REJECTION_CONTINUATION_INSTRUCTION}` : "")
+                    "Re-check your work, RUN a check that proves it, then finish.")) +
+                (noteOnRefusals !== undefined ? `\n${noteOnRefusals}` : "")
             });
             return { retry: true, receipt: undefined };
           }
@@ -3875,7 +3885,7 @@ export class OmegaRuntime {
         (ownField(options, "skipAdversarialVerify") !== true && this.adversarialVerify !== undefined &&
           (this.executedVerifierSandboxFactory !== undefined || this.executedVerifierTaskEligibility !== undefined))
       )) await awaitParallelInputGuard();
-      const sandbox = await this.sandboxFactory(agent, input, context);
+      const sandbox = await this.sandboxFactory(agent, input, context); if (this.buildsOwnSandboxes) noteRunSandbox(sandbox);
       sandboxForCleanup = sandbox;
       const learningEngine = new ContinualLearningEngine({
         store: this.learning,
@@ -3929,14 +3939,14 @@ export class OmegaRuntime {
       const executedCompletionToolEvidence: ExecutedCompletionToolEvidence[] = [];
       // Draft and output outcomes only: an opt-in parallel input lane settles into inputGuard later, so input outcomes are
       // read when the output is assembled (blocking input, then parallel input, then draft, then output; review #4095).
-      const guardrailOutcomes: GuardrailOutcome[] = [];
+      const guardrailOutcomes: GuardrailOutcome[] = [], guardedResults = new Set<string>(); // guardedResults: ids of this turn's calls whose result a guardrail redacted or withheld
       // Tool stages (`tool_call`, `tool_result`): a run-scoped check over one value; `denied` is set on a block-severity block.
-      const guardTool = async (stage: "tool_call" | "tool_result", value: JsonValue, call: ToolCall): Promise<{ value: JsonValue; denied?: { guardrailId: string; reason: string } }> => {
+      const guardRunTool = async (stage: "tool_call" | "tool_result", value: JsonValue, call: ToolCall, noted?: TurnCallNotes): Promise<{ value: JsonValue; denied?: { guardrailId: string; reason: string } }> => {
         if (this.guardrailChecks.empty && !(agent.guardrails ?? []).some((g) => g.builtin !== undefined)) return { value };
         const r = await runToolGuardrails({ registry: this.guardrailChecks, agent, stage, value, tool: { name: call.name, callId: call.id }, context, signal: runSignal });
-        if (r === undefined) return { value };
+        if (r === undefined) return { value }; if (stage === "tool_result" && r.outcomes.some(({ action }) => action === "redacted")) guardedResults.add(call.id); // a withheld result counts as redacted too
         await recordGuardrailOutcomes(this.trace, traceId, runId, r.outcomes);
-        guardrailOutcomes.push(...r.outcomes);
+        guardrailOutcomes.push(...r.outcomes); noted?.guardrails.push(...r.outcomes);
         return r.denied !== undefined ? { value: r.value, denied: r.denied } : { value: r.value };
       };
       const learningItems: LearningItem[] = [];
@@ -3962,10 +3972,10 @@ export class OmegaRuntime {
         throwIfRuntimeAborted(runSignal);
         const messages: Message[] = pendingToolTurn === undefined
           ? await this.transcribeAudioInput([...initial.messages], runSignal)
-          : [...pendingToolTurn.messages.slice(0, -1)];
+          : resumedTurnMessages(pendingToolTurn.messages.slice(0, -1), initial.messages);
         throwIfRuntimeAborted(runSignal); if (this.screenUntrustedToolResults && pendingToolTurn === undefined) noteRunInjectionFromMessages(context, messages); // a flagged result in the caller's history taints the run
-        const latestUserContent = [...messages].reverse().find((message) => message.role === "user")?.content; rememberConversationUserTurns(messages, pendingToolTurn === undefined);
-        const semanticGoal = projectSemanticGoal(latestUserContent ?? input.input); const storedUserTurn = runInputMemoryText(input, latestUserContent) ?? semanticGoal; // the automatic user write stores RunInput.memoryText when the turn holds it
+        const followUps = approvalFollowUpsOf(messages), latestUserContent = [...messages].reverse().find((message) => message.role === "user" && !followUps.has(message))?.content; rememberConversationUserTurns(messages, pendingToolTurn === undefined);
+        const semanticGoal = projectSemanticGoal(latestUserContent ?? input.input); const storedUserTurn = runInputMemoryText(input, latestUserContent); // the automatic user write stores RunInput.memoryText when the turn holds it
         const pendingAssistant = pendingToolTurn?.messages.at(-1);
         const pendingResponse: ModelResponse | undefined = pendingAssistant === undefined
           ? undefined : { content: pendingAssistant.content, toolCalls: [...pendingAssistant.toolCalls!] };
@@ -4105,7 +4115,7 @@ export class OmegaRuntime {
         if (into === usageAccum) failedRunUsage = { ...usageAccum } as Record<string, number>;
       };
       const recallMemory = createAgentMemoryRecall({
-        agent: selectionAgent, provider: runProvider,
+        agent: selectionAgent, provider: runProvider, budgeted: this.spendBudget !== undefined || spendBudgetLedgerForProvider(registeredProvider) !== undefined,
         ...(runSignal === undefined ? {} : { signal: runSignal }),
         beforeModel: async (request) => this.hostMiddleware.length === 0 ? request
           : (await applyBeforeModelMiddleware(this.callControls.middleware, request, middlewareContext(activeBudgetTurn), memorySelectionRequestData)).value,
@@ -4117,7 +4127,7 @@ export class OmegaRuntime {
             spent: { inputTokens: spend.inputTokens + pendingSelectorSpend.inputTokens,
               outputTokens: spend.outputTokens + pendingSelectorSpend.outputTokens,
               totalTokens: spend.totalTokens + pendingSelectorSpend.totalTokens, usd: spend.usd + pendingSelectorSpend.usd },
-            messages: request.messages, tools: request.tools, modelId: runProvider.id
+            messages: request.messages, tools: request.tools, modelId: runProvider.id, ...(runProvider.requestModel !== undefined ? { requestModel: runProvider.requestModel } : {})
           });
           if (policy !== undefined && plan !== undefined) {
             const uncheckable = (policy.maxRunUsd !== undefined && plan.estimate.usd === undefined)
@@ -4177,7 +4187,7 @@ export class OmegaRuntime {
       // `actionFollowThroughProposal`); undefined otherwise. The send-back below also needs that action to be a mutating tool offered in the turn.
       const actionFollowThroughProposes = actionFollowThroughMax > 0 && pendingResponse === undefined
         ? actionFollowThroughProposal(messages) : undefined;
-      let actionFollowThroughContinuations = 0;
+      let actionFollowThroughContinuations = 0; placeRecalledMemoryInTurn(prepared, agent, pendingToolTurn === undefined); /* recallPlacement "turn": after the reads of the input as the caller wrote it */ const behindInput = showBehindInput(prepared, agent, registeredProvider, ofThisRun(options), pendingToolTurn === undefined); initial = behindInput.initial;
       // Set once this run plans or runs a tool call. A flag, not a slice of `messages`: context management rewrites the transcript in place.
       let actionFollowThroughToolCalled = false;
       // Set once a tool turn calls a proposed mutating tool: the model acted on the reply, so no skip is traced.
@@ -4219,7 +4229,7 @@ export class OmegaRuntime {
       const executedVerificationIsolationPolicy =
         runAdversarialVerify !== undefined && isExecutedSpecAdversarialVerify(runAdversarialVerify)
           ? runAdversarialVerify.isolationUnavailable ?? "block"
-          : "block";
+          : "block"; let executedVerifier: AdversarialVerifier | undefined; // one for the run: it keeps the contract it extracted
       const activeAdversarialVerify: ActiveAdversarialVerifier | undefined = runAdversarialVerify === undefined
         ? undefined
         : isExecutedSpecAdversarialVerify(runAdversarialVerify)
@@ -4251,7 +4261,10 @@ export class OmegaRuntime {
                       return unavailableExecutedVerificationVerdict(executedVerificationIsolationPolicy);
                     }
                   }
-                : createExecutedAdversarialVerifier({
+                : {
+                    async verify(verifyInput) {
+                      const { createExecutedAdversarialVerifier } = await import("./spec-grounded-verify.js");
+                      return (executedVerifier ??= createExecutedAdversarialVerifier({
                     generate: async (messages) => {
                       const response = await generateViaStream(runProvider, {
                         agent: executedSpecVerifierAgent(agent),
@@ -4315,7 +4328,9 @@ export class OmegaRuntime {
                     ...(runAdversarialVerify.onError !== undefined
                       ? { onError: runAdversarialVerify.onError }
                       : {})
-                  })
+                  })).verify(verifyInput);
+                    }
+                  }
             }
           : {
               mode: "injected",
@@ -4331,6 +4346,7 @@ export class OmegaRuntime {
               verifier: runAdversarialVerify.verifier
             };
       let finalResponse: ModelResponse | undefined;
+      let toolChoiceNotMet: JsonValue | undefined;
       // Follow the canonical answer when produced, before awaited traces, checkpoints and memory writes.
       // Terminal exits that retain its content (halt/handoff/decline) retain its production time too.
       let finalResponseProducedAtMs: number | undefined = runStartedAtMs;
@@ -4395,6 +4411,12 @@ export class OmegaRuntime {
         if (typeof hook !== "function") return false;
         try { return hook.call(verifyGate, call, result) === true; } catch { return false; }
       };
+      const verifyGateReadOnly = (call: ToolCall): boolean => {
+        if (verifyGate === undefined) return false;
+        const hook = ownField(verifyGate, "readOnlyCall");
+        if (typeof hook !== "function") return false;
+        try { return hook.call(verifyGate, call) === true; } catch { return false; }
+      };
       const verifyGateFallbackAccepts = (call: ToolCall): boolean => {
         if (verifyGate === undefined) return false;
         const hook = ownField(verifyGate, "acceptsFallbackCall");
@@ -4415,6 +4437,18 @@ export class OmegaRuntime {
         verifyBeforeFinishNeeded = true;
         verifyGateNeeded = true;
         verificationMutationEpoch += 1;
+      };
+      // A host that can tell the state of the workspace (VerifyGateHost): how it was when it was last looked at, and
+      // whether a command of this run may still write when no call runs.
+      const verifyGateState = verifyGateWorkspaceState(verifyGate); let verifyGateSeen: string | undefined, verifyGateBeside = false;
+      /** Looks again. What is different now was written since the last look, by a command that goes on beside the run. */
+      const lookAgain = async (): Promise<string | undefined> => {
+        const now = await verifyGateState?.();
+        if (verifyGateSeen !== undefined && now !== verifyGateSeen) armVerification();
+        return now;
+      };
+      const noteBackgroundShellJob = (call: ToolCall, result: ToolResult, epoch: number): void => {
+        const content = result.content; if (call.name === "shell" && result.ok && content !== null && typeof content === "object" && !Array.isArray(content) && ownField(content, "background") === true && typeof ownField(content, "jobId") === "string") { const jobId = ownField(content, "jobId") as string; shellJobEpochs.set(jobId, epoch); if (verifyGate !== undefined) verifyGateShellJobs.set(jobId, verifyGate.invokesEntryPoint(call) === true); }
       };
       const observeVerificationExecution = (call: ToolCall, execute: () => Promise<ToolResult>): Promise<ToolResult> => {
         if (verifyBeforeFinishMax === 0 && verifyGate === undefined) return execute();
@@ -4466,8 +4500,9 @@ export class OmegaRuntime {
           });
         }
         if (!VERIFY_BEFORE_FINISH_MUTATIONS.has(call.name)) return execute();
+        if (verifyGateReadOnly(call)) return execute();
         const op = ownField(call.arguments, "op");
-        if (call.name === "shell_output") { const jobId = ownField(call.arguments, "jobId"); return execute().then((result) => { if (typeof jobId === "string" && shellJobEpochs.get(jobId) === verificationMutationEpoch && shellJobReadSucceeded(result)) { verifyBeforeFinishNeeded = false; if (verifyGate !== undefined) { if (verifyGateFallbackNow()) { verifyGateFallbackUsed = true; verifyGateNeeded = false; } else if (verifyGateShellJobs.get(jobId) === true && verifyGateTestsRan(call, result)) { verifyGateQualifying += 1; verifyGateNeeded = false; } } } return result; }); } if (call.name === "python_session") {
+        if (call.name === "shell_output") { const jobId = ownField(call.arguments, "jobId"); return execute().then((result) => { if (typeof jobId === "string" && shellJobEpochs.get(jobId) === verificationMutationEpoch && shellJobReadSucceeded(result)) { verifyBeforeFinishNeeded = false; verifyGateSeen = undefined; if (verifyGate !== undefined) { if (verifyGateFallbackNow()) { verifyGateFallbackUsed = true; verifyGateNeeded = false; } else if (verifyGateShellJobs.get(jobId) === true && verifyGateTestsRan(call, result)) { verifyGateQualifying += 1; verifyGateNeeded = false; } } } return result; }); } if (call.name === "python_session") {
           if (op === "poll" || op === "wait") {
             const handle = ownField(call.arguments, "handle");
             return execute().then((result) => {
@@ -4486,6 +4521,25 @@ export class OmegaRuntime {
           }
           if (typeof op !== "string" || !VERIFY_BEFORE_FINISH_PYTHON_MUTATIONS.has(op)) return execute();
         }
+        // Where the state of the workspace can be told, a command counts as a change only when the state differs behind it:
+        // a test run that fails has changed nothing, and nobody asked for a repair of it.
+        if (verifyGateState !== undefined && (call.name === "shell" || call.name === "terminal_exec")) {
+          return lookAgain().then((before) => {
+            if (before === undefined) armVerification();
+            if (goesOnBeside(call)) verifyGateBeside = true;
+            const startEpoch = verificationMutationEpoch;
+            return execute().then(async (result) => {
+              const uninterrupted = startEpoch === verificationMutationEpoch;
+              if (verifyGate !== undefined) ownField(verifyGate, "onMutation")?.call(verifyGate, call);
+              verifyGateSeen = await verifyGateState();
+              if (before !== undefined && verifyGateSeen !== before) armVerification();
+              if (verifyBeforeFinishExecutionSucceeded(call, result)) { verifyBeforeFinishNeeded = false; verifyGateClears(call, result, uninterrupted); }
+              else if (before === undefined) armVerification();
+              noteBackgroundShellJob(call, result, uninterrupted ? verificationMutationEpoch : startEpoch);
+              return result;
+            });
+          });
+        }
         armVerification();
         const executionEpoch = verificationMutationEpoch;
         return execute().then((result) => {
@@ -4497,7 +4551,7 @@ export class OmegaRuntime {
           // Preserve physical completion order: a mutation finishing after a check dirties the run
           // again and invalidates any handles started while that mutation was still in flight.
           else armVerification();
-          const content = result.content; if (call.name === "shell" && result.ok && content !== null && typeof content === "object" && !Array.isArray(content) && ownField(content, "background") === true && typeof ownField(content, "jobId") === "string") { const jobId = ownField(content, "jobId") as string; shellJobEpochs.set(jobId, uninterrupted ? verificationMutationEpoch : executionEpoch); if (verifyGate !== undefined) verifyGateShellJobs.set(jobId, verifyGate.invokesEntryPoint(call) === true); }
+          noteBackgroundShellJob(call, result, uninterrupted ? verificationMutationEpoch : executionEpoch); const content = result.content;
           if (call.name === "python_session" && op === "start" && result.ok &&
             content !== null && typeof content === "object" && !Array.isArray(content) && ownField(content, "ok") === true) {
             const handle = ownField(content, "handle");
@@ -4524,7 +4578,7 @@ export class OmegaRuntime {
       const forgedToolRun = await beginForgedToolRun(this.toolForgeEngine, this.tools, async (kind, data) => { await inputTrace.record(traceEvent(traceId, runId, kind, data)); }, pendingToolTurn?.index ?? 0, pendingToolTurn !== undefined); const adoptedForgedToolNames = forgedToolRun.names;
       // ── /Tool-forge run-level state ─────────────────────────────────────────
 
-      const repeatGuardResults = new Map<string, { readonly epoch: number; readonly callId: string }>(); const turnHintMemory = newTurnHintMemory();
+      const repeatGuardResults = new Map<string, { readonly epoch: number; readonly callId: string; readonly contentDigest?: string; readonly turn?: number; readonly text?: Message["content"] }>(); let sentMessages: readonly Message[] = []; const turnHintMemory = newTurnHintMemory(); // what the last request that went out held
       let repeatGuardMutationEpoch = 0;
       let hadToolBearingTurn = false;
       let finalizationPending = false;
@@ -4542,6 +4596,8 @@ export class OmegaRuntime {
       let outputTruncationRecoveries = 0;
       let outputTruncationRecoveryPending = false;
       let consecutiveOutputTruncations = 0;
+      // A reply without tool calls that was cut at the output limit, while the model is asked to go on with it (cut-answer.ts).
+      let cutAnswer: CutAnswer | undefined;
       let middlewareModelNudgePending = false;
       // True while no hard spend limit is already reached, so a re-ask is not sent into a refusal.
       // Includes a ledger already bound to `registeredProvider` via `createSpendBudgetedModelProvider`
@@ -4587,8 +4643,8 @@ export class OmegaRuntime {
         hardSpendLedger === undefined || hardSpendLedger["wouldAdmit"](registeredProvider, {
           ...request, messages: [...request.messages, ...suffix]
         });
-      let finalizationAttempted = false;
-      let stopReason: RunOutput["stopReason"];
+      let finalizationAttempted = false; let cutToolTurns = ownField(options, "receiptCarry") === undefined ? 0 : cutToolTurnsAtEnd(messages); let cutWithoutStep: CutWithoutStep | undefined; // replies in a row whose tool calls the output limit cut, and those since a step got something done
+      let stopReason: RunOutput["stopReason"]; let noProgress: RunOutput["noProgress"]; let hostStop: RunNoProgress | true | undefined; let hasNoLastAnswer = false;
       // Terminal model-limit checkpoints must see the output-guarded transcript.
       let modelCallLimitCheckpointTurn: number | undefined;
       // The turn whose model response finalResponse holds (a refused refit retains an earlier turn's answer).
@@ -4610,7 +4666,7 @@ export class OmegaRuntime {
       const agentReasoningEffort = ((effort: unknown) => typeof effort === "string" && effort !== "" ? effort : undefined)(ownField(agent, "reasoningEffort"));
       let initialReasoningEffortPending = options.initialReasoningEffort !== undefined; const deadlineRun = createRunDeadline(options);
       // Answer-loop call limits stay separate from selector helper calls.
-      const hasHostBeforeToolMiddleware = hasRuntimeMiddlewareHook(this.hostMiddleware, "beforeTool");
+      const editsNeedOrder = this.approvalRequired !== undefined && hasRuntimeMiddlewareHook(this.hostMiddleware, "beforeTool");
       const hasBeforeToolMiddleware = hasRuntimeMiddlewareHook(this.callControls.middleware, "beforeTool");
       const hasAfterToolMiddleware = hasRuntimeMiddlewareHook(this.callControls.middleware, "afterTool");
       const callCounts = runCallCounts(options) ?? createRuntimeCallCounts();
@@ -4672,7 +4728,7 @@ export class OmegaRuntime {
       // resumed turn restores its whole transcript). A transcript rewrite below moves the start to the rewrite's end.
       const defaultUndeclaredWindowBytes = this.contextManager === undefined ? resolveDefaultUndeclaredWindowBytes() : undefined;
       const contextOverflowGuard = new ContextOverflowGuard({ cacheSafe: ownField(options, "cacheSafeOverflowTrim") === true, ...(defaultUndeclaredWindowBytes !== undefined ? { defaultUndeclaredWindowBytes } : {}), ...(ownField(options, "contextOverflowRefillFraction") === undefined ? {} : { refillFraction: ownField(options, "contextOverflowRefillFraction") as number }) });
-      let contextOverflowRunStart = pendingToolTurn === undefined ? messages.length : restoredRunStart(messages);
+      let contextOverflowRunStart = pendingToolTurn === undefined ? messages.length : restoredRunStart(messages); const readOnlyTool = (name: string): boolean | undefined => this.tools.get(name) === undefined ? [OMEGA_HANDOFF_TOOL_NAME, OMEGA_SUBGOAL_TOOL_NAME, OMEGA_EXPAND_TOOL_NAME, OMEGA_PLAN_ACTION_TOOL_NAME].includes(name) || undefined : toolAnnotation(this.tools.get(name), "readOnly") === true; noteRestoredToolMessages(messages, readOnlyTool);
       // A result the guard took out of a request can no longer be read, so a repeat of its call must run again.
       const toolGuidance = new RuntimeToolGuidanceTracker();
       const epistemicLedger = ownField(options, "epistemicLedger");
@@ -4706,16 +4762,16 @@ export class OmegaRuntime {
       // ── Context-manager run-level state (DEFAULT-OFF) ───────────────────────
       // Cross-turn signals the metacognitive monitor reasons over. Only mutated when
       // `this.contextManager !== undefined`; otherwise these are inert.
-      //   cmPrevToolKey/cmRepeatCount — the previous turn's tool-call signature + how many
-      //     consecutive turns it has repeated (the stuck/fixation signal).
-      //   cmTurnsSinceProgress/cmLastProgressKey — turns since a NEW successful tool result
-      //     (the stall signal).
+      //   cmNews — what the turns bring (run-news.ts): how often the same tool calls came in a row
+      //     without a new outcome (the stuck/fixation signal), and the turns since a NEW successful
+      //     tool result (the stall signal). A look at a build, a wait and a failure with new words
+      //     count a little only, so that a run of many steps is not taken for a circle.
       //   cmRecallCoverage — fraction of the goal covered by recall in THIS turn's assemble,
       //     written by assemble() and read by reviewTurn()'s FOK computation.
-      let cmPrevToolKey: string | undefined;
-      let cmRepeatCount = 0;
-      let cmTurnsSinceProgress = 0;
-      let cmLastProgressKey: string | undefined;
+      // Its hashes of the outcomes stay over a fresh start: what was done before one is not new after it. Without a
+      // context manager nothing is noted here.
+      const cmNews = new RunNews(); const cmStanding = new StandingStill();
+      let cmToolsStartedAt = 0;
       // Undefined without a recall port: a manager that cannot recall has no coverage to report, and a
       // coverage of 0 would read as "nothing was recalled" and escalate under `lowConfidence`.
       let cmRecallCoverage: number | undefined = this.contextManager?.hasRecall === true ? 0 : undefined;
@@ -4752,6 +4808,8 @@ export class OmegaRuntime {
       let curPrevToolSig: string | undefined;
       let curLastProgressKey: string | undefined;
       let curiosityNextTurnHint = "";
+      // Once a person has kept a call from running, no hint of this run suggests another way.
+      let personDecided = false;
       // ── /Curiosity run-level state ──────────────────────────────────────────
 
       // ── Foraging run-level state (DEFAULT-OFF) ──────────────────────────────
@@ -4808,6 +4866,8 @@ export class OmegaRuntime {
         const thinkingOnlyReaskThisTurn = thinkingOnlyReaskPending;
         const thinkingOnlyReaskWasTruncatedThisTurn = thinkingOnlyReaskWasTruncated;
         const outputTruncationRecoveryThisTurn = outputTruncationRecoveryPending;
+        const cutBefore = cutAnswer; // this turn goes on with its text
+        const turnByteLimit = outputByteLimit === undefined || cutBefore === undefined ? outputByteLimit : outputByteLimit - answerTextBytes(cutBefore.response.content);
         // The re-ask count is per turn: a turn that is not itself a re-ask starts it again.
         if (!thinkingOnlyReaskThisTurn) thinkingOnlyReasks = 0;
         const middlewareModelNudgeThisTurn = middlewareModelNudgePending && !finalizationOnly;
@@ -5002,7 +5062,7 @@ export class OmegaRuntime {
         // `messages` transcript (no cross-turn bloat). When the organ is absent, `turnMessages`
         // is the same reference as `messages` — byte-identical, zero overhead.
         toolMediaWindow.prune(messages); // no request carries tool media evicted from the run's view
-        let turnMessages: Message[] = messages;
+        let turnMessages: Message[] = messages, cutOff: Message | undefined;
 
         // ── Context-manager: assemble bounded context (DEFAULT-OFF) ─────────
         // BEFORE the model request, build a bounded working set from the full transcript so a
@@ -5015,7 +5075,7 @@ export class OmegaRuntime {
         // Deterministic end-of-run budget warning content, hoisted so its size is known
         // BEFORE assemble (it is appended to the request below) — the append site reuses
         // this exact string, so the emitted message stays byte-identical.
-        const budgetWarningEnabled = ownField(options, "budgetWarning") !== false;
+        const budgetWarningEnabled = ownField(options, "budgetWarning") !== false && cutBefore === undefined; // "conclude now" would end a cut answer in a summary
         const budgetTurnsLeft = this.unboundedTurns ? undefined : this.maxTurns - turn;
         const turnBudgetWarningActive = budgetWarningEnabled && !finalizationOnly && !this.unboundedTurns && this.maxTurns > 1 && turn >= this.maxTurns - 2;
         const maxModelCallsLimit = this.callControls.maxModelCalls;
@@ -5037,7 +5097,7 @@ export class OmegaRuntime {
             : "";
         const modelCallBudget =
           resumedToolTurn === undefined &&
-          budgetWarningContent.length === 0 &&
+          budgetWarningContent.length === 0 && cutBefore === undefined &&
           !finalizationOnly &&
           !thinkingOnlyReaskThisTurn &&
           structuredTool === undefined &&
@@ -5078,7 +5138,7 @@ export class OmegaRuntime {
           pidBudgetController !== undefined &&
           resumedToolTurn === undefined &&
           !finalizationOnly
-            ? pidBudgetController.planTurn(turn)
+            ? { ...pidBudgetController.planTurn(turn), ...((pidBudgetController["outputCapChosen"] === false ? mayRefuseOutputCap(registeredProvider) : alwaysRefusesOutputCap(registeredProvider)) ? { maxOutputTokens: undefined } : {}) } // a route here refuses capped requests: leave out the built-in cap; a chosen one only when every route here does (in a mixed chain, only at the member that refuses it)
             : undefined;
         const clthSuffixChars = (epistemicAdvisory?.message.length ?? 0) + (pidDecision?.advisory?.length ?? 0);
         // The provider prompt the model reads is instructions + tool schemas + messages +
@@ -5096,7 +5156,7 @@ export class OmegaRuntime {
           toolGuidanceContent.length +
           clthSuffixChars +
           modelCallBudgetContent.length +
-          budgetWarningContent.length;
+          budgetWarningContent.length + (resumedToolTurn === undefined ? behindInput.shown.missingChars(messages) : 0);
         // ONE overheadTokens semantics across all context.* trace events: STATIC overhead
         // (tool schemas ONLY — instructions are NOT counted here: they already live in the
         // transcript's seed system message, which estimateContextTokens counts on both budget
@@ -5104,18 +5164,19 @@ export class OmegaRuntime {
         // compaction/engagement early). Pre-known hints are traced separately as
         // pendingHintTokens (assemble side) / measured as transientTokens (review side),
         // so longitudinal analysis can join the two events without a semantic mismatch.
+        const cmSentTools = this.contextManager !== undefined ? toolsSentBy(provider, { agent, messages, tools }) : tools; // the same ones that the guard counts
         const cmStaticOverheadTokens =
-          this.contextManager !== undefined ? estimatePromptOverheadTokens({ tools }) : 0;
+          this.contextManager !== undefined ? contextOverflowGuard.toolTokens(cmSentTools) : 0;
         const cmPendingHintTokens = Math.ceil(cmPendingHintChars / 4);
         const cmPromptOverheadTokens = cmStaticOverheadTokens + cmPendingHintTokens;
         if (this.contextManager !== undefined) {
-          const assembled = await this.contextManager.assemble({
+          noteGuardedWindow(messages, contextOverflowGuard.windowTokens(provider.id, provider.limits)); const assembled = await this.contextManager.assemble({
             turn,
-            anchor: { systemPrompt: initial.systemPrompt, goal: conversationAnchorGoal(messages) ?? semanticGoal, constraints: [] },
+            anchor: { systemPrompt: initial.systemPrompt, goal: conversationGoal(messages) ?? semanticGoal, constraints: [] },
             messages,
             promptOverheadTokens: cmPromptOverheadTokens
           });
-          turnMessages = [...assembled.turnMessages];
+          turnMessages = [...assembled.turnMessages]; if (assembled.evictedCount > 0) cutOff = cutOffMemory(initial.said, turnMessages, this.contextManager.window.tokens);
           cmRecallCoverage = assembled.recalled.length > 0
             ? Math.min(1, assembled.recalled.length / 4)
             : this.contextManager.hasRecall ? 0 : undefined;
@@ -5133,7 +5194,9 @@ export class OmegaRuntime {
         // addendum, forge/curiosity/foraging/pressure hints, budget warning). Measured
         // after the appends and added to reviewTurn's prompt overhead so the budget sees
         // the FULL request the model actually read.
-        let cmTurnBaseLen = turnMessages.length;
+        let cmTurnBaseLen = turnMessages.length; if (resumedToolTurn === undefined) turnMessages = [...turnMessages, ...behindInput.shown.missing(turnMessages)]; if (cutOff !== undefined) turnMessages = [...turnMessages, cutOff];
+        // Behind a tool's result the chat shows none of it: what a cut or a change brings back stands behind the input again, in this request only.
+        if (behindInput.isChat && turnMessages.length > cmTurnBaseLen && messageToAnswer(messages) === undefined) { turnMessages = withRowsBehindInput(turnMessages.slice(0, cmTurnBaseLen), turnMessages.slice(cmTurnBaseLen), isConversationTurn); cmTurnBaseLen = turnMessages.length; }
         // ── /Context-manager: assemble ──────────────────────────────────────
 
         if (this.embodiment !== undefined) {
@@ -5143,10 +5206,10 @@ export class OmegaRuntime {
           // Neutral signal — we do not reimplement dual-process routing here; we reuse the profile's
           // own router if the caller also configured dual-process, or default to a safe neutral signal.
           const embodimentSignal: DualProcessSignal = { novelty: 0.5, confidence: 0.5, risk: "low" };
-          const beforeResult = await this.embodiment.beforeTurn({
+          const beforeResult = await this.embodiment.beforeTurn(turnOfRequest({
             query: embodimentTurnQuery,
             signal: embodimentSignal
-          });
+          }, turnMessages));
           await inputTrace.record(traceEvent(traceId, runId, "embodiment.recalled", {
             turn,
             hadRecall: beforeResult.recallAddendum.length > 0
@@ -5161,7 +5224,7 @@ export class OmegaRuntime {
           // below, persisted on `this.embodiment` across turns AND across `run()` calls in a
           // long-lived session) proposed an exploratory subgoal. Present ONLY when `curiosity` was
           // configured on the profile AND a stall was detected — absent otherwise (byte-identical).
-          if (beforeResult.exploration !== undefined && beforeResult.exploration.hasReducibleFrontier) {
+          if (!personDecided && beforeResult.exploration !== undefined && beforeResult.exploration.hasReducibleFrontier) {
             const topGoal = beforeResult.exploration.rankedGoals[0];
             if (topGoal !== undefined) {
               // Bounded render: the goal question embeds the topic verbatim — cap it so a pathological
@@ -5182,6 +5245,7 @@ export class OmegaRuntime {
         // ── Tool-forge: inject pending hint (DEFAULT-OFF) ────────────────────
         // If a forge proposal was made in the PREVIOUS turn, surface it as a transient system
         // message so the model can adjust strategy — never pushed to the persistent transcript.
+        if (personDecided) toolForgeNextTurnHint = curiosityNextTurnHint = foragingNextTurnHint = pressureNextTurnHint = "";
         if (this.toolForge !== undefined && toolForgeNextTurnHint.length > 0) {
           turnMessages = [...turnMessages, { role: "system" as const, content: toolForgeNextTurnHint }];
           // Consume the hint — it applies to this turn only.
@@ -5221,7 +5285,7 @@ export class OmegaRuntime {
         // BEFORE the model picks tool args, surface what the agent has LEARNED about its tools this
         // run (a "tool X tends to fail on … do …" caution, or a "tool Y is reliable" note) as a
         // transient hint. Mastery compounds via observeToolOutcome at turn end.
-        if (this.toolSkill !== undefined) {
+        if (this.toolSkill !== undefined && !personDecided) {
           const recall = this.toolSkill.recall({ candidateTools: agent.tools ?? [], turn });
           await inputTrace.record(traceEvent(traceId, runId, "tool_skill.recalled", {
             turn,
@@ -5234,16 +5298,16 @@ export class OmegaRuntime {
         }
         // ── /Tool-skill: recall ─────────────────────────────────────────────
 
-        if (!finalizationOnly) { const nudge = deadlineRun?.takeNudge(); if (nudge !== undefined) turnMessages = [...turnMessages, { role: "system" as const, content: nudge }]; } if (finalizationOnly) {
+        if (!finalizationOnly && cutBefore === undefined) { const nudge = deadlineRun?.takeNudge(); if (nudge !== undefined) turnMessages = [...turnMessages, { role: "system" as const, content: nudge }]; } if (finalizationOnly) {
           turnMessages = [...turnMessages, {
             role: "system" as const,
-            content: structuredTool ? "Call final_answer alone with the answer from the existing evidence. Do not call ordinary tools." : OMEGA_FINALIZATION_INSTRUCTION
+            content: structuredTool ? "Call final_answer alone with the answer from the existing evidence. Do not call ordinary tools." : cutBefore !== undefined ? CUT_ANSWER_LAST_NUDGE : OMEGA_FINALIZATION_INSTRUCTION
           }];
           // The retry after an EMPTY turn also ends on a user-role continuation. A vendor that lifts system
           // messages out of the conversation (Anthropic) would otherwise see the same messages that already
           // produced silence. Transient: it is not written to the transcript.
           if (suppressThinkingThisTurn && !endsWithAnswerOnlyReask(turnMessages, turn)) {
-            turnMessages = [...turnMessages, { role: "user" as const, content: structuredTool ? "Call final_answer alone with the answer now." : OMEGA_FINALIZATION_CONTINUATION }];
+            turnMessages = [...turnMessages, { role: "user" as const, content: structuredTool ? "Call final_answer alone with the answer now." : cutBefore !== undefined ? CUT_ANSWER_LAST_NUDGE : OMEGA_FINALIZATION_CONTINUATION }];
           }
         }
 
@@ -5254,7 +5318,7 @@ export class OmegaRuntime {
         // (`finish_reason === "length"` / `"max_tokens"`): the model hit the ceiling mid-thought, NOT finished!
         const thinkingOnlyAnswerOnly =
           thinkingOnlyReaskThisTurn &&
-          !thinkingOnlyReaskWasTruncatedThisTurn &&
+          !thinkingOnlyReaskWasTruncatedThisTurn && cutBefore === undefined &&
           !finalizationOnly &&
           (hadToolBearingTurn || messages.some((m) => m.role === "tool")) &&
           structuredTool === undefined;
@@ -5266,7 +5330,7 @@ export class OmegaRuntime {
             ...turnMessages,
             {
               role: "user" as const,
-              content: thinkingOnlyAnswerOnly
+              content: cutBefore !== undefined ? CUT_ANSWER_NUDGE : thinkingOnlyAnswerOnly
                 ? THINKING_ONLY_ANSWER_NUDGE
                 : thinkingOnlyReaskWasTruncatedThisTurn
                   ? "Your previous response hit the output length limit while thinking without executing a tool. Do NOT re-derive everything in a long reasoning block — keep reasoning under a few sentences and IMMEDIATELY issue one concrete tool call (write/edit a small incremental step or run a targeted command), or provide your concise final summary if all work is verified."
@@ -5301,7 +5365,7 @@ export class OmegaRuntime {
           }));
         }
 
-        if (pidDecision?.advisory !== undefined) {
+        if (pidDecision?.advisory !== undefined && cutBefore === undefined) {
           turnMessages = [...turnMessages, {
             role: "system" as const,
             content: pidDecision.advisory
@@ -5355,14 +5419,14 @@ export class OmegaRuntime {
         let cmHintsRetained = resumedToolTurn !== undefined
           && ownField(provider, "keepsTurnHints") === true && ownField(agent, "promptCaching") !== false;
         if (resumedToolTurn === undefined) {
-          const keptTurnMessages = keepTurnHints(provider, agent, messages, turnMessages, cmTurnBaseLen, this.compactTurnHints ? turnHintMemory : undefined);
+          const keptTurnMessages = keepTurnHints(provider, agent, messages, turnMessages, cmTurnBaseLen, this.compactTurnHints ? turnHintMemory : undefined, behindInput.isChat);
           cmHintsRetained = keptTurnMessages !== turnMessages;
           turnMessages = keptTurnMessages;
         }
         const builtTurnMessages = turnMessages;
         const contextOverflowRun = { transcript: messages, start: contextOverflowRunStart }; const requestBodyLimit = routeRequestBodyLimitBytes(provider, ownField(options, "requestBodyLimitBytes") as number | false | undefined);
         if (resumedToolTurn === undefined) {
-          const fitted = contextOverflowGuard.fit({ providerId: provider.id, limits: provider.limits, messages: turnMessages, tools, run: contextOverflowRun, ...(requestBodyLimit !== undefined ? { limitBytes: requestBodyLimit } : {}) });
+          const fitted = contextOverflowGuard.fit({ providerId: provider.id, limits: provider.limits, messages: turnMessages, tools: toolsSentBy(provider, { agent, messages: turnMessages, tools }), run: contextOverflowRun, ...(requestBodyLimit !== undefined ? { limitBytes: requestBodyLimit } : {}) });
           if (fitted.messages !== turnMessages) {
             // A cut never reaches the transient tail, so it keeps the same number of messages after the baseline.
             cmTurnBaseLen += fitted.messages.length - turnMessages.length;
@@ -5384,7 +5448,7 @@ export class OmegaRuntime {
               spent: spend,
               messages: turnMessages,
               tools,
-              modelId: provider.id
+              modelId: provider.id, ...(provider.requestModel !== undefined ? { requestModel: provider.requestModel } : {})
             })
           : undefined;
         const initialToolChoice = resumedToolTurn === undefined && initialToolChoicePending
@@ -5399,9 +5463,7 @@ export class OmegaRuntime {
           // A run-level cap never raises a spend budget's per-call cap. A warn plan's cap (when present) is
           // taken here; for any hard ledger the run cap rides as a default allowance, which the ledger lowers
           // to its own per-call allowance instead of treating it as a caller override.
-          // The pacing cap is Omega's own, never the caller's: a route that takes no output cap (a ChatGPT sign-in) runs
-          // without it. A cap the caller set still goes out, and such a route refuses it.
-          const pidCap = provider.honorsMaxOutputTokens === false ? undefined : pidDecision?.maxOutputTokens;
+          const pidCap = pidDecision?.maxOutputTokens;
           const baseAllowance = modelSettings?.maxOutputTokens !== undefined && pidCap !== undefined
             ? Math.min(modelSettings.maxOutputTokens, pidCap)
             : (modelSettings?.maxOutputTokens ?? pidCap);
@@ -5439,14 +5501,19 @@ export class OmegaRuntime {
                     ? { reasoningEffort: thinkingOnlyReaskEffort(agentReasoningEffort, thinkingOnlyReaskThisTurn ? thinkingOnlyReasks : (outputTruncationRecoveryThisTurn ? consecutiveOutputTruncations : 0)) }
                     : {}),
             ...(requestOutputCap !== undefined ? { maxOutputTokens: requestOutputCap } : {}),
-            ...(outputByteLimit !== undefined ? { outputByteLimit } : {}),
+            ...(turnByteLimit !== undefined ? { outputByteLimit: turnByteLimit } : {}),
             ...(promptCacheKey !== undefined && ownField(agent, "promptCaching") !== false ? { promptCache: { key: promptCacheKey } } : {}),
             ...(providerMetadata !== undefined ? { metadata: providerMetadata } : {}),
+            ...runEndsAtField(toolRunDeadline(deadlineRun, {}).deadlineAtMs ?? (context as Pick<ToolExecutionContext, "deadlineAtMs">).deadlineAtMs),
             ...(runSignal !== undefined ? { signal: runSignal } : {})
           };
-          const modelRequest: ModelRequest = runOutputAllowance === undefined
+          const allowedRequest: ModelRequest = runOutputAllowance === undefined
             ? modelRequestFields
-            : withDefaultModelOutputAllowance(modelRequestFields, runOutputAllowance);
+            : withDefaultModelOutputAllowance(modelSettings?.maxOutputTokens !== undefined || pidBudgetController?.["outputCapChosen"] === true ? markChosenOutputAllowance(modelRequestFields) : modelRequestFields, runOutputAllowance);
+          // Only the controller's own cap may be left out at a chain member that takes none; one in `modelSettings` never is.
+          const modelRequest = runOutputAllowance !== undefined && modelSettings?.maxOutputTokens === undefined
+            ? markRunOutputCap(allowedRequest)
+            : allowedRequest;
           // ── Run call limit and beforeModel middleware (DEFAULT-OFF) ─────────
           // Every request this loop sends counts toward `maxModelCalls`; the one past it is refused
           // before middleware, telemetry or the provider see it. A resumed tool turn sends nothing.
@@ -5616,6 +5683,7 @@ export class OmegaRuntime {
               })
             );
             if (decision.status === "block") {
+              if (cutAnswer !== undefined) break; // the parts so far are the answer, marked as cut
               throw new OmegaSpendBudgetExceededError(decision);
             }
           }
@@ -5626,7 +5694,7 @@ export class OmegaRuntime {
         // is the default (dualProcess === undefined) — byte-identical. When set, the turn's
         // model call goes through executeDualProcess and a model.dual_process.routed trace event
         // records which path ran + whether escalation occurred.
-        let response: ModelResponse; if (verifierDraft !== undefined) await verifierDraft.discard("turn_abandoned", "unavailable");
+        let response: ModelResponse; const draftBefore = verifierDraft; if (verifierDraft !== undefined && cutBefore === undefined) await verifierDraft.discard("turn_abandoned", "unavailable");
         // Whether a completion contract could send this turn back: a continuation is left, and a tool
         // turn can follow (not the tool-free final turn, not the last turn, not an agent without tools).
         const completionMaySendBack =
@@ -5652,14 +5720,16 @@ export class OmegaRuntime {
             callCounts.modelCalls + (this.callControls.onModelCallLimit === "finish" ? 3 : 2) <= this.callControls.maxModelCalls);
         // The strict gate's send-backs, up to its `maxNudges`, under the same turn bounds; it replaces the bounded reminder when set.
         const deadlinePermitsPostStopCheck = pidBudgetController?.hasSufficientDeadlineForFinalVerification() !== false;
-        const verifyGateMaySendBack =
+        const verifyGateHasRoom =
           verifyGate !== undefined &&
-          verifyGateNeeded &&
           verifyGateNudges < verifyGateMaxNudges &&
           deadlinePermitsPostStopCheck &&
           !finalizationOnly && !finalizationPending && !finalizationAttempted &&
           tools.length > 0 &&
           (this.unboundedTurns || turn + 1 < this.maxTurns);
+        const verifyGateMaySendBack = verifyGateHasRoom && verifyGateNeeded;
+        // Something may be written while the model writes its answer: then the workspace is looked at once more at the end.
+        const verifyGateLooksAtEnd = verifyGateHasRoom && !verifyGateNeeded && verifyGateBeside;
         const contractRemainingWallMs = pidBudgetController?.remainingDeadlineMs();
         const contractVerifyMaySendBack =
           contractVerifier !== undefined &&
@@ -5782,14 +5852,14 @@ export class OmegaRuntime {
           !finalizationOnly && !finalizationPending && !finalizationAttempted &&
           (this.unboundedTurns || turn + 1 < this.maxTurns);
         // Output checks still hold; eligible read-only verifier opt-ins stream provisionally.
-        const verifierStreamsProvisionally = activeAdversarialVerify !== undefined && readOnlyVerificationStreamEnabled(options, executedCompletionToolEvidence);
-        const heldStream = options.onModelStreamEvent !== undefined &&
-          (!inputPublished || selectsToolOutput || (activeAdversarialVerify !== undefined && !verifierStreamsProvisionally) || runtimeHasOutputCheck(agent, this.guardrailChecks))
+        const verifierStreamsProvisionally = activeAdversarialVerify !== undefined && readOnlyVerificationStreamEnabled(options, executedCompletionToolEvidence); const beforeEnd = finalizationOnly || finalizationPending || finalizationAttempted || structuredTool !== undefined || tools.length === 0 || !(this.unboundedTurns || turn + 1 < this.maxTurns) || (this.callControls.maxModelCalls !== undefined && callCounts.modelCalls + 2 > this.callControls.maxModelCalls) ? undefined : beforeEndOf(this.hostMiddleware, middlewareContext(turn));
+        const holdsToEnd = selectsToolOutput || (activeAdversarialVerify !== undefined && !verifierStreamsProvisionally) || runtimeHasOutputCheck(agent, this.guardrailChecks);
+        const heldStream = options.onModelStreamEvent !== undefined && (!inputPublished || (beforeEnd !== undefined && (beforeEnd[HOLDS_ANSWER] === true || !isShownBeforeCheck(options))) || holdsToEnd)
           ? createRuntimeStreamHold(options.onModelStreamEvent, { ...context, turn, model: modelRequest.agent.model }, runSignal)
           : undefined;
-        const streamsProvisionally = heldStream === undefined && (continueOnOutputTruncation || failOnOutputTruncation || completionMaySendBack || verifyBeforeFinishMaySendBack || verifyGateMaySendBack || completionAuditMaySendBack || contractVerifyMaySendBack || pidFinalVerifyMaySendBack || preFinishCheckMaySendBack || actionFollowThroughMaySendBack || verifierStreamsProvisionally) && options.onModelStreamEvent !== undefined;
+        const streamsProvisionally = heldStream === undefined && (beforeEnd !== undefined || continueOnOutputTruncation || failOnOutputTruncation || completionMaySendBack || verifyBeforeFinishMaySendBack || verifyGateMaySendBack || verifyGateLooksAtEnd || completionAuditMaySendBack || contractVerifyMaySendBack || pidFinalVerifyMaySendBack || preFinishCheckMaySendBack || actionFollowThroughMaySendBack || verifierStreamsProvisionally) && options.onModelStreamEvent !== undefined;
         let provisionalStreamDelivered = false; const verifierDraftForTurn = verifierDraft = streamsProvisionally && verifierStreamsProvisionally ? createReadOnlyVerificationDraft(ownField(options, "onModelStreamEvent")!, { ...context, turn, model: modelRequest.agent.model }, runSignal, capturedResponseHandoffs) : undefined;
-        const onModelStreamEvent = verifierDraftForTurn?.capture ?? heldStream?.capture ?? (!streamsProvisionally
+        const turnStreamEvent = verifierDraftForTurn?.capture ?? heldStream?.capture ?? (!streamsProvisionally
           ? options.onModelStreamEvent
           : async (
               event: ModelStreamEvent,
@@ -5798,7 +5868,21 @@ export class OmegaRuntime {
               provisionalStreamDelivered = true;
               await options.onModelStreamEvent?.(event, { ...streamContext, provisional: true });
             });
-        const retractProvisionalStream = async (reason: string, verdict: string): Promise<void> => { if (verifierDraftForTurn !== undefined) { await verifierDraftForTurn.discard(reason, verdict); return; }
+        const cutStream = cutBefore === undefined || turnStreamEvent === undefined ? undefined : continueCutStream(cutBefore.response.content, outputByteLimit, turnStreamEvent, (next) => writtenAgain(next));
+        const onModelStreamEvent = cutStream?.capture ?? turnStreamEvent;
+        let reply: ModelResponse; // this turn's own reply, when `response` holds the joined answer
+        let emptyPart = false; // asked to go on, the model sent no text and no tool call
+        let joinedAnswer = false; // this turn's reply went on with the cut answer, so its stream includes the earlier parts
+        const mayAskForRest = (): boolean => !finalizationOnly && outputTruncationRecoveries < 2 &&
+          (this.unboundedTurns || turn + 1 < this.maxTurns) &&
+          (this.callControls.maxModelCalls === undefined || callCounts.modelCalls + 2 <= this.callControls.maxModelCalls);
+        const writtenAgain = (next: ModelResponse): boolean =>
+          (modelResponseOutputTruncation(next) === undefined || (answerIsJson(agent) && !mayAskForRest())) && startsJsonAgain(agent, cutBefore!.response, next);
+        const retractProvisionalStream = async (reason: string, verdict: string): Promise<void> => {
+          await retractTurnStream(reason, verdict);
+          if (joinedAnswer) for (const withdraw of cutBefore!.withdraw) await withdraw(reason, verdict);
+        };
+        const retractTurnStream = async (reason: string, verdict: string): Promise<void> => { if (verifierDraftForTurn !== undefined) { await verifierDraftForTurn.discard(reason, verdict); return; }
           if (heldStream !== undefined) {
             await heldStream.discard(reason, verdict);
             throwIfRuntimeAborted(runSignal);
@@ -5851,6 +5935,8 @@ export class OmegaRuntime {
                 ...context,
                 turn,
                 model: modelRequest.agent.model,
+                providerId: provider.id,
+                ...(provider.route !== undefined ? { route: provider.route } : {}),
                 ...(turnAppliedDefaults !== undefined ? { appliedDefaults: turnAppliedDefaults } : {})
               });
             }
@@ -5899,7 +5985,7 @@ export class OmegaRuntime {
           // A completed earlier turn must not veto the next turn's authoritative false response.
           const generateRefittable = async (request: ModelRequest, callProvider: ModelProvider = provider): Promise<ModelResponse> => {
             // Keep the latest wire offers separate from the run's history, including earlier refits.
-            availabilityOffered = new Set();
+            availabilityOffered = new Set(); sentMessages = request.messages;
             for (const { name } of request.tools) {
               if (!availabilityCandidates.has(name) || syntheticToolNames.has(name) || availabilityExempt.has(name)) continue;
               availabilityOffered.add(name);
@@ -6014,7 +6100,7 @@ export class OmegaRuntime {
               // cuts this turn's request to fit it, and the cut request is sent once more (through the beforeModel
               // middleware again, recorded as its own model.requested, and counted as a model call).
               // Degrade, don't fail: a provider (or a gateway before it) that refuses the request with a content 4xx
-              // (400, 402, 413, 415) while it carried image, audio, video or file blocks inside tool results. The turn is
+              // (400, 402, 413, 415, 422), or with a 404, 500 or 501 that says that images are not taken, while it carried image, audio, video or file blocks inside tool results. The turn is
               // sent once more the same way, with each such block replaced by a text note, and the transcript keeps the
               // note so later turns do not send the media again. This is a different request after a definitive refusal,
               // not a resend of the same bytes, so it lives here and not in model-retry's transport replay. The second
@@ -6033,7 +6119,7 @@ export class OmegaRuntime {
                 providerId: provider.id,
                 limits: provider.limits,
                 messages: builtTurnMessages,
-                tools,
+                tools: toolsSentBy(provider, { agent, messages: builtTurnMessages, tools }),
                 run: contextOverflowRun, ...(requestBodyLimit !== undefined ? { limitBytes: requestBodyLimit } : {})
               });
               // A context-overflow refusal the guard could not refit falls through to here, and degrades when it carried media.
@@ -6046,7 +6132,7 @@ export class OmegaRuntime {
               if (mediaBlocks > 0) {
                 try { mediaStatus = modelErrorHttpStatus(error); } catch { mediaStatus = undefined; }
               }
-              const mediaReplaced = isToolResultMediaRefusalStatus(mediaStatus) ? mediaBlocks : 0;
+              const mediaReplaced = refusesToolResultMedia(mediaStatus, error) ? mediaBlocks : 0;
               if (refit?.trim === undefined && mediaReplaced === 0) throw contextOverflowGuard.requestTooLarge(error) ?? error;
               if (verifierDraftForTurn !== undefined) await verifierDraftForTurn.restart();
               const providerError = error instanceof Error ? error.message : String(error);
@@ -6093,13 +6179,20 @@ export class OmegaRuntime {
             });
           streamCollected = true;
           if (verifierDraftForTurn !== undefined) verifierDraftForTurn.snapshot(response); foldReportedUsage(response.usage);
-          contextOverflowGuard.observeUsage(response.usage?.inputTokens);
+          contextOverflowGuard.observeUsage(requestInputTokens(response)); toolChoiceNotMet ??= ownField(response.metadata ?? {}, "toolChoiceNotMet");
           lastTurnOutputTokens = (response.usage?.outputTokens ?? 0) + (response.usage?.reasoningTokens ?? 0);
           lastTurnReasoningTokens = response.usage?.reasoningTokens;
           // Usage is internal; the response hook can publish content or tool arguments externally.
           if (parallelInputGuard !== undefined) await awaitParallelInputGuard();
           if (options.onModelResponse !== undefined) {
-            await options.onModelResponse(response, { ...context, turn, model: modelRequest.agent.model, ...(turnAppliedDefaults !== undefined ? { appliedDefaults: turnAppliedDefaults } : {}) });
+            await options.onModelResponse(response, {
+              ...context,
+              turn,
+              model: modelRequest.agent.model,
+              providerId: provider.id,
+              ...(provider.route !== undefined ? { route: provider.route } : {}),
+              ...(turnAppliedDefaults !== undefined ? { appliedDefaults: turnAppliedDefaults } : {})
+            });
           }
           // Account a response that completed concurrently with cancellation before honoring the abort.
           throwIfRuntimeAborted(runSignal);
@@ -6161,7 +6254,7 @@ export class OmegaRuntime {
           if (middlewareJump?.jumpTo === "end" && middlewareJump.output !== undefined) response = { ...response, content: middlewareJump.output };
         }
         // A middleware replacement (or jump output) is answer text too: it is held to the same limit.
-        if (outputByteLimit !== undefined && afterModel !== undefined) response = capModelResponse(middlewareJump?.output !== undefined ? withoutOutputByteCut(response) : response, outputByteLimit);
+        if (outputByteLimit !== undefined && afterModel !== undefined) response = capModelResponse(middlewareJump?.output !== undefined ? withoutOutputByteCut(response) : response, middlewareJump?.output !== undefined ? outputByteLimit : turnByteLimit!);
         repairInvalidHandoffResponse(agent, response, capturedResponseHandoffs);
         if (verifierDraftForTurn !== undefined) await verifierDraftForTurn.reconcile(response); // Settle before ANY tool/finalization exit.
         // The provider's own cap marker, recorded on the turn. A byte cut also ends the answer, but it never asks for another model call.
@@ -6178,6 +6271,29 @@ export class OmegaRuntime {
         // An accepted structured answer replaced the text that was cut: structured output is never cut.
         if (response.content !== contentBeforeStructured) response = withoutOutputByteCut(response);
         if (sourceTimestamps && response.content !== beforeStructuredContent) finalResponseProducedAtMs = Date.now();
+        // This reply goes on with a cut answer: from here on `response` holds all of it, and the transcript gets it as one message.
+        // A tool call, a handoff or a middleware's own answer is another step: the parts stay as ordinary text before it.
+        reply = response;
+        const replyTruncation = turnProviderTruncation;
+        if (cutBefore !== undefined) {
+          cutAnswer = undefined;
+          if (middlewareJump?.output === undefined && response.content === contentBeforeStructured &&
+            !responseToolCalls(response, capturedResponseHandoffs)?.length && responseHandoff(response, capturedResponseHandoffs) === undefined) {
+            removeMessages(messages, cutBefore.messages);
+            joinedAnswer = true;
+            emptyPart = response.decline === undefined && !modelResponseHasUserVisibleContent(response, capturedResponseHandoffs);
+            if (emptyPart) {
+              response = { ...cutBefore.response, content: joinCutAnswer(cutBefore.response, response, undefined).content, ...(response.usage !== undefined ? { usage: response.usage } : {}) };
+              turnProviderTruncation = cutBefore.truncation;
+            } else if (writtenAgain(response)) {
+              for (const withdraw of cutBefore.withdraw) await withdraw("output_truncation", "replaced");
+              joinedAnswer = false;
+            } else {
+              response = carryResponseHandoff(response, joinCutAnswer(cutBefore.response, response, outputByteLimit), capturedResponseHandoffs);
+            }
+            if (joinedAnswer) verifierDraftForTurn?.join(response, draftBefore);
+          }
+        }
         // A capped text draft awaiting recovery belongs to this turn, not to a later
         // budget exit (including a refused context refit where no new response exists).
         finalResponse = continueOnOutputTruncation && turnOutputTruncation !== undefined
@@ -6192,20 +6308,20 @@ export class OmegaRuntime {
             withTraceEventDetail(traceEvent(traceId, runId, "model.responded", {
               turn,
               ...(streamTiming.firstChunkMs !== undefined ? { timeToFirstChunkMs: streamTiming.firstChunkMs } : {}),
-              hasToolCalls: Boolean(responseToolCalls(response, capturedResponseHandoffs)?.length),
-              hasHandoff: Boolean(responseHandoff(response, capturedResponseHandoffs)),
-              ...turnTruncationFields(response, turnProviderTruncation), ...byteCutTraceFields(response),
+              hasToolCalls: Boolean(responseToolCalls(reply, capturedResponseHandoffs)?.length),
+              hasHandoff: Boolean(responseHandoff(reply, capturedResponseHandoffs)),
+              ...turnTruncationFields(reply, replyTruncation), ...byteCutTraceFields(reply),
               ...(afterModel !== undefined && afterModel.editedBy.length > 0 ? { editedBy: [...afterModel.editedBy] } : {}),
-              ...(response.decline !== undefined ? { decline: declineTraceData(response.decline) } : {}),
-              ...(typeof response.metadata?.fallbackFrom === "string" ? { fallbackFrom: response.metadata.fallbackFrom } : {}),
-              ...(typeof response.metadata?.fallbackTo === "string" ? { fallbackTo: response.metadata.fallbackTo } : {}),
-              ...modelResponseRouteEvidence(response),
-              ...modelResponseTelemetry(provider, response)
+              ...(reply.decline !== undefined ? { decline: declineTraceData(reply.decline) } : {}),
+              ...(typeof reply.metadata?.fallbackFrom === "string" ? { fallbackFrom: reply.metadata.fallbackFrom } : {}),
+              ...(typeof reply.metadata?.fallbackTo === "string" ? { fallbackTo: reply.metadata.fallbackTo } : {}),
+              ...modelResponseRouteEvidence(reply),
+              ...modelResponseTelemetry(provider, reply)
             }), () => ({
               response: {
-                content: response.content,
-                ...(response.reasoning !== undefined && response.reasoning.length > 0 ? { reasoning: response.reasoning } : {}),
-                ...(responseToolCalls(response, capturedResponseHandoffs) !== undefined ? { toolCalls: traceToolCalls(this.hostMiddleware, responseToolCalls(response, capturedResponseHandoffs)!) } : {})
+                content: reply.content,
+                ...(reply.reasoning !== undefined && reply.reasoning.length > 0 ? { reasoning: reply.reasoning } : {}),
+                ...(responseToolCalls(reply, capturedResponseHandoffs) !== undefined ? { toolCalls: traceToolCalls(this.hostMiddleware, responseToolCalls(reply, capturedResponseHandoffs)!) } : {})
               }
             }))
           );
@@ -6229,6 +6345,13 @@ export class OmegaRuntime {
             await recordModelCallLimit(turn);
             // The retained answer's turn was checkpointed before output guardrails ran; publish its guarded transcript.
             if (finalResponse !== undefined) modelCallLimitCheckpointTurn = finalResponseTurn;
+            break;
+          }
+          if (error instanceof OmegaSpendBudgetExceededError && cutAnswer !== undefined) {
+            // The cost limit refused or ended the next part: the answer so far is delivered, marked as cut.
+            const joined = joinCutAnswer(cutAnswer.response, { ...cutAnswer.response, content: cutStream?.text() ?? "", citations: [] }, undefined);
+            finalResponse = joined;
+            cutAnswer = { ...cutAnswer, response: joined };
             break;
           }
           // Collection failures already have a terminal event. Successful collection can still
@@ -6280,7 +6403,7 @@ export class OmegaRuntime {
               ? "not run: middleware ended the run (middleware_end)"
               : "not run: the run reached maxModelCalls (model_call_limit)";
             const result: ToolResult = {
-              id: call.id, name: call.name, ok: false, content: null, error,
+              id: call.id, name: call.name, ok: false, effect: "confirmed_no_effect", content: null, error,
               metadata: { runtimeNotRun: notRun }
             };
             toolResults.push(result);
@@ -6320,7 +6443,7 @@ export class OmegaRuntime {
         const hasFinalizationRetryTurn = (!(finalizationOnly && turn < this.maxTurns && (retryingCappedFinalization || (continueOnOutputTruncation && turnOutputTruncation !== undefined))) || turn + 1 < this.maxTurns) &&
           (!actionFollowThroughRoomFinalization || actionFollowThroughHasAnswerRoom(turn));
         if (finalizationOnly && responseToolCalls(response, capturedResponseHandoffs)?.length && response.decline === undefined) {
-          if (!hasFinalizationRetryTurn || (finalizationToolCallRetryAttempted && !structuredTool?.error)) {
+          if (!hasFinalizationRetryTurn || (finalizationToolCallRetryAttempted && !structuredTool?.error)) { if (hostStop !== undefined) { finalResponse = { content: "" }; hasNoLastAnswer = true; break; } // what stands beside one more call is said on the way, no answer
             const err = new OmegaFinalResponseRequiredError(
               continueOnOutputTruncation && turnOutputTruncation !== undefined ? "output_truncated" : "tool_call_during_finalization",
               turn,
@@ -6352,7 +6475,7 @@ export class OmegaRuntime {
             const result: ToolResult = {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: "confirmed_no_effect",
               content: null,
               error,
               metadata: { runtimeFinalizationToolCallDenied: true },
@@ -6424,8 +6547,10 @@ export class OmegaRuntime {
           // continuation is a tool-free final turn, so no write runs that the run could not answer.
           else if (actionFollowThroughContinuations > 0 && !actionFollowThroughWritePlanned &&
             !((this.unboundedTurns || turn + 2 < this.maxTurns) && actionFollowThroughHasCallRoom(turn))) finalizationPending = actionFollowThroughRoomFinalization = true;
-          appendAssistantMessage({ role: "assistant", content: response.content, metadata: { omegaPausedTurn: pausedTurn, ...providerTurnMetadata(response).metadata } });
-          await onTurnCommitted?.(
+          if (joinedAnswer) messages.push(...cutBefore!.messages);
+          appendAssistantMessage({ role: "assistant", content: reply.content, metadata: { omegaPausedTurn: pausedTurn, ...providerTurnMetadata(reply).metadata } });
+          if (joinedAnswer) cutAnswer = { ...cutBefore!, response, messages: [...cutBefore!.messages, ...messages.slice(-1)] };
+          else await onTurnCommitted?.(
             { index: turn, messages: [...messages], receiptCarry: receiptCarry.snapshot() },
             context
           );
@@ -6439,7 +6564,7 @@ export class OmegaRuntime {
         // calls are counted; a cut turn is counted and admitted below like any plan, then asks the model again.
         const providerNotRunTurn = notRunToolTurn(response);
         const notRunTurn = providerNotRunTurn ?? notRunHandoffRepair(response, capturedResponseHandoffs);
-        const declinedToolTurn = notRunTurn?.reason === "provider_declined";
+        const declinedToolTurn = notRunTurn?.reason === "provider_declined"; cutToolTurns = notRunTurn?.reason === "output_limit_stop" ? cutToolTurns + 1 : turnOutputTruncation !== undefined ? cutToolTurns : 0; if (notRunTurn?.reason === "output_limit_stop") cutWithoutStep = cutAgainWithoutStep(cutWithoutStep, toolGuidance.stepsForward, turn);
         const recordNotRunToolCalls = async (calls: readonly ToolCall[], notRun: NotRunToolTurn): Promise<void> => {
           const injectedMessages: Message[] = [];
           for (const call of calls) {
@@ -6449,7 +6574,7 @@ export class OmegaRuntime {
             await this.trace.record(traceEvent(traceId, runId, "tool.finished", { name: call.name, callId: call.id, ok: false, ...notRun.marker }));
             const hookOutput = await options.onToolResult?.(result, { ...context, turn, call });
             const directive = isRuntimeToolResultDirective(hookOutput) ? hookOutput : undefined;
-            if (directive?.action === "finalize" && !finalizationAttempted) finalizationPending = true;
+            if (directive?.action === "finalize" && !finalizationAttempted) { finalizationPending = true; hostStop ??= saysNoProgress(directive); }
             const injected = directive !== undefined ? directive.messages : hookOutput;
             if (injected !== undefined) injectedMessages.push(...(Array.isArray(injected) ? injected : [injected as Message]));
           }
@@ -6509,13 +6634,17 @@ export class OmegaRuntime {
           // decline check MUST run before the empty-content guard below, or that branch would loop this
           // turn into finalization/`OmegaFinalResponseRequiredError` instead of ever reaching here.
           // An explicitly selected empty string is a tool answer, not a silent provider turn.
-          if (!fromTool && response.decline === undefined && !modelResponseHasUserVisibleContent(response, capturedResponseHandoffs)) {
+          if (!fromTool && response.decline === undefined && (emptyPart || !modelResponseHasUserVisibleContent(response, capturedResponseHandoffs))) {
             // Thinking and nothing else: ask again with a short nudge, as Bedrock does, before the finalization
             // retry below. It is a turn like any other, so the call limit and the spend budget count it.
             // Only when a turn, a model call and spend are all left for it: otherwise the run does what it did
             // before the re-ask existed (the finalization retry below), and no worse. The re-ask adds no turn.
-            const responseTruncated = modelResponseOutputTruncation(response) !== undefined;
-            if (!finalizationOnly && (isThinkingOnlyResponse(response) || responseTruncated) && thinkingOnlyReasks < THINKING_ONLY_ATTEMPTS - 1
+            const responseTruncated = modelResponseOutputTruncation(reply) !== undefined;
+            // The next call goes on with the same cut answer. With no model call or no byte left, the text so far is delivered.
+            const keepCutAnswer = (): void => { if (emptyPart) { cutAnswer = { ...cutBefore!, response }; messages.push(...cutBefore!.messages); } };
+            const mayAskAgain = !emptyPart || ((outputByteLimit === undefined || answerTextBytes(response.content) < outputByteLimit) &&
+              (this.callControls.maxModelCalls === undefined || callCounts.modelCalls < this.callControls.maxModelCalls));
+            if (mayAskAgain && !finalizationOnly && (isThinkingOnlyResponse(reply) || responseTruncated) && thinkingOnlyReasks < THINKING_ONLY_ATTEMPTS - 1
               // A first re-ask needs a turn after it; a second also needs the finalization turn that follows a run of
               // thinking-only replies, so a run of them ends inside its turn cap (tool-contract replay R5).
               && (this.unboundedTurns || turn + 1 + (thinkingOnlyReasks > 0 ? 1 : 0) < this.maxTurns)
@@ -6536,10 +6665,12 @@ export class OmegaRuntime {
               });
               thinkingOnlyReasks += 1;
               thinkingOnlyReaskWasTruncated = responseTruncated;
+              keepCutAnswer();
               thinkingOnlyReaskPending = true;
               return false;
             }
-            if (!finalizationOnly && !finalizationAttempted) {
+            if (mayAskAgain && !finalizationOnly && !finalizationAttempted) {
+              keepCutAnswer();
               finalizationPending = true;
               // The retry is the ONLY remaining chance to produce the answer, so it must not have to
               // share its output allowance with native reasoning. A reasoning model that spent this
@@ -6556,7 +6687,7 @@ export class OmegaRuntime {
             // the same situation as a provider that emits the call instead of swallowing it, so it gets the
             // same recovery: say the call was denied and give one more no-tool turn. Bounded by the SAME
             // one-retry budget, so a provider that keeps rejecting cannot loop the run.
-            if (finalizationOnly && hasFinalizationRetryTurn && modelResponseRejectedToolCall(response) && !finalizationToolCallRetryAttempted) {
+            if (mayAskAgain && finalizationOnly && hasFinalizationRetryTurn && modelResponseRejectedToolCall(reply) && !finalizationToolCallRetryAttempted) {
               finalizationToolCallRetryAttempted = true;
               // This retry is the run's LAST chance to write an answer, exactly like the empty-content one
               // above, so it must not have to share its output allowance with native reasoning either.
@@ -6564,55 +6695,53 @@ export class OmegaRuntime {
               // again here or the retry silently thinks at the route's default budget — the measured cause
               // of arriving in this branch at all on a route whose per-call allowance is small.
               finalizationSuppressThinking = true;
-              messages.push({
+              keepCutAnswer(); // asked for its rest again, in a transcript that is not committed before the answer is whole
+              if (!emptyPart) messages.push({
                 role: "system",
                 content:
                   "Tool call rejected: final-response turns do not execute tools, and the provider returned " +
-                  "nothing. Ignore any earlier instruction to call a tool first. Write the final answer now, " +
+                  "nothing. Do not call a tool first, even if an earlier instruction says to. Write the final answer now, " +
                   "as plain text, from the evidence already in this conversation."
               });
-              await onTurnCommitted?.(
+              if (!emptyPart) await onTurnCommitted?.(
             { index: turn, messages: [...messages], receiptCarry: receiptCarry.snapshot() },
             context
           );
               await this.trace.record(traceEvent(traceId, runId, "model.finalization_tool_call.rejected", {
                 turn,
-                providerFinishReason: modelResponseFinishReason(response) ?? null,
+                providerFinishReason: modelResponseFinishReason(reply) ?? null,
                 retry: 1
               }));
               finalizationPending = true;
               return false;
             }
-            throw new OmegaFinalResponseRequiredError("empty_response", turn, modelResponseFinishReason(response));
+            // With nothing to go on with, the answer so far is delivered, marked as cut.
+            if (!emptyPart) { if (hostStop === undefined) throw new OmegaFinalResponseRequiredError("empty_response", turn, modelResponseFinishReason(response)); finalResponse = response; hasNoLastAnswer = true; return true; } // stopped for no progress: it says why, also without a last answer
           }
           // Output-limit truncation continuation: when the provider stops at max_tokens/length with no
           // tool calls on a tool-enabled turn, the response was cut off mid-thought/mid-answer rather
-          // than intentionally concluding. Recover gracefully with all tools preserved, unless a byte
-          // cap ended the answer or the remaining hard spend budget cannot admit another call.
+          // than intentionally concluding. Ask the model to go on with all tools preserved, and join the parts
+          // (cut-answer.ts), unless a byte cap ended the answer or the remaining hard spend budget cannot admit another call.
           if (
             !fromTool &&
-            !finalizationOnly &&
             tools.length > 0 &&
-            turnOutputTruncation !== undefined &&
-            outputTruncationRecoveries < 2 &&
+            !emptyPart && turnOutputTruncation !== undefined &&
+            mayAskForRest() &&
+            (outputByteLimit === undefined || answerTextBytes(response.content) < outputByteLimit) &&
             runSignal?.aborted !== true &&
             deadlineRun?.endsRun() !== true &&
             response.decline === undefined &&
-            responseHandoff(response, capturedResponseHandoffs) === undefined &&
-            (this.unboundedTurns || turn + 1 < this.maxTurns) &&
-            (this.callControls.maxModelCalls === undefined || callCounts.modelCalls + 2 <= this.callControls.maxModelCalls)
+            responseHandoff(response, capturedResponseHandoffs) === undefined
           ) {
             const recoveryAssistantMessage: Message = {
               role: "assistant",
-              content: response.content,
-              ...providerTurnMetadata(response)
+              content: reply.content,
+              ...providerTurnMetadata(reply)
             };
             const recoveryUserMessage: Message = {
               role: "user",
               metadata: { runtimeContinuation: "output_truncation_recovery" },
-              content:
-                "Your previous response hit the output token limit before finishing. " +
-                "Keep reasoning concise and immediately execute the next concrete tool call, or provide a brief final summary if all requirements are already verified."
+              content: CUT_ANSWER_QUESTION
             };
             if (continuationSpendAdmits(sentModelRequest, [recoveryAssistantMessage, recoveryUserMessage])) {
               pidBudgetController?.observeTurn({
@@ -6625,13 +6754,23 @@ export class OmegaRuntime {
               });
               outputTruncationRecoveries += 1;
               outputTruncationRecoveryPending = true;
-              await retractProvisionalStream("output_truncation", "truncated");
+              // Text that streamed stays. Text held only for the input check goes out now; text held to the end goes out with the rest.
+              if (heldStream !== undefined && !holdsToEnd) await heldStream.release(reply);
+              if (joinedAnswer) messages.push(...cutBefore!.messages);
               appendAssistantMessage(recoveryAssistantMessage);
-              messages.push(recoveryUserMessage);
-              await onTurnCommitted?.(
-                { index: turn, messages: [...messages], receiptCarry: receiptCarry.snapshot() },
-                context
-              );
+              const goOn = wordsAfterCut(options); // asked once the surface has heard of the cut
+              messages.push(goOn === undefined ? recoveryUserMessage
+                : { ...recoveryUserMessage, metadata: { ...recoveryUserMessage.metadata, [CUT_TEXT_STAYS]: true }, content: goOn });
+              cutAnswer = {
+                response, truncation: turnOutputTruncation,
+                messages: [...(joinedAnswer ? cutBefore!.messages : []), ...messages.slice(-2)],
+                withdraw: [...(joinedAnswer ? cutBefore!.withdraw : []), async (reason, verdict) => {
+                  if (verifierDraftForTurn !== undefined) await verifierDraftForTurn.discard(reason, verdict);
+                  else if (!(heldStream !== undefined && holdsToEnd)) await options.onModelStreamEvent?.(
+                    { kind: "model.stream.retracted", metadata: { turn, reason, verdict } }, { ...context, turn, model: modelRequest.agent.model });
+                }]
+              };
+              // Not committed: a committed transcript only grows, and these messages become one when the answer is whole.
               return false;
             }
           }
@@ -6704,14 +6843,15 @@ export class OmegaRuntime {
           if (verifyGate !== undefined && !fromTool && response.decline === undefined && responseHandoff(response, capturedResponseHandoffs) === undefined) {
             verifyGateEvaluations += 1;
             if (verifyGateFallbackNow()) verifyGateFallbackUsed = true;
-            if (verifyGateMaySendBack) {
+            if (verifyGateLooksAtEnd) await lookAgain();
+            if (verifyGateMaySendBack || (verifyGateLooksAtEnd && verifyGateNeeded)) {
               verifyGateNudges += 1;
               preFinishCheckTriggered = true;
               pidBudgetController?.markFinalVerificationCompleted();
               await retractProvisionalStream("verify_before_finish", "unverified");
               await this.trace.record(traceEvent(traceId, runId, "model.verify_before_finish.continued", { turn, count: verifyGateNudges }));
               appendAssistantMessage({ role: "assistant", content: response.content, ...providerTurnMetadata(response) });
-              messages.push({ role: "user", metadata: { runtimeContinuation: "verify_before_finish" }, content: VERIFY_GATE_NUDGE_TEXT });
+              messages.push({ role: "user", metadata: { runtimeContinuation: "verify_before_finish" }, content: verifyGateNudgeText(verifyGate) });
               await onTurnCommitted?.(
                 { index: turn, messages: [...messages], receiptCarry: receiptCarry.snapshot() },
                 context
@@ -6767,7 +6907,7 @@ export class OmegaRuntime {
               ? Math.min(rawTimeoutMs, Math.max(10_000, Math.floor(liveContractRemainingWallMs * 0.45)))
               : rawTimeoutMs;
             const contractOutcome = await runExecutableContractVerification({
-              specification: conversationAnchorGoal(messages) ?? semanticGoal,
+              specification: conversationGoal(messages) ?? semanticGoal,
               claimedSummary,
               ...(epistemicLedger !== undefined ? { modifiedFiles: epistemicLedger.snapshot().modifiedFiles } : {}),
               provider: contractVerifier.provider,
@@ -6932,7 +7072,7 @@ export class OmegaRuntime {
             );
             return false;
           }
-          const adversarialVerifyMayContinueNow = adversarialVerifyTurnMayContinue &&
+          if (beforeEnd !== undefined && !fromTool && response.decline === undefined && responseHandoff(response, capturedResponseHandoffs) === undefined && runSignal?.aborted !== true && deadlineRun?.endsRun() !== true) { const seen = await beforeEnd(runSignal, streamsProvisionally); throwIfRuntimeAborted(runSignal); if (seen !== undefined) { await retractProvisionalStream("pre_finish_verify", "unverified"); await this.trace.record(traceEvent(traceId, runId, "model.pre_finish_verify.continued", { turn, source: "before_end" })); appendAssistantMessage({ role: "assistant", content: response.content, ...providerTurnMetadata(response) }); messages.push({ role: "user", metadata: { runtimeContinuation: "pre_finish_verify" }, content: seen }); await onTurnCommitted?.({ index: turn, messages: [...messages], receiptCarry: receiptCarry.snapshot() }, context); return false; } } const adversarialVerifyMayContinueNow = adversarialVerifyTurnMayContinue &&
             runSignal?.aborted !== true &&
             (this.callControls.maxModelCalls === undefined ||
               callCounts.modelCalls + (this.callControls.onModelCallLimit === "finish" ? 2 : 1) <= this.callControls.maxModelCalls);
@@ -6990,7 +7130,7 @@ export class OmegaRuntime {
                   ? {}
                   : {
                       episode: {
-                        content: `Turn ${turn} (terminal): ${terminalContent}`,
+                        content: answerEpisode(turn, terminalContent),
                         importance: 0.3,
                         metadata: { turn, toolCalls: 0, anyToolFailed: false }
                       }
@@ -7142,12 +7282,12 @@ export class OmegaRuntime {
         }
         // A turn cut at its output limit was counted and admitted above, so `toolCallLimits`, `maxToolCalls`
         // and a shared `toolCallBudget` bound it as they bound any plan. None of its calls runs: each is
-        // recorded as not run, and the model is asked again.
+        // recorded as not run, and the model is asked again, until it was cut MAX_CUT_TOOL_TURNS times in a row.
         if (notRunTurn !== undefined) {
           if (options.onSelectedToolPlan !== undefined) await options.onSelectedToolPlan(createRuntimeSelectedToolPlan(messages, undefined, resumedToolTurn !== undefined ? "restored" : "fresh")); await recordNotRunToolCalls(responseToolCalls(response, capturedResponseHandoffs)!, notRunTurn);
           await onTurnCommitted?.({ index: turn, messages: [...messages], receiptCarry: receiptCarry.snapshot() }, context);
           if (!this.unboundedTurns && !finalizationAttempted && turn + 1 >= this.maxTurns) finalizeAtTurnLimit(turn);
-          continue;
+          if ((cutToolTurns >= MAX_CUT_TOOL_TURNS || cutTooOften(cutWithoutStep, turn)) && !finalizationPending && !finalizationAttempted) throw new OmegaOutputLimitRepeatedError(turn, cutToolTurns >= MAX_CUT_TOOL_TURNS ? MAX_CUT_TOOL_TURNS : MAX_CUT_WITHOUT_STEP); continue;
         }
         let requestedHandoff: HandoffRequest | undefined;
         // Allocate by plan index, preserving the pre-turn counts for an approval checkpoint.
@@ -7163,7 +7303,7 @@ export class OmegaRuntime {
         // observable behavior is byte-identical to the original sequential loop.
         // The calls a `beforeTool` middleware edited, by plan index, so completion evidence pairs each
         // result with the arguments that actually ran.
-        const editedCalls: (ToolCall | undefined)[] = [];
+        const editedCalls: (ToolCall | undefined)[] = [], ranCalls: (ToolCall | undefined)[] = [], personAnswered = new Set<number>(); // ranCalls: a call an approver changed, its arguments screened, for the managed loop's record; personAnswered: a reviewer answered it, by plan index
         // Completion audit: the plan indexes of second and later mutating calls in this turn
         // (disabled in headless autonomous mode so frontier models can batch parallel mutations).
         const auditDeferred = shouldDeferParallelMutations({
@@ -7172,8 +7312,8 @@ export class OmegaRuntime {
         })
           ? oneActionDeferrals(responseToolCalls(response, capturedResponseHandoffs)!, auditIsMutating) : new Set<number>();
         const toolResponseProducedAtMs = sourceTimestamps ? new WeakMap<ToolResult, number>() : undefined;
-        let raisedToolFailure: { readonly error: unknown } | undefined; const toolTurnTranscript = runTranscriptSnapshot(messages);
-        const processCall = async (plannedCall: ToolCall, callIndex: number): Promise<ToolCallOutcome> => {
+        let raisedToolFailure: { readonly error: unknown } | undefined; const toolTurnTranscript = runTranscriptSnapshot(messages); const resumedTurn = resumedToolTurn === undefined ? undefined : ownField(options, "pendingToolTurn"), savedCalls = earlierTurnCalls(resumedTurn, responseToolCalls(response, capturedResponseHandoffs)!, (call) => this.toolApprovalPolicy(this.tools.get(call.name), call) !== undefined || this.runInjectionEscalation(context, this.tools.get(call.name)) !== undefined, (call) => activeJournal === undefined && isHelperTool(this.tools.get(call.name)), (call, wait) => wait.argumentsDigest === suspendedArgumentsDigest(wait.changedArguments ?? call.arguments)), earlierCalls = savedCalls === undefined || activeJournal === undefined || journalTurn === undefined ? savedCalls : await journaledTurnCalls({ calls: savedCalls, resumedTurn, identities: journalTurn.identities, earlier: messages.flatMap(({ toolCalls }) => toolCalls ?? []), store: activeJournal.store as OmegaDurableTaskJournalStore, taskId: activeJournal.runId, epochId: journalEpochFor(activeJournal) }), pendingTurnHook = ownField(options, "onToolApprovalPending"), turnCallLog = pendingTurnHook == null ? undefined : new TurnCallLog(earlierCalls, { hook: pendingTurnHook, namesSession: ownField(journalTenancy, "sessionId") !== undefined }); const uneditedCalls = new Set<number>(); // calls that run beside others under `approvalRequired` because every host hook declared it leaves them alone (`editsArguments`)
+        const processCall = async (plannedCall: ToolCall, callIndex: number): Promise<ToolCallOutcome> => { const noted = turnCallLog?.noted(callIndex), guardTool: typeof guardRunTool = (stage, value, call) => guardRunTool(stage, value, call, noted); // noted: what this call adds to the run's output, for a helper that waits
           actionFollowThroughToolCalled = true;
           if (actionFollowThroughProposes?.(plannedCall.name, actionFollowThroughCandidates) === true && toolIsMutating(this.tools.get(plannedCall.name))) {
             actionFollowThroughActionCalled = true;
@@ -7224,7 +7364,7 @@ export class OmegaRuntime {
             const blocked: ToolResult = {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: "confirmed_no_effect",
               content: null,
               error: reason,
               metadata: {
@@ -7288,7 +7428,7 @@ export class OmegaRuntime {
             const blocked: ToolResult = {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: "confirmed_no_effect",
               content: { error: "runtime tool allowlist denied", reason },
               error: reason,
               metadata: { runtimeToolDenied: true }
@@ -7298,7 +7438,8 @@ export class OmegaRuntime {
                 name: call.name,
                 callId: call.id,
                 ok: false,
-                runtimeToolDenied: true
+                runtimeToolDenied: true,
+                error: toolErrorForTrace(reason)!
               })
             );
             return {
@@ -7328,7 +7469,7 @@ export class OmegaRuntime {
               },
               toolResult: {
                 id: call.id, name: call.name, ok: !deferral, content: { note: text },
-                ...(deferral ? { error: text, metadata: { runtimeCompletionAuditDeferred: true } } : {})
+                ...(deferral ? { error: text, effect: "confirmed_no_effect", metadata: { runtimeCompletionAuditDeferred: true } } : {})
               }
             };
           }
@@ -7368,7 +7509,7 @@ export class OmegaRuntime {
               name: call.name,
               ok: payload["ok"] === true,
               content: payload as JsonValue,
-              ...(payload["ok"] === true ? {} : { error: String(payload["error"] ?? "goal-stack operation failed") })
+              ...(payload["ok"] === true ? {} : { error: String(payload["error"] ?? "goal-stack operation failed"), effect: "confirmed_no_effect" })
             };
             return {
               message: {
@@ -7401,7 +7542,7 @@ export class OmegaRuntime {
               name: call.name,
               ok: expanded.ok,
               content: expanded.ok ? expanded.content : expanded as unknown as JsonValue,
-              ...(!expanded.ok ? { error: expanded.error } : {})
+              ...(!expanded.ok ? { error: expanded.error, effect: "confirmed_no_effect" } : {})
             };
             return {
               message: {
@@ -7448,7 +7589,7 @@ export class OmegaRuntime {
                 name: call.name,
                 ok: handoff !== undefined,
                 content: payload,
-                ...(!handoff ? { error: payload.error } : {})
+                ...(!handoff ? { error: payload.error, effect: "confirmed_no_effect" } : {})
               },
               ...(handoff ? { handoff } : {})
             };
@@ -7461,7 +7602,7 @@ export class OmegaRuntime {
             const blocked: ToolResult = {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: "confirmed_no_effect",
               content: { error: "runtime tool allowlist denied", reason },
               error: reason,
               metadata: { runtimeToolDenied: true }
@@ -7471,7 +7612,8 @@ export class OmegaRuntime {
                 name: call.name,
                 callId: call.id,
                 ok: false,
-                runtimeToolDenied: true
+                runtimeToolDenied: true,
+                error: toolErrorForTrace(reason)!
               })
             );
             return {
@@ -7495,7 +7637,7 @@ export class OmegaRuntime {
             return {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: "confirmed_no_effect",
               content: { error: "provider tool-result media denied", reason },
               error: reason,
               metadata: { providerToolResultMediaDenied: true }
@@ -7534,7 +7676,7 @@ export class OmegaRuntime {
           let beforeToolSuppliedResult: ToolResult | undefined;
           let beforeToolSuppliedBy: string | undefined;
           if (hasBeforeToolMiddleware) {
-            const applied = await applyBeforeToolMiddleware(this.callControls.middleware, { ...call }, middlewareContext(turn));
+            const applied = await (uneditedCalls.has(callIndex) ? applyUneditedBeforeToolMiddleware : applyBeforeToolMiddleware)(this.callControls.middleware, { ...call }, middlewareContext(turn));
             call = { ...call, arguments: applied.value.arguments };
             argumentsEditedBy = applied.editedBy;
             if (argumentsEditedBy.length > 0) editedCalls[callIndex] = call;
@@ -7555,6 +7697,9 @@ export class OmegaRuntime {
           // appear to have started when no tool body can execute. Arguments the provider could not
           // parse are refused first, with the real reason, so the model re-sends them instead of
           // reading a schema error about fields it did send.
+          const fileWriteChunkGuidance = call.name === "file_write"
+            ? ` For a large text write, split the content into smaller file_write calls: send the first without mode (or with mode "overwrite"), then send each later chunk with mode "append".`
+            : "";
           const preflightFailure: ToolResult | undefined = toolLimitRefusal
             ? { id: call.id, name: call.name, ok: false, content: null, error: toolLimitMessage ?? "Tool call limit reached; this call was not run." }
             : call.argumentsError !== undefined
@@ -7563,20 +7708,27 @@ export class OmegaRuntime {
                 name: call.name,
                 ok: false,
                 content: null,
-                error: `Invalid input for ${call.name}: ${call.argumentsError}. Re-send the call with its arguments as one JSON object.`
+                error: `Invalid input for ${call.name}: ${call.argumentsError}. Re-send the call with its arguments as one JSON object.${fileWriteChunkGuidance}`
               }
             : this.tools.validateExecution(
                 call.name,
-                { ...call.arguments, callId: call.id },
+                inputOfCall(call.arguments, call.id),
               );
           if (preflightFailure !== undefined) {
+            const failure: ToolResult = fileWriteChunkGuidance !== "" && !preflightFailure.error?.includes("split the content into smaller file_write calls")
+              ? { ...preflightFailure, error: `${preflightFailure.error ?? "tool preflight failed"}${fileWriteChunkGuidance}` }
+              : preflightFailure;
+            // The refusal the model reads (an unknown tool, bad arguments) also goes on the event, so no trace shows an empty failure.
+            const refusal = toolErrorForTrace(failure.error ?? "tool preflight failed");
             await this.trace.record(
               traceEvent(traceId, runId, "tool.finished", {
                 name: call.name,
                 callId: call.id,
                 ok: false,
                 preflightDenied: true,
-                ...middlewareEditMetadata()
+                ...(call.argumentsError === CONTROL_PROTOCOL_ARGUMENTS_ERROR ? { protocolMarkerDenied: true } : {}),
+                ...middlewareEditMetadata(),
+                ...(refusal !== undefined ? { error: refusal } : {})
               })
             );
             return {
@@ -7586,24 +7738,24 @@ export class OmegaRuntime {
                 toolCallId: call.id,
                 content: JSON.stringify({
                   ok: false,
-                  error: preflightFailure.error ?? "tool preflight failed",
+                  error: failure.error ?? "tool preflight failed",
                 }),
               },
               toolResult: argumentsEditedBy.length > 0
-                ? { ...preflightFailure, metadata: { ...(preflightFailure.metadata ?? {}), ...middlewareEditMetadata() } }
-                : preflightFailure,
+                ? { ...failure, effect: "confirmed_no_effect", metadata: { ...(failure.metadata ?? {}), ...middlewareEditMetadata() } }
+                : { ...failure, effect: "confirmed_no_effect" },
             };
           }
           const repeatGuardEnabled =
             toolAnnotation(toolDefinition, "repeatPolicy") === "reuse-until-mutation" &&
             toolAnnotation(toolDefinition, "readOnly") === true &&
             !isOrUndetermined(toolAnnotation(toolDefinition, "idempotent"), false);
-          const repeatGuardKey = repeatGuardCallKey(call.name, call.arguments);
+          const repeatGuardKey = repeatGuardCallKey(call.name, call.arguments); const looksAgain = repeatGuardEnabled && looksAgainOnRepeat(toolDefinition, call.name); // one of Omega's own tools: runs again, and says "unchanged" only when the result is the same
           const previousRepeatGuardResult = repeatGuardEnabled
             ? repeatGuardResults.get(repeatGuardKey)
             : undefined;
-          if (previousRepeatGuardResult?.epoch === repeatGuardMutationEpoch) {
-            const result: ToolResult = {
+          // The short answer to a repeated look: nothing changed since the call before.
+          const repeatGuardReceipt = (priorCallId: string): ToolResult => ({
               id: call.id,
               name: call.name,
               ok: true,
@@ -7613,7 +7765,7 @@ export class OmegaRuntime {
                 tool: call.name,
                 repeated: true,
                 unchangedSincePriorCall: true,
-                priorCallId: previousRepeatGuardResult.callId,
+                priorCallId,
                 guidance:
                   "This read-only inspection already succeeded and no mutating tool has run since. " +
                   "Use the prior receipt and continue to the answer instead of calling it again."
@@ -7621,9 +7773,9 @@ export class OmegaRuntime {
               metadata: {
                 repeatSuppressed: true,
                 repeatPolicy: "reuse-until-mutation",
-                priorCallId: previousRepeatGuardResult.callId,
+                priorCallId,
               }
-            };
+            }); if (previousRepeatGuardResult?.epoch === repeatGuardMutationEpoch && !looksAgain) { const result = repeatGuardReceipt(previousRepeatGuardResult.callId);
             await this.trace.record(
               traceEvent(traceId, runId, "tool.repeat_suppressed", {
                 name: call.name,
@@ -7642,7 +7794,7 @@ export class OmegaRuntime {
               toolResult: result
             };
           } const writeRepeatArgument = repeatGuardEnabled ? undefined : writeRepeatCallKeyArgument(toolDefinition, call.arguments); const writeRepeatMemoryKey = writeRepeatArgument !== undefined ? repeatGuardKey : !repeatGuardEnabled && ownField(options, "dedupeIdenticalMutations") === true ? identicalMutationKey(toolDefinition, call.arguments) : undefined; const writeRepeatPriorCallId = writeRepeatMemoryKey === undefined ? undefined : writeRepeatResults.get(writeRepeatMemoryKey); if (writeRepeatMemoryKey !== undefined && writeRepeatPriorCallId !== undefined) { const suppressed = writeRepeatReceipt(call, writeRepeatArgument, writeRepeatPriorCallId); await this.trace.record(traceEvent(traceId, runId, "tool.repeat_suppressed", suppressed.trace)); return { message: { role: "tool", name: call.name, toolCallId: call.id, content: JSON.stringify(suppressed.result.content) }, toolResult: suppressed.result }; } // a write tool's exact repeat, idempotency key included, of a call that succeeded in this run: not run, no approval asked, and the model is told so (tool-guards.ts writeRepeatReceipt); with the dedupeIdenticalMutations run option, the same for a mutating tool's exact repeat (identicalMutationKey)
-          // A succeeded journal entry records this call's execution or reviewer response. Replay it
+          // A finished journal entry records this call's outcome, good or bad, or a reviewer response. Replay it
           // before asking for approval again; otherwise a multi-action turn can execute A, suspend on B,
           // then repeatedly ask for A even though the journal would have prevented A from re-running.
           // Non-terminal journal entries remain fail-closed because their external effect is indeterminate.
@@ -7665,9 +7817,9 @@ export class OmegaRuntime {
           };
           let journalExecution: JournalResolution | undefined;
           // A call that paused the run with a ToolSuspension continues from the state it journaled.
-          let resumedSuspension: JsonObject | undefined;
+          let resumedSuspension: JsonObject | undefined, pausedCall: JsonObject | undefined, callStartedAt: string | undefined; const effectBefore = (): ToolEffectDisposition => resumedSuspension === undefined ? "confirmed_no_effect" : "effect_started"; // pausedCall: what its record says about the pause; callStartedAt: when the call was first journaled; effectBefore: the effect of a call refused now, which a paused one had already in part
           let resumedArguments: JsonObject | undefined;
-          let resumeGated = false;
+          let resumeGated = false, startsOver = false; // startsOver: the paused call in the record belongs to another delegation of this helper
           let resumeReason: ReturnType<OmegaRuntime["toolApprovalPolicy"]>;
           let journalResponse: JournalResolution | undefined;
           let readJournalClaimId: string | undefined;
@@ -7688,7 +7840,7 @@ export class OmegaRuntime {
               const blocked: ToolResult = {
                 id: call.id,
                 name: call.name,
-                ok: false,
+                ok: false, effect: source === "prior_media_not_persisted" ? "effect_started" : "confirmed_no_effect",
                 content: { error: "durable journal cannot replay tool-result media", reason },
                 error: reason,
                 metadata: {
@@ -7745,7 +7897,7 @@ export class OmegaRuntime {
               store: journalStore, taskId: journalTaskId, epochId: journalEpochId,
               idempotencyKey, identity: journalIdentity
             };
-            let existing = await runtimeToolJournalEntryForRun({ entry: await journalStore.get(idempotencyKey), identity: journalIdentity, taskId: journalTaskId, epochId: journalEpochId, idempotencyKey, refused: (fields) => this.trace.record(traceEvent(traceId, runId, "tool.finished", { name: call.name, callId: call.id, ok: false, ...fields })) }); // an entry that records other ids than the run's throws
+            let existing = await runtimeToolJournalEntryForRun({ entry: await journalStore.get(idempotencyKey), identity: journalIdentity, taskId: journalTaskId, epochId: journalEpochId, idempotencyKey, refused: (fields) => this.trace.record(traceEvent(traceId, runId, "tool.finished", { name: call.name, callId: call.id, ok: false, ...fields })) }); const earlierCall = earlierCalls?.get(callIndex); if (earlierCall !== undefined) { const found = await resumedTurnRecord({ existing, earlierCall, resumedTurn, call, identity: journalIdentity, store: journalStore, taskId: journalTaskId, epochId: journalEpochId, idempotencyKey, runToken: activeJournalRunToken, finished: (data) => this.trace.record(traceEvent(traceId, runId, "tool.finished", data)) }); if ("message" in found) return found; ({ existing, idempotencyKey } = found); } // an entry that records other ids than the run's throws; a call a resumed helper made before it paused goes on from its own record (paused-turn-calls.ts)
             // Never restart a completed physical step. Only a safe media replay gets a companion
             // response key; absent/nonterminal physical steps still share the original claim.
             if (existing?.status === "succeeded" && toolAnnotation(toolDefinition, "readOnly") === true &&
@@ -7801,7 +7953,7 @@ export class OmegaRuntime {
                   );
                 }
               }
-              if (!journalMediaBypass && existing?.status === "succeeded") {
+              if (!journalMediaBypass && existing?.status === "succeeded") { ranCalls[callIndex] = replayedCall(call, existing.metadata); if (heldMetadataField(existing, "reviewerResponded") === true) personAnswered.add(callIndex);
                 if (toolAnnotation(toolDefinition, "readOnly") !== true && heldMetadataField(existing, "reviewerResponded") !== true) {
                   repeatGuardMutationEpoch += 1;
                   repeatGuardResults.clear();
@@ -7821,7 +7973,7 @@ export class OmegaRuntime {
                   content: replayedContent as JsonValue,
                   metadata: {
                     replayed: true,
-                    ...(heldMetadataField(existing, "reviewerResponded") === true ? { reviewerResponded: true, toolExecuted: false } : {}),
+                    ...(heldMetadataField(existing, "reviewerResponded") === true ? { reviewerResponded: true, toolExecuted: false, ...replayedApprovalAnswer(existing.metadata) } : {}),
                     ...(heldMetadataField(existing, "suppliedByMiddleware") === true ? { suppliedByMiddleware: true, toolExecuted: false } : {}),
                     ...(heldMetadataField(existing, "wrapAnswered") === true ? { wrapAnswered: true, toolExecuted: false } : {}),
                     ...(heldMetadataField(existing, "toolExecuted") === false ? { toolExecuted: false } : {}),
@@ -7861,7 +8013,7 @@ export class OmegaRuntime {
                     : replayGuard.value;
                 }
                 modelBoundToolContents.set(replayedResult, modelBoundPayload);
-                const replayedRaw = serializeToolMessageContent(replayedToolMessage(existing.metadata, toolMessageWithMaskedSecretNote(this.maskedSecretNotes, call, modelBoundPayload)), ownField(options, "rawStringToolResults") === true && replayedResult.ok);
+                const replayedRaw = serializeToolMessageContent(replayedToolMessage(existing.metadata, toolMessageWithMaskedSecretNote(this.maskedSecretNotes, call, modelBoundPayload), ownField(context, "userId")), ownField(options, "rawStringToolResults") === true && replayedResult.ok);
                 const replayedAdmitted =
                   cmAdmissionGate !== undefined
                     ? cmAdmissionGate.admit({
@@ -7888,7 +8040,7 @@ export class OmegaRuntime {
                 const retryablePreExecutionWrapFailure =
                   existing?.status === "failed" &&
                   heldMetadataField(existing, "wrapToolCallFailedBeforeExecution") === true;
-                const retryablePreExecution = retryablePreExecutionMediaDenial || retryablePreExecutionWrapFailure;
+                const retryablePreExecution = retryablePreExecutionMediaDenial || retryablePreExecutionWrapFailure || (existing?.status === "failed" && heldMetadataField(existing, "toolNeverStarted") === true);
                 // Only a tool that declared it may suspend resumes, and only as the same tool and call it was journaled for
                 // (lens #4425 P2-S2); any other failed record stays indeterminate below.
                 const suspendedCall = existing?.status === "failed" ? heldMetadataField(existing, "toolSuspensionCall") : undefined;
@@ -7912,16 +8064,16 @@ export class OmegaRuntime {
                   resumeReason = (reviewed === undefined ? undefined : this.toolApprovalPolicy(toolDefinition, { ...call, arguments: reviewed })) ??
                     this.toolApprovalPolicy(toolDefinition, call);
                   resumeGated = resumeReason !== undefined || this.runInjectionEscalation(context, toolDefinition) !== undefined; // a tainted run's resume is gated; resolveToolApproval adds its reason once
-                  if (resumeGated || reviewed === undefined || canonicalJson(reviewed) === canonicalJson(call.arguments)) {
-                    resumedSuspension = existing.metadata!.toolSuspension as JsonObject;
+                  startsOver = turnCallLog?.isOfAnotherDelegation(idempotencyKey) === true; if (!startsOver && (resumeGated || reviewed === undefined || canonicalJson(reviewed) === canonicalJson(call.arguments))) {
+                    resumedSuspension = existing.metadata!.toolSuspension as JsonObject; pausedCall = { toolSuspension: resumedSuspension, toolSuspensionCall: suspendedCall as JsonObject, ...(reviewed === undefined ? {} : { toolSuspensionArguments: reviewed }) }; callStartedAt = existing.createdAt;
                     resumedArguments = reviewed;
                   }
                 }
-                if (existing !== undefined && isReplayableMiddlewareFailureRecord(existing)) { return await replayMiddlewareSuppliedFailure({ existing, call, toolDefinition, idempotencyKey, journalTaskId, journalEpochId, journalIdentity, toolFingerprint: traceToolFingerprint(journalIdentity.fingerprint), trace: this.trace, traceId, runId, runSignal, screenUntrustedToolResults: this.screenUntrustedToolResults, screenModelBoundToolResult: (payload) => this.screenModelBoundToolResult(payload, call, traceId, runId), guardTool, modelBoundToolErrors, maskedSecretNotes: this.maskedSecretNotes, cmAdmissionGate, turn }); }
-                if (existing !== undefined && !retryablePreExecution && resumedSuspension === undefined) { if (existing.status === "started" && isJournalStepOwnedByOtherActiveRun(journalStore, journalTaskId, activeJournalRunToken, existing.metadata)) { throw new OmegaRunInProgressError(journalTaskId, { stepId: existing.stepId }); }
+                if (existing !== undefined && (isReplayableMiddlewareFailureRecord(existing) || returnedToolFailure(existing) !== undefined)) { ranCalls[callIndex] = replayedCall(call, existing.metadata); return await replayJournaledFailure({ existing, call, toolDefinition, idempotencyKey, journalTaskId, journalEpochId, journalIdentity, toolFingerprint: traceToolFingerprint(journalIdentity.fingerprint), trace: this.trace, traceId, runId, runSignal, screenUntrustedToolResults: this.screenUntrustedToolResults, screenModelBoundToolResult: (payload) => this.screenModelBoundToolResult(payload, call, traceId, runId), guardTool, modelBoundToolErrors, maskedSecretNotes: this.maskedSecretNotes, cmAdmissionGate, turn }); }
+                if (existing !== undefined && !retryablePreExecution && !startsOver && resumedSuspension === undefined) { if (existing.status === "started" && isJournalStepOwnedByOtherActiveRun(journalStore, journalTaskId, activeJournalRunToken, existing.metadata)) { throw new OmegaRunInProgressError(journalTaskId, { stepId: existing.stepId }); }
                   const reason =
                     `Durable tool step ${existing.stepId} is ${existing.status}; ` +
-                    "its external effect is indeterminate, so Omega will not execute it again.";
+                    `its external effect is indeterminate, so Omega will not execute it again. ${indeterminateStepAdvice(call.name)}`;
                   await this.trace.record(
                     traceEvent(traceId, runId, "tool.finished", {
                       name: call.name,
@@ -7950,7 +8102,7 @@ export class OmegaRuntime {
               }
             }
           }
-          if (beforeToolSuppliedResult !== undefined) {
+          const wait = journalExecution === undefined ? waitingTurnCall(earlierCalls?.get(callIndex)) : undefined, goesOn = wait === undefined ? undefined : waitGoesOn(wait, call, toolDefinition, (args) => this.toolApprovalPolicy(toolDefinition, { ...call, arguments: args }), this.runInjectionEscalation(context, toolDefinition) !== undefined); if (goesOn === null) { const { trace, ...unknown } = unknownTurnCall(call); await this.trace.record(traceEvent(traceId, runId, "tool.finished", trace)); return { ...unknown, toolResult: { ...unknown.toolResult, effect: "unknown" as const } }; } if (goesOn !== undefined) ({ resumedSuspension, resumedArguments, resumeReason, resumeGated, callStartedAt } = goesOn); if (beforeToolSuppliedResult !== undefined) {
             const baseSuppliedMeta: JsonObject = {
               ...(beforeToolSuppliedResult.metadata ?? {}),
               ...middlewareEditMetadata(),
@@ -7984,7 +8136,7 @@ export class OmegaRuntime {
                 metadata: editedMeta
               };
             }
-            if (journalResponse !== undefined) {
+            suppliedResult = jsonToolResult(suppliedResult); if (journalResponse !== undefined) {
               const suppliedClaimId = createId("journal-claim");
               const claimMeta: JsonObject = {
                 ...journalResponse.identity.metadata,
@@ -8009,7 +8161,7 @@ export class OmegaRuntime {
               await journalResponse.store.save({
                 ...claim,
                 status: suppliedResult.ok ? "succeeded" : "failed",
-                result: suppliedResult.content as JsonValue,
+                result: turnCallLog === undefined ? suppliedResult.content as JsonValue : asJson(suppliedResult.content),
                 ...(!suppliedResult.ok && suppliedResult.error !== undefined ? { error: maskedEventErrorText(suppliedResult.error) } : {})
               });
               throwIfRuntimeAborted(runSignal);
@@ -8026,7 +8178,7 @@ export class OmegaRuntime {
                 }
               };
             }
-            await this.trace.record(
+            suppliedResult = withToolEffect(suppliedResult, effectBefore()); await this.trace.record(
               traceEvent(traceId, runId, "tool.finished", {
                 name: suppliedResult.name,
                 callId: suppliedResult.id,
@@ -8081,7 +8233,7 @@ export class OmegaRuntime {
             const pendingOfferHistory = needsPendingOfferEvidence
               ? new Set([...earlierWireOffers, ...availabilityOfferHistory, ...budgetRefusedOfferedToolNames]) : availabilityOfferHistory;
             const pendingCheckpoint = onPending.call(options,
-              {
+              logTurnCalls({
                 index: turn,
                 messages: runInjectionTaintCheckpointMessages(this.screenUntrustedToolResults ? context : undefined, verifyBeforeFinishCheckpointMessages(
                   runtimeToolBudgetCheckpointMessages(
@@ -8102,7 +8254,7 @@ export class OmegaRuntime {
                   } : undefined
                 )), // the run's taint rides in the checkpoint, so the resumed run starts tainted
                 receiptCarry: receiptCarry.snapshot()
-              },
+              }, turnCallLog),
               context
             );
             if (pendingCheckpoint !== undefined) {
@@ -8178,7 +8330,7 @@ export class OmegaRuntime {
               const refused: ToolResult = {
                 id: call.id,
                 name: call.name,
-                ok: false,
+                ok: false, effect: effectBefore(),
                 content: { error: mismatchError },
                 error: mismatchError,
                 metadata: mismatchMetadata
@@ -8236,14 +8388,35 @@ export class OmegaRuntime {
             throwIfRuntimeAborted(runSignal);
             // A reviewer answer is not tool output: do not run the tool's projection on it.
             const modelContent = await this.screenModelBoundToolResult(content, call, traceId, runId);
-            modelBoundToolContents.set(result, modelContent);
+            modelBoundToolContents.set(result, modelContent); personAnswered.add(callIndex);
             return {
-              message: { role: "tool", name: call.name, toolCallId: call.id, content: JSON.stringify(modelContent) },
+              message: { role: "tool", name: call.name, toolCallId: call.id, content: JSON.stringify(answeredCallMessage(modelContent, metadata, ownField(context, "userId"))) },
               toolResult: result
             };
           }
+          const cannotWork = approval.approved ? undefined : errorOfTheCall(call, approval, effectBefore());
+          if (cannotWork !== undefined) {
+            // The host looked before it asked. The error can hold text of a file, so it goes the way of a tool that failed.
+            await this.trace.record(traceEvent(traceId, runId, "tool.finished", { name: call.name, callId: call.id, ok: cannotWork.ok, ...tracedErrorField(cannotWork.ok, cannotWork.error) }));
+            const screened = cannotWork.ok
+              ? await this.modelBoundToolResult(toolDefinition, cannotWork.content, call, traceId, runId, context, ownField(options, "rawStringToolResults") === true)
+              : await this.screenModelBoundToolResult(
+                  await traceUntrustedScreen(this.trace, projectToolErrorForModel(toolDefinition, cannotWork, { screenUntrusted: this.screenUntrustedToolResults }), call, false, traceId, runId),
+                  call, traceId, runId
+                );
+            const guarded = await guardTool("tool_result", screened, call);
+            throwIfRuntimeAborted(runSignal);
+            const payload: JsonValue = guarded.denied !== undefined
+              ? { error: "guardrail withheld this tool result", guardrailId: guarded.denied.guardrailId, reason: guarded.denied.reason }
+              : guarded.value;
+            if (cannotWork.ok) modelBoundToolContents.set(cannotWork, payload); else modelBoundToolErrors.set(cannotWork, payload);
+            return {
+              message: { role: "tool", name: call.name, toolCallId: call.id, content: JSON.stringify(toolMessageWithMaskedSecretNote(this.maskedSecretNotes, call, payload)) },
+              toolResult: cannotWork
+            };
+          }
           if (!approval.approved) {
-            const result = rejectedToolResult(call, approval);
+            const result = rejectedToolResult(call, approval, effectBefore());
             await this.trace.record(
               traceEvent(traceId, runId, "tool.finished", {
                 name: result.name,
@@ -8270,7 +8443,7 @@ export class OmegaRuntime {
             const blocked: ToolResult = {
               id: call.id,
               name: call.name,
-              ok: false,
+              ok: false, effect: effectBefore(),
               content: { error: "guardrail blocked", guardrailId, reason },
               error: reason,
               metadata: { guardrailDenied: guardrailId }
@@ -8313,7 +8486,7 @@ export class OmegaRuntime {
               const blocked: ToolResult = {
                 id: call.id,
                 name: call.name,
-                ok: false,
+                ok: false, effect: effectBefore(),
                 content: { error: "pre-action authorization denied", reason },
                 error: reason,
                 metadata: { preActionDenied: true }
@@ -8358,7 +8531,7 @@ export class OmegaRuntime {
             throwIfRuntimeAborted(runSignal);
             if (syscallDecision.decision === "deny") {
               const blocked: ToolResult = {
-                id: call.id, name: call.name, ok: false,
+                id: call.id, name: call.name, ok: false, effect: effectBefore(),
                 content: { error: "syscall denied", reason: syscallDecision.reason },
                 error: syscallDecision.reason,
                 metadata: {
@@ -8382,13 +8555,13 @@ export class OmegaRuntime {
           // durable `started` claim so a capability downgrade remains a true pre-action denial.
           const preJournalProviderMediaDenial = providerMediaDenial();
           if (preJournalProviderMediaDenial !== undefined) {
-            return finishProviderMediaDenial(preJournalProviderMediaDenial);
+            return finishProviderMediaDenial({ ...preJournalProviderMediaDenial, effect: effectBefore() });
           }
 
           // Approval and every other pre-action gate have now passed. Only now may a fresh journal
           // identity become `started`; suspending for approval must never leave an indeterminate claim.
           let journalStartAttempted = false;
-          let journalClaimId: string | undefined;
+          let journalClaimId: string | undefined; let physicalToolExecuted = false; // whether a tool body ran, here or in a hook that said so
           let traceStartAttempted = false;
           let abortedPreExecutionStartSettled = false;
           const settleAbortedPreExecutionStart = async (abortError: unknown): Promise<never> => {
@@ -8409,7 +8582,7 @@ export class OmegaRuntime {
                   metadata: {
                     ...journalExecution.identity.metadata,
                     ...(journalClaimId !== undefined ? { journalClaimId } : {}),
-                    runtimeAbortedBeforeExecution: true
+                    runtimeAbortedBeforeExecution: true, ...(physicalToolExecuted ? { effect: "effect_started" } : { ...(pausedCall ?? { toolNeverStarted: true }), effect: effectBefore() }) // a hook may call `next` again after the tool ran
                   }
                 })));
               }
@@ -8442,7 +8615,7 @@ export class OmegaRuntime {
             journalStartAttempted = true;
             journalClaimId = createId("journal-claim");
             try {
-              await journalExecution.store.save({
+              const claimed: Pick<OmegaDurableTaskJournalRecord, "createdAt"> | undefined = await journalExecution.store.save({
                 taskId: journalExecution.taskId,
                 epochId: journalExecution.epochId,
                 stepId: journalExecution.identity.stepId,
@@ -8457,7 +8630,7 @@ export class OmegaRuntime {
                   ownerHost: RUNTIME_OWNER_HOST,
                   ...(readJournalClaimId !== undefined ? { journalReclaimOf: readJournalClaimId } : {})
                 }
-              });
+              }); callStartedAt ??= claimed?.createdAt;
             } catch (error) {
               if (isStartedTransitionConflictError(error)) { throw new OmegaRunInProgressError(journalExecution.taskId, { stepId: journalExecution.identity.stepId, cause: error }); } await settleAbortedPreExecutionStart(error);
             }
@@ -8495,7 +8668,7 @@ export class OmegaRuntime {
             recallMemory: pinRecallNow(recallMemory, runRecallNow),
             sandbox,
             ...(resumedSuspension === undefined ? {} : { suspended: resumedSuspension }),
-            ...(journalExecution !== undefined && isSuspendableTool(toolDefinition) ? { [SUSPENSION_JOURNALED]: true } : {}), ...{ [RUN_SHELL_JOBS]: runShellJobs },
+            ...((journalExecution !== undefined || turnCallLog?.keepsWaits === true) && isSuspendableTool(toolDefinition) ? { [SUSPENSION_JOURNALED]: true, [HELPER_CALL]: { began: new Set(), ...((callStartedAt ??= journalExecution === undefined ? new Date().toISOString() : undefined) === undefined ? {} : { startedAt: callStartedAt }) } satisfies HelperCall } : {}), ...{ [RUN_SHELL_JOBS]: runShellJobs, [RUN_BLOCKING_SHELL_JOBS]: blockingShellJobs },
             // The run's own cancel reaches the tool body (a nested model call or fan-out would
             // otherwise keep spending after the owner stopped the run). A background lane's run
             // carries its own signal, so a foreground Esc never reaches a lane's tools this way.
@@ -8536,20 +8709,20 @@ export class OmegaRuntime {
                 );
               }
               const saved = await this.memory.put(record).catch(async (error: unknown) => { await traceMemoryScopeRefusal(this.trace, traceId, runId, record.scope, error); throw error; }); // traced, then the tool fails
-              memoriesWritten.push(saved);
+              memoriesWritten.push(saved); noted?.memoriesWritten.push(saved);
               await this.trace.record(traceEvent(traceId, runId, "memory.written", memoryRecordTraceData(saved)));
               return saved;
             },
             learn: async (signal) => {
               const item = await learningEngine.captureSignal(agent, signal);
               if (item) {
-                learningItems.push(item);
+                learningItems.push(item); noted?.learningItems.push(item);
                 await this.trace.record(traceEvent(traceId, runId, "learning.captured", { learningItemId: item.id }));
               }
               return item;
-            }, ...withNestedToolCallRunner({ withheldToolNames, run: (nested, args, sequence, nestedContext) => runNestedRuntimeToolCall({ outerCallId: call.id, getRegistry: () => typeof nested !== "string" && (verifyBeforeFinishMax > 0 || verifyGate !== undefined) ? verificationObservingRegistry(this.tools, nested, observeVerificationExecution) : this.tools, timeoutMs: this.toolTimeoutMs, limiter: toolCallLimiter, turn, withheldToolNames, checkNestedAvailability: availability.checkNestedAvailability, middleware: typeof nested !== "string" && this.tools.get(nested.name) === nested ? this.callControls.middleware : this.hostMiddleware, middlewareContext: middlewareContext(turn), approve: (tool, nestedCall) => this.resolveToolApproval(tool, nestedCall, context, runSignal), preActionAuthorizer: this.preActionAuthorizer, runContext: context, signal: runSignal, syscall: this.syscallTable !== undefined && this.syscallPrincipal !== undefined ? { table: this.syscallTable, principal: this.syscallPrincipal, taskId: sessionId, agentId: agent.id } : undefined, trace: (kind, data) => this.trace.record(traceEvent(traceId, runId, kind, data)) }, nested, args, sequence, nestedContext) }) // A call this tool makes to another tool (a composite's step) goes through this loop's checks, as the model's own call of it would (nested-tool-call.ts).
+            }, ...withNestedToolCallRunner({ withheldToolNames, run: (nested, args, sequence, nestedContext) => runNestedRuntimeToolCall({ outerCallId: call.id, getRegistry: () => typeof nested !== "string" && (verifyBeforeFinishMax > 0 || verifyGate !== undefined) ? verificationObservingRegistry(this.tools, nested, observeVerificationExecution) : this.tools, timeoutMs: this.toolTimeoutMs, limiter: toolCallLimiter, turn, withheldToolNames, checkNestedAvailability: availability.checkNestedAvailability, middleware: typeof nested !== "string" && this.tools.get(nested.name) === nested ? this.callControls.middleware : this.hostMiddleware, middlewareContext: middlewareContext(turn), unedited: uneditedCalls.has(callIndex), approve: (tool, nestedCall) => this.resolveToolApproval(tool, nestedCall, context, runSignal), preActionAuthorizer: this.preActionAuthorizer, runContext: context, signal: runSignal, syscall: this.syscallTable !== undefined && this.syscallPrincipal !== undefined ? { table: this.syscallTable, principal: this.syscallPrincipal, taskId: sessionId, agentId: agent.id } : undefined, trace: (kind, data) => this.trace.record(traceEvent(traceId, runId, kind, data)) }, nested, args, sequence, nestedContext) }) // A call this tool makes to another tool (a composite's step) goes through this loop's checks, as the model's own call of it would (nested-tool-call.ts).
           };
-          let result: ToolResult; defineRunTranscript(toolContext, toolTurnTranscript);
+          let result: ToolResult, toolEffect: ToolEffectDisposition = "confirmed_no_effect", nextStillRunning = false; defineRunTranscript(toolContext, toolTurnTranscript);
           let resultProducedAtMs: number | undefined;
           let resultEditedBy: readonly string[] = [];
           // Re-read the live provider capability immediately before execution. A provider may be
@@ -8575,7 +8748,7 @@ export class OmegaRuntime {
                 }
               });
             }
-            return finishProviderMediaDenial(finalProviderMediaDenial);
+            return finishProviderMediaDenial({ ...finalProviderMediaDenial, effect: effectBefore() });
           } else {
             await assertPreExecutionNotAborted();
             if (toolAnnotation(toolDefinition, "readOnly") !== true) {
@@ -8586,10 +8759,10 @@ export class OmegaRuntime {
             // claim, and the final provider-media recheck have all completed. Interactive hosts use
             // this hook for honest running-time measurement, so pre-action waits, blocked/replayed
             // calls, and wrapToolCall short-circuits that never reach the tool body must never fire it.
-            let executionBodyEntered = false;
+            let executionBodyEntered = false; turnCallLog?.began(callIndex, journalExecution?.idempotencyKey);
             let executionRequested = false;
             let retryingAfterTool = false;
-            let toolFailureRaised = false;
+            let toolFailureRaised = false; let openNexts = 0; const trackNext = async (run: () => Promise<ToolResult>): Promise<ToolResult> => { openNexts += 1; try { return await run(); } finally { openNexts -= 1; } }; const effectSoFar = (): ToolEffectDisposition => physicalToolExecuted ? "effect_started" : openNexts > 0 ? "unknown" : effectBefore();
             const enterToolExecutionBody = async (): Promise<boolean> => {
               if (toolFailureRaised) return false;
               if (!executionBodyEntered) {
@@ -8614,19 +8787,19 @@ export class OmegaRuntime {
             const onRetryAttempt = (attempt: JsonObject) => { retryAttempts.push(attempt); };
             // `attemptErrors` is set for one toolRetry attempt the runtime runs itself (see executeToolChecked): the registry
             // then runs the body once, with that attempt's error capture, and does not retry.
-            const registryExecute = (runArguments: JsonObject, attemptErrors?: ToolErrorPolicy) => withModelStreamForward(nestedModelStreamForward(ownField(options, "onModelStreamEvent") as RuntimeModelStreamEventHandler | undefined, context), () => withRunInjectionParent(context, () => this.tools.execute( // a run this call starts (an agent-as-tool child) shares this run's taint
+            const registryExecute = (runArguments: JsonObject, attemptErrors?: ToolErrorPolicy) => runtimeToolRateLimited(this, toolDefinition, runSignal, (limited) => withModelStreamForward(nestedModelStreamForward(ownField(options, "onModelStreamEvent") as RuntimeModelStreamEventHandler | undefined, context), () => withRunInjectionParent(context, () => this.tools.execute( // a run this call starts (an agent-as-tool child) shares this run's taint
                 call.name,
-                { ...runArguments, callId: call.id },
+                inputOfCall(runArguments, call.id),
                 toolContext,
                 {
                   mediaAdmission: toolMediaAdmission,
-                  ...(attemptErrors !== undefined ? { toolErrors: attemptErrors } : toolErrors !== undefined ? { toolErrors } : {}),
+                  ...(attemptErrors !== undefined ? { toolErrors: attemptErrors } : limited !== undefined && toolRetry !== undefined ? { toolErrors: limited.noteFailure(registryToolErrorPolicy(this.tools, toolErrors)) } : toolErrors !== undefined ? { toolErrors } : {}),
                   ...(toolRetry !== undefined && attemptErrors === undefined ? { toolRetry, onRetryAttempt } : {}),
                   supportsResultMedia: (modalities) =>
                     providerSupportsToolResultMedia(runProvider, modalities),
                   ...(this.toolTimeoutMs !== undefined ? { timeoutMs: this.toolTimeoutMs } : {})
                 }
-              )));
+              )))); // runtimeToolRateLimited: the `toolRateLimits` slots and 429 retries (at the end of this file)
             const executeTool = (runArguments: JsonObject) => observeVerificationExecution(runCall, () => registryExecute(runArguments));
             // One record of the one-key model requests this call's executions start: a retry from afterTool reads it.
             const toolOneKeyAttempts = createOneKeyGatewayAttemptRecord();
@@ -8643,19 +8816,19 @@ export class OmegaRuntime {
                 // Only a journaled call of a tool that declared it may suspend can be continued later; otherwise the pause is an
                 // ordinary failure.
                 if (!isSuspendableTool(toolDefinition)) error = new Error(`Tool ${call.name} paused the run, but it does not declare that it may suspend.`);
-                else if (journalExecution === undefined) error = new Error("A tool paused the run, but this run has no durable tool journal to resume it from.");
+                else if (journalExecution === undefined && turnCallLog?.keepsWaits !== true) error = new Error("A tool paused the run, but this run has no durable tool journal to resume it from.");
                 else {
                   // Whatever this bookkeeping does, the call is settled and traced below like any raised failure.
                   try {
-                    throwIfRuntimeAborted(runSignal);
-                    await journalExecution.store.save({
+                    throwIfRuntimeAborted(runSignal); const argumentsDigest = suspendedArgumentsDigest(runCall === call ? plannedCall.arguments : runCall.arguments);
+                    if (journalExecution === undefined) turnCallLog!.waits(callIndex, { state: suspension.state, tool: call.name, callId: call.id, argumentsDigest, ...(runCall === call ? {} : { changedArguments: runCall.arguments }), ...(callStartedAt === undefined ? {} : { startedAt: callStartedAt }) }); else await journalExecution.store.save({
                       taskId: journalExecution.taskId, epochId: journalExecution.epochId, stepId: journalExecution.identity.stepId,
                       idempotencyKey: journalExecution.idempotencyKey, stepKind: "activity", status: "failed", input: journalExecution.identity.input,
                       error: "Tool suspended the run.",
                       metadata: {
                         ...journalExecution.identity.metadata, journalClaimId: journalClaimId!, toolSuspension: suspension.state,
                         toolSuspensionCall: { tool: call.name, callId: call.id,
-                          argumentsDigest: suspendedArgumentsDigest(runCall === call ? plannedCall.arguments : runCall.arguments) },
+                          argumentsDigest },
                         // The reviewed arguments it was approved with, which its resume runs with again.
                         ...(runCall === call ? {} : { toolSuspensionArguments: runCall.arguments })
                       }
@@ -8679,7 +8852,7 @@ export class OmegaRuntime {
                     metadata: {
                       ...journalExecution.identity.metadata,
                       journalClaimId,
-                      wrapToolCallFailedBeforeExecution: true
+                      ...(pausedCall ?? { wrapToolCallFailedBeforeExecution: true, toolNeverStarted: true }), effect: effectBefore() // a paused tool ran in part: it continues, and never starts over
                     }
                   });
                 } catch { /* The original wrapper error remains authoritative when journal save fails. */ }
@@ -8689,7 +8862,7 @@ export class OmegaRuntime {
               let errorText = "Tool execution failed.";
               try { errorText = toolErrorForTrace(maskedErrorText(toolErrorAsRaised(error))) ?? errorText; } catch { /* Withhold details. */ }
               const failedResult: ToolResult = {
-                id: call.id, name: call.name, ok: false, content: null, error: errorText,
+                id: call.id, name: call.name, ok: false, effect: effectSoFar(), content: null, error: errorText,
                 metadata: { durationMs: performance.now() - executionStartedAt, ...(toolRetry !== undefined ? { retryAttempts } : {}) }
               };
               if (executionBodyEntered) {
@@ -8715,7 +8888,7 @@ export class OmegaRuntime {
               const key = canonicalJson(wrapped);
               // Arguments already checked run as this copy of them.
               if (checkedWrappedArguments.has(key)) return { runArguments: wrapped };
-              const refuse = (error: string, metadata: JsonObject): { readonly refused: ToolResult } => ({ refused: { id: call.id, name: call.name, ok: false, content: { error }, error, metadata } });
+              const refuse = (error: string, metadata: JsonObject): { readonly refused: ToolResult } => ({ refused: { id: call.id, name: call.name, ok: false, effect: effectBefore(), content: { error }, error, metadata } }); if (uneditedCalls.has(callIndex)) return refuse(UNDECLARED_ARGUMENTS_EDIT, { wrapToolCallRefused: "undeclared_edit" });
               const problem = editedArgumentsProblem(toolDefinition, wrapped);
               if (problem !== undefined) {
                 return refuse(`A wrapToolCall hook passed arguments the tool cannot run: ${problem.replace("The approver's edited arguments", "the arguments")}`, { wrapToolCallRefused: "invalid_arguments" });
@@ -8726,7 +8899,7 @@ export class OmegaRuntime {
                 runSignal,
                 () => new Error("Runtime run aborted.")
               );
-              if (!decision.approved) return { refused: rejectedToolResult(call, decision) };
+              if (!decision.approved) return { refused: rejectedToolResult(call, decision, effectBefore()) };
               if (ownField(decision, "response") !== undefined || ownField(decision, "result") !== undefined || ownField(decision, "arguments") !== undefined) {
                 return refuse("The arguments a wrapToolCall hook passed were approved only with a reply or further changes, so the tool was not run.", { wrapToolCallRefused: "approval_not_exact" });
               }
@@ -8769,8 +8942,8 @@ export class OmegaRuntime {
                 throwIfRuntimeAborted(runSignal);
                 if (toolFailureRaised) return settledBeforeExecution();
                 return run(own);
-              });
-            let physicalToolExecuted = false;
+              }, trackNext);
+            // physicalToolExecuted (declared above) is set right before each body starts.
             const hostExternalExecAllowed = new Set(this.hostMiddleware);
             const executeToolChecked = async (runArguments: JsonObject): Promise<ToolResult> => {
               executionRequested = true;
@@ -8792,7 +8965,7 @@ export class OmegaRuntime {
               // The sandbox command gate and the verification observer cover the whole call, as they do when the registry retries.
               return toolOneKeyAttempts.run(() => withSandboxCommandApprovalGate(sandboxCommandAsk, () => observeVerificationExecution(runCall, async () => {
                 // The registry's own order: an input it refuses (or an unknown tool) is returned once, before any attempt.
-                const invalid = this.tools.validateExecution(call.name, { ...snapshot, callId: call.id });
+                const invalid = this.tools.validateExecution(call.name, inputOfCall(snapshot, call.id));
                 if (invalid !== undefined) return invalid;
                 const tool = this.tools.get(call.name)!;
                 return executeWithToolRetry(toolRetry, tool, { id: call.id, name: call.name, arguments: structuredClone(snapshot) }, toolContext.signal,
@@ -8840,12 +9013,12 @@ export class OmegaRuntime {
                   // A host wrap that ran the tool elsewhere is an execution: a later wrapper failure is not retried
                   // on resume as a failure from before the tool ran.
                   onExternalToolExecuted: () => { physicalToolExecuted = true; executionRequested = true; }
-                }
+                }, trackNext
               )
               : executeToolChecked(runCall.arguments);
             result = await (toolStarted === undefined ? executeToolWrapped()
               : runWithActiveTraceHeaders(toolTraceHeaders(traceId, toolStarted, traceParent), executeToolWrapped)
-            ).catch(raiseToolFailure);
+            ).catch(raiseToolFailure); result = withToolEffect(result, effectSoFar());
             if (!physicalToolExecuted) {
               result = {
                 ...result,
@@ -8902,11 +9075,11 @@ export class OmegaRuntime {
                     return retried;
                   }, toolOneKeyAttempts.forbidden) } : {}) }
               ).finally(() => { retryClosed = true; if (retrySuspended !== undefined) throw retrySuspended.error; });
-              if (sourceTimestamps && JSON.stringify(applied.value.content) !== JSON.stringify(result.content)) resultProducedAtMs = Date.now();
+              if (sourceTimestamps && jsonDiffers(applied.value.content, result.content)) resultProducedAtMs = Date.now();
               result = toolMediaWindow.readmit(result, applied.value);
               resultEditedBy = applied.editedBy;
             }
-            if (argumentsEditedBy.length > 0 || resultEditedBy.length > 0 || !physicalToolExecuted) {
+            toolEffect = effectSoFar(); nextStillRunning = !result.ok && openNexts > 0; if (journalExecution !== undefined && !result.ok && !nextStillRunning) toolFailureRaised = true; if (argumentsEditedBy.length > 0 || resultEditedBy.length > 0 || !physicalToolExecuted) { // a failure that is recorded below is final: a `next` called from now on does not run the tool
               result = {
                 ...result,
                 metadata: {
@@ -8917,16 +9090,16 @@ export class OmegaRuntime {
               };
             }
           }
-          if (runCall !== call) result = approvalEditedResult(result, call.arguments, approval); const editedForModel = runCall === call ? undefined : (await this.screenModelBoundToolResult(runCall.arguments, call, traceId, runId)) as JsonObject;
-          if (repeatGuardEnabled && result.ok && runCall === call) {
+          result = withToolEffect(jsonToolResult(result), toolEffect); if (runCall !== call) result = approvalEditedResult(result, call.arguments, approval); const editedForModel = runCall === call ? undefined : (await this.screenModelBoundToolResult(runCall.arguments, call, traceId, runId)) as JsonObject; if (editedForModel !== undefined) ranCalls[callIndex] = { ...call, arguments: editedForModel };
+          const contentDigest = looksAgain && result.ok && runCall === call ? repeatedContentDigest(result.content) : undefined; const unchangedSinceCallId = contentDigest !== undefined && previousRepeatGuardResult?.epoch === repeatGuardMutationEpoch && previousRepeatGuardResult.contentDigest === contentDigest && (previousRepeatGuardResult.turn === turn || modelStillHasResult(sentMessages, previousRepeatGuardResult.callId, previousRepeatGuardResult.text)) ? previousRepeatGuardResult.callId : undefined; if (repeatGuardEnabled && result.ok && runCall === call && unchangedSinceCallId === undefined) {
             repeatGuardResults.set(repeatGuardKey, {
               epoch: repeatGuardMutationEpoch,
-              callId: call.id,
+              callId: call.id, ...(contentDigest !== undefined ? { contentDigest, turn } : {}),
             });
           } else if (writeRepeatMemoryKey !== undefined && result.ok && runCall === call) writeRepeatResults.set(writeRepeatMemoryKey, call.id); // the write ran (approved as asked) and succeeded
 
-          // Journal the succeeded result so a resume can replay it without re-firing.
-          if (activeJournal !== undefined && journalIdentity !== undefined && result.ok && !journalMediaBypass) {
+          // Journal the outcome the tool returned, good or bad, so a resume can replay it without re-firing. A failure of a canceled run may be the cancel's, not the tool's: it stays started.
+          if (activeJournal !== undefined && journalIdentity !== undefined && (result.ok || (runSignal?.aborted !== true && !nextStillRunning)) && !journalMediaBypass) { // and so does one a hook gave while a `next` of it still ran: the tool may yet start
             const journalStore = activeJournal.store as OmegaDurableTaskJournalStore;
             const journalTaskId = activeJournal.runId;
             const journalEpochId = journalEpochFor(activeJournal);
@@ -8941,20 +9114,20 @@ export class OmegaRuntime {
               stepId: journalIdentity.stepId,
               idempotencyKey,
               stepKind: "activity",
-              status: "succeeded",
+              status: result.ok ? "succeeded" : "failed",
               input: journalIdentity.input,
-              result: result.content as JsonValue,
+              ...(result.ok ? { result: turnCallLog === undefined ? result.content as JsonValue : asJson(result.content) } : returnedFailureRecord(turnCallLog === undefined ? result : { ...result, content: asJson(result.content) }, this.screenUntrustedToolResults ? raisedToolResultError(result) : result.error)), // as raised: a replay screens it as the first read did
               metadata: {
-                ...journalIdentity.metadata,
+                ...journalIdentity.metadata, ...(result.ok ? {} : { toolReturnedFailure: true, effect: toolEffect }), // never the result's own metadata: it can hold marks that let a step run again
                 ...(resultEditedBy.length > 0 ? { resultEditedBy: [...resultEditedBy] } : {}), ...(editedForModel !== undefined ? approvalEditJournalMetadata(editedForModel, declaredField(approval, "reason"), result) : {}),
                 ...(heldMetadataField(result, "toolExecuted") === false ? { toolExecuted: false } : {}),
                 ...(heldMetadataField(result, "wrapAnswered") === true ? { wrapAnswered: true } : {}),
-                ...(result.media !== undefined && result.media.length > 0
+                ...(result.ok && result.media !== undefined && result.media.length > 0
                   ? { toolResultMediaNotPersisted: true }
                   : {})
               }
             });
-            result = {
+            if (result.ok) result = { // a failure stays the object that knows what the tool threw
               ...result,
               metadata: {
                 ...(result.metadata ?? {}),
@@ -8969,7 +9142,7 @@ export class OmegaRuntime {
             };
           }
 
-          const tracedError = result.ok ? undefined : toolErrorForTrace(result.error);
+          if (unchangedSinceCallId !== undefined) { const receipt = repeatGuardReceipt(unchangedSinceCallId); result = { ...receipt, metadata: { ...(result.metadata ?? {}), ...receipt.metadata } }; await this.trace.record(traceEvent(traceId, runId, "tool.repeat_suppressed", { name: call.name, callId: call.id, priorCallId: unchangedSinceCallId, mutationEpoch: repeatGuardMutationEpoch })); } const tracedError = result.ok ? undefined : toolErrorForTrace(result.error); // the journal above keeps the whole result, so a resumed run never replays the short answer alone
           await this.trace.record(
             withTraceEventDetail(traceEvent(traceId, runId, "tool.finished", {
               name: result.name,
@@ -8995,7 +9168,7 @@ export class OmegaRuntime {
             ? { error: "guardrail withheld this tool result", guardrailId: resultGuard.denied.guardrailId, reason: resultGuard.denied.reason }
             : resultGuard.value;
           if (result.ok) modelBoundToolContents.set(result, modelBoundPayload); else modelBoundToolErrors.set(result, modelBoundPayload);
-          if (sourceTimestamps && JSON.stringify(modelBoundPayload) !== JSON.stringify(result.content)) resultProducedAtMs = Date.now();
+          if (sourceTimestamps && jsonDiffers(modelBoundPayload, result.content)) resultProducedAtMs = Date.now();
           if (resultProducedAtMs !== undefined) toolResponseProducedAtMs?.set(result, resultProducedAtMs);
           // A call an approver edited tells the model what ran (approval-arguments.ts), arguments screened.
           const rawMessageContent = serializeToolMessageContent(runCall === call ? toolMessageWithMaskedSecretNote(this.maskedSecretNotes, call, modelBoundPayload) : editedCallMessage(
@@ -9057,38 +9230,38 @@ export class OmegaRuntime {
                   toolCallId: call.id,
                   content: [{ type: "text", text: messageContent }, ...result.media!]
                 }
-              : { role: "tool", name: result.name, toolCallId: call.id, content: messageContent };
+              : { role: "tool", name: result.name, toolCallId: call.id, content: messageContent }; if (contentDigest !== undefined && unchangedSinceCallId === undefined) repeatGuardResults.set(repeatGuardKey, { epoch: repeatGuardMutationEpoch, callId: call.id, contentDigest, turn, text: toolMessage.content });
           return {
             message: toolMessage,
             toolResult: withModelBoundError(modelBoundToolErrors, result, toolResultAsRaised(result)) // the run keeps the text a screened tool raised; the model read the screened text
           };
         };
 
-        // Fan-out is SAFE only for calls that observably commute: a tool must be explicitly read-only,
-        // not approval-required, AND not carry the serial execution-order marker. The marker is
-        // independent of readOnly because a semantic read can still mutate shared session state (a
-        // browser snapshot reads the page, while open/scroll/hover/wait change what that read observes).
-        // Everything else is serial (a barrier) and runs in input order. This is conservative by
-        // construction: a tool that forgets the readOnly annotation simply serializes.
-        // A host beforeTool middleware edits arguments only after this classification, so with an
-        // argument-dependent `approvalRequired` the model's call cannot say whether approval will be
-        // asked: every call is serial then, and the predicate never sees pre-edit arguments here.
+        // Fan-out is SAFE only for calls that observably commute: a tool must be explicitly read-only (or its
+        // isConcurrencySafe must answer exactly true for the call's arguments; while results are screened, a tool that
+        // is not read-only stays serial), not approval-required, AND not carry the serial execution-order marker. The
+        // marker is independent of readOnly because a semantic read can still mutate shared session state (a browser
+        // snapshot reads the page, while open/scroll/hover/wait change what that read observes). Everything else is
+        // serial (a barrier) and runs in input order: a tool that forgets readOnly and isConcurrencySafe serializes.
+        // Host hooks edit arguments only after this, so an argument-dependent `approvalRequired` cannot
+        // say here whether approval will be asked: a call is serial then, unless every such hook declares
+        // it leaves the call alone (`editsArguments`). A call that fans out on that word is refused if one edits it.
         const isSerialCall = (call: ToolCall): boolean => {
           if (agent.handoffs?.length && call.name === OMEGA_HANDOFF_TOOL_NAME) {
             return true;
           }
-          if (hasHostBeforeToolMiddleware && this.approvalRequired !== undefined) {
+          if (editsNeedOrder && this.hostMiddleware.some((entry) => runtimeMiddlewareMayEditArguments(entry, call, middlewareContext(turn)))) {
             return true;
           }
           const tool = this.tools.get(call.name);
           return (
-            toolAnnotation(tool, "readOnly") !== true ||
+            !toolCallConcurrencySafe(tool, call) || // the tool's own isConcurrencySafe answer for these arguments, else readOnly: true
             isOrUndetermined(toolAnnotation(tool, "repeatPolicy"), "reuse-until-mutation") ||
-            isOrUndetermined(toolMetadataField(tool, OMEGA_TOOL_EXECUTION_ORDER_METADATA_KEY),
-              OMEGA_TOOL_EXECUTION_ORDER_SERIAL) ||
+            [OMEGA_TOOL_EXECUTION_ORDER_SERIAL, TOOL_EXECUTION_ORDER_IN_TURN].some((order) =>
+              isOrUndetermined(toolMetadataField(tool, OMEGA_TOOL_EXECUTION_ORDER_METADATA_KEY), order)) ||
             toolApprovalReason(tool, this.approvalRiskThreshold, this.unannotatedTools) !== undefined ||
-            this.approvalRequired?.(tool, call) !== undefined ||
-            (this.screenUntrustedToolResults && runInjectionEscalationOrdersSerially(tool)) // a read-only call a flagged result would escalate by its declared risk, flags or URL-fetcher identity is serial, tainted or not, so it is checked after every earlier call of its turn
+            (this.screenUntrustedToolResults && runInjectionEscalationOrdersSerially(tool)) || // a read-only call a flagged result would escalate by its declared risk, flags or URL-fetcher identity is serial, tainted or not, so it is checked after every earlier call of its turn
+            approvalRequiredOnce(this.approvalRequired, tool, call) !== undefined // last, so it is read only for a call that would otherwise fan out; the call's approval check reuses this answer
           );
         };
 
@@ -9099,7 +9272,7 @@ export class OmegaRuntime {
           agent.toolConcurrency !== undefined
             ? Math.max(1, Math.floor(finiteRuntimeLimit(agent.toolConcurrency, "agent.toolConcurrency")))
             : this.toolConcurrency;
-        const canHaltForReliability = reliabilityPolicyCanHalt(agent.reliabilityPolicy);
+        const canHaltForReliability = reliabilityPolicyCanHalt(agent.reliabilityPolicy); const runTurnCall = turnCallRunner({ processCall, earlierCalls, turnCallLog, ranCalls, personAnswered, output: { guardrails: guardrailOutcomes, memoriesWritten, learningItems }, guardedResults, journal: activeJournal?.store as OmegaDurableTaskJournalStore | undefined, taintedRun: this.screenUntrustedToolResults ? context : undefined, editedCalls, writeRepeatResults, modelBoundToolContents, modelBoundToolErrors, screen: (value) => this.redactToolResultSecrets ? screenToolResultSecrets(value) : { value, redactions: 0 }, record: (kind, data) => this.trace.record(traceEvent(traceId, runId, kind, data)) });
         let failedReliabilityCall: ToolCall | undefined;
         const reliabilitySkippedCalls = new Set<number>();
         const pendingDispatchCalls = [...responseToolCalls(response, capturedResponseHandoffs)!];
@@ -9117,8 +9290,8 @@ export class OmegaRuntime {
             }
           }
         }
-        const outcomes = await dispatchToolCalls(pendingDispatchCalls, {
-          execute: !canHaltForReliability ? processCall : async (call, callIndex): Promise<ToolCallOutcome> => {
+        cmToolsStartedAt = performance.now(); const outcomes = await inToolBatchScope({ runId, turn, stamp: stampToolBatchReceipt }, dispatchToolCalls)(pendingDispatchCalls, { // a parallel batch's traces and results carry batchId and lane
+          execute: !canHaltForReliability ? runTurnCall : async (call, callIndex): Promise<ToolCallOutcome> => {
             if (failedReliabilityCall !== undefined) {
               // Pair every unstarted sibling with a not-run result, without entering its middleware,
               // approval or physical execution path. Reads already in flight still settle normally.
@@ -9130,7 +9303,7 @@ export class OmegaRuntime {
                 ...(call.argumentsError !== undefined ? { argumentsError: call.argumentsError } : {})
               };
               const result: ToolResult = {
-                id: call.id, name: call.name, ok: false, content: null, error, metadata
+                id: call.id, name: call.name, ok: false, effect: "confirmed_no_effect", content: null, error, metadata
               };
               await this.trace.record(traceEvent(traceId, runId, "tool.finished", {
                 name: call.name, callId: call.id, ok: false, ...metadata
@@ -9140,7 +9313,7 @@ export class OmegaRuntime {
                 toolResult: result
               };
             }
-            const outcome = await processCall(call, callIndex);
+            const outcome = await runTurnCall(call, callIndex);
             if (outcome.toolResult !== undefined && !outcome.toolResult.ok &&
                 reliabilityFailsFast(resolveReliabilityDisposition(outcome.toolResult.name, agent.reliabilityPolicy))) {
               // Latch before the dispatcher can refill a lane or cross a serial barrier. Preserve
@@ -9149,7 +9322,7 @@ export class OmegaRuntime {
             }
             return outcome;
           },
-          isSerial: isSerialCall,
+          isSerial: (call, index) => { if (uneditedCalls.has(index)) return false; const serial = isSerialCall(call); if (!serial && editsNeedOrder) uneditedCalls.add(index); return serial; },
           concurrency: turnToolConcurrency
         }).catch((error: unknown): never => {
           // Dispatch has drained every sibling; host bookkeeping must not replace a latched tool failure.
@@ -9160,11 +9333,11 @@ export class OmegaRuntime {
         // order regardless of concurrency, so this preserves transcript shape + first-handoff-wins.
         // Messages returned by onToolResult are queued until every sibling tool message is present;
         // callbacks still run (and fail) at the same ordered boundary as before.
-        let pendingToolResultMessages: Message[] | undefined;
+        let pendingToolResultMessages: Message[] | undefined; const approvalFollowUps: Message[] = []; // what a person answered or changed, said to the model (approval-follow-up.ts)
         const guidanceTurnOutcomes: ObservedToolCallOutcome[] = [];
         for (const [outcomeIndex, outcome] of outcomes.entries()) {
           messages.push(outcome.message);
-          if (outcome.toolResult) {
+          if (outcome.toolResult) { noteToolMessage(outcome.message, outcome.toolResult, readOnlyTool(outcome.toolResult.name) ?? false); // a tool that left the registry meanwhile may have had an effect
             const call = responseToolCalls(response, capturedResponseHandoffs)![outcomeIndex];
             if (call !== undefined && heldMetadataField(outcome.toolResult, "reviewerResponded") !== true) {
               const observedCall = editedCalls[outcomeIndex] ?? call;
@@ -9186,17 +9359,17 @@ export class OmegaRuntime {
                     OMEGA_TOOL_EXECUTION_ORDER_SERIAL)
               });
             }
-            toolResults.push(outcome.toolResult);
+            toolResults.push(outcome.toolResult); const followUp = approvalFollowUp(outcome.toolResult, personAnswered.has(outcomeIndex) ? modelBoundToolContents.get(outcome.toolResult) : undefined, ranCalls[outcomeIndex], ownField(context, "userId")); if (followUp !== undefined) approvalFollowUps.push(followUp);
             if (compactLongRunToolResults) compactOlderToolResults(toolResults);
             const hookOutput = call === undefined
               ? undefined
-              : await options.onToolResult?.(outcome.toolResult, { ...context, turn, call });
+              : await options.onToolResult?.(rememberRanCall(outcome.toolResult, ranCalls[outcomeIndex]), { ...context, turn, call });
             const directive = isRuntimeToolResultDirective(hookOutput) ? hookOutput : undefined;
             if (directive?.action === "finalize" && !finalizationAttempted) {
               // Sticky across siblings: a later continue result cannot revoke an earlier request.
               // The ordinary loop consumes this on the next turn and applies toolChoice:none plus
               // OMEGA_FINALIZATION_INSTRUCTION; all current sibling results still land first.
-              finalizationPending = true;
+              finalizationPending = true; hostStop ??= saysNoProgress(directive);
             }
             const injected = directive !== undefined ? directive.messages : hookOutput;
             if (injected !== undefined) {
@@ -9250,23 +9423,27 @@ export class OmegaRuntime {
             }
           }
         }
-        if (pendingToolResultMessages !== undefined) {
+        messages.push(...approvalFollowUps); noteSaidMeanwhile(messages, [...approvalFollowUps, ...(pendingToolResultMessages ?? []).filter(isMarkedAsSaid)]); if (pendingToolResultMessages !== undefined) {
           messages.push(...pendingToolResultMessages);
         }
         if (steerHandle.hasPending()) {
           // A steer queued while this turn's tools ran reaches the model at its next read: step is the 1-based number of that call.
           const afterTool = outcomes.map((outcome) => outcome.toolResult?.name).filter((name): name is string => name !== undefined).at(-1);
           const folded = steerHandle.deliver(turn + 2, afterTool);
-          for (const content of folded.messages) messages.push({ role: "user", content });
+          const notes = folded.messages.map((content): Message => ({ role: "user", content })); messages.push(...notes); noteSaidMeanwhile(messages, notes);
           for (const steer of folded.steers) {
             await this.trace.record(traceEvent(traceId, runId, "run.steer.delivered", {
               runId, step: turn + 2, afterTool: afterTool ?? null, from: steer.from ?? null
             }));
           }
         }
-        if (outcomes.some((outcome) => outcome.toolResult !== undefined && toolApprovalWasRejected(outcome.toolResult))) {
-          messages.push({ role: "system", content: APPROVAL_REJECTION_CONTINUATION_INSTRUCTION });
-        }
+        const stepResults = outcomes.flatMap((outcome) => outcome.toolResult ?? []);
+        if (stepResults.some(personKeptACallFromRunning)) personDecided = true;
+        const stepNote = refusalNote(stepResults, personDecided);
+        if (stepNote !== undefined) messages.push({ role: "system", content: stepNote });
+        // The hints below do not count a call that did not run: it says nothing about the tool.
+        const idsNotRun = new Set(stepResults.filter(toolCallDidNotRun).map((result) => result.id));
+        const nothingRan = stepResults.length > 0 && stepResults.every((result) => idsNotRun.has(result.id));
         // Media this turn's calls evicted, from earlier turns or from a sibling call, leaves the transcript now.
         toolMediaWindow.prune(messages);
 
@@ -9382,7 +9559,7 @@ export class OmegaRuntime {
                     episode: {
                       content: episodeContent,
                       importance: anyToolFailed ? 0.8 : 0.4,
-                      metadata: { turn, toolCalls: toolSummaryParts.length, anyToolFailed }
+                      metadata: { turn, toolCalls: toolSummaryParts.length, anyToolFailed, toolCallIds: outcomes.flatMap((o) => (o.toolResult === undefined ? [] : [o.toolResult.id])) }
                     }
                   }),
               progress: embProgress
@@ -9560,30 +9737,30 @@ export class OmegaRuntime {
         // abandoned attempt into a brief and reseed `messages` in place (it is `const`, so mutate the
         // array). On `escalate`, halt the run with a reason. consolidate/compact/continue trace + go on.
         if (this.contextManager !== undefined) {
-          // Stuck / fixation: a signature of THIS turn's tool calls (name + stable args). Identical to
-          // the previous turn's signature ⇒ the agent is repeating the same action.
-          const turnToolKey = (responseToolCalls(response, capturedResponseHandoffs) ?? [])
-            .map((c) => `${c.name}:${stableToolArgKey(c.arguments)}`)
-            .join("|");
-          if (turnToolKey.length > 0) {
-            if (turnToolKey === cmPrevToolKey) {
-              cmRepeatCount += 1;
-            } else {
-              cmRepeatCount = 1;
-              cmPrevToolKey = turnToolKey;
-            }
-          }
+          // Stuck / fixation: a signature of each of THIS turn's tool calls (name + stable args). Identical
+          // to the previous turn's, with the same outcome ⇒ the agent is repeating the same action.
           // Stall: turns since a NEW successful tool result. A repeated/identical result = no progress.
-          const progressKey = outcomes
-            .filter((o) => o.toolResult !== undefined && o.toolResult.ok)
-            .map((o) => JSON.stringify(o.toolResult!.content))
-            .join("|");
-          if (progressKey.length > 0 && progressKey !== cmLastProgressKey) {
-            cmTurnsSinceProgress = 0;
-            cmLastProgressKey = progressKey;
-          } else {
-            cmTurnsSinceProgress += 1;
-          }
+          //
+          // Both are for a circle. So once the run brings something new, the manager counts the fresh
+          // starts of this run from the beginning: three of them in a morning are not the last three of
+          // the day.
+          const news = cmNews.observe(
+            (responseToolCalls(response, capturedResponseHandoffs) ?? []).map(
+              (c) => `${c.name}:${stableToolArgKey(c.arguments)}`
+            ),
+            outcomes.map((o) => o.toolResult),
+            performance.now() - cmToolsStartedAt,
+            this.contextManager,
+            runId
+          );
+          cmStanding.observe(responseToolCalls(response, capturedResponseHandoffs) ?? [], news.repeatedKey, cmNews.brought);
+          // What the monitor makes of the two numbers stands in context-manager-monitor.ts, Rule 3: a fresh
+          // start from a brief at the thresholds of the app, and `escalate` once the fresh starts of a
+          // circle are used up. A person's own limits (turns, calls, tokens, money, time) hold beside
+          // that, whatever the turns bring. A turn whose calls were all refused or held back brings
+          // nothing new.
+          //
+          // Curiosity and foraging below work out signals of their own.
           // Episodic buffer append (Stage 1, only when the manager opted in): this turn's tool
           // outcomes become episodes available for CLS distillation. Bounded two ways — per-episode
           // char cap (tool outputs can be huge) and drop-oldest beyond maxEpisodes.
@@ -9614,16 +9791,16 @@ export class OmegaRuntime {
             lastOutcome: outcomes.flatMap((outcome) => outcome.toolResult === undefined ? []
               : [`${outcome.toolResult.name}: ${outcome.toolResult.ok ? "ok" : "failed"}`]).join("; ")
               || "No tool result was produced.",
-            anchor: { systemPrompt: agent.instructions, goal: conversationAnchorGoal(messages) ?? semanticGoal, constraints: [] },
+            anchor: { systemPrompt: agent.instructions, goal: conversationGoal(messages) ?? semanticGoal, constraints: [] },
             messages,
             estTokens: estimateContextTokens(messages),
-            promptOverheadTokens: cmStaticOverheadTokens + cmTransientTokens,
+            promptOverheadTokens: contextOverflowGuard.toolTokens(cmSentTools) + cmTransientTokens, // with the count of this turn's request
             recallCoverage: cmRecallCoverage,
             rotSignals: contextRotSignals.slice(rotSignalsBeforeTurn),
-            repeatCount: cmRepeatCount,
-            turnsSinceCoreProgress: cmTurnsSinceProgress,
+            repeatCount: news.repeatCount,
+            turnsSinceCoreProgress: news.turnsSinceProgress,
             sandboxId: runId,
-            ...(cmPrevToolKey !== undefined && cmRepeatCount >= 1 ? { repeatedToolKey: cmPrevToolKey } : {}),
+            ...(news.repeatedKey !== undefined && news.repeatCount >= 1 ? { repeatedToolKey: briefStep(news.repeatedKey, responseToolCalls(response, capturedResponseHandoffs) ?? [], stableToolArgKey) } : {}),
             ...(cmRecalledMemoryPointers.length > 0 ? { recalledMemoryPointers: cmRecalledMemoryPointers } : {}),
             // Stage-1 episodic wiring (only when the manager opted in): pressure = buffered count,
             // episodes = the buffer itself. Conditional spread — absent policy passes NEITHER key,
@@ -9653,18 +9830,18 @@ export class OmegaRuntime {
             // The attempt's receipts do NOT die with it: an abandoned attempt whose delegation failed
             // is still a failed delegation this run must not claim it confirmed.
             receiptCarry.harvest(messages, review.freshStartMessages);
-            messages.length = 0;
-            messages.push(...freshStartReseedMessages(messages, review.freshStartMessages));
+            // The reseed reads the messages it replaces, so it is built before they go.
+            messages.splice(0, messages.length, ...freshStartReseedMessages(messages, review.freshStartMessages));
             // The brief is the fresh attempt's starting point, never the context-overflow guard's to cut.
             contextOverflowRunStart = messages.length;
             // Reset run-level turn trackers so the fresh attempt starts clean.
             toolGuidance.resetForFreshStart();
             toolForgeFailureCounts.clear();
             toolForgeProposedGaps.clear();
-            cmPrevToolKey = undefined;
-            cmRepeatCount = 0;
-            cmTurnsSinceProgress = 0;
-            cmLastProgressKey = undefined;
+            // The outcomes seen up to now stay noted: a circle that begins again after the reseed brings
+            // nothing new, so its fresh starts add up and it ends.
+            //
+            cmNews.startAfresh();
             cmEpisodes.length = 0; // the abandoned attempt's episodes die with it
             // The abandoned attempt's open subgoals die with it too — otherwise the next
             // turn's [GOAL STACK] block would render stale frames into the fresh attempt.
@@ -9714,7 +9891,7 @@ export class OmegaRuntime {
             }));
             cmEpisodes.length = 0;
           } else if (review.decision.action === "escalate") {
-            finalResponse = response;
+            finalResponse = response; if (review.decision.noProgress === true) noProgress = cmStanding.stop();
             await this.trace.record(traceEvent(traceId, runId, "context.escalated", {
               turn,
               reason: review.decision.reason
@@ -9729,8 +9906,9 @@ export class OmegaRuntime {
         // action, and whether it produced new progress. A proposed exploration (low learning progress
         // in a fixated region) becomes the next turn's transient hint. Independent of the context
         // manager — computes its own signals so curiosity can run on its own.
-        if (this.curiosity !== undefined && !suppressAdaptiveToolObservations) {
+        if (this.contextManager === undefined && (options.onToolResult !== undefined || (this.curiosity ?? this.foraging ?? this.pressure) !== undefined)) { const made = responseToolCalls(response, capturedResponseHandoffs) ?? []; cmStanding.observe(made, cmNews.observe(made.map((c) => `${c.name}:${stableToolArgKey(c.arguments)}`), outcomes.map((o) => o.toolResult), performance.now() - cmToolsStartedAt, undefined, runId).repeatedKey, cmNews.brought); } if (this.curiosity !== undefined && !suppressAdaptiveToolObservations && !nothingRan) {
           const curToolSig = (responseToolCalls(response, capturedResponseHandoffs) ?? [])
+            .filter((c) => !idsNotRun.has(c.id))
             .map((c) => `${c.name}:${stableToolArgKey(c.arguments)}`)
             .join("|");
           const repeated = curToolSig.length > 0 && curToolSig === curPrevToolSig;
@@ -9738,10 +9916,10 @@ export class OmegaRuntime {
             .filter((o) => o.toolResult !== undefined && o.toolResult.ok)
             .map((o) => JSON.stringify(o.toolResult!.content))
             .join("|");
-          const progressed = curProgressKey.length > 0 && curProgressKey !== curLastProgressKey;
+          const progressed = cmNews.brought === "progress" || curProgressKey.length > 0 && curProgressKey !== curLastProgressKey;
           const observed = this.curiosity.observeTurn({
             turn,
-            toolSignature: curToolSig,
+            toolSignature: briefStep(curToolSig, (responseToolCalls(response, capturedResponseHandoffs) ?? []).filter((c) => !idsNotRun.has(c.id)), stableToolArgKey),
             progressed,
             repeated,
             toolCount: agent.tools?.length ?? 0
@@ -9774,7 +9952,7 @@ export class OmegaRuntime {
             .filter((o) => o.toolResult !== undefined && o.toolResult.ok)
             .map((o) => JSON.stringify(o.toolResult!.content))
             .join("|");
-          const forProgressed = forProgressKey.length > 0 && forProgressKey !== forLastProgressKey;
+          const forProgressed = cmNews.brought === "progress" || forProgressKey.length > 0 && forProgressKey !== forLastProgressKey;
           const fokProxy = forProgressed ? 0.7 : forRepeated ? 0.2 : 0.45;
           const focusText = typeof response.content === "string" ? response.content : JSON.stringify(response.content);
           const forage = await this.foraging.forageIfNeeded({
@@ -9803,17 +9981,17 @@ export class OmegaRuntime {
         // the SAME action class (the controllability killer), progress, and turn-budget consumed.
         // The four-quadrant policy decides the regime; freeze/threat/choke regimes surface a
         // regime-specific shift hint for the NEXT turn. Independent — derives its own signals.
-        if (this.pressure !== undefined) {
+        if (this.pressure !== undefined && !nothingRan) {
           const prsToolSig = (responseToolCalls(response, capturedResponseHandoffs) ?? [])
             .map((c) => `${c.name}:${stableToolArgKey(c.arguments)}`)
             .join("|");
-          const prsFailed = outcomes.some((o) => o.toolResult !== undefined && !o.toolResult.ok);
+          const prsFailed = stepResults.some((result) => !result.ok && !idsNotRun.has(result.id));
           const prsRepeated = prsToolSig.length > 0 && prsToolSig === prsPrevToolSig;
           const prsProgressKey = outcomes
             .filter((o) => o.toolResult !== undefined && o.toolResult.ok)
             .map((o) => JSON.stringify(o.toolResult!.content))
             .join("|");
-          const prsProgressed = prsProgressKey.length > 0 && prsProgressKey !== prsLastProgressKey;
+          const prsProgressed = cmNews.brought === "progress" || prsProgressKey.length > 0 && prsProgressKey !== prsLastProgressKey;
           const turnBudgetConsumed = this.unboundedTurns
             ? 0
             : this.maxTurns > 0 ? (turn + 1) / this.maxTurns : 0;
@@ -9854,12 +10032,12 @@ export class OmegaRuntime {
         // Compound per-tool mastery from the REAL outcomes so the next turn's recall is sharper.
         if (this.toolSkill !== undefined && !suppressAdaptiveToolObservations) {
           for (const outcome of outcomes) {
-            if (outcome.toolResult === undefined) continue;
-            const call = (responseToolCalls(response, capturedResponseHandoffs) ?? []).find((c) => c.id === outcome.message.toolCallId);
+            if (outcome.toolResult === undefined || idsNotRun.has(outcome.toolResult.id)) continue;
+            const call = (responseToolCalls(response, capturedResponseHandoffs) ?? []).find((c) => c.id === outcome.message.toolCallId); if (!(await teachesWhatWorks(call?.arguments, outcome.toolResult.content))) continue;
             this.toolSkill.observeToolOutcome({
               toolName: outcome.toolResult.name,
-              ok: outcome.toolResult.ok,
-              argsKey: call !== undefined ? stableToolArgKey(call.arguments) : "",
+              ok: outcome.toolResult.ok && !saysItFailed(outcome.toolResult.content),
+              argsKey: call !== undefined ? briefArguments(stableToolArgKey(call.arguments), call.arguments) : "",
               turn
             });
           }
@@ -9875,9 +10053,16 @@ export class OmegaRuntime {
       const capturedFromTools = await learningEngine.captureToolResults(agent, toolResults);
       learningItems.push(...capturedFromTools);
 
+      // The run ended before the model could go on with a cut answer: the parts so far are the answer.
+      const endedOnCut = cutAnswer !== undefined && finalResponse === cutAnswer.response;
+      if (cutAnswer !== undefined && endedOnCut) {
+        removeMessages(messages, cutAnswer.messages);
+        messages.push({ role: "assistant", content: cutAnswer.response.content, metadata: turnTruncationFields(cutAnswer.response, cutAnswer.truncation) });
+      }
+
       // A model-call limit delivers a partial answer without continuation or a paid verification.
       // Still settle its claims, including a retained answer after a refused context refit.
-      if ((stopReason === "model_call_limit" || stopReason === "deadline") && finalResponse !== undefined) {
+      if ((stopReason === "model_call_limit" || stopReason === "deadline" || endedOnCut) && finalResponse !== undefined) {
         if (completionGate !== undefined) {
           const evaluation = await completionGate.evaluate(finalResponse.content, runSignal);
           throwIfRuntimeAborted(runSignal);
@@ -9891,7 +10076,7 @@ export class OmegaRuntime {
                 mode: activeAdversarialVerify.mode,
                 capability: "verifier_judgement",
                 policy: "abstain",
-                claim: `UNVERIFIED: the ${stopReason === "deadline" ? "run deadline" : "model-call limit"} ended the run before this answer could be verified.`
+                claim: `UNVERIFIED: the ${stopReason === "deadline" ? "run deadline" : stopReason === "model_call_limit" ? "model-call limit" : "cost limit"} ended the run before this answer could be verified.`
               };
         }
       }
@@ -10110,7 +10295,7 @@ export class OmegaRuntime {
       // stores nothing, whatever its write flags say.
       const automaticMemoryWrites = agent.memory?.enabled === true;
       const automaticWriteScope = automaticMemoryWrites ? automaticConversationWriteScope(agent.memory, runScope) : "session"; const automaticSessionBound = automaticWriteScope === "session" || !automaticWriteNamesUser(ownField(runScope, "userId")); const ownDataField = (holder: unknown, key: string): unknown => { if (holder === null || typeof holder !== "object") return undefined; const desc = Object.getOwnPropertyDescriptor(holder, key); return desc !== undefined && Object.hasOwn(desc, "value") ? desc.value : undefined; }; const automaticTurnRole = (role: "user" | "assistant"): { readonly turnRole?: "user" | "assistant" } => ownDataField(ownDataField(agent.memory, "retrieval"), "echoDemotion") === false ? {} : { turnRole: role }; // a record at a scope other than `session` that names its owner keeps the run's session in `metadata.sessionId`, not on the record, so the owner's later conversations recall it; a run that names no user, or names the empty string, writes as at BASE (round 2: it carries `metadata.omegaAutomaticWrite: true`, and the admission law admits it only to a query naming the same owner; round 3: "" names no user); echo demotion reads it (own data echoDemotion: false writes none)
-      if (automaticMemoryWrites && agent.memory?.writeUserMessages) {
+      const userNote = typedInput === undefined ? semanticGoal : hostTextUnchecked(inputGuard, agent, pendingToolTurn !== undefined) ? "" : projectSemanticGoal(typedInput); if (automaticMemoryWrites && agent.memory?.writeUserMessages && savesTurnNotes() && (typedInput === undefined || userNote !== "")) {
         await gatedPut({
           scope: automaticWriteScope,
           agentId: agent.id,
@@ -10118,7 +10303,7 @@ export class OmegaRuntime {
           ...(ownField(runScope, "userId") !== undefined ? { ownerId: ownField(runScope, "userId")! } : {}),
           ...(ownField(runScope, "orgId") !== undefined ? { orgId: ownField(runScope, "orgId")! } : {}),
           ...(ownField(runScope, "workspaceId") !== undefined ? { workspaceId: ownField(runScope, "workspaceId")! } : {}),
-          content: storedUserTurn,
+          content: storedUserTurn ?? userNote,
           tags: agent.memory.tags ?? ["conversation"],
           importance: 0.3,
           metadata: { runId, ...(automaticSessionBound ? {} : { sessionId, omegaAutomaticWrite: true }), ...automaticTurnRole("user"), ...(sourceTimestamps && inputAcceptedAtMs !== undefined ? { source: { timestamp: new Date(inputAcceptedAtMs).toISOString() } } : {}) }
@@ -10144,7 +10329,7 @@ export class OmegaRuntime {
         await terminalStream.release({ ...finalResponse, content: qualifiedContent });
       }
 
-      if (automaticMemoryWrites && agent.memory?.writeAssistantMessages && finalResponse) {
+      if (automaticMemoryWrites && agent.memory?.writeAssistantMessages && finalResponse && savesTurnNotes()) {
         await gatedPut({
           scope: automaticWriteScope,
           agentId: agent.id,
@@ -10216,7 +10401,7 @@ export class OmegaRuntime {
       const finalCitations = finalResponse === undefined || answerAltered ? undefined : ownField(finalResponse, "citations");
       const output: RunOutput = {
         ...(verifyGate !== undefined ? { verifyGate: verifyGateReportNow() } : {}),
-        ...(stopReason !== undefined ? { stopReason } : {}),
+        ...(stopReason !== undefined ? { stopReason } : {}), ...(noProgress !== undefined ? { noProgress } : hostStop !== undefined ? { noProgress: hasNoLastAnswer ? withoutLastAnswer(hostStop === true ? cmStanding.stop() : hostStop) : hostStop === true ? cmStanding.stop() : hostStop } : {}),
         ...(actionFollowThroughContinuations > 0 ? { actionFollowThrough: { continued: actionFollowThroughContinuations } } : {}),
         ...(outputTruncation !== undefined ? { outputTruncation } : {}),
         ...(contextWindowStop !== undefined ? { truncated: true as const, truncation: contextWindowStop } : {}),
@@ -10252,6 +10437,8 @@ export class OmegaRuntime {
           ...(selectorUsageUnknown > 0 ? { memorySelectionUsage: { unknownCalls: selectorUsageUnknown } } : {}), ...memorySelectionSkippedMetadata(memorySelectionSkipped),
           ...(selectorCalls > 0 ? { usageItems: { selector: { calls: selectorCalls, ...selectorUsage } } } : {}),
           ...(outputTruncation !== undefined ? { outputTruncated: true, outputTruncation } : {}),
+          // The run asked for a tool that the model can not be made to call, and the reply called none.
+          ...(toolChoiceNotMet !== undefined ? { toolChoiceNotMet } : {}),
           // The agent's version and prompt version (agentPromptIdentity): a run traces back to its prompt.
           ...agentPromptIdentity(agent),
           contextPack: summarizeContextPack(initial.contextPack),
@@ -10293,7 +10480,7 @@ export class OmegaRuntime {
       this.responsesChains.delete(runId);
       discardInputTrace();
       pendingInputPublications.length = 0;
-      if (parallelInputState.pending) parallelInputAbort?.abort(primaryFailureError ?? new Error("Runtime run ended.")); await runShellJobs.reap(); // every background job and left-behind process group ends with the run, before the sandbox is disposed
+      if (parallelInputState.pending) parallelInputAbort?.abort(primaryFailureError ?? new Error("Runtime run ended.")); if (reapRunShellJobs) await runShellJobs.reap(); else await blockingShellJobs.reap(); // run-owned jobs and blocking-shell left-behind groups end before the sandbox is disposed
       try { unsubscribeSpendLedger?.();
       let cleanupFailureKind: "executed_verifier" | "primary" | undefined;
       // A remote machine the runtime built itself from the spec (no sandboxFactory) is the runtime's to delete.
@@ -10307,18 +10494,18 @@ export class OmegaRuntime {
         }
         if (sandboxForCleanup !== undefined) {
           try {
-            await sandboxForCleanup.dispose?.(); await recordSandboxReapedOrphans(this.trace, traceId, runId, sandboxForCleanup);
+            noteTurnEnded(sandboxForCleanup); await sandboxForCleanup.dispose?.(); await recordSandboxReapedOrphans(this.trace, traceId, runId, sandboxForCleanup);
           } catch {
             cleanupFailureKind ??= "primary";
           }
         }
       } else if (this.buildsOwnSandboxes && sandboxForCleanup?.mode === "local") {
-        // A local sandbox the runtime built from the spec is the runtime's too: nothing else holds it.
+        // A local sandbox the runtime built from the spec is the runtime's too: nothing else holds it (a session has its own).
         // Disposing it deletes its private temp directory, if any; LocalSandbox.dispose never throws, and a
         // failure here must not fail the run, so nothing is recorded. The verifier sandbox is the
         // caller's (`executedVerifierSandboxFactory`), so it is left alone.
         try {
-          await sandboxForCleanup.dispose?.(); await recordSandboxReapedOrphans(this.trace, traceId, runId, sandboxForCleanup);
+          noteTurnEnded(sandboxForCleanup); await sandboxForCleanup.dispose?.(); await recordSandboxReapedOrphans(this.trace, traceId, runId, sandboxForCleanup);
         } catch {
           // Unreachable for LocalSandbox; a temp directory it could not delete goes at process exit.
         }
@@ -10326,10 +10513,10 @@ export class OmegaRuntime {
       closeAskRunCount(runId); if (!primaryFailed && cleanupFailureKind === undefined && completedOutput !== undefined && verifierDraft !== undefined) { // the run settled: its ask count closes (ask-agent-count.ts)
         try { await verifierDraft.deliver(completedOutput.content); }
         catch (error) { primaryFailed = true; primaryFailureError = error; primaryFailureStage = "execution"; await verifierDraft.fail(); }
-      }
+      } const endedWell = (): boolean => !primaryFailed && runEndedWell(completedOutput, callerRunSignal); onEnd?.(endedWell); if (!endedWell()) await endSessionsStartedIn(sandboxForCleanup);
       if (primaryFailed) {
         try {
-          await this.trace.record(traceEvent(traceId, runId, "run.failed", { error: publicRuntimeFailureDetail(primaryFailureStage ?? "execution"), ...publicRuntimeFailureCauseWith(publicRuntimeFailureClassification(primaryFailureError), primaryFailureError) }));
+          await this.trace.record(traceEvent(traceId, runId, "run.failed", { error: publicRuntimeFailureDetail(primaryFailureStage ?? "execution"), ...publicRuntimeFailureCauseWith(publicRuntimeFailureClassification(primaryFailureError), primaryFailureError), ...failureLimitField(primaryFailureError) }));
         } catch { /* Terminal telemetry is best-effort; preserve the primary failure, including undefined. */ }
         if (primaryFailureError instanceof Error && failedRunUsage !== undefined && Object.keys(failedRunUsage).length > 0 && !Object.hasOwn(primaryFailureError, "usage")) {
           try {
@@ -10493,7 +10680,7 @@ export class OmegaRuntime {
     }
     const unsupported = unsupportedModalities(provider, requiredModalitiesForRequest(providerRequest));
     if (unsupported.length) {
-      throw new Error(`Model provider ${provider.id} does not support required modalities: ${unsupported.join(", ")}.`);
+      throw untypedInputError(providerRequest.messages) ?? new Error(`Model provider ${provider.id} does not support required modalities: ${unsupported.join(", ")}.`);
     }
 
     if (this.streaming === "required" && !isStreamingModelProvider(provider)) {
@@ -10640,6 +10827,7 @@ export class OmegaRuntime {
       const streamRequest = withMcpApprover(providerRequest, this.approveTool !== undefined ? this.remoteMcpApprover(context, providerRequest.signal) : undefined);
       const byteLimit = providerRequest.outputByteLimit;
       const byteState: OutputByteCapState = { cut: undefined };
+      const doneModelWait = pauseWorkClockForModel();
       const streamEvents = withStreamCutResendRun(context, () => streamModelResponse(provider, streamRequest));
       const providerEvents = admitModelDispatch === undefined ? streamEvents : admitAfterModelStreamStarted(streamEvents, admitModelDispatch, () => { observerFailed = true; });
       const collected = collectModelStream(byteLimit === undefined ? providerEvents : capModelStreamEvents(providerEvents, byteLimit, turn, byteState), {
@@ -10690,10 +10878,11 @@ export class OmegaRuntime {
         const cut = byteState.cut ?? outputByteCutOf(capped);
         return cut === undefined ? capped : withOutputByteCut(capped, cut);
       });
-      return onProduced === undefined ? bounded : bounded.then((response) => {
+      const result = onProduced === undefined ? bounded : bounded.then((response) => {
         if (!productionRecorded) onProduced(); // Delta-only streams become a response when collection completes.
         return response;
       });
+      return result.finally(doneModelWait);
     }
 
     // A provider without stream() still gives the stream callback one consistent sequence: started
@@ -10719,19 +10908,22 @@ export class OmegaRuntime {
       // A remote MCP approval of an OpenAI Responses provider is decided by this run's approveTool (models.ts settleMcpApprovals).
       const approvedRequest = withMcpApprover(physicalRequest, this.remoteMcpApprover(context, physicalRequest.signal));
       let generated: Promise<ModelResponse>; admitModelDispatch?.();
-      try { generated = withGatewayErrorResendRun(context, () => withGenerateResendTrace((resend) => trace.record(traceEvent(context.traceId, context.runId, "model.generate.resent", { turn, model: providerRequest.agent.model, ...resend })), () => provider.generate(approvedRequest))); }
-      catch (error) { requestFailed = true; throw error; }
-      const operation = onProduced === undefined ? generated : generated.then((response) => { onProduced(); return response; });
-      if (physicalRequest !== providerRequest) {
-        await trace.record(traceEvent(context.traceId, context.runId, "model.tool_result_media.projected", {
-          providerId: provider.id,
-          turn,
-          ...modelToolResultMediaProjectionTelemetry(request, physicalRequest)
-        }));
-      }
+      const doneModelWait = pauseWorkClockForModel();
       try {
-        response = await promiseWithAbort(operation, physicalRequest.signal, () => new Error(`Runtime model request aborted for provider ${provider.id}.`));
-      } catch (error) { requestFailed = true; throw error; }
+        try { generated = withGatewayErrorResendRun(context, () => withGenerateResendTrace((resend) => trace.record(traceEvent(context.traceId, context.runId, "model.generate.resent", { turn, model: providerRequest.agent.model, ...resend })), () => provider.generate(approvedRequest))); }
+        catch (error) { requestFailed = true; throw error; }
+        const operation = onProduced === undefined ? generated : generated.then((response) => { onProduced(); return response; });
+        if (physicalRequest !== providerRequest) {
+          await trace.record(traceEvent(context.traceId, context.runId, "model.tool_result_media.projected", {
+            providerId: provider.id,
+            turn,
+            ...modelToolResultMediaProjectionTelemetry(request, physicalRequest)
+          }));
+        }
+        try {
+          response = await promiseWithAbort(operation, physicalRequest.signal, () => new Error(`Runtime model request aborted for provider ${provider.id}.`));
+        } catch (error) { requestFailed = true; throw error; }
+      } finally { doneModelWait(); }
     } catch (error) {
       // The callback saw the call start, so it sees it end, as a streamed call's failure does: the turn may be sent
       // again (a context-overflow refit). The provider's error is the one thrown, whatever the callback does.
@@ -10821,7 +11013,7 @@ export class OmegaRuntime {
         source: untrusted.source,
         classes: [...untrusted.classes],
         detectors: [...untrusted.detectors],
-        complete: untrusted.complete
+        complete: untrusted.complete, ...(untrusted.paths !== undefined ? { paths: [...untrusted.paths] } : {})
       }));
     }
     return this.screenModelBoundToolResult(await traceUntrustedScreen(this.trace, projection, call, true, traceId, runId), call, traceId, runId, true);
@@ -10864,7 +11056,7 @@ export class OmegaRuntime {
     /** A policy reason already read for this call (a resume), used instead of reading the policy again. */
     policy?: { readonly reason: ReturnType<OmegaRuntime["toolApprovalPolicy"]> }
   ): Promise<ToolApprovalDecision> {
-    const policyReason = policy === undefined ? this.toolApprovalPolicy(tool, call) : policy.reason;
+    const read = policy ?? takeScheduledApprovalPolicy(this.approvalRequired, tool, call, () => toolApprovalReason(tool, this.approvalRiskThreshold, this.unannotatedTools)); const policyReason = read === undefined ? this.toolApprovalPolicy(tool, call) : read.reason; // the scheduler's reading of approvalRequired for this call, if it took one (approvalRequiredOnce)
     // after a flagged result, the escalation asks even where the policy would not ("never" included). With a
     // policy reason it is added to that reason, so the approver sees both.
     const escalation = this.runInjectionEscalation(context, tool);
@@ -10874,6 +11066,8 @@ export class OmegaRuntime {
     if (approvalReason === undefined) {
       return { approved: true, reason: "Approval not required." };
     }
+    const refused = refusedByArguments(tool, call.arguments);
+    if (refused !== undefined) return refused;
     // A JavaScript host can return a non-string (null, false) from approvalRequired. Only undefined means
     // "not required", so anything else that is not a string refuses the call with a reason the host can act on.
     const returned: unknown = approvalReason;
@@ -11008,6 +11202,8 @@ export class OmegaRuntime {
       };
     }
 
+    // The error of a call that cannot work can hold text of a file, which no event holds after a run: only the posture is recorded.
+    const recorded: Partial<ToolApprovalDecision> = isCallError(resolved) ? { metadata: { posture: CALL_ERROR } } : resolved;
     await this.trace.record(
       withApprovalEditDetail(traceEvent(context.traceId, context.runId, "tool.approval.resolved", {
         approvalId: request.id,
@@ -11015,9 +11211,9 @@ export class OmegaRuntime {
         callId: request.callId,
         approved: resolved.approved,
         ...(ownField(resolved, "response") !== undefined || ownField(resolved, "result") !== undefined ? { responded: true } : {}),
-        ...(declaredField(resolved, "reason") !== undefined ? { reason: declaredField(resolved, "reason")! } : {}),
+        ...(declaredField(recorded, "reason") !== undefined ? { reason: declaredField(recorded, "reason")! } : {}),
         ...(declaredField(resolved, "reviewerId") !== undefined ? { reviewerId: declaredField(resolved, "reviewerId")! } : {}),
-        ...(declaredField(resolved, "metadata") !== undefined ? { metadata: declaredField(resolved, "metadata")! } : {}),
+        ...(declaredField(recorded, "metadata") !== undefined ? { metadata: declaredField(recorded, "metadata")! } : {}),
         ...editTrace
       }), editDetail)
     );
@@ -11042,7 +11238,7 @@ export class OmegaRuntime {
     let queryCount = 0;
     let recallStartedAt: string | undefined;
     let recallEndedAt: string | undefined;
-    let refreshBlocks: (() => Promise<ContextPack>) | undefined;
+    let refreshBlocks: (() => Promise<ContextPack>) | undefined; const said = keepLeftOut(input);
     const contextPack = await assembleRunContextPack({
       screenMemoryBlockWrite: (content, scope) => this.screenBlock(content, scope, context),
       onBlockRefreshReady: (refresh) => { refreshBlocks = refresh; },
@@ -11089,8 +11285,8 @@ export class OmegaRuntime {
       return contextVersionRecord;
     };
     const initial: { -readonly [Key in keyof InitialMessagePlan]: InitialMessagePlan[Key] } = {
-      systemPrompt: "", messages: [], contextPack, capturePack, ...(refreshBlocks ? { refreshBlocks } : {}),
-      renderSystem: (pack) => [agent.instructions, skillInstructions, renderContextPack(pack), procedures.text].filter(Boolean).join("\n\n")
+      systemPrompt: "", messages: [], contextPack, said, capturePack, ...(refreshBlocks ? { refreshBlocks } : {}),
+      renderSystem: (pack) => [agent.instructions, skillInstructions, pack === undefined || (recallPlacementIsTurn(agent) && pack === contextPack) ? "" : renderContextPack(pack), procedures.text].filter(Boolean).join("\n\n")
     };
     const captureContext = async () => {
       const captured = await capturePack(contextPack);
@@ -11165,8 +11361,8 @@ export class OmegaRuntime {
   }
 }
 
-/** The reserved `omegaInputContinuation` values; each marks a runtime- or agent-authored run input. */
-const RUN_INPUT_CONTINUATIONS: ReadonlySet<unknown> = new Set(["handoff", "task_check", "structured_output_repair", "delegation", "orchestration"]);
+// RUN_INPUT_CONTINUATIONS (conversation-request.ts) holds the reserved `omegaInputContinuation` values; each marks a
+// runtime- or agent-authored run input.
 
 /**
  * Attribute an orchestrator's input to its source without copying run metadata onto ordinary user turns. A `runJson`
@@ -11177,7 +11373,7 @@ function runInputMessage(input: RunInput): Message {
   const origin = metadata === undefined ? undefined
     : isStructuredOutputRepairInput({ metadata }) ? "structured_output_repair" : ownField(metadata, "omegaInputContinuation");
   return { role: "user", content: input.input,
-    ...(RUN_INPUT_CONTINUATIONS.has(origin) ? { metadata: { runtimeContinuation: origin as string } } : {}) };
+    ...(RUN_INPUT_CONTINUATIONS.has(origin) ? { metadata: { runtimeContinuation: origin as string } } : conversationTurnMarks(metadata)) };
 }
 
 /**
@@ -11706,21 +11902,18 @@ function warnMcpCallDeniedWithoutApprover(context: RuntimeContext, server: strin
   process.emitWarning(`Remote MCP call ${server}/${tool} was denied: no approveTool is configured.`, { code: "OMEGA_MCP_CALL_DENIED" });
 }
 
-/**
- * A copy of the request (every own property, the same prototype) whose `mcpApprover` is the runtime's own, or that has
- * none when `approver` is `undefined`. A field of that name the request already holds is replaced or removed, not forwarded.
- */
-function withMcpApprover(request: ModelRequest, approver: NonNullable<ModelRequest["mcpApprover"]> | undefined): ModelRequest {
-  if (approver === undefined && !Object.hasOwn(request, "mcpApprover")) return request;
-  // Null-prototype descriptors: a polluted Object.prototype.get/set/value/writable cannot reshape or throw on the copy.
-  const descriptors: PropertyDescriptorMap = modelRequestOwnDescriptors(request);
-  delete descriptors.mcpApprover;
-  // Not enumerable: the request still clones, compares and serializes as the caller built it; internal copies carry it.
-  if (approver !== undefined) {
-    descriptors.mcpApprover = { __proto__: null, value: approver, enumerable: false, configurable: true, writable: false } as PropertyDescriptor;
-  }
-  // The provider secret-mask snapshot is keyed on the request object, so the copy carries it.
-  return carryProviderRequestMask(request, Object.create(Object.getPrototypeOf(request) as object | null, descriptors) as ModelRequest);
+function memoryRecordTraceData(record: MemoryRecord): JsonObject {
+  return {
+    memoryId: record.id,
+    scope: record.scope,
+    kind: record.kind ?? "",
+    tags: [...record.tags],
+    importance: record.importance,
+    ...(ownField(record, "ownerId") !== undefined ? { ownerId: ownField(record, "ownerId")! } : {}), // own ids only (P-POLL PP-48)
+    ...(ownField(record, "workspaceId") !== undefined ? { workspaceId: ownField(record, "workspaceId")! } : {}),
+    ...(ownField(record, "agentId") !== undefined ? { agentId: ownField(record, "agentId")! } : {}),
+    ...(ownField(record, "sessionId") !== undefined ? { sessionId: ownField(record, "sessionId")! } : {})
+  };
 }
 
 function toolApprovalReason(
@@ -11747,35 +11940,39 @@ function toolApprovalReason(
   }
   if (approvalPolicyField(policy, "mode") === "on-risk" && isRiskAtLeast(annotationField(annotations, "risk"), threshold)) {
     const reason = approvalPolicyField(policy, "reason");
-    return reason?.trim() ? reason : `Tool risk is ${annotationField(annotations, "risk")}; approval threshold is ${threshold}.`;
+    return reason?.trim() ? reason : `Tool risk is ${annotationField(annotations, "risk")}; approval threshold is ${threshold}.${riskWordsNote(annotationField(annotations, "risk"), threshold)}`;
   }
   if (!policy && (annotationField(annotations, "destructive") || isRiskAtLeast(annotationField(annotations, "risk"), threshold))) {
     return annotationField(annotations, "destructive")
       ? "Tool is marked destructive and requires approval."
-      : `Tool risk is ${annotationField(annotations, "risk")}; approval threshold is ${threshold}.`;
+      : `Tool risk is ${annotationField(annotations, "risk")}; approval threshold is ${threshold}.${riskWordsNote(annotationField(annotations, "risk"), threshold)}`;
   }
 
   return undefined;
+}
+
+/**
+ * A copy of the request (every own property, the same prototype) whose `mcpApprover` is the runtime's own, or that has
+ * none when `approver` is `undefined`. A field of that name the request already holds is replaced or removed, not forwarded.
+ */
+function withMcpApprover(request: ModelRequest, approver: NonNullable<ModelRequest["mcpApprover"]> | undefined): ModelRequest {
+  if (approver === undefined && !Object.hasOwn(request, "mcpApprover")) return request;
+  // Null-prototype descriptors: a polluted Object.prototype.get/set/value/writable cannot reshape or throw on the copy.
+  const descriptors: PropertyDescriptorMap = modelRequestOwnDescriptors(request);
+  delete descriptors.mcpApprover;
+  // Not enumerable: the request still clones, compares and serializes as the caller built it; internal copies carry it.
+  if (approver !== undefined) {
+    descriptors.mcpApprover = { __proto__: null, value: approver, enumerable: false, configurable: true, writable: false } as PropertyDescriptor;
+  }
+  // The provider secret-mask snapshot is keyed on the request object, so the copy carries it.
+  return carryProviderRequestMask(request, Object.create(Object.getPrototypeOf(request) as object | null, descriptors) as ModelRequest);
 }
 
 function isRiskAtLeast(risk: ToolRiskLevel | undefined, threshold: ToolRiskLevel): boolean {
   if (!risk) {
     return false;
   }
-  return riskRank(risk) >= riskRank(threshold);
-}
-
-function riskRank(risk: ToolRiskLevel): number {
-  switch (risk) {
-    case "low":
-      return 1;
-    case "medium":
-      return 2;
-    case "high":
-      return 3;
-    case "critical":
-      return 4;
-  }
+  return reachesRisk(risk, threshold);
 }
 
 function approvalRequestToJson(request: ToolApprovalRequest) {
@@ -11787,20 +11984,6 @@ function approvalRequestToJson(request: ToolApprovalRequest) {
     reason: request.reason,
     ...(ownField(request, "risk") !== undefined ? { risk: ownField(request, "risk")! } : {}),
     ...(ownField(request, "annotations") !== undefined ? { annotations: cachedAnnotationsToJson(ownField(request, "annotations")!) } : {})
-  };
-}
-
-function memoryRecordTraceData(record: MemoryRecord): JsonObject {
-  return {
-    memoryId: record.id,
-    scope: record.scope,
-    kind: record.kind ?? "",
-    tags: [...record.tags],
-    importance: record.importance,
-    ...(ownField(record, "ownerId") !== undefined ? { ownerId: ownField(record, "ownerId")! } : {}), // own ids only (P-POLL PP-48)
-    ...(ownField(record, "workspaceId") !== undefined ? { workspaceId: ownField(record, "workspaceId")! } : {}),
-    ...(ownField(record, "agentId") !== undefined ? { agentId: ownField(record, "agentId")! } : {}),
-    ...(ownField(record, "sessionId") !== undefined ? { sessionId: ownField(record, "sessionId")! } : {})
   };
 }
 
@@ -11831,7 +12014,7 @@ function disallowedApprovalDecision(
 function rejectedToolResultAttribution(decision: ToolApprovalDecision): JsonObject | undefined {
   const metadata = declaredField(decision, "metadata");
   const posture = metadata == null ? undefined : declaredField(metadata, "posture");
-  if (posture === "sandbox-policy") return { refusedBy: "sandbox_policy", promptShown: false };
+  if (posture === "sandbox-policy") return { refusedBy: "sandbox_policy", promptShown: false }; if (posture === "system-limit") return { refusedBy: "system_limit", promptShown: false };
   if (posture === "plan") return { refusedBy: "plan_mode", promptShown: false };
   const cause = metadata == null ? undefined : declaredField(metadata, "declineCause");
   if (cause === "denied") return { refusedBy: "operator", promptShown: true };
@@ -11839,16 +12022,30 @@ function rejectedToolResultAttribution(decision: ToolApprovalDecision): JsonObje
   return undefined;
 }
 
-function rejectedToolResult(call: ToolCall, decision: ToolApprovalDecision): ToolResult {
+/**
+ * The result of a call that the host found unable to work before it asked anybody (`posture: "call-error"`), as the tool would
+ * have ended it: with the value that it returns, which holds the error, or with the error that it throws.
+ */
+function errorOfTheCall(call: ToolCall, decision: ToolApprovalDecision, effect: ToolEffectDisposition): ToolResult | undefined {
+  if (!isCallError(decision)) return undefined;
+  const returned = declaredField(declaredField(decision, "metadata")!, "returned");
+  if (returned != null) return { id: call.id, name: call.name, ok: true, content: returned };
+  return { id: call.id, name: call.name, ok: false, effect, content: null, error: maskedErrorText(declaredField(decision, "reason") ?? "The call cannot work.") };
+}
+
+function rejectedToolResult(call: ToolCall, decision: ToolApprovalDecision, effect: ToolEffectDisposition): ToolResult {
   const reason = declaredField(decision, "reason") ?? "Tool approval was rejected.";
+  // A host may say the reason to the model in other words than on its screens and in its records (`error`).
+  const metadata = declaredField(decision, "metadata");
+  const reasonForModel = metadata == null ? undefined : declaredField(metadata, "reasonForModel");
   return {
     id: call.id,
     name: call.name,
-    ok: false,
+    ok: false, effect,
     content: {
       approval: "rejected",
       ...(rejectedToolResultAttribution(decision) ?? {}),
-      reason
+      reason: typeof reasonForModel === "string" ? reasonForModel : reason
     },
     error: reason,
     metadata: {
@@ -11856,7 +12053,7 @@ function rejectedToolResult(call: ToolCall, decision: ToolApprovalDecision): Too
         required: true,
         approved: false,
         ...(declaredField(decision, "reviewerId") !== undefined ? { reviewerId: declaredField(decision, "reviewerId")! } : {}),
-        ...(declaredField(decision, "metadata") !== undefined ? { metadata: declaredField(decision, "metadata")! } : {})
+        ...(metadata !== undefined ? { metadata } : {})
       }
     }
   };
@@ -12237,7 +12434,7 @@ async function traceMemoryScopeRefusal(trace: TraceSink, traceId: string, runId:
 }
 
 // Reads that never take a field from Object.prototype (PPOLL-RUNTIME). At the end so that no line above it moves (the docs cite this file by line number).
-import { declaredField, restrictingField } from "./declared-field.js";
+import { CALL_ERROR, isCallError, refusedByArguments } from "./call-cannot-run.js"; import { declaredField, restrictingField } from "./declared-field.js"; import { reachesRisk, riskWordsNote } from "./tool-risk-level.js";
 import { HANDOFF_ROUTE_DISABLED_KEY, handoffRoutePolicy } from "./handoff-route-policy.js";
 import type { ToolApprovalPolicy } from "./types.js";
 /** A tool's annotations as the tool or its class declares them, never `Object.prototype`'s; by rule R (lead ruling 192, below). */
@@ -12247,7 +12444,8 @@ function declaredToolRisk(tool: ToolDefinition | undefined): ToolRiskLevel | und
 /** A field of an approval policy that may be absent (as `policy?.[key]` reads it), the same way. */
 function approvalPolicyField<K extends keyof ToolApprovalPolicy>(policy: ToolApprovalPolicy | undefined, key: K): ToolApprovalPolicy[K] | undefined { return policy == null ? undefined : restrictingField(policy, key, "The tool's approval policy", toolReadFrom(policy)); }
 // B2's own-field reads (P-POLL B2 verify repair H1: the automatic writes' trace data, the write gate's candidate ids), kept beside PPOLL-RUNTIME's declaredField reads.
-import { ownField } from "./own-fields.js";
+import { ownField, regExpExec } from "./own-fields.js";
+import { resumedTurnMessages } from "./resumed-system-text.js";
 import { errorForbidsModelResend, mcpApprovalToolName } from "./openai-responses-mcp.js";
 import { hookErrorName } from "./hook-error-name.js";
 import { ResponsesChainTracker } from "./openai-responses-state.js";
@@ -12258,11 +12456,11 @@ export type { OmegaRunModelSettings } from "./run-model-settings.js";
 // a Proxy answers, never an Object.prototype's (this realm's or a vm context's). When a Proxy could answer a field from an
 // Object.prototype, the field is undetermined and each decision takes its restrictive value. At the end so that no line
 // above it moves.
-import { handedOn, heldMetadataField, isOrUndetermined, mediaWindowAnnotations, metadataField, resultMediaRequiredBy, syscallAnnotations, toolAnnotation, toolAnnotationsRead, toolMetadataField } from "./tool-annotation-reads.js";
+import { TOOL_EXECUTION_ORDER_IN_TURN, handedOn, heldMetadataField, isOrUndetermined, mediaWindowAnnotations, metadataField, resultMediaRequiredBy, syscallAnnotations, toolAnnotation, toolAnnotationsRead, toolMetadataField } from "./tool-annotation-reads.js";
 
 // A tool-call turn the provider declined or stopped at its output limit runs none of its calls. Imported
 // last (imports are hoisted) so the lines above keep the numbers the docs cite.
-import { DECLINED_TURN_TOOL_CALL_ERROR, MIDDLEWARE_MODEL_NOT_RUN, declineTraceData, notRunToolMessage, notRunToolResult, notRunToolTurn, outputLimitTurnToolCallError, withoutToolCalls, type NotRunToolTurn } from "./runtime-not-run-tool-turn.js";
+import { DECLINED_TURN_TOOL_CALL_ERROR, MAX_CUT_TOOL_TURNS, MAX_CUT_WITHOUT_STEP, MIDDLEWARE_MODEL_NOT_RUN, OmegaOutputLimitRepeatedError, cutAgainWithoutStep, cutToolTurnsAtEnd, cutTooOften, declineTraceData, notRunToolMessage, notRunToolResult, notRunToolTurn, outputLimitTurnToolCallError, withoutToolCalls, type CutWithoutStep, type NotRunToolTurn } from "./runtime-not-run-tool-turn.js";
 
 /**
  * The `memory.recalled` fields that name the quarantined context repair policies of the run's agent that prefer a
@@ -12533,11 +12731,49 @@ export interface OmegaRuntimeRunOptions {
   readonly streamReadOnlyVerificationTurns?: boolean;
 }
 
+/**
+ * Key under which Omega's own chat and page ask for the live, provisional stream on every verifier turn, also after tools that
+ * changed something: they say that the check is still open, and what it found. The rules of the option beside it hold. No option.
+ */
+const SHOWN_BEFORE_CHECK: unique symbol = Symbol.for("omega.runtime.shown-before-check");
+
+/**
+ * Key under which they also say what the model is told after a reply that was cut at the output limit, in place of the runtime's own
+ * sentence: only they know whether the person has the cut text on the screen. Undefined leaves that sentence. No option either.
+ */
+const GO_ON_AFTER_CUT: unique symbol = Symbol.for("omega.runtime.go-on-after-cut");
+
+function wordsAfterCut(options: OmegaRuntimeRunOptions): string | undefined {
+  if (!Object.hasOwn(options, GO_ON_AFTER_CUT)) return undefined;
+  const words: unknown = (options as { readonly [GO_ON_AFTER_CUT]?: () => unknown })[GO_ON_AFTER_CUT]?.();
+  return typeof words === "string" && words !== "" ? words : undefined;
+}
+
+/** On the message with those words: the cut reply before it stays on the screen as a part of the answer. */
+const CUT_TEXT_STAYS = "cutTextStays";
+/** Beside the claimed solution of a check, when that is made of several parts: the last one alone. The surface shows only that when it is refused. */
+const LAST_PART: unique symbol = Symbol.for("omega.adversarial-verify.last-part");
+
+/**
+ * The cut parts at the end of the transcript that the next reply goes on with, as one text; "" when it begins an answer of its own.
+ * `before`: the transcript without them. A check that read them there too would take the cut one for the end of the answer.
+ */
+function cutPartsAtEnd(messages: readonly Message[]): { readonly parts: string; readonly before: readonly Message[] } {
+  let parts = "", end = messages.length;
+  for (; end > 1; end -= 2) {
+    const asked = messages[end - 1]!, part = messages[end - 2]!;
+    if (heldMetadataField(asked, CUT_TEXT_STAYS) !== true || part.role !== "assistant" || typeof part.content !== "string") break;
+    parts = joinCutText(part.content, parts);
+  }
+  return { parts, before: end === messages.length ? messages : messages.slice(0, end) };
+}
+
 /** This opt-in must be an own field: ownField also permits caller-defined prototypes. */
 function readOnlyVerificationStreamEnabled(
   options: OmegaRuntimeRunOptions,
   evidence: readonly ExecutedCompletionToolEvidence[]
 ): boolean {
+  if (isShownBeforeCheck(options)) return true;
   return Object.hasOwn(options, "streamReadOnlyVerificationTurns") &&
     ownField(options, "streamReadOnlyVerificationTurns") === true &&
     evidence.every((item) => !item.mutating);
@@ -12560,12 +12796,14 @@ function createReadOnlyVerificationDraft(
   let streaming: boolean | undefined;
   let outcomeKey: string | undefined;
   let canonical: ModelResponse | undefined;
+  let earlier: { readonly discard: (reason: string, verdict: string) => Promise<void> } | undefined;
   const withdraw = async (reason: string, verdict: string): Promise<void> => {
     // In particular, a verdict's trace write or afterTurn can have awaited an interrupt.
     throwIfRuntimeAborted(signal);
     if (!visible && !published) return;
     visible = published = false; // Before the await/reentrant sink, but never before the abort check.
     await sink({ kind: "model.stream.retracted", metadata: { turn: ownField(context, "turn") ?? -1, reason, verdict } }, context);
+    await earlier?.discard(reason, verdict);
     throwIfRuntimeAborted(signal);
   };
   const discard = async (reason: string, verdict: string): Promise<void> => {
@@ -12595,6 +12833,15 @@ function createReadOnlyVerificationDraft(
       throwIfRuntimeAborted(signal);
     },
     discard,
+    published: () => published && !closed,
+    /** The reply went on with an answer `before` published in part: together they are the candidate now. */
+    join(response: ModelResponse, before: { readonly discard: (reason: string, verdict: string) => Promise<void>; readonly published: () => boolean } | undefined): void {
+      if (closed || !observed || before === undefined || canonical === undefined) return;
+      if (outcomeKey === readOnlyVerificationOutcomeKey(canonical)) outcomeKey = readOnlyVerificationOutcomeKey(response);
+      canonical = response;
+      earlier = before;
+      published ||= before.published();
+    },
     snapshot(response: ModelResponse): void {
       // The collector's answer (including delta-only streams), before onModelResponse/afterModel.
       outcomeKey = readOnlyVerificationOutcomeKey(response); if (!isReadOnlyVerificationTerminalResponse(response, capturedResponseHandoffs)) published = false;
@@ -12706,7 +12953,7 @@ function runFinishedMemorySelectionFields(metadata: JsonObject | undefined): Jso
 }
 
 import { structuredOutputToolResponse, structuredOutputToolScope } from "./structured-output-tool-strategy.js";
-import { compactTurnHints, newTurnHintMemory, type TurnHintMemory } from "./turn-hint-compaction.js";
+import { ShownBehindInput, boundedEarlierMessages, compactTurnHints, lastShown, newTurnHintMemory, ofThisRun, turnHintContent, withInputOnceMore, withRowsBehindInput, type TurnHintMemory } from "./turn-hint-compaction.js";
 
 /**
  * A route that caches the conversation (`ModelProvider.keepsTurnHints`: Anthropic Messages or Bedrock Claude with prompt caching on, OpenAI Responses) needs a
@@ -12715,16 +12962,19 @@ import { compactTurnHints, newTurnHintMemory, type TurnHintMemory } from "./turn
  * `metadata.omegaTurnHint`, so every later request carries the same history byte for byte. Dropping a shown hint on the
  * next request would be a history edit: the cache misses from there, and on models that keep their thinking every later
  * thinking block is invalidated. Returns this turn's messages; with any other route, or an agent with
- * `promptCaching: false`, the turn is unchanged and nothing is written.
+ * `promptCaching: false`, the turn is unchanged and nothing is written. With `isChat`, Omega's own chat, the message to
+ * answer stands once more behind a tail that follows it.
  */
-function keepTurnHints(provider: ModelProvider, agent: AgentSpec, messages: Message[], turnMessages: Message[], baseLength: number, memory?: TurnHintMemory): Message[] {
+function keepTurnHints(provider: ModelProvider, agent: AgentSpec, messages: Message[], turnMessages: Message[], baseLength: number, memory?: TurnHintMemory, isChat = false): Message[] {
   if (ownField(provider, "keepsTurnHints") !== true || ownField(agent, "promptCaching") === false) return turnMessages;
   const shown = turnMessages.slice(baseLength);
   if (shown.length === 0) return turnMessages;
   const tail = memory === undefined ? shown : compactTurnHints(shown, memory);
-  const kept = tail.map((message): Message => message.role === "system" || message.role === "developer"
-    ? { ...message, metadata: { ...(ownField(message, "metadata") ?? {}), omegaTurnHint: true } }
+  const hints = tail.map((message): Message => message.role === "system" || message.role === "developer"
+    ? { ...message, content: turnHintContent(message.content), metadata: { ...(ownField(message, "metadata") ?? {}), omegaTurnHint: true } }
     : message);
+  const input = isChat ? messageToAnswer(messages) : undefined;
+  const kept = input === undefined ? hints : withInputOnceMore(hints, input);
   messages.push(...kept);
   return [...turnMessages.slice(0, baseLength), ...kept];
 }
@@ -13335,78 +13585,7 @@ async function recordConversationFactScreen(trace: TraceSink, traceId: string, r
   }));
 }
 
-import { isUserTurn } from "./context-dropped-digest.js";
-import { isPinnedSummaryMessage } from "./context-budget.js";
-
-/** The user's own turns of a multi-turn run, the run's current turn last when it has one, keyed by the run's transcript array. */
-interface ConversationUserTurns {
-  readonly turns: readonly Message[];
-  /** The run's own input, when it is one of the user's turns (the last of `turns`). */
-  readonly current: Message | undefined;
-}
-const conversationUserTurnsByTranscript = new WeakMap<readonly Message[], ConversationUserTurns>();
-
-/**
- * Records the user's own turns of a multi-turn run from its starting transcript `[system, ...history,
- * input]`, after audio transcription: each `user` message the runtime or the context manager did not
- * write (a continuation, a fresh start's brief, a dropped-context digest or a pinned progress summary),
- * the run's own input last. A run whose history holds none of the user's turns records nothing, and so
- * does a run resumed from a pending tool turn, whose transcript comes from its checkpoint.
- */
-function isConversationTurn(message: Message): boolean {
-  if (!isUserTurn(message) || isPinnedSummaryMessage(message)) return false;
-  if (message.metadata?.delegationThread === true) return false;
-  if (typeof message.metadata?.omegaSyntheticTurn === "string") return false;
-  return true;
-}
-
-function conversationTurnText(content: Message["content"]): string {
-  return typeof content === "string"
-    ? content
-    : content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-}
-
-function rememberConversationUserTurns(messages: readonly Message[], startingTranscript: boolean): void {
-  let turns: Message[];
-  let current: Message | undefined;
-  if (startingTranscript) {
-    const last = messages.at(-1);
-    const lastIsTurn = last !== undefined && isConversationTurn(last);
-    const currentText = lastIsTurn ? conversationTurnText(last.content) : "";
-    const prior = messages.slice(1, -1).filter((message) =>
-      isConversationTurn(message) && (currentText.length === 0 || conversationTurnText(message.content) !== currentText)
-    );
-    turns = lastIsTurn ? [...prior, last] : prior;
-    current = lastIsTurn ? last : undefined;
-  } else {
-    turns = messages.slice(1).filter(isConversationTurn);
-    current = turns.at(-1);
-  }
-  if (turns.length < 2) return;
-  conversationUserTurnsByTranscript.set(messages, { turns, current });
-}
-
-/**
- * The goal anchor of a multi-turn run, for the context manager, the fresh-start brief and the contract
- * verifier: the run's current turn as the goal, then the conversation's first request as context. A
- * fresh start works on what the user asks now, and a short follow-up ("Yes, proceed") keeps the task it
- * refers to. The first request alone when the current turn has no text. Undefined for a single-shot run,
- * which keeps its own input as the goal.
- */
-function conversationAnchorGoal(messages: readonly Message[]): string | undefined {
-  const recorded = conversationUserTurnsByTranscript.get(messages);
-  if (recorded === undefined) return undefined;
-  const first = conversationTurnText(recorded.turns[0]!.content);
-  const current = recorded.current === undefined ? "" : conversationTurnText(recorded.current.content);
-  const hasFirst = first.trim().length > 0;
-  if (current.trim().length === 0) return hasFirst ? projectSemanticGoal(first) : undefined;
-  const goal = projectSemanticGoal(current);
-  if (!hasFirst || recorded.current === recorded.turns[0]) return goal;
-  return `${goal}\n${CONVERSATION_CONTEXT_PREFIX}${projectSemanticGoal(first)}`;
-}
-
-/** Marks the first request in a multi-turn goal anchor as context for the current turn above it. */
-const CONVERSATION_CONTEXT_PREFIX = "[CONVERSATION CONTEXT] This conversation began with the request: ";
+import { RUN_INPUT_CONTINUATIONS, askedOfRun, isMarkedAsSaid, noteSaidMeanwhile, conversationGoal, conversationSummary, conversationTurnMarks, conversationTurnText, isConversationTurn, marksOfTurn, messageToAnswer, noteGuardedWindow, rememberConversationUserTurns, requestTurns, rewriteRecordedTurns, textAfterRecalledMemoryBlock, withoutRecalledMemoryBlock } from "./conversation-request.js";
 
 const MAX_FRESH_START_CONVERSATION_CHARS = 32_000;
 const MIN_CLIPPED_TURN_CHARS = 64;
@@ -13421,38 +13600,41 @@ function fitConversationTurn(text: string, budget: number): string | undefined {
 
 /**
  * What a fresh start keeps of a multi-turn conversation before the brief: the user turns of the
- * history and the run's own input, text only and in order, bounded to 32,000 characters total.
+ * history and the run's own input (also one the program wrote), text only and in order, bounded to 32,000 characters total.
  * The last turn (the current request) is kept first, then the first turn, then the turns between,
  * newest first; an oversized turn clips head and tail via projectSemanticGoal. Empty for a
  * single-shot run.
  */
 function freshStartConversationTurns(messages: readonly Message[]): Message[] {
-  const texts = (conversationUserTurnsByTranscript.get(messages)?.turns ?? [])
-    .map(({ content }) => conversationTurnText(content))
-    .filter((text) => text.trim().length > 0);
+  const turns = requestTurns(messages);
+  if (turns.length < 2) return [];
+  const said = turns.filter(({ content }) => conversationTurnText(content).trim().length > 0), texts = said.map(({ content }) => conversationTurnText(content));
   if (texts.length === 0) return [];
-  const last = fitConversationTurn(texts.at(-1)!, MAX_FRESH_START_CONVERSATION_CHARS);
+  const row = (index: number, content: string): Message => ({ role: "user", content, ...marksOfTurn(said[index]!, content) });
+  const lastIndex = texts.length - 1;
+  const last = fitConversationTurn(texts[lastIndex]!, MAX_FRESH_START_CONVERSATION_CHARS);
   if (last === undefined) return [];
-  if (texts.length === 1) return [{ role: "user", content: last }];
+  if (texts.length === 1) return [row(0, last)];
   let remaining = MAX_FRESH_START_CONVERSATION_CHARS - last.length;
   const first = fitConversationTurn(texts[0]!, remaining);
   if (first !== undefined) remaining -= first.length;
-  const middle: string[] = [];
+  const middle: Message[] = [];
   for (let index = texts.length - 2; index >= 1; index -= 1) {
     const whole = texts[index]!;
     if (whole.length > remaining && middle.length > 0) break;
     const text = fitConversationTurn(whole, remaining);
     if (text === undefined) break;
-    middle.push(text);
+    middle.push(row(index, text));
     remaining -= text.length;
     if (text !== whole) break;
   }
   middle.reverse();
-  return [...(first === undefined ? [] : [first]), ...middle, last].map((content) => ({ role: "user" as const, content }));
+  return [...(first === undefined ? [] : [row(0, first)]), ...middle, row(lastIndex, last)];
 }
 
 function freshStartReseedMessages(messages: readonly Message[], freshStartMessages: readonly Message[]): Message[] {
-  const kept = freshStartConversationTurns(messages);
+  const summary = conversationSummary(messages); // what is left of the turns before those it keeps
+  const kept = [...(summary === undefined ? [] : [summary]), ...withTurnRecallBlock(messages, freshStartConversationTurns(messages))];
   if (kept.length === 0 || freshStartMessages.length === 0) return [...freshStartMessages];
   return [...freshStartMessages.slice(0, -1), ...kept, freshStartMessages.at(-1)!];
 }
@@ -13480,6 +13662,7 @@ function withModelBoundError(errors: WeakMap<ToolResult, JsonValue>, result: Too
 }
 
 import { toolRunDeadline } from "./tool-run-deadline.js";
+import { runEndsAtField } from "./model-thinking-room.js";
 
 // Each model call of a run counts its stream-cut resends against the run's budget. Imported last so the line numbers above stay put.
 import { withStreamCutResendRun } from "./model-stream-cut-resend.js";
@@ -13509,7 +13692,7 @@ import { takeSandboxReapedOrphans } from "./sandbox-orphan-reap.js";
 import type { TraceEventKind } from "./types.js";
 
 // Background shell jobs (shell-background-jobs.ts). Imported last so the line numbers above stay put.
-import { RUN_SHELL_JOBS, createRunShellJobs } from "./shell-background-jobs.js";
+import { RUN_BLOCKING_SHELL_JOBS, RUN_SHELL_JOBS, createRunShellJobs, type RunShellJobs } from "./shell-background-jobs.js";
 /** A `shell_output` read that saw its job end by its own exit with code 0. */
 function shellJobReadSucceeded(result: ToolResult): boolean {
   const content = result.content;
@@ -13631,6 +13814,7 @@ function adversarialVerifyPriorHistoryToolCalls(
 }
 import { middlewareModelCallRoom } from "./model-call-room.js";
 import { middlewareToolCallRoomsFit } from "./tool-call-room.js";
+import { requestInputTokens } from "./anthropic-schema-failure.js";
 import type { OmegaPreActionAuthorizationInput } from "./pre-action-authorization.js";
 
 /** Opt-in run option: keep string tool results raw instead of double-JSON-encoding them. */
@@ -13802,7 +13986,7 @@ function isReplayableMiddlewareFailureRecord(existing: RuntimeJournalRecord): bo
   );
 }
 
-async function replayMiddlewareSuppliedFailure(params: {
+async function replayJournaledFailure(params: {
   readonly existing: RuntimeJournalRecord;
   readonly call: ToolCall;
   readonly toolDefinition: ToolDefinition | undefined;
@@ -13848,21 +14032,23 @@ async function replayMiddlewareSuppliedFailure(params: {
     cmAdmissionGate,
     turn
   } = params;
-  const rawResult = ownField(existing, "result");
+  const returned = returnedToolFailure(existing);
+  const rawResult = returned === undefined ? ownField(existing, "result") : ownField(returned, "content");
   const replayedContent: JsonValue = rawResult !== undefined ? (rawResult as JsonValue) : null;
-  const rawError = ownField(existing, "error");
+  const rawError = returned === undefined ? ownField(existing, "error") : ownField(returned, "error");
+  const answeredBy: JsonObject = returned === undefined ? { suppliedByMiddleware: true, toolExecuted: false }
+    : heldMetadataField(existing, "toolExecuted") === false ? { wrapAnswered: true, toolExecuted: false } : {};
   const replayedError = typeof rawError === "string" ? rawError : undefined;
   const replayedSuppliedBy = heldMetadataField(existing, "resultSuppliedBy");
   const replayedResult: ToolResult = {
     id: call.id,
     name: call.name,
-    ok: false,
+    ok: false, effect: replayedEffect(existing),
     content: replayedContent,
     ...(replayedError !== undefined ? { error: replayedError } : {}),
     metadata: {
       replayed: true,
-      suppliedByMiddleware: true,
-      toolExecuted: false,
+      ...answeredBy,
       ...(Array.isArray(replayedSuppliedBy) &&
       replayedSuppliedBy.length > 0 &&
       replayedSuppliedBy.every((name) => typeof name === "string")
@@ -13888,8 +14074,7 @@ async function replayMiddlewareSuppliedFailure(params: {
       journalStepId: existing.stepId,
       toolFingerprint,
       occurrence: journalIdentity.occurrence,
-      suppliedByMiddleware: true,
-      toolExecuted: false,
+      ...answeredBy,
       ...journaledMiddlewareEdits(existing.metadata),
       ...(replayedApprovalEdit(existing.metadata)?.trace ?? {})
     })
@@ -14012,3 +14197,879 @@ async function readLiveMemoryRecordsOrList(
   return await listFallback();
 }
 
+/**
+ * The caller's RunInput with user text sanitized. `input` and `history` are each read once (a caller
+ * getter must not see a second read); every other field, getters included, is left exactly as given.
+ */
+function sanitizedRunInput(input: RunInput): RunInput {
+  const descriptors = Object.getOwnPropertyDescriptors(input);
+  const isAccessor = (key: string): boolean => descriptors[key] !== undefined && !("value" in descriptors[key]!);
+  const content = sanitizeUserMessageContent(input.input);
+  const historyValue = input.history;
+  const history = historyValue === undefined ? undefined : sanitizeUserMessages(historyValue);
+  if (!content.changed && history?.changed !== true && !isAccessor("input") && !isAccessor("history")) return input;
+  const plain = (key: string, value: unknown): PropertyDescriptor =>
+    ({ value, enumerable: descriptors[key]?.enumerable ?? true, writable: true, configurable: true });
+  return Object.defineProperties(Object.create(Object.getPrototypeOf(input)) as RunInput, {
+    ...descriptors,
+    input: plain("input", content.content),
+    ...(descriptors.history !== undefined ? { history: plain("history", history?.messages ?? historyValue) } : {})
+  });
+}
+
+// Declared last so the lines above keep their numbers (docs cite them).
+/**
+ * `MemoryPolicy.recallPlacement`: only an own data property equal to `"turn"` selects the turn placement. Inherited
+ * values, accessors (never invoked) and every other value keep `"system"`, the placement runs had before the option.
+ */
+function recallPlacementIsTurn(agent: AgentSpec): boolean {
+  const memory: unknown = ownField(agent, "memory");
+  if (memory === null || typeof memory !== "object") return false;
+  const placement = Object.getOwnPropertyDescriptor(memory, "recallPlacement");
+  return placement !== undefined && Object.hasOwn(placement, "value") && placement.value === "turn";
+}
+
+/**
+ * The run's context pack as the `<recalled-memory>` block of the turn placement, or `""` when the pack renders
+ * nothing. The heading the default renderer writes, `Memory context (<version id>, estimated <n> tokens):`
+ * (`legacyPackHeading` in memory.ts), becomes `Memory context:`, the heading of the evidence renderer, so the block
+ * carries no version id or token estimate. A closing tag inside the body is escaped the way
+ * `renderFencedContextPack` escapes its own fence, so recalled text cannot end the block early.
+ */
+function recalledMemoryTurnBlock(given: ContextPack, isChat = false): string {
+  const pack = isChat ? { ...given, entries: boundedEarlierMessages(given.entries) } : given;
+  const rendered = renderContextPack(pack);
+  if (rendered === "") return "";
+  const versionedHeading = `Memory context (${pack.version.id}, estimated ${pack.totalEstimatedTokens} tokens):`;
+  const body = rendered.startsWith(versionedHeading) ? `Memory context:${rendered.slice(versionedHeading.length)}` : rendered;
+  const safeBody = body.replace(/<\/recalled-memory\b/giu, "\\u003c/recalled-memory");
+  return `<recalled-memory>\n${safeBody}\n</recalled-memory>`;
+}
+
+/**
+ * With `recallPlacement: "turn"`, puts the run's recalled-memory block at the start of the run's input user message
+ * (the last message of a starting transcript), in place: the conversation-turn bookkeeping is keyed on this array.
+ * The caller runs it after the input has been read as the caller wrote it (the semantic goal, which also feeds the
+ * automatic user-message memory write, and the action follow-through reply), so those reads never see recalled
+ * text. A resumed transcript already holds the block it was checkpointed with and is left as it is; so is a run
+ * whose pack renders nothing. A string input becomes `<block>\n\n<input>`; a parts input gains a leading text part.
+ * The user turns recorded for this transcript (the context manager's goal anchor and a fresh start's kept turns)
+ * drop the blocks the turns carry, resumed transcripts included, so they read the user's words, as under `"system"`.
+ * The run's own block is recorded for the transcript (`turnRecallBlockByTranscript`) so a fresh start, which drops
+ * the transcript and rebuilds it from the recall-free system prompt, puts the block back; a resumed transcript
+ * records the block its latest user turn carries.
+ */
+function placeRecalledMemoryInTurn(
+  prepared: { readonly initial: InitialMessagePlan; readonly messages: Message[] },
+  agent: AgentSpec,
+  startingTranscript: boolean
+): void {
+  if (!recallPlacementIsTurn(agent) || turnRecallBlockByTranscript.has(prepared.messages)) return; // placed once per transcript
+  rewriteRecordedTurns(prepared.messages, withoutRecalledMemoryBlock);
+  if (!startingTranscript) {
+    const resumedInput = [...prepared.messages].reverse().find(isConversationTurn);
+    const resumedBlock = resumedInput === undefined ? undefined : leadingRecalledMemoryBlock(resumedInput);
+    if (resumedBlock !== undefined) turnRecallBlockByTranscript.set(prepared.messages, resumedBlock);
+    return;
+  }
+  const index = prepared.messages.length - 1;
+  const input = prepared.messages[index];
+  if (input === undefined || input.role !== "user") return;
+  const block = recalledMemoryTurnBlock(prepared.initial.contextPack);
+  if (block === "") return;
+  turnRecallBlockByTranscript.set(prepared.messages, block);
+  const blockPart: ContentPart = { type: "text", text: block };
+  prepared.messages[index] = {
+    ...input,
+    content: typeof input.content === "string" ? `${block}\n\n${input.content}` : [blockPart, ...input.content]
+  };
+  rewriteRecordedTurns(prepared.messages, (turn) => turn, prepared.messages[index]);
+}
+
+/** The `<recalled-memory>` block the turn placement gave a run, keyed by the run's transcript array. */
+const turnRecallBlockByTranscript = new WeakMap<readonly Message[], string>();
+
+/** The leading `<recalled-memory>` block of a user turn (a string input or the first text part), or undefined. */
+function leadingRecalledMemoryBlock(message: Message): string | undefined {
+  const { content } = message;
+  const head = typeof content === "string" ? undefined : content[0];
+  const text = typeof content === "string" ? content : head !== undefined && head.type === "text" ? head.text : undefined;
+  if (text === undefined || textAfterRecalledMemoryBlock(text) === undefined) return undefined;
+  const closing = "\n</recalled-memory>";
+  return text.slice(0, text.indexOf(closing) + closing.length);
+}
+
+/**
+ * A fresh start's kept turns with the run's recorded `<recalled-memory>` block put back: at the start of the last
+ * kept turn, as the run's input carried it, or as one user turn when no turn is kept (a single-shot run). Without a
+ * recorded block (every `"system"` run, and a `"turn"` run whose pack rendered nothing) the kept turns are returned
+ * as they are.
+ */
+function withTurnRecallBlock(messages: readonly Message[], kept: Message[]): Message[] {
+  const block = turnRecallBlockByTranscript.get(messages);
+  if (block === undefined) return kept;
+  const last = kept.at(-1);
+  if (last === undefined) return [{ role: "user", content: block }];
+  return [...kept.slice(0, -1), { ...last, content: `${block}\n\n${conversationTurnText(last.content)}` }];
+}
+
+// Declared last so the lines above keep their numbers (docs cite them).
+import { saysNoProgress, StandingStill, withoutLastAnswer } from "./no-progress.js"; import type { RunNoProgress } from "./types.js";
+import { createToolRateLimiter, isToolRateLimiter, toolRateLimitReading, type ToolCallSettlement, type ToolRateLimiter, type ToolRateLimitReading, type ToolRateLimitsOptions } from "./tool-rate-limits.js";
+import { toolResultFailure } from "./tool-result-failure.js";
+
+export interface OmegaRuntimeOptions {
+  /**
+   * Caps on tool calls in flight at once to each MCP server (`perServer`) and on each API key (`perApiKey`), shared
+   * by every run of this runtime, and retries after a server answers HTTP 429. Pass the options, or one limiter from
+   * `createToolRateLimiter` to share the caps with other runtimes in the process.
+   *
+   * A call holds its slots only while its tool body runs, never while it waits for approval, and calls get their
+   * slots first in, first out. Results still come back in call order. A 429 retry waits the server's `Retry-After`
+   * (else an exponential backoff), and no other call to that server or key starts meanwhile; it is sent again only
+   * when the server did not process it. Without this option nothing changes.
+   *
+   * Only a call with a server or a key is limited: an imported MCP tool, or a tool that names its key in
+   * `annotations.metadata.rateLimitKey`. With `toolRetry` set too, `toolRetry` does not send such a call's 429 again
+   * (these limits do), so a refused call is sent at most `rateLimitRetries` more times; other failures retry as before.
+   */
+  readonly toolRateLimits?: ToolRateLimitsOptions | ToolRateLimiter;
+}
+
+const runtimeToolRateLimiters = new WeakMap<object, ToolRateLimiter>();
+
+/** Reads the caller's own `toolRateLimits` (an inherited value is ignored) and builds the runtime's limiter. */
+function registerRuntimeToolRateLimits(runtime: object, options: OmegaRuntimeOptions): void {
+  const descriptor = Object.getOwnPropertyDescriptor(options, "toolRateLimits");
+  if (descriptor === undefined || !Object.hasOwn(descriptor, "value") || descriptor.value === undefined) return;
+  const value: unknown = descriptor.value;
+  if (value === null || typeof value !== "object") throw new TypeError("toolRateLimits must be an options object or a limiter from createToolRateLimiter.");
+  runtimeToolRateLimiters.set(runtime, isToolRateLimiter(value) ? value : createToolRateLimiter(value as ToolRateLimitsOptions));
+}
+
+/** What one limited execution of a call gives the registry options it builds (see runtimeToolRateLimited). */
+interface RuntimeToolRateLimitedExecution {
+  /**
+   * The error policy for a call the registry's `toolRetry` retries: it notes the failure the last attempt threw, which
+   * the result `toolRetry` returns does not keep, so the limiter reads its 429; then it applies `policy`.
+   */
+  noteFailure(policy: ToolErrorPolicy): ToolErrorPolicy;
+}
+
+/**
+ * A tool call's registry execution, run under the runtime's `toolRateLimits` when they cover the call (it has a
+ * server or a key); else run as it is, with no `limited`.
+ */
+function runtimeToolRateLimited(
+  runtime: object,
+  tool: ToolDefinition | undefined,
+  signal: AbortSignal | undefined,
+  execute: (limited?: RuntimeToolRateLimitedExecution) => Promise<ToolResult>
+): Promise<ToolResult> {
+  const limiter = runtimeToolRateLimiters.get(runtime);
+  if (limiter === undefined) return execute();
+  const keys = limiter.keysFor(tool);
+  if (keys.length === 0) return execute();
+  let noted: unknown;
+  const limited: RuntimeToolRateLimitedExecution = {
+    noteFailure: (policy) => (error, call) => {
+      noted = error;
+      return typeof policy === "function" ? policy(error, call) : policy;
+    }
+  };
+  // A 429 the tool body threw: raised, kept by the registry behind the failed result it returned, or noted above.
+  const rateLimit = (settled: ToolCallSettlement<ToolResult>): ToolRateLimitReading => {
+    if (!settled.ok) return toolRateLimitReading(settled.error);
+    return settled.value.ok ? undefined : toolRateLimitReading(toolResultFailure(settled.value) ?? noted);
+  };
+  return limiter.run(keys, () => {
+    noted = undefined;
+    return execute(limited);
+  }, { ...(signal === undefined ? {} : { signal }), rateLimit });
+}
+
+/**
+ * The run's `toolRetry`, made to leave a 429 to the runtime's `toolRateLimits`: a failure `markToolCallRateLimited`
+ * marked, on a call the limiter covers, is not retried by `toolRetry`. The limiter sends it again after the server's
+ * `Retry-After`, with the call's server and key paused; `toolRetry` would send it again at once, inside the held slot,
+ * and each limiter retry would repeat every `toolRetry` attempt. Any other failure retries as `toolRetry` says. The
+ * copy keeps the caller's own fields, as the retry loop reads them, with only `retryOn` wrapped.
+ */
+function runtimeToolRetryUnderLimits(
+  runtime: object,
+  toolRetry: ToolRetryOptions | undefined,
+  toolNamed: (name: ToolCall["name"]) => ToolDefinition | undefined
+): ToolRetryOptions | undefined {
+  const limiter = runtimeToolRateLimiters.get(runtime);
+  if (limiter === undefined || toolRetry === null || typeof toolRetry !== "object") return toolRetry;
+  const copy: Record<string, unknown> = Object.create(null);
+  for (const key of ["maxRetries", "initialDelayMs", "backoffFactor", "maxDelayMs", "jitter", "retryOn", "tools", "sleep", "random"] as const) {
+    const value = ownField(toolRetry, key);
+    if (value !== undefined) copy[key] = value;
+  }
+  const retryOn = copy.retryOn;
+  copy.retryOn = function (this: unknown, error: unknown, call: ToolCall): boolean {
+    if (toolRateLimitReading(error) !== undefined && limiter.keysFor(toolNamed(call.name)).length > 0) return false;
+    return retryOn === undefined ? true : (retryOn as (error: unknown, call: ToolCall) => boolean).call(this, error, call);
+  };
+  return copy as unknown as ToolRetryOptions;
+}
+
+/** The scheduler's reading of a host `approvalRequired` callback for one call, and what it was read for. */
+type ScheduledApprovalAnswer = {
+  readonly approvalRequired: NonNullable<OmegaRuntimeOptions["approvalRequired"]>;
+  readonly tool: ToolDefinition | undefined;
+  readonly arguments: string;
+  readonly answer: string | undefined;
+};
+
+/**
+ * The scheduler's readings of `approvalRequired` ({@link approvalRequiredOnce}), keyed by the arguments object of the
+ * call it placed, then by the call's id and name. The runtime copies a call before its approval check (`beforeTool`
+ * middleware) but keeps that object unless a hook edits the arguments, so the check finds the reading. Edited
+ * arguments are a new object, so the check reads the policy itself for them. The check takes the reading out.
+ */
+const scheduledApprovalAnswers = new WeakMap<object, Map<string, ScheduledApprovalAnswer>>();
+
+/** The scheduler's reading for `call`, when it took one for this tool, callback and these arguments. */
+function scheduledApprovalAnswer(
+  approvalRequired: NonNullable<OmegaRuntimeOptions["approvalRequired"]>,
+  tool: ToolDefinition | undefined,
+  call: ToolCall
+): ScheduledApprovalAnswer | undefined {
+  const args: unknown = call.arguments;
+  if (typeof args !== "object" || args === null) return undefined;
+  const kept = scheduledApprovalAnswers.get(args)?.get(`${call.id}\u0000${call.name}`);
+  return kept !== undefined && kept.approvalRequired === approvalRequired && kept.tool === tool && kept.arguments === canonicalJson(args)
+    ? kept
+    : undefined;
+}
+
+/**
+ * Reads `approvalRequired` for a call the scheduler is placing (above `toolConcurrency` 1), once while it places it,
+ * and keeps the answer for that call's approval check ({@link takeScheduledApprovalPolicy}). A reason is used by the
+ * check as given: a call the scheduler ran alone because the callback gave a reason is asked about with that reason,
+ * so a callback that keeps state (one that asks only the first time it sees a tool or a call) cannot give the
+ * scheduler a reason and the check nothing. A "no reason" answer is read again by the check, as at 1, so a posture the
+ * host switched after the call was placed (plan mode, a REDUCED directory) still asks, while its siblings may run.
+ */
+function approvalRequiredOnce(
+  approvalRequired: OmegaRuntimeOptions["approvalRequired"],
+  tool: ToolDefinition | undefined,
+  call: ToolCall
+): string | undefined {
+  if (approvalRequired === undefined) return undefined;
+  const kept = scheduledApprovalAnswer(approvalRequired, tool, call);
+  if (kept !== undefined) return kept.answer;
+  const answer = approvalRequired(tool, call);
+  const args: unknown = call.arguments;
+  if (typeof args === "object" && args !== null) {
+    const byCall = scheduledApprovalAnswers.get(args) ?? new Map<string, ScheduledApprovalAnswer>();
+    byCall.set(`${call.id}\u0000${call.name}`, { approvalRequired, tool, arguments: canonicalJson(args), answer });
+    scheduledApprovalAnswers.set(args, byCall);
+  }
+  return answer;
+}
+
+/**
+ * The approval policy of a call the scheduler already read `approvalRequired` for ({@link approvalRequiredOnce}),
+ * taken out so it is used once: the tool's own reason, else the scheduler's reason. Undefined when it took no reading
+ * for this call, tool, callback and arguments, or the reading gave no reason: the check then reads the policy itself.
+ */
+function takeScheduledApprovalPolicy(
+  approvalRequired: OmegaRuntimeOptions["approvalRequired"],
+  tool: ToolDefinition | undefined,
+  call: ToolCall,
+  toolReason: () => string | undefined
+): { readonly reason: string | undefined } | undefined {
+  if (approvalRequired === undefined) return undefined;
+  const kept = scheduledApprovalAnswer(approvalRequired, tool, call);
+  if (kept === undefined) return undefined;
+  scheduledApprovalAnswers.get(call.arguments)?.delete(`${call.id}\u0000${call.name}`);
+  return kept.answer === undefined ? undefined : { reason: toolReason() ?? kept.answer }; // "no reason" is read again, so a posture switched since placing (plan mode, REDUCED) asks, as at 1
+}
+
+import { inToolBatchScope, stampToolBatchReceipt } from "./tool-batch-trace.js";
+
+/** Each call's `isConcurrencySafe` answer, asked once: the dispatcher may ask whether one call is serial more than once. */
+const concurrencySafeAnswers = new WeakMap<ToolCall, boolean>();
+
+/**
+ * Whether a call may join a parallel batch on its tool's own word: the tool's `isConcurrencySafe` answer for the call's
+ * arguments when the tool has one, else `readOnly: true`. Only an answer of exactly `true` counts; a throw, a promise,
+ * any other value, a check that is not a function, and arguments that did not parse are `false`. The answer stands in
+ * for `readOnly` alone: `isSerialCall` checks approval, `repeatPolicy`, the serial marker and the rest beside it.
+ */
+function toolCallConcurrencySafe(tool: ToolDefinition | undefined, call: ToolCall): boolean {
+  const check: unknown = tool === undefined ? undefined : ownField(tool, "isConcurrencySafe");
+  if (check === undefined) return toolAnnotation(tool, "readOnly") === true;
+  const known = concurrencySafeAnswers.get(call);
+  if (known !== undefined) return known;
+  let safe = false;
+  if (typeof check === "function" && call.argumentsError === undefined) {
+    try {
+      const answer = (check as (input: JsonObject) => unknown).call(tool, call.arguments);
+      if (answer instanceof Promise) answer.catch(() => undefined); // not awaited: a promise is not `true`, and its rejection must not go unhandled
+      safe = answer === true;
+    } catch {
+      safe = false; // a check that throws cannot vouch for the call
+    }
+  }
+  concurrencySafeAnswers.set(call, safe);
+  return safe;
+}
+
+/** The journal fields of a failure the tool returned: the exact failure as the result, and a short text for people who read the journal. */
+function returnedFailureRecord(result: ToolResult, text: string | undefined): { readonly result: JsonObject; readonly error: string } {
+  const error = text === undefined ? undefined : maskedEventErrorText(text);
+  return {
+    result: { content: result.content ?? null, ...(error !== undefined ? { error } : {}) },
+    error: toolErrorForTrace(error) ?? "Tool returned an error."
+  };
+}
+
+/**
+ * The failure `returnedFailureRecord` saved, or undefined for every other record. The tool returned, so its outcome is
+ * known: a resume gives the model that failure again and does not run the tool.
+ */
+function returnedToolFailure(existing: RuntimeJournalRecord): JsonObject | undefined {
+  if (existing.status !== "failed" || heldMetadataField(existing, "toolReturnedFailure") !== true) return undefined;
+  const saved = ownField(existing, "result");
+  return typeof saved === "object" && saved !== null && !Array.isArray(saved) ? saved : undefined;
+}
+
+/** What a person can do about a step nobody knows the end of. */
+function indeterminateStepAdvice(toolName: string): string {
+  return `The step is a call of ${toolName}, and no saved result says how it ended. ` +
+    "Check whether it took effect, then start a new run and tell the agent what you found.";
+}
+
+/**
+ * Key of the whole message that sends the agent back to work on a refutation, in place of the runtime's own sentence. Omega's own
+ * chat sets it on the verdict of its verifier when the person has the refused answer on the screen. No option: every other verifier
+ * gets the runtime's sentence, word for word. The runtime alone still decides whether the agent goes back.
+ */
+const SEND_BACK: unique symbol = Symbol.for("omega.adversarial-verify.send-back");
+
+/** The {@link SEND_BACK} of a verdict that found a flaw; undefined when it has none, or when the verifier could not look. */
+function sendBackOf(verdict: AdversarialVerifyResult): string | undefined {
+  const own = verdict.verificationUnavailable === undefined && Object.hasOwn(verdict, SEND_BACK)
+    ? (verdict as { readonly [SEND_BACK]?: unknown })[SEND_BACK]
+    : undefined;
+  return typeof own === "string" && own.length > 0 ? own : undefined;
+}
+import { jsonDiffers, jsonToolResult } from "./tool-result-json.js";
+import { untypedInputError } from "./run-call-problems.js"; import { briefArguments, briefStep } from "./brief-step.js";
+
+/**
+ * Key under which Omega's own chat puts a look at the work on one of its middleware: the chat opens a page it made before it
+ * says "done". Asked before each model call, it answers with the look while there is something to look at. The last answer of
+ * the run then waits for it, and the text it returns goes to the model as a user message; without one the run ends. Where the
+ * surface shows an answer before its check, it appears while it is written, and is taken back when the look finds something. No option.
+ */
+const BEFORE_END: unique symbol = Symbol.for("omega.runtime.before-end");
+/** On a look that always answers the model: the answer before it would come and go every time, so it waits. */
+const HOLDS_ANSWER: unique symbol = Symbol.for("omega.runtime.holds-answer");
+/** `isShown`: the person has the answer on the screen, for the surface shows it before its check ({@link SHOWN_BEFORE_CHECK}). */
+interface BeforeEnd {
+  (signal: AbortSignal | undefined, isShown: boolean): Promise<string | undefined>;
+  readonly [HOLDS_ANSWER]?: boolean;
+}
+
+/** Whether the surface shows an answer before it was checked, and takes it back when the run goes on. An own field, as above. */
+function isShownBeforeCheck(options: OmegaRuntimeRunOptions): boolean {
+  return Object.hasOwn(options, SHOWN_BEFORE_CHECK) && (options as { readonly [SHOWN_BEFORE_CHECK]?: boolean })[SHOWN_BEFORE_CHECK] === true;
+}
+
+function beforeEndOf(middleware: readonly RuntimeMiddleware[], context: RuntimeMiddlewareContext): BeforeEnd | undefined {
+  for (const one of middleware) {
+    const look = (one as { readonly [BEFORE_END]?: (context: RuntimeMiddlewareContext) => BeforeEnd | undefined })[BEFORE_END]?.(context);
+    if (look !== undefined) return look;
+  }
+  return undefined;
+}
+
+/** A tool can end without throwing and still say in its result that it did not work. */
+function saysItFailed(content: unknown): boolean {
+  return typeof content === "object" && content !== null && !Array.isArray(content) && ownField(content, "ok") === false;
+}
+/** The exit code in what a command gave back: a field of it, or the first line of its text. Undefined where it says none. */
+function exitCodeIn(content: unknown): number | undefined {
+  if (typeof content === "string") {
+    const [, code, late] = regExpExec(/^exitCode=(-?\d+)( timedOut=true)?/u, content) ?? [];
+    return code === undefined ? undefined : late === undefined ? Number(code) : WAS_ENDED;
+  }
+  if (typeof content !== "object" || content === null || Array.isArray(content)) return undefined;
+  const code = ownField(content, "exitCode");
+  if (typeof code !== "number") return undefined;
+  return ownField(content, "timedOut") === true || typeof ownField(content, "signal") === "string" ? WAS_ENDED : code;
+}
+/** For a command that did not end by itself: its time was over, or it was stopped. Its own code means nothing then. */
+const WAS_ENDED = 124;
+/**
+ * Whether a call says something about what works. A command does only when its whole line is known to have gone well: one that ended
+ * with an error is no way that worked and no fault of the tool either, and of `npm test | tail` nobody knows.
+ */
+async function teachesWhatWorks(given: unknown, content: unknown): Promise<boolean> {
+  const code = exitCodeIn(content);
+  if (code === undefined) return true;
+  const field = (name: string): unknown => typeof given === "object" && given !== null ? ownField(given, name) : undefined;
+  const words = field("args");
+  const line = [field("command") ?? "", ...(Array.isArray(words) ? words : [])].map(String).join(" ");
+  // Loaded with the first command: a program that runs none does not read the file. An update can have taken it away meanwhile.
+  const reader = await import("./exit-code-of-line.js").catch(() => undefined);
+  const end = reader?.endOfLine(line, code) ?? "unclear";
+  return end !== "failed" && end !== "unclear" && reader!.speaksForAll(line);
+}
+// Imported last (imports are hoisted) so the lines above keep their numbers: the docs cite them.
+import { inputOfCall } from "./given-call-id.js";
+import { asTurn, endSessionsStartedIn, noteRunSandbox, noteTurnEnded, runEndedWell } from "./shell-background-jobs.js";
+
+/**
+ * Begins what the chat shows behind the input of a run (`ofThisRun`, turn-hint-compaction.ts): recalled memory and the
+ * chat's note leave the system prompt. That holds only on a route that keeps turn hints with prompt caching on, the
+ * condition `keepTurnHints` reads. On any other route recalled memory stays in the system prompt and the note ends it.
+ * A resumed transcript is left as it is; what it holds counts as shown.
+ */
+function showBehindInput(
+  prepared: { readonly initial: InitialMessagePlan; readonly messages: Message[] },
+  agent: AgentSpec,
+  provider: ModelProvider | undefined,
+  own: { readonly note: string; readonly recall: boolean },
+  startingTranscript: boolean
+): { readonly shown: ShownBehindInput; readonly initial: InitialMessagePlan; readonly isChat: boolean } {
+  const shown = new ShownBehindInput();
+  const hints = provider !== undefined && ownField(provider, "keepsTurnHints") === true && ownField(agent, "promptCaching") !== false;
+  const recall = hints && own.recall && !recallPlacementIsTurn(agent);
+  if (hints) shown.set("note", own.note);
+  if (!recall && (hints || own.note === "")) return { shown, initial: prepared.initial, isChat: false };
+  const { initial } = prepared;
+  const renderSystem = (pack: ContextPack | undefined): string => {
+    if (!recall) return [initial.renderSystem(pack), own.note].filter(Boolean).join("\n\n");
+    // A pack other than the run's first one: a memory block was edited during the run.
+    if (pack !== undefined && pack !== initial.contextPack) {
+      const block = recalledMemoryTurnBlock(pack, true);
+      shown.set("recall", block === "" ? "" : `Memory changed during this run. This replaces the recalled memory above.\n${block}`);
+    }
+    return initial.renderSystem(undefined);
+  };
+  const systemPrompt = renderSystem(initial.contextPack);
+  if (recall) shown.set("recall", startingTranscript ? recalledMemoryTurnBlock(initial.contextPack, true) : lastShown(prepared.messages, "recall") ?? "");
+  const first = prepared.messages[0];
+  if (startingTranscript && first?.role === "system") {
+    const { metadata: _prefix, ...system } = first;
+    prepared.messages[0] = recall ? { ...system, content: systemPrompt } : { ...first, content: systemPrompt };
+  }
+  return { shown, initial: { ...initial, renderSystem, systemPrompt }, isChat: recall };
+}
+
+/** What Omega's own chat adds to a verify gate. Read by name, so the public policy stays as it is. */
+interface VerifyGateHost {
+  /** The state of the files of the project, as one string; undefined when it cannot tell. */
+  readonly workspaceState?: () => Promise<string | undefined>;
+  /** The reminder in the host's own words, in place of {@link VERIFY_GATE_NUDGE_TEXT}. */
+  readonly nudgeText?: string;
+}
+
+/** Reads that state; undefined where the host has no such hook, and as a value where it fails. */
+function verifyGateWorkspaceState(
+  gate: VerifyGatePolicy | undefined,
+): (() => Promise<string | undefined>) | undefined {
+  const hook = gate === undefined ? undefined : ownField(gate as VerifyGateHost, "workspaceState");
+  if (typeof hook !== "function") return undefined;
+  return async () => {
+    try {
+      const state: unknown = await hook.call(gate);
+      return typeof state === "string" ? state : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+function verifyGateNudgeText(gate: VerifyGatePolicy | undefined): string {
+  const text = gate === undefined ? undefined : ownField(gate as VerifyGateHost, "nudgeText");
+  return typeof text === "string" && text.trim() !== "" ? text : VERIFY_GATE_NUDGE_TEXT;
+}
+
+/** Whether a command can go on after its call has ended, and so write when no call runs: `background: true`, or a `&`. */
+function goesOnBeside(call: ToolCall): boolean {
+  if (ownField(call.arguments, "background") === true) return true;
+  const command = ownField(call.arguments, "command");
+  return typeof command === "string" && command.replace(/&&|&>>?|\d*>&/gu, "").includes("&");
+}
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import {
+  CUT_ANSWER_LAST_NUDGE, CUT_ANSWER_NUDGE, CUT_ANSWER_QUESTION, answerTextBytes, continueCutStream, answerIsJson, joinCutAnswer, joinCutText, startsJsonAgain, type CutAnswer
+} from "./cut-answer.js";
+
+/** Takes the given message objects out of a transcript. One a compaction already folded away is skipped. */
+function removeMessages(messages: Message[], removed: readonly Message[]): void {
+  for (const message of removed) {
+    const index = messages.lastIndexOf(message);
+    if (index >= 0) messages.splice(index, 1);
+  }
+}
+
+// Imported last so the line numbers above stay put.
+import { HELPER_CALL, TurnCallLog, changedArgumentsIn, earlierTurnCalls, finishedEarlier, isHelperTool, logTurnCalls, resumedHelperTurn, unknownAgentCall, unknownTurnCall, waitingTurnCall, withoutText, type EarlierTurnCall, type FinishedTurnCall, type HelperCall, type TurnCallNotes, type WaitingTurnCall } from "./paused-turn-calls.js";
+import { runtimeToolJournalTenancyWithoutSession, type RuntimeToolJournalTenancy, type RuntimeToolJournalTenantStepIdentity } from "./runtime-tool-journal-tenancy.js";
+import { RuntimeToolJournalSequencer } from "./runtime-tool-journal.js";
+import type { OmegaDurableTaskJournalRecord } from "./durable-task-journal-store.js";
+import { noteRunInjectionFromRecord, runInjectionTaintRecord } from "./run-injection-taint.js";
+import { restoreToolResultModelError, toolResultModelError } from "./tool-result-failure.js";
+
+/**
+ * Runs the calls of one turn through `processCall` and keeps the log a waiting helper saves. A call of a resumed
+ * helper that finished before the pause gives what it gave then: no hook, no approval and no tool runs again for it.
+ * A call that began, whose outcome neither the log nor a journal holds, is not run again and says so.
+ */
+function turnCallRunner(turn: {
+  readonly processCall: (call: ToolCall, callIndex: number) => Promise<ToolCallOutcome>;
+  readonly earlierCalls: ReadonlyMap<number, EarlierTurnCall> | undefined;
+  readonly turnCallLog: TurnCallLog | undefined;
+  /** The run's own lists of what a person did with a call: the call as it ran after a change, and the places of the answered ones. */
+  readonly ranCalls: (ToolCall | undefined)[];
+  readonly personAnswered: Set<number>;
+  /** The run's own lists of what every call adds to its output. */
+  readonly output: TurnCallNotes;
+  readonly guardedResults: Set<string>;
+  /** The run's own tool journal. */
+  readonly journal: OmegaDurableTaskJournalStore | undefined;
+  /** The run whose noted flagged results the log carries; undefined when it does not screen them. */
+  readonly taintedRun: object | undefined;
+  /** The calls as they ran, for the run's own hints and its check before the end. */
+  readonly editedCalls: (ToolCall | undefined)[];
+  readonly writeRepeatResults: Map<string, string>;
+  readonly modelBoundToolContents: WeakMap<ToolResult, JsonValue>;
+  readonly modelBoundToolErrors: WeakMap<ToolResult, JsonValue>;
+  readonly screen: (value: JsonValue) => { readonly value: JsonValue; readonly redactions: number };
+  readonly record: (kind: "tool.replayed" | "tool.finished", data: JsonObject) => Promise<unknown> | void;
+}): (call: ToolCall, callIndex: number) => Promise<ToolCallOutcome> {
+  const { earlierCalls, turnCallLog, ranCalls, personAnswered, guardedResults, writeRepeatResults, taintedRun, journal } = turn;
+  guardedResults.clear();
+  const logged = (call: ToolCall, callIndex: number, outcome: ToolCallOutcome): ToolCallOutcome => {
+    const { message, toolResult } = outcome;
+    // A handoff runs nothing and is read again from the call itself.
+    if (turnCallLog === undefined || toolResult === undefined || outcome.handoff !== undefined) return outcome;
+    // The first runs of a helper's delegations share their records. A step that this one only read from another's was not
+    // done for it: it is not saved as its own, so the resumed run does it, in the session it has by then.
+    const journalKey = journal === undefined ? undefined : toolResult.metadata?.idempotencyKey;
+    if (typeof journalKey === "string" && toolResult.metadata?.replayed === true && turnCallLog.isOfAnotherDelegation(journalKey)) return outcome;
+    // Made only when a waiting helper saves its log.
+    turnCallLog.finished(callIndex, () => {
+      const modelRead = (toolResult.ok ? turn.modelBoundToolContents : turn.modelBoundToolErrors).get(toolResult);
+      const guarded = guardedResults.has(call.id), modelError = guarded ? undefined : toolResultModelError(toolResult), ran = ranCalls[callIndex];
+      // Arguments a hook edited can hold values the model never saw: no key made of them is saved.
+      const repeatKey = turn.editedCalls[callIndex] === undefined ? [...writeRepeatResults].find(([, callId]) => callId === call.id)?.[0] : undefined;
+      const taint = taintedRun === undefined ? undefined : runInjectionTaintRecord(taintedRun);
+      const noted = savedNotes(turnCallLog.noted(callIndex), guarded, turn.screen);
+      const { toolResult: saved, contentLacks, restLacks } = savedToolResult(toolResult, Array.isArray(message.content), guarded ? modelRead ?? null : undefined, ran !== undefined || personAnswered.has(callIndex), turn.screen);
+      return {
+        message, toolResult: saved, ...(modelRead === undefined || (toolResult.ok && !contentLacks && JSON.stringify(modelRead) === JSON.stringify(saved.content)) ? {} : { modelRead }), ...(modelError === undefined ? {} : { modelError }),
+        ...(typeof journalKey === "string" && toolResult.ok && contentLacks ? { journalKey } : {}), ...(restLacks ? { restLacks } : {}), ...(repeatKey === undefined ? {} : { repeatKey }), ...(taint === undefined ? {} : { taint }), ...(noted === undefined ? {} : { noted }),
+        ...(ran === undefined ? {} : { ran: JSON.stringify(changedArgumentsIn(message)) === JSON.stringify(ran.arguments) ? true : ran.arguments }), ...(personAnswered.has(callIndex) ? { answered: true } : {})
+      };
+    });
+    return outcome;
+  };
+  return async (call, callIndex) => {
+    const known = earlierCalls?.get(callIndex), earlier = finishedEarlier(known);
+    if (earlier !== undefined) {
+      const { message, modelRead, modelError, journalKey, repeatKey, taint, noted, ran, answered } = earlier;
+      if (noted !== undefined) { // before anything is awaited: in the order of the reply
+        turn.output.guardrails.push(...noted.guardrails);
+        turn.output.memoriesWritten.push(...noted.memoriesWritten);
+        turn.output.learningItems.push(...noted.learningItems);
+      }
+      const toolResult = readToolResult(earlier, journalKey === undefined ? undefined : await journal?.get(journalKey));
+      if (taintedRun !== undefined) noteRunInjectionFromRecord(taintedRun, taint);
+      if (modelRead !== undefined) (toolResult.ok ? turn.modelBoundToolContents : turn.modelBoundToolErrors).set(toolResult, modelRead);
+      // What the person said or changed follows the turn's results, as it does without a wait (approval-follow-up.ts).
+      const changed = ran === true ? changedArgumentsIn(message) : ran;
+      if (changed !== undefined) turn.editedCalls[callIndex] = ranCalls[callIndex] = { ...call, arguments: changed };
+      if (answered === true) {
+        personAnswered.add(callIndex);
+        if (modelRead === undefined) turn.modelBoundToolContents.set(toolResult, toolResult.content);
+      }
+      if (modelError !== undefined) restoreToolResultModelError(toolResult, modelError);
+      if (repeatKey !== undefined) writeRepeatResults.set(repeatKey, call.id);
+      await turn.record("tool.replayed", { name: call.name, callId: call.id, ok: toolResult.ok });
+      return { message, toolResult };
+    }
+    if (known === "agent" || ((known === "begun" || known === "asks") && journal === undefined)) {
+      const { trace, ...unknown } = known === "agent" ? unknownAgentCall(call) : unknownTurnCall(call);
+      await turn.record("tool.finished", trace);
+      return logged(call, callIndex, unknown);
+    }
+    return logged(call, callIndex, await turn.processCall(call, callIndex));
+  };
+}
+
+/**
+ * The result of a finished call as a waiting helper saves it: its known fields alone, as JSON has them, secrets masked.
+ * `guarded`: what the model read of a result that a guardrail redacted or withheld; it is saved in place of the result. No
+ * guardrail reads the other fields, so such a result is saved without them, and so is a field that cannot be read.
+ * `secretsMasked` tells the host that a value is missing. `contentLacks`: from the content or the error; `restLacks`: from
+ * another field.
+ */
+function savedToolResult(result: ToolResult, mediaInMessage: boolean, guarded: JsonValue | undefined, decided: boolean, screen: (value: JsonValue) => { readonly value: JsonValue; readonly redactions: number }): { readonly toolResult: ToolResult; readonly contentLacks: boolean; readonly restLacks: boolean } {
+  const guardedError = guarded !== undefined && guarded !== null && typeof guarded === "object" && !Array.isArray(guarded) ? ownField(guarded, "error") : guarded;
+  const content = screen(guarded === undefined || result.content === null ? result.content : guarded);
+  const error = result.error === undefined ? undefined : screen(guarded === undefined ? result.error : typeof guardedError === "string" ? guardedError : JSON.stringify(guarded));
+  const contentLacks = guarded !== undefined || content.redactions > 0 || (error?.redactions ?? 0) > 0;
+  let restLacks = false;
+  const rest = <T>(value: T | undefined): T | undefined => {
+    if (value === undefined) return undefined;
+    if (guarded === undefined) {
+      try {
+        const screened = screen(value as JsonValue), saved = JSON.parse(JSON.stringify(screened.value)) as T;
+        restLacks ||= screened.redactions > 0;
+        return saved;
+      } catch { /* the result is worth more than this field */ }
+    }
+    restLacks = true;
+    return undefined;
+  };
+  const artifacts = rest(result.artifacts), media = mediaInMessage ? undefined : rest(result.media);
+  // The resumed run goes by two marks, which are saved without the rest: that no tool ran for a call, and what a person did
+  // with it. The second is the run's own (`decided`), names changed keys and who decided, and holds no value.
+  const approval = decided ? heldMetadataField(result, "approval") : undefined, marks: JsonObject = {
+    ...(heldMetadataField(result, "toolExecuted") === false ? { toolExecuted: false } : {}),
+    ...(typeof approval === "object" && approval !== null && !Array.isArray(approval) ? { approval } : {})
+  };
+  const metadata = rest(result.metadata) ?? (Object.keys(marks).length === 0 ? undefined : marks);
+  const masked = contentLacks || restLacks;
+  return {
+    contentLacks, restLacks, toolResult: {
+      id: result.id, name: result.name, ok: result.ok, content: content.value, ...(artifacts === undefined ? {} : { artifacts }), ...(error === undefined ? {} : { error: error.value as string }),
+      ...(media === undefined ? {} : { media }), ...(result.effect === undefined ? {} : { effect: result.effect }), ...(metadata === undefined && !masked ? {} : { metadata: { ...metadata, ...(masked ? { secretsMasked: true } : {}) } })
+    }
+  };
+}
+
+/**
+ * What a finished call added to the run's output, as a waiting helper saves it: secrets masked, and undefined when it added nothing. No
+ * guardrail reads a memory or a learning item, so one of a call whose result a guardrail redacted or withheld (`guarded`) is saved
+ * without its text. A host's own store can add a field that JSON cannot hold: that field alone is left out, so the call is still
+ * saved with its result. `metadata.secretsMasked` marks an item that misses something.
+ */
+function savedNotes(noted: TurnCallNotes, guarded: boolean, screen: (value: JsonValue) => { readonly value: JsonValue; readonly redactions: number }): TurnCallNotes | undefined {
+  if (noted.guardrails.length + noted.memoriesWritten.length + noted.learningItems.length === 0) return undefined;
+  // `least`: what a note that cannot be saved whole has in any case, before the fields of it that can.
+  const save = <T extends object>(note: T, least: () => Partial<T>): { readonly saved: T; readonly lacks: boolean } => {
+    const read = (part: object): { readonly saved: T; readonly lacks: boolean } => {
+      const { value, redactions } = screen(part as JsonValue);
+      return { saved: JSON.parse(JSON.stringify(value)) as T, lacks: redactions > 0 };
+    };
+    try { return read(note); } catch { /* field by field */ }
+    let saved = least();
+    const add = (field: string): void => { try { saved = { ...saved, ...read({ [field]: ownField(note as unknown, field) }).saved }; } catch { /* this field alone is left out */ } };
+    try { Object.keys(note).forEach(add); } catch { /* nothing of it can be read */ }
+    return { saved: saved as T, lacks: true };
+  };
+  const item = <T extends MemoryRecord | LearningItem>(written: T): T => {
+    if (guarded) return withoutText(written);
+    const { saved, lacks } = save(written, () => withoutText(written));
+    return lacks ? { ...saved, metadata: { ...saved.metadata, secretsMasked: true } } : saved;
+  };
+  return {
+    // Only a check that redacts can give a reason that is no text: it then reads as one that gave none.
+    guardrails: noted.guardrails.map((outcome) => save(outcome, () => ({ reason: `Redacted by the "${outcome.guardrailId}" guardrail.` })).saved),
+    memoriesWritten: noted.memoriesWritten.map(item), learningItems: noted.learningItems.map(item)
+  };
+}
+
+/**
+ * How a call goes on that waits in the turn's own log, by the rules for one that the journal paused: with the arguments a person
+ * changed when an approval still decides the call, else only with its own. `null`: it cannot, and it must not start over.
+ */
+function waitGoesOn(wait: WaitingTurnCall, call: ToolCall, tool: ToolDefinition | undefined, policy: (args: JsonObject) => ReturnType<OmegaRuntime["toolApprovalPolicy"]>, tainted: boolean) {
+  const reviewed = wait.changedArguments, resumeReason = (reviewed === undefined ? undefined : policy(reviewed)) ?? policy(call.arguments);
+  const resumeGated = resumeReason !== undefined || tainted;
+  if (!isSuspendableTool(tool) || !(resumeGated || reviewed === undefined || canonicalJson(reviewed) === canonicalJson(call.arguments))) return null;
+  return { resumedSuspension: wait.state, resumedArguments: reviewed, resumeReason, resumeGated, callStartedAt: wait.startedAt };
+}
+
+/** A tool's result as JSON has it: the journal keeps a date or another value with a `toJSON` by its own fields, a date as `{}`. */
+function asJson(content: JsonValue): JsonValue {
+  try { return JSON.parse(JSON.stringify(content)) as JsonValue; } catch { return content; /* the journal's to refuse, as for any run */ }
+}
+
+/** The saved result of a finished call, with its media from the message. `record`: read when the saved content leaves something out; it holds no other field. */
+function readToolResult(call: FinishedTurnCall, record: OmegaDurableTaskJournalRecord | undefined): ToolResult {
+  const { toolResult, message } = call;
+  const media = toolResult.ok && Array.isArray(message.content) ? { media: message.content.slice(1) } : {};
+  if (record?.status !== "succeeded") return { ...toolResult, ...media };
+  const { secretsMasked: _whole, ...metadata } = toolResult.metadata ?? {};
+  return { ...toolResult, content: record.result ?? null, metadata: call.restLacks === true ? { ...metadata, secretsMasked: true } : metadata, ...media };
+}
+
+/** The ids a resumed helper's records of one step can be under: this run's, else those of its first run, which named no session. */
+function resumedTurnTenancies(tenancy: RuntimeToolJournalTenancy, resumedTurn: object | undefined): RuntimeToolJournalTenancy[] {
+  return resumedHelperTurn(resumedTurn)?.firstRunHadNoSession === true ? [tenancy, runtimeToolJournalTenancyWithoutSession(tenancy)] : [tenancy];
+}
+
+/**
+ * What is known of a turn saved without a log (by an earlier version), once the helper's own journal is read: a call is journaled before
+ * it runs, so no call after the waiting one had begun. The waiting one paused inside its own call, or it is the first that
+ * needs an approval and has no record, nor has any after it. The second says so only while the journal still holds a record
+ * of the run: an empty one may have lost them.
+ */
+async function journaledTurnCalls(step: {
+  readonly calls: ReadonlyMap<number, EarlierTurnCall>;
+  readonly resumedTurn: object | undefined;
+  readonly identities: readonly RuntimeToolJournalTenantStepIdentity[];
+  /** Every call of the run so far, this turn's too. */
+  readonly earlier: readonly ToolCall[];
+  readonly store: OmegaDurableTaskJournalStore;
+  readonly taskId: string;
+  readonly epochId: string;
+}): Promise<ReadonlyMap<number, EarlierTurnCall>> {
+  const { calls, identities, store, taskId, epochId } = step;
+  if (identities[0] === undefined || resumedHelperTurn(step.resumedTurn)?.calls !== undefined) return calls;
+  const tenancies = resumedTurnTenancies(identities[0].tenancy, step.resumedTurn);
+  const byKey = new Map((await store.list({ taskId, epochId })).map((record) => [record.idempotencyKey, record]));
+  const recordOf = (stepId: string) => tenancies.map((tenancy) => byKey.get(runtimeToolJournalIdempotencyKey({ taskId, epochId, stepId }, tenancy))).find((record) => record !== undefined);
+  const records = identities.map(({ stepId }) => recordOf(stepId));
+  const sequence = new RuntimeToolJournalSequencer(), kept = step.earlier.some((call) => recordOf(sequence.identify(call).stepId) !== undefined);
+  const waits = records.findIndex((record, index) => record === undefined
+    ? kept && calls.get(index) === "asks" && records.slice(index).every((later) => later === undefined)
+    : record.status === "failed" && isSuspendedToolCall(record.metadata));
+  return waits === -1 ? calls : new Map([...calls].map(([index, known]) => [index, index > waits ? "open" : known]));
+}
+
+/**
+ * Whether a finished record under the ids of a helper's first run may be another delegation's, which this one's first run
+ * only read: "before" when it is older than this call of the helper, "perhaps" when another session has a record of the
+ * same step. A log can hold such a call too: a turn that an earlier version saved without one and that waits once more keeps its guesses.
+ */
+async function ofAnotherDelegation(record: OmegaDurableTaskJournalRecord, tenancy: RuntimeToolJournalTenancy, startedAt: string | undefined, store: OmegaDurableTaskJournalStore): Promise<"before" | "perhaps" | undefined> {
+  const { taskId, epochId, stepId, idempotencyKey } = record, sessionId = ownField(tenancy, "sessionId");
+  if (startedAt !== undefined && Date.parse(record.createdAt) < Date.parse(startedAt)) return "before";
+  return (await store.list({ taskId, epochId, stepId })).some(({ metadata }) => {
+    const other = metadata === undefined ? undefined : ownField(metadata, "tenancy") as RuntimeToolJournalTenancy | null | undefined;
+    const otherSessionId = other === undefined || other === null ? undefined : ownField(other, "sessionId");
+    return other !== undefined && other !== null && otherSessionId !== undefined && otherSessionId !== sessionId &&
+      runtimeToolJournalIdempotencyKey({ taskId, epochId, stepId }, runtimeToolJournalTenancyWithoutSession(other)) === idempotencyKey;
+  }) ? "perhaps" : undefined;
+}
+
+/**
+ * The journal record that a call of a resumed helper goes on from: the one under this run's ids, else the one its first
+ * run left under the same ids without a session. A call that began and has no record, or one that says no more than
+ * "started", is not run again: that outcome is returned in place of the record. A record that may be another delegation's
+ * stands for nothing: a call that needs an approval is asked again, one that had not begun runs, any other is not run.
+ */
+async function resumedTurnRecord(step: {
+  readonly existing: OmegaDurableTaskJournalRecord | undefined;
+  readonly earlierCall: EarlierTurnCall;
+  readonly resumedTurn: object | undefined;
+  readonly call: ToolCall;
+  readonly identity: RuntimeToolJournalTenantStepIdentity;
+  readonly store: OmegaDurableTaskJournalStore;
+  readonly taskId: string;
+  readonly epochId: string;
+  readonly idempotencyKey: string;
+  readonly runToken: symbol;
+  readonly finished: (data: JsonObject) => Promise<unknown> | void;
+}): Promise<{ readonly existing: OmegaDurableTaskJournalRecord | undefined; readonly idempotencyKey: string } | ToolCallOutcome> {
+  const { call, store, taskId, epochId } = step;
+  let { existing, idempotencyKey, earlierCall } = step;
+  const saved = resumedHelperTurn(step.resumedTurn), [, firstTenancy] = resumedTurnTenancies(step.identity.tenancy, step.resumedTurn);
+  if (existing === undefined && firstTenancy !== undefined) {
+    const identity = { ...step.identity, tenancy: firstTenancy };
+    const firstKey = runtimeToolJournalIdempotencyKey({ taskId, epochId, stepId: identity.stepId }, identity.tenancy);
+    existing = await runtimeToolJournalEntryForRun({ entry: await store.get(firstKey), identity, taskId, epochId, idempotencyKey: firstKey,
+      refused: (fields) => step.finished({ name: call.name, callId: call.id, ok: false, ...fields }) });
+    const other = existing === undefined || existing.status === "started" || isSuspendedToolCall(existing.metadata)
+      ? undefined : await ofAnotherDelegation(existing, step.identity.tenancy, saved?.startedAt, store);
+    if (other !== undefined) existing = undefined;
+    if (other === "perhaps" && earlierCall === "open") earlierCall = "begun";
+    if (existing !== undefined) idempotencyKey = firstKey;
+  }
+  const unknown = existing === undefined ? earlierCall === "begun"
+    : existing.status === "started" && !isJournalStepOwnedByOtherActiveRun(store, taskId, step.runToken, existing.metadata);
+  if (!unknown) return { existing, idempotencyKey };
+  const { trace, ...outcome } = unknownTurnCall(call);
+  await step.finished(trace);
+  return { ...outcome, toolResult: { ...outcome.toolResult, effect: "unknown" } };
+}
+import { failureLimitField } from "./run-failure-limit.js"; // last, so the lines above keep their numbers
+
+import { pauseWorkClockForModel } from "./work-clock.js";
+
+// After every line the docs cite: what a repeated call of one of Omega's own reading tools does.
+import { looksAgainOnRepeat, modelStillHasResult, repeatedContentDigest } from "./repeat-look-again.js";
+import { carryToolResultFailure } from "./tool-result-failure.js";
+import type { ToolEffectDisposition } from "./types.js";
+
+/**
+ * `result` with the effect the runtime saw: a failed result says it, a good one does not. The value a tool or a hook put
+ * there itself never counts, so nothing they return can say that a call which ran had no effect.
+ */
+function withToolEffect(result: ToolResult, effect: ToolEffectDisposition): ToolResult {
+  if (!result.ok) return carryToolResultFailure(result, { ...result, effect });
+  if (!Object.hasOwn(result, "effect")) return result;
+  const { effect: _claimed, ...rest } = result;
+  return rest;
+}
+
+/** The effect of a failure read from the journal. A record of a version that did not save it says only whether the tool ran. */
+function replayedEffect(existing: RuntimeJournalRecord): ToolEffectDisposition {
+  const saved = heldMetadataField(existing, "effect");
+  if (saved === "confirmed_no_effect" || saved === "effect_started" || saved === "unknown") return saved;
+  return heldMetadataField(existing, "toolExecuted") === false ? "confirmed_no_effect" : "effect_started";
+}
+
+export interface OmegaRuntimeRunOptions {
+  /**
+   * What the person typed, for a host that adds text of its own to the run's input (facts from memory, a file's
+   * content, a posture). The automatic memory of the user's message (`MemoryPolicy.writeUserMessages`) then holds this
+   * text and not the input, so nothing the host added is stored a second time. An empty string stores no such memory,
+   * and neither does a run whose input an input guardrail redacted, since this text was not checked by it. The memory
+   * write gate reads this text as it reads any other. Only an own data string counts. A run that goes on from a
+   * `pendingToolTurn` does not ask the input guardrails again, so with an agent that has guardrails it stores none.
+   *
+   * @default the run's input is stored
+   */
+  readonly typedInput?: string;
+  /**
+   * Asked after the run has its answer, right before each automatic memory of the turn (the user's message and the
+   * answer) would be written. `false` leaves it out: for a turn whose own text must not come back, such as one in which
+   * the person had a memory erased. A function that throws counts as `false`.
+   *
+   * @default both are written, as the agent's `MemoryPolicy` says
+   */
+  readonly saveTurnNotes?: () => boolean;
+}
+
+/** The host's answer to {@link OmegaRuntimeRunOptions.saveTurnNotes}; without an own function the turn is saved. */
+function turnNotesDecision(options: unknown): () => boolean {
+  const ask: unknown = options === null || typeof options !== "object" ? undefined : Object.getOwnPropertyDescriptor(options, "saveTurnNotes")?.value;
+  if (typeof ask !== "function") return () => true;
+  return () => {
+    try {
+      return ask() !== false;
+    } catch {
+      return false;
+    }
+  };
+}
+
+/** An own data string of the run options; anything else is absent. */
+function ownDataTextOption(options: unknown, key: string): string | undefined {
+  if (options === null || typeof options !== "object") return undefined;
+  const value: unknown = Object.getOwnPropertyDescriptor(options, key)?.value;
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * Whether a text that the host names beside the input was not checked: an input check redacted the input, or the run
+ * goes on from a tool turn, where the checks are not asked again and what they said before is not known.
+ */
+function hostTextUnchecked(guard: GuardrailStageResult | undefined, agent: AgentSpec, resumed: boolean): boolean {
+  if (resumed && agent.guardrails !== undefined && agent.guardrails.length > 0) return true;
+  return guard?.outcomes.some((outcome) => outcome.stage === "input" && outcome.action === "redacted") === true;
+}

@@ -182,7 +182,7 @@ run_python -> {"exitCode":0,"stdout":"1 4 9 16 25\n","stderr":""}
 answer: The program printed 1 4 9 16 25.
 ```
 
-That run uses a scripted model and a fake Daytona server. With `OPENAI_API_KEY` and `DAYTONA_API_KEY` set, `daytona-agent.ts` runs it on `openai:gpt-4o-mini` and a real machine.
+That run uses a scripted model and a fake Daytona server. With `OPENAI_API_KEY` and `DAYTONA_API_KEY` set, `daytona-agent.ts` runs it on `openai:gpt-6-luna` and a real machine.
 
 <details><summary>Source</summary>
 
@@ -282,7 +282,7 @@ A spec with `sandbox.mode: "remote"` runs its tools here.
 
 <details><summary>Source</summary>
 
-The provider package’s `src/register.ts` maps the policy; `packages/core/src/sandbox-remote.ts` holds the registry and the lazy sandbox, which refuses the three fields (`packages/core/src/sandbox-remote.ts:205-222`); `packages/core/src/schema.ts:2379-2391` is the spec check. Live on both services (the provider package’s `src/remote-spec.live.test.ts`), an allow-listed host answered and another host did not, and `network: "none"` answered nothing.
+The provider package’s `src/register.ts` maps the policy; `packages/core/src/sandbox-remote.ts` holds the registry and the lazy sandbox, which refuses the three fields (`packages/core/src/sandbox-remote.ts:205-224`); `packages/core/src/schema.ts:2384-2396` is the spec check. Live on both services (the provider package’s `src/remote-spec.live.test.ts`), an allow-listed host answered and another host did not, and `network: "none"` answered nothing.
 
 </details>
 

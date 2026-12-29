@@ -1,9 +1,9 @@
-import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { ensurePrivateOmegaDir } from "../config.js";
-import { withFileLock } from "../directory-trust-lock.js";
 import path from "node:path";
 import { connectHomeDir } from "../../connect/store.js";
+import { changeLinesInPlace, maskLinesInPlace, typedJsonLine as jsonLineOf } from "../../connect/masked-lines-in-place.js";
+import { holdsKey } from "../typed-keys.js";
 
 /**
  * W1-13 — durable cross-session composer input history. Every submitted line (prompts, `!shell`,
@@ -13,10 +13,10 @@ import { connectHomeDir } from "../../connect/store.js";
  * `ignoredups`). The file is also BYTE-bounded: entries over
  * {@link INPUT_HISTORY_MAX_ENTRY_BYTES} are never stored or recalled (a multi-megabyte expanded
  * paste is not recallable input — and would pin its payload in memory on every first render), and
- * a rewrite keeps the whole file under {@link INPUT_HISTORY_MAX_FILE_BYTES}. Every `omega chat` under
- * one Omega home shares the file, so each append and compaction runs under a sibling lock file and a
- * compaction replaces the file with one atomic rename. Everything is fail-soft: a store that cannot
- * read or write keeps the live session working — only durability is lost.
+ * a rewrite keeps the whole file under {@link INPUT_HISTORY_MAX_FILE_BYTES}. A line that holds a key is
+ * never stored, and one that an earlier version stored is taken out when the file is read. Everything is
+ * fail-soft: a store that cannot read or write keeps the live session working — only durability is
+ * lost.
  */
 
 export const INPUT_HISTORY_CAP = 1000;
@@ -76,6 +76,22 @@ export function parseInputHistoryJsonl(
   return out.slice(-cap);
 }
 
+/** The lines of an earlier version that must not stay as they are, each with what stays of it. Each line is looked at once: a start waits for it. */
+function linesToChange(lines: readonly string[]): ReadonlyMap<string, string> {
+  return new Map(
+    lines.flatMap((line) => { const left = whatStays(line); return left === undefined ? [] : [[line, left] as const]; }),
+  );
+}
+
+/**
+ * What stays of a line that an earlier version wrote: nothing when a key is in it. It is changed where it stands, and blanks take its
+ * place. So no other line moves, whatever another window writes meanwhile, and none is lost when this process ends
+ * or the disk is full. Undefined for a line that stays as it is.
+ */
+function whatStays(line: string): string | undefined {
+  return holdsKey(line) || parseInputHistoryJsonl(line).some(mustNotStay) ? "" : undefined;
+}
+
 /** The real store: append-only JSONL with amortized compaction back down to the count + byte caps. */
 export function fileTuiInputHistoryStore(
   filePath = tuiInputHistoryFilePath(),
@@ -87,11 +103,6 @@ export function fileTuiInputHistoryStore(
   let lineCount = 0; // raw (pre-parse) line count — drives count-cap compaction
   let byteCount = 0; // raw file bytes — drives byte-cap compaction
   let primed = false;
-  const scan = (raw: string): readonly string[] => {
-    lineCount = raw.split("\n").filter((l) => l.trim().length > 0).length;
-    byteCount = Buffer.byteLength(raw, "utf8");
-    return parseInputHistoryJsonl(raw, cap, maxEntryBytes);
-  };
   const readEntries = (): readonly string[] => {
     try {
       if (!existsSync(filePath)) {
@@ -99,45 +110,18 @@ export function fileTuiInputHistoryStore(
         byteCount = 0;
         return [];
       }
-      return scan(readFileSync(filePath, "utf8"));
+      maskLinesInPlace(filePath);
+      const lines = readFileSync(filePath, "utf8").split("\n");
+      const changed = linesToChange(lines);
+      if (changed.size > 0) changeLinesInPlace(filePath, (line) => changed.get(line));
+      // A file that can not be written is read all the same, and the next start tries again.
+      const raw = lines.map((line) => changed.get(line) ?? line).join("\n");
+      lineCount = raw.split("\n").filter((l) => l.trim().length > 0).length;
+      byteCount = Buffer.byteLength(raw, "utf8");
+      return parseInputHistoryJsonl(raw, cap, maxEntryBytes);
     } catch {
       return [];
     }
-  };
-  /** Rewrite to the newest entries that fit BOTH caps (count and bytes). Caller holds the lock. */
-  const compact = (): void => {
-    // Re-read under the lock: other sessions may have appended or compacted already. A failed read
-    // throws (fail-soft upstream) instead of rewriting the file from nothing.
-    const entries = scan(readFileSync(filePath, "utf8"));
-    if (lineCount <= cap + COMPACT_SLACK && byteCount <= maxFileBytes) {
-      return;
-    }
-    // Timestamps of compacted entries are dropped — only the recallable text matters to ↑/⌃R.
-    const keptNewestFirst: string[] = [];
-    let keptBytes = 0;
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      const compactLine = `${JSON.stringify({ text: entries[i] })}\n`;
-      const size = Buffer.byteLength(compactLine, "utf8");
-      if (keptNewestFirst.length >= cap || keptBytes + size > maxFileBytes) {
-        break;
-      }
-      keptNewestFirst.push(compactLine);
-      keptBytes += size;
-    }
-    const tmp = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-    try {
-      writeFileSync(tmp, keptNewestFirst.reverse().join(""), { mode: 0o600 });
-      renameSync(tmp, filePath);
-    } catch (error) {
-      try {
-        unlinkSync(tmp);
-      } catch {
-        // never created
-      }
-      throw error;
-    }
-    lineCount = keptNewestFirst.length;
-    byteCount = keptBytes;
   };
   const prime = (): readonly string[] => {
     const entries = readEntries();
@@ -154,6 +138,7 @@ export function fileTuiInputHistoryStore(
         // would dump the payload back into the composer, and one entry could balloon the file.
         return;
       }
+      if (mustNotStay(line)) return;
       if (!primed) {
         prime(); // dedup works against the previous session's newest entry too
       }
@@ -162,16 +147,34 @@ export function fileTuiInputHistoryStore(
       }
       try {
         ensurePrivateOmegaDir(path.dirname(filePath));
-        const record = `${JSON.stringify({ at: new Date().toISOString(), text: line })}\n`;
-        withFileLock(`${filePath}.lock`, () => {
-          appendFileSync(filePath, record, { mode: 0o600 });
-          last = line;
-          lineCount += 1;
-          byteCount += Buffer.byteLength(record, "utf8");
-          if (lineCount > cap + COMPACT_SLACK || byteCount > maxFileBytes) {
-            compact();
-          }
-        });
+        const masked = typedJsonLine({ at: new Date().toISOString(), text: line });
+        if (masked === undefined) return;
+        maskLinesInPlace(filePath); // more keys can be known than at the start
+        const record = `${masked}\n`;
+        appendToFile(filePath, record, `${typedJsonLine({ text: line })}\n`, 0o600);
+        last = line;
+        lineCount += 1;
+        byteCount += Buffer.byteLength(record, "utf8");
+        if (lineCount > cap + COMPACT_SLACK || byteCount > maxFileBytes) {
+          // Compact to the newest entries that fit BOTH caps (count and bytes). Timestamps of
+          // compacted entries are dropped — only the recallable text matters to ↑/⌃R.
+          const keptNewestFirst: string[] = [];
+          let keptBytes = 0;
+          const isShorter = shortenFile(filePath, (lines, isTwice) => {
+            for (const text of newestFirst(lines, isTwice, cap, maxEntryBytes)) {
+              const compact = typedJsonLine({ text });
+              if (compact === undefined) return undefined;
+              const size = Buffer.byteLength(compact, "utf8") + 1;
+              if (keptBytes + size > maxFileBytes) break;
+              keptNewestFirst.push(`${compact}\n`);
+              keptBytes += size;
+            }
+            return keptNewestFirst.reverse().join("");
+          });
+          // Not now, somebody has the file open: the next start tries again, or this chat some lines later.
+          lineCount = isShorter ? keptNewestFirst.length : cap;
+          byteCount = isShorter ? keptBytes : 0;
+        }
       } catch {
         // fail-soft: in-session history keeps working; only durability is lost
       }
@@ -198,4 +201,31 @@ export function memoryTuiInputHistoryStore(
       entries = [...entries, line].slice(-cap);
     },
   };
+}
+
+import { regExpTest } from "../../own-fields.js"; // last, so the documented line numbers above stay
+import { SERVER_VALUES } from "../hidden-keys.js";
+import { appendToFile, shortenFile } from "../../connect/replaced-file.js";
+import { withoutServerPasswords } from "../address-password.js";
+
+/** `/mcp add` with a value for the server, which is often a key that looks like none. */
+const givesAServerValues = (line: string): boolean => regExpTest(/^\/mcp\s+add\s/iu, line) && regExpTest(SERVER_VALUES, line);
+const mustNotStay = (line: string): boolean => holdsKey(line) || givesAServerValues(line);
+
+/** A typed line as it is stored: of a server's address without its password. */
+const typedJsonLine = (entry: { readonly at?: string; readonly text: string | undefined }): string | undefined =>
+  jsonLineOf({ ...entry, text: withoutServerPasswords(entry.text ?? "") });
+
+/** The entries of a file as they are recalled: without the lines that must not stay. */
+function entriesIn(raw: string, cap: number, maxEntryBytes: number): readonly string[] {
+  const lines = raw.split("\n");
+  const changed = linesToChange(lines);
+  return parseInputHistoryJsonl(lines.map((line) => changed.get(line) ?? line).join("\n"), cap, maxEntryBytes);
+}
+
+/** What stays of a file that is shortened. Where lines stand twice, because a window ended in the middle of it, each one counts once. */
+function newestFirst(raw: string, isTwice: boolean, cap: number, maxEntryBytes: number): readonly string[] {
+  const all = entriesIn(raw, isTwice ? Number.POSITIVE_INFINITY : cap, maxEntryBytes);
+  const newest = [...all].reverse();
+  return isTwice ? [...new Set(newest)].slice(0, cap) : newest;
 }

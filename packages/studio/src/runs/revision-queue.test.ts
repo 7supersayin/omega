@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentWorkflow } from "@omega/core";
 import { StudioClient } from "@omega/studio-protocol";
+import { signedInOf } from "../receipts/run-caller.js";
 import * as execution from "../run-execution.js";
 import { startStudioServer } from "../server.js";
 import { StudioDevStore } from "../store/dev-store.js";
@@ -134,6 +135,24 @@ describe("accepted queue persistence and old-code reconstruction", () => {
     expect(two.index.get(kept.id)?.status).toBe("cancelled");
     expect(readRevisionWork(two.sqlite, kept.id)).toMatchObject({ state: "cancelled", revisionDigest: OLD_CODE, terminalAt: expect.any(Number) });
   });
+
+  it("a run that waits is started by the restarted code for the one who signed in to start it", async () => {
+    const { one, two } = await pair(true);
+    const first = await serve(one, old, OLD_CODE);
+    const soon = await first.client.run({ input: "soon", afterSeconds: 2 }, { background: true });
+    const signedIn = { kind: "user", id: "ada" } as const;
+    one.policies.set({ ...one.policies.get(soon.id)!, signedIn });
+    await first.close();
+    expire(two, old);
+    let caller: unknown;
+    vi.spyOn(execution, "startStudioExecution").mockImplementation((context) => {
+      caller = signedInOf(context);
+      throw new Error("fixture dispatch stops after observing the reconstructed start");
+    });
+    elect(one, restarted, 1);
+    await serve(one, restarted, OLD_CODE);
+    await vi.waitFor(() => expect(caller).toEqual(signedIn), { timeout: 10_000 });
+  }, 20_000);
 
   it("a running server of the same code takes over accepted queued work once its owner's lease ends", async () => {
     const { one, two } = await pair(true);

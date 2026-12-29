@@ -126,7 +126,7 @@ The agent and the app come next. `createDesk` is the one place the app is built,
 
 <!-- include: examples/docs/tutorials/ship-to-production/desk.ts#L56-L96 -->
 ```ts
-export const deskModel = (env = process.env) => env.DESK_MODEL ?? "openai:gpt-4o-mini"; // (1)
+export const deskModel = (env = process.env) => env.DESK_MODEL ?? "openai:gpt-6-luna"; // (1)
 
 export function supportDesk(model = deskModel()) {
   return agent({
@@ -170,7 +170,7 @@ if (process.argv[1] === import.meta.filename) await main(process.argv[2]);
 ```
 
 <!-- annotations -->
-1. The model is a `vendor:model` id from `DESK_MODEL`, or OpenAI's `gpt-4o-mini` when it is unset. It is read each time an app is built, so the same code runs on any vendor: [Run it on a real model](#run-it-on-a-real-model) sets it.
+1. The model is a `vendor:model` id from `DESK_MODEL`, or OpenAI's `gpt-6-luna` when it is unset. It is read each time an app is built, so the same code runs on any vendor: [Run it on a real model](#run-it-on-a-real-model) sets it.
 2. The agent runs no commands, but the release contract policy in step 7 accepts only an agent that declares a `local` or `docker` sandbox.
 3. Refunds up to $50 go through; anything larger is refused with a reason, and the model tells the customer. In your desk this could page a person instead.
 4. Everything else the app takes: the spend budget of step 3, the trace sink of step 4.
@@ -188,7 +188,7 @@ The test also asks for a $60 refund: the handler refuses it, the tool body does 
 
 <details><summary>Source</summary>
 
-An app's registry holds the built-in `echo` provider and the providers you pass, and nothing else: `packages/core/src/framework.ts:5501-5513`. `runAgent` alone builds one from the model string: `packages/core/src/framework.ts:2989-2995`. The release contract policy's sandbox, approval and evidence rules: `packages/core/src/agent-contract.ts:269-285`, `packages/core/src/agent-contract.ts:545-603`.
+An app's registry holds the built-in `echo` provider and the providers you pass, and nothing else: `packages/core/src/framework.ts:5501-5513`. `runAgent` alone builds one from the model string: `packages/core/src/framework.ts:2989-2995`. The release contract policy's sandbox, approval and evidence rules: `packages/core/src/agent-contract.ts:270-286`, `packages/core/src/agent-contract.ts:546-604`.
 
 </details>
 
@@ -402,7 +402,7 @@ The cost is computed from the recorded replies' token counts at the placeholder 
 
 <details><summary>Source</summary>
 
-Each call is planned against the remaining budget, the output cap is the smallest affordable count, and a call with no affordable output token is refused before it is sent: `packages/core/src/spend-budget.ts:429-436`, `packages/core/src/spend-budget.ts:825-857`. The OpenAI provider's upper bound counts the bytes of the request body it will send: `packages/core/src/models.ts:2423-2467`, `packages/core/src/spend-budget.ts:272-288`. The error and its `dimension`: `packages/core/src/spend-budget.ts:1601-1619`. A model with no price is refused as `usd` when `maxRunUsd` is set: `packages/core/src/spend-budget.ts:1017-1025`. The built-in prices cover only Vertex AI's `gemini-3.5-flash` and GLM-5 on Vertex AI model-as-a-service, and `knownModelPrice` looks them up: `packages/core/src/spend-budget.ts:109-138`; a table you pass is authoritative, and a missing model fails closed: `packages/core/src/spend-budget.ts:142-148`. The budget prices each call by the provider's id: `packages/core/src/spend-budget.ts:1006-1008`.
+Each call is planned against the remaining budget, the output cap is the smallest affordable count, and a call with no affordable output token is refused before it is sent: `packages/core/src/spend-budget.ts:432-439`, `packages/core/src/spend-budget.ts:831-884`. The OpenAI provider's upper bound counts the bytes of the request body it will send: `packages/core/src/models.ts:2462-2506`, `packages/core/src/spend-budget.ts:275-291`. The error and its `dimension`: `packages/core/src/spend-budget.ts:1720-1738`. A model with no price is refused as `usd` when `maxRunUsd` is set: `packages/core/src/spend-budget.ts:1069-1077`. The built-in prices cover only Vertex AI's `gemini-3.5-flash` and GLM-5 on Vertex AI model-as-a-service, and `knownModelPrice` looks them up: `packages/core/src/spend-budget.ts:110-139`; a table you pass is authoritative, and a missing model fails closed: `packages/core/src/spend-budget.ts:143-149`. The budget prices each call by the provider's id: `packages/core/src/spend-budget.ts:1058-1060`.
 
 </details>
 
@@ -452,14 +452,14 @@ answer: Order C-300 has shipped.
 spans exported: 6, failed posts: 0
 collector: 1 POST to /v1/traces
 service: service.name=support-desk, service.version=1.4.0
-spans: invoke_agent support-desk, agent.contract.evaluated, run.checkpointed, chat gpt-4o-mini, execute_tool lookup_order, chat gpt-4o-mini
+spans: invoke_agent support-desk, agent.contract.evaluated, run.checkpointed, chat gpt-6-luna, execute_tool lookup_order, chat gpt-6-luna
 ```
 
 A root span for the run, one span per model call and per tool call, and point spans for two other events. [What leaves the process](../production/observability.md#what-leaves-the-process) lists which attributes are exported and which are kept back.
 
 <details><summary>Source</summary>
 
-The variables the exporter reads, and `undefined` with no endpoint: `packages/core/src/otel-egress.ts:1053-1138`. The default service version, and the `beforeExit` flush: `packages/core/src/otel-egress.ts:501`, `packages/core/src/otel-egress.ts:510-519`. With no `trace` option, the runtime takes the default sink: `packages/core/src/runtime.ts:2376-2378`; with `OMEGA_TRACE_EXPORT_MODE` unset, an endpoint set and no `OMEGA_TRACE_FILE`, that is a cached exporter plus an in-memory copy: `packages/core/src/default-trace-sink.ts:271-309`. A sink that cannot list makes trace judges fail as "trace unavailable": `packages/core/src/eval-judge-checks.ts:38-39`, `packages/core/src/eval-judge-checks.ts:45-70`.
+The variables the exporter reads, and `undefined` with no endpoint: `packages/core/src/otel-egress.ts:1025-1110`. The default service version, and the `beforeExit` flush: `packages/core/src/otel-egress.ts:473`, `packages/core/src/otel-egress.ts:482-491`. With no `trace` option, the runtime takes the default sink: `packages/core/src/runtime.ts:2380-2382`; with `OMEGA_TRACE_EXPORT_MODE` unset, an endpoint set and no `OMEGA_TRACE_FILE`, that is a cached exporter plus an in-memory copy: `packages/core/src/default-trace-sink.ts:271-309`. A sink that cannot list makes trace judges fail as "trace unavailable": `packages/core/src/eval-judge-checks.ts:38-39`, `packages/core/src/eval-judge-checks.ts:45-70`.
 
 </details>
 
@@ -467,8 +467,9 @@ The variables the exporter reads, and `undefined` with no endpoint: `packages/co
 
 The desk goes behind an HTTP server: `POST /chat` for customers, `GET /health` for your platform and for the release gate. The server wires in the budget and the exporter from the steps before.
 
-<!-- include: examples/docs/tutorials/ship-to-production/server.ts#L3-L63 -->
+<!-- include: examples/docs/tutorials/ship-to-production/server.ts#L3-L68 -->
 ```ts
+import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { OmegaSpendBudgetExceededError } from "@omega/core";
@@ -490,6 +491,9 @@ async function readMessage(req: IncomingMessage) {
   }
 }
 
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
+
 export function createDeskServer(env = process.env) {
   const exporter = createTraceExporter(env);
   const app = createDesk({ spendBudget: deskBudget(), ...(exporter ? { trace: exporter } : {}) });
@@ -498,6 +502,7 @@ export function createDeskServer(env = process.env) {
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
     if (req.method === "GET" && req.url === "/health") return send(200, { status: "ok" }); // (2)
     if (req.method !== "POST" || req.url !== "/chat") return send(404, { error: "Not found." });
+    if (req.headers.origin !== undefined) return send(403, { error: "Not for web pages." }); // (3)
     const message = await readMessage(req);
     if (message === undefined) return send(400, { error: 'Send {"message": "..."}.' });
     try {
@@ -507,11 +512,11 @@ export function createDeskServer(env = process.env) {
       if (error instanceof OmegaSpendBudgetExceededError) {
         return send(429, { error: "This conversation is over its budget." });
       }
-      console.error(error); // (3)
+      console.error(error); // (4)
       return send(502, { error: "The desk could not answer." });
     }
   });
-  const stop = async () => { // (4)
+  const stop = async () => { // (5)
     await new Promise((resolve) => server.close(resolve));
     await exporter?.flush();
     exporter?.close();
@@ -521,7 +526,7 @@ export function createDeskServer(env = process.env) {
 
 export async function main(env = process.env) {
   const { server, stop } = createDeskServer(env);
-  process.once("SIGTERM", () => void stop()); // (5)
+  process.once("SIGTERM", () => void stop()); // (6)
   const port = Number(env.PORT ?? 8787);
   const host = env.HOST ?? "127.0.0.1";
   await new Promise<void>((resolve) => server.listen(port, host, resolve));
@@ -535,9 +540,10 @@ if (process.argv[1] === import.meta.filename) await main();
 <!-- annotations -->
 1. A body over 16 KiB is refused before it reaches the model.
 2. The health check makes no model call, so it answers even when the vendor is down. Step 7 checks its body.
-3. A failed run is logged on the server. The customer gets a fixed message, not the provider's error text.
-4. Stop taking requests, then post the traces still queued. The exporter's own flush runs on `beforeExit`, which Node does not emit when a signal stops the process.
-5. A container is stopped with `SIGTERM`, so that is when the server flushes.
+3. A browser adds `Origin` to a page's POST, so no website can spend your budget. If your own page calls this route, compare the header with that page's origin.
+4. A failed run is logged on the server. The customer gets a fixed message, not the provider's error text.
+5. Stop taking requests, then post the traces still queued. The exporter's own flush runs on `beforeExit`, which Node does not emit when a signal stops the process.
+6. A container is stopped with `SIGTERM`, so that is when the server flushes.
 
 **Checkpoint.** Health, a question, and a request with no message:
 
@@ -552,7 +558,7 @@ The test also checks that `stop()` delivers a trace the exporter was still holdi
 
 <details><summary>Source</summary>
 
-The exporter registers its flush on `beforeExit` only: `packages/core/src/otel-egress.ts:510-518`. A refused call throws `OmegaSpendBudgetExceededError` out of the run: `packages/core/src/spend-budget.ts:1027-1030`.
+The exporter registers its flush on `beforeExit` only: `packages/core/src/otel-egress.ts:482-490`. A refused call throws `OmegaSpendBudgetExceededError` out of the run: `packages/core/src/spend-budget.ts:1079-1082`.
 
 </details>
 
@@ -853,7 +859,7 @@ Put your vendor's real price in `YOUR_PRICE` in `budget.ts` before you rely on t
 
 <details><summary>Source</summary>
 
-`createProviderFromModel` picks the provider and its key variable from the prefix; `vertex:` is a prefix too, built from the key file by `packages/core/src/model-spec-routes.ts` (registered in `packages/core/src/native-protocol-routes.ts`). The key-file variables, read in order, and the error when none is readable: `packages/core/src/vertex-credentials.ts:3-36`. The Vertex AI provider's id for the global endpoint: `packages/core/src/vertex-auth.ts:30-44`; `reasoningEffort: ""` turns thinking off: `packages/core/src/vertex-auth.ts:264-272`. The built-in price under that id: `packages/core/src/model-list-prices.ts:119-121`.
+`createProviderFromModel` picks the provider and its key variable from the prefix; `vertex:` is a prefix too, built from the key file by `packages/core/src/model-spec-routes.ts` (registered in `packages/core/src/native-protocol-routes.ts`). The key-file variables, read in order, and the error when none is readable: `packages/core/src/vertex-credentials.ts:3-36`. The Vertex AI provider's id for the global endpoint: `packages/core/src/vertex-auth.ts:30-44`; `reasoningEffort: ""` turns thinking off: `packages/core/src/vertex-auth.ts:264-272`. The built-in price under that id: `packages/core/src/model-list-prices.ts:127-129`.
 
 </details>
 

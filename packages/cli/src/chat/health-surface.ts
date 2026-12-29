@@ -5,6 +5,7 @@ import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 import type { SocietyLaneTreeSummary } from "./society-lane-tree.js";
 import {
   formatDebugStatus,
+  formatDiagnosticPerfStatus,
   formatDoctorStatus,
   formatFrameworkStatus,
   formatHealthStatus,
@@ -16,9 +17,11 @@ import {
   type ChatStatusBackgroundTask,
   type ChatUsageStatusInput
 } from "./status-formatters.js";
+import type { GatewayMonthlyQuota } from "../gateway-auth-store.js";
 import type { ChatCommandIo } from "./types.js";
 import { valueAfter, writeOut } from "./utils.js";
-import { buildDoctorReport, collectDoctorChecks, doctorBrowserProbe, formatDoctorCheckRows } from "../doctor/doctor-command.js";
+import type { DoctorReport } from "../doctor/doctor-command.js";
+import { buildDiagnosticPerfReport } from "./local-diagnostics.js";
 
 const COMMAND_ERROR_PROTOCOL = "omega-chat-command-error/v0";
 
@@ -31,6 +34,8 @@ export interface ChatHealthSlashCommands<Ctx> {
 
 export interface ChatHealthSlashCommandInput {
   readonly io: ChatCommandIo;
+  /** Whether a person reads the answer; a script and `/verbose` get every row. */
+  readonly person?: () => boolean; /** For rows that a person reads: `Infinity` where the full screen breaks them itself. Absent: as wide as the terminal. */ readonly columns?: number | undefined;
   readonly json: boolean;
   readonly cfgArgs: readonly string[];
   readonly workspaceRoot: string;
@@ -54,10 +59,16 @@ export interface ChatHealthSlashCommandInput {
   readonly getHistoryMessages: () => number;
   readonly getCost: () => ChatUsageStatusInput["cost"];
   readonly getSentinel: () => ChatUsageStatusInput["sentinel"];
+  /** The limit that the person set for this chat at its start. */
+  readonly limit?: ChatLimit;
   readonly getBackgroundTasks: () => readonly ChatStatusBackgroundTask[];
+  readonly getProviderUsageStatus?: () => ChatUsageStatusInput["providerUsage"];
+  readonly getGatewayMonthlyQuota?: () => GatewayMonthlyQuota | undefined;
   /** Local society lane counts for the `/framework` society line. Absent ⇒ the line is unchanged. */
   readonly getSocietyLanes?: () => SocietyLaneTreeSummary | undefined;
   readonly getMemoryStore: () => string;
+  /** Where the chat keeps what it remembers; for `/doctor`. */
+  readonly getTrajectDb?: () => import("./trajectdb-bridge.js").TrajectDbBridgeStatus | undefined;
   readonly getSessionStore: () => string;
   readonly getLastRunId: () => string | undefined;
   readonly getLastTraceEvents: () => number;
@@ -90,6 +101,12 @@ export function createHealthSlashCommands<Ctx>(
         writeOut(input.io, formatJsonOnlyStatusArgumentError(line, parsed.token, parsed.args, parsed.json));
         return;
       }
+      const providerUsage = input.getProviderUsageStatus?.();
+      const monthlyQuota = input.getGatewayMonthlyQuota?.();
+      if (!parsed.json && input.person?.() === true) {
+        writeOut(input.io, usageForPerson({ cost: input.getCost(), limit: input.limit, sentinel: input.getSentinel(), backgroundTasks: input.getBackgroundTasks(), providerUsage, monthlyQuota }));
+        return;
+      }
       writeOut(input.io, formatUsageStatus({
         json: parsed.json,
         turn: input.getTurn(),
@@ -97,6 +114,8 @@ export function createHealthSlashCommands<Ctx>(
         cost: input.getCost(),
         sentinel: input.getSentinel(),
         backgroundTasks: input.getBackgroundTasks(),
+        ...(providerUsage === undefined ? {} : { providerUsage }),
+        ...(monthlyQuota !== undefined ? { monthlyQuota } : {}),
         health: await input.buildHealthSnapshot()
       }));
     }
@@ -180,13 +199,18 @@ export function createHealthSlashCommands<Ctx>(
       match: (line) => statusCommandTokenMatches(line, "/doctor"),
       source: "builtin",
       run: async (line) => {
-        const parsed = parseJsonOnlyStatusArgs(line, input.json, "/doctor");
+        const doctor = splitDoctorPerf(line);
+        const parsed = parseJsonOnlyStatusArgs(doctor.line, input.json, "/doctor");
         if (!parsed.ok) {
           writeOut(input.io, formatJsonOnlyStatusArgumentError(line, parsed.token, parsed.args, parsed.json));
           return;
         }
+        if (doctor.perf) {
+          writeOut(input.io, formatDiagnosticPerfStatus(buildDiagnosticPerfReport(input.workspaceRoot, input.sessionId, input.io.env ?? process.env), parsed.json));
+          return;
+        }
         const shellReadinessFailure = input.getShellReadinessFailure?.();
-        const receipt = formatDoctorStatus({
+        const status: ChatDoctorStatusInput = {
           json: parsed.json,
           backend: input.getBackend?.() ?? valueAfter(input.cfgArgs, "--backend") ?? "echo",
           model: input.getModel(),
@@ -202,12 +226,27 @@ export function createHealthSlashCommands<Ctx>(
           backgroundTasks: input.getBackgroundTasks(),
           preactionDeny: input.preactionDeny,
           health: await input.buildHealthSnapshot()
-        });
+        };
+        const receipt = formatDoctorStatus(status);
         // W1-15: the SAME check registry `omega doctor` runs (collectDoctorChecks reads the same
         // files, runDoctorChecks emits the same ids) — the two doctors agree by construction.
-        const { results } = collectDoctorChecks(input.io.env ?? process.env, input.workspaceRoot, await doctorBrowserProbe(input.io.env ?? process.env));
+        // Loaded here, so that no chat start waits for the code of `omega doctor`.
+        const { askChatServer, buildDoctorReport, collectDoctorChecks, doctorBrowserProbe, formatDoctorCheckRows } = await import("../doctor/doctor-command.js");
+        const checks = collectDoctorChecks(input.io.env ?? process.env, input.workspaceRoot, await doctorBrowserProbe(input.io.env ?? process.env)), { results } = checks;
         if (parsed.json) {
-          writeOut(input.io, mergeDoctorReportIntoReceipt(receipt, results));
+          writeOut(input.io, mergeDoctorReportIntoReceipt(receipt, buildDoctorReport(results)));
+          return;
+        }
+        if (input.person?.() === true) {
+          const env = input.io.env ?? process.env;
+          const [{ commandsCheck, doctorInChat }, { buildDoctorSandboxReport, checkHostSandbox }] = await Promise.all([import("../doctor/doctor-in-chat.js"), import("../doctor/sandbox-command.js")]);
+          writeOut(input.io, doctorInChat({
+            status, env, columns: input.columns ?? chatOutputColumns(input.io),
+            results: [...await askChatServer(checks, env, input.workspaceRoot, input.getBackend?.() ?? checks.chosen), ...commandsCheck(() => checkHostSandbox(buildDoctorSandboxReport(input.workspaceRoot, input.io), env))],
+            memory: input.getTrajectDb?.(),
+            hasAnswered: status.providerId !== "echo" && (input.getCost().outcomes?.completed ?? 0) > 0,
+            notes: programNotes(input.workspaceRoot).slice(1).map((note) => note.trim())
+          }));
           return;
         }
         writeOut(input.io, receipt);
@@ -215,6 +254,7 @@ export function createHealthSlashCommands<Ctx>(
           "  setup checks — same registry as `omega doctor`:",
           ...formatDoctorCheckRows(results, "    "),
           ...(results.some((r) => r.fix !== undefined) ? ["    fixable — run `omega doctor --fix`"] : []),
+          ...programNotes(input.workspaceRoot),
           ""
         ].join("\n"));
       }
@@ -261,12 +301,12 @@ export function createHealthSlashCommands<Ctx>(
  */
 function mergeDoctorReportIntoReceipt(
   receipt: string,
-  results: Parameters<typeof buildDoctorReport>[0]
+  report: DoctorReport
 ): string {
   try {
     const parsed = JSON.parse(receipt) as { doctor?: Record<string, unknown> };
     if (parsed.doctor !== undefined && typeof parsed.doctor === "object") {
-      parsed.doctor["report"] = buildDoctorReport(results);
+      parsed.doctor["report"] = report;
       return `${JSON.stringify(parsed)}\n`;
     }
   } catch {
@@ -278,6 +318,14 @@ function mergeDoctorReportIntoReceipt(
 function statusCommandTokenMatches(line: string, name: string, aliases: readonly string[] = []): boolean {
   const token = slashToken(line);
   return [name, ...aliases].some((candidate) => candidate.toLowerCase() === token);
+}
+
+/** `/doctor perf [--json]` selects the local timing receipt; the rest of the line parses like `/doctor`. */
+function splitDoctorPerf(line: string): { readonly line: string; readonly perf: boolean } {
+  const [command = "", ...args] = line.trim().split(/\s+/);
+  const index = args.indexOf("perf");
+  if (index === -1) return { line, perf: false };
+  return { line: [command, ...args.filter((_, i) => i !== index)].join(" "), perf: true };
 }
 
 function parseJsonOnlyStatusArgs(
@@ -326,3 +374,13 @@ function formatJsonOnlyStatusArgumentError(line: string, token: string, args: st
     ""
   ].join("\n");
 }
+
+/** What parts of the program warned about in this chat, which is not printed into it (exit-listeners.ts). */
+function programNotes(workspaceRoot: string): readonly string[] {
+  const warnings = programWarnings();
+  if (warnings.length === 0) return [];
+  const reach = commandReach(chatSandboxReceipt(workspaceRoot).enforcement.shell.mountNamespace);
+  return ["  notes of the program:", ...warnings.map(({ code, text }) => `    ${code === LINUX_MOUNT_GROUP_EXPOSURE_WARNING_CODE && reach !== undefined ? reach : sanitizeExternalTerminalText(text)}`)];
+}
+const LINUX_MOUNT_GROUP_EXPOSURE_WARNING_CODE = "OMEGA_SANDBOX_LINUX_GROUPS_EXPOSED";
+import { usageForPerson, type ChatLimit } from "./plain-answers.js"; import { programWarnings } from "../exit-listeners.js"; import { chatSandboxReceipt, commandReach } from "./sandbox-policy.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { chatOutputColumns } from "./terminal-io.js";

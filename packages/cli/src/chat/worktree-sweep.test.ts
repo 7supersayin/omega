@@ -66,9 +66,15 @@ describe("selectOrphanedWorktrees — the conservative decision", () => {
   it("treats settled records (done/failed/cancelled) as no longer holding their checkout", () => {
     const old = candidate("/wt/root/b/s/settled", 48);
     for (const status of ["done", "failed", "cancelled"] as const) {
-      const records: WorktreeSweepLaneRecord[] = [{ status, worktreePath: "/wt/root/b/s/settled" }];
+      const records: WorktreeSweepLaneRecord[] = [{ status, worktreePath: "/wt/root/b/s/settled", recoveryPatchPath: "/repo/.omega/background-recovery/bg.patch" }];
       expect(selectOrphanedWorktrees({ candidates: [old], records, nowMs: NOW, maxAgeMs })).toEqual([old]);
     }
+  });
+
+  it("keeps a settled checkout until its recovery patch is saved", () => {
+    const settled = candidate("/wt/root/b/s/settled-no-patch", 48);
+    const records: WorktreeSweepLaneRecord[] = [{ status: "failed", worktreePath: settled.path }];
+    expect(selectOrphanedWorktrees({ candidates: [settled], records, nowMs: NOW, maxAgeMs })).toEqual([]);
   });
 
   it("one running record protects the path even when settled records also reference it", () => {
@@ -258,9 +264,9 @@ describe("worktree sweep receipt lines", () => {
 
   it("prints one honest line when orphans were reclaimed", () => {
     expect(formatWorktreeSweepReceipt({ removedCount: 1, removedBytes: 1_234_000_000 }, false))
-      .toBe("  swept 1 orphaned worktree (1.2 GB)\n");
+      .toBe("  Removed 1 old folder of helpers (1.2 GB).\n");
     expect(formatWorktreeSweepReceipt({ removedCount: 307, removedBytes: 83_000_000_000 }, false))
-      .toBe("  swept 307 orphaned worktrees (83.0 GB)\n");
+      .toBe("  Removed 307 old folders of helpers (83.0 GB).\n");
   });
 
   it("emits a parseable JSON receipt in json mode", () => {

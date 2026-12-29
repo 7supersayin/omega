@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { runSociety, type SocietyMemberEvent } from "./society-runtime.js";
 import { createMockDecompositionProvider } from "./society-tree.js";
-import { createSocietyMemberDeadline } from "./society-member-deadline.js";
 import type { ToolDefinition } from "./types.js";
 import { createMockEmergenceProvider, functionModel } from "./testing.js";
 import type { ToolApprovalHandler } from "./runtime.js";
@@ -211,34 +210,5 @@ describe("society member timeout while the member waits on a person", () => {
     );
     expect(errors).toEqual([]);
     expect(replies).toEqual(["Version 2.4.0 ships next."]);
-  });
-});
-
-describe("createSocietyMemberDeadline", () => {
-  it("keeps the wall clock a hard cap while held", async () => {
-    const deadline = createSocietyMemberDeadline(1_000, 40);
-    deadline.hold();
-    await expect(deadline.wait(new Promise<void>(() => undefined))).resolves.toBe("wall");
-  });
-
-  it("counts overlapping holds until the last is released", async () => {
-    const deadline = createSocietyMemberDeadline(40, 5_000);
-    const first = deadline.hold();
-    const second = deadline.hold();
-    const startedAt = Date.now();
-    const waited = deadline.wait(new Promise<void>(() => undefined));
-    await sleep(60);
-    first();
-    first();
-    await sleep(30);
-    second();
-    await expect(waited).resolves.toBe("budget");
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(110);
-  });
-
-  it("returns undefined when the promise settles in time and rethrows its rejection", async () => {
-    const deadline = createSocietyMemberDeadline(1_000, 1_000);
-    await expect(deadline.wait(Promise.resolve())).resolves.toBeUndefined();
-    await expect(deadline.wait(Promise.reject(new Error("boom")))).rejects.toThrow("boom");
   });
 });

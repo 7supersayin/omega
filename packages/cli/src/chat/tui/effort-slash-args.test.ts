@@ -10,24 +10,22 @@ import { statusEffortTag, statusFastTag } from "./components/StatusBar.js";
 const opus55 = {
   effort: "high",
   effortLevels: ["low", "medium", "high", "xhigh", "max"],
-  fast: {
-    label: "fast mode",
+  effortOff: true,
+  speed: {
     on: false,
-    tradeoff: "up to 2.5x faster output at 2x the token price, on its own rate limit",
+    says: "Up to 2.5x faster output at 2x the token price, on its own rate limit.",
+    short: "up to 2.5x faster output at 2x the token price, on its own rate limit",
   },
 };
 
 describe("the model-aware /effort and /fast menus", () => {
-  it("/effort lists only the model's levels, marks the one in use, then offers the fast row", () => {
+  it("/effort lists only the model's levels, marks the one in use, and never names Fast", () => {
     const rows = effortSlashArgChoices(opus55)!;
-    expect(rows.map((row) => row.value)).toEqual(["low", "medium", "high", "xhigh", "max", "fast"]);
-    expect(rows[2]!.summary).toMatch(/^in use · deeper thinking/);
-    expect(rows[5]!.summary).toBe(
-      "turn on fast mode · up to 2.5x faster output at 2x the token price, on its own rate limit",
-    );
+    expect(rows.map((row) => row.value)).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
+    expect(rows[3]!.summary).toMatch(/^in use · deeper thinking/);
   });
 
-  it("a Claude 4.6 menu has no xhigh and no fast row; a model with no levels has no rows", () => {
+  it("a Claude 4.6 menu has no xhigh; a model with no levels has no rows", () => {
     expect(
       effortSlashArgChoices({
         effort: "high",
@@ -41,6 +39,7 @@ describe("the model-aware /effort and /fast menus", () => {
     expect(modelAwareSlashArgChoices({ effort: "medium" })).toEqual({});
     const typed = activeSlashArg("/effort ")!;
     expect(filterSlashArgChoices(typed).map((row) => row.value)).toEqual([
+      "off",
       "low",
       "medium",
       "high",
@@ -68,28 +67,27 @@ describe("the model-aware /effort and /fast menus", () => {
     const modelIds = (command: string) =>
       command === "/model" ? [{ value: "claude-opus-5-5", summary: "anthropic" }] : undefined;
     const sources = slashArgSourcesWithOverrides(modelAwareSlashArgChoices(opus55), modelIds)!;
-    expect(sources("/effort")!.map((row) => row.value)).toEqual(["low", "medium", "high", "xhigh", "max", "fast"]);
+    expect(sources("/effort")!.map((row) => row.value)).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
     expect(sources("/fast")!.map((row) => row.value)).toEqual(["on", "off", "status"]);
     expect(sources("/model")!.map((row) => row.value)).toEqual(["claude-opus-5-5"]);
     expect(sources("/theme")).toBeUndefined();
     expect(slashArgSourcesWithOverrides({}, modelIds)).toBe(modelIds);
   });
 
-  it("/fast says what on and off mean on this route", () => {
-    expect(fastSlashArgChoices(opus55)!.map((row) => row.summary)[0]).toBe(
-      "fast mode · up to 2.5x faster output at 2x the token price, on its own rate limit",
-    );
-    expect(
-      fastSlashArgChoices({ effort: "medium", effortLevels: ["low", "medium", "high"] })![0]!
-        .summary,
-    ).toBe("no fast tier on this model: lowers effort to low instead");
+  it("/fast says what on and off mean on this model", () => {
+    expect(fastSlashArgChoices(opus55)!.map((row) => row.summary)).toEqual([
+      "up to 2.5x faster output at 2x the token price, on its own rate limit",
+      "in use · standard speed",
+      "show the speed of now",
+    ]);
+    expect(fastSlashArgChoices({ speed: { on: true, says: "", short: "thinks less" } })![0]!.summary).toBe("in use · thinks less");
   });
 });
 
 describe("the status line tags", () => {
-  it("shows the effort only off the calm default, and only a level the model takes", () => {
+  it("shows the effort that is set, and only a level the model takes", () => {
     expect(statusEffortTag(opus55)).toBe("high");
-    expect(statusEffortTag({ ...opus55, effort: "medium" })).toBeUndefined();
+    expect(statusEffortTag({ ...opus55, effort: "medium" })).toBe("medium");
     expect(statusEffortTag({ effort: "high", effortLevels: [] })).toBeUndefined();
     expect(
       statusEffortTag({
@@ -101,9 +99,9 @@ describe("the status line tags", () => {
     expect(statusEffortTag({ effort: "high" })).toBeUndefined();
   });
 
-  it("shows `» fast` in words while the fast tier is on", () => {
+  it("shows `fast` as a word while Fast is on", () => {
     expect(statusFastTag(opus55)).toBeUndefined();
-    expect(statusFastTag({ fast: { ...opus55.fast, on: true } })).toBe("» fast");
+    expect(statusFastTag({ speed: { ...opus55.speed, on: true } })).toBe("fast");
     expect(statusFastTag({})).toBeUndefined();
   });
 });

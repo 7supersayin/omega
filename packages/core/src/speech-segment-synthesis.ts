@@ -8,7 +8,8 @@
  * aborts every request in flight (they share one `AbortSignal`) and starts no more; it is how a
  * barge-in cancels the speech still pending.
  */
-import type { OmegaSpeechProvider, OmegaSpeechSynthesizeInput } from "./speech.js";
+import type { OmegaSpeechProvider, OmegaSpeechSynthesizeInput, OmegaSpeechSynthesizeResult } from "./speech.js";
+import type { ModelUsage } from "./types.js";
 
 /** What the synthesizer reports, in playback order. */
 export type OmegaSpeechSegmentEvent =
@@ -27,6 +28,8 @@ export type OmegaSpeechSegmentEvent =
       readonly audio: Uint8Array;
       readonly format: string;
       readonly contentType: string;
+      readonly spokenText?: string;
+      readonly usage?: ModelUsage;
     };
 
 export interface OrderedSegmentSynthesisOptions {
@@ -108,7 +111,7 @@ export class OrderedSegmentSynthesis {
     try {
       const input: OmegaSpeechSynthesizeInput = { ...(this.options.synthesize ?? {}), text: job.text, signal: this.options.signal };
       const { speech } = this.options;
-      let result: { audio: Uint8Array; format: string; contentType: string } | undefined;
+      let result: OmegaSpeechSynthesizeResult | undefined;
       if (speech.synthesizeStream !== undefined) {
         for await (const event of speech.synthesizeStream(input)) {
           if (this.stopped) return;
@@ -133,7 +136,9 @@ export class OrderedSegmentSynthesis {
         text: job.text,
         audio: result.audio,
         format: result.format,
-        contentType: result.contentType
+        contentType: result.contentType,
+        ...(result.spokenText !== undefined ? { spokenText: result.spokenText } : {}),
+        ...(result.usage !== undefined ? { usage: result.usage } : {})
       };
       job.done = true;
       this.deliver(job, job.completed);

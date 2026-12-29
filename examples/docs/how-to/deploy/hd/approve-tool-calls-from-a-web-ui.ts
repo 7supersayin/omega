@@ -1,5 +1,6 @@
 // The code behind "Approve tool calls from a web UI": the run streams to the browser, stops at a
 // risky tool call, and goes on when the browser posts the reviewer's decision.
+import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
@@ -26,7 +27,7 @@ export const refundOrder = tool({
 export const supportAgent = agent({
   name: "Support agent",
   instructions: "Refund an order when the customer asks, then confirm in one sentence.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: [refundOrder]
 });
 
@@ -85,8 +86,15 @@ export async function decide(req: IncomingMessage, res: ServerResponse, id: stri
 }
 
 // Step 4: stream the run, with the approval handler for this request.
+export const PAGE_ORIGINS = ["http://127.0.0.1:3000", "http://localhost:3000"]; // where your page is served from
+
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
+
 export function createApprovalServer(timeoutMs?: number): Server {
   return createServer(async (req, res) => {
+    const { origin } = req.headers;
+    if (origin !== undefined && !PAGE_ORIGINS.includes(origin)) return json(res, 403, { error: "Wrong origin." }); // (1)
     const decision = /^\/approvals\/([\w-]+)$/.exec(req.url ?? "");
     if (req.method === "POST" && decision !== null) return decide(req, res, decision[1]!);
     if (req.method !== "POST" || req.url !== "/chat") return json(res, 404, { error: "No route." });
@@ -97,7 +105,7 @@ export function createApprovalServer(timeoutMs?: number): Server {
     res.on("close", () => caller.abort());
     try {
       const result = await runAgent(supportAgent, message, {
-        approveTool: askTheBrowser(send, caller.signal, timeoutMs), // (1)
+        approveTool: askTheBrowser(send, caller.signal, timeoutMs), // (2)
         run: {
           signal: caller.signal,
           onModelStreamEvent: (event) => {

@@ -456,6 +456,94 @@ describe("omega fleet CLI (real local HTTP/SSE server)", () => {
   });
 });
 
+describe("omega fleet schedule create --disabled", () => {
+  it("lists a schedule that a Studio server holds paused as not enabled", async () => {
+    const server = http.createServer((req, res) => {
+      const studio = req.url === "/studio/v1/crons";
+      res.writeHead(studio ? 200 : 404, { "content-type": "application/json" });
+      res.end(JSON.stringify(studio ? { crons: [{ id: "cron_off", paused: true }, { id: "cron_on", paused: false }] } : { error: { code: "not_found", message: "not found" } }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const io = captureIo();
+      const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      expect(await fleetCommand(["schedule", "list", "--url", url, "--api-key", "test-key"], io.io)).toBe(0);
+      expect(io.stdout()).toMatch(/cron_off .*enabled=false\ncron_on .*enabled=true\n/u);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it.each([
+    "--disabled=true", "--disable", "\u2014disabled", "--enabled=false", "--enabled false", "--enable=0", "--no-enabled", "--active=no",
+    "--paused", "--paused=true", "--pause", "--inactive", "--off", "--title --paused"
+  ])("creates nothing for %s, which used to make a running schedule", async (typed) => {
+    const io = captureIo();
+    const args = ["schedule", "create", "--prompt", "Report", "--cadence", "1h", "--url", "http://127.0.0.1:9", ...typed.split(" ")];
+    expect(await fleetCommand(args, io.io)).toBe(2);
+    expect(io.stderr()).toContain("write --disabled alone for a paused schedule. Nothing was created.");
+  });
+
+  it.each([
+    [["--disabled"], true],
+    [["--disabled=false"], undefined],
+    [["--paused=false"], undefined],
+    [["--enabled"], undefined],
+    [["--enabled=true"], undefined],
+    [["--enabled", "--json"], undefined],
+    [[], undefined]
+  ])("asks a Studio server for a schedule that %j says is paused", async (extra, paused) => {
+    const bodies: unknown[] = [];
+    const server = http.createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += String(chunk);
+      const studio = req.url === "/studio/v1/crons";
+      if (studio) bodies.push(JSON.parse(body));
+      res.writeHead(studio ? 201 : 404, { "content-type": "application/json" });
+      res.end(JSON.stringify(studio ? { id: "cron_1", paused: bodies.length > 0 && (bodies[0] as { paused?: boolean }).paused === true } : { error: { code: "not_found", message: "not found" } }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const args = ["schedule", "create", "--prompt", "Report", "--cadence", "0 9 * * *", "--url", url, "--api-key", "test-key", ...extra];
+      expect(await fleetCommand(args, captureIo().io)).toBe(0);
+      expect(bodies).toHaveLength(1);
+      expect((bodies[0] as { paused?: boolean }).paused).toBe(paused);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe("omega fleet schedule create --disabled: the server's answer", () => {
+  it.each([
+    [{ id: "cron_1", paused: false }, [], 1, "The server left --disabled out: schedule cron_1 runs. Delete it with: omega fleet schedule delete cron_1 --url URL\n"],
+    [{ schedule: { id: "cron_1", enabled: true } }, ["--json"], 1, "The server left --disabled out: schedule cron_1 runs."],
+    [{ id: "cron_1" }, [], 0, "The server does not say whether schedule cron_1 is off. Look with: omega fleet schedule list --url URL\n"],
+    [{ id: "cron_1;touch here", paused: false }, [], 1, "schedule cron_1;touch here runs. Delete it with: omega fleet schedule delete ID --url URL\n"],
+    [{ id: "cron_1", paused: true }, [], 0, ""],
+    [{ schedule: { id: "cron_1", enabled: false } }, [], 0, ""]
+  ])("%j with %j: exit code %i", async (answer, extra, code, said) => {
+    const server = http.createServer((req, res) => {
+      req.resume();
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify(answer));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const io = captureIo();
+      const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const args = ["schedule", "create", "--prompt", "Report", "--cadence", "1h", "--disabled", "--url", url, "--api-key", "test-key", ...extra];
+      expect(await fleetCommand(args, io.io)).toBe(code);
+      expect(io.stdout()).toContain("cron_1");
+      if (said === "") expect(io.stderr()).toBe("");
+      else expect(io.stderr()).toContain(said.replace("URL", url));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
 describe("fleet CLI 403 route_not_in_manifest fallback", () => {
   async function startRouteManifestServer(
     osResponse: { readonly status: number; readonly contentType?: string; readonly body: string }
@@ -526,6 +614,117 @@ describe("fleet CLI 403 route_not_in_manifest fallback", () => {
       } finally {
         await srv.close();
       }
+    }
+  });
+});
+
+describe("omega fleet budget set", () => {
+  /** A server that answers the read of the limits with `read` and records every request and the changes it is sent. */
+  async function budgetServer(read: { readonly status: number; readonly body: unknown }): Promise<{
+    readonly conn: readonly string[];
+    readonly requests: string[];
+    readonly bodies: unknown[];
+    readonly close: () => Promise<void>;
+  }> {
+    const requests: string[] = [];
+    const bodies: unknown[] = [];
+    const server = http.createServer((req, res) => {
+      requests.push(`${req.method} ${(req.url ?? "/").split("?")[0]}`);
+      let raw = "";
+      req.on("data", (chunk: Buffer) => (raw += chunk.toString()));
+      req.on("end", () => {
+        if (raw !== "") bodies.push(JSON.parse(raw));
+        const answer = req.method === "GET" ? read : { status: 200, body: { revision: "rev_2" } };
+        res.writeHead(answer.status, { "content-type": "application/json" });
+        res.end(JSON.stringify(answer.body));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    return {
+      conn: ["--url", `http://127.0.0.1:${port}`, "--api-key", "k1"],
+      requests,
+      bodies,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve()))
+    };
+  }
+
+  const READABLE = { status: 200, body: { revision: "rev_1", caps: [{ capId: "cap_daily", limit: 1 }, { capId: "cap_run", limit: 1 }] } };
+  const REFUSED = { status: 403, body: { error: { code: "forbidden", message: "Limits need a signed-in session." } } };
+
+  it("gives the server's reason, as get does, when the limits cannot be read, and changes nothing", async () => {
+    const srv = await budgetServer(REFUSED);
+    try {
+      const got = captureIo();
+      expect(await fleetCommand(["budget", "get", ...srv.conn], got.io)).toBe(1);
+      expect(got.stderr()).toBe("fleet get budget failed (HTTP 403): Limits need a signed-in session.\n");
+      for (const flags of [["--per-run-usd", "2"], ["--cap-id", "cap_daily", "--limit-micros", "5"], ["--cap-id", "cap_daily", "--limit-micros", "5", "--daily-usd", "2"]]) {
+        const set = captureIo();
+        expect(await fleetCommand(["budget", "set", ...flags, ...srv.conn], set.io)).toBe(1);
+        expect(set.stderr()).toBe("fleet update budget failed (HTTP 403): Limits need a signed-in session.\n");
+      }
+      const json = captureIo();
+      expect(await fleetCommand(["budget", "set", "--daily-usd", "2", "--json", ...srv.conn], json.io)).toBe(1);
+      expect(JSON.parse(json.stdout())).toEqual({ ok: false, status: 403, action: "update budget", error: "Limits need a signed-in session." });
+      expect(new Set(srv.requests)).toEqual(new Set(["GET /workspace/cost-caps"]));
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("keeps the usage line and exit 2 for a command line without a limit, before it asks the server", async () => {
+    const srv = await budgetServer(REFUSED);
+    try {
+      for (const flags of [[], ["--cap-id", "cap_daily"], ["--limit-micros", "5"], ["--expected-revision", "rev_1"]]) {
+        const set = captureIo();
+        expect(await fleetCommand(["budget", "set", ...srv.conn, ...flags], set.io)).toBe(2);
+        expect(set.stderr()).toMatch(/^Usage: omega fleet budget set /);
+      }
+      expect(srv.requests).toEqual([]);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it.each([
+    ["--daily-usd", "abc"], ["--monthly-usd", "$5"], ["--per-run-usd", "2,5"], ["--daily-usd", ""], ["--daily-usd", "Infinity"], ["--daily-usd", "1e308"], ["--limit-micros", "many"]
+  ])("refuses %s %j by name and sends nothing", async (flag, value) => {
+    const srv = await budgetServer(READABLE);
+    try {
+      const set = captureIo();
+      expect(await fleetCommand(["budget", "set", "--cap-id", "cap_daily", flag, value, ...srv.conn], set.io)).toBe(2);
+      const expected = flag === "--limit-micros" ? "a number of micro-dollars such as 25000000 for $25" : "a number of dollars such as 25";
+      expect(set.stderr()).toBe(`${flag} must be ${expected}, or null for no limit, not "${value}". Nothing was changed.\n`);
+      expect(srv.requests).toEqual([]);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("still sends numbers, fractions and null", async () => {
+    const srv = await budgetServer(READABLE);
+    try {
+      expect(await fleetCommand(["budget", "set", "--daily-usd", "2.5", "--per-run-usd=null", ...srv.conn], captureIo().io)).toBe(0);
+      expect(await fleetCommand(["budget", "set", "--cap-id", "cap_x", "--limit-micros", "1e3", "--expected-revision", "rev_9", ...srv.conn], captureIo().io)).toBe(0);
+      expect(srv.bodies).toMatchObject([
+        { expectedRevision: "rev_1", changes: [{ capId: "cap_daily", limit: 2_500_000 }, { capId: "cap_run", limit: null }] },
+        { expectedRevision: "rev_9", changes: [{ capId: "cap_x", limit: 1_000 }] }
+      ]);
+      expect(srv.requests).toEqual(["GET /workspace/cost-caps", "PATCH /workspace/cost-caps", "PATCH /workspace/cost-caps"]);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("refuses a --grace-seconds that is not a number and rotates nothing", async () => {
+    const srv = await budgetServer(READABLE);
+    try {
+      const rotate = captureIo();
+      expect(await fleetCommand(["trigger", "rotate", "trg_1", "--grace-seconds", "1h", ...srv.conn], rotate.io)).toBe(2);
+      expect(rotate.stderr()).toBe('--grace-seconds must be a number of seconds such as 60, not "1h". Nothing was changed.\n');
+      expect(srv.requests).toEqual([]);
+    } finally {
+      await srv.close();
     }
   });
 });

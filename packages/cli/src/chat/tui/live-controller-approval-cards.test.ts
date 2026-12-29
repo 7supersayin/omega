@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { saveApprovalRule, loadApprovalRules } from "../approval-rules.js";
 import { recordDirectoryTrustDecision } from "../directory-trust.js";
 import { approvalOptionsForRequest } from "./components/approval-keys.js";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -95,6 +95,12 @@ function handlers(
 describe("live controller — edit approval card (F4)", () => {
   let ws: string | undefined;
   let controller: ChatTuiController | undefined;
+  // An answer for the chat is kept in Omega's own home, for the next time the chat is opened.
+  let home = "";
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(tmpdir(), "omega-approval-home-"));
+    vi.stubEnv("OMEGA_HOME", home);
+  });
   afterEach(async () => {
     if (controller !== undefined) {
       await (controller.shutdown?.() ?? Promise.resolve(controller.stop()));
@@ -104,6 +110,8 @@ describe("live controller — edit approval card (F4)", () => {
       await rm(ws, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
       ws = undefined;
     }
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
   });
 
   it("forwards the diff and offers once, allow-edits-this-session or deny — never a saved rule keyed on a file name", async () => {
@@ -147,7 +155,7 @@ describe("live controller — edit approval card (F4)", () => {
     expect(await readFile(path.join(ws, "math.ts"), "utf8")).toBe(original);
   }, 30_000);
 
-  it("omits the project-rule choice for a git_destructive_local command card (reduced: once or deny only)", async () => {
+  it("omits the project-rule choice for a git_destructive_local command card", async () => {
     ws = await mkdtemp(path.join(tmpdir(), "omega-approval-card-"));
     execFileSync("git", ["-C", ws, "init", "--quiet"], { stdio: "ignore" });
     await writeFile(path.join(ws, "fixture.txt"), "preserve fixture\n");
@@ -167,8 +175,8 @@ describe("live controller — edit approval card (F4)", () => {
     await vi.waitFor(() => expect(status.some((frame) => frame.busy === false && frame.settledTurn === true)).toBe(true), { timeout: 20_000 });
     expect(approvals).toHaveLength(1);
     expect(approvals[0]).toMatchObject({ factor: "git_destructive_local", allowPermanent: false });
-    // This folder is undecided, so it runs reduced: no remembered grant applies, so none is offered.
     expect(approvalOptionsForRequest(approvals[0]!)).toEqual(["deny", "once"]);
+    expect(approvals[0]!.yes?.always).toMatch(/^this can lose .*fixture\.txt.*, which (?:is|are) in no commit$/);
     expect(approvalEnterDefault(approvals[0]!)).toBe("deny");
     expect(await readFile(path.join(ws, "fixture.txt"), "utf8")).toBe("preserve fixture\n");
   }, 30_000);
@@ -176,9 +184,10 @@ describe("live controller — edit approval card (F4)", () => {
   // Honest decline copy, end to end: what the card's answer was is what the model and the tool card
   // are told — the operator's deny, or no answer at all (here: the unattended auto-deny timer).
   it.each([
-    [undefined, "you chose deny on its approval card", "operator"],
-    ["timed_out", "its approval card got no answer", "no_answer"]
-  ] as const)("a deny with cause %s reads as %s", async (cause: TuiApprovalDenyCause | undefined, cardCopy, refusedBy) => {
+    [undefined, "Not run: you said no.", "operator"],
+    ["timed_out", "its approval card got no answer", "no_answer"],
+    ["words", "Not run: you said no.", "operator"]
+  ] as const)("a deny with cause %s reads as %s", async (cause: TuiApprovalDenyCause | "words" | undefined, cardCopy, refusedBy) => {
     ws = await mkdtemp(path.join(tmpdir(), "omega-approval-card-"));
     execFileSync("git", ["-C", ws, "init", "--quiet"], { stdio: "ignore" });
     await writeFile(path.join(ws, "math.ts"), "export function add(a: number, b: number): number {\n  return a - b;\n}\n");
@@ -207,6 +216,7 @@ describe("live controller — edit approval card (F4)", () => {
     controller = live;
     await live.start(handlers(approvals, status, (request) => {
       if (cause === undefined) live.resolveApproval(request.id, "deny");
+      else if (cause === "words") live.resolveApproval(request.id, "deny", undefined, "write a test first");
       else live.resolveApproval(request.id, "deny", cause);
     }, tools));
     live.setWorkflowMode?.("direct");
@@ -218,6 +228,31 @@ describe("live controller — edit approval card (F4)", () => {
     const card = tools.filter((tool) => tool.name === "edit_file").at(-1);
     expect(card?.output ?? "").toContain(cardCopy);
     expect(seen.some((content) => content.includes(`"refusedBy":"${refusedBy}"`))).toBe(true);
+    expect(seen.some((content) => content.includes("write a test first"))).toBe(cause === "words");
+  }, 30_000);
+
+  it("a page that the person declined says its whole address with its end", async () => {
+    ws = await mkdtemp(path.join(tmpdir(), "omega-approval-card-"));
+    execFileSync("git", ["-C", ws, "init", "--quiet"], { stdio: "ignore" });
+    const url = `https://shop.example/${"part/".repeat(12)}one`;
+    const approvals: TuiApprovalRequest[] = [];
+    const status: Partial<TuiStatus>[] = [];
+    const tools: TuiTool[] = [];
+    const live = createLiveTuiController({
+      io: { provider: new EditOnceProvider({ name: "web_fetch", arguments: { url } }), memory: new InMemoryMemoryStore(), workspace: ws },
+      args: ["--model", "fixture", "--max-retries", "0", "--no-society-auto"],
+      workspaceRoot: ws
+    });
+    controller = live;
+    await live.start(handlers(approvals, status, (request) => live.resolveApproval(request.id, "deny"), tools));
+    live.setWorkflowMode?.("direct");
+    live.submit("read the page about the parts");
+    await vi.waitFor(() => expect(status.some((frame) => frame.busy === false && frame.settledTurn === true)).toBe(true), { timeout: 20_000 });
+    expect(approvals).toHaveLength(1);
+    const pages = tools.filter(({ name }) => name === "web_fetch");
+    expect(pages.map(({ state }) => state)).not.toContain("running");
+    expect(pages.at(-1)).toMatchObject({ state: "failed", whole: url });
+    expect(pages.at(-1)?.detail).not.toBe(url);
   }, 30_000);
 
   // Review finding — a file_write card looked like the edit card (same kind, same diff) but offered
@@ -260,10 +295,9 @@ describe("live controller — edit approval card (F4)", () => {
     expect(await readFile(path.join(ws, "notes.md"), "utf8")).toBe(original);
   }, 30_000);
 
-  // X07 (LOOP-12, PAR-16) — the card's "allow edits this session" is the session's auto-edit posture,
-  // exactly what Shift+Tab and `/mode auto-edit` set: the edit is applied, the HUD mode reads auto-edit,
-  // the transcript says so, and the next edit in the session does not ask.
-  it("allow edits this session applies the edit and switches the session to auto-edit, like Shift+Tab", async () => {
+  // X07 (LOOP-12, PAR-16) — the card's answer for the chat applies the edit and is kept with the folder the card names.
+  // The mode stays what the person picked.
+  it("the answer for the chat applies the edit and leaves the mode as it is", async () => {
     ws = await mkdtemp(path.join(tmpdir(), "omega-approval-card-"));
     execFileSync("git", ["-C", ws, "init", "--quiet"], { stdio: "ignore" });
     await writeFile(path.join(ws, "math.ts"), "export function add(a: number, b: number): number {\n  return a - b;\n}\n");
@@ -287,9 +321,11 @@ describe("live controller — edit approval card (F4)", () => {
 
     expect(approvals).toHaveLength(1);
     expect(await readFile(path.join(ws, "math.ts"), "utf8")).toContain("return a + b;");
-    expect(live.permissionMode?.()).toBe("auto-edit");
-    expect(status.some((frame) => frame.mode === "auto-edit")).toBe(true);
-    expect(messages).toContain("permission mode → auto-edit — file edits auto-approved; delete & shell still ask");
+    expect(approvals[0]!.yes?.again).toBe(`all edits, new files and renames in ${path.basename(ws)}, in this chat`);
+    expect(live.permissionMode?.()).toBe("default");
+    expect(status.some((frame) => frame.mode === "auto-edit")).toBe(false);
+    expect(messages.some((message) => message.startsWith("permission mode"))).toBe(false);
+    expect(readdirSync(path.join(home, "chat-answers"))).toEqual([expect.stringMatching(/^[0-9a-f]{40}\.\d+\.open$/u)]);
   }, 30_000);
 
   it("allow edits this session on a command card never changes the permission mode", async () => {
@@ -390,6 +426,35 @@ describe("DX8-CORE-01 deletes always ask through the real controller", () => {
     expect(existsSync(path.join(workspace, target))).toBe(true); // deny preserves the new bytes
     expect(await readFile(path.join(workspace, target), "utf8")).toBe(scenario === "earlier session" ? "original contents\n" : "replacement contents\n");
   }, 60_000);
+
+  // The gate asks about these each time, so their cards offer nothing to keep, and "always" that an earlier version
+  // saved for exactly this line does not count there: the same in the full screen and in the line chat.
+  it.each([
+    ["a place outside, nothing saved", "outside", false, 1],
+    ["a place outside, exactly this line saved", "outside", true, 1],
+    ["input that the saved line does not name", "input", true, 1],
+    ["a link whose target the saved line does not name", "link", true, 1]
+  ] as const)("a command with %s", async (scenario, what, saved, cards) => {
+    const outside = path.join(home, "probe");
+    await symlink(outside, path.join(workspace, "link.txt"));
+    await writeFile(outside, "x");
+    const [line, args]: readonly [string, JsonObject] = what === "outside" ? [`chmod 777 ${outside}`, { command: "chmod", args: ["777", outside] }]
+      : what === "input" ? ["bash", { command: "bash", args: [], stdin: "true" }]
+        : ["cat link.txt", { command: "cat", args: ["link.txt"] }];
+    if (saved) saveApprovalRule({ workspaceRoot: workspace, pattern: line, sessionId: "old-session" });
+    const approvals: TuiApprovalRequest[] = [];
+    const status: Partial<TuiStatus>[] = [];
+    live = createLiveTuiController({
+      io: { provider: new EditOnceProvider({ name: "terminal_exec", arguments: args }), memory: new InMemoryMemoryStore(), workspace, env: process.env },
+      args: ["--model", "fixture", "--max-retries", "0", "--no-society-auto"], workspaceRoot: workspace,
+    });
+    await live.start(handlers(approvals, status, (request) => { live!.resolveApproval(request.id, "deny"); }));
+    live.setWorkflowMode?.("direct");
+    live.submit("run the probe");
+    await vi.waitFor(() => expect(status.some((s) => s.busy === false && s.settledTurn === true)).toBe(true), { timeout: 20_000 });
+    expect(approvals, scenario).toHaveLength(cards);
+    for (const card of approvals) expect(approvalOptionsForRequest(card)).toEqual(["deny", "once"]);
+  }, 30_000);
 });
 
 // A card offers only the grants its session can honour, and the receipt says only what is true.
@@ -433,24 +498,6 @@ describe("approval card grants follow directory trust through the real controlle
   }
 
   const curl = { name: "terminal_exec", arguments: { command: "curl", args: ["--version"] } };
-
-  it("a reduced folder's command card offers once or deny only, and saves no rule", async () => {
-    const { approvals } = await cardsFor(curl);
-    expect(approvals).toHaveLength(1);
-    expect(approvals[0]!.allowPermanent).toBe(false);
-    expect(approvalOptionsForRequest(approvals[0]!)).toEqual(["deny", "once"]);
-  }, 30_000);
-
-  // A tool card whose gate leaves `grants` open still never offers `always` here: saved rules are matched only
-  // in a trusted folder.
-  it("a reduced folder's network tool card offers no always", async () => {
-    const { approvals } = await cardsFor({ name: "web_fetch", arguments: { url: "https://example.com/" } });
-    expect(approvals.length).toBeGreaterThan(0);
-    for (const card of approvals) {
-      expect(card.allowPermanent).toBe(false);
-      expect(approvalOptionsForRequest(card)).not.toContain("always");
-    }
-  }, 30_000);
 
   it("a trusted folder's command card keeps session and always, and the receipt is true", async () => {
     recordDirectoryTrustDecision({ workspaceRoot: workspace, decision: "trusted", sessionId: "fixture-trust" });

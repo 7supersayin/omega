@@ -20,6 +20,7 @@
  * owns the lifecycle (register on Enter-while-busy, drain at the boundary, flush on Esc) and this
  * file owns only the state + framing, so it is unit-testable in isolation.
  */
+import type { Message } from "@omega/core";
 
 /**
  * Who a steer is aimed at: the whole active turn, one society member by role, or one running
@@ -47,11 +48,13 @@ export interface TuiSteerAck {
  */
 export interface TuiSteerController {
   /** Steer the ACTIVE turn (Enter-while-busy / `/steer`); delivered at the next tool boundary. */
-  readonly steer: (text: string, display?: string) => TuiSteerAck;
+  readonly steer: (text: string, display?: string, echoId?: string) => TuiSteerAck;
   /** Steer one society member (`/talk <role>: …`); delivered at that member's tool boundary. */
-  readonly steerMember: (role: string, text: string, display?: string) => TuiSteerAck;
+  readonly steerMember: (role: string, text: string, display?: string, echoId?: string) => TuiSteerAck;
   /** Esc flush: drain every pending steer's raw text so the composer can restore it. */
   readonly takePendingSteers: () => readonly string[];
+  /** Esc flush with full pending steer records (including `echoId`) so echoed rows transition to `restored`. */
+  readonly takePendingSteerRecords?: () => readonly PendingSteer[];
   /**
    * OMEGA-QA-003 — is a MODEL turn in flight right now, i.e. would `steer` actually register?
    *
@@ -93,6 +96,8 @@ export interface PendingSteer {
   readonly text: string;
   /** The short transcript-echo form (paste tokens kept collapsed); defaults to `text`. */
   readonly display: string;
+  /** Correlated immediate transcript echo id, when echoed on Ctrl+S / `/steer`. */
+  readonly echoId?: string;
   readonly target: SteerTarget;
   readonly registeredAtMs: number;
 }
@@ -110,6 +115,7 @@ export interface SteerRegisterInput {
   readonly ownerId: number;
   readonly text: string;
   readonly display?: string;
+  readonly echoId?: string;
   readonly target: SteerTarget;
   readonly nowMs?: number;
 }
@@ -165,6 +171,7 @@ export function createSteerRegistry(): SteerRegistry {
         ownerId: input.ownerId,
         text,
         display: displayRaw !== undefined && displayRaw.length > 0 ? displayRaw : text,
+        ...(input.echoId !== undefined && input.echoId.length > 0 ? { echoId: input.echoId } : {}),
         target: input.target,
         registeredAtMs: input.nowMs ?? 0,
       };
@@ -221,6 +228,55 @@ const TURN_STEER_NOTE =
 /** Fold a whole-turn steer into the model's transcript at a tool boundary. */
 export function frameTurnSteer(text: string): string {
   return [`[steering] ${TURN_STEER_NOTE}`, "", text.trim()].join("\n");
+}
+
+/**
+ * The message as it goes into the run: marked as the person's words, so that core tells it from the notes Omega folds in
+ * at the same place, and the check of the answer knows what they asked for since. The mark says which part they typed, too.
+ * What the chat's model or Omega itself sent to a background lane has no mark, and the saved row never has one.
+ */
+export function asSaidMeanwhile({
+  steer,
+  historyMessage,
+}: Pick<SteerDelivery, "steer" | "historyMessage">): Message {
+  if (steer.target.kind === "lane" && steer.target.source !== "operator") return historyMessage;
+  const { length } = historyMessage.content;
+  const typed = historyMessage.content.endsWith(steer.text) ? steer.text.length : length;
+  return {
+    ...historyMessage,
+    metadata: { omegaSaidMeanwhile: true, omegaUserSpan: [length - typed, length, length] },
+  };
+}
+
+/** Words for a member of a team that works. Core frames what another member or a program sent: that is not the person's. */
+export const saidToMember = (content: string): Message => ({
+  role: "user",
+  content,
+  ...(content.startsWith("[untrusted society steer]")
+    ? {}
+    : { metadata: { omegaSaidMeanwhile: true } }),
+});
+
+/** What the person asked for in one turn: their message, and behind it the messages they typed while Omega worked on it. */
+export function askedInTurn(message: string, typed: readonly PendingSteer[]): string {
+  if (typed.length === 0) return message;
+  return [
+    `${message}\n`,
+    "What the user said after that, oldest first, each as one JSON string. Where messages disagree, the newest one counts, also against the first request above.",
+    ...typed.map(({ target, text }, index) => {
+      const words = target.kind === "society" ? `${target.role}: ${text}` : text;
+      return `${index + 1}. ${JSON.stringify(words)}`;
+    }),
+  ].join("\n");
+}
+
+/** What stands in front of a person's words in a saved chat: the frames of a steer to the turn and to a team's member. */
+const FRAME_IN_FRONT =
+  /^\[steering(?: → [^\]\n]*)?\] The user (?:sent this WHILE you were working|is redirecting the ")[^\n]*\n\n/u;
+
+/** The words of a user row as the person typed them, for the screen and for an exported chat. */
+export function typedWords(text: string): string {
+  return text.replace(FRAME_IN_FRONT, "");
 }
 
 /** Fold a society-member steer, naming the addressed role so the society routes it. */
@@ -302,11 +358,11 @@ export function formatSteerRegisteredReceipt(target: SteerTarget, outlook?: Stee
       : `↪ steering background lane ${target.taskId} — it has not reached a tool boundary yet; ${fallback}`;
   }
   if (outlook === undefined) {
-    return "↪ steering in — lands at the next tool boundary, or runs as the next turn";
+    return "Omega reads this after the step that runs now, or when it is done.";
   }
   return outlook.boundaryReachable
-    ? "↪ steering in — folds into this turn at the next tool boundary"
-    : "↪ steering in — but this turn has not reached a tool boundary yet; unless it reaches one, this runs as the next turn instead (Esc stops the turn and hands your text back)";
+    ? "Omega reads this after the step that runs now."
+    : "Omega reads this at its next step, or as your next message when it is done. Esc stops it and gives you the text back.";
 }
 
 /** The confirmation printed when a registered steer is DELIVERED at the tool boundary. */
@@ -316,7 +372,7 @@ export function formatSteerDeliveredReceipt(steer: PendingSteer): string {
   }
   return steer.target.kind === "society"
     ? `↪ steer delivered to ${steer.target.role} at the tool boundary — folded into the society's context`
-    : "↪ steer delivered at the tool boundary — folded into the turn; the model course-corrects from here";
+    : "Your words went to Omega.";
 }
 
 /** Shown when `/steer` is used with nothing running: there is no turn to steer, so it is a normal send. */
@@ -406,4 +462,15 @@ export function composeSteerFlushText(input: {
     }
   }
   return lines.join("\n");
+}
+
+const TURN_STEER_START = `[steering] ${TURN_STEER_NOTE}`;
+const SOCIETY_STEER_START = /^\[steering → [^\n]*\] The user is redirecting the "/u;
+
+/**
+ * True for a message sent into a running turn (`frameTurnSteer`, `frameSocietySteer`): it belongs to that turn's
+ * question. The message sent after an interrupt (chat-steering.ts) starts with `[steering]` too, but opens a turn.
+ */
+export function isSteerIntoRunningTurn(text: string): boolean {
+  return text.startsWith(TURN_STEER_START) || SOCIETY_STEER_START.test(text);
 }

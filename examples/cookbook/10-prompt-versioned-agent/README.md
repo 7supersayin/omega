@@ -49,7 +49,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/10-prompt-versioned-agent/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/10-prompt-versioned-agent/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/10-prompt-versioned-agent/index.mjs
 ```
 
@@ -226,7 +226,7 @@ The CLI has six subcommands, `from-spec`, `version`, `list`, `get`, `render` and
 
 <details><summary>Source</summary>
 
-The file registry: `packages/core/src/prompts.ts:223-289`, `packages/core/src/file-store-lock.ts:50-79`. The CLI's default store and subcommands: `packages/cli/src/prompt-command.ts:35`, `packages/cli/src/prompt-command.ts:54-84`.
+The file registry: `packages/core/src/prompts.ts:223-289`, `packages/core/src/file-store-lock.ts:50-79`. The CLI's default store and subcommands: `packages/cli/src/prompt-command.ts:36`, `packages/cli/src/prompt-command.ts:55-85`.
 
 </details>
 

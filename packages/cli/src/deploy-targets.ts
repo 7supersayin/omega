@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { controlPlaneBase } from "@omega/agent-server";
@@ -50,6 +50,11 @@ function read(file: string): TargetStore {
     if (defaultName !== undefined && (!validName(defaultName) || !Object.hasOwn(targets, defaultName))) throw new Error();
     return { targets, ...(defaultName === undefined ? {} : { default: defaultName }) };
   } catch { return fail(`Invalid deploy target store at ${file}; repair it before continuing.`); }
+}
+/** The key files of all saved targets; none when the store cannot be read, which is told where a target is used. */
+export function savedTargetKeyFiles(env: NodeJS.ProcessEnv): string[] {
+  try { return Object.values(read(path.join(connectHomeDir(ownSelectorEnv(env)), "deploy-targets.json")).targets).map((target) => target.tokenFile); }
+  catch { return []; }
 }
 function selected(targets: Record<string, Target>, name: string): Target {
   return ownField(targets, name) ?? fail(`Unknown deploy target ${JSON.stringify(name)}. Saved names: ${Object.keys(targets).sort().join(", ") || "(none)"}.`);
@@ -104,7 +109,7 @@ export function deployTargetCommand(args: readonly string[], io: DeployCommandIo
   // A legacy target can itself be named "default"; wrap only that collision, never discard it.
   const data = { ...(Object.hasOwn(targets, "default") ? { version: 1, targets } : targets), ...(defaultName === undefined ? {} : { default: defaultName }) };
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); const temp = `${file}.${randomUUID()}.tmp`;
-  try { writeFileSync(temp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "wx" }); renameSync(temp, file); }
+  try { writeFileSync(temp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "wx" }); replaceFileSync(temp, file); }
   finally { rmSync(temp, { force: true }); }
   io.print(action === "use" ? `Default deploy target: ${defaultName ?? "(none)"}.` : `Deploy target ${name} ${action === "add" ? "saved" : "removed"}.`); return 0;
   } finally { if (lock !== undefined) rmSync(lock, { force: true }); }
@@ -135,3 +140,5 @@ export function applyDeployTarget(draft: DeployArgs, explicit: ReadonlySet<strin
   }
   Object.defineProperty(draft, "target", { value: "control-plane", enumerable: true, writable: true, configurable: true }); return true;
 }
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { replaceFileSync } from "./replace-file.js";

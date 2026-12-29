@@ -200,11 +200,12 @@ function routes(file: string, ...uses: readonly string[]): readonly string[] {
 // Each exact path, enclosing declaration and use is counted. Moving a raw adapter outside its
 // current bridge, adding a second use of it, or replacing a safe destination fails this inventory.
 const permitted: readonly string[] = [
+  // `watchTyping` reads no input: it tells the chat what stands on the line, and when the last one was sent.
   // Ruling 1: the line-source sites moved from chatCommand to runChatCommand as a pure move (same lineSource, single reader).
   ...routes(
     `${cli}chat-command.ts`,
     "module | lineSource | ImportSpecifier lineSource",
-    "runChatCommand | lineSource | lineSource(eventsOutput === undefined ? io : { ...io, isTty: false }, completionSource, { history: restoredInputHistory, multiline: false, onBufferedLine: activeTurnCommands.onBufferedLine, bufferedLineQueue, deferBufferedLines: true, onPhysicalSubmission: inputCoordinator.stampPhysicalSubmission })",
+    "runChatCommand | lineSource | lineSource(eventsOutput === undefined ? io : { ...io, isTty: false }, completionSource, { history: restoredInputHistory, multiline: false, onBufferedLine: activeTurnCommands.onBufferedLine, onInterrupt: interruptRunningWork, bufferedLineQueue, deferBufferedLines: true, onPhysicalSubmission: inputCoordinator.stampPhysicalSubmission, watchTyping: (read) => { typing = read; }, takeDraft })",
     "runChatCommand | onPhysicalSubmission | PropertyAssignment onPhysicalSubmission",
     "runChatCommand | stampPhysicalSubmission | PropertyAssignment inputCoordinator.stampPhysicalSubmission",
   ),
@@ -270,7 +271,7 @@ const permitted: readonly string[] = [
     "withControlPrompt | key | pass key to fallbackSerializers.set",
     "withControlPrompt | key | pass key to pendingFallbackReads.get",
     "withControlPrompt | iterator | VariableDeclaration iterator",
-    "withControlPrompt | lineSource | lineSource(io, undefined, { multiline: false, deferBufferedLines: true })",
+    "withControlPrompt | lineSource | lineSource(io, undefined, { multiline: false, deferBufferedLines: true, answersOnly: true })",
     "withControlPrompt | io | pass io to lineSource",
     "read | iterator | iterator.next()",
     "read | key | pass key to pendingFallbackReads.set",
@@ -298,6 +299,12 @@ const permitted: readonly string[] = [
     "revoke | cancelPendingRead | activeIterator?.cancelPendingRead?.()",
     "read | activeIterator | activeIterator?.beginControlLine?.()",
     "read | beginControlLine | activeIterator?.beginControlLine?.()",
+    // Neither reads input: one says what stood in the composer when the question came, one puts text back behind it.
+    "begun | activeIterator | activeIterator?.begunLine?.()",
+    "giveBack | activeIterator | activeIterator?.addToParkedLine?.(text)",
+    // Neither reads input: the source keeps what writes the open question, to write it again after Ctrl-Z and `fg`.
+    "read | iterator | AsExpression iterator as ChatPhysicalIterator",
+    "read | activeIterator | activeIterator?.drawsAgain?.(render)",
     "withPrompt | io | io.getControlPromptSignal?.()",
     "createChatInputCoordinator | io | bind confirm io.confirm",
     "confirm | io | io.getControlPromptSignal?.()",
@@ -314,12 +321,14 @@ const permitted: readonly string[] = [
     // Ruling 5: not a reader. reset() rejects open questions with SlashQuestionCancelled (cancel -> skip/deny), never answers.
     "start | slashQuestions | slashQuestions.reset()",
     "confirm | onApproval | h.onApproval({ ... }) via controlPrompts.run",
+    // The handlers of the chat hand every question on as it is, and look at the branch that the card names.
+    "onApproval | onApproval | h.onApproval({ ... })",
     "createLiveTuiController | slashQuestions | VariableDeclaration slashQuestions",
     "createLiveTuiController | slashQuestions | PropertyAssignment slashQuestions",
   ),
   // Ruling 3: the launch-time trust card reads an injected control reader when present, else its one TTY question.
   ...routes(
-    `${chat}directory-trust-line-card.ts`,
+    `${chat}line-answer.ts`,
     "lineModeTrustCardAsks | readControlLine | BinaryExpression io.readControlLine",
     "lineModeTrustAnswerReader | readControlLine | VariableDeclaration readControlLine",
     "lineModeTrustAnswerReader | readControlLine | bind readControlLine io.readControlLine",
@@ -330,6 +339,8 @@ const permitted: readonly string[] = [
   ...routes(
     `${chat}slash-command-composition.ts`,
     "confirmStep | readControlLine | BinaryExpression input.promptIo.readControlLine",
+    // The question before /undo in the line chat: only for a person who types there, never with --json.
+    "ask | readControlLine | BinaryExpression input.promptIo.readControlLine",
   ),
   ...routes(
     `${chat}types.ts`,
@@ -496,8 +507,9 @@ const permittedWorkerAnswerReaderRoutes = [
   `${workerAnswerReader} | constructor | stdin.data | input.on("data", this.receive)`,
   // Discard a preexisting stream buffer before admitting a new ticket.
   `${workerAnswerReader} | read | stdin.read | this.input.read()`,
-  // The editor is armed after rendering and reads only the private pass-through, not physical stdin.
-  `${workerAnswerReader} | arm | createInterface | createInterface({ input: keys, output: stdout, terminal: true, historySize: 0 })`,
+  // The editor is armed after rendering and reads only the private pass-through, not physical stdin. Its own prompt is empty,
+  // because the question is written again above it after Ctrl-Z and `fg`.
+  `${workerAnswerReader} | arm | createInterface | createInterface({ input: keys, output: stdout, terminal: true, historySize: 0, prompt: "" })`,
   // REPL task input uses the raw iterator only when the governed terminal reader is not active.
   `${cli}code-worker-repl-command.ts | codeWorkerReplStreamLines | stdin.iterate | stdin as unknown as AsyncIterable<string | Buffer>`,
 ];
@@ -508,8 +520,7 @@ const carriedReplTaskReader = `${cli}code-worker-repl-command.ts | codeWorkerRep
 const permittedTerminalReaders = [
   // The interactive chat source stamps each physical submission at the live readline boundary.
   `${chat}input-source.ts | interactiveLineSource | createInterface | createInterface({ input, output: process.stdout, terminal: true, historySize: 1000, completer })`,
-  // The batch chat source splits a pipe into unprivileged prompt lines.
-  `${chat}input-source.ts | stdinLineSource | stdin.iterate | stdin`,
+  // The batch chat source splits a pipe through the shared bounded line reader.
   // Only explicitly opted-in calls can open the serialized standalone fallback. Acceptable under fi-security
   // conditions C1-C3: C1 no second live reader on an owned stream, C2 typeahead never answers, C3 approvals need a person.
   `${terminal} | withControlPrompt | allowLineSourceFallback | options.allowLineSourceFallback !== true`,
@@ -518,6 +529,7 @@ const permittedTerminalReaders = [
   // Standalone slash questions opt in for an injected stream, an injected control reader or a real operator terminal.
   // Ruling 4: an opt-in reading the same lineSource (no new stdin reader), EOF = skip, within C1-C3.
   `${chat}slash-command-composition.ts | confirmStep | allowLineSourceFallback | allowLineSourceFallback: input.promptIo.stdin !== undefined || input.promptIo.readControlLine !== undefined || process.stdin.isTTY === true`,
+  `${chat}slash-command-composition.ts | ask | allowLineSourceFallback | allowLineSourceFallback: input.promptIo.stdin !== undefined || input.promptIo.readControlLine !== undefined || process.stdin.isTTY === true`,
   // Standalone setup questions opt in for an injected stream or a real operator terminal.
   `${chat}setup-surface.ts | run | allowLineSourceFallback | allowLineSourceFallback: input.io.stdin !== undefined || process.stdin.isTTY === true`,
   // This one-shot standalone CLI question owns stdin outside the chat input loop.
@@ -527,14 +539,13 @@ const permittedTerminalReaders = [
   // Ruling 3: launch-time trust boundary. One question, only when lineModeTrustCardAsks (not --json, not one-shot, not CI,
   // no injected stdin, stdin and stdout TTY); the interface closes on settle and Ctrl-C/EOF decide nothing.
   // It runs before the chat loop creates its lineSource or Ink reader (asserted below), never alongside.
-  `${chat}directory-trust-line-card.ts | lineModeTrustAnswerReader | createInterface | createInterface({ input: process.stdin, output: process.stdout, terminal: true })`,
-  `${chat}directory-trust-line-card.ts | lineModeTrustAnswerReader | question | rl.question(question, (answer) => settle(answer))`,
+  `${chat}line-answer.ts | lineModeTrustAnswerReader | createInterface | createInterface({ input: process.stdin, output: process.stdout, terminal: true, })`,
+  `${chat}line-answer.ts | lineModeTrustAnswerReader | question | rl.question(question, (answer) => settle(answer))`,
   // The pre-mount OSC probe consumes terminal colour replies, not decisions.
   `${chat}tui/terminal-background.ts | subscribe | stdin.data | stdin.on("data", onData)`,
-  // This command reads a finite task body from a pipe, not an approval answer.
-  `${cli}code-worker-chat-setup.ts | readStdin | stdin.data | stdin.on("data", (chunk) => { value += String(chunk); })`,
-  // This standalone command reads a finite supervisor reply as data, not a live approval answer.
-  `${cli}code-worker-command.ts | readStdin | stdin.data | stdin.on("data", (chunk) => { value += String(chunk); })`,
+  // No new reader: the chat's own key reader is taken off while a program of a `!` line has the terminal, and put back after it.
+  `${chat}tui/give-terminal.ts | giveKeysAway | stdin.readable | stdin.on("readable", reader)`,
+  // Code-worker task and supervisor bodies use the shared bounded stdin adapter, not raw data listeners.
 ];
 
 function unexpected(sites: readonly Site[], allowlist: readonly string[]): readonly string[] {

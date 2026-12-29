@@ -1,4 +1,5 @@
 import type { OmegaAgent, ToolDefinition } from "@omega/core"; import { countsAsReadOnlyTool } from "./approval-tool-source.js";
+import { TOOL_SEARCH_TOOL_NAME } from "./tool-surface.js";
 
 /**
  * The chat agent's focused sub-agents — the allowlist for `/delegate` and `/background`.
@@ -55,7 +56,7 @@ export const CHAT_TEAM_COMMAND_REFERENCE: ChatTeamCommandReference = {
   statusCommands: ["/agents --json", "/society --json"],
   foregroundCommands: ["/delegate <agent> <task> [--json]"],
   backgroundCommands: [
-    "/background [agent] <task> [--json]",
+    "/background [agent] [--from <ref>] [--tries 1..3] <task> [--json]",
     "/tasks --json",
     "/task <id> --json",
     "/resume-task <id> --json",
@@ -77,14 +78,15 @@ export function buildChatSubAgent(
   base: OmegaAgent["spec"],
   tools: readonly ToolDefinition[]
 ): { spec: OmegaAgent["spec"]; tools: ToolDefinition[] } {
-  const named = descriptor.toolNames === undefined ? tools : tools.filter((tool) => descriptor.toolNames!.includes(tool.name));
+  // Without `tool_search`: it finds tools of the chat that no helper can load. An agent file that names it keeps it.
+  const named = descriptor.toolNames === undefined ? tools.filter((tool) => tool.name !== TOOL_SEARCH_TOOL_NAME) : tools.filter((tool) => descriptor.toolNames!.includes(tool.name));
   const scopedTools =
     descriptor.scope === "read-only" ? named.filter((tool) => countsAsReadOnlyTool(tool)) : [...named]; // a read-only claim counts only from its source
   const spec: OmegaAgent["spec"] = {
     ...base,
     id: `chat-sub-${descriptor.id}`,
     name: descriptor.name,
-    instructions: descriptor.instructions,
+    instructions: withChatMemoryBlockSection(descriptor.instructions, rulesOfPrompt(base.instructions)), // it works for the same person
     tools: scopedTools.map((tool) => tool.name),
     ...(descriptor.scope === "read-only" ? { toolConcurrency: 4 } : {}),
     ...(descriptor.promptCaching === undefined ? {} : { promptCaching: descriptor.promptCaching })
@@ -114,3 +116,5 @@ export function formatDelegationCard(
     `  └─ returned to ${returnAgentId}\n\n`
   );
 }
+import { withChatMemoryBlockSection } from "./memory-block-send.js";
+import { rulesOfPrompt } from "./rules-text.js";

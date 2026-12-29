@@ -455,4 +455,105 @@ describe("fallback safety regressions", () => {
     await budgeted.generate(request);
     expect(ledger.snapshot().totalTokens).toBe(75);
   });
+
+  it("falls back in stream() after the primary stalls twice with createRetryingModelProvider + ChatCompletionsCompatibleProvider", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"] });
+    try {
+      const { withModelFallbacks } = await load();
+      const { createRetryingModelProvider } = await import("./model-retry.js");
+      const { ChatCompletionsCompatibleProvider } = await import("./models.js");
+      let primaryCalls = 0;
+      let fallbackCalls = 0;
+      const deadFetch: typeof globalThis.fetch = async (_input, init) => {
+        primaryCalls += 1;
+        const signal = init?.signal;
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            signal?.addEventListener("abort", () => {
+              try { controller.error(signal.reason ?? new DOMException("aborted", "AbortError")); } catch {}
+            }, { once: true });
+          },
+        }), { status: 200, headers: { "content-type": "text/event-stream" } });
+      };
+      const goodFetch: typeof globalThis.fetch = async () => {
+        fallbackCalls += 1;
+        const sse =
+          `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: "m", choices: [{ index: 0, delta: { role: "assistant", content: "from-fallback" }, finish_reason: null }] })}\n\n` +
+          `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(sse));
+            controller.close();
+          },
+        }), { status: 200, headers: { "content-type": "text/event-stream" } });
+      };
+      const primary = createRetryingModelProvider(new ChatCompletionsCompatibleProvider({
+        id: "primary-dead", model: "m", baseUrl: "https://models.example.com/v1", apiKey: "k",
+        fetch: deadFetch, firstByteTimeoutMs: 5_000, totalTimeoutMs: 60_000,
+      } as never), { sleep: async () => undefined });
+      const fallback = createRetryingModelProvider(new ChatCompletionsCompatibleProvider({
+        id: "fallback-good", model: "m", baseUrl: "https://models.example.com/v1", apiKey: "k",
+        fetch: goodFetch, firstByteTimeoutMs: 5_000, totalTimeoutMs: 60_000,
+      } as never), { sleep: async () => undefined });
+      const onFallback = vi.fn();
+      const wrapped = withModelFallbacks(primary, [fallback], { onFallback });
+
+      let text = "";
+      let runErr: unknown;
+      const run = (async () => {
+        for await (const event of wrapped.stream!(request)) {
+          if (event.kind === "model.stream.retracted") text = "";
+          if (event.kind === "model.stream.delta") text += String((event as { content?: string }).content ?? "");
+        }
+      })().catch((e) => { runErr = e; });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await run;
+      expect(runErr).toBeUndefined();
+      expect(primaryCalls).toBe(2);
+      expect(fallbackCalls).toBe(1);
+      expect(onFallback).toHaveBeenCalledTimes(1);
+      expect(text).toBe("from-fallback");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("falls back in generate() after an exhausted ModelStreamStalledError (attempts: 2)", async () => {
+    const { withModelFallbacks } = await load();
+    const { ModelStreamStalledError } = await import("./model-stream-stall.js");
+    const stallErr = new ModelStreamStalledError({ phase: "first-byte", afterMs: 540_000, providerId: "a", attempts: 2 });
+    const a = provider("a", stallErr);
+    const b = provider("b");
+    const wrapped = withModelFallbacks(a, [b]);
+    expect(await wrapped.generate(request)).toBe(response);
+    expect(b.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("throws transport-final ModelFallbackError when both primary and fallback exhaust stalls", async () => {
+    const { withModelFallbacks, ModelFallbackError } = await load();
+    const { ModelStreamStalledError } = await import("./model-stream-stall.js");
+    const { isModelTransportFinal } = await import("./model-retry.js");
+    const errA = new ModelStreamStalledError({ phase: "first-byte", afterMs: 540_000, providerId: "a", attempts: 2 });
+    const errB = new ModelStreamStalledError({ phase: "first-byte", afterMs: 540_000, providerId: "b", attempts: 2 });
+    const wrapped = withModelFallbacks(streaming("a", errA, { kind: "model.stream.started" }), [streaming("b", errB, { kind: "model.stream.started" })]);
+    const thrown = await collect(wrapped).catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(ModelFallbackError);
+    expect(isModelTransportFinal(thrown)).toBe(true);
+  });
+
+  it("does NOT fall back on a replay-vetoed stall (attempts: 1, transportFinal) or stall after delta output", async () => {
+    const { withModelFallbacks } = await load();
+    const { ModelStreamStalledError } = await import("./model-stream-stall.js");
+    const vetoed = markModelTransportFinal(new ModelStreamStalledError({ phase: "first-byte", afterMs: 540_000, providerId: "a", attempts: 1 }));
+    const fb1 = streaming("b");
+    await expect(collect(withModelFallbacks(streaming("a", vetoed, { kind: "model.stream.started" }), [fb1]))).rejects.toBe(vetoed);
+    expect(fb1.stream).not.toHaveBeenCalled();
+
+    const afterOutput = new ModelStreamStalledError({ phase: "idle", afterMs: 180_000, providerId: "a", attempts: 2 });
+    const fb2 = streaming("b");
+    const iter = withModelFallbacks(streaming("a", afterOutput, chunk), [fb2]).stream!(request)[Symbol.asyncIterator]();
+    expect((await iter.next()).value).toEqual(chunk);
+    await expect(iter.next()).rejects.toBe(afterOutput);
+    expect(fb2.stream).not.toHaveBeenCalled();
+  });
 });

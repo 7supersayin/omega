@@ -6,7 +6,7 @@
  *
  * The position is read from the Yoga layout of the composer row that holds the caret: its absolute
  * offset (the sum of each ancestor's computed left/top up to the root) plus the display width of
- * the prompt and of the text before the caret.
+ * the text before the caret.
  */
 
 export interface CursorOrigin {
@@ -16,7 +16,7 @@ export interface CursorOrigin {
 
 /** The parts of an Ink DOM element this module reads. */
 export interface LayoutNodeLike {
-  readonly yogaNode?: { getComputedLeft(): number; getComputedTop(): number } | undefined;
+  readonly yogaNode?: { getComputedLeft(): number; getComputedTop(): number; getComputedHeight?(): number } | undefined;
   readonly parentNode?: LayoutNodeLike | null | undefined;
 }
 
@@ -46,10 +46,50 @@ export function absoluteLayoutOrigin(
   return { x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)) };
 }
 
-/** Whether two cursor positions differ (undefined counts as a position). */
-export function cursorOriginChanged(
-  a: CursorOrigin | undefined,
-  b: CursorOrigin | undefined,
+/**
+ * Whether an element is on the screen of a window with `rows` rows: the terminal shows the END of Ink's
+ * output, so what stands too far above it is cut off. True when the window's height is not known.
+ */
+export function laidOutOnScreen(
+  node: LayoutNodeLike | null | undefined,
+  rows: number | undefined,
 ): boolean {
-  return a?.x !== b?.x || a?.y !== b?.y;
+  if (rows === undefined) return true;
+  let top = 0;
+  let height: number | undefined;
+  const own = node?.yogaNode?.getComputedHeight?.() ?? 0;
+  for (let current = node; current !== null && current !== undefined; current = current.parentNode) {
+    top += current.yogaNode?.getComputedTop() ?? 0;
+    height = current.yogaNode?.getComputedHeight?.() ?? height;
+  }
+  return height !== undefined && top >= 0 && top + own <= height && height - top < rows;
+}
+
+/**
+ * The cursor as a thin bar between two letters, and as the person has it in their shell. The NUL ends the word for a stream that holds
+ * back letters at the end of a write (output-mask-stream.ts), and no terminal does anything with it: the cursor stays where the last frame
+ * has put it, also when nothing is drawn after this.
+ */
+export const CURSOR_AS_BAR = "\x1b[6 q\0";
+export const CURSOR_AS_IT_WAS = "\x1b[0 q\0";
+
+/**
+ * A place that is worked out when it is read, `column` cells and `row` rows from the corner of an element. Ink reads it while it writes
+ * a frame, and then the element stands where that frame has it.
+ */
+export function cursorPlace(
+  element: () => LayoutNodeLike | null | undefined,
+  column: number,
+  row: number,
+): CursorOrigin {
+  let last: CursorOrigin = { x: 0, y: 0 };
+  const now = (): CursorOrigin => (last = absoluteLayoutOrigin(element()) ?? last);
+  return {
+    get x() {
+      return now().x + column;
+    },
+    get y() {
+      return now().y + row;
+    },
+  };
 }

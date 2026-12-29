@@ -26,8 +26,9 @@ import {
   type ModelRequest,
   type ModelStreamEvent
 } from "./index.js";
-import { RESPONSES_IMAGE_TOKEN_CEILING } from "./image-token-bound.js";
+import { imageTokenUpperBound } from "./image-token-bound.js";
 import { createVertexAnthropicProvider } from "./vertex-anthropic-chat.js";
+import { createRetryingModelProvider } from "./model-retry.js";
 
 const agent: AgentSpec = {
   id: "agent_model_stream",
@@ -411,7 +412,7 @@ describe("ChatCompletionsCompatibleProvider", () => {
     let requestBody: { readonly messages: ReadonlyArray<Record<string, unknown>> } | undefined;
     const provider = new ChatCompletionsCompatibleProvider({
       id: "chat-completions-vision-bridge",
-      model: "frontier-vision",
+      model: "gpt-5.5",
       baseUrl: "https://example.test/v1",
       toolResultImageBridge: "user-message",
       fetch: async (_url, init) => {
@@ -828,6 +829,61 @@ describe("ChatCompletionsCompatibleProvider", () => {
       model: "frontier-test",
       finishReasons: ["tool_calls"],
       usage: { total_tokens: 7 }
+    });
+  });
+
+  describe("streams Chat Completions reasoning as it arrives", () => {
+    const streaming = (bodies: string[]) => {
+      let calls = 0;
+      const provider = new ChatCompletionsCompatibleProvider({
+        id: "chat-completions",
+        model: "reasoning-test",
+        baseUrl: "https://example.test/v1",
+        fetch: async () => new Response(bodies[Math.min(calls++, bodies.length - 1)], { status: 200, headers: { "content-type": "text/event-stream" } })
+      });
+      return { provider, calls: () => calls };
+    };
+    const chunk = (delta: object, finish_reason: string | null = null, index = 0) => ({ id: "c", choices: [{ index, delta, finish_reason }] });
+    const read = async (provider: ModelProvider) => {
+      const events: ModelStreamEvent[] = [];
+      for await (const event of provider.stream!({ agent, messages: [{ role: "user", content: "Inspect this." }], tools: [], modalities: ["text"] })) events.push(event);
+      const texts = (kind: string) => events.filter((event) => event.kind === kind).map((event) => event.content);
+      return { events, reasoning: texts("model.stream.reasoning"), answer: texts("model.stream.delta") };
+    };
+
+    it.each([
+      ["reasoning_content", (text: string) => ({ reasoning_content: text })],
+      ["reasoning", (text: string) => ({ reasoning: text })],
+      ["reasoning beside an empty reasoning_content", (text: string) => ({ reasoning_content: "", reasoning: text })],
+      ["reasoning_details", (text: string) => ({ reasoning_details: [{ type: "reasoning.text", index: 0, text }] })],
+      ["a summary in reasoning_details", (text: string) => ({ reasoning_details: [{ type: "reasoning.summary", index: 0, summary: text }] })],
+      ["reasoning and the same text in reasoning_details", (text: string) => ({ reasoning: text, reasoning_details: [{ type: "reasoning.text", index: 0, text }] })]
+    ])("%s, every space and line break kept, once", async (_name, delta) => {
+      const pieces = ["First,", " ", "inspect. ", "\n\n", "Then answer."];
+      const { provider } = streaming([sse([...pieces.map((text) => chunk(delta(text))), chunk({ content: "Done." }, "stop")])]);
+      const { events, reasoning, answer } = await read(provider);
+      expect(reasoning).toEqual(pieces);
+      expect(answer).toEqual(["Done."]);
+      expect(events.find((event) => event.kind === "model.stream.reasoning")?.metadata).toEqual({ source: "chat.completions.reasoning", choiceIndex: 0 });
+      expect((await collectModelStream(events)).content).toBe("Done.");
+    });
+
+    it("joins the pieces of one delta as they are, and sends nothing for a delta without text", async () => {
+      const { provider } = streaming([sse([
+        chunk({ reasoning_details: [{ type: "reasoning.text", text: "in" }, { type: "reasoning.text", text: "spect" }] }),
+        chunk({ reasoning_details: [{ type: "reasoning.encrypted", data: "sealed" }, null] }),
+        chunk({ reasoning_content: "", reasoning: null, reasoning_details: [] }),
+        chunk({ content: "Done." }, "stop")
+      ])]);
+      expect(await read(provider)).toMatchObject({ reasoning: ["inspect"], answer: ["Done."] });
+    });
+
+    it("sends a stream that broke after reasoning only once more, and does not show the reasoning twice", async () => {
+      const cut = `data: ${JSON.stringify(chunk({ reasoning_content: "First, inspect." }))}\n\n`;
+      const { provider, calls } = streaming([cut, sse([chunk({ reasoning_content: "First, inspect." }), chunk({ content: "Done." }, "stop")])]);
+      const retrying = createRetryingModelProvider(provider, { maxRetries: 2, initialDelayMs: 1, maxDelayMs: 1 });
+      expect(await read(retrying)).toMatchObject({ reasoning: ["First, inspect."], answer: ["Done."] });
+      expect(calls()).toBe(2);
     });
   });
 
@@ -2199,7 +2255,7 @@ describe("StructuredResponsesProvider", () => {
     const textOnly = provider.hardBudget.estimateInputTokens(textRequest);
     expect(textOnly).toBeGreaterThan(0);
 
-    // A few compressed bytes can decode to a huge image, so an unreadable size takes the ceiling.
+    // A few compressed bytes can decode to a huge image, so an unreadable size takes the largest image of the model.
     expect(provider.hardBudget.estimateInputTokens({
       agent,
       messages: [{
@@ -2213,7 +2269,7 @@ describe("StructuredResponsesProvider", () => {
       }],
       tools: [],
       modalities: ["text", "image"]
-    })).toBeGreaterThanOrEqual(RESPONSES_IMAGE_TOKEN_CEILING);
+    })).toBeGreaterThanOrEqual(imageTokenUpperBound(provider.requestModel, undefined));
   });
 
   it("replays assistant tool calls as function_call items, sends reasoning, and sanitizes/restores dotted tool names (multi-turn agentic on /responses)", async () => {
@@ -4328,5 +4384,49 @@ describe("tool-call history with zero current tools", () => {
       { role: "assistant", content: [{ type: "tool_use", id, name: wireName, input: args }] },
       { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: output }] }
     ]);
+  });
+});
+
+describe("half of an emoji in a request", () => {
+  const odd = "cut \ud83d here, NUL \u0000, spelled \\ud83d, whole \u{1F642}";
+  const sent = "cut \ufffd here, NUL \ufffd, spelled \\ud83d, whole \u{1F642}";
+  const call = { id: "call_1", name: "note", arguments: { text: odd } };
+  const request = {
+    agent,
+    messages: [
+      { role: "user", content: odd },
+      { role: "assistant", content: "", toolCalls: [call] },
+      { role: "tool", content: odd, toolCallId: "call_1", name: "note" }
+    ],
+    tools: [],
+    modalities: ["text"]
+  } as unknown as ModelRequest;
+  const providers: [string, (fetch: typeof globalThis.fetch) => ModelProvider][] = [
+    ["Chat Completions", (fetch) => new ChatCompletionsCompatibleProvider({ id: "c", model: "m", baseUrl: "https://example.test/v1", fetch })],
+    ["Responses", (fetch) => new StructuredResponsesProvider({ id: "r", model: "m", apiKey: "k", baseUrl: "https://example.test/v1", fetch })],
+    ["Anthropic Messages", (fetch) => createProviderFromModel("anthropic:claude-opus-5-5", { apiKey: "k", env: {}, fetch })]
+  ];
+
+  it.each(providers)("%s: goes out as U+FFFD, in the text and in the arguments of a call", async (_name, make) => {
+    const bodies: string[] = [];
+    const provider = make(async (_url, init) => {
+      bodies.push(String(init?.body));
+      return new Response("{}", { status: 400 });
+    });
+    await provider.generate(request).catch(() => undefined);
+    await (async () => { for await (const _event of provider.stream!(request)); })().catch(() => undefined);
+    expect(bodies.length).toBeGreaterThanOrEqual(2);
+    for (const body of bodies) {
+      const texts: string[] = [];
+      const walk = (value: unknown): void => {
+        if (typeof value === "string") {
+          texts.push(value);
+          if (value.startsWith("{")) walk(JSON.parse(value)); // the arguments of a call are JSON in a string
+        } else if (value !== null && typeof value === "object") Object.values(value).forEach(walk);
+      };
+      walk(JSON.parse(body));
+      expect(texts.filter((text) => text.includes(sent)).length).toBeGreaterThanOrEqual(3);
+      expect(texts.filter((text) => !text.isWellFormed())).toEqual([]);
+    }
   });
 });

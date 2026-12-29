@@ -12,7 +12,9 @@ implementations.
 - Non-claim: it is not a current competitor benchmark or a general superiority
   result.
 
-The Python implementations remain in `examples/head-to-head-langgraph/`. The
+The Python implementations remain in `examples/head-to-head-langgraph/`. They
+and the Omega side were written for and measured with `gpt-4o-mini`, which OpenAI
+ends on 14 January 2027. After that day, name another model on both sides. The
 historical internal report is not public evidence. A future comparison must create
 a new run record with pinned dependencies, models, prompts, budgets, graders, and
 source commits rather than infer a result from the archived harness.

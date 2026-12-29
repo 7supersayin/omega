@@ -160,7 +160,7 @@ Run it once, with the policy as `approveTool`:
 <!-- include: examples/docs/tutorials/guard-a-support-agent/01-refund-agent.ts#L74-L86 -->
 ```ts
 export async function main(
-  provider: ModelProvider = createProviderFromModel("openai:gpt-4o-mini")
+  provider: ModelProvider = createProviderFromModel("openai:gpt-6-luna")
 ) {
   const result = await runAgent(refundAgent(provider.id), BROKEN_LAMP, {
     providers: [provider],
@@ -209,7 +209,7 @@ Pass it in the agent's `guardrails`, and give the run a trace sink so you can se
 <!-- include: examples/docs/tutorials/guard-a-support-agent/02-redact-personal-data.ts#L25-L44 -->
 ```ts
 export async function main(
-  provider: ModelProvider = createProviderFromModel("openai:gpt-4o-mini")
+  provider: ModelProvider = createProviderFromModel("openai:gpt-6-luna")
 ) {
   const trace = new InMemoryTraceSink(); // (1)
   const result = await runAgent(refundAgent(provider.id, { guardrails: [redactPersonalData] }), WITH_CARD, {
@@ -251,7 +251,7 @@ Masking takes the data away from the agent too: after masking, it cannot write t
 
 <details><summary>Source</summary>
 
-The stage runner runs the checks in the order the agent declares them, and a redaction feeds the next check (`packages/core/src/guardrails.ts:240-317`). One trace event per outcome, without the text (`packages/core/src/guardrails.ts:320-336`). The input stage runs before `run.started` is recorded (`packages/core/src/runtime.ts:3059-3084`). The built-in checks are at `packages/core/src/guardrails.ts:468-504`.
+The stage runner runs the checks in the order the agent declares them, and a redaction feeds the next check (`packages/core/src/guardrails.ts:240-317`). One trace event per outcome, without the text (`packages/core/src/guardrails.ts:320-336`). The input stage runs before `run.started` is recorded (`packages/core/src/runtime.ts:3066-3091`). The built-in checks are at `packages/core/src/guardrails.ts:468-504`.
 
 </details>
 
@@ -351,7 +351,7 @@ A blocked answer is still a model call you paid for, and here the password reach
 
 <details><summary>Source</summary>
 
-The output stage rewrites the answer and its transcript message, and drops a blocked handoff (`packages/core/src/runtime.ts:9613-9649`). `runJson` throws on a blocked outcome before it parses anything (`packages/core/src/framework.ts:5276-5279`), with the error defined at `packages/core/src/guardrails.ts:100-111`.
+The output stage rewrites the answer and its transcript message, and drops a blocked handoff (`packages/core/src/runtime.ts:9790-9826`). `runJson` throws on a blocked outcome before it parses anything (`packages/core/src/framework.ts:5276-5279`), with the error defined at `packages/core/src/guardrails.ts:100-111`.
 
 </details>
 
@@ -524,7 +524,7 @@ The tool result carries the same `argumentsEditedBy` list in its `metadata`, and
 
 <details><summary>Source</summary>
 
-`beforeTool` runs before schema validation and approval (`packages/core/src/runtime.ts:7211-7225`), and the `tool.started` event names the middleware that edited the call (`packages/core/src/runtime.ts:7226-7229`). Every call counts toward `toolCallLimits` and a plan that would pass a limit is refused before any of its calls runs (`packages/core/src/runtime-middleware.ts:441-468`); the request past `maxModelCalls` is not sent (`packages/core/src/runtime.ts:4603-4610`).
+`beforeTool` runs before schema validation and approval (`packages/core/src/runtime.ts:7351-7365`), and the `tool.started` event names the middleware that edited the call (`packages/core/src/runtime.ts:7366-7369`). Every call counts toward `toolCallLimits` and a plan that would pass a limit is refused before any of its calls runs (`packages/core/src/runtime-middleware.ts:448-475`); the request past `maxModelCalls` is not sent (`packages/core/src/runtime.ts:4659-4666`).
 
 </details>
 
@@ -573,7 +573,7 @@ export async function reviewInTheRun(provider: ModelProvider) {
 ```
 
 <!-- annotations -->
-1. On an edit the model reads `{ approval: "edited", reason, arguments, result }`, so its answer describes the refund that ran, not the one it asked for.
+1. On an edit the model reads `{ approval: "edited", reason, arguments, result }` and then a note that says what ran, so its answer describes the refund that ran, not the one it asked for.
 
 The runtime checks the reviewer's arguments against the tool's input schema before the call runs, and refuses the call if they fail. The trace's `tool.approval.resolved` event records `argumentsEdited: true` and only the keys that changed, not their values.
 
@@ -731,7 +731,7 @@ Approving with `arguments` runs the reviewer's amount for every covered call whi
 
 <details><summary>Source</summary>
 
-The decision is settled and an edit checked against the schema by `settleApprovalDecision` (`packages/core/src/approval-arguments.ts:55-88`), and the model reads `editedCallMessage` (`packages/core/src/approval-arguments.ts:133-144`). The controller approves a covered call, with a grant's edited arguments, and queues the rest (`packages/core/src/permissions.ts:766-799`). A grant covers a call by tool, agent, user, expiry, permissions, arguments and duration, and a `session` grant by its `sessionId` alone (`packages/core/src/permissions.ts:1166-1196`); `revokeGrant` marks it revoked (`packages/core/src/permissions.ts:736-742`). The CLI reads `--arguments` and `--any-arguments` before it decides anything (`packages/cli/src/permissions-command.ts:321-386`).
+The decision is settled and an edit checked against the schema by `settleApprovalDecision` (`packages/core/src/approval-arguments.ts:55-88`), and the model reads `editedCallMessage` (`packages/core/src/approval-arguments.ts:133-144`). The controller approves a covered call, with a grant's edited arguments, and queues the rest (`packages/core/src/permissions.ts:766-799`). A grant covers a call by tool, agent, user, expiry, permissions, arguments and duration, and a `session` grant by its `sessionId` alone (`packages/core/src/permissions.ts:1166-1196`); `revokeGrant` marks it revoked (`packages/core/src/permissions.ts:736-742`). The CLI reads `--arguments` and `--any-arguments` before it decides anything (`packages/cli/src/permissions-command.ts:341-406`).
 
 </details>
 
@@ -883,7 +883,7 @@ export const hideStaffNotes: RuntimeMiddleware = {
 };
 
 export async function main(
-  provider: ModelProvider = createProviderFromModel("openai:gpt-4o-mini")
+  provider: ModelProvider = createProviderFromModel("openai:gpt-6-luna")
 ) {
   const result = await runAgent(refundAgent(provider.id, { guardrails: GUARDRAILS }), PAYOUT_QUESTION, {
     providers: [provider],

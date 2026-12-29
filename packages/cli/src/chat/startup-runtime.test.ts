@@ -3,14 +3,22 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {afterEach, describe, expect, it, vi } from "vitest";
 import * as modelsDev from "../connect/models-dev.js";
+import { RedactedSecret } from "../connect/redacted-secret.js";
+import { OmegaConnectStore } from "../connect/store.js";
 import type { ModelProvider, ModelResponse, ModelStreamEvent } from "@omega/core";
 import {
   buildChatStartupActionableFailure,
   chatHelpRequested,
   formatChatStartupActionableFailure,
-  resolveChatStartupRuntime
+  resolveChatStartupRuntime,
+  runningChatEnvironment
 } from "./startup-runtime.js";
+import { noAllowedProviderMessage } from "./allowed-providers.js";
+import { rememberChatVendor, storedChatChoice } from "./unnamed-model.js";
 import { formatModelWithoutBackendMessage } from "./backend-resolution.js";
+import { resolveChatProfileEnvironment } from "./config.js";
+import { holdDirectoryTrustForSession, recordDirectoryTrustDecision, savedDirectoryTrustDecision } from "./directory-trust.js";
+import { createProfile } from "./profiles.js";
 import { UNUSED_CLAUDE_TOKEN_REASON } from "../connect/backend.js";
 import { chatRequestedModel, formatChatModelLabel } from "./session-model-label.js";
 import { safeTuiText } from "./tui/error-safety.js";
@@ -291,6 +299,45 @@ describe("chat startup runtime", () => {
     });
   });
 
+  // Bedrock has no default model. Its card named the backend as the model, and `--model bedrock` was then sent to AWS.
+  it.each<[string, readonly string[], Record<string, string>]>([
+    ["no --model", [], {}],
+    ["--model auto", ["--model", "auto"], {}],
+    ["an empty --model", ["--model", ""], {}],
+    ["a model saved for another backend", [], { backend: "openai", model: "gpt-4o" }]
+  ])("--backend bedrock with %s asks for a model id instead of naming the backend as one", async (_case, args, config) => {
+    const workspace = makeWorkspace();
+    writeFileSync(path.join(workspace, ".omega", "chat.config.json"), JSON.stringify(config), "utf8");
+    const start = (json: readonly string[]) => resolveChatStartupRuntime(["--backend", "bedrock", ...args, ...json], {
+      workspace,
+      env: { OMEGA_HOME: makeWorkspace() } as NodeJS.ProcessEnv,
+      stdin: emptyInput(),
+      isTty: false
+    });
+    const restart = "omega chat --backend bedrock --model <id>";
+
+    const text = await start([]);
+    if (text.ok) throw new Error("bedrock started without a model");
+    expect(text.actionable.fixes).toEqual([{ label: "next", text: restart }]);
+    expect(text.message).toContain(restart);
+    expect(text.message).not.toMatch(/--model (bedrock|auto|gpt-4o|'|$)/mu);
+
+    const json = await start(["--json"]);
+    if (json.ok) throw new Error("bedrock started without a model");
+    const { setupRequired } = JSON.parse(json.message);
+    expect(setupRequired).toMatchObject({
+      backend: "bedrock",
+      model: "<id>",
+      activationHandoff: {
+        model: "<id>",
+        restartCommand: restart,
+        restartFromWorkspaceCommand: expect.stringMatching(/ --backend bedrock --model <id>$/u),
+        commandSequence: { startChat: restart }
+      }
+    });
+    expect(json.context.liveTerminalUx.model).toBe("<id>");
+  });
+
   it("returns a typed setup-required startup receipt in json mode", async () => {
     const workspace = makeWorkspace();
     const home = makeWorkspace();
@@ -529,6 +576,120 @@ describe("chat startup runtime", () => {
     expect(resolved.runtime.requestedBackend).toBeUndefined();
   });
 
+  describe("a folder that is trusted after the launch chose the profile", () => {
+    const LINE = "This chat runs in the default profile, because the folder was not trusted when it started. To use the project's profile, work, start again once the trust answer is saved, or start with OMEGA_PROFILE=work.";
+    afterEach(() => { vi.restoreAllMocks(); });
+    /** A new folder whose file names `work`: the default profile has a Groq key, `work` an OpenAI key. */
+    const project = async () => {
+      const workspace = makeWorkspace();
+      const home = makeWorkspace();
+      const env: NodeJS.ProcessEnv = { OMEGA_HOME: home };
+      createProfile({ name: "work", env });
+      for (const [dir, vendor] of [[home, "groq"], [path.join(home, "profiles", "work"), "openai"]] as const) {
+        await new OmegaConnectStore({ dir }).setCredential({ vendor, authMode: "apiKey", secret: new RedactedSecret(`fake-${vendor}-saved`, "test"), source: "manual" });
+      }
+      writeFileSync(path.join(workspace, ".omega", "chat.config.json"), JSON.stringify({ profile: "work" }), "utf8");
+      return { workspace, env };
+    };
+    const start = async (args: readonly string[], workspace: string, launch: ReturnType<typeof resolveChatProfileEnvironment>, screen = true) => {
+      const notices: string[] = [];
+      const io = { workspace, env: launch.env, profile: launch.profile, stdin: emptyInput(), isTty: screen };
+      const resolved = await resolveChatStartupRuntime(args, io, screen ? { onNotice: (line) => notices.push(line) } : {});
+      return { resolved, notices: notices.filter((line) => line.includes("profile")) };
+    };
+
+    it.each([
+      ["and saved", recordDirectoryTrustDecision, true],
+      ["for this session only", holdDirectoryTrustForSession, false],
+    ] as const)("keeps that profile and its provider (%s)", async (_how, trust, saved) => {
+      const { workspace, env } = await project();
+      const launch = resolveChatProfileEnvironment(workspace, env);
+      expect(launch.profile).toEqual({ name: "default", source: "default" });
+      // The full screen takes the provider of the launch's profile into the arguments, then asks about trust.
+      const args = ["--backend", "groq"];
+      const untrusted = await start(args, workspace, launch);
+      expect(untrusted.notices).toEqual([]);
+      expect(untrusted.resolved).toMatchObject({ ok: true, runtime: { chatVendor: "groq", configDiagnostics: [{ code: "trust-withheld" }] } });
+
+      trust({ workspaceRoot: workspace, decision: "trusted", sessionId: "test", env });
+      const answered = await start(args, workspace, launch);
+      expect(answered.resolved).toMatchObject({ ok: true, runtime: { chatVendor: "groq", configDiagnostics: [] } });
+      expect(answered.notices).toEqual([LINE]);
+
+      // The next chat is another process: it knows a saved answer only.
+      expect(savedDirectoryTrustDecision({ workspaceRoot: workspace, env })).toBe(saved ? "trusted" : undefined);
+      if (!saved) return;
+      const next = resolveChatProfileEnvironment(workspace, env);
+      expect(next.profile).toEqual({ name: "work", source: "project" });
+      const second = await start([], workspace, next);
+      expect(second.resolved).toMatchObject({ ok: true, runtime: { chatVendor: "openai" } });
+      expect(second.notices).toEqual([]);
+    });
+
+    it("remembers the provider that answered in the profile of the launch", async () => {
+      const { workspace, env } = await project();
+      const launch = resolveChatProfileEnvironment(workspace, env);
+      recordDirectoryTrustDecision({ workspaceRoot: workspace, decision: "trusted", sessionId: "test", env });
+      const work = resolveChatProfileEnvironment(workspace, env);
+      expect(work.profile).toEqual({ name: "work", source: "project" });
+      for (const { env: home } of [launch, work]) {
+        await new OmegaConnectStore({ dir: home.OMEGA_HOME! }).setCredential({ vendor: "mistral", authMode: "apiKey", secret: new RedactedSecret("fake-mistral-saved", "test"), source: "manual" });
+      }
+      const before = (await storedChatChoice([], work.env))?.vendor;
+      const answered = (await storedChatChoice([], launch.env))?.vendor === "mistral" ? "groq" : "mistral";
+
+      await rememberChatVendor(runningChatEnvironment(workspace, { env: launch.env, profile: launch.profile }), answered);
+      expect((await storedChatChoice([], launch.env))?.vendor).toBe(answered);
+      expect((await storedChatChoice([], work.env))?.vendor).toBe(before);
+      expect(runningChatEnvironment(workspace, { env })).toEqual(work.env); // a caller that chose no profile
+    });
+
+    it("tells a script on stderr", async () => {
+      const { workspace, env } = await project();
+      const launch = resolveChatProfileEnvironment(workspace, env);
+      recordDirectoryTrustDecision({ workspaceRoot: workspace, decision: "trusted", sessionId: "test", env });
+      const written: string[] = [];
+      vi.spyOn(process.stderr, "write").mockImplementation((text) => { written.push(String(text)); return true; });
+      const stdout = vi.spyOn(process.stdout, "write");
+      const { resolved } = await start(["--json"], workspace, launch, false);
+      expect(resolved).toMatchObject({ ok: true, runtime: { chatVendor: "groq" } });
+      expect(written.filter((text) => text.includes("profile"))).toEqual([`${LINE}\n`]);
+      expect(stdout).not.toHaveBeenCalled();
+    });
+  });
+
+  it("starts with a saved model of the person's own server that the cached list does not have", async () => {
+    const workspace = makeWorkspace(),
+      home = makeWorkspace();
+    writeFileSync(
+      path.join(home, "models-dev.json"),
+      JSON.stringify({
+        fetchedAt: 1,
+        api: { openai: { id: "openai", models: { "gpt-4o": { id: "gpt-4o" } } } },
+      }),
+    );
+    writeFileSync(
+      path.join(home, "config.json"),
+      JSON.stringify({ chat: { backend: "openai", model: "my-own-model" } }),
+      { mode: 0o600 },
+    );
+    const start = (address: string) =>
+      resolveChatStartupRuntime([], {
+        workspace,
+        env: { OMEGA_HOME: home, OPENAI_API_KEY: "sk-test-not-real", OPENAI_BASE_URL: address },
+        stdin: emptyInput(),
+        isTty: false,
+      });
+    expect(await start("http://127.0.0.1:9/v1")).toMatchObject({
+      ok: true,
+      runtime: { chatVendor: "openai", model: "my-own-model" },
+    });
+    expect(await start("")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('Unknown model "my-own-model"'),
+    });
+  });
+
   it("an unknown --model is a catalog miss at the top of the failure, not a silent /login wall", async () => {
     const workspace = makeWorkspace();
     const home = makeWorkspace();
@@ -726,6 +887,25 @@ describe("a startup failure card is short, names the problem once, and gives one
     expect(text).not.toMatch(/echo could not start|<vendor>\/<model>|then run/u);
   });
 
+  it("a list of allowed providers that leaves none is named with the way out, and echo is not", () => {
+    const card = (list: readonly string[]) =>
+      lines(buildChatStartupActionableFailure({ backend: "echo", model: "auto", detail: noAllowedProviderMessage(list) })).join("\n");
+    expect(card(["mistral", "groq"])).toContain("allow only these providers: mistral, groq, and it found no key or sign-in for them");
+    expect(card(["mistral", "groq"])).toMatch(/next +add one of them, for example with `omega login mistral`, or ask the person/u);
+    expect(card(["future-agi"])).toMatch(/next +name a model that Future AGI serves, for example with `--model openai\/gpt-6-luna`, or ask/u);
+    expect(card(["vertex"])).toMatch(/next +ask the person/u);
+    expect(card(["gemini"])).toMatch(/next +ask the person/u); // it does not permit `google`
+    expect(card(["GRO*"])).toContain("`omega login groq`");
+    expect(card([])).toContain("allow no provider");
+    for (const list of [["mistral"], []]) expect(card(list)).not.toMatch(/echo|then run/u);
+    const futureAgi = { provider: "openai", file: "/etc/omega/managed-settings.json" };
+    const failure = buildChatStartupActionableFailure({ backend: "echo", model: "auto", detail: noAllowedProviderMessage(["openai"], futureAgi) });
+    expect(failure.summary).toMatch(/the address set for openai is Future AGI's$/u);
+    expect(failure.fixes).toEqual([
+      { label: "next", text: 'unset that address, or ask an administrator to add "future-agi" or "gateway" to auth.allowedProviders in /etc/omega/managed-settings.json.' },
+    ]);
+  });
+
   it("a one-letter backend typo leads with the corrected command", () => {
     const failure = buildChatStartupActionableFailure({
       backend: "opneai",
@@ -808,7 +988,7 @@ describe("the session's model is the id the backend resolved, with the name type
     const home = labelHome();
     for (const [backend, typed, id] of [
       ["anthropic", "fable", "claude-fable-5-1"],
-      ["anthropic", "opus", "claude-opus-5-5"],
+      ["anthropic", "opus", "claude-opus-5-6"],
       ["openai", "GPT-4O", "gpt-4o"]
     ] as const) {
       const resolved = await launch(home, ["--backend", backend, "--model", typed]);
@@ -828,7 +1008,7 @@ describe("the session's model is the id the backend resolved, with the name type
     for (const [args, id] of [
       [["--backend", "anthropic", "--model", "claude-fable-5-1"], "claude-fable-5-1"],
       [["--backend", "openai", "--model", "gpt-5.5"], "gpt-5.5"],
-      [["--backend", "anthropic"], "claude-opus-5-5"]
+      [["--backend", "anthropic"], "claude-opus-5-6"]
     ] as const) {
       const resolved = await launch(home, args);
       expect(resolved.ok, args.join(" ")).toBe(true);

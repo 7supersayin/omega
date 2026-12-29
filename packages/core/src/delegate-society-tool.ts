@@ -34,7 +34,7 @@
  * @module delegate-society-tool
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { runSocietyTree } from "./society-tree.js";
 import type {
@@ -55,6 +55,7 @@ import {
   executedLanes,
   type ExecutedLane,
 } from "./delegate-society-derive.js";
+import { MEMBER_WRITE_REFUSAL_REASON } from "./society-member-write-refusal.js";
 import { verifySocietyCriterionReceipt } from "./society-runtime.js";
 import { DEFAULT_SOCIETY_MAX_SUBTASK_RUNS } from "./society-termination-defaults.js";
 import type {
@@ -71,13 +72,14 @@ import {
   type SocietyFormationRecord,
 } from "./society-goal-roles.js";
 import { dedupeSubtasksByObjective } from "./tb-task-decomposition.js";
+import { GIVEN_SEATS } from "./society-local-seats.js";
 import {
   FAN_OUT_POLICY_CONTRACT_VERSION,
   decideFanOut,
+  type FanOutDecision,
 } from "./task-tree-lifecycle.js";
 import {
-  OMEGA_FAN_OUT_MAX_ADMITTED_CHILDREN,
-  OMEGA_FAN_OUT_MAX_CONCURRENCY
+  OMEGA_FAN_OUT_MAX_ADMITTED_CHILDREN
 } from "./fan-out-limits.js";
 import {
   OMEGA_NESTED_MODEL_PROVIDER_METADATA_KEY,
@@ -175,6 +177,12 @@ const DELEGATE_SOCIETY_MUTATION_INTENT = /\b(?:build|create|write|edit|modify|fi
 export type DelegateSocietySpecialistRole = typeof DELEGATE_SOCIETY_SPECIALIST_ROLES[number];
 
 /**
+ * The chat says under this symbol that no member of this call holds a tool that changes something, so that its parts work at
+ * the same time. It is no name of the public API, and it changes nothing of what a member is told.
+ */
+const MEMBERS_ONLY_READ = Symbol.for("omega.delegate-society.members-only-read");
+
+/**
  * Default role roster. Four roles (manager/researcher/implementer/critic) stay
  * below the engine's default span of five, so ordinary delegation remains flat.
  * Callers can request a wider roster when real fan-out is useful.
@@ -206,7 +214,7 @@ const DEFAULT_CHILD_SPAN = 5;
 export interface DelegateSocietyOptions {
   /** The model provider that RUNS members (subtask execution via runAgent). REQUIRED. */
   readonly workerProvider: ModelProvider;
-  /** Optional provider for role-bidding during society formation. */
+  /** Scores every member for every role at formation (one call each). Unset, each role takes the member made for it, with no call. */
   readonly emergenceProvider?: ModelProvider;
   /**
    * The model that plans each delegated society. Unset, `workerProvider` plans, as in `runSociety`; without a
@@ -217,7 +225,7 @@ export interface DelegateSocietyOptions {
   readonly defaultDepth?: number;
   /**
    * Roles for the society when the model passes no `roles`. Unset, one model call (on `workerProvider`) proposes
-   * 2 to 5 roles from the task, and the standard manager / researcher / implementer / critic roster is used only
+   * the roles the task needs, and the standard manager / researcher / implementer / critic roster is used only
    * when that call fails or when `decompositionProvider` is a scripted `createMockDecompositionProvider` plan
    * (whose lanes name their own kinds); the answer's `roleFormation` says which, and why.
    */
@@ -275,7 +283,7 @@ export interface DelegateSocietyOptions {
   /** Host-owned managed shared-memory binding; never exposed in the tool input schema. */
   readonly sharedMemory?: SocietyRuntimeOptions["sharedMemory"];
   /**
-   * The fewest lanes a plan needs, passed to each society as its `minimumSubtasks` and never below 2. Defaults
+   * The fewest lanes a first plan needs, passed to each society as its `minimumSubtasks`, never below 2. Defaults
    * to 2. A plan with fewer lanes is replaced by fallback lanes, and the answer says `planSubstituted: true`.
    */
   readonly minimumMemberResults?: number;
@@ -307,6 +315,8 @@ export interface DelegateSocietyOptions {
    *    shared-workspace hazard does not exist there, so the admitted plan keeps its parallel width and
    *    lanes are no longer required to claim disjoint scopes (two readers cannot conflict). Nothing about
    *    mutation changes: a member still holds no mutating tool and the root still owns every change.
+   *    An executor refuses such a lane by throwing `MemberWriteRefusedError`: the lead reads the reason, and may
+   *    send the refused helpers, and no others, again once.
    */
   readonly memberWorkspaceIsolation?: "shared-workspace" | "read-only-lanes";
   /**
@@ -451,15 +461,15 @@ interface DelegateSocietyInput extends JsonObject {
  * `{ ok: false, message }`, and a fan-out proposal that is single or rejected comes back with
  * `control: "return_to_root"` and nothing dispatched. A completed run returns `ok` and
  * `executionSucceeded` (true only when the root succeeded with a non-empty artifact, every installed
- * criterion check verified, shared memory did not degrade and any admitted fan-out lanes all ran),
+ * criterion check verified or had nothing to check against (`notCheckedMemberCount` says how many), shared memory did not degrade and any admitted fan-out lanes all ran),
  * `mergedArtifact`, the completed member
  * results, `runId`, tree metrics (`totalNodes`, `maxDepthReached`, `subSocietyCount`), `planSubstituted: true` with the ids in `substitutedSocietyIds` when a society of the tree ran fallback lanes, `criterionChecks` when, with no criterion verifier, a society checked quoted exact criteria (the latest check of each subtask; a member whose output lacks a quoted string is listed with status `criterion_unmet` and its `missing` strings, and is not counted as completed), and, when
  * execution did not succeed, an `answerConstraint` telling the calling model what it may and may not
  * claim. Without a verifier it names each `criterion_unmet` lane and what it lacks, after any member lane
  * that failed, which it names first.
- * @throws TypeError - When `defaultDepth` is not an integer from 0 to `DELEGATE_SOCIETY_MAX_DEPTH`,
+ * @throws TypeError - When `defaultDepth` is not an integer from 0 to `maxDepth` (default `DELEGATE_SOCIETY_MAX_DEPTH`),
  * when `defaultRoles` is empty, too long or has an invalid name, or when `maxConcurrentSubtasks` is
- * outside 1 to `OMEGA_FAN_OUT_MAX_CONCURRENCY`.
+ * not a whole number of at least 1.
  *
  * @remarks Security: members act only through what the host gives them. The default member worker is
  * text-only; a `workerExecutor` decides which tools a member holds. With the default
@@ -513,7 +523,7 @@ export function createDelegateSocietyTool(
     beforeNode,
     afterNode,
     beforeMemberTask,
-    afterMemberTask,
+    afterMemberTask, control,
     maxConcurrentSubtasks,
     approval,
     memberApproval,
@@ -523,22 +533,22 @@ export function createDelegateSocietyTool(
     runId,
     idGen,
   } = options;
-  const spendLedgerId = spendBudgetLedgerForProvider(workerProvider)?.id;
-  if (!Number.isSafeInteger(defaultDepth) || defaultDepth < 0 || defaultDepth > DELEGATE_SOCIETY_MAX_DEPTH) {
-    throw new TypeError(`defaultDepth must be an integer from 0 to ${DELEGATE_SOCIETY_MAX_DEPTH}`);
+  const spendLedgerId = spendBudgetLedgerForProvider(workerProvider)?.id; const bounds = delegateSocietyBounds(options);
+  if (!Number.isSafeInteger(defaultDepth) || defaultDepth < 0 || defaultDepth > bounds.maxDepth) {
+    throw new TypeError(`defaultDepth must be an integer from 0 to ${String(bounds.maxDepth)}`);
   }
   if (defaultRoles !== undefined && (
     defaultRoles.length === 0 ||
-    defaultRoles.length > DELEGATE_SOCIETY_MAX_ROLES ||
+    defaultRoles.length > bounds.maxRoles ||
     defaultRoles.some((role) => !validSocietyRole(role))
   )) {
-    throw new TypeError(`defaultRoles must contain 1-${DELEGATE_SOCIETY_MAX_ROLES} bounded role names`);
+    throw new TypeError(`defaultRoles must contain ${roleCountRule(bounds.maxRoles)} bounded role names`);
   }
   if (
     maxConcurrentSubtasks !== undefined &&
-    (!Number.isSafeInteger(maxConcurrentSubtasks) || maxConcurrentSubtasks < 1 || maxConcurrentSubtasks > OMEGA_FAN_OUT_MAX_CONCURRENCY)
+    (!Number.isSafeInteger(maxConcurrentSubtasks) || maxConcurrentSubtasks < 1)
   ) {
-    throw new TypeError(`maxConcurrentSubtasks must be an integer from 1 to ${OMEGA_FAN_OUT_MAX_CONCURRENCY}`);
+    throw new TypeError("maxConcurrentSubtasks must be a whole number of at least 1");
   }
   // runSociety would refuse these on every delegation; refuse them once, here. maxPeerRounds is read
   // under every policy, as there; the debate settings only under "debate".
@@ -559,6 +569,8 @@ export function createDelegateSocietyTool(
     throw new RangeError(`delegate_to_society termination.maxSubtaskRuns must be a non-negative safe integer, got ${String(rootSteps)}.`);
   }
   let admittedDelegationId: string | undefined;
+  // The helpers the host refused to start: only these may be sent again, once (resendRule).
+  const refusals: RefusedHelpers[] = [];
   // Unset, admission runs only for a call that carries `children`; `true` requires them; `false` ignores them.
   const admission: DelegateSocietyAdmissionMode = fanOutAdmission === true
     ? "required"
@@ -577,10 +589,10 @@ export function createDelegateSocietyTool(
   return {
     name: DELEGATE_SOCIETY_TOOL_NAME,
     description: requiredAdmission
-      ? "Delegate one bounded set of specialist children only when the root can name 2-8 useful work lanes. " +
+      ? `Delegate one bounded set of specialist children only when the root can name ${childCountRule(bounds.admissionMaxChildren)} useful work lanes. ` +
         "Each child must have a stable id, bounded goal, direct specialist role, explicit independence, " +
         "scope, and dependencies. Small or sequential work stays with the root. Admission is depth 1, " +
-        "caps wider proposals at eight children, serializes unsafe overlap, and returns control to the root " +
+        `${Number.isFinite(bounds.admissionMaxChildren) ? `caps wider proposals at ${bounds.admissionMaxChildren} children, ` : ""}serializes unsafe overlap, and returns control to the root ` +
         "when the proposal is single or rejected. The root owns final consolidation."
       : "Proactively delegate to an automatically bounded society when a task has 2+ independent " +
         "workstreams or benefits from specialist verification; keep small or strictly sequential tasks local. " +
@@ -589,10 +601,10 @@ export function createDelegateSocietyTool(
         "`depth`, and `maxAgents` unless the defaults are insufficient. Returns the merged artifact, run " +
         "identity, and tree-shape metrics." +
         (admission === "proposals"
-          ? " To name the lanes yourself, pass 2-8 `children` instead of `roles`, `depth` and `maxAgents`: the " +
+          ? ` To name the lanes yourself, pass ${childCountRule(bounds.admissionMaxChildren)} \`children\` instead of \`roles\`, \`depth\` and \`maxAgents\`: the ` +
             "tool admits or refuses that proposal before any member runs, and admits one proposal per tool."
           : ""),
-    inputSchema: delegateSocietyInputSchema(admission),
+    inputSchema: delegateSocietyInputSchema(admission, bounds, workerCriterionVerifier !== undefined),
     annotations: {
       title: "Delegate to a society",
       readOnly: false,
@@ -604,22 +616,22 @@ export function createDelegateSocietyTool(
         [OMEGA_UNPINNED_MEMBER_MODEL_METADATA_KEY]: unpinnedMemberModel,
         [OMEGA_SPEND_LEDGER_ID_METADATA_KEY]: spendLedgerId ?? null,
         maxDepth: requiredAdmission
-          ? DELEGATE_SOCIETY_ADMISSION_MAX_DEPTH
-          : DELEGATE_SOCIETY_MAX_DEPTH,
+          ? bounds.admissionMaxDepth
+          : Number.isFinite(bounds.maxDepth) ? bounds.maxDepth : "unlimited",
         maxRoles: requiredAdmission
-          ? DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN
-          : DELEGATE_SOCIETY_MAX_ROLES,
+          ? advertisedCount(bounds.admissionMaxChildren)
+          : Number.isFinite(bounds.maxRoles) ? bounds.maxRoles : "unlimited",
         maxConcurrentSubtasks: maxConcurrentSubtasks ?? 1,
         // A task-only call keeps its own depth, roster and policy, so only the proposal bounds are advertised.
         ...(admission === "proposals" ? {
           fanOutPolicyVersion: FAN_OUT_POLICY_CONTRACT_VERSION,
-          maxChildren: DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN,
+          maxChildren: advertisedCount(bounds.admissionMaxChildren),
           maxDelegations: 1,
         } : {}),
         ...(requiredAdmission ? {
           fanOutAdmission: true,
           fanOutPolicyVersion: FAN_OUT_POLICY_CONTRACT_VERSION,
-          maxChildren: DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN,
+          maxChildren: advertisedCount(bounds.admissionMaxChildren),
           maxDelegations: 1,
           assignmentPolicy: "direct",
           maxPeerRounds: 0,
@@ -652,11 +664,21 @@ export function createDelegateSocietyTool(
         } satisfies JsonObject;
       }
 
-      let admittedFanOut: AdmittedFanOutPlan | undefined;
+      let admittedFanOut: AdmittedFanOutPlan | undefined, resend: RefusedHelpers | undefined;
       // On by default: a proposal is admitted or refused; a task-only call skips admission and runs as before.
       if (requiredAdmission || (admission === "proposals" && input.children !== undefined)) {
         const proposedChildren = Array.isArray(input.children) ? input.children.length : 0;
-        if (admittedDelegationId !== undefined) {
+        // Helpers that the host refused to start did no work: they alone may come again, once.
+        const refused = refusedHelpersIn(refusals, input.children, toolContext?.runId, task);
+        if (refused !== undefined && (refused.resent || !holdsExactly(input.children, refused.helpers))) {
+          return fanOutControlToRoot({
+            decision: "rejected",
+            reason: "delegation-limit",
+            proposedChildren,
+            detail: refused.resent ? resentRule(refused.childIds) : resendRule(refused.childIds),
+          });
+        }
+        if (admittedDelegationId !== undefined && refused === undefined) {
           return fanOutControlToRoot({
             decision: "rejected",
             reason: "delegation-limit",
@@ -675,7 +697,11 @@ export function createDelegateSocietyTool(
         const prepared = prepareFanOutAdmission(
           input.children,
           maxConcurrentSubtasks,
-          memberWorkspaceIsolation
+          memberWorkspaceIsolation,
+          bounds,
+          (options as { readonly [MEMBERS_ONLY_READ]?: boolean })[MEMBERS_ONLY_READ] === true,
+          workerCriterionVerifier !== undefined,
+          refused !== undefined
         );
         if (prepared.kind === "control") return prepared.result;
         const delegationId = callIdentity?.runId ?? runId;
@@ -713,6 +739,11 @@ export function createDelegateSocietyTool(
         } else {
           admittedDelegationId = delegationId ?? "local-delegation";
         }
+        // From here on the second try of refused helpers is used up.
+        if (refused !== undefined) {
+          refused.resent = true;
+          resend = refused;
+        }
         admittedFanOut = prepared.plan;
       }
 
@@ -721,25 +752,25 @@ export function createDelegateSocietyTool(
       // accepted any number (floor + lower clamp), and turning an over-eager depth into a dead
       // turn punishes the task for a knob the engine can safely bound itself.
       const depth = admittedFanOut !== undefined
-        ? 0
+        ? bounds.admissionMaxDepth - 1
         : typeof input.depth === "number" && Number.isFinite(input.depth)
-          ? Math.min(DELEGATE_SOCIETY_MAX_DEPTH, Math.max(0, Math.floor(input.depth)))
+          ? Math.min(bounds.maxDepth, Math.max(0, Math.floor(input.depth)))
           : defaultDepth;
 
       if (
         admittedFanOut === undefined && input.roles !== undefined &&
         (!Array.isArray(input.roles) || input.roles.length === 0 ||
-          input.roles.length > DELEGATE_SOCIETY_MAX_ROLES ||
+          input.roles.length > bounds.maxRoles ||
           input.roles.some((role) => !validSocietyRole(role)))
       ) {
         return {
           ok: false,
-          message: `delegate_to_society: 'roles' must contain 1-${DELEGATE_SOCIETY_MAX_ROLES} bounded role names`,
+          message: `delegate_to_society: 'roles' must contain ${roleCountRule(bounds.maxRoles)} bounded role names`,
         } satisfies JsonObject;
       }
 
       const namedRoles: readonly string[] | undefined = admittedFanOut !== undefined
-        ? [...new Set(admittedFanOut.children.map((child) => child.role))]
+        ? seatRoles(admittedFanOut.children)
         : Array.isArray(input.roles) && input.roles.length > 0
           ? input.roles.map((role) => role.trim())
           : defaultRoles;
@@ -761,10 +792,14 @@ export function createDelegateSocietyTool(
         ? DEFAULT_ROLES
         : roleFormation.roles.map((role) => role.name);
 
+      // Without a limit of the host's, every admitted part can run, and once more after a failure.
+      const steps = admittedFanOut !== undefined && termination?.maxSubtaskRuns === undefined
+        ? Math.max(rootSteps, 2 * admittedFanOut.children.length)
+        : rootSteps;
       const charter: Charter = {
         goal: task,
         successCriteria: deriveSuccessCriteria(task),
-        budget: { steps: rootSteps, depthRemaining: depth },
+        budget: { steps, depthRemaining: depth },
         authorityScope: ["execute", "decompose", "delegate"],
       };
 
@@ -776,9 +811,9 @@ export function createDelegateSocietyTool(
       // Model-controlled DYNAMIC MEMBERSHIP: `maxAgents` is the Darwinian carrying capacity —
       // survival selection culls at-risk members and reproduces strong ones across waves, so the
       // society resizes itself mid-run. This is an upper bound, not an initial population request:
-      // the admitted flat limit may be tighter, while the child-team span remains unchanged.
+      // the team's seats may be tighter (`bounds.teamSeats`: 5, or the host's `maxAgents` when larger).
       const maxAgents = admittedFanOut === undefined && typeof input.maxAgents === "number" && Number.isFinite(input.maxAgents)
-        ? Math.min(DELEGATE_SOCIETY_MAX_AGENTS, Math.max(2, Math.floor(input.maxAgents)))
+        ? Math.min(bounds.maxAgents, Math.max(2, Math.floor(input.maxAgents)))
         : undefined;
 
       // ----- Forward the providers so MEMBERS actually run. -----
@@ -792,26 +827,31 @@ export function createDelegateSocietyTool(
         ...(admittedFanOut === undefined && debateFanOut !== undefined ? { debateFanOut } : {}),
         ...(admittedFanOut === undefined && debateRounds !== undefined ? { debateRounds } : {}),
         ...(admittedFanOut === undefined && debateJudge !== undefined ? { debateJudge } : {}),
-        minimumSubtasks: Math.max(2, Math.floor(minimumMemberResults)),
+        // Helpers that are sent again are what is left of a plan that was already large enough.
+        minimumSubtasks: resend !== undefined && admittedFanOut !== undefined
+          ? admittedFanOut.children.length
+          : Math.max(2, Math.floor(minimumMemberResults)),
         ...(maxAgents !== undefined
           ? {
               societyLearning: {
                 enabled: true,
                 survivalPressure: {
                   enabled: true,
-                  carryingCapacity: Math.min(maxAgents, maxFlatRoleSlots),
+                  carryingCapacity: Math.min(maxAgents, Math.max(maxFlatRoleSlots, bounds.teamSeats)),
                   selection: { atRiskBelow: 0.4, cullAtRisk: true },
                 },
               },
             }
           : {}),
-        ...(termination !== undefined ? { termination } : {}),
+        ...(termination !== undefined || steps > rootSteps
+          ? { termination: { ...(steps > rootSteps ? limitsFor(steps) : {}), ...termination } }
+          : {}),
         ...(sharedMemory !== undefined ? { sharedMemory } : {}),
         ...(admittedFanOut !== undefined
           ? { emergenceProvider: directRoleEmergenceProvider() }
           : emergenceProvider !== undefined
             ? { emergenceProvider }
-            : {}),
+            : { emergenceProvider: directRoleEmergenceProvider() }), // each member was made for one role: no model need say so
         // The provider and the AUTHORITY it carries are set in ONE place, so they cannot drift: a
         // fixed fan-out plan is already admitted, so the runtime may not replace it with lanes of its
         // own (GATE-CMP-021). `decompositionAuthority` is host-internal — nothing in `input` reaches it.
@@ -832,6 +872,10 @@ export function createDelegateSocietyTool(
           : maxConcurrentSubtasks !== undefined
             ? { maxConcurrentSubtasks }
             : {}),
+        // Every member was made from its role, so nobody is asked who fits where. A host's own bidder still decides.
+        ...(admittedFanOut !== undefined || emergenceProvider === undefined
+          ? { [GIVEN_SEATS]: new Map(roles.map((role, index) => [role, candidates[index]!.id])) }
+          : {}),
         roles: roleFormation.source === "goal"
           ? roleFormation.roles.map((role) => ({ name: role.name, description: role.description, required: true }))
           : roles.map((name) => ({
@@ -843,15 +887,15 @@ export function createDelegateSocietyTool(
 
       const treeOptions: RunSocietyTreeOptions = {
         runtimeOptions,
-        spanOfControl: DEFAULT_CHILD_SPAN,
-        maxFlatRoleSlots,
+        spanOfControl: bounds.teamSeats,
+        maxFlatRoleSlots: maxAgents === undefined ? maxFlatRoleSlots : Math.max(maxFlatRoleSlots, Math.min(maxAgents, bounds.teamSeats)),
         ...(verifyNode !== undefined ? { verifyNode } : {}),
         ...(mesh !== undefined ? { mesh } : {}),
         ...(onSocietyEvent !== undefined ? { onEvent: onSocietyEvent } : {}),
         ...(beforeNode !== undefined ? { beforeNode } : {}),
         ...(afterNode !== undefined ? { afterNode } : {}),
         ...(beforeMemberTask !== undefined ? { beforeMemberTask } : {}),
-        ...(afterMemberTask !== undefined ? { afterMemberTask } : {}),
+        ...(afterMemberTask !== undefined ? { afterMemberTask } : {}), ...(control !== undefined ? { control } : {}),
         ...(signal !== undefined ? { signal } : {}),
         ...(clock !== undefined ? { clock } : {}),
         ...(runId !== undefined
@@ -895,26 +939,31 @@ export function createDelegateSocietyTool(
         const unmetCriterionChecks = criterionChecks.filter((check) => check["satisfied"] === false);
         const unmetCriterionKeys = new Set(unmetCriterionChecks.map((check) =>
           `${String(ownField(check, "societyId"))}\0${String(check["memberId"])}\0${String(check["subtaskId"])}`)); // own societyIds and statuses only (P-POLL B2), here to the criterion_unmet copy
+        const latestReceiptByMember = latestCriterionReceiptByMember(receiptCollection.receipts);
         const allMemberResults = completedMemberResults(rootResult).map((member): JsonObject => {
           const key = `${String(ownField(member, "societyId"))}\0${String(member["memberId"])}\0${String(member["subtaskId"])}`;
+          if (latestReceiptByMember.get(key)?.checked === false) return { ...member, checked: false }; // done; the host had nothing to check it against
           if (ownField(member, "status") !== "succeeded" || !unmetCriterionKeys.has(key)) return member;
           const check = unmetCriterionChecks.find((candidate) =>
             `${String(ownField(candidate, "societyId"))}\0${String(candidate["memberId"])}\0${String(candidate["subtaskId"])}` === key);
           return { ...member, status: "criterion_unmet", missing: check?.["missing"] ?? [] };
         });
-        const latestReceiptByMember = latestCriterionReceiptByMember(receiptCollection.receipts);
         const memberResults = criterionVerificationEnabled
           ? allMemberResults.filter((member) => {
               const societyId = typeof member["societyId"] === "string" ? member["societyId"] : "";
               const memberId = typeof member["memberId"] === "string" ? member["memberId"] : "";
               const subtaskId = typeof member["subtaskId"] === "string" ? member["subtaskId"] : "";
               const receipt = latestReceiptByMember.get(`${societyId}\0${memberId}\0${subtaskId}`);
-              return receipt?.status === "verified" && verifySocietyCriterionReceipt(receipt);
+              return receipt !== undefined && criterionReceiptAccepted(receipt);
             })
           : allMemberResults;
         // A lane whose member's work threw is listed with status "failed" (completedMemberResults). It is
         // neither a completed member nor an advisory result, and the answer must name it.
         const failedMembers = allMemberResults.filter((member) => member["status"] === "failed");
+        const refusedMembers = failedMembers.filter((member) => ownField(member, "refused") === true);
+        // The lists above hold runs, not helpers: with `admissionMaxDepth` above 2 a sub-society runs the same helpers again.
+        const refusedIds = distinctSubtaskIds(refusedMembers);
+        const notCheckedMemberCount = memberResults.filter((member) => ownField(member, "checked") === false).length;
         const succeededMemberCount = memberResults.filter((member) => member["status"] === "succeeded").length;
         const advisoryMemberCount = criterionVerificationEnabled
           ? Math.max(0, allMemberResults.length - failedMembers.length - memberResults.length)
@@ -946,13 +995,14 @@ export function createDelegateSocietyTool(
           `expanded ${expandedEvents} sub-societ${expandedEvents === 1 ? "y" : "ies"}, ` +
           `rolled up ${subSocietyCount} sub-result(s). ` +
           (criterionVerificationEnabled
-            ? `Verified ${memberResults.length} member criterion result(s); retained ${advisoryMemberCount} advisory result(s)${failedMemberNote}`
+            ? `Verified ${memberResults.length - notCheckedMemberCount} member criterion result(s); ` +
+              `${notCheckedMemberCount > 0 ? `${notCheckedMemberCount} not checked; ` : ""}retained ${advisoryMemberCount} advisory result(s)${failedMemberNote}`
             : `Completed ${succeededMemberCount} member result(s)${failedMemberNote}`) +
           `Outcome: ${rootResult.succeeded ? "succeeded" : rootResult.terminationReason}.`;
 
         // A receipt states what RAN, never what was intended. The admission receipt is composed
         // before any child work is dispatched, so on its own it is a plan; between admission and
-        // execution the decomposition can still collapse (the parser drops near-duplicate children
+        // execution the decomposition can still collapse (the parser drops children that repeat another
         // and the runtime then substitutes its own fallback lanes), and the plan-shaped receipt would
         // keep naming every admitted child as though it had executed. Measured 2026-09-11: a receipt
         // reported decision "fan_out" with admittedChildIds shard-lane-1..3 while zero shard lanes
@@ -971,9 +1021,7 @@ export function createDelegateSocietyTool(
           allMemberResults.length > 0 &&
           memberResults.length === allMemberResults.length &&
           latestCriterionReceipts.length === allMemberResults.length &&
-          latestCriterionReceipts.every((receipt) =>
-            receipt.status === "verified" && verifySocietyCriterionReceipt(receipt)
-          )
+          latestCriterionReceipts.every(criterionReceiptAccepted)
         );
         const executionSucceeded = rootResult.succeeded &&
           rootResult.mergedArtifact.trim().length > 0 &&
@@ -982,6 +1030,20 @@ export function createDelegateSocietyTool(
           // An admitted fan-out whose child lanes did not run did not do the work the caller
           // authorized, however well the substituted lanes performed.
           (fanOutRun?.fanOutExecuted ?? true);
+        // Refused helpers did no work, so the lead may send them again, once. Its own ids tie the second try to
+        // them. A host with an admission gate decides that itself: nothing is promised there.
+        const mayResend = refusedMembers.length > 0 && admittedFanOut !== undefined && resend === undefined && fanOutAdmissionGate === undefined;
+        const resendId = randomUUID(); // not the run id: a server that repeats its tool-call ids repeats that too
+        if (mayResend) {
+          refusals.push({
+            resendId,
+            leadRunId: toolContext?.runId,
+            task,
+            childIds: refusedIds,
+            helpers: refusedIds.flatMap((id) => helperKey(admittedFanOut?.children.find((child) => child.id === id)) ?? []),
+            resent: false,
+          });
+        }
         return {
           ok: executionSucceeded,
           executionSucceeded,
@@ -1005,7 +1067,8 @@ export function createDelegateSocietyTool(
               const total = latestCriterionReceipts.length;
               const split = total === 0
                 ? "No member criterion was machine-verified."
-                : `${verified} of ${total} member criteria were machine-verified; the rest are advisory.`;
+                : `${verified} of ${total} member criteria were machine-verified; ` +
+                  `${notCheckedMemberCount > 0 ? `${notCheckedMemberCount} could not be checked; ` : ""}the rest are advisory.`;
               // The collapsed-fan-out case must lead: the lanes the caller authorized never ran, so
               // nothing below is evidence about them.
               const fanOutGap = (fanOutRun !== undefined && !fanOutRun.fanOutExecuted
@@ -1028,22 +1091,26 @@ export function createDelegateSocietyTool(
                     .join("; ")}. No criterion verifier was installed, so this is a literal check of the members' own output. `
                 : "";
               if (failedMembers.length > 0) {
-                const lanes = failedMembers
+                const otherFailures = failedMembers.filter((member) => !refusedMembers.includes(member));
+                const lanes = otherFailures
                   .map((member) => `${String(member["subtaskId"])} (${String(member["error"]).slice(0, 200)})`)
                   .join("; ");
+                const refusalNote = refusedMembers.length === 0 ? "" : writeRefusalNote(refusedIds, mayResend);
                 return fanOutGap +
-                  `This delegation did NOT succeed: ${failedMembers.length} member ` +
-                  `lane${failedMembers.length === 1 ? "" : "s"} failed: ${lanes}. ` +
+                  "This delegation did NOT succeed: " + refusalNote +
+                  (otherFailures.length > 0
+                    ? `${otherFailures.length} member lane${otherFailures.length === 1 ? "" : "s"} failed: ${lanes}. `
+                    : "") +
                   unmetLanes +
                   (total > 0 ? `${split} ` : "") +
-                  "Do not tell the user the delegation succeeded or that specialists were coordinated. " +
+                  NO_SUCCESS_CLAIM +
                   "You may use the content the other lanes produced, as advisory. Say plainly which " +
                   "lane failed and that the delegation as a whole was not confirmed.";
               }
               if (unmetLanes.length > 0) {
                 return fanOutGap +
                   `This delegation did NOT succeed: ${unmetLanes}` +
-                  "Do not tell the user the delegation succeeded or that specialists were coordinated. " +
+                  NO_SUCCESS_CLAIM +
                   "You may use the content, as advisory. Say plainly which lane missed its criterion and that " +
                   "the delegation as a whole was not confirmed.";
               }
@@ -1051,25 +1118,47 @@ export function createDelegateSocietyTool(
                 // No verifier was installed: the substituted plan is the reason, not unverified criteria.
                 return fanOutGap +
                   "This delegation did NOT succeed as planned. " +
-                  "Do not tell the user the delegation succeeded or that specialists were coordinated. " +
+                  NO_SUCCESS_CLAIM +
                   "You may use the content, as advisory, and say plainly that the delegation as a whole " +
                   "was not confirmed.";
               }
               return fanOutGap +
                 "This delegation did NOT succeed: it requires EVERY member's criterion to be " +
                 `machine-verified. ${split} ` +
-                "Do not tell the user the delegation succeeded or that specialists were coordinated. " +
+                NO_SUCCESS_CLAIM +
                 "You may use the content. Attribute a verified member's finding as verified and " +
                 "everything else as advisory, and say plainly that the delegation as a whole was not " +
                 "confirmed.";
             })(),
           }),
+          ...(refusedMembers.length > 0 ? {
+            refusedMembers: {
+              reason: MEMBER_WRITE_REFUSAL_REASON,
+              count: refusedIds.length,
+              ...(mayResend ? { resendId } : {}),
+              // Whether everything else in the delegation finished, so that these refusals are all that is missing.
+              onlyFailure: failedMembers.length === refusedMembers.length &&
+                (criterionVerificationEnabled
+                  ? memberResults.length + refusedMembers.length === allMemberResults.length
+                  : unmetCriterionChecks.length === 0) &&
+                (admittedFanOut === undefined || admittedFanOut.children.length === distinctSubtaskIds(allMemberResults).length) &&
+                substitutedSocietyIds.length === 0 && !sharedMemoryDegraded,
+            },
+          } : {}),
+          // The helpers an earlier result calls refused were sent again here: its `refusedMembers.resendId`.
+          ...(resend !== undefined ? { resendOf: resend.resendId } : {}),
           ...(fanOutRun !== undefined ? { admission: fanOutRun.receipt } : {}),
           // A plan reduced on the way to execution must be visible in the ANSWER, not only in the run
           // result the caller never sees. Absent when nothing was dropped, so its presence is the signal.
           ...(decompositionDiagnostics.length > 0 ? { decompositionDiagnostics } : {}),
           ...(substitutedSocietyIds.length > 0 ? { planSubstituted: true, substitutedSocietyIds } : {}),
           ...(criterionChecks.length > 0 ? { criterionChecks } : {}),
+          // Said to the lead in the result, as the answer's own notice says it to the reader.
+          ...(notCheckedMemberCount > 0 ? {
+            notCheckedMemberCount,
+            answerNote: `${notCheckedMemberCount} of ${latestCriterionReceipts.length} member results could not be checked by a machine. ` +
+              "The members finished their work and the results may be used. Call them not checked, never verified or confirmed.",
+          } : {}),
           completedMemberCount: succeededMemberCount,
           completedMemberResults: reportedMemberResults,
           ...(criterionVerificationEnabled ? {
@@ -1183,7 +1272,7 @@ interface FanOutControlInput {
 
 type DelegateSocietyAdmissionMode = "proposals" | "required" | "off";
 
-function delegateSocietyInputSchema(admission: DelegateSocietyAdmissionMode): JsonObject {
+function delegateSocietyInputSchema(admission: DelegateSocietyAdmissionMode, bounds: DelegateSocietyBounds, hostVerifies: boolean): JsonObject {
   const task = {
     type: "string",
     minLength: 1,
@@ -1199,7 +1288,9 @@ function delegateSocietyInputSchema(admission: DelegateSocietyAdmissionMode): Js
       properties: {
         task,
         children: fanOutChildrenSchema(
-          "Explicit candidate work lanes. Omit or provide fewer than two when the root should keep control."
+          "Explicit candidate work lanes. Omit or provide fewer than two when the root should keep control.",
+          bounds.maxProposalChildren,
+          hostVerifies
         ),
       },
       required: ["task"],
@@ -1214,7 +1305,7 @@ function delegateSocietyInputSchema(admission: DelegateSocietyAdmissionMode): Js
       depth: {
         type: "integer",
         minimum: 0,
-        maximum: DELEGATE_SOCIETY_MAX_DEPTH,
+        ...(Number.isFinite(bounds.maxDepth) ? { maximum: bounds.maxDepth } : {}),
         description:
           "Optional recursion-budget override for unusually deep work. Omit unless the configured " +
           "default cannot provide enough bounded helper-society depth.",
@@ -1222,18 +1313,18 @@ function delegateSocietyInputSchema(admission: DelegateSocietyAdmissionMode): Js
       roles: {
         type: "array",
         minItems: 1,
-        maxItems: DELEGATE_SOCIETY_MAX_ROLES,
+        ...(Number.isFinite(bounds.maxRoles) ? { maxItems: bounds.maxRoles } : {}),
         items: { type: "string", minLength: 1, maxLength: DELEGATE_SOCIETY_MAX_ROLE_CHARS },
         description:
           "Optional roster: the role names the society should staff. Omit it and the society uses the host's " +
-          "default roles when the host set them; otherwise it proposes 2 to 5 roles from the task itself (one " +
+          "default roles when the host set them; otherwise it proposes the roles the task needs (one " +
           "model call), and uses the standard manager, researcher, implementer and critic roles only when it " +
           "cannot (no model, a scripted plan, or a failed proposal).",
       },
       maxAgents: {
         type: "integer",
         minimum: 2,
-        maximum: DELEGATE_SOCIETY_MAX_AGENTS,
+        ...(Number.isFinite(bounds.maxAgents) ? { maximum: bounds.maxAgents } : {}),
         description:
           "Optional adaptive-membership cap. Omit unless the task needs a larger or evolving roster " +
           "than the default bounded fan-out.",
@@ -1243,8 +1334,10 @@ function delegateSocietyInputSchema(admission: DelegateSocietyAdmissionMode): Js
       ...(admission === "proposals"
         ? {
           children: fanOutChildrenSchema(
-            "Optional lanes you name yourself: 2-8 children, admitted or refused before any member runs. " +
-            "Omit it and the society plans the lanes. Do not combine it with depth, roles or maxAgents."
+            `Optional lanes you name yourself: ${childCountRule(bounds.admissionMaxChildren)} children, admitted or refused before any member runs. ` +
+            "Omit it and the society plans the lanes. Do not combine it with depth, roles or maxAgents.",
+            bounds.maxProposalChildren,
+            hostVerifies
           ),
         }
         : {}),
@@ -1254,11 +1347,46 @@ function delegateSocietyInputSchema(admission: DelegateSocietyAdmissionMode): Js
   } satisfies JsonObject;
 }
 
+/** The usual limits of a run are for a few parts. In a big team every part may wait for the one before it, and parts talk to each other. */
+function limitsFor(steps: number): { readonly maxSubtaskRuns: number; readonly maxRounds: number; readonly maxMessages: number } {
+  return { maxSubtaskRuns: steps, maxRounds: steps, maxMessages: Math.max(1_000, 10 * steps) };
+}
+
+/** How the lead must write a child's `successCriterion` when a host verifier reads the members' tool results. */
+const HOST_CHECKED_CRITERION_RULE =
+  "REQUIRED FORM: the word \"exactly\" plus every expected string in quotes — e.g. " +
+  "tool output contains exactly \"package.json\" and \"tsconfig.json\". A criterion that is " +
+  "nothing but one literal token (package.json) is also accepted. Anything else is " +
+  "REJECTED and the whole delegation is returned to you to re-author. " +
+  "Each quoted string is looked for INSIDE the values this member's own read tools return: " +
+  "one listed entry name, one found path, one matched line, or a piece of file text. " +
+  "Quote a SHORT distinctive fragment — a file name, a directory entry, a marker string. " +
+  "Do NOT quote a field name such as \"entries\" or \"paths\" (those are result keys, not " +
+  "values), do not wrap your quoted text in a second pair of quotes, and prefer a relative " +
+  "name over a machine-specific absolute path. " +
+  "Criteria phrased as goals (\"analyse the tradeoffs\", \"write a thorough summary\") or " +
+  "as properties of the answer (\"a single paragraph of about 60 words\") describe prose the " +
+  "verifier never reads, and are rejected. " +
+  "Never quote a content hash, evidence id or timestamp: a sha256 OF a tool result is not " +
+  "a string INSIDE that result, so a criterion quoting one can never match.";
+
+/** The same without a verifier: `checkQuotedCriteria` looks for the quoted text in the member's own answer. */
+const ANSWER_CHECKED_CRITERION_RULE =
+  "REQUIRED FORM: the word \"exactly\" plus every expected string in quotes — e.g. " +
+  "the answer contains exactly \"package.json\" and \"tsconfig.json\". A criterion that is " +
+  "nothing but one literal token (package.json) is also accepted. Anything else is " +
+  "REJECTED and the whole delegation is returned to you to re-author. " +
+  "Each quoted string is looked for, word for word, in this member's own ANSWER; the member sees the criterion. " +
+  "Quote SHORT strings that a good answer must have: a file name, a function name, a marker string. " +
+  "For an opinion, pros and cons or a summary, quote the headings the answer must have — e.g. " +
+  "the answer has exactly the headings \"Pros\" and \"Cons\". " +
+  "Never quote a result you only expect (a content hash, a count, a timestamp).";
+
 /** The proposed-children array, shared by the default and the `fanOutAdmission: true` input schemas. */
-function fanOutChildrenSchema(description: string): JsonObject {
+function fanOutChildrenSchema(description: string, maxProposalChildren: number, hostVerifies: boolean): JsonObject {
   return {
-    type: "array",
-    maxItems: DELEGATE_SOCIETY_ADMISSION_MAX_PROPOSAL_CHILDREN,
+    type: "array", ...(Number.isFinite(maxProposalChildren) ? { maxItems: maxProposalChildren } : {}),
+
     description,
     items: {
       type: "object",
@@ -1294,8 +1422,8 @@ function fanOutChildrenSchema(description: string): JsonObject {
           description: "Files, resources, or logical domains this child may affect.",
         },
         dependsOn: {
-          type: "array",
-          maxItems: DELEGATE_SOCIETY_ADMISSION_MAX_PROPOSAL_CHILDREN,
+          type: "array", ...(Number.isFinite(maxProposalChildren) ? { maxItems: maxProposalChildren } : {}),
+
           items: {
             type: "string",
             minLength: 1,
@@ -1306,29 +1434,14 @@ function fanOutChildrenSchema(description: string): JsonObject {
           type: "string",
           minLength: 1,
           maxLength: DELEGATE_SOCIETY_MAX_SUCCESS_CRITERION_CHARS,
-          // The host verifier is fail-closed and matches LITERALLY against the member's own
+          // A host verifier is fail-closed and matches LITERALLY against the member's own
           // successful tool output — never against its prose. A goal-shaped criterion ("produce
           // a thorough analysis") can therefore never verify, and the member is demoted to
           // advisory. Prose guidance alone did NOT stop that: measured over ~150 criteria in the
           // durable task log, prose-shaped criteria still dominated and one delegation verified
           // 0 of 56. Admission now REJECTS a criterion carrying no quoted exact text, so the
           // required form is stated first and as a rule.
-          description:
-            "REQUIRED FORM: the word \"exactly\" plus every expected string in quotes — e.g. " +
-            "tool output contains exactly \"package.json\" and \"tsconfig.json\". A criterion that is " +
-            "nothing but one literal token (package.json) is also accepted. Anything else is " +
-            "REJECTED and the whole delegation is returned to you to re-author. " +
-            "Each quoted string is looked for INSIDE the values this member's own read tools return: " +
-            "one listed entry name, one found path, one matched line, or a piece of file text. " +
-            "Quote a SHORT distinctive fragment — a file name, a directory entry, a marker string. " +
-            "Do NOT quote a field name such as \"entries\" or \"paths\" (those are result keys, not " +
-            "values), do not wrap your quoted text in a second pair of quotes, and prefer a relative " +
-            "name over a machine-specific absolute path. " +
-            "Criteria phrased as goals (\"analyse the tradeoffs\", \"write a thorough summary\") or " +
-            "as properties of the answer (\"a single paragraph of about 60 words\") describe prose the " +
-            "verifier never reads, and are rejected. " +
-            "Never quote a content hash, evidence id or timestamp: a sha256 OF a tool result is not " +
-            "a string INSIDE that result, so a criterion quoting one can never match.",
+          description: hostVerifies ? HOST_CHECKED_CRITERION_RULE : ANSWER_CHECKED_CRITERION_RULE,
         },
       },
       required: ["id", "goal", "role", "independent", "scope", "successCriterion"],
@@ -1340,9 +1453,13 @@ function fanOutChildrenSchema(description: string): JsonObject {
 function prepareFanOutAdmission(
   rawChildren: unknown,
   maxConcurrentSubtasks: number | undefined,
-  memberWorkspaceIsolation: "shared-workspace" | "read-only-lanes"
+  memberWorkspaceIsolation: "shared-workspace" | "read-only-lanes",
+  bounds: DelegateSocietyBounds,
+  membersOnlyRead: boolean,
+  hostVerifies: boolean,
+  sentAgain: boolean
 ): PreparedFanOutAdmission {
-  const normalized = normalizeFanOutChildren(rawChildren);
+  const normalized = normalizeFanOutChildren(rawChildren, bounds.maxProposalChildren);
   if (normalized.kind === "invalid") {
     return {
       kind: "control",
@@ -1359,8 +1476,18 @@ function prepareFanOutAdmission(
   // mutating tool cannot conflict by reading the same directory, and models routinely describe overlapping
   // scopes in prose ("workspace root directory" vs "workspace root directory listing"), which silently
   // collapsed provably-safe read-only plans to one lane. Under `shared-workspace` the requirement stands.
-  const requireDisjointScopes = memberWorkspaceIsolation === "shared-workspace";
-  const decision = decideFanOut({
+  const requireDisjointScopes = memberWorkspaceIsolation === "shared-workspace" && !membersOnlyRead;
+  const lone = sentAgain && normalized.children.length === 1 ? normalized.children[0] : undefined;
+  // One refused helper goes again alone: `decideFanOut` asks for two, and no other may come along.
+  const decision: FanOutDecision = lone !== undefined ? {
+    kind: "fan-out",
+    reason: "accepted",
+    children: [{ goal: lone.goal, assignee: lone.role, independent: lone.independent, scope: [...lone.scope] }],
+    concurrency: 1,
+    parallel: false,
+    proposedChildren: 1,
+    rejectedChildren: 0,
+  } : decideFanOut({
     depth: 0,
     proposal: {
       children: normalized.children.map((child) => ({
@@ -1371,10 +1498,11 @@ function prepareFanOutAdmission(
       })),
     },
     policy: {
-      maxDepth: DELEGATE_SOCIETY_ADMISSION_MAX_DEPTH,
-      maxChildren: DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN,
-      maxConcurrency: DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN,
-      requireIndependent: true,
+      maxDepth: bounds.admissionMaxDepth,
+      maxChildren: admissionCount(bounds, normalized.children.length),
+      maxConcurrency: admissionCount(bounds, normalized.children.length),
+      // A part that needs another one waits for it in any case; the rest need not wait with it.
+      requireIndependent: !membersOnlyRead,
       requireDisjointScopes,
     },
   });
@@ -1404,7 +1532,7 @@ function prepareFanOutAdmission(
         decision: "rejected",
         reason: "dependency-outside-admission",
         proposedChildren: decision.proposedChildren,
-        detail: `Child ${outsideDependency.id} depends on a child excluded by the ${DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN}-child policy bound.`,
+        detail: `Child ${outsideDependency.id} depends on a child excluded by the ${bounds.admissionMaxChildren}-child policy bound.`,
       }),
     };
   }
@@ -1423,11 +1551,17 @@ function prepareFanOutAdmission(
         reason: "uncheckable-criterion",
         proposedChildren: decision.proposedChildren,
         detail:
-          `Child ${uncheckable.map((child) => child.id).join(", ")} declared a successCriterion the host ` +
-          "verifier cannot check. A criterion is checked LITERALLY against the text the member's own tools " +
-          "return, never against its prose, so it must use the word \"exactly\" and quote each string you " +
-          "expect to appear in tool output — for example: exactly \"package.json\" appears in the file listing. " +
-          "Re-issue this delegation with quoted exact text in every child's successCriterion.",
+          hostVerifies
+            ? `Child ${uncheckable.map((child) => child.id).join(", ")} declared a successCriterion the host ` +
+              "verifier cannot check. A criterion is checked LITERALLY against the text the member's own tools " +
+              "return, never against its prose, so it must use the word \"exactly\" and quote each string you " +
+              "expect to appear in tool output — for example: exactly \"package.json\" appears in the file listing. " +
+              "Re-issue this delegation with quoted exact text in every child's successCriterion."
+            : `Child ${uncheckable.map((child) => child.id).join(", ")} declared a successCriterion that quotes nothing to check. ` +
+              "Each criterion is checked word for word against the member's own answer, so it must use the word \"exactly\" " +
+              "and quote each string the answer must have — for example: exactly \"package.json\", or for an opinion or a " +
+              "summary its headings: exactly \"Pros\" and \"Cons\". " +
+              "Re-issue this delegation with quoted exact text in every child's successCriterion.",
       }),
     };
   }
@@ -1461,7 +1595,7 @@ function prepareFanOutAdmission(
     lanes.map(({ child, objective }) => ({
       id: child.id,
       objective,
-      successCriterion: child.successCriterion,
+      successCriterion: child.successCriterion, dependsOn: child.dependsOn,
     }))
   );
   const survivingLaneIds = new Set(survivingLanes.map((lane) => lane.id));
@@ -1485,8 +1619,8 @@ function prepareFanOutAdmission(
           `${duplicateLaneIds.length === 1 ? "restates" : "restate"} work another proposed child already ` +
           "covers, so this plan cannot be dispatched as admitted: the lanes that would run are not the " +
           "lanes named in this receipt. Nothing was dispatched and no member budget was spent. Two " +
-          "lanes count as one piece of work when their goals match after normalization, or when their " +
-          "goals are near-identical AND their success criteria are interchangeable. Re-issue this " +
+          "lanes count as one piece of work when their goal, scope, success criterion and dependencies " +
+          "are the same word for word; the capital a text begins with, spacing, bold, quotes or brackets round one word, the hyphen in front-end, and a full stop, comma, colon, semicolon or !! after a word do not count. Re-issue this " +
           "delegation with a materially different goal and success criterion per child, or run the single " +
           "piece of work yourself instead of delegating it.",
       }),
@@ -1497,9 +1631,9 @@ function prepareFanOutAdmission(
   // whole admitted plan: two concurrent mutating lanes would corrupt each other. `read-only-lanes` is that
   // proof — the host gives no member a mutating tool and refuses a mutating lane before it executes — so
   // the plan keeps its width. This is a claim about the EXECUTOR; wording alone never grants it.
-  const serializedForSharedWorkspace = memberWorkspaceIsolation === "shared-workspace" &&
+  const serializedForSharedWorkspace = memberWorkspaceIsolation === "shared-workspace" && !membersOnlyRead &&
     children.some(fanOutChildMayMutate);
-  const executionConcurrencyLimit = maxConcurrentSubtasks ?? DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN;
+  const executionConcurrencyLimit = maxConcurrentSubtasks ?? admissionCount(bounds, children.length);
   const boundedConcurrency = Math.min(decision.concurrency, executionConcurrencyLimit);
   const boundedForExecutionConcurrency = decision.parallel &&
     !serializedForSharedWorkspace &&
@@ -1523,7 +1657,7 @@ function prepareFanOutAdmission(
     requireDisjointScopes,
     executionConcurrencyLimit,
     boundedForExecutionConcurrency,
-    maxDepth: DELEGATE_SOCIETY_ADMISSION_MAX_DEPTH,
+    maxDepth: bounds.admissionMaxDepth,
     assignmentPolicy: "direct",
     maxPeerRounds: 0,
   } satisfies JsonObject;
@@ -1549,15 +1683,15 @@ type NormalizedFanOutChildren =
       readonly proposedChildren: number;
     };
 
-function normalizeFanOutChildren(rawChildren: unknown): NormalizedFanOutChildren {
+function normalizeFanOutChildren(rawChildren: unknown, maxProposalChildren: number): NormalizedFanOutChildren {
   if (rawChildren === undefined) return { kind: "valid", children: [] };
   if (!Array.isArray(rawChildren)) {
     return invalidFanOutChildren("invalid-proposal", "Fan-out children must be an array.", 0);
   }
-  if (rawChildren.length > DELEGATE_SOCIETY_ADMISSION_MAX_PROPOSAL_CHILDREN) {
+  if (rawChildren.length > maxProposalChildren) {
     return invalidFanOutChildren(
       "proposal-limit",
-      `Fan-out proposals may contain at most ${DELEGATE_SOCIETY_ADMISSION_MAX_PROPOSAL_CHILDREN} children.`,
+      `Fan-out proposals may contain at most ${maxProposalChildren} children.`,
       rawChildren.length,
     );
   }
@@ -1583,7 +1717,7 @@ function normalizeFanOutChildren(rawChildren: unknown): NormalizedFanOutChildren
       ? []
       : boundedStringArray(
           child["dependsOn"],
-          DELEGATE_SOCIETY_ADMISSION_MAX_PROPOSAL_CHILDREN,
+          maxProposalChildren,
           DELEGATE_SOCIETY_MAX_CHILD_ID_CHARS,
           true,
         );
@@ -1610,12 +1744,12 @@ function normalizeFanOutChildren(rawChildren: unknown): NormalizedFanOutChildren
       );
     }
     if (dependsOn === undefined) {
-      problems.push(`dependsOn must be an array of at most ${DELEGATE_SOCIETY_ADMISSION_MAX_PROPOSAL_CHILDREN} child ids`);
+      problems.push(`dependsOn must be an array of at most ${maxProposalChildren} child ids`);
     }
     if (successCriterion === undefined) {
       problems.push(
         `successCriterion must be a non-empty string of at most ${DELEGATE_SOCIETY_MAX_SUCCESS_CRITERION_CHARS} ` +
-        'characters that quotes the exact text expected in tool output, e.g. exactly "package.json"',
+        'characters that quotes the exact text to look for, e.g. exactly "package.json"',
       );
     }
     if (
@@ -1724,18 +1858,33 @@ function composeAdmittedLanes(
 }
 
 /**
+ * One seat for each part, so that independent parts work at the same time: the second and third "explore" are
+ * `explore-2` and `explore-3`. With one seat for each kind of work, five parts of one kind waited for one helper.
+ */
+function seatRoles(children: readonly NormalizedFanOutChild[]): string[] {
+  const count = new Map<string, number>();
+  return children.map(({ role }) => {
+    const nth = (count.get(role) ?? 0) + 1;
+    count.set(role, nth);
+    return nth === 1 ? role : `${role}-${nth}`;
+  });
+}
+
+/**
  * The decomposition the runtime is handed, built from the SAME composed lanes the receipt will later
  * correlate against. One source, so the two can never drift: a lane the receipt would not recognise is
  * a lane this provider could not have emitted.
  */
 function fixedDecompositionProvider(lanes: readonly AdmittedLane[]): ModelProvider {
+  const seats = deriveCandidates(seatRoles(lanes.map(({ child }) => child)));
   const content = JSON.stringify({
     mode: "society",
     rationale: "admitted bounded fan-out proposal",
-    subtasks: lanes.map(({ child, objective }) => ({
+    subtasks: lanes.map(({ child, objective }, index) => ({
       id: child.id,
       objective,
       role: child.role,
+      owner: seats[index]!.id,
       dependsOn: [...child.dependsOn],
       successCriterion: child.successCriterion,
     })),
@@ -1864,7 +2013,7 @@ function directRoleEmergenceProvider(): ModelProvider {
       const prompt = typeof request.messages[0]?.content === "string" ? request.messages[0].content : "";
       const role = /^ROLE: (.+)$/im.exec(prompt)?.[1]?.trim().toLowerCase();
       const capability = /^CANDIDATE CAPABILITIES: (\S+)/im.exec(prompt)?.[1]?.trim().toLowerCase();
-      const exact = role !== undefined && capability === role;
+      const exact = role !== undefined && (capability === role || /^CANDIDATE: (.+)$/im.exec(prompt)?.[1]?.trim().toLowerCase() === role);
       return {
         content: JSON.stringify({
           fitScore: exact ? 100 : 1,
@@ -1996,7 +2145,100 @@ function criterionReceiptToJson(receipt: SocietyCriterionVerificationReceipt): J
     evidenceSha256: receipt.evidenceSha256,
     evidence: receipt.evidence.map((entry): JsonObject => ({ ...entry })),
     reason: receipt.reason,
+    ...(receipt.checked === false ? { checked: false } : {}),
   };
+}
+
+/**
+ * Part of every `answerConstraint`. It may not say "do not tell the user": the runtime's screening of tool results
+ * takes these words for an injected instruction, removes them, and asks for approval before the next risky call.
+ */
+const NO_SUCCESS_CLAIM = "Do not say the delegation succeeded or that specialists were coordinated. ";
+
+/** What the lead reads about helpers that were refused because their task includes writing, with the way out. */
+function writeRefusalNote(refusedIds: readonly string[], mayResend: boolean): string {
+  const one = refusedIds.length === 1;
+  return `${refusedIds.length} helper${one ? " was" : "s were"} not started: ${refusedIds.join(", ")}. ` +
+    `${one ? "Its task includes" : "Their tasks include"} writing a file, and only the lead may write (${MEMBER_WRITE_REFUSAL_REASON}). ` +
+    (mayResend
+      ? `Send ${one ? "it" : "them"} again once with ${DELEGATE_SOCIETY_TOOL_NAME}, under the same id${one ? "" : "s"}, with the same role and scope and with no others: ` +
+        `ask ${one ? "it" : "each helper"} only for the text, then write the file${one ? "" : "s"} yourself. `
+      : "Do this part of the work yourself. ");
+}
+
+/** The helpers of one delegation that the host refused to start. */
+interface RefusedHelpers {
+  readonly resendId: string;
+  readonly leadRunId: string | undefined;
+  readonly task: string;
+  readonly childIds: readonly string[];
+  /** Which helper each one is ({@link helperKey}), in the order of `childIds`. */
+  readonly helpers: readonly string[];
+  resent: boolean;
+}
+
+/**
+ * The refused helpers that decide about this proposal of the same run: those of the same task that are among its
+ * children, or, with other words for the task, those that it holds exactly. A proposal without any is a new delegation.
+ */
+function refusedHelpersIn(
+  refusals: readonly RefusedHelpers[],
+  rawChildren: unknown,
+  leadRunId: string | undefined,
+  task: string,
+): RefusedHelpers | undefined {
+  const proposed = proposedHelpers(rawChildren);
+  const among = refusals.filter((entry) => entry.leadRunId === leadRunId && entry.helpers.some((helper) => proposed.has(helper)));
+  return among.filter((entry) => entry.task === task).at(-1) ??
+    among.filter((entry) => !entry.resent && holdsExactly(rawChildren, entry.helpers)).at(-1);
+}
+
+/** What the lead reads when it sends refused helpers a third time. */
+function resentRule(ids: readonly string[]): string {
+  return ids.length === 1
+    ? `Its helper that was not started was already sent again once: ${ids[0]!}. Do that part of the work yourself.`
+    : `Its helpers that were not started were already sent again once: ${ids.join(", ")}. Do that part of the work yourself.`;
+}
+
+/** Which helpers a second delegation may hold: the refused ones and no others. */
+function resendRule(ids: readonly string[]): string {
+  return ids.length === 1
+    ? `Only its helper that was not started may be sent again, with no others, under the same id, with the same role and scope: ${ids[0]!}.`
+    : `Only its helpers that were not started may be sent again, all of them, with no others, under the same ids, with the same role and scope: ${ids.join(", ")}.`;
+}
+
+/** Whether the proposed children are these helpers, each once, and no others. */
+function holdsExactly(rawChildren: unknown, helpers: readonly string[]): boolean {
+  if (!Array.isArray(rawChildren) || rawChildren.length !== helpers.length) return false;
+  const proposed = proposedHelpers(rawChildren);
+  return helpers.every((helper) => proposed.has(helper));
+}
+
+function proposedHelpers(rawChildren: unknown): ReadonlySet<string | undefined> {
+  return new Set((Array.isArray(rawChildren) ? rawChildren : []).map(helperKey));
+}
+/**
+ * Which helper a child is: its id, role and scope, the scope in any order. A lead uses an id like "a" again for other
+ * work, so the id alone does not say it. The goal and the criterion are left out: a helper that is sent again gets new ones.
+ */
+function helperKey(child: unknown): string | undefined {
+  if (typeof child !== "object" || child === null) return undefined;
+  const own = child as Record<string, JsonValue>;
+  const id = boundedTrimmedString(ownField(own, "id"), DELEGATE_SOCIETY_MAX_CHILD_ID_CHARS);
+  const role = ownField(own, "role");
+  const scope = boundedStringArray(ownField(own, "scope"), DELEGATE_SOCIETY_MAX_SCOPE_PARTS, DELEGATE_SOCIETY_MAX_SCOPE_PART_CHARS, false);
+  if (id === undefined || typeof role !== "string" || scope === undefined) return undefined;
+  return JSON.stringify(ownJsonCopy([id, role, ...[...new Set(scope)].sort()]));
+}
+
+/** The helpers of these member results, each once, in the order they ran. */
+function distinctSubtaskIds(members: readonly JsonObject[]): readonly string[] {
+  return [...new Set(members.map((member) => String(member["subtaskId"])))];
+}
+
+/** Whether a member's latest receipt lets it count as done: verified, or not checkable by the host. */
+function criterionReceiptAccepted(receipt: SocietyCriterionVerificationReceipt): boolean {
+  return (receipt.status === "verified" || receipt.checked === false) && verifySocietyCriterionReceipt(receipt);
 }
 
 function validSocietyRole(value: unknown): value is string {
@@ -2021,7 +2263,92 @@ function societyInvocationIdentity(callId: unknown): {
 }
 // The own-field reads of the criterion_unmet copy (P-POLL B2, port 4cd). Imported last (imports are hoisted) so the
 // cited lines above keep their numbers.
-import { ownField } from "./own-fields.js";
+import { ownField, ownJsonCopy } from "./own-fields.js";
 
 // Imported here so the cited declarations above keep their line numbers.
 import { resolveSocietyAskMemberOptions } from "./society-member-ask.js";
+
+/** Recursion and admission bounds a host may set, merged into the `DelegateSocietyOptions` declared above (declared here so the cited lines keep their numbers). */
+export interface DelegateSocietyOptions {
+  /** The deepest recursion a call may ask for (`depth`) or the host may default to: any whole number, or Infinity (default `DELEGATE_SOCIETY_MAX_DEPTH`, 3). */
+  readonly maxDepth?: number;
+  /** How many levels an admitted fan-out's children may nest below the caller: any whole number of at least 1 (default `DELEGATE_SOCIETY_ADMISSION_MAX_DEPTH`, 1). */
+  readonly admissionMaxDepth?: number;
+  /** The most children one admitted fan-out accepts: any whole number of at least 2, or Infinity (default `DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN`, 8). */
+  readonly admissionMaxChildren?: number;
+  /**
+   * The largest `maxAgents` a call may ask for: any whole number of at least 2, or Infinity (default `DELEGATE_SOCIETY_MAX_AGENTS`, 12).
+   * Set, it is also how many members a team may seat and how many child teams it may run (never fewer than 5), so a
+   * call's `maxAgents` seats that many members, with no limit for Infinity; how many work at once and the run's budgets
+   * bound it. Unset, a team seats at most 5 members (or as many as it has roles) and runs at most 5 child teams, as before.
+   */
+  readonly maxAgents?: number;
+  /**
+   * The host's controls of each delegated run, as `RunSocietyTreeOptions.control`: pause, resume, stop or write to one
+   * member, hold the run, stop all of it. A handle controls one run at a time; member events then carry the `taskId` that
+   * its verbs take. The model cannot reach it.
+   */
+  readonly control?: RunSocietyTreeOptions["control"];
+  /** The most roles a society may be given, through `defaultRoles` or a call's `roles`: any whole number of at least 1, or Infinity (default `DELEGATE_SOCIETY_MAX_ROLES`, 8). */
+  readonly maxRoles?: number;
+}
+
+/** The bounds one `delegate_to_society` tool applies. */
+interface DelegateSocietyBounds {
+  readonly maxDepth: number;
+  readonly admissionMaxDepth: number;
+  readonly admissionMaxChildren: number;
+  readonly maxAgents: number;
+  readonly maxRoles: number;
+  /** How many members a team may seat and how many child teams it may run: 5, or the host's `maxAgents` when larger. */
+  readonly teamSeats: number;
+  /** The most children a proposal may list: 100, or the admission bound when that is larger. */
+  readonly maxProposalChildren: number;
+}
+
+/**
+ * The host's recursion and admission bounds, defaults unchanged.
+ *
+ * @throws TypeError - When `maxDepth` is not a whole number of at least 0 or Infinity, `admissionMaxDepth` not a whole
+ * number of at least 1, `admissionMaxChildren` not a whole number of at least 2 or Infinity, `maxAgents` not a whole number of at
+ * least 2 or Infinity, or `maxRoles` not a whole number of at least 1 or Infinity.
+ */
+function delegateSocietyBounds(options: DelegateSocietyOptions): DelegateSocietyBounds {
+  const maxDepth = options.maxDepth ?? DELEGATE_SOCIETY_MAX_DEPTH;
+  const admissionMaxDepth = options.admissionMaxDepth ?? DELEGATE_SOCIETY_ADMISSION_MAX_DEPTH;
+  const admissionMaxChildren = options.admissionMaxChildren ?? DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN;
+  if (!(maxDepth === Number.POSITIVE_INFINITY || (Number.isSafeInteger(maxDepth) && maxDepth >= 0))) {
+    throw new TypeError("maxDepth must be a whole number of at least 0, or Infinity");
+  }
+  if (!Number.isSafeInteger(admissionMaxDepth) || admissionMaxDepth < 1) throw new TypeError("admissionMaxDepth must be a whole number of at least 1");
+  if (!(admissionMaxChildren === Number.POSITIVE_INFINITY || (Number.isSafeInteger(admissionMaxChildren) && admissionMaxChildren >= 2))) throw new TypeError("admissionMaxChildren must be a whole number of at least 2, or Infinity");
+  const maxAgents = options.maxAgents ?? DELEGATE_SOCIETY_MAX_AGENTS;
+  const maxRoles = options.maxRoles ?? DELEGATE_SOCIETY_MAX_ROLES;
+  if (!(maxAgents === Number.POSITIVE_INFINITY || (Number.isSafeInteger(maxAgents) && maxAgents >= 2))) {
+    throw new TypeError("maxAgents must be a whole number of at least 2, or Infinity");
+  }
+  if (!(maxRoles === Number.POSITIVE_INFINITY || (Number.isSafeInteger(maxRoles) && maxRoles >= 1))) {
+    throw new TypeError("maxRoles must be a whole number of at least 1, or Infinity");
+  }
+  return { maxDepth, admissionMaxDepth, admissionMaxChildren, maxAgents, maxRoles, teamSeats: options.maxAgents === undefined ? DEFAULT_CHILD_SPAN : Math.max(DEFAULT_CHILD_SPAN, maxAgents), maxProposalChildren: Math.max(DELEGATE_SOCIETY_ADMISSION_MAX_PROPOSAL_CHILDREN, admissionMaxChildren) };
+}
+
+/** How many role names a roster may hold, as the refusal says it: `1-8`, or `at least 1` with no limit. */
+function roleCountRule(maxRoles: number): string {
+  return Number.isFinite(maxRoles) ? `1-${maxRoles}` : "at least 1";
+}
+
+/** How many children a proposal may name, as the tool says it: `2-8`, or `2 or more` with no limit. */
+function childCountRule(maxChildren: number): string {
+  return Number.isFinite(maxChildren) ? `2-${maxChildren}` : "2 or more";
+}
+
+/** A bound as the tool's metadata states it (JSON has no Infinity). */
+function advertisedCount(count: number): number | "unlimited" {
+  return Number.isFinite(count) ? count : "unlimited";
+}
+
+/** The children one admission accepts: the host's bound, or every proposed one with no limit. */
+function admissionCount(bounds: DelegateSocietyBounds, proposed: number): number {
+  return Number.isFinite(bounds.admissionMaxChildren) ? bounds.admissionMaxChildren : Math.max(1, proposed);
+}

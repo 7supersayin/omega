@@ -2,11 +2,11 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   COMMON_ENVELOPE_PROPERTIES,
   OSS_TELEMETRY_EVENT_ALLOWLIST,
@@ -18,6 +18,7 @@ import {
   scrubTelemetryString,
   setOssTelemetryEnabled
 } from "./index.js";
+import { linuxSocketCensusRefusal } from "../sandbox-linux-mount-confinement.js"; import { linuxClosedFolderRefusal, linuxLostStoreRefusal, LinuxPathUnsettledError } from "../sandbox-linux-hidden-folders.js";
 
 const FIXTURE_KEY = ["phc", "fixtureprojectkey0123456789abcdef"].join("_");
 const FAKE_OPENAI_KEY = ["sk", "proj", "fixture0123456789abcdef012345"].join("-");
@@ -81,7 +82,7 @@ afterEach(() => {
 });
 
 describe("@omega/core/oss-telemetry privacy, opt-out, and crash scrubbing", () => {
-  it("persists an anonymous random UUIDv4 installId under $OMEGA_HOME and respects toggle", () => {
+  it("persists a random UUIDv4 installId under $OMEGA_HOME and respects toggle", () => {
     const dir = makeConfigDir();
     // Reading status never writes to disk.
     const initial = readOssTelemetryStatus({ configDir: dir, env: {}, apiKey: FIXTURE_KEY, allowInTest: true });
@@ -99,7 +100,7 @@ describe("@omega/core/oss-telemetry privacy, opt-out, and crash scrubbing", () =
     expect(disabled.userEnabled).toBe(false);
     expect(disabled.source).toBe("config");
 
-    // Re-enabling preserves the same anonymous installId.
+    // Re-enabling preserves the same installId.
     const reenabled = setOssTelemetryEnabled(true, { configDir: dir, env: {}, apiKey: FIXTURE_KEY, allowInTest: true });
     expect(reenabled.enabled).toBe(true);
     const saved = JSON.parse(readFileSync(path.join(dir, "telemetry.json"), "utf8")) as { installId: string; telemetry: boolean };
@@ -144,6 +145,75 @@ describe("@omega/core/oss-telemetry privacy, opt-out, and crash scrubbing", () =
     } finally {
       await sink.close();
     }
+  });
+
+  it("one off in any settings file wins, and a file that cannot be read counts as off", async () => {
+    const loopback = await startLoopbackPostHog();
+    const project = makeConfigDir();
+    mkdirSync(path.join(project, ".omega"));
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    const OFF = '{"telemetry":false}';
+    const ON = '{"telemetry":true}';
+    const FOLDER = "a folder in place of the file";
+    // telemetry.json, config.json and the project's settings; undefined: no such file.
+    const cases: ReadonlyArray<readonly [boolean, string?, string?, string?]> = [
+      [true],
+      [true, ON, ON, ON],
+      [true, undefined, "{}", '{"chat":{"backend":"echo"}}'],
+      [false, ON, ON, OFF],
+      [false, ON, ON, '{"chat":{"telemetry":false}}'],
+      [false, ON, OFF, ON],
+      [false, ON, '{"chat":{"telemetry":false}}'],
+      [false, OFF, ON, ON],
+      [false, '{"enabled":false}'],
+      [false, '{"telemetry":"false"}'],
+      [false, '{"telemetry":fal'],
+      [false, ON, '{"telemetry":fal'],
+      [false, ON, ON, '{"telemetry":fal'],
+      [false, FOLDER],
+      [false, ON, FOLDER],
+      [false, ON, ON, FOLDER],
+      [false, ON, ON, "[]"]
+    ];
+    try {
+      for (const [on, state, user, own] of cases) {
+        const configDir = makeConfigDir();
+        const files = [path.join(configDir, "telemetry.json"), path.join(configDir, "config.json"), path.join(project, ".omega", "chat.config.json")];
+        [state, user, own].forEach((text, index) => {
+          if (text === FOLDER) mkdirSync(files[index]!);
+          else if (text !== undefined) writeFileSync(files[index]!, text);
+        });
+        const label = JSON.stringify([state, user, own]);
+        const before = readdirSync(configDir);
+        const options = { env: {}, configDir, apiKey: FIXTURE_KEY, host: loopback.url, allowInTest: true };
+        expect(readOssTelemetryStatus(options).enabled, label).toBe(on);
+        const client = createOssTelemetryClient({ ...options, surface: "sdk-ts" });
+        const sentBefore = loopback.requests.length;
+        expect(client.capture("sdk_initialized", { sdk_client: "client" }), label).toBe(on);
+        expect(client.captureException(new Error("stop")), label).toBe(on);
+        await client.shutdown();
+        expect(loopback.requests.length > sentBefore, label).toBe(on);
+        if (!on) expect(readdirSync(configDir), label).toEqual(before);
+        rmSync(files[2]!, { recursive: true, force: true });
+      }
+    } finally {
+      cwd.mockRestore();
+      await loopback.close();
+    }
+  });
+
+  it("keeps a state file that cannot be read, until the person chooses again", () => {
+    const configDir = makeConfigDir();
+    const file = path.join(configDir, "telemetry.json");
+    const options = { env: {}, configDir, apiKey: FIXTURE_KEY, allowInTest: true };
+    writeFileSync(file, '{"telemetry":fal');
+    getOrCreateOssInstallId(options);
+    expect(readFileSync(file, "utf8")).toBe('{"telemetry":fal');
+    expect(setOssTelemetryEnabled(true, options).enabled).toBe(true);
+    // The CLI's own switch in the same file follows the choice made in Studio.
+    writeFileSync(file, '{"telemetry":false,"enabled":false}');
+    expect(setOssTelemetryEnabled(true, options).enabled).toBe(true);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ telemetry: true, enabled: true });
   });
 
   it("STRICT ALLOW-LIST PRIVACY GATE: drops unknown events, strips non-allow-listed keys, and scrubs secrets/PII", async () => {
@@ -285,6 +355,27 @@ describe("@omega/core/oss-telemetry privacy, opt-out, and crash scrubbing", () =
     }
   });
 
+  it("leaves out the folder that a sandbox refusal names, whatever its name holds", () => {
+    for (const name of ["Acme Merger 2027/q3 plan", "Acme. Cause: plan", "文档", "café-projekt", "it's\nacme-client"]) {
+      for (const refusal of [linuxClosedFolderRefusal(`/srv/${name}`), linuxLostStoreRefusal(`/srv/${name}`), new LinuxPathUnsettledError(`/srv/${name}`, "EACCES").message]) {
+        const sent = JSON.stringify(buildScrubbedExceptionProperties(new Error(refusal), { surface: "sdk-ts" }));
+        expect(sent).toContain("message not sent");
+        for (const part of ["Acme", "Merger", "q3", "plan", "文档", "projekt", "acme-client", "Cause"]) expect(sent, name).not.toContain(part);
+      }
+    }
+  });
+
+  it("leaves out the directory that the sandbox's socket search names, whatever its name holds", () => {
+    const reason = "the directory cannot be listed by this user, and a command could still reach a socket in it";
+    for (const name of ["Acme Merger 2027/q3 plan", "文档", "café-projekt", "acme-client"]) {
+      const refusal = linuxSocketCensusRefusal([{ path: `/tmp/${name}`, reason }]);
+      expect(refusal).toContain(name);
+      const sent = JSON.stringify(buildScrubbedExceptionProperties(new Error(refusal), { surface: "sdk-ts" }));
+      expect(sent).toContain("message not sent");
+      for (const part of ["Acme", "Merger", "q3", "文档", "projekt", "acme-client", "Cause"]) expect(sent, name).not.toContain(part);
+    }
+  });
+
   it("never throws when offline/unreachable and caps shutdown flush at <= 500ms", async () => {
     const slowSink = await startLoopbackPostHog(2_500);
     try {
@@ -335,5 +426,5 @@ describe("@omega/core/oss-telemetry privacy, opt-out, and crash scrubbing", () =
       expect(result.status, scenario).not.toBe(0);
       expect(result.stderr, scenario).toContain("fixture-unhandled-rejection");
     }
-  });
+  }, 90_000); // four programs, one after the other, each with 20 seconds of its own
 });

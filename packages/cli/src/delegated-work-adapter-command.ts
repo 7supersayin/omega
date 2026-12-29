@@ -27,6 +27,7 @@ import {
   teeWithDefaultTraceEgress
 } from "@omega/core";
 import { withDelegatedWorkArtifactStore } from "./delegated-work-artifact-store.js";
+import { readStdinBounded } from "./stdin-input.js";
 import { redactingSubagentSessionStore, subagentRedactionSecrets, subagentSandboxFromArgs } from "./subagent-env-policy.js";
 import { refuseManifestCarryingLiteralSecrets } from "./adapter-manifest-secret-scan.js";
 
@@ -580,15 +581,11 @@ function uniqueCliStrings(values: readonly string[]): string[] {
 }
 
 async function readJsonFile(filePath: string): Promise<unknown> {
-  return JSON.parse(await readFile(filePath, "utf8")) as unknown;
+  return readJsonInput(filePath, "omega delegated-work");
 }
 
 async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  }
-  return Buffer.concat(chunks).toString("utf8");
+  return readStdinBounded(process.stdin);
 }
 
 function valueAfter(args: readonly string[], flag: string): string | undefined {
@@ -662,3 +659,6 @@ function stringArray(value: unknown): string[] {
 function writeJson(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { readJsonInput } from "./run-spec-file.js";

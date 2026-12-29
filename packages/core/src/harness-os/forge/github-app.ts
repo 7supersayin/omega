@@ -162,7 +162,7 @@ class GitHubAppProviderImpl implements GitHubAppProvider {
   constructor(options: GitHubAppProviderOptions) {
     this.credentials = options.credentials;
     this.connected = options.connectedRepos ?? [];
-    this.fetchImpl = options.fetch ?? fetch;
+    this.fetchImpl = sameHostFetch(options.fetch ?? fetch, { keyInBody: true });
     this.now = options.now ?? (() => Date.now());
     this.apiBaseUrl = (options.apiBaseUrl ?? "https://api.github.com").replace(/\/+$/, "");
     this.appJwtTtlSeconds = Math.min(options.appJwtTtlSeconds ?? 540, 600);
@@ -193,7 +193,7 @@ class GitHubAppProviderImpl implements GitHubAppProvider {
         repositories: [connected.repo],
         ...(connected.repositoryId !== undefined ? { repository_ids: [connected.repositoryId] } : {})
       };
-      const res = await this.fetchImpl(`${this.apiBaseUrl}/app/installations/${encodeURIComponent(connected.installationId)}/access_tokens`, {
+      const res = await this.fetchImpl(`${this.apiBaseUrl}/app/installations/${pathSegment(connected.installationId, "installationId")}/access_tokens`, {
         method: "POST",
         headers: {
           authorization: `Bearer ${jwt}`,
@@ -342,12 +342,12 @@ export function createGitHubPullRequestPort(
   provider: GitHubAppProvider,
   options: GitHubPullRequestPortOptions = {}
 ): GitHubPullRequestPort {
-  const fetchImpl = options.fetch ?? fetch;
+  const fetchImpl = sameHostFetch(options.fetch ?? fetch, { keyInBody: true });
   const apiBaseUrl = (options.apiBaseUrl ?? "https://api.github.com").replace(/\/+$/, "");
   return {
     openDraftPullRequest: async (input: OpenDraftPullRequestInput): Promise<OpenPullRequestResult> => {
       const target = resolveRepoTarget(input);
-      if (target === undefined) {
+      if (target === undefined || !isPathSegment(target.owner) || !isPathSegment(target.repo)) {
         return { ok: false, reason: "invalid_target" };
       }
       const minted = await provider.mintScopedToken(target);
@@ -440,3 +440,7 @@ export function parseGitHubRemote(remoteUrl: string): GitHubRepoTarget | undefin
   }
   return { owner: match[1], repo: match[2] };
 }
+
+// At the end so that no line above it moves (the docs cite this file by line number).
+import { isPathSegment, pathSegment } from "../../path-segment.js";
+import { sameHostFetch } from "../../same-host-fetch.js";

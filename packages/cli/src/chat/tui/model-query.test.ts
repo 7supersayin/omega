@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { modelsForVendor } from "./model-catalog.js";
 import { resolveTypedModelTarget } from "./model-query.js";
 import type { TuiModelOption } from "./types.js";
 
@@ -15,6 +16,17 @@ const CATALOG: Record<string, readonly string[]> = {
 const models = (option: TuiModelOption) => CATALOG[option.vendor] ?? [];
 
 describe("resolveTypedModelTarget", () => {
+  it.each(["gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.5"])(
+    "switches a ChatGPT sign-in to %s, which its list no longer offers",
+    (modelId) => {
+      const signIn = { vendor: "openai", label: "OpenAI", defaultModel: "gpt-6-luna", configured: true, via: "connect" } as const;
+      expect(modelsForVendor("openai", "gpt-6-luna", "oauth")).not.toContain(modelId);
+      expect(
+        resolveTypedModelTarget(modelId, [{ ...signIn, authMode: "oauth" }], undefined, "openai"),
+      ).toEqual({ kind: "switch", vendor: "openai", modelId });
+    },
+  );
+
   it("bare /model opens the picker", () => {
     expect(resolveTypedModelTarget(undefined, OPTIONS, models)).toEqual({ kind: "picker" });
     expect(resolveTypedModelTarget("   ", OPTIONS, models)).toEqual({ kind: "picker" });
@@ -39,6 +51,122 @@ describe("resolveTypedModelTarget", () => {
       .toEqual({ kind: "switch", vendor: "openrouter", modelId: "gpt-5.5-mini" });
   });
 
+  it("an id the OpenAI key and a ChatGPT sign-in both list goes to the key when nobody knows where the chat was", () => {
+    const rows: readonly TuiModelOption[] = [
+      { vendor: "openai", label: "OpenAI", defaultModel: "gpt-5.5", configured: true, via: "env" },
+      { vendor: "openai-chatgpt", label: "ChatGPT", defaultModel: "gpt-5.5", configured: true, via: "connect" },
+      { vendor: "google", label: "Google", defaultModel: "gemini-3-pro", configured: true, via: "env" },
+    ];
+    const vendor = (active: string, all = rows) => {
+      const target = resolveTypedModelTarget("gpt-5.5", all, () => [], active);
+      return target.kind === "switch" ? target.vendor : target.kind;
+    };
+    // A resumed chat may have been on the key, and the sign-in may be an old one: it is not taken unasked.
+    expect(vendor("google")).toBe("openai");
+    expect(vendor("openai")).toBe("openai");
+    expect(vendor("openai-chatgpt")).toBe("openai-chatgpt");
+    expect(vendor("google", rows.map((row) => ({ ...row, configured: row.vendor !== "openai" })))).toBe("openai-chatgpt");
+  });
+
+  it("an id alone goes back to the provider this chat used last, before any other that serves it", () => {
+    const rows: readonly TuiModelOption[] = [
+      { vendor: "openai", label: "OpenAI", defaultModel: "gpt-5.5", configured: true, via: "env" },
+      { vendor: "openai-chatgpt", label: "ChatGPT", defaultModel: "gpt-5.5", configured: true, via: "connect" },
+      { vendor: "anthropic", label: "Anthropic", defaultModel: "claude-opus-5-5", configured: true, via: "env" },
+      { vendor: "claude-code", label: "Claude Code", defaultModel: "claude-opus-5-5", configured: false, via: "local" },
+      { vendor: "github-copilot", label: "Copilot", defaultModel: "gpt-4o", configured: true, via: "connect" },
+      { vendor: "google", label: "Google", defaultModel: "gemini-3-pro", configured: true, via: "env" },
+    ];
+    const back = (typed: string, ...was: readonly (readonly [vendor: string, model: string])[]) => {
+      const used = [...was, ["google", "gemini-3-pro"] as const].map(([vendor, model]) => ({ vendor, model }));
+      const target = resolveTypedModelTarget(typed, rows, (row) => row.vendor === "openai" ? ["gpt-4.1"] : [], "google", undefined, used);
+      return target.kind === "switch" ? target.vendor : target.kind;
+    };
+    const key = ["openai", "gpt-5.5"] as const, account = ["openai-chatgpt", "gpt-5.5"] as const;
+    expect(back("gpt-5.5", key)).toBe("openai");
+    expect(back("gpt-5.5", account)).toBe("openai-chatgpt");
+    expect(back("gpt-5.5", account, key)).toBe("openai");
+    expect(back("gpt-5.5", key, account)).toBe("openai-chatgpt");
+    expect(back("gpt-5.5")).toBe("openai");
+    // A subscription does not turn into the paid key either: not for its own list, not for an id only this chat asked it for.
+    expect(back("claude-opus-5-5", ["claude-code", "claude-opus-5-5"])).toBe("claude-code");
+    expect(back("GPT-4.1", ["github-copilot", "gpt-4.1"])).toBe("github-copilot");
+    expect(back("gpt-4.1")).toBe("openai");
+  });
+
+  it("an id with a maker's name goes back to the provider this chat asked for exactly that id, not to the maker's paid key", () => {
+    const row = (vendor: string, defaultModel: string): TuiModelOption => ({ vendor, label: vendor, defaultModel, configured: true, via: "env" });
+    const rows = [row("openai", "gpt-5.5"), row("openai-chatgpt", "gpt-5.5"), row("anthropic", "claude-opus-5-5"), row("openrouter", "openai/gpt-4o-mini"), row("groq", "openai/gpt-oss-120b")];
+    const to = (typed: string, active: string, ...was: readonly (readonly [vendor: string, model: string])[]) => {
+      const used = [...was, [active, "asked-last"] as const].map(([vendor, model]) => ({ vendor, model }));
+      const target = resolveTypedModelTarget(typed, rows, () => [], active, undefined, used);
+      return target.kind === "switch" ? `${target.vendor} ${target.modelId}` : target.kind;
+    };
+    for (const asked of ["openai/gpt-4o", "openrouter/openai/gpt-4o", "openrouter:openai/gpt-4o"])
+      expect(to("openai/gpt-4o", "anthropic", ["openrouter", asked]), asked).toBe("openrouter openai/gpt-4o");
+    expect(to("openai/gpt-oss-120b", "anthropic", ["groq", "openai/gpt-oss-120b"])).toBe("groq openai/gpt-oss-120b");
+    // Another id, a chat that is with the maker itself, and one that did not leave the other provider: the maker.
+    expect(to("openai/gpt-5.5", "anthropic", ["openrouter", "openai/gpt-4o"])).toBe("openai gpt-5.5");
+    expect(to("openai/gpt-4o", "openai", ["openrouter", "openai/gpt-4o"])).toBe("openai gpt-4o");
+    expect(to("openai/gpt-4o", "openai-chatgpt", ["openrouter", "openai/gpt-4o"])).toBe("openai gpt-4o");
+    expect(to("openai/gpt-4o", "openrouter", ["openrouter", "openai/gpt-4o"])).toBe("openai gpt-4o");
+    expect(to("openai/gpt-4o", "anthropic")).toBe("openai gpt-4o");
+    // A provider of the person's own whose id only starts like the maker's is another provider.
+    expect(to("openai/gpt-4o", "anthropic", ["openai-proxy", "openai/gpt-4o"])).toBe("openai-proxy openai/gpt-4o");
+  });
+
+  it("GitHub Copilot keeps the models it serves, listed for it or not, and gets them back", () => {
+    const rows: readonly TuiModelOption[] = [
+      { vendor: "openai", label: "OpenAI", defaultModel: "gpt-5.5", configured: true, via: "env" },
+      { vendor: "anthropic", label: "Anthropic", defaultModel: "claude-opus-5-5", configured: true, via: "env" },
+      { vendor: "github-copilot", label: "Copilot", defaultModel: "gpt-4o", configured: true, via: "connect" },
+      { vendor: "google", label: "Google", defaultModel: "gemini-3-pro", configured: true, via: "env" },
+      { vendor: "deepseek", label: "DeepSeek", defaultModel: "deepseek-chat", configured: true, via: "env" },
+    ];
+    const to = (typed: string, active: string, ...was: readonly string[]) => {
+      const used = [...was, active].map((vendor) => ({ vendor, model: "asked-before" }));
+      const target = resolveTypedModelTarget(typed, rows, () => [], active, undefined, used);
+      return target.kind === "switch" ? `${target.vendor} ${target.modelId}` : target.kind;
+    };
+    for (const typed of ["gpt-5.5", "claude-opus-5-5", "GPT-4.1", "claude-sonnet-4.5"]) {
+      expect(to(typed, "google", "github-copilot"), typed).toBe(`github-copilot ${typed}`);
+      expect(to(typed, "github-copilot"), typed).toBe(`github-copilot ${typed}`);
+    }
+    for (const typed of ["o3", "o4-mini", "gemini-2.5-pro", "grok-4.3"]) {
+      expect(to(typed, "deepseek", "github-copilot"), typed).toBe(`github-copilot ${typed}`);
+      expect(to(typed, "github-copilot"), typed).toBe(`github-copilot ${typed}`);
+    }
+    // The other sign-ins of a maker keep that maker's ids too.
+    expect(to("gpt-4.1", "openai-chatgpt", "github-copilot")).toBe("picker");
+    expect(to("claude-sonnet-4.5", "claude-code", "github-copilot")).toBe("picker");
+    expect(to("grok-4.3", "xai", "github-copilot")).toBe("picker");
+    // Not for a model of the provider in use, one Copilot does not serve, a provider named since then, or a chat that was never there.
+    expect(to("gemini-new", "google", "github-copilot")).toBe("picker");
+    expect(to("claude-new", "anthropic", "github-copilot")).toBe("picker");
+    expect(to("deepseek-chat", "github-copilot")).toBe("deepseek deepseek-chat");
+    expect(to("gpt-5.5", "google", "github-copilot", "openai")).toBe("openai gpt-5.5");
+    expect(to("gpt-5.5", "google")).toBe("openai gpt-5.5");
+    expect(to("gpt-4.1", "google")).toBe("picker");
+    // On Copilot with `/model auto`, when nothing is written down.
+    expect(resolveTypedModelTarget("gpt-5.5", rows, () => [], "github-copilot")).toEqual({ kind: "switch", vendor: "github-copilot", modelId: "gpt-5.5" });
+  });
+
+  it("a provider that may serve any id is not left for GitHub Copilot when nobody lists the id", () => {
+    const row = (vendor: string, defaultModel: string): TuiModelOption => ({ vendor, label: vendor, defaultModel, configured: true, via: "connect" });
+    const rows = [row("github-copilot", "gpt-4o"), row("openai", "gpt-5.5"), row("azure", "azure-deployment"), row("vertex", "gemini-3-pro"), row("my-server", "small"), row("ollama", "llama3")];
+    const to = (typed: string, active: string) => {
+      const used = ["github-copilot", active].map((vendor) => ({ vendor, model: "asked-before" }));
+      const target = resolveTypedModelTarget(typed, rows, () => [], active, undefined, used);
+      return target.kind === "switch" ? target.vendor : target.kind;
+    };
+    for (const active of ["azure", "vertex", "my-server", "ollama"]) {
+      expect(to("gpt-my-own", active), active).toBe("picker");
+      expect(to("claude-my-own", active), active).toBe("picker");
+      // An id the OpenAI key lists leaves this provider anyway: back to the sign-in, not to the paid key.
+      expect(to("gpt-5.5", active), active).toBe("github-copilot");
+    }
+  });
+
   it("anything else opens the picker and says how to type a custom id", () => {
     const target = resolveTypedModelTarget("clause-opus", OPTIONS, models);
     expect(target.kind).toBe("picker");
@@ -53,7 +181,7 @@ describe("resolveTypedModelTarget", () => {
     expect(resolveTypedModelTarget("  FABLE ", OPTIONS, models, "anthropic"))
       .toEqual({ kind: "switch", vendor: "anthropic", modelId: "claude-fable-5-1" });
     expect(resolveTypedModelTarget("opus", OPTIONS, models, "anthropic"))
-      .toEqual({ kind: "switch", vendor: "anthropic", modelId: "claude-opus-5-5" });
+      .toEqual({ kind: "switch", vendor: "anthropic", modelId: "claude-opus-5-6" });
     expect(resolveTypedModelTarget("gpt5", OPTIONS, models, "openai"))
       .toEqual({ kind: "switch", vendor: "openai", modelId: "gpt-5.5" });
   });
@@ -83,5 +211,53 @@ describe("resolveTypedModelTarget", () => {
       .toEqual({ kind: "switch", vendor: "anthropic", modelId: "claude-sonnet-5-5" });
     expect(resolveTypedModelTarget("openai:gpt-5.5-mini", OPTIONS, models))
       .toEqual({ kind: "switch", vendor: "openai", modelId: "gpt-5.5-mini" });
+  });
+});
+
+describe("resolveTypedModelTarget — a models.json provider that is not in use", () => {
+  const WAITING: readonly TuiModelOption[] = [...OPTIONS, { vendor: "team", label: "team", defaultModel: "t1", configured: false, via: "none", waiting: true }];
+  const why = "provider team is not in use: confirm with /trust";
+  const notInUse = (vendor: string) => (vendor.toLowerCase() === "team" ? why : undefined);
+
+  it.each(["team", "TEAM", "team t1", "team/t1", "team:t1"])("/model %s gives the reason, listed or not", (typed) => {
+    for (const options of [WAITING, OPTIONS])
+      expect(resolveTypedModelTarget(typed, options, models, "anthropic", notInUse)).toEqual({ kind: "not-in-use", note: `${why}.` });
+  });
+
+  it("is an ordinary provider once it is in use, though the list still says it waits", () => {
+    expect(resolveTypedModelTarget("team t1", WAITING, models, "anthropic", () => undefined)).toEqual({ kind: "switch", vendor: "team", modelId: "t1" });
+  });
+
+  it("does not stand in the way of a model name with the same text", () => {
+    const always = () => why;
+    expect(resolveTypedModelTarget("claude-sonnet-4-6", WAITING, models, "openrouter", always)).toEqual({ kind: "switch", vendor: "anthropic", modelId: "claude-sonnet-4-6" });
+    expect(resolveTypedModelTarget("fable", OPTIONS, models, "anthropic", always)).toMatchObject({ kind: "switch", vendor: "anthropic" });
+    expect(resolveTypedModelTarget("claude-sonnet-4-6 t1", WAITING, models, "openrouter", always)).toEqual({ kind: "not-in-use", note: `${why}.` });
+  });
+
+  it("does not stand in the way of a model id another provider lists", () => {
+    expect(resolveTypedModelTarget("anthropic/claude-sonnet-4", WAITING, models, "openrouter", notInUse)).toEqual({ kind: "switch", vendor: "anthropic", modelId: "claude-sonnet-4" });
+    expect(resolveTypedModelTarget("nope", WAITING, models, "anthropic", notInUse)).toMatchObject({ kind: "picker", note: expect.stringContaining("isn't a known model") });
+  });
+});
+
+describe("resolveTypedModelTarget in a chat on Bedrock", () => {
+  const LISTED: readonly TuiModelOption[] = [
+    ...OPTIONS,
+    { vendor: "bedrock", label: "Amazon Bedrock", defaultModel: "amazon.nova-lite-v1:0", configured: true, via: "env" },
+  ];
+  it.each([
+    "amazon.nova-pro-v1:0", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.amazon.nova-pro-v1:0", "ai21.jamba-1-5-mini-v1:0",
+  ])("%s is a Bedrock model there, and unknown in a chat on another provider", (id) => {
+    expect(resolveTypedModelTarget(id, LISTED, models, "bedrock")).toEqual({ kind: "switch", vendor: "bedrock", modelId: id });
+    expect(resolveTypedModelTarget(id, OPTIONS, models, "anthropic")).toMatchObject({ kind: "picker" });
+  });
+  it.each(["clause-opus", "gpt-5.9", "qwen2.5-coder", "nova"])("%s still opens the picker", (name) => {
+    expect(resolveTypedModelTarget(name, LISTED, models, "bedrock")).toMatchObject({ kind: "picker" });
+  });
+  it("a listed id still switches to the provider that lists it", () => {
+    expect(resolveTypedModelTarget("claude-sonnet-4-6", LISTED, models, "bedrock")).toMatchObject({ kind: "switch", vendor: "anthropic" });
+    expect(resolveTypedModelTarget("bedrock amazon.nova-pro-v1:0", LISTED, models, "anthropic")).toEqual({ kind: "switch", vendor: "bedrock", modelId: "amazon.nova-pro-v1:0" });
   });
 });

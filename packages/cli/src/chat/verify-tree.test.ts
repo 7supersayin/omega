@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,6 +15,7 @@ import {
   extractChangedFilesFromToolResults,
   createVerifyTreeController,
   evaluateMonotoneAscent,
+  executeBoundedVerifyCommand,
   extractShellWrittenFilesFromToolResults,
   plannedWritePathsForToolCall,
   rememberTurnBaseline,
@@ -40,6 +41,27 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+async function readPidFile(file: string): Promise<number> {
+  for (let i = 0; i < 100 && !(existsSync(file) && readFileSync(file, "utf8").trim()); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return Number(readFileSync(file, "utf8").trim());
+}
+
+function isAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+/** Waits for a background process to go, then kills it anyway so a failing test leaves nothing behind. */
+async function expectGone(pid: number): Promise<void> {
+  try {
+    for (let i = 0; i < 40 && isAlive(pid); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(isAlive(pid)).toBe(false);
+  } finally {
+    try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+  }
+}
 
 function captureIo() {
   const chunks: string[] = [];
@@ -153,6 +175,34 @@ describe("fast verify gate (Omega-CLTH-Pro v2 Diff-Budget & Hygiene + Security-R
     expect(clean.summaryLine).toContain("verify[fast] PASS");
   });
 
+  it("calls no test failed that shares its line with another command", async () => {
+    const root = makeTempDir("omega-vt-line-");
+    writeFileSync(path.join(root, "server.js"), "1\n");
+    const verdict = async (command: string): Promise<string> =>
+      (
+        await runFastVerifyGate({
+          workspaceRoot: root,
+          goal: "add a page to the shop",
+          filesChanged: ["server.js"],
+          diffStats: [{ path: "server.js", added: 1, removed: 0, deleted: false }],
+          toolResults: [
+            { id: "t1", name: "file_write", ok: true, content: { path: "server.js" } },
+            {
+              id: "t2",
+              name: "shell",
+              ok: true,
+              content: { exitCode: 1, evidence: { commandLine: ["bash", "-lc", command] } },
+            },
+          ],
+        })
+      ).verdict;
+    // On 26 December 2026 the tests of a shop passed, its server could not write its log, and the person read that the answer could not be verified.
+    expect(await verdict("npm test && (PORT=4583 node server.js > /tmp/shop.log 2>&1 &)")).toBe("warn");
+    expect(await verdict("npm test; node server.js")).toBe("warn");
+    for (const alone of ["npm test", "cd shop && npm test 2>&1", "npm test -- -t 'a && b'"])
+      expect(await verdict(alone), alone).toBe("fail");
+  });
+
   it("fails when a changed file is missing on disk or when a post-edit verification command failed", async () => {
     const ws = makeTempDir("omega-vt-fail-");
     const missing = await runFastVerifyGate({
@@ -169,6 +219,48 @@ describe("fast verify gate (Omega-CLTH-Pro v2 Diff-Budget & Hygiene + Security-R
     expect(missing.findings.map((f) => f.code)).toEqual(
       expect.arrayContaining(["missing-changed-file", "verification-command-failed"])
     );
+  });
+
+  it("does not execute a package.json script when no post-edit verification signal exists", async () => {
+    const ws = makeTempDir("omega-vt-no-script-fallback-");
+    writeFileSync(path.join(ws, "app.ts"), "export const app = true;\n", "utf8");
+    writeFileSync(path.join(ws, "package.json"), JSON.stringify({
+      scripts: { test: "echo ran > script-ran.txt" }
+    }), "utf8");
+
+    const receipt = await runFastVerifyGate({
+      workspaceRoot: ws,
+      goal: "edit app.ts",
+      filesChanged: ["app.ts"],
+      diffStats: [{ path: "app.ts", added: 1, removed: 0 }],
+      toolResults: []
+    });
+
+    expect(receipt.verdict).toBe("warn");
+    expect(receipt.findings).toEqual([
+      expect.objectContaining({ code: "missing-verification-signal", severity: "warn" })
+    ]);
+    expect(existsSync(path.join(ws, "script-ran.txt"))).toBe(false);
+  });
+
+  it("marks the post-edit verification signal check pass or fail", async () => {
+    const ws = makeTempDir("omega-vt-signal-status-");
+    writeFileSync(path.join(ws, "a.ts"), "export const a = 1;\n", "utf8");
+    const signalStatus = async (ok: boolean) => {
+      const receipt = await runFastVerifyGate({
+        workspaceRoot: ws,
+        goal: "edit a.ts",
+        filesChanged: ["a.ts"],
+        diffStats: [{ path: "a.ts", added: 1, removed: 0 }],
+        toolResults: [
+          { id: "t1", name: "edit_file", ok: true, content: { path: "a.ts" } },
+          { id: "t2", name: "shell", ok, content: { command: "vitest run", exitCode: ok ? 0 : 1 } }
+        ]
+      });
+      return receipt.checks.find((check) => check.id === "fast:test-signal")?.status;
+    };
+    expect(await signalStatus(true)).toBe("pass");
+    expect(await signalStatus(false)).toBe("fail");
   });
 });
 
@@ -192,6 +284,42 @@ describe("deep OMEGA-VERIFY-TREE (CLTH v5.2 Monotone Checkpoint Ascent + Rollbac
       candidatePassedIds: new Set(["c1", "c2"])
     });
     expect(flat.accepted).toBe(false);
+  });
+
+  it("rolls the workspace back to a checkpoint even after a shell command with unknown writes", async () => {
+    const ws = makeTempDir("omega-vt-shell-");
+    const rewindStore = createRewindCheckpointStore({ workspaceRoot: ws });
+    const checkpoints = createRewindCheckpointDriver(rewindStore);
+    writeFileSync(path.join(ws, "calc.js"), "good\n", "utf8");
+    const id = await checkpoints.snapshot("best");
+
+    rewindStore.noteUntrackedMutation?.();
+    writeFileSync(path.join(ws, "calc.js"), "regressed\n", "utf8");
+
+    expect(await checkpoints.restore(id!)).toBe(true);
+    expect(readFileSync(path.join(ws, "calc.js"), "utf8")).toBe("good\n");
+  });
+
+  it("rolls back only the named files when the other write is one no checkpoint holds", async () => {
+    const ws = makeTempDir("omega-vt-unheld-");
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: ws });
+    writeFileSync(path.join(ws, "calc.js"), "good\n", "utf8");
+    writeFileSync(path.join(ws, "user.txt"), "v0\n", "utf8");
+    git("init", "-q");
+    git("add", ".");
+    git("-c", "user.name=Omega Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "seed");
+    const rewindStore = createRewindCheckpointStore({ workspaceRoot: ws });
+    const checkpoints = createRewindCheckpointDriver(rewindStore);
+    const id = await checkpoints.snapshot("best");
+
+    rewindStore.trackManagedPath("calc.js");
+    rewindStore.trackManagedPath(path.join(tmpdir(), "outside-the-workspace.txt"));
+    writeFileSync(path.join(ws, "calc.js"), "regressed\n", "utf8");
+    writeFileSync(path.join(ws, "user.txt"), "my edit\n", "utf8");
+
+    expect(await checkpoints.restore(id!)).toBe(true);
+    expect(readFileSync(path.join(ws, "calc.js"), "utf8")).toBe("good\n");
+    expect(readFileSync(path.join(ws, "user.txt"), "utf8")).toBe("my edit\n");
   });
 
   it("snapshots C0, accepts monotone improvement, and rolls back workspace to best checkpoint on regression", async () => {
@@ -282,6 +410,48 @@ describe("deep OMEGA-VERIFY-TREE (CLTH v5.2 Monotone Checkpoint Ascent + Rollbac
     expect(roundsRun).toBe(1);
     expect(receipt.verdict).toBe("pass");
     expect(formatVerifyTreeOneLine(receipt)).toContain("verify[deep] PASS");
+  });
+
+  it.skipIf(process.platform === "win32")("reports pass, fail and timeout for command acceptance checks", async () => {
+    const ws = makeTempDir("omega-vt-deep-status-");
+    writeFileSync(path.join(ws, "a.ts"), "export const a = 1;\n", "utf8");
+    const receipt = await runDeepVerifyTree({
+      workspaceRoot: ws,
+      goal: "edit a.ts",
+      filesChanged: ["a.ts"],
+      diffStats: [{ path: "a.ts", added: 1, removed: 0 }],
+      acceptanceChecks: [
+        { id: "ok", description: "exits 0", command: "exit 0" },
+        { id: "bad", description: "exits 3", command: "exit 3" },
+        { id: "slow", description: "outlives the timeout", command: "sleep 30" }
+      ],
+      checkTimeoutMs: 2_000,
+      maxRepairRounds: 0
+    });
+    const status = Object.fromEntries(receipt.checks.map((check) => [check.id, check.status]));
+    expect(status).toMatchObject({ ok: "pass", bad: "fail", slow: "timeout" });
+  });
+
+  it.skipIf(process.platform === "win32")("kills the processes a timed-out command started, not just its shell", async () => {
+    const ws = makeTempDir("omega-vt-timeout-group-");
+    const pidFile = path.join(ws, "child.pid");
+    const result = await executeBoundedVerifyCommand(`sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait`, ws, 1_000);
+    expect(result).toMatchObject({ passed: false, exitCode: 124 });
+    await expectGone(await readPidFile(pidFile));
+  });
+
+  it.skipIf(process.platform === "win32")("kills a running command's processes when Omega exits first", async () => {
+    const ws = makeTempDir("omega-vt-exit-group-");
+    const pidFile = path.join(ws, "child.pid");
+    const before = new Set(process.listeners("exit"));
+    const pending = executeBoundedVerifyCommand(`sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait`, ws, 20_000);
+    const onExit = process.listeners("exit").find((listener) => !before.has(listener));
+    expect(onExit).toBeDefined();
+    const pid = await readPidFile(pidFile);
+    onExit?.(0);
+    expect(await pending).toMatchObject({ passed: false });
+    await expectGone(pid);
+    expect(process.listeners("exit")).not.toContain(onExit);
   });
 });
 

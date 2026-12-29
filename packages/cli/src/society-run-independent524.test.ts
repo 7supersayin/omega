@@ -7,7 +7,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { estimateRequestTokens, modelListPrice, type ModelProvider, type ModelRequest, type ModelResponse, type ModelStreamEvent, type ModelUsage } from "@omega/core";
 import { priceChatTurn } from "./chat/turn-cost.js";
 import { societyCommand } from "./society-command.js";
@@ -15,6 +15,9 @@ import { declareRouteBilling } from "./providers/resolve-selection.js";
 import { createSocietyRunBudget, SocietyRunBudgetSpentError, societyRunBudgetStopText, type SocietyRunBudget, type SocietyRunBudgetStop } from "./society/run-budget.js";
 
 // Transparent synchronous observation only: constructors and every provider promise/iterator remain real.
+/** What `--json` prints on stdout for a usage error: the message on stderr, without its command prefix. */
+const usageJson = (err: string): unknown => ({ deliverable: false, error: err.replace(/^society run: /u, "").trimEnd() });
+
 const observation = vi.hoisted(() => ({ budget: undefined as unknown, calls: [] as Array<{ usage: unknown; request: unknown }> }));
 vi.mock("./society/run-budget.js", async (original) => {
   const real = await original<typeof import("./society/run-budget.js")>();
@@ -280,6 +283,9 @@ async function outcome(route: Route, mode: Mode, row: Row, kind: Kind, zero = fa
   } finally { f.clean(); }
 }
 
+// The elastic members' tool runtime is imported on the first elastic run: load it once, outside any test's time limit.
+beforeAll(() => import("./society/member-copies-runtime.js"), 120_000);
+
 describe("independent ruling 524 R1-R9 outcomes", () => {
   for (const route of routes) for (const mode of modes) {
     it(`R1 ${route} ${mode}: SAME-CALLS reasoning versus input/output`, () => outcome(route, mode, "R1", "tokens"), 15_000);
@@ -324,7 +330,7 @@ describe("independent ruling 524 R1-R9 outcomes", () => {
       expect(reason).toBeTruthy();
       const result = await command(route, provider, "--cost-budget-usd", "0.01");
       receipt = { row: "REFUSAL", route, mode, billing, code: result.code, reason, starts, err: result.err };
-      expect(result.code).toBe(2); expect(result.out).toBe(""); expect(starts).toBe(0);
+      expect(result.code).toBe(2); expect(JSON.parse(result.out)).toEqual(usageJson(result.err)); expect(starts).toBe(0);
       expect(result.err).toContain(`has none (${reason})`);
     });
   }

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Terminal } from "@xterm/headless";
 import { afterAll, describe, expect, it } from "vitest";
 import { CHAT_HELP_MAX_LINES } from "../help-text.js";
+import { SLASH_MENU_FIRST } from "./slash-menu-words.js";
 
 /**
  * TUI-B09 (X19; audit PWR-06 and FR-10): what a first session finds when it looks for a command.
@@ -60,7 +61,7 @@ function freshMachine(): { readonly env: Record<string, string>; readonly work: 
 type Step = readonly [string, ...(string | number)[]];
 
 /** The composer is up: the trust and setup screens are answered by flags, so this is the first screen. */
-const READY: readonly Step[] = [["wait", "type a task, or /help", 150], ["quiet", 1.5, 20]];
+const READY: readonly Step[] = [["wait", "What should we do?", 150], ["quiet", 1.5, 20]];
 
 /** Type a slash command into the composer and run it (the menu that opens on "/" needs a beat to settle). */
 function run(command: string, until: string): Step[] {
@@ -74,8 +75,11 @@ interface Capture {
   readonly raw: Buffer;
 }
 
-function drive(cols: number, rows: number, steps: readonly Step[]): Capture {
+/** `messageBox: "end"`: the terminal itself keeps the chat, so all of it can be read afterwards. The other form leaves the terminal with its screen. */
+function drive(cols: number, rows: number, steps: readonly Step[], messageBox: "bottom" | "end" = "bottom"): Capture {
   const { env, work } = freshMachine();
+  mkdirSync(env.OMEGA_HOME!, { recursive: true });
+  writeFileSync(path.join(env.OMEGA_HOME!, "tui-preferences.json"), JSON.stringify({ messageBox }));
   const spec = {
     argv: [process.execPath, "--import", pathToFileURL(TSX_LOADER).href, ENTRY, "chat", "--backend", "echo", "--no-onboarding", "--trust-directory", "trusted"],
     cwd: work,
@@ -101,68 +105,70 @@ async function screenAt(capture: Capture, cols: number, rows: number, upTo = cap
   return { history, viewport };
 }
 
-/** The ⌃P palette box on screen: from the border above its search line to the border below it. */
-function paletteBox(viewport: readonly string[]): string[] {
-  const search = viewport.findIndex((line) => line.includes("⌘ "));
-  expect(search, `no palette search line on screen:\n${viewport.join("\n")}`).toBeGreaterThan(0);
-  let top = search;
-  while (top > 0 && !viewport[top]!.startsWith("╭")) top -= 1;
-  let bottom = search;
-  while (bottom < viewport.length - 1 && !viewport[bottom]!.startsWith("╰")) bottom += 1;
-  return viewport.slice(top, bottom + 1);
+/** The list of ⌃P on the screen: from its title, where what is typed stands too, to the keys below the list. */
+function paletteBox(viewport: readonly string[], title: string): string[] {
+  const hint = viewport.findIndex((line) => /Enter chooses · .*Esc back/u.test(line));
+  // Nothing says the background of this terminal, so the list stands in a frame with its title in the edge.
+  const search = viewport.findIndex((line) => line.replace(/^[\s│]*/u, "").startsWith(title));
+  expect(search, `no title on the screen:\n${viewport.join("\n")}`).toBeGreaterThanOrEqual(0);
+  expect(hint, viewport.join("\n")).toBeGreaterThan(search);
+  return viewport.slice(search, hint + 1);
 }
 
-/** The command names of the palette's rows, in order. */
+/** The command names of the list, in order. */
 function paletteRows(box: readonly string[]): string[] {
-  return box.map((line) => /^│ (?:▸ | {2})(\/[\w-]+)/u.exec(line)?.[1]).filter((name): name is string => name !== undefined);
+  return box.slice(1).map((line) => /^ *│?[❯ ]*(\/[\w-]+)/u.exec(line)?.[1]).filter((name): name is string => name !== undefined);
 }
+
+const OPEN = "Commands";
 
 describe("finding a command in the full-screen chat (real PTY, scripted offline model)", () => {
-  it("⌃P at 60x20 fits the screen, opens on the twelve Basics, reaches all twelve with ↓, and ranks a name match first", async () => {
-    // Eleven presses of ↓ walk from the first Basics row to the twelfth (it stopped at the tenth, /resume); read once it is drawn highlighted.
-    const down: Step[] = Array.from({ length: 11 }, (): Step[] => [["send", "\x1b[B"], ["quiet", 0.4, 5]]).flat();
+  it("⌃P at 60x20 fits the screen, opens on the everyday commands, reaches each of them with ↓, and ranks a name match first", async () => {
+    // One press of ↓ a row, from the first everyday command to the last; the screen is read after every press.
+    const down: Step[] = SLASH_MENU_FIRST.slice(1).flatMap((name): Step[] => [["send", "\x1b[B"], ["wait", `❯ ${name} `, 20], ["quiet", 0.4, 5], ["mark"]]);
     const capture = drive(60, 20, [
-      ["send", "\x10"], ["wait", "esc close", 20], ["quiet", 1.5, 10], ["mark"],
-      ...down, ["wait", "▸ /stop", 20], ["quiet", 1.5, 10], ["mark"],
-      ["send", "perm"], ["wait", "⌘ perm", 20], ["quiet", 1.5, 10],
+      ["send", "\x10"], ["wait", "Esc back", 20], ["quiet", 1.5, 10], ["mark"],
+      ...down,
+      ["send", "perm"], ["wait", "Search: perm", 20], ["quiet", 1.5, 10], ["mark"],
     ]);
     expect(capture.failedWait, (await screenAt(capture, 60, 20)).viewport.join("\n")).toBeNull();
     expect(capture.ok).toBe(true);
 
     const opened = await screenAt(capture, 60, 20, capture.marks[0]);
-    const box = paletteBox(opened.viewport);
+    const box = paletteBox(opened.viewport, OPEN);
     // The whole palette is on screen with the status line under it: at most rows - 2 lines (it was 21).
     expect(box.length, box.join("\n")).toBeLessThanOrEqual(18);
-    expect(box[1]).toContain("⌘ search commands");
-    expect(box.join("\n")).toContain("[Basics 12]");
-    expect(paletteRows(box)[0]).toBe("/clear");
-    for (const gone of ["/actions", "/activity", "/blockers", "/claude-api", "/connectors", "/disable"]) {
+    const first = paletteRows(box);
+    expect(first.length).toBeGreaterThanOrEqual(5);
+    expect(first).toEqual(SLASH_MENU_FIRST.slice(0, first.length));
+    for (const gone of ["  actions ", "  activity ", "  blockers ", "  claude-api ", "  connectors ", "  disable "]) {
       expect(box.join("\n")).not.toContain(gone);
     }
 
-    // After eleven ↓ the twelfth Basics row is selected, with the rows window scrolled to it; the palette still fits.
-    const walked = paletteBox((await screenAt(capture, 60, 20, capture.marks[1])).viewport);
-    expect(walked.length, walked.join("\n")).toBeLessThanOrEqual(18);
-    expect(walked.join("\n")).toContain("[Basics 12]");
-    expect(walked.find((line) => line.startsWith("│ ▸ ")), walked.join("\n")).toMatch(/^│ ▸ \/stop\b/u);
-    expect(paletteRows(walked)).toContain("/status");
+    // After each ↓ the next everyday command is the selected row, with the rows window scrolled to it; the palette still fits.
+    expect(capture.marks.length).toBe(SLASH_MENU_FIRST.length + 1);
+    for (const [index, name] of SLASH_MENU_FIRST.entries()) {
+      const walked = paletteBox((await screenAt(capture, 60, 20, capture.marks[index])).viewport, OPEN);
+      expect(walked.length, walked.join("\n")).toBeLessThanOrEqual(18);
+      const selected = walked.filter((line) => /^ *│?❯ /u.test(line));
+      expect(paletteRows(["", ...selected]), walked.join("\n")).toEqual([name]);
+    }
 
-    const searched = paletteBox((await screenAt(capture, 60, 20)).viewport);
+    const searched = paletteBox((await screenAt(capture, 60, 20, capture.marks.at(-1))).viewport, "Commands   Search: perm");
     const names = paletteRows(searched);
-    expect(names.slice(0, 2), searched.join("\n")).toEqual(["/permissions", "/mode"]);
-    // /bug still matches, through its group's description ("Operator Controls: control permissions, …"), but only
-    // after every name match; /color is gone.
-    expect(names.indexOf("/bug") === -1 || names.indexOf("/bug") > 1).toBe(true);
+    // The two commands with the word in their name come first. /bug still matches, by its description ("… control permissions,
+    // …"), but only after them; /color is gone.
+    expect(names.slice(0, 2), searched.join("\n")).toEqual(["/permissions", "/permission-profile"]);
     expect(names).not.toContain("/color");
   }, 300_000);
 
   it("/now at 80x24 prints three lines; /yolo prints one line naming the real way", async () => {
-    const capture = drive(80, 24, [...run("/now", "running"), ...run("/yolo", "/yolo →")]);
+    const capture = drive(80, 24, [...run("/now", "running"), ...run("/yolo", "/yolo →")], "end");
     expect(capture.failedWait).toBeNull();
     const { history } = await screenAt(capture, 80, 24);
-    const now = history.findIndex((line) => line.trim() === "/now");
+    const now = history.findIndex((line) => /^ *(?:▸ )?You +\/now *$/u.test(line)); // in the block of the person
     expect(now, history.join("\n")).toBeGreaterThan(-1);
-    expect(history.slice(now + 1).map((line) => line.trim()).filter((line) => line.length > 0).slice(0, 3)).toEqual([
+    expect(history.slice(now + 1).map((line) => line.trim()).filter((line) => line.length > 0 && !/^└─+┘$|^◆ Omega$/u.test(line)).slice(0, 3)).toEqual([
       "model    echo, the offline stand-in (no real model answers)",
       "next     /getstarted — connect a model, then type a task",
       "running  nothing",
@@ -181,7 +187,7 @@ describe("finding a command in the full-screen chat (real PTY, scripted offline 
   }, 300_000);
 
   it("/help all at 120x40 names each command that works, once, and none that does nothing", async () => {
-    const capture = drive(120, 40, run("/help all", "In-session:"));
+    const capture = drive(120, 40, run("/help all", "says how one is typed."), "end");
     expect(capture.failedWait).toBeNull();
     const { history } = await screenAt(capture, 120, 40);
     const rows = history.map((line) => /^ {4,6}(\/[a-z][\w-]*) {2,}\S/u.exec(line)?.[1]).filter((name): name is string => name !== undefined);

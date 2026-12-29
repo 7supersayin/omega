@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../own-programs.js";
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import type { ChatCommandIo } from "./types.js";
 import { writeOut } from "./utils.js";
@@ -8,6 +8,7 @@ import {
   type ChatWorkflowCockpitSummary
 } from "./workflow-cockpit-summary.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
+import { isSshSession } from "./clipboard-delivery.js";
 
 const PASTE_PROTOCOL = "omega-chat-paste/v0";
 
@@ -94,7 +95,7 @@ export function handlePasteCommand(input: PasteCommandInput): void {
 
 /** The system TEXT clipboard (pbpaste; darwin-only today). Shared with the TUI's Ctrl-V (I6). */
 export function defaultClipboardReader(): string | undefined {
-  if (process.platform !== "darwin") {
+  if (process.platform !== "darwin" || isSshSession()) {
     return undefined;
   }
   const result = spawnSync("pbpaste", [], { encoding: "utf8" });

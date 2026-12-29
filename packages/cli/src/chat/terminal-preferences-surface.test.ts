@@ -17,18 +17,21 @@ function capture(): { readonly stdout: { write(value: string): boolean }; readon
   };
 }
 
-function createHarness(globalJson = false, workflowReceipt?: ChatWorkflowTurnReceipt) {
+function createHarness(globalJson = false, workflowReceipt?: ChatWorkflowTurnReceipt, typed = false, hasRows = false) {
   const out = capture();
+  const err = capture();
   const state = createDefaultChatOperatorState();
   const commands = createTerminalPreferenceSlashCommands({
-    io: { stdout: out.stdout },
+    io: { stdout: out.stdout, stderr: err.stdout, isTty: typed, stdinIsTty: typed },
     json: globalJson,
     rich: true,
     state,
+    hasRows,
     ...(workflowReceipt !== undefined ? { getLastWorkflowReceipt: () => workflowReceipt } : {})
   });
   return {
     out,
+    err,
     state,
     run(line: string): void {
       const token = line.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? "";
@@ -51,6 +54,17 @@ function jsonLines(output: string): unknown[] {
 }
 
 describe("terminal preference slash commands", () => {
+  it("keeps no part of a key at the end of a long title", () => {
+    const key = `npm_${"aB3dE5gH7jK9mN2pQ4rS6tU8vW1xY3zA5bC7"}`;
+    const words = "the plan for the shop in the old town and its bread and cheese ".repeat(3);
+    for (let before = 80; before <= 120; before += 1) {
+      const h = createHarness();
+      h.run(`/title ${words.slice(0, before).trimEnd()} ${key} and more`);
+      expect(h.state.title?.startsWith("the plan for the shop")).toBe(true);
+      for (let at = 4; at + 6 <= key.length; at += 1) expect(h.state.title).not.toContain(key.slice(at, at + 6));
+    }
+  });
+
   it("emits typed JSON command errors for malformed one-value preferences before mutating state", () => {
     for (const { line, token } of [
       { line: "/theme neon --json", token: "/theme" },
@@ -113,6 +127,26 @@ describe("terminal preference slash commands", () => {
     });
   });
 
+  it("says where a palette of `omega theme` is chosen", () => {
+    const pointer = "paper-light is a palette of the full-screen chat. Choose it with: omega theme set paper-light\n";
+    for (const json of [false, true]) {
+      const script = createHarness(json);
+      script.run("/theme paper-light");
+      expect(script.state.theme).toBe("auto");
+      expect(script.err.text()).toBe(pointer);
+      // A script's stdout is the refusal alone, as for any other word.
+      const other = createHarness(json);
+      other.run("/theme neon");
+      expect(script.out.text()).toBe(other.out.text().replaceAll("neon", "paper-light"));
+      expect(other.err.text()).toBe("");
+    }
+    const typed = createHarness(false, undefined, true);
+    typed.run("/theme paper-light");
+    expect(typed.out.text()).toContain("Command not run: /theme expected auto|plain|color.");
+    expect(typed.out.text().endsWith(`  ${pointer}`)).toBe(true);
+    expect(typed.err.text()).toBe("");
+  });
+
   it("prints clear human errors for malformed terminal preferences", () => {
     const h = createHarness();
 
@@ -123,6 +157,20 @@ describe("terminal preference slash commands", () => {
     expect(h.out.text()).toContain("Arguments: maybe");
     expect(h.out.text()).toContain("Safe next: /terminal-setup --json | /commands --category operator --json | /help operator");
     expect(h.out.text()).toContain("Search: /help statusline");
+  });
+
+  it("/statusline says in the full-screen chat, in plain words, what goes and what always stays", () => {
+    const h = createHarness(false, undefined, false, true);
+
+    h.run("/statusline");
+    expect(h.state.statusline).toBe(false);
+    expect(h.out.text()).toContain("What Omega may do, what runs and how much context is left always stay.");
+    h.run("/statusline");
+    expect(h.state.statusline).toBe(true);
+    expect(h.out.text()).toContain("The last row says everything again");
+    expect(h.out.text()).not.toContain("statusline=");
+    h.run("/statusline off --json");
+    expect(jsonLines(h.out.text())).toHaveLength(1);
   });
 
   it("refuses every /keymap and /vim value: line mode has no vim editing (OT-FIX-TUI-2)", () => {

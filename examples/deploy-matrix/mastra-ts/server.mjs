@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { createOpenAI } from "@ai-sdk/openai";
 import { Agent } from "@mastra/core/agent";
@@ -27,7 +28,7 @@ async function runMastraAgent(messages) {
     );
   }
   const baseUrl = (process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/u, "");
-  const model = (process.env.OPENAI_MODEL ?? "gpt-4o-mini").trim() || "gpt-4o-mini";
+  const model = (process.env.OPENAI_MODEL ?? "gpt-6-luna").trim() || "gpt-6-luna";
 
   const openai = createOpenAI({
     apiKey,
@@ -91,6 +92,9 @@ function writeJson(res, status, payload) {
 
 const token = process.env.OMEGA_BRIDGE_TOKEN ?? "";
 const port = Number(process.env.OMEGA_BRIDGE_PORT ?? 0);
+
+// A request that fails, say because its caller hangs up, gets 500 and the server goes on. Node logs no reason: catch and log what you need.
+EventEmitter.captureRejections = true;
 
 const server = createServer(async (req, res) => {
   if (req.headers.authorization !== `Bearer ${token}`) {

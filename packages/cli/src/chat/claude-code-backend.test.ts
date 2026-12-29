@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
-import type { ModelRequest, ModelStreamEvent } from "@omega/core";
+import type { Message, ModelRequest, ModelStreamEvent } from "@omega/core";
 import { describe, expect, it } from "vitest";
+import { canonicalizeModelAlias } from "../connect/model-aliases.js";
 import { routeBilling } from "../providers/resolve-selection.js";
 import {
   CLAUDE_CODE_BACKEND,
   CLAUDE_CODE_DEFAULT_MODEL,
-  CLAUDE_CODE_NO_TOOLS_NOTE,
   buildClaudeCodeTurnPrompt,
   claudeCodeChatEnv,
   createClaudeCodeChatProvider,
@@ -20,7 +20,9 @@ import {
   resolveClaudeCodeChatBackend,
   runClaudeCodeAuthLogin,
 } from "./claude-code-backend.js";
+import { CLAUDE_CODE_NO_TOOLS_NOTE, ToolMarkupFilter, stripToolMarkup } from "./claude-code-tool-markup.js";
 import { setManagedSettingsSystemPathForTests } from "./managed-settings.js";
+import { settledResultsRow } from "./settled-lane-results.js";
 
 function makeRequest(
   messages: ModelRequest["messages"],
@@ -267,6 +269,29 @@ describe("parseClaudeCodeStreamLine & buildClaudeCodeTurnPrompt", () => {
     expect(turn2.prompt).toBe("Follow up");
     expect(turn2.nonSystemCount).toBe(3);
   });
+
+  it("goes on with its session before, in and after a turn that carries the results of background tasks", () => {
+    const user = (content: string): Message => ({ role: "user", content });
+    const assistant = (content: string): Message => ({ role: "assistant", content });
+    const built = (messages: readonly Message[], from?: number) =>
+      buildClaudeCodeTurnPrompt(messages, from !== undefined, from);
+    const first = [user("Hi there"), assistant("Hello!")];
+    const known = built(first).nonSystemHashes;
+    const row = settledResultsRow("Seven files.");
+    const asked = [...first, row, user("Which is the biggest?")];
+    const inTurn = built(asked).nonSystemHashes;
+    expect(inTurn.slice(0, known.length)).toEqual(known);
+    expect(built(asked, known.length).prompt).toContain("Seven files.");
+    expect(built(asked, known.length).prompt).toContain("Which is the biggest?");
+    expect(built(asked, known.length).prompt).not.toContain("Hello!");
+    // The same turn goes on behind an answer of its own.
+    const more = [...asked, assistant("I look."), user("Go on.")];
+    expect(built(more, inTurn.length + 1).prompt).toBe("Go on.");
+    // The next turn no longer has the row.
+    const next = [...first, user("Which is the biggest?"), assistant("a.txt"), user("Thanks")];
+    expect(built(next).nonSystemHashes.slice(0, inTurn.length)).toEqual(inTurn);
+    expect(built(next, inTurn.length + 1).prompt).toBe("Thanks");
+  });
 });
 
 describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
@@ -379,15 +404,78 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
     expect(built.prompt.startsWith("User:\nhello")).toBe(true);
   });
 
-  it("tells Claude on every turn that this chat has no tools, ahead of the runtime's prompt", async () => {
+  it("tells Claude on every turn that this chat has no tools, after the runtime's prompt", async () => {
     const records: FakeChildRecord[] = [];
     const provider = recordingProvider(records);
     await provider.generate(makeRequest([{ role: "system", content: "Use `tool_search`." }, { role: "user", content: "Q1" }]));
     await provider.generate(makeRequest([{ role: "user", content: "No system prompt" }]));
     expect(systemPromptArg(records[0]!)).toBe(
-      `--append-system-prompt=${CLAUDE_CODE_NO_TOOLS_NOTE}\n\nUse \`tool_search\`.`,
+      `--append-system-prompt=Use \`tool_search\`.\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`,
     );
     expect(systemPromptArg(records[1]!)).toBe(`--append-system-prompt=${CLAUDE_CODE_NO_TOOLS_NOTE}`);
+  });
+
+  it("explains that tools are unavailable and hides tool-call markup split across chunks", async () => {
+    const records: FakeChildRecord[] = [];
+    const provider = createClaudeCodeChatProvider({
+      claudePath: "/usr/local/bin/claude",
+      model: CLAUDE_CODE_DEFAULT_MODEL,
+      cwd: "/tmp/ws",
+      env: { PATH: "/usr/bin" } as NodeJS.ProcessEnv,
+      spawnImpl: (binary, args, opts) => {
+        const record: FakeChildRecord = {
+          binary,
+          args: [...args],
+          env: opts.env,
+          cwd: opts.cwd,
+          stdinText: "",
+          killedSignals: [],
+        };
+        records.push(record);
+        const { child } = makeFakeChild((proc, stdinText) => {
+          record.stdinText = stdinText;
+          const delta = (text: string): void => {
+            proc.stdout.write(
+              `${JSON.stringify({
+                type: "stream_event",
+                event: {
+                  type: "content_block_delta",
+                  delta: { type: "text_delta", text },
+                },
+              })}\n`,
+            );
+          };
+          delta("Let me look.\n<inv");
+          delta('oke name="bash"><parameter name="command">ls -la</param');
+          delta("eter></invoke>\nDone.");
+          proc.stdout.write(
+            '{"type":"result","subtype":"success","is_error":false,"result":"x","session_id":"sess-1"}\n',
+          );
+          proc.finish(0);
+        });
+        return child as unknown as ChildProcess;
+      },
+    });
+
+    const events: ModelStreamEvent[] = [];
+    for await (const event of provider.stream!(makeRequest([{ role: "user", content: "explain this repo" }]))) {
+      events.push(event);
+    }
+
+    const shown = events
+      .filter((event) => event.kind === "model.stream.delta")
+      .map((event) => event.content)
+      .join("");
+    expect(shown).not.toMatch(/<inv|<parameter|ls -la/u);
+    expect(shown).toContain("Let me look.");
+    expect(shown).toContain(
+      "The model asked to run `bash`, but the claude-code backend can't run tools, so nothing ran.",
+    );
+    expect(shown).toContain("Done.");
+    expect(events.find((event) => event.kind === "model.stream.completed")?.response?.content).toBe(
+      shown,
+    );
+    expect(records[0]!.args).toContain(`--append-system-prompt=${CLAUDE_CODE_NO_TOOLS_NOTE}`);
   });
 
   it("streams text and thinking deltas, declares plan billing, strips env keys, and resumes session on turn 2", async () => {
@@ -473,7 +561,7 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
       totalTokens: 15,
     });
 
-    expect(records[0]!.args).toContain(`--append-system-prompt=${CLAUDE_CODE_NO_TOOLS_NOTE}\n\nProject instructions`);
+    expect(records[0]!.args).toContain(`--append-system-prompt=Project instructions\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`);
     expect(records[0]!.args).toContain("--tools");
     expect(records[0]!.args).toContain("--strict-mcp-config");
     expect(records[0]!.args).toContain("--setting-sources");
@@ -495,7 +583,7 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
     expect(resp2.content).toBe("Turn 2");
     expect(records[1]!.args).toContain("--resume");
     expect(records[1]!.args).toContain("sess-abc");
-    expect(records[1]!.args).toContain(`--append-system-prompt=${CLAUDE_CODE_NO_TOOLS_NOTE}\n\nProject instructions`);
+    expect(records[1]!.args).toContain(`--append-system-prompt=Project instructions\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`);
     expect(records[1]!.stdinText).toBe("Second question");
 
     // Turn 3: conversation reset (e.g. /new) -> does NOT pass stale `--resume`.
@@ -603,7 +691,7 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
     expect(records[3]!.args).toContain("--resume");
     expect(records[3]!.args).toContain("sess-main-3");
     expect(records[3]!.stdinText).toBe("Q3");
-    expect(records[3]!.args).toContain(`--append-system-prompt=${CLAUDE_CODE_NO_TOOLS_NOTE}\n\nSys B (changed)`);
+    expect(records[3]!.args).toContain(`--append-system-prompt=Sys B (changed)\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`);
 
     // Failed resumed turn clears session so subsequent turn starts fresh instead of looping on dead session
     failNext = true;
@@ -670,7 +758,7 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
         { role: "user", content: "hi" },
       ]),
     );
-    expect(seenArgs[0]).toContain(`--append-system-prompt=${CLAUDE_CODE_NO_TOOLS_NOTE}\n\n---\ntitle: AGENTS\n---`);
+    expect(seenArgs[0]).toContain(`--append-system-prompt=---\ntitle: AGENTS\n---\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`);
 
     const bad = await resolveClaudeCodeChatBackend({
       model: "--dangerously-skip-permissions",
@@ -768,6 +856,144 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
     );
   });
 
+  it("starts claude on the full name it checked when managed settings hold model rules, and says so when claude lacks it", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-claude-managed-"));
+    const managedFile = path.join(dir, "managed-settings.json");
+    const full = canonicalizeModelAlias("anthropic", "sonnet");
+    /** The model `claude` is started on for `model` under `models`, and what a turn ends with. */
+    const start = async (models: object | undefined, model: string, error?: string) => {
+      writeFileSync(managedFile, JSON.stringify(models === undefined ? {} : { models }), "utf8");
+      let started: string | undefined;
+      let keepsModel: string | undefined;
+      const resolved = await resolveClaudeCodeChatBackend({
+        model,
+        env: {} as NodeJS.ProcessEnv,
+        locateClaudeCode: () => ({ ok: true, path: "/usr/local/bin/claude" }),
+        spawnImpl: (_binary, args, { env }) => {
+          started = args[args.indexOf("--model") + 1];
+          keepsModel = env?.["CLAUDE_CODE_DISABLE_LEGACY_MODEL_REMAP"];
+          const result = { type: "result", subtype: "success", is_error: error !== undefined };
+          return makeFakeChild((proc) => {
+            proc.stdout.write(`${JSON.stringify({ ...result, result: error ?? "ok" })}\n`);
+            proc.finish(error === undefined ? 0 : 1);
+          }).child as unknown as ChildProcess;
+        },
+      });
+      if (!resolved.ok) return { refused: resolved.reason };
+      const request = makeRequest([{ role: "user", content: "hi" }]);
+      const ended = await resolved.provider.generate(request).then(
+        ({ content }) => content,
+        (reason: Error) => reason.message,
+      );
+      return { started, keepsModel, named: resolved.model, ended };
+    };
+    setManagedSettingsSystemPathForTests(managedFile);
+    try {
+      for (const model of ["sonnet", "anthropic/sonnet", "claude-code/sonnet"])
+        expect((await start({ denylist: ["claude-opus-4-1"] }, model)).started, model).toBe(full);
+      // The name the person chose stays the one the session goes by, so a rule for it holds when it is asked again.
+      expect(await start({ denylist: ["claude-opus-4-1"] }, "sonnet")).toEqual({ started: full, keepsModel: "1", named: "sonnet", ended: "ok" });
+      expect((await start({ allowlist: ["claude-*"] }, "sonnet")).started).toBe(full);
+      for (const model of ["sonnet", "anthropic/sonnet", "best"])
+        expect(await start(undefined, model)).toEqual({ started: model, keepsModel: undefined, named: model, ended: "ok" });
+      for (const model of [full, `anthropic/${full}`, "claude-unknown-9"])
+        expect((await start({ denylist: ["claude-opus-4-1"] }, model)).started).toBe(model);
+      // Rules that hold whichever model Claude Code has for the name leave it as it was typed, as in 1.9.0.
+      for (const rules of [{ defaultModel: "sonnet" }, { denylist: ["openai/*"] }, { allowlist: ["sonnet"] }])
+        expect(await start(rules, "sonnet"), JSON.stringify(rules)).toEqual({ started: "sonnet", keepsModel: undefined, named: "sonnet", ended: "ok" });
+      expect((await start({ denylist: [full] }, "anthropic/sonnet")).refused).toContain("models.denylist");
+      expect((await start({ denylist: ["claude-opus-*"] }, "best")).refused).toContain("Claude Code picks the model itself");
+
+      const lacks = (model: string) => `There's an issue with the selected model (${model}).`;
+      const told = (await start({ denylist: ["claude-opus-4-1"] }, "sonnet", lacks(full))).ended;
+      expect(told).toContain(lacks(full));
+      // At the start, because a chat shows only the first 240 characters of an error.
+      expect(told?.slice(0, 200)).toContain(`start Claude Code on "${full}" for "sonnet"`);
+      expect(told?.slice(0, 200)).toContain("update Claude Code or name another permitted model.");
+      expect((await start({ denylist: ["claude-opus-4-1"] }, "sonnet", "Overloaded")).ended).not.toContain("Omega start");
+      expect((await start(undefined, "sonnet", lacks(full))).ended).not.toContain("Omega start");
+    } finally {
+      setManagedSettingsSystemPathForTests(undefined);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("starts a chat for which nobody typed a model on one the managed model rules permit, and names it", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-claude-managed-"));
+    const managedFile = path.join(dir, "managed-settings.json");
+    const full = (name: string) => canonicalizeModelAlias("anthropic", name);
+    const start = async (models: object | undefined, saved?: string, env: NodeJS.ProcessEnv = {}, typed?: string) => {
+      writeFileSync(managedFile, JSON.stringify(models === undefined ? {} : { models }), "utf8");
+      const resolved = await resolveClaudeCodeChatBackend({
+        ...(saved === undefined ? {} : { model: saved, savedModel: true }),
+        ...(typed === undefined ? {} : { model: typed }),
+        env,
+        locateClaudeCode: () => ({ ok: true, path: "/usr/local/bin/claude" }),
+      });
+      return resolved.ok ? { model: resolved.model, notice: resolved.notice } : resolved.reason;
+    };
+    setManagedSettingsSystemPathForTests(managedFile);
+    try {
+      // A rule for another model, as in 1.9.0: the same model as without rules, and nothing to say.
+      for (const rule of ["claude-opus-4-1", "claude-sonnet-*", "openai/*"])
+        expect(await start({ denylist: [rule] }), rule).toEqual({ model: CLAUDE_CODE_DEFAULT_MODEL, notice: undefined });
+      // A rule for that model itself, or a list without it: another one that is permitted.
+      const others: readonly (readonly [object, string, string])[] = [
+        [{ denylist: ["*opus*"] }, full("sonnet"), full("sonnet")],
+        [{ allowlist: ["sonnet"] }, "sonnet", "sonnet"],
+        [{ allowlist: ["claude-opus-4-6"] }, "claude-opus-4-6", "claude-opus-4-6"],
+      ];
+      for (const [models, model, started] of others)
+        expect(await start(models), JSON.stringify(models)).toEqual({
+          model,
+          notice: `Claude Code's usual model "${CLAUDE_CODE_DEFAULT_MODEL}" is not permitted by your organization's model rules, so Claude Code starts on ${started}. To choose another permitted model, use --model.`,
+        });
+      // A saved name whose model Claude Code picks itself.
+      expect(await start(undefined, "best")).toEqual({ model: "best", notice: undefined });
+      expect(await start({ denylist: ["openai/*"] }, "best")).toEqual({ model: "best", notice: undefined });
+      expect(await start({ denylist: ["claude-opus-4-1"] }, "best")).toEqual({
+        model: CLAUDE_CODE_DEFAULT_MODEL,
+        notice: expect.stringContaining(`Claude Code starts on ${CLAUDE_CODE_DEFAULT_MODEL}`),
+      });
+      // A saved model that 1.9.0 started and the rules refuse now: another one, and the line says which and why.
+      const goesOn = [
+        [{ denylist: [`*${full("sonnet").slice(-4)}`] }, "sonnet"],
+        [{ denylist: [full("sonnet")] }, "claude-code/sonnet"],
+        [{ denylist: ["claude-sonnet-4-6"] }, "us.anthropic.claude-sonnet-4-6-v1:0"],
+        [{ denylist: ["claude-code/sonnet"] }, "sonnet"],
+      ] as const;
+      for (const [models, saved] of goesOn) {
+        const went = await start(models, saved);
+        expect(went, saved).toEqual({
+          model: expect.stringMatching(/^claude-opus-/u),
+          notice: expect.stringMatching(new RegExp(`^The saved model "${saved}" is not permitted by your organization's model rules, so Claude Code starts on claude-opus-`, "u")),
+        });
+        expect(await start(models, undefined, {}, saved), `${saved}, typed`).toContain("models.denylist");
+      }
+      const pinned = { ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-opus-4-1" };
+      expect(await start({ denylist: ["claude-opus-4-1"] }, "sonnet", pinned)).toEqual({
+        model: CLAUDE_CODE_DEFAULT_MODEL,
+        notice: `ANTHROPIC_DEFAULT_SONNET_MODEL sets Claude Code's model for "sonnet" to "claude-opus-4-1", which your organization's model rules don't permit, so Claude Code starts on ${CLAUDE_CODE_DEFAULT_MODEL}. To choose another permitted model, use --model.`,
+      });
+      expect(await start({ denylist: ["claude-opus-4-1"] }, undefined, pinned, "sonnet")).toContain("change that variable");
+      // One that 1.9.0 refused as well stays refused, and so does a start with nothing permitted.
+      const refusedBefore = [
+        [{ denylist: ["sonnet"] }, "sonnet"],
+        [{ denylist: ["anthropic/sonnet"] }, "sonnet"],
+        [{ allowlist: ["claude-opus-5-6"] }, "sonnet"],
+        [{ allowlist: ["claude-opus-5-6", "anthropic/sonnet"], denylist: [full("sonnet")] }, "sonnet"],
+      ] as const;
+      for (const [models, saved] of refusedBefore)
+        expect(await start(models, saved), JSON.stringify(models)).toMatch(/; it is the saved model, and --model claude-opus-\S+ chooses a permitted one\.$/u);
+      expect(await start({ denylist: ["claude-*"] }, "sonnet")).toContain("models.denylist");
+      expect(await start({ denylist: ["claude-*"] })).toContain("models.denylist");
+      expect(await start({ allowlist: ["openai/*"] })).toContain("not permitted by managed policy");
+    } finally {
+      setManagedSettingsSystemPathForTests(undefined);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses resolveClaudeCodeChatBackend when managed settings block anthropic", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "omega-claude-managed-"));
     const managedFile = path.join(dir, "managed-settings.json");
@@ -784,5 +1010,31 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
       setManagedSettingsSystemPathForTests(undefined);
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("claude-code tool markup filter", () => {
+  it("passes a bare <invoke> mentioned in prose through unchanged", () => {
+    const reply = "I can't emit <invoke> calls here, but you can run `ls` yourself. The <invoke tag is just text.";
+    expect(stripToolMarkup(reply)).toBe(reply);
+  });
+
+  it("holds a tool-call opener split across chunks and still blocks the call", () => {
+    const filter = new ToolMarkupFilter();
+    const shown = [
+      filter.push("Checking.\n<invoke na"),
+      filter.push('me="bash"><parameter name="command">ls</parameter></invoke>'),
+      filter.push("\nDone."),
+      filter.flush(),
+    ].join("");
+    expect(shown).not.toContain("<invoke");
+    expect(shown).toContain("The model asked to run `bash`");
+    expect(shown).toContain("Done.");
+    expect(filter.blockedCount).toBe(1);
+  });
+
+  it("returns an unterminated opener without a readable tool name as text", () => {
+    const reply = 'Use <invoke name="';
+    expect(stripToolMarkup(reply)).toBe(reply);
   });
 });

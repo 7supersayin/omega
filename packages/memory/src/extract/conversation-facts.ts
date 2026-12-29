@@ -415,7 +415,10 @@ const questionLead = /^\s*["'“‘(¿]*\s*(?:who|whom|whose|what|when|where|why
 // A single word like “right” can be the object of the assertion. Require a tag delimiter,
 // or the distinctive contracted-auxiliary + subject syntax of “didn't you”.
 const questionTag = /(?:\s+(?:huh|eh)|[,—–]\s*(?:right|correct|yes|no|eh|huh)|(?:[,—–]\s*(?:did|do|are|is|will|would|can)|\b[a-z]+n['’]t)\s+(?:i|we|you|he|she|it|they))[.!]?\s*$/iu;
-const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
+let sentences: Intl.Segmenter | undefined;
+/** Made when it is first needed: the first one of a process takes Node 10 ms, and most starts split no text into sentences. */
+const sentenceSegmenter = (): Intl.Segmenter =>
+  (sentences ??= new Intl.Segmenter("en", { granularity: "sentence" }));
 const listedAbbreviation = /(?:\.|\b(?:[a-z]|dr|mr|mrs|ms|mx|prof|rev|gen|lt|sgt|capt|sen|rep|no|sr|jr|st|vs|etc|fig|inc|ltd|dept|approx|pres|supt|brig|insp|sept|corp|univ|assoc|cmdr|cmdre|comdr|commdr|brigdr|lieut|col|gov|adm|maj|cpl|pvt|hon|fr|br|messrs|mme|mlle|esp|est|ave|blvd))\.$/iu;
 // ICU may split after a title, initial or unfamiliar abbreviation (“Cmdr. Morgan”, “Lieut. Dan”). A period is an
 // independent boundary only after an ordinary word: not a listed or dotted abbreviation, a vowel-less token, or a
@@ -434,7 +437,7 @@ function citedAssertion(span: ConversationFactSupport, source: ConversationFactS
   if (!/[.!。！]$/u.test(quote)) return false;
   const last = content.trimEnd().length;
   let left = 0;
-  for (const { index, segment } of sentenceSegmenter.segment(content)) {
+  for (const { index, segment } of sentenceSegmenter().segment(content)) {
     const part = segment.trimEnd(), right = index + part.length;
     // A bare newline, a soft wrap before a lowercase continuation, or an ambiguous abbreviation
     // is not a sentence boundary: keep the segments together so later punctuation stays visible.

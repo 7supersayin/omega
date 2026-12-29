@@ -297,6 +297,17 @@ describe("SURF-01: --help never runs a command", () => {
     expect(rule).toContain("--server");
   });
 
+  it("`omega models <sub> --help` prints the lines of `omega model <sub>`, which it runs", async () => {
+    for (const sub of ["add", "edit", "remove", "import", "hide", "show", "validate", "compaction", "smoke"]) {
+      const page = await help(["models", sub, "--help"]);
+      expect(page.split("\n")[0]).toBe(`omega models ${sub}`);
+      expect(page.split("\n").slice(1)).toEqual((await help(["model", sub, "--help"])).split("\n").slice(1));
+      expect(page).not.toContain("No separate usage line");
+    }
+    // These have the line of `omega models` itself.
+    for (const sub of ["list", "catalog", "refresh"]) expect(await help(["models", sub, "--help"])).toContain("omega models refresh [provider] [--json]");
+  });
+
   it("`omega society run --help` prints the run's own help, and a flag before --help still gets the reference line", async () => {
     // It printed the reference slice: the synopsis, with no route's time limit and no flag's default (SOC-S6-b).
     const before = tree(home) + tree(project);
@@ -540,7 +551,7 @@ describe("unified single usage definitions and missing flags across families", (
     }
     for (const line of PROMPT_COMMANDS.lines) expect(full).toContain(line.usage);
 
-    // Personal: single inventory covers health/recover/status/stop with --id, --stale-ms, --no-probe, --require-service, --install-service, --activate-service, --reason.
+    // Personal: single inventory covers health/recover/status/stop and service cleanup with --id, --stale-ms, --no-probe, --require-service, --reason, and service path flags.
     const personalHealth = PERSONAL_COMMANDS.lines.find((l) => l.usage.startsWith("omega personal health "))!.usage;
     for (const flag of ["--id", "--stale-ms", "--no-probe", "--require-service"]) expect(personalHealth).toContain(flag);
     const personalStop = PERSONAL_COMMANDS.lines.find((l) => l.usage.startsWith("omega personal stop "))!.usage;

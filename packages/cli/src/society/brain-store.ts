@@ -17,7 +17,8 @@
  * CONTRIBUTE GATE (the safety-critical decision): self-assessed chat outcomes may only land as `insight` soft
  * priors; `saveVerified` ground truth is reserved for `executionVerified` results (a tool/test actually passed).
  */
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { constants, lstatSync, mkdirSync } from "node:fs";
+import { open } from "node:fs/promises";
 import {
   BrainMemoryBackend,
   FileForgedToolStore,
@@ -27,7 +28,8 @@ import {
   inputHashOf,
   isEmbeddingSendRefusal,
   lexicalFallbackEmbed,
-  withFileStoreLock,
+  withFileStoreLock as takeStoreLock,
+  writeFileAtomicSync,
   type BatchMemoryEmbedder,
   type BrainMemoryState,
   type BrainSimilarityPort,
@@ -47,6 +49,25 @@ import {
 import path from "node:path";
 
 const DEFAULT_RECALL_LIMIT = 5;
+
+/** Reads `file` itself as UTF-8: a symlink in its place, or anything but a regular file, is refused. */
+async function readOwnFile(file: string): Promise<string> {
+  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error("not a regular file");
+    return await handle.readFile("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
+function isSymlink(target: string): boolean {
+  try {
+    return lstatSync(target).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
 
 /** Run an async op, returning `fallback` if it throws (recall must never break a turn). */
 async function softAsync<T>(op: () => Promise<T>, fallback: T): Promise<T> {
@@ -109,6 +130,21 @@ function outputToText(output: unknown): string {
   }
 }
 
+/** The key of a goal that a team solved, with the place where it did. Earlier versions put no place in it. */
+const goalKeyAt = (goal: string, ranAt: string | undefined): string => goalKeyOf(ranAt === undefined ? goal : `${goal}\n${ranAt}`);
+/** Where a request that goes to `goesTo` looks: what may go along there. */
+const goalKeysFor = (goal: string, { goesTo, earlierToo }: BrainRecallQuery): readonly string[] => {
+  if (goesTo === undefined) return [goalKeyOf(goal), goalKeyAt(goal, AT_A_PROVIDER)];
+  const places = [...new Set([goesTo, AT_A_PROVIDER])].map((place) => goalKeyAt(goal, place));
+  return goesTo === ON_THIS_COMPUTER || earlierToo === true ? [...places, goalKeyOf(goal)] : places;
+};
+
+/** Whether an insight may go along: what the person had saved with the `remember` tool always does. */
+function admitsInsight(metadata: Readonly<Record<string, unknown>> | undefined, admits: NonNullable<BrainRecallQuery["admits"]>): boolean {
+  const [ranAt, sessionId, source] = (["ranAt", "sessionId", "source"] as const).map((key) => (metadata === undefined ? undefined : ownField(metadata, key)));
+  return admits({ ...(typeof ranAt === "string" ? { ranAt } : {}), ...(typeof sessionId === "string" ? { sessionId } : {}) }, source === "assistant-remember-tool");
+}
+
 /**
  * Open the store-backed shared brain at `dir`. `shared` is informational (the HUD/telemetry distinguishes the
  * machine brain from a solo one). Stores are constructed per-op inside the lock so each op sees the latest
@@ -122,12 +158,13 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
 
   // `similarity` overrides the default lexical Jaccard partial-match. When provided (the semantic-recall path),
   // insight recall scores by MEANING (cosine) rather than token overlap.
-  async function loadInsightsBackend(similarity?: BrainSimilarityPort): Promise<BrainMemoryBackend> {
+  async function loadInsightsBackend(similarity?: BrainSimilarityPort, admits?: BrainRecallQuery["admits"]): Promise<BrainMemoryBackend> {
     const backend = new BrainMemoryBackend(similarity !== undefined ? { similarity } : {});
-    const raw = await softAsync(async () => await readFile(insightsPath, "utf8"), "");
+    const raw = await softAsync(async () => await readOwnFile(insightsPath), "");
     if (raw.length > 0) {
       try {
-        backend.importState(JSON.parse(raw) as BrainMemoryState);
+        const state = JSON.parse(raw) as BrainMemoryState;
+        backend.importState(admits === undefined ? state : { ...state, entries: state.entries.filter(({ record }) => admitsInsight(record.metadata, admits)) });
       } catch {
         // corrupt/half-written snapshot → start from empty rather than crash the turn.
       }
@@ -198,7 +235,7 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
           withFileStoreLock(insightsPath, "society brain insights", async () => {
             // First load with the lexical default to enumerate stored insight texts, then (if a semantic embedder
             // is configured) pre-warm a cosine port over query + those texts and re-score by MEANING.
-            const lexical = await loadInsightsBackend();
+            const lexical = await loadInsightsBackend(undefined, query.admits);
             let backend = lexical;
             if (embedder !== undefined) {
               // Match the scorer's haystack EXACTLY: relevance is similarity(query, content + " " + [...entry.tags]),
@@ -209,7 +246,7 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
                 .exportState()
                 .entries.map((e) => `${e.record.content} ${e.record.tags.map((t) => t.toLowerCase()).join(" ")}`);
               const port = await prewarmedSemanticPort(text, itemTexts, guardedRelease, beforeSend);
-              if (port !== undefined) backend = await loadInsightsBackend(port);
+              if (port !== undefined) backend = await loadInsightsBackend(port, query.admits);
             }
             const hits = await guardedRelease(() => backend.retrieve(text, k));
             return guardedRelease(() => hits?.map((h) => h.content) ?? []) ?? [];
@@ -221,11 +258,11 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
         () =>
           withFileStoreLock(verifiedPath, "society brain verified", async () => {
             const mem = new FileVerifiedTreeMemory(verifiedPath, undefined, await brainRedaction()); // a recall rewrites the file
-            const goalKey = goalKeyOf(text), inputHash = inputHashOf(text);
+            const inputHash = inputHashOf(text);
             return guardedRelease(() => {
               // Retain the r3 pre-write gate: the snapshot may predate refusal.
               assertHeldSecretAdmission();
-              const rec = mem.recallVerified(goalKey, inputHash);
+              const rec = goalKeysFor(text, query).map((key) => mem.recallVerified(key, inputHash)).find((found) => found !== undefined);
               return rec && ownField(rec, "sanitized") !== true ? [{ goal: text, artifact: outputToText(rec.output) }] : [];
             }) ?? [];
           }),
@@ -236,9 +273,8 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
         () =>
           withFileStoreLock(decompPath, "society brain decompositions", async () => {
             const mem = new FileVerifiedTreeMemory(decompPath, undefined, await brainRedaction());
-            const goalKey = goalKeyOf(text);
             return guardedRelease(() => {
-              const rec = mem.recallDecomposition(goalKey);
+              const rec = goalKeysFor(text, query).map((key) => mem.recallDecomposition(key)).find((found) => found !== undefined);
               return rec ? [{ goal: text, subtasks: [...rec.subgoals] }] : [];
             }) ?? [];
           }),
@@ -262,8 +298,8 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
     },
 
     async contribute(c: BrainContribution): Promise<BrainWriteResult> {
-      const provenance = ownField(c, "provenance"); if (provenance === undefined || !isBrainProvenanceSource(ownField(provenance, "source"))) return { written: false, reason: "refused: the contribution names no known source" }; await mkdir(dir, { recursive: true }).catch(() => {});
-      let wroteInsight = false;
+      const provenance = ownField(c, "provenance"); if (provenance === undefined || !isBrainProvenanceSource(ownField(provenance, "source"))) return { written: false, reason: "refused: the contribution names no known source" };
+      let wroteInsight = false; const ranAt = ownField(provenance, "ranAt");
       let wroteVerified = false;
 
       // A write attempt is recorded as SUCCESSFUL only if the lock-protected op actually completed. Swallowing
@@ -288,12 +324,13 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
                   goal: c.goal,
                   verification: c.executionVerified ? "executed" : "self-assessed",
                   source: c.provenance.source,
-                  ...(c.provenance.sessionId !== undefined ? { sessionId: c.provenance.sessionId } : {}),
+                  ...(c.provenance.sessionId !== undefined ? { sessionId: c.provenance.sessionId } : {}), ...(ownField(provenance, "folder") !== undefined ? { folder: ownField(provenance, "folder")! } : {}), ...(ranAt !== undefined ? { ranAt } : {}),
                 },
               });
               // Each string is masked, never the serialized text: a rule that ate a quote's escape would corrupt the file.
-              const text = stringifyRedacted(backend.exportState(), await knownSecretValues()); assertHeldSecretAdmission(); await writeFile(insightsPath, text, { encoding: "utf8", mode: 0o600 });
-              await chmod(insightsPath, 0o600).catch(() => undefined);
+              const text = stringifyRedacted(backend.exportState(), await knownSecretValues()); assertHeldSecretAdmission();
+              // A private temp file renamed into place: a link planted at the brain file is replaced, never written through.
+              writeFileAtomicSync(insightsPath, text);
               return true;
             }),
           false
@@ -309,7 +346,7 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
             withFileStoreLock(verifiedPath, "society brain verified", async () => {
               const mem = new FileVerifiedTreeMemory(verifiedPath, undefined, await brainRedaction());
               const entry = {
-                goalKey: goalKeyOf(c.goal),
+                goalKey: goalKeyAt(c.goal, ranAt),
                 inputHash: inputHashOf(c.goal),
                 output: snapshotForBrain(c.artifact), // masked by the store (redactValues), which marks the record sanitized when it changes
                 certificateKind: "execute",
@@ -326,7 +363,7 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
               () =>
                 withFileStoreLock(decompPath, "society brain decompositions", async () => {
                   const mem = new FileVerifiedTreeMemory(decompPath, undefined, await brainRedaction());
-                  const goalKey = goalKeyOf(c.goal), decomposition = snapshotForBrain(c.decomposition!); assertHeldSecretAdmission(); mem.saveDecomposition(goalKey, decomposition);
+                  const goalKey = goalKeyAt(c.goal, ranAt), decomposition = snapshotForBrain(c.decomposition!); assertHeldSecretAdmission(); mem.saveDecomposition(goalKey, decomposition);
                   return true;
                 }),
               false
@@ -344,7 +381,7 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
         return { written: false, reason: failed ? "write failed (lock contention or disk error) — nothing persisted" : "nothing to contribute" };
       }
       return { written: true };
-    },
+    }, ...forgettingInsights(insightsPath, loadInsightsBackend),
   };
 }
 
@@ -363,6 +400,11 @@ export function openSocietyBrain(args: readonly string[], opts: OpenSocietyBrain
   }
   try {
     const resolved = resolveBrainDir(args, opts);
+    // A `--solo` brain lives inside the workspace, which may be a cloned repository: a `.omega` or brain folder
+    // that is a link would carry every brain write out of it.
+    if (resolved.source === "solo" && [path.dirname(resolved.dir), resolved.dir].some(isSymlink)) {
+      return createNullBrain("brain unavailable");
+    }
     // SEMANTIC RECALL (opt-in): a real embedder puts a network call in the per-turn hot recall path, so it is
     // gated behind OMEGA_SEMANTIC_RECALL=1 AND a provider's keys (Vertex, Azure, OpenAI…). Absent either, recall stays lexical
     // (byte-identical to before). The embedder is fail-soft, so even when enabled a network blip degrades to
@@ -398,5 +440,56 @@ function isBrainProvenanceSource(source: unknown): boolean {
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import type { FileVerifiedTreeMemoryOptions } from "@omega/core";
-import { BRAIN_PROVENANCE_SOURCES } from "./brain.js";
-import { ownField } from "../own-fields.js";
+import { BRAIN_PROVENANCE_SOURCES, type BrainProvenanceSource } from "./brain.js"; import type { MemoryRecord } from "@omega/core"; import { hasFact } from "../chat/recalled-facts.js"; import { ONE_CHAT } from "../chat/deleted-chat-turns.js";
+import { ownField, regExpTest } from "../own-fields.js";
+
+const SAVED_BY_A_PERSON: BrainProvenanceSource = "assistant-remember-tool";
+
+/** Taking insights out of `file`: those of a deleted chat, but for what a person had saved, and those that have a fact in them. */
+function forgettingInsights(
+  file: string,
+  load: () => Promise<BrainMemoryBackend>,
+): Required<Pick<SocietyBrain, "forgetChat" | "forgetFacts">> {
+  /** Throws when the file cannot be read or written. A brain without one has learned nothing. */
+  const forget = async (matches: (insight: MemoryRecord) => boolean): Promise<number> => {
+    try {
+      if ((await readOwnFile(file)) === "") return 0;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+      throw error;
+    }
+    return withFileStoreLock(file, "society brain insights", async () => {
+      const backend = await load();
+      const going = backend.exportState().entries.filter(({ record }) => matches(record));
+      if (going.length === 0) return 0;
+      backend.erase(going.map(({ record }) => record.id));
+      const text = stringifyRedacted(backend.exportState(), await knownSecretValues());
+      assertHeldSecretAdmission();
+      writeFileAtomicSync(file, text);
+      return going.length;
+    });
+  };
+  return {
+    async forgetChat(chat, deletedAt) {
+      let unclear = 0;
+      const taken = await forget(({ metadata = {}, createdAt }) => {
+        if (ownField(metadata, "sessionId") !== chat.sessionId || createdAt > deletedAt) return false;
+        if (ownField(metadata, "source") === SAVED_BY_A_PERSON) return false;
+        const folder = ownField(metadata, "folder");
+        if (regExpTest(ONE_CHAT, chat.sessionId) || folder === chat.folder) return true;
+        if (folder === undefined) unclear += 1;
+        return false;
+      });
+      return { taken, unclear };
+    },
+    forgetFacts: (facts) =>
+      forget(({ content }) => facts.some((fact) => hasFact(content, fact))),
+  };
+}
+import { AT_A_PROVIDER, ON_THIS_COMPUTER } from "../chat/places-of-words.js";
+
+/** The lock makes a missing folder without naming its rights. The brain's is for this user alone, also in a home that others can open. Made without a wait, so saves keep their order. */
+async function withFileStoreLock<T>(file: string, store: string, operation: () => Promise<T>): Promise<T> {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  return await takeStoreLock(file, store, operation);
+}

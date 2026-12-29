@@ -1,6 +1,6 @@
 import { confirmAddressed, hasControlPromptTransport } from "./terminal-io.js";
 import type { ToolApprovalRequest } from "@omega/core";
-import { BROWSER_ACTING_TOOLS } from "./browser-driver-status.js";
+import { BROWSER_ACTING_TOOLS } from "./browser-acting-tools.js";
 import { currentLaneApprovalScope, laneAwareConfirm } from "./lane-approval-origin.js";
 import type { ChatBrowserAutonomy } from "./operator-state.js";
 
@@ -76,7 +76,7 @@ export function formatBrowserPageChangingTools(): string {
  * this sentence is safe; the sentence being stricter than the gate is what was not.
  */
 export const BROWSER_APPROVAL_INVARIANT =
-  `page-changing browser actions (${formatBrowserPageChangingTools()}) are approval-gated per call; ` +
+  `page-changing browser actions (${formatBrowserPageChangingTools()}) are approval-gated per call, or for one site until you close Omega when you say so on its card; ` +
   "read-only actions follow browser autonomy (/browser)";
 
 /**
@@ -136,7 +136,7 @@ export function browserConsequentialConfirmer(
         command: `${request.tool}${request.origin !== undefined ? ` on ${request.origin}` : ""}: ${request.reason}`,
         risk: "high",
         factor: "browser_consequential",
-        grants: []
+        yes: goesOnInWords(request), grants: []
       })) === true;
     } catch {
       return false;
@@ -146,3 +146,35 @@ export function browserConsequentialConfirmer(
 
 // Imported last (imports are hoisted) so the lines above keep their numbers.
 import type { ChatConfirmRequest } from "./types.js";
+import { goesOnInWords } from "./page-on-card.js";
+
+/** The fields in which a tool of the browser can take an address. */
+const ADDRESS_FIELDS = ["url", "href", "uri", "address"] as const;
+/** The address that a call names, wherever that goes. */
+export function addressIn(args: unknown): string | undefined {
+  if (typeof args !== "object" || args === null) return undefined;
+  for (const field of ADDRESS_FIELDS) {
+    const value: unknown = ownField(args as Readonly<Record<string, unknown>>, field);
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  return undefined;
+}
+/** It is one of the web, in the field that web_fetch has too: then the card is the one of web_fetch. */
+export function opensWebAddress(args: unknown): boolean {
+  const url: unknown = typeof args === "object" && args !== null ? ownField(args as Readonly<Record<string, unknown>>, "url") : undefined;
+  return typeof url === "string" && URL.canParse(url) && ["http:", "https:"].includes(new URL(url).protocol);
+}
+/** A file, or a page of a server on this very computer: the address itself goes nowhere else. */
+export function staysHere(address: string): boolean {
+  const whole = wholeAddress(address);
+  if (!URL.canParse(whole)) return false;
+  const { protocol, hostname, pathname } = new URL(whole); if (protocol === "about:") return true;
+  // `file:////server/share` names another computer in the path.
+  if (protocol === "file:") return hostname === "" && !regExpTest(/^\/(?:[\\/]|%2f|%5c)/iu, pathname);
+  return (protocol === "http:" || protocol === "https:") && isThisComputer(hostname);
+}
+import { ownField, regExpTest } from "../own-fields.js";
+import { isThisComputer } from "./yes-kinds.js";
+/** A browser takes `localhost:3000` for `http://localhost:3000`. */
+export const wholeAddress = (address: string): string =>
+  regExpTest(/^[a-z][a-z\d+.-]*:(?!\d)/iu, address) ? address : `http://${address}`;

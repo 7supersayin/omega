@@ -5,20 +5,20 @@
 
 Local-first headless Omega Studio workflow graph and run server.
 
-Publication receipt: `@future-agi/omega-studio@1.9.0` at `https://registry.npmjs.org/` (2026-12-21T05:35:35.925Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
+Publication receipt: `@future-agi/omega-studio@1.16.0` at `https://registry.npmjs.org/` (2026-12-29T04:59:42.554Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
 
 ```sh
 npm config set @future-agi:registry https://registry.npmjs.org/
-npm install @future-agi/omega-studio@1.9.0
+npm install @future-agi/omega-studio@1.16.0
 ```
 
 ## Entry points
 
 | Import path | Summary | Source | Built file | Values |
 | --- | --- | --- | --- | --- |
-| `@omega/studio` | No module comment. | `packages/studio/src/index.ts` | `packages/studio/dist/index.js` | 128 |
+| `@omega/studio` | No module comment. | `packages/studio/src/index.ts` | `packages/studio/dist/index.js` | 132 |
 | `@omega/studio/testing` | Internal Studio building blocks for workspace integration tests (agent-server's serve tests), imported as `@omega/studio/testing` instead of reaching into packages/studio/src by relative path. | `packages/studio/src/testing.ts` | `packages/studio/dist/testing.js` | 12 |
-| `@omega/studio/module-scope` | Where the code omega runs may come from: one concern, and the one place in the published CLI that loads a module, or starts JavaScript in another thread or process, by a name or path computed at run time. scripts/release/load-sites.mjs reads the built release and refuses any such site outside this module, so a new caller cannot bypass it; the bundle's guard (packages/cli/scripts/held-name-guard.cjs) refuses, at run time, any bare name a file of omega's package would resolve outside that package. | `packages/studio/src/module-scope.ts` | `packages/studio/dist/module-scope.js` | 38 |
+| `@omega/studio/module-scope` | Where the code omega runs may come from: one concern, and the one place in the published CLI that loads a module, or starts JavaScript in another thread or process, by a name or path computed at run time. scripts/release/load-sites.mjs reads the built release and refuses any such site outside this module, so a new caller cannot bypass it; the bundle's guard (packages/cli/scripts/held-name-guard.cjs) refuses, at run time, any bare name a file of omega's package would resolve outside that package. | `packages/studio/src/module-scope.ts` | `packages/studio/dist/module-scope.js` | 41 |
 
 ## `@omega/studio` value exports
 
@@ -82,6 +82,7 @@ npm install @future-agi/omega-studio@1.9.0
 | `firstOwnFile` | function | The first of `candidates` (relative to the calling module) that exists in the caller's own package. | `packages/studio/src/module-scope.ts` |
 | `forkOwnScript` | function | Fork a script of the caller's own package (child_process.fork). | `packages/studio/src/module-scope.ts` |
 | `formatParseReason` | function | "<parser> <reason> at line N column M" (or "... at line N", or "<parser> <reason>"). | `packages/studio/src/project/parse-error.ts` |
+| `holdServeRunCaller` | function | Holds `caller` for a request that the front sends to Studio; the header names it by the returned key. | `packages/studio/src/receipts/run-caller.ts` |
 | `holdStudioScheduleStart` | function | Holds what a schedule's start stamps its run with, while the request that starts it (the firing's, on Studio's own port) is in flight: keyed by that request's Idempotency-Key, in this process and for this store only. | `packages/studio/src/threads/run-starter.ts` |
 | `hubNodeCommand` | function | The command that runs `args` with this Node for a verified or downloaded Hub entry root; held paths are refused. | `packages/studio/src/module-scope.ts` |
 | `importUserModule` | function | Import a module the user named (see `userModuleUrl`). | `packages/studio/src/module-scope.ts` |
@@ -91,6 +92,7 @@ npm install @future-agi/omega-studio@1.9.0
 | `jsonParseReason` | function | Why JSON.parse refused `text`, as "JSON <reason> at line N column M" or "JSON <reason>": the reason is the parser's own when it is on JSON_REASONS, "Unexpected character" for any "Unexpected token …", else "syntax error". | `packages/studio/src/project/parse-error.ts` |
 | `keptPackageCommand` | function | The command that runs, with this Node, the `omega` bin of the copy `omega update --yes` kept beside the caller's own package (`keptPackageDir`); `dir` must be that directory. | `packages/studio/src/module-scope.ts` |
 | `keptPackageDir` | function | Where `omega update --yes` keeps the package directory it replaced: its hidden sibling `.<name>.previous`. | `packages/studio/src/module-scope.ts` |
+| `langGraphVersionTable` | function | omega_bridge/adapters/_langgraph_versions.py of this installation; undefined when it has no Python bridge. | `packages/studio/src/project/langgraph-version-table.ts` |
 | `listAllStudioRunCandidates` | function | Every matching candidate of an entry in one pass: each link is read and charged once, whatever the filters, so the 10,000-link ceiling (a masked capacity failure) depends only on the entry, never on a context's visibility. | `packages/studio/src/runs/run-candidates.ts` |
 | `listStudioRunCandidates` | function | Entry links are scanned in bounded batches; core ordering alone cannot order a merged view. | `packages/studio/src/runs/run-candidates.ts` |
 | `loadStudioProject` | function | — | `packages/studio/src/project/entry-loader.ts` |
@@ -118,6 +120,7 @@ npm install @future-agi/omega-studio@1.9.0
 | `readRevisionEvidence` | function | Reads a deployment's managed-revision ownership evidence from the SQLite store. | `packages/studio/src/store/revision-ownership.ts` |
 | `refuseHeldPath` | function | Refuse a file inside a package under the held scope (the scope named by `HELD_SCOPE`), however it was named. | `packages/studio/src/module-scope.ts` |
 | `releaseRevisionBarrier` | function | Releases the barrier of exactly this switch; false when it is not the held one. | `packages/studio/src/store/revision-tickets.ts` |
+| `releaseServeRunCaller` | function | Ends what `holdServeRunCaller` began, once the request has its answer. | `packages/studio/src/receipts/run-caller.ts` |
 | `resolveProjectDependency` | function | The entry file of `name`, when the project whose package.json is `manifestFile` declares it: resolved from that project, as the project's own code would (Node's algorithm from the project's directory, so a hoisted install above it counts, as it does for the project). undefined when it is not declared or not installed; a file under the held scope is refused. | `packages/studio/src/module-scope.ts` |
 | `revisionCorePort` | function | The Core port over one store. Flag off: no capability, and every deployment is ineligible (`unsupported-capability`). | `packages/studio/src/store/revision-eligibility.ts` |
 | `revisionOverlapEligibility` | function | Whether these runtimes (the one that would withdraw and its successor) may overlap: each must have declared its sidecars and every one must be qualified. | `packages/studio/src/store/revision-drain.ts` |
@@ -135,6 +138,7 @@ npm install @future-agi/omega-studio@1.9.0
 | `spawnUserShellCommand` | function | Run a capability pack's doctor or eval command through the shell, in the pack's directory, when the user asked for it (`omega capability-packs install --run-doctor/--run-eval`): the command they gave with `--doctor-command`/`--eval-command`, or else omega's default for that kind of pack, which runs the pack's own scripts (`bun run skill:check`, `memory-pack skillpack doctor`, ...). | `packages/studio/src/module-scope.ts` |
 | `startInlineWorker` | function | Start a worker thread on source held in a string (no module file is loaded by name). | `packages/studio/src/module-scope.ts` |
 | `startStudioServer` | function | Starts Studio on a TCP address. If listening fails or produces no TCP address, shutdown fences and joins issued recovery before disposing owned stores. | `packages/studio/src/http/server.ts` |
+| `storedNameNotices` | function | The lines for the owner of the store at `location`; none for a store in which nobody signed in. | `packages/studio/src/names/stored.ts` |
 | `studioAuditLocation` | function | The audit trail's file for a dev store file (`studio.sqlite` gives `studio-audit.sqlite`); in memory for one in memory. | `packages/studio/src/interrupts/controls.ts` |
 | `studioCronCreatedBy` | function | `sha256:` and the first 12 hex digits of a token's SHA-256 digest (given as `sha256:<hex>` or bare hex). | `packages/studio-protocol/src/crons.ts` |
 | `studioCronIdempotencyKey` | function | The Idempotency-Key of a firing's run start. | `packages/studio/src/runs/crons.ts` |
@@ -149,7 +153,7 @@ npm install @future-agi/omega-studio@1.9.0
 | `threadScopeCovers` | function | A scope matches only equal, server-stamped own values; a missing thread cannot satisfy a scope. | `packages/studio/src/threads/thread-stamp.ts` |
 | `userModuleUrl` | function | The URL of a module the user named: a file URL as given; a path (absolute, `./`, `../`, or a file name with a script extension) against `cwd`; a bare package name resolved from `cwd`, never from where omega is installed. | `packages/studio/src/module-scope.ts` |
 | `userNodeCommand` | function | The command that runs a script the user named, with this Node. | `packages/studio/src/module-scope.ts` |
-| `watchStudioProject` | function | — | `packages/studio/src/watch/watcher.ts` |
+| `watchStudioProject` | function | Watches the project, and with it the packages of its workspace that it uses. | `packages/studio/src/watch/watcher.ts` |
 | `withoutStudioToolJournalEnv` | function | `env` without either variable: what a parent inherited is never trusted to name a journal. | `packages/studio/src/worker/tool-journal-env.ts` |
 | `workflowModuleSource` | function | `--workflow <module>`: one entry, its id taken from the workflow once it loads. | `packages/studio/src/project/manifest.ts` |
 
@@ -181,6 +185,8 @@ npm install @future-agi/omega-studio@1.9.0
 | `PUBLISHED_CORE` | const | — | `packages/studio/src/module-scope.ts` |
 | `checkoutCommand` | function | One of `CHECKOUT_COMMANDS`, to run with the Omega checkout the caller is built in as its working directory (`root`); refused anywhere else, so no package manager ever runs in a directory a user (or a stranger's files above it) supplies. | `packages/studio/src/module-scope.ts` |
 | `checkoutNodeCommand` | function | The command that runs `args` with this Node in the Omega checkout the caller is built in; refused anywhere else. | `packages/studio/src/module-scope.ts` |
+| `confinedScriptNodeCommand` | function | The command that runs one script with this Node, for a sandbox to run in the folder that holds the script. | `packages/studio/src/module-scope.ts` |
+| `confinedSourceNodeCommand` | function | The command that runs source held in a string (`-e`) with this Node, for a sandbox to run. | `packages/studio/src/module-scope.ts` |
 | `currentProcessCommand` | function | The command that runs again the program this process was started as (`process.argv[1]`, which omega's launcher points at its own entry): a detached refresh, or the command a service file it writes runs. | `packages/studio/src/module-scope.ts` |
 | `execOwnShellScript` | function | Run a POSIX shell script of the caller's own package with `sh` (omega update's swap helper); any other file is refused. | `packages/studio/src/module-scope.ts` |
 | `firstOwnFile` | function | The first of `candidates` (relative to the calling module) that exists in the caller's own package. | `packages/studio/src/module-scope.ts` |
@@ -209,6 +215,7 @@ npm install @future-agi/omega-studio@1.9.0
 | `runRegistryUpdateNpm` | function | The one npm command `omega update` runs for a global registry install: `npm i -g --prefix <prefix> <name>@latest`, as an argument list with no shell, with the checks `runRegistryRollbackNpm` makes and the `latest` tag in place of a version. | `packages/studio/src/module-scope.ts` |
 | `spawnInCheckout` | function | Start `checkoutCommand` in the checkout. | `packages/studio/src/module-scope.ts` |
 | `spawnUserShellCommand` | function | Run a capability pack's doctor or eval command through the shell, in the pack's directory, when the user asked for it (`omega capability-packs install --run-doctor/--run-eval`): the command they gave with `--doctor-command`/`--eval-command`, or else omega's default for that kind of pack, which runs the pack's own scripts (`bun run skill:check`, `memory-pack skillpack doctor`, ...). | `packages/studio/src/module-scope.ts` |
+| `startInlineProcess` | function | Start a Node process on source held in a string (no module file is loaded by name), with a channel to it and nothing of this process: no variable but the one Windows needs to start a process, no Node option, no input or output. | `packages/studio/src/module-scope.ts` |
 | `startInlineWorker` | function | Start a worker thread on source held in a string (no module file is loaded by name). | `packages/studio/src/module-scope.ts` |
 | `userModuleUrl` | function | The URL of a module the user named: a file URL as given; a path (absolute, `./`, `../`, or a file name with a script extension) against `cwd`; a bare package name resolved from `cwd`, never from where omega is installed. | `packages/studio/src/module-scope.ts` |
 | `userNodeCommand` | function | The command that runs a script the user named, with this Node. | `packages/studio/src/module-scope.ts` |

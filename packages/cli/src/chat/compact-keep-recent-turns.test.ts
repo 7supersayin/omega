@@ -65,6 +65,7 @@ interface CompactJson {
     readonly totalTurns?: number;
   };
   readonly folded?: { readonly messages: number; readonly fromTurn?: number; readonly toTurn?: number };
+  readonly summaryUsage?: { readonly inputTokens?: number };
 }
 
 const compactJsonLines = (out: string): string[] => out.split("\n").filter((line) => line.startsWith("{\"compact\""));
@@ -102,7 +103,7 @@ describe("/compact --keep-recent <n> keeps the last n turns", () => {
     const provider = new TurnsProvider();
     const out = await run(provider, [...TURNS, "/compact --keep-recent 2", "garnet after"]);
     expect(provider.summaryRequests.length, out).toBe(1);
-    expect(out).toContain("/compact: folded 3 earlier turns into a summary; the last 2 turns stay as written.");
+    expect(out).toContain("The first 3 messages of this chat are summed up now, the last 2 stay as they are.");
     // The folded transcript holds turns one to three, and the next turn sees the summary row and turns four and five whole.
     const folded = provider.summaryRequests[0]!.messages.map(text).find((t) => t.startsWith(HEADER)) ?? "";
     expect(folded).toContain("Turns folded: 3");
@@ -129,7 +130,7 @@ describe("/compact --keep-recent <n> keeps the last n turns", () => {
 
   it("--dry-run reports the split the fold makes", async () => {
     const out = await run(new TurnsProvider(), [...TURNS, "/compact --dry-run --keep-recent 2", "/compact --dry-run --keep-recent 2 --json", "/compact --keep-recent 2 --json"]);
-    expect(out).toContain("/compact preview: would fold 3 earlier turns into a summary and keep the last 2 turns as written.");
+    expect(out).toContain("/compact would sum up the first 3 messages of this chat and leave the last 2 as they are.");
     const [planned, landed] = compactJsonLines(out).map(compactJson);
     expect(planned!.status).toBe("planned");
     expect(landed!.status).toBe("compacted");
@@ -139,12 +140,11 @@ describe("/compact --keep-recent <n> keeps the last n turns", () => {
 
   it("the preview suggests keeping one more turn only when that still folds a turn", async () => {
     const out = await run(new TurnsProvider(), [...TURNS, "/compact --dry-run --keep-recent 2", "/compact --dry-run --keep-recent 3 --json", "/compact --dry-run --keep-recent 4"]);
-    expect(out).toContain("Next: /compact folds it · /compact --keep-recent 3 keeps more");
+    expect(out).toContain("Next: /compact does it · /compact --keep-recent 3 leaves more as it is");
     const suggested = compactJson(compactJsonLines(out)[0]!);
     expect(suggested.plan).toEqual(expect.objectContaining({ keepTurns: 3, summarizeTurns: 2 }));
-    expect(out).toContain("would fold 1 earlier turn into a summary and keep the last 4 turns as written.");
-    expect(out).toMatch(/Next: \/compact folds it\n/);
-    expect(out).not.toContain("--keep-recent 5 keeps more");
+    expect(out).toMatch(/Next: \/compact does it\n/);
+    expect(out).not.toContain("--keep-recent 5 leaves more");
     expect(out).not.toContain("--keep-recent 6");
   }, 60_000);
 
@@ -159,7 +159,7 @@ describe("/compact --keep-recent <n> keeps the last n turns", () => {
     const provider = new TurnsProvider();
     const out = await run(provider, [...TURNS, "/compact --keep-recent 5", "/compact --dry-run --keep-recent 6 --json"]);
     expect(provider.summaryRequests.length, out).toBe(0);
-    expect(out).toMatch(/Nothing to compact \w+ - 10 message\(s\)/);
+    expect(out).toContain("Nothing to sum up yet, the chat is still short.");
     const receipt = compactJson(compactJsonLines(out)[0]!);
     expect(receipt.status).toBe("noop");
     expect(receipt.plan).toEqual(expect.objectContaining({ summarizeMessages: 0, keepMessages: 10, keepTurns: 5 }));
@@ -177,7 +177,7 @@ describe("/compact --keep-recent <n> keeps the last n turns", () => {
   it("bare /compact keeps the split and the receipt bytes it had at BASE (the last 4 messages)", async () => {
     const provider = new TurnsProvider();
     const out = await run(provider, [...TURNS, "/compact --dry-run", "/compact --dry-run --json", "/compact --json"]);
-    expect(out).toContain("/compact preview: would fold 3 earlier turns into a summary and keep the last 2 turns as written.");
+    expect(out).toContain("/compact would sum up the first 3 messages of this chat and leave the last 2 as they are.");
     const lines = compactJsonLines(out).map((line) => line.split(workspace).join("<ws>").replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>"));
     expect(lines.length, out).toBe(2);
     // The preview now suggests one more turn than it keeps; BASE printed the fixed `--keep-recent 6`. Map that entry back.
@@ -185,11 +185,13 @@ describe("/compact --keep-recent <n> keeps the last n turns", () => {
     expect(lines[0]).toContain(nextKeepMore);
     lines[0] = lines[0]!.replace(nextKeepMore, "\"/compact --keep-recent 6\",\"/context --json\"");
     const sha = (value: string): string => createHash("sha256").update(value).digest("hex");
-    // Recorded at BASE e427f767 (tree e5a58ca6), time and workspace masked.
+    // Recorded at BASE e427f767 (tree e5a58ca6), time and workspace masked. `landed` moved with ranked-recall.ts: /compact no
+    // longer asks the model which notes to use before it asks for the summary, so `summaryUsage` counts one request.
     expect({ dryRun: sha(lines[0]!), landed: sha(lines[1]!) }, lines.join("\n")).toEqual({
       dryRun: "438d7ff51432f15daa0f055ce17dcd93216252738234a2cb2a764e3e69f092a5",
-      landed: "a539aa279cb91175a036d52167f6fb12f5749b22026edc96088eb5fa0939c86f"
+      landed: "de32827cb49bb9e717d9d1f327729ad89cda99d74d04c15a1eae66779aea7ea0"
     });
     expect(compactJson(lines[0]!).request).toEqual({ dryRun: true, keepRecent: 4 });
+    expect(compactJson(lines[1]!).summaryUsage?.inputTokens).toBe(900); // what TurnsProvider reports for one request
   }, 60_000);
 });

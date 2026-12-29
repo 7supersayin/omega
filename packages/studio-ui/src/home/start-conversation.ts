@@ -3,9 +3,9 @@
 // view that shows it cut keeps every word one hover away (calm rule 15); and its first run started in the background so
 // the workspace follows it live. Nothing is sent before Enter or a chip click.
 
-import { StudioClientError, type StudioClient } from "@omega/studio-protocol/client";
+import { StudioClientError, type StudioClient, type StudioPresetRef } from "@omega/studio-protocol/client";
 import type { JsonValue } from "@omega/studio-protocol";
-import { deploymentRefusal } from "../deployment/stop-words.js";
+import { NotSentError } from "../connection/connection.js"; import { deploymentRefusal } from "../deployment/stop-words.js";
 import { rememberCreatedThread } from "../threads/created-threads.js";
 import { flatWords, THREAD_NAME_LIMIT, titleOf } from "./title-words.js";
 
@@ -28,6 +28,10 @@ export interface ConversationIntent {
   started?: StartedConversation;
   /** Once a response is uncertain, a later refusal cannot prove that the earlier write was rejected. */
   uncertain?: boolean;
+  /** The model chosen for this agent on the page (null for none), read once: a repeated send is the same request. */
+  model?: string | null;
+  /** The saved agent chosen with it, null for the agent as written; absent goes on with the entry's default. */
+  preset?: StudioPresetRef | null;
 }
 
 /**
@@ -35,6 +39,7 @@ export interface ConversationIntent {
  * admission, so nothing ran); not timeouts, conflicts, other server errors or unreadable responses.
  */
 export function isSendRejection(error: unknown): boolean {
+  if (error instanceof NotSentError) return !error.sent;
   return error instanceof StudioClientError && ([400, 401, 403, 404, 405, 413, 415, 422, 429].includes(error.status) || deploymentRefusal(error) !== undefined);
 }
 
@@ -82,7 +87,7 @@ export async function startConversation(api: StudioClient, entryId: string, inpu
       rememberCreatedThread(thread);
     }
     beforeWrite();
-    const run = await api.runOnThread(intent.threadId, { input: input as never }, { background: true, idempotencyKey: intent.runKey });
+    const run = await api.runOnThread(intent.threadId, { input: input as never, ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(typeof intent.model === "string" ? { model: intent.model } : {}) }, { background: true, idempotencyKey: intent.runKey });
     intent.started = { threadId: intent.threadId, runId: run.id };
     current(); // An old success must not navigate a replacement project.
     return intent.started;

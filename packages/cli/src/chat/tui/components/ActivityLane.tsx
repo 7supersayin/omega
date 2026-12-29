@@ -4,7 +4,8 @@ import type { TuiTool, WithTheme } from "../types.js";
 import { TUI_SPINNER_FRAMES } from "../theme.js";
 import { DEFAULT_MOTION_LEVEL, type MotionLevel } from "../motion.js";
 import { fitOrchestrationChipText, isOrchestrationChipRow } from "../../orchestration-script-chip.js";
-import { toolDisplayName } from "../tool-format.js";
+import { screenToolDetail, screenToolName } from "../plain-screen.js";
+import { cardState } from "../step-words.js";
 
 /**
  * An animated braille spinner. Isolated into its own component so the hook +
@@ -63,7 +64,7 @@ function RunningElapsed({ color, motion = DEFAULT_MOTION_LEVEL }: { readonly col
     const id = setInterval(() => setSec((s) => s + 1), 1000);
     return () => clearInterval(id);
   }, [motion]);
-  return <Text color={color} dimColor>{` (${sec}s)`}</Text>;
+  return <Text color={color}>{` (${sec}s)`}</Text>;
 }
 
 /**
@@ -91,13 +92,16 @@ export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, c
         const elapsed = tool.elapsedMs !== undefined ? ` (${fmtElapsed(tool.elapsedMs)})` : "";
         // S4: use the same ` · ` separator the settled MessageLine card uses, so the row doesn't visibly
         // restyle (a `·` appearing) the instant a tool settles — live lane + settled card read identically.
-        const detail = tool.detail !== undefined && tool.detail.length > 0 ? ` · ${tool.detail}` : "";
+        const isSwarmLaunch = tool.name === "delegate_to_society" || tool.name === "run_task_tree_society" || tool.name === "run_agent_team";
+        const about = still && isSwarmLaunch ? undefined : screenToolDetail(tool.name, tool.detail);
+        const detail = about !== undefined ? ` · ${about}` : "";
+        const state = cardState(tool);
         return (
           <Box key={tool.id}>
             {tool.state === "queued" || tool.state === "awaiting-approval" ? (
-              <Text color={theme.muted} dimColor>
+              <Text color={theme.dim}>
                 {"· "}
-                {toolDisplayName(tool.name)}
+                {screenToolName(tool.name)}
                 {` · ${pendingToolRowLabel(tool)}`}
                 {detail}
               </Text>
@@ -106,33 +110,33 @@ export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, c
                 {runningGlyph(theme.accent)}
                 <Text color={theme.muted}>
                   {" "}
-                  {toolDisplayName(tool.name)}
-                  <Text color={theme.dim} dimColor>
+                  {screenToolName(tool.name)}
+                  <Text color={theme.dim}>
                     {detail}
                   </Text>
                 </Text>
                 {tool.elapsedMs !== undefined ? (
-                  <Text color={theme.dim} dimColor>{elapsed}</Text>
+                  <Text color={theme.dim}>{elapsed}</Text>
                 ) : (
                   <RunningElapsed color={theme.dim} motion={motion} />
                 )}
               </>
-            ) : tool.state === "ok" ? (
+            ) : state === "ok" ? (
               <Text color={theme.muted}>
                 <Text color={theme.success}>{"✓"}</Text>
                 {" "}
-                {toolDisplayName(tool.name)}
-                <Text color={theme.dim} dimColor>
+                {screenToolName(tool.name)}
+                <Text color={theme.dim}>
                   {detail}
                   {elapsed}
                 </Text>
               </Text>
             ) : (
               <Text color={theme.muted}>
-                <Text color={theme.danger}>{"✗"}</Text>
+                <Text color={state === "unclear" ? theme.warn : theme.danger}>{state === "unclear" ? "·" : "✗"}</Text>
                 {" "}
-                {toolDisplayName(tool.name)}
-                <Text color={theme.dim} dimColor>
+                {screenToolName(tool.name)}
+                <Text color={theme.dim}>
                   {detail}
                   {elapsed}
                 </Text>

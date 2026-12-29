@@ -52,7 +52,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/42-payment-saga/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/42-payment-saga/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/42-payment-saga/index.mjs
 ```
 
@@ -158,7 +158,7 @@ The journal here is `FileOmegaDurableTaskJournalStore`, a JSON file guarded by a
 
 <details><summary>Source</summary>
 
-The epoch runner: `packages/core/src/durable-task.ts:862-1068`. Replay of a succeeded activity: `packages/core/src/durable-task.ts:890-897`. The step key: `packages/core/src/durable-task.ts:2293-2304`. The file journal and its lock: `packages/core/src/durable-task-journal-store.ts:155-167`. The SQLite journal: `packages/core/src/sqlite.ts:1739-1744`.
+The epoch runner: `packages/core/src/durable-task.ts:862-1068`. Replay of a succeeded activity: `packages/core/src/durable-task.ts:890-897`. The step key: `packages/core/src/durable-task.ts:2293-2304`. The file journal and its lock: `packages/core/src/durable-task-journal-store.ts:155-167`. The SQLite journal: `packages/core/src/sqlite.ts:1745-1750`.
 
 </details>
 
@@ -277,7 +277,7 @@ After the review, the recipe re-drives the checkout with the same `taskId`, `epo
 
 <details><summary>Source</summary>
 
-Apply a plan: `packages/core/src/durable-task.ts:1561-1568`. The scheduler and its duplicate check: `packages/core/src/runs.ts:1623-1685`. Paused by default: `packages/core/src/runs.ts:2203-2205`. The action key: `packages/core/src/durable-task.ts:2334-2342`.
+Apply a plan: `packages/core/src/durable-task.ts:1561-1568`. The scheduler and its duplicate check: `packages/core/src/runs.ts:1635-1697`. Paused by default: `packages/core/src/runs.ts:2215-2217`. The action key: `packages/core/src/durable-task.ts:2334-2342`.
 
 </details>
 
@@ -343,7 +343,7 @@ Compensation, newest first: `packages/core/src/durable-task.ts:2215-2261`.
 
 <details><summary>Source</summary>
 
-Identity and transition rules: `packages/core/src/durable-task-journal-store.ts:372-414`, `packages/core/src/durable-task-journal-store.ts:447-454`, `packages/core/src/durable-task-journal-store.ts:456-472`. A re-run surfaces the real conflict: `packages/core/src/durable-task.ts:1046-1055`. The default `planId`: `packages/core/src/durable-task.ts:1535-1552`. Stale is strictly greater: `packages/core/src/durable-task.ts:2643`. Journal timestamps per save: `packages/core/src/durable-task.ts:869-872`.
+Identity and transition rules: `packages/core/src/durable-task-journal-store.ts:670-725`, `packages/core/src/durable-task-journal-store.ts:744-767`, `packages/core/src/durable-task-journal-store.ts:775-782`. A re-run surfaces the real conflict: `packages/core/src/durable-task.ts:1046-1055`. The default `planId`: `packages/core/src/durable-task.ts:1535-1552`. Stale is strictly greater: `packages/core/src/durable-task.ts:2643`. Journal timestamps per save: `packages/core/src/durable-task.ts:869-872`.
 
 </details>
 

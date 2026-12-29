@@ -23,7 +23,15 @@ vi.mock("node:fs", async (importOriginal) => {
     reads.stats.push(String(file));
     return (actual.statSync as (...args: unknown[]) => unknown)(file, ...rest);
   }) as typeof actual.statSync;
-  return { ...actual, readFileSync, statSync, default: { ...actual, readFileSync, statSync } };
+  const lstatSync = ((file: Parameters<typeof actual.lstatSync>[0], ...rest: unknown[]) => {
+    reads.stats.push(String(file));
+    return (actual.lstatSync as (...args: unknown[]) => unknown)(file, ...rest);
+  }) as typeof actual.lstatSync;
+  const openSync = ((file: Parameters<typeof actual.openSync>[0], ...rest: unknown[]) => {
+    reads.paths.push(String(file));
+    return (actual.openSync as (...args: unknown[]) => unknown)(file, ...rest);
+  }) as typeof actual.openSync;
+  return { ...actual, readFileSync, statSync, lstatSync, openSync, default: { ...actual, readFileSync, statSync, lstatSync, openSync } };
 });
 
 const STORED_KEY = "3f2b8a8e6c1d4f7a9b2e0d4c5e6f7a8b";
@@ -101,7 +109,7 @@ describe("commands that print no typed value read no connect store", () => {
       refusal = await runMain(["first-run", "evidence", "--secret=OMEGA_MODEL_API_KEY"]).then(() => undefined, (error: unknown) => error);
     });
     expect(refusal instanceof Error ? refusal.message : refusal).toBe(EQUALS_FORM);
-    expect(storeTouches()).toBe(0);
+    expect([storeReads(), storeTouches()]).toEqual([0, 1]); // the check at the start looks whose the file is, and opens none
   });
 
   it("a throw that quotes a typed value and is caught reads nothing; the same error printed by the bin reads the store once", async () => {

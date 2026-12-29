@@ -21,8 +21,14 @@ export function describeApprovalFactor(factor: string): string | undefined {
       return "pushes commits or refs to a remote repository";
     case "git_network":
       return "contacts a remote Git server or URL";
+    case "git_changes_repository":
+      return "changes the git repository of this project";
     case "git_command_hook":
       return "configures a Git hook or pager that executes an arbitrary command";
+    case "far_act":
+      return "publishes something or can change another computer, and Omega cannot take it back";
+    case "names_private_file":
+      return "reads a file that can hold secrets";
     case "outside_workspace_path":
       return "references a path or symlink resolving outside the workspace";
     case "privilege_escalation":
@@ -41,9 +47,11 @@ export function describeApprovalFactor(factor: string): string | undefined {
     case "fork_bomb":
       return "a fork bomb can exhaust the host";
     case "unknown_destructive_shape":
-      return "a destructive command shape (mass delete / in-place wipe / raw write) — gated conservatively";
+      return "deletes or wipes something, maybe many files at once";
     case "opaque_or_egress_shape":
-      return "runs an opaque inline payload or can send data off this machine — gated conservatively";
+      return "can run more than the line shows, or send something away";
+    case "changes_what_is_remembered":
+      return "changes what Omega remembers in this folder";
     case "command_substitution_shape":
       return "runs a nested command whose output this line uses — the payload is not visible here";
     case "unresolvable_shell_construct":
@@ -51,13 +59,13 @@ export function describeApprovalFactor(factor: string): string | undefined {
     case "confined_file_delete":
       return "deletes files (rm / find -delete) — asked every time: the shell is kernel-confined to the workspace and .git is write-protected, so committed work can be restored, but untracked or uncommitted files it deletes cannot";
     case "unresolvable_path_shape":
-      return "a path here is settled only when the shell runs the line (a variable the guard cannot follow, a ${…} it cannot evaluate, a quoted pattern under a protected path), so the protected-path check cannot see it in advance";
+      return "a path here is settled only when the shell runs the line (a variable the guard cannot follow, a ${…} it cannot evaluate, a quoted pattern under a protected path) or it names a protected path without showing what is in it, so the protected-path check cannot see it in advance";
     case "writes_workspace_file":
       return "this command line writes a file, so it is asked the way a file edit is";
     case "file_edit":
       return "a file edit — review the diff before it lands";
     case "file_delete":
-      return "deleting a file is irreversible";
+      return "deletes it from the disk";
     case "file_delete_recursive":
       return "deletes this directory and every file under it; irreversible";
     case "web_fetch_artifact_write":
@@ -76,7 +84,7 @@ export function describeApprovalFactor(factor: string): string | undefined {
       // what it does at run time: the script on the card is what runs.
       return "a model-written script, run in a sandbox with the network off; it names no helper agents";
     case "destructive_tool":
-      return "this tool can change or destroy state, so every call is asked";
+      return "this tool can change or destroy state, so it asks first";
     case "mutating_tool":
       return "the tool can change workspace or external state";
     case "open_world_tool":
@@ -85,6 +93,8 @@ export function describeApprovalFactor(factor: string): string | undefined {
       return "fetches a public URL on a host not in this session's allowlist";
     case "web_fetch_high_entropy_egress":
       return "fetches a public URL carrying a sensitive or high-entropy query/path payload";
+    case "trifecta_egress":
+      return "this turn combined untrusted content with sensitive data before a shell or network action";
     case "tool_risk_high":
       return "the tool is annotated as high risk";
     case "tool_risk_critical":
@@ -93,10 +103,24 @@ export function describeApprovalFactor(factor: string): string | undefined {
       return "the tool approval lacks enough safety metadata, so it is gated conservatively";
     case "unconfined_shell":
       return "this host gives the shell no filesystem isolation, so no command runs unasked (see omega doctor sandbox)";
+    case "refused_team_changes":
+      return "you refused the team's changes, so every command asks until your next message";
+    case "line_not_fully_checked":
+      return "Omega could not finish checking this line, so deny rules and protected paths were not applied to it";
+    case "tool_rule_asks":
+      return "a tools.ask rule of your managed settings or permission profile names this command";
+    case "hides_tool_call":
+      return "your saved keys could go to another address";
+    case "env_command_injection":
+      return "sets a variable, such as PATH, that can make a known name start another program";
     default:
       return undefined;
   }
 }
+
+/** What the card of a `file_delete` says about /undo. */
+export const DELETE_CAN_BE_UNDONE = "/undo can bring this file back while this chat is open";
+export const DELETE_IS_FINAL = "/undo cannot bring it back";
 
 /**
  * The suffix an approval card puts after its headline. A known factor becomes its sentence; an

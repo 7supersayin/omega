@@ -269,10 +269,13 @@ const COLD_CLI_CORE_FILES = [
   "agent-mailbox-guards.ts",
   "agent-mailbox-policy.ts",
   "agent-communication.ts",
+  "copy-line.ts",
+  "file-lines.ts",
   "file-store-lock.ts",
   "id.ts",
   "own-fields.ts",
   "types.ts",
+  "windows-open-file.ts",
   "harness-os/runtime/jsonl-append-async.ts",
   "harness-os/runtime/jsonl-append-boundary.ts",
 ] as const;
@@ -310,8 +313,19 @@ async function runColdCliMailboxLoad(workers: number, perWorker: number, session
   try {
     await mkdir(path.join(compiledDir, "harness-os", "runtime"), { recursive: true });
     await writeFile(path.join(compiledDir, "package.json"), JSON.stringify({ type: "module" }), "utf8");
-    for (const rel of COLD_CLI_CORE_FILES) {
-      const sourceText = await readFile(path.join(srcDir, rel), "utf8");
+    // The one module of @omega/memory that these files load; core depends on that package, so it is always beside them.
+    const memoryDir = path.join(compiledDir, "node_modules", "@omega", "memory");
+    await mkdir(memoryDir, { recursive: true });
+    await writeFile(
+      path.join(memoryDir, "package.json"),
+      JSON.stringify({ type: "module", exports: { "./json-fault": "./json-fault.js" } }),
+    );
+    const sources = [
+      ...COLD_CLI_CORE_FILES.map((rel) => [path.join(srcDir, rel), path.join(compiledDir, rel)] as const),
+      [path.join(srcDir, "../../memory/src/json-fault.ts"), path.join(memoryDir, "json-fault.ts")] as const,
+    ];
+    for (const [from, to] of sources) {
+      const sourceText = await readFile(from, "utf8");
       const transpiled = ts.transpileModule(sourceText, {
         compilerOptions: {
           target: ts.ScriptTarget.ES2022,
@@ -319,7 +333,7 @@ async function runColdCliMailboxLoad(workers: number, perWorker: number, session
           sourceMap: false,
         },
       }).outputText;
-      await writeFile(path.join(compiledDir, rel.replace(/\.ts$/, ".js")), transpiled, "utf8");
+      await writeFile(to.replace(/\.ts$/, ".js"), transpiled, "utf8");
     }
 
     const cliScriptPath = path.join(compiledDir, "mailbox-cli-cmd.mjs");

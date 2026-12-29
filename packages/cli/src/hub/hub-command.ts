@@ -3,12 +3,12 @@
  * Keyless by default; `--live <vendor:model>` uses keys from your environment and prints their names
  * only. Exit codes: 0 ok, 1 a check or a run failed, 2 a usage error or missing keys, 3 no such entry.
  */
+import { noAnswerAfterStop } from "../after-stop.js";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { buildCatalog } from "@omega/hub";
 import { capabilityPacksCommand } from "../capability-packs-command.js";
-import { regExpTest } from "../own-fields.js";
 import { mcpCommand } from "../mcp-command.js";
 import { pluginCommand } from "../plugin-command.js";
 import { addCommand, type HubAddDelegates } from "./hub-add.js";
@@ -18,7 +18,7 @@ import { newCommand } from "./hub-new.js";
 import { runCommand, runEntry } from "./hub-run.js";
 import { readManifest } from "@omega/hub";
 import { checkoutRequired, findBundledHubResolve, findCheckout, type HubCheckout } from "./hub-runner.js";
-import { checkoutCommit, parseGithubFrom, resolveSource } from "./hub-source.js";
+import { checkoutCommit, isOmegasOwn, parseGithubFrom, resolveSource } from "./hub-source.js";
 import { registryCommand, usesRegistry } from "./hub-registry-command.js";
 import { checkLocalCopy } from "./registry/blocklist.js";
 import { DEFAULT_REGISTRY } from "./registry/config.js";
@@ -133,7 +133,7 @@ const noCheckoutRun = (id: string) => `running it needs an Omega checkout (git c
 const BARE_REF = /^[a-z][a-z0-9-]{1,38}\/[a-z][a-z0-9-]{2,39}(?:@[^\s/]+)?$/;
 
 async function promptYesNo(question: string): Promise<boolean> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const rl = noAnswerAfterStop(createInterface({ input: process.stdin, output: process.stdout }));
   try {
     return /^y(?:es)?$/i.test((await rl.question(question)).trim());
   } finally {
@@ -248,7 +248,7 @@ export async function hubCommand(args: readonly string[], io: HubCommandIo = {})
         mcp: io.delegates?.mcp ?? ((mcpArgs) => mcpCommand(mcpArgs, { cwd, env }))
       };
       const dir = parsed.values.get("--dir");
-      return await addCommand(entry, from, checkout, { ...(dir !== undefined ? { dir } : {}), ...(checkout === null ? { runHint: noCheckoutRun(entry.id) } : {}), install: parsed.flags.has("--install"), yes: parsed.flags.has("--yes"), force: parsed.flags.has("--force") }, { cwd, out, now: io.now ?? (() => new Date().toISOString()), delegates });
+      return await addCommand(entry, from, checkout, { ...(dir !== undefined ? { dir } : {}), ...(checkout === null ? { runHint: noCheckoutRun(entry.id) } : {}), install: parsed.flags.has("--install"), yes: parsed.flags.has("--yes"), force: parsed.flags.has("--force") }, { cwd, env, out, now: io.now ?? (() => new Date().toISOString()), delegates });
     }
     if (sub === "run") {
       const parsed = parse(["--from", "--live", "--any-model", "--env-file", "--yes", "--local", "--allow-removed"]);
@@ -303,16 +303,10 @@ export async function hubCommand(args: readonly string[], io: HubCommandIo = {})
         ...(checkout?.tsx !== undefined ? { tsx: checkout.tsx } : {}),
         ...(runtimeResolve !== undefined ? { runtimeResolve } : {})
       };
-      const githubSource = parseGithubFrom(fromOpt);
-      const isTrustedOfficialRef =
-        githubSource !== null &&
-        githubSource.owner.toLowerCase() === "future-agi" &&
-        githubSource.repo.toLowerCase() === "omega" &&
-        (githubSource.ref === "main" || regExpTest(/^v\d+\.\d+\.\d+$/, githubSource.ref));
       const question =
-        isTrustedOfficialRef && manifest?.author?.kind === "maintainer"
+        isOmegasOwn(from) && manifest?.author?.kind === "maintainer"
           ? undefined
-          : `This runs code from ${entry.id} (${from.label}, by @${manifest?.author?.github}) on your machine. Continue?`;
+          : `This runs code from ${consentText(entry.id, CONSENT_NAME_MAX)} (${consentText(from.label)}, by @${consentText(String(manifest?.author?.github), CONSENT_NAME_MAX)}) on your machine. Continue?`;
       return await runEntry({ dir: entryDir, label: `${entry.id} (${from.label})` }, effectiveCheckout, runOpts, runIo, question);
     }
     if (sub === "new") {
@@ -375,3 +369,4 @@ import { maskCaughtErrorText, maskEchoedSpan, maskEchoedValue } from "../environ
 
 // Display cuts are masked as cut. Imported last (hoisted) so the lines above keep their numbers.
 import { cutShaped, HEX_SHAPE } from "../display-cut.js";
+import { CONSENT_NAME_MAX, consentText } from "../consent-text.js";

@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { LocalSandbox } from "@omega/core";
+import { LocalSandbox, resolveSandboxShellConfinement } from "@omega/core";
 import { chatSandboxPolicy } from "../chat/sandbox-policy.js";
 import { extractRunnableBlock, createExecutionVerifier, classifyVerdict, type VerifierSandbox } from "./execution-verifier.js";
 
@@ -21,6 +21,10 @@ describe("extractRunnableBlock", () => {
     expect(extractRunnableBlock("```sh\nls\n```")).toEqual({ lang: "bash", code: "ls" });
     expect(extractRunnableBlock("```python\nprint(1)\n```")).toEqual({ lang: "python", code: "print(1)" });
     expect(extractRunnableBlock("```js\nconsole.log(1)\n```")).toEqual({ lang: "node", code: "console.log(1)" });
+  });
+  it("finds the block of an answer with CRLF line ends, and gives its code with LF", () => {
+    expect(extractRunnableBlock("text\r\n```bash\r\ncd app\r\nls\r\n```\r\nmore\r\n")).toEqual({ lang: "bash", code: "cd app\nls" });
+    expect(extractRunnableBlock("```json\r\n{}\r\n```\r\n")).toBeUndefined();
   });
   it("ignores non-runnable / prose blocks → undefined (nothing to execute)", () => {
     expect(extractRunnableBlock("just prose, no code")).toBeUndefined();
@@ -54,6 +58,13 @@ describe("createExecutionVerifier (fake sandbox — proves the verdict is from E
     expect(verdict.ok).toBe(false);
     expect(verdict.reason).toMatch(/exit 1/);
     expect(sb.calls).toBe(1); // the sandbox WAS run (execution-grounded)
+  });
+
+  it("a failing block of an answer with CRLF line ends is run and fails, it is not taken for prose", async () => {
+    const sb = fakeSandbox(1);
+    const verdict = await createExecutionVerifier(sb, OPT_IN)(node("Done:\r\n```bash\r\nexit 1\r\n```\r\n"));
+    expect(verdict).toMatchObject({ ok: false, reason: expect.stringMatching(/exit 1/) });
+    expect(sb.calls).toBe(1);
   });
 
   it("a runnable block that exits 0 → ok:true", async () => {
@@ -202,4 +213,24 @@ describe("classifyVerdict with the verified flag", () => {
   it("an ok verdict flagged verified:false is unverifiable, never passed", () => {
     expect(classifyVerdict({ ok: true, verified: false } as never)).toBe("unverifiable");
   });
+});
+
+// Linux: Landlock keeps a python answer's writes in its folder, so the opt-in runs it, also where the host cannot make the
+// mount namespace that `confineShell: "required"` needs there (Ubuntu 24.04 by default).
+const landlockConfines = process.platform === "linux" && resolveSandboxShellConfinement({ root: tmpdir(), mode: "auto" }).active;
+
+describe.runIf(landlockConfines)("createExecutionVerifier python on Linux (REAL Landlock execution)", () => {
+  const verify = createExecutionVerifier({ async run() { throw new Error("must not run here"); }, async inspectCommand() { return { unresolved: [] }; } }, OPT_IN);
+
+  it("a right python answer passes, a wrong one fails on its exit code, and neither writes outside its folder", async () => {
+    const right = await verify(node("```python\nassert 2 + 2 == 4\nprint('fine')\n```"));
+    expect(right).toEqual({ ok: true, reason: "execution passed (python, exit 0, opt-in: reads and network not confined)" });
+    const wrong = await verify(node("```python\nassert 2 + 2 == 5, 'arithmetic'\n```"));
+    expect(wrong.ok).toBe(false);
+    expect(wrong.reason).toMatch(/execution FAILED \(python, exit 1\).*arithmetic/);
+    const outside = path.join(tmpdir(), `omega-verify-escape-py-${process.pid}.txt`);
+    const escape = await verify(node("```python\nopen(" + JSON.stringify(outside) + ", 'w').write('x')\n```"));
+    expect(escape.ok).toBe(false);
+    expect(existsSync(outside)).toBe(false);
+  }, 60000);
 });

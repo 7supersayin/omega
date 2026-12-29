@@ -1,7 +1,9 @@
 // getState's interrupt ids against real `omega serve` processes on 127.0.0.1: each id is the row id of GET /studio/v1/interrupts, so
 // interrupts.resolve(id) answers it (200) and command.resume keyed by it resumes the run. Four kinds of pause:
 //   - a bridged LangGraph graph with one interrupt() (row key langgraph:id:<id>) and with a pair of parallel interrupt()s;
-//   - a native approval pair (rows run:approval:<approvalId>);
+//   - native approvals (rows approval:v1:<hash>): when one is decided, the others get new ids, and the id each had before still answers it
+//     while it is the same open question. An id is refused (409) once its question was answered, refused or asked again with other input,
+//     and on another run;
 //   - a native wait that waits again in a loop (rows run:wait:again#pass1, #pass2, ...).
 // The bridged graphs run in a REAL Python LangGraph child: OMEGA_LANGGRAPH_VENV names a venv holding langgraph, langgraph-checkpoint-sqlite and aiosqlite (both are in that lock; a venv built by hand with only langgraph fails the bridge cases) (made by
 // scripts/python-fixtures/setup-venvs.sh <dir> langgraph-python); without it those two cases are NOT_RUN, not a pass. The native
@@ -32,6 +34,17 @@ if (!HAVE_VENV) console.info("NOT_RUN: the bridged interrupt cases need OMEGA_LA
 const TIMEOUT_MS = 30_000;
 const signal = () => AbortSignal.timeout(TIMEOUT_MS);
 
+// The discount shows what came of the refund: once the run went on past the refund, it is asked again with other input.
+const CHANGES = `
+import { approvalStep, createOmega, defineWorkflow, InMemoryTraceSink, inputStep, outputStep, workflowEdge } from "@omega/core";
+export const workflow = defineWorkflow({
+  id: "approval-changes", name: "Approval changes",
+  steps: [inputStep("input"), approvalStep("refund", { approvalId: "refund" }), approvalStep("gift", { approvalId: "gift" }),
+    approvalStep("discount", { approvalId: "discount", inputFrom: "nodes.refund" }), outputStep("final")],
+  edges: ["refund", "gift", "discount"].flatMap((id) => [workflowEdge("input", id), workflowEdge(id, "final")])
+});
+export const app = createOmega({ trace: new InMemoryTraceSink() });
+`;
 // A tool that reports the loop's stop condition as unmet, so the wait comes back until the pass limit.
 const LOOP_WAIT = `
 import { createOmega, defineWorkflow, InMemoryTraceSink, inputStep, outputStep, tool, toolStep, waitStep, workflowEdge } from "@omega/core";
@@ -117,8 +130,10 @@ before(async () => {
   mkdirSync(join(nativeProject, "entries"));
   cpSync(join(FIXTURES, "approval-pair.ts"), join(nativeProject, "entries/approval-pair.ts"));
   writeFileSync(join(nativeProject, "entries/loop-wait.ts"), LOOP_WAIT);
+  writeFileSync(join(nativeProject, "entries/approval-changes.ts"), CHANGES);
   writeFileSync(join(nativeProject, "omega.studio.json"), JSON.stringify({ name: "interrupt-ids-native", entries: [
     { id: "approval-pair", kind: "workflow", module: "./entries/approval-pair.ts", export: "workflow", label: "Approval pair" },
+    { id: "approval-changes", kind: "workflow", module: "./entries/approval-changes.ts", export: "workflow", label: "Approval changes" },
     { id: "loop-wait", kind: "workflow", module: "./entries/loop-wait.ts", export: "workflow", label: "Loop wait" }
   ] }, null, 2));
   native = await startServe(nativeProject, "native");
@@ -209,16 +224,17 @@ test("native approvals: each entry has its bound approval row id; resolve by id,
   const [firstApproval, secondApproval] = state.interrupts;
   const decidedFirst = await client.interrupts.resolve(firstApproval.id, { decision: "approve" });
   assert.equal(decidedFirst.interrupt.status, "resolved");
-  // Resolving one approval moves the run to a new checkpoint, so the remaining approval gets a fresh bound id.
+  // Resolving one approval moves the run to a new checkpoint, so the remaining approval gets a fresh bound id. The id it had before
+  // names the same open question, so it still answers it.
   const nextState = await client.threads.getState(thread.id);
   const nextRows = (await client.interrupts.list({ threadId: thread.id, status: "pending" })).interrupts;
   assert.equal(nextRows.length, 1);
   assertRowIds(nextState, nextRows);
   assert.notEqual(nextState.interrupts[0].id, secondApproval.id);
   assert.equal(nextState.interrupts[0].value.approvalId, secondApproval.value.approvalId);
-  await assert.rejects(client.interrupts.resolve(secondApproval.id, { decision: "approve" }), (error) => error.status === 409);
-  const decidedSecond = await client.interrupts.resolve(nextState.interrupts[0].id, { decision: "approve" });
+  const decidedSecond = await client.interrupts.resolve(secondApproval.id, { decision: "approve" });
   assert.equal(decidedSecond.interrupt.status, "resolved");
+  assert.equal(decidedSecond.interrupt.id, nextState.interrupts[0].id, "the decision is kept under the id the approval has now");
   assert.equal((await client.runs.get(run.id)).status, "succeeded", native.log);
   assert.deepEqual((await client.interrupts.list({ threadId: thread.id, status: "pending" })).interrupts, []);
 
@@ -232,6 +248,57 @@ test("native approvals: each entry has its bound approval row id; resolve by id,
   await assert.rejects(refused.client.runs.wait({ command: { resume: Object.fromEntries(refused.state.interrupts.map((entry) => [entry.id, { plan: "pro" }])) } },
     { threadId: refused.thread.id, signal: signal() }), (error) => error.code === "invalid_request" && error.status === null);
   assert.equal((await refused.client.interrupts.list({ threadId: refused.thread.id, status: "pending" })).interrupts.length, 2, "a refused resume answers nothing");
+});
+
+/** The refusal of an id that no longer names an open question. */
+const outdated = (error) => error.status === 409 && error.code === "invalid_run";
+/** Decides the open approval named `approvalId` by the id it has now. */
+async function decideNow(client, thread, approvalId, decision) {
+  const { interrupts } = await client.threads.getState(thread.id);
+  return client.interrupts.resolve(interrupts.find((entry) => entry.value.approvalId === approvalId).id, decision);
+}
+
+for (const [name, decision, end] of [
+  ["answered", { decision: "approve" }, "succeeded"], ["refused", { decision: "reject", reason: "Too much" }, "failed"]
+]) {
+  test(`native approvals: an earlier id does not answer a question that was ${name}`, { timeout: 180_000 }, async () => {
+    const { client, thread, run, state } = await waiting(native, "approval-pair", { order: name });
+    const earlier = state.interrupts.find((entry) => entry.value.approvalId === "discount").id;
+    await decideNow(client, thread, "refund", { decision: "approve" });
+    await decideNow(client, thread, "discount", decision);
+    assert.equal((await client.runs.get(run.id)).status, end, native.log);
+    await assert.rejects(client.interrupts.resolve(earlier, { decision: "approve" }), outdated);
+    assert.equal((await client.runs.get(run.id)).status, end, "the refused answer changes nothing");
+  });
+}
+
+test("native approvals: an earlier id does not answer a question that is asked again with other input", { timeout: 180_000 }, async () => {
+  const { client, thread, run, state } = await waiting(native, "approval-changes", { order: 5 });
+  const shown = state.interrupts.find((entry) => entry.value.approvalId === "discount");
+  await decideNow(client, thread, "refund", { decision: "approve" });
+  await decideNow(client, thread, "gift", { decision: "approve" });
+  const [open, ...others] = (await client.threads.getState(thread.id)).interrupts;
+  assert.equal(others.length, 0);
+  assert.equal(open.value.approvalId, "discount");
+  assert.notDeepEqual(open.value.input, shown.value.input, "the person who saw the first question did not see this one");
+  await assert.rejects(client.interrupts.resolve(shown.id, { decision: "approve" }), outdated);
+  assert.equal((await client.runs.get(run.id)).status, "waiting", "the refused answer changes nothing");
+  await client.interrupts.resolve(open.id, { decision: "approve" });
+  assert.equal((await client.runs.get(run.id)).status, "succeeded", native.log);
+});
+
+test("native approvals: an earlier id does not answer the same question of another run", { timeout: 180_000 }, async () => {
+  const one = await waiting(native, "approval-pair", { order: 6 });
+  const two = await waiting(native, "approval-pair", { order: 6 });
+  const earlier = one.state.interrupts.find((entry) => entry.value.approvalId === "discount").id;
+  for (const { client, thread } of [one, two]) await decideNow(client, thread, "refund", { decision: "approve" });
+  // interrupts.resolve(id) finds the run by the id, so the other run is named here.
+  const { lastCheckpointId: checkpointId } = await two.client.runs.get(two.run.id);
+  await assert.rejects(two.client.runs.resume(two.run.id, { checkpointId, metadata: { workflowApprovals: { [earlier]: true } } }), outdated);
+  for (const { client, run } of [one, two]) assert.equal((await client.runs.get(run.id)).status, "waiting", "the refused answer changes nothing");
+  assert.equal((await one.client.interrupts.resolve(earlier, { decision: "approve" })).run.id, one.run.id);
+  assert.equal((await one.client.runs.get(one.run.id)).status, "succeeded", native.log);
+  assert.equal((await two.client.runs.get(two.run.id)).status, "waiting");
 });
 
 test("a native wait that waits again (loop passes): each pass's id is its row id; resolve by id, then command.resume by id", { timeout: 180_000 }, async () => {

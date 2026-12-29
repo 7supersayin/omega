@@ -62,7 +62,7 @@ const spec: AgentSpec = {
   id: "billing-bot",
   name: "Billing bot",
   instructions: "Answer billing questions from the knowledge base.",
-  model: "openai:gpt-4o-mini",
+  model: "openai:gpt-6-luna",
   tools: ["search_kb"]
 };
 
@@ -117,7 +117,7 @@ proposal: add_fallback_tool on tools
 decision: promote, tools search_kb + search_faq_cache
 improved: held-out pass rate 0.33 -> 1.00 (3 tasks; now passing: cancel, refund)
 gate: held-out promotion gate pass (regressions 0 <= maxRegressions 0, net +2 >= minNetImprovement 1)
-rollback: rollbackAgentSpecModification(outcome.applied) -> restores billing-bot spec fingerprint 9094d9c46ef4 (tools search_kb), prior to 90970ea09883
+rollback: rollbackAgentSpecModification(outcome.applied) -> restores billing-bot spec fingerprint 58e2f361472b (tools search_kb), prior to b5b00f483a7e
 ```
 
 `selfImproveAgentSpec` proposed a typed change and returned the new spec after held-out promotion. Empty criteria propose nothing; losing candidates return no spec. It applies nothing itself: you choose the destination.
@@ -141,7 +141,7 @@ Open-source Omega schedules no learning steps. Call each function or command fro
 
 <details><summary>Source</summary>
 
-Capture during a run and the default mode (`packages/core/src/runtime.ts:3828-3863`, `packages/core/src/runtime.ts:9504-9505`, `packages/core/src/learning.ts:1561-1796`, `packages/core/src/learning.ts:1881-1889`). Items from traces are marked review-required and not promotable (`packages/core/src/learning.ts:1891-1925`, `packages/core/src/learning.ts:6691-6699`). What materializing saves and what it drafts (`packages/core/src/learning.ts:3668-3735`, `packages/core/src/learning.ts:3737-3769`). Apply needs an approved review (`packages/core/src/learning.ts:4450-4452`).
+Capture during a run and the default mode (`packages/core/src/runtime.ts:3838-3873`, `packages/core/src/runtime.ts:9681-9682`, `packages/core/src/learning.ts:1561-1796`, `packages/core/src/learning.ts:1881-1889`). Items from traces are marked review-required and not promotable (`packages/core/src/learning.ts:1891-1925`, `packages/core/src/learning.ts:6693-6701`). What materializing saves and what it drafts (`packages/core/src/learning.ts:3668-3735`, `packages/core/src/learning.ts:3737-3769`). Apply needs an approved review (`packages/core/src/learning.ts:4452-4454`).
 
 </details>
 
@@ -200,7 +200,7 @@ export async function runWithPolicy(learning?: LearningPolicy) {
     id: "support-bot",
     name: "Support bot",
     instructions: "Check the knowledge base and the order, then answer.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     tools: ["search_kb", "lookup_order"],
     ...(learning !== undefined ? { learning } : {}) // (1)
   };
@@ -348,7 +348,7 @@ export async function main() {
     id: "support-bot",
     name: "Support bot",
     instructions: "Answer.",
-    model: "openai:gpt-4o-mini",
+    model: "openai:gpt-6-luna",
     learning: { mode: "candidate", promoteAfter: 0 } // (1)
   });
   const issues = check.issues.map((issue) => `${issue.path} ${issue.message}`);
@@ -370,7 +370,7 @@ promoteAfter 0 in a spec file: $.learning.promoteAfter must be a positive intege
 
 <details><summary>Source</summary>
 
-The policy and its defaults (`packages/core/src/types.ts:1269-1307`, `packages/core/src/learning.ts:1881-1889`). Capture, the confidence floor, review and promotion (`packages/core/src/learning.ts:1561-1878`). The confidences of tool-result signals (`packages/core/src/learning.ts:1761-1796`). Tags that force review (`packages/core/src/learning.ts:7337-7342`). `promoteAfter` is validated (`packages/core/src/schema.ts:2275-2289`) and copied onto the contract (`packages/core/src/agent-contract.ts:1135-1143`); the warning for automatic mode with no review tags (`packages/core/src/agent-contract.ts:428-435`).
+The policy and its defaults (`packages/core/src/types.ts:1275-1313`, `packages/core/src/learning.ts:1881-1889`). Capture, the confidence floor, review and promotion (`packages/core/src/learning.ts:1561-1878`). The confidences of tool-result signals (`packages/core/src/learning.ts:1761-1796`). Tags that force review (`packages/core/src/learning.ts:7340-7345`). `promoteAfter` is validated (`packages/core/src/schema.ts:2276-2290`) and copied onto the contract (`packages/core/src/agent-contract.ts:1136-1144`); the warning for automatic mode with no review tags (`packages/core/src/agent-contract.ts:429-436`).
 
 </details>
 
@@ -396,7 +396,7 @@ export async function supportApp() {
     execute: ({ orderId }: { orderId: string }) => ({ orderId, status: "shipped" })
   });
   const app = createOmega({
-    providers: [createProviderFromModel("openai:gpt-4o-mini")],
+    providers: [createProviderFromModel("openai:gpt-6-luna")],
     tools: [searchKb, lookupOrder],
     trace: new InMemoryTraceSink(), // (1)
     agents: [
@@ -404,14 +404,14 @@ export async function supportApp() {
         id: "support-bot",
         name: "Support bot",
         instructions: "Check the knowledge base and the order, then answer.",
-        model: "openai:gpt-4o-mini",
+        model: "openai:gpt-6-luna",
         tools: ["search_kb", "lookup_order"]
       },
       {
         id: "billing-bot",
         name: "Billing bot",
         instructions: "Answer billing questions.",
-        model: "openai:gpt-4o-mini",
+        model: "openai:gpt-6-luna",
         learning: { mode: "off" } // (2)
       }
     ],
@@ -611,7 +611,7 @@ generatedAt         2026-09-25T06:00:00.000Z
 
 <details><summary>Source</summary>
 
-The options (`packages/core/src/framework.ts:955-971`, `packages/core/src/learning.ts:410-468`). Resolving the traces and `maxEvents` (`packages/core/src/framework.ts:3137-3173`); the agent and its engine (`packages/core/src/framework.ts:2668-2722`). The events that become signals (`packages/core/src/learning.ts:6017-6238`) and their labels (`packages/core/src/learning.ts:2148-2206`). Trends, grouping and severity (`packages/core/src/learning.ts:2208-2285`, `packages/core/src/learning.ts:6240-6267`, `packages/core/src/learning.ts:6331-6343`). A trace id is read through the sink's `list` (`packages/core/src/framework.ts:3207-3219`).
+The options (`packages/core/src/framework.ts:955-971`, `packages/core/src/learning.ts:410-468`). Resolving the traces and `maxEvents` (`packages/core/src/framework.ts:3137-3173`); the agent and its engine (`packages/core/src/framework.ts:2668-2722`). The events that become signals (`packages/core/src/learning.ts:6019-6240`) and their labels (`packages/core/src/learning.ts:2148-2206`). Trends, grouping and severity (`packages/core/src/learning.ts:2208-2285`, `packages/core/src/learning.ts:6242-6269`, `packages/core/src/learning.ts:6333-6345`). A trace id is read through the sink's `list` (`packages/core/src/framework.ts:3207-3219`).
 
 </details>
 
@@ -827,7 +827,7 @@ export async function main() {
     "threshold 3000 ms": { latencyMsThreshold: 3000, fasterModel }, // (2)
     "threshold 5000 ms": { latencyMsThreshold: 5000, fasterModel },
     "no fasterModel": { latencyMsThreshold: 3000 },
-    "fasterModel is current": { latencyMsThreshold: 3000, fasterModel: "openai:gpt-4o-mini" } // (3)
+    "fasterModel is current": { latencyMsThreshold: 3000, fasterModel: "openai:gpt-6-luna" } // (3)
   });
   for (const line of lines) console.log(line);
   return lines;
@@ -841,7 +841,7 @@ export async function main() {
 
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/production/self-improvement/options/AgentSpecModificationCriteria/faster-model.ts -->
 ```text
-threshold 3000 ms         adjust_model_route on model: openai:gpt-4o-mini -> groq:openai/gpt-oss-120b
+threshold 3000 ms         adjust_model_route on model: openai:gpt-6-luna -> groq:openai/gpt-oss-120b
 threshold 5000 ms         no change
 no fasterModel            no change
 fasterModel is current    no change
@@ -1674,7 +1674,7 @@ A dataset path that does not exist exits 2.
 
 <details><summary>Source</summary>
 
-`packages/cli/src/learn-command.ts:67-128`, `packages/core/src/weak-task-training-cohort.ts:196-270`, `packages/core/src/weak-task-training-cohort.ts:356-384`, `packages/cli/src/cli-main.ts:1248-1256`.
+`packages/cli/src/learn-command.ts:67-128`, `packages/core/src/weak-task-training-cohort.ts:196-270`, `packages/core/src/weak-task-training-cohort.ts:356-384`, `packages/cli/src/cli-main.ts:1297-1305`.
 
 </details>
 
@@ -1724,7 +1724,7 @@ For benchmark-scale runs, evidence is imported and gated in separate steps:
 
 <details><summary>Source</summary>
 
-`packages/cli/src/cli-main.ts:7122-7159`, `packages/cli/src/cli-main.ts:6796-6831`, `packages/cli/src/cli-main.ts:10191-10196`, `packages/cli/src/cli-main.ts:10683-10685`.
+`packages/cli/src/cli-main.ts:7170-7207`, `packages/cli/src/cli-main.ts:6844-6879`, `packages/cli/src/cli-main.ts:10239-10244`, `packages/cli/src/cli-main.ts:10742-10744`.
 
 </details>
 
@@ -1805,7 +1805,7 @@ Pure JavaScript runs in-process unless given `sandbox` and `pureBodiesInSandbox:
 
 <details><summary>Source</summary>
 
-`packages/core/src/forge-tool.ts:40-43`, `packages/core/src/forge-tool.ts:96-159`, `packages/core/src/runtime-tool-forge.ts:935-962`, `packages/core/src/tool-forge-loop.ts:154-161`, `packages/cli/src/chat/help-text.ts:57`, `packages/core/src/agent-toolkit.ts:117-175`, `packages/core/src/agent-toolkit-forge.ts:82-143`.
+`packages/core/src/forge-tool.ts:40-43`, `packages/core/src/forge-tool.ts:96-159`, `packages/core/src/runtime-tool-forge.ts:935-962`, `packages/core/src/tool-forge-loop.ts:154-161`, `packages/cli/src/chat/help-text.ts:67`, `packages/core/src/agent-toolkit.ts:117-175`, `packages/core/src/agent-toolkit-forge.ts:82-143`.
 
 </details>
 
@@ -1975,7 +1975,7 @@ Measure fitness on held-out tasks. `evolveChatPopulation` and `createChatFitness
 
 <details><summary>Source</summary>
 
-`packages/core/src/evolutionary-round.ts:52-115`, `packages/core/src/local-rsi.ts:38-77`, `packages/core/src/lineage-dag.ts:67-129`, `packages/core/src/evolutionary-branch-population.ts:102-223`, `packages/core/src/multi-goal-rsi.ts:350-369`, `packages/core/src/index.ts:703-751`.
+`packages/core/src/evolutionary-round.ts:52-115`, `packages/core/src/local-rsi.ts:38-77`, `packages/core/src/lineage-dag.ts:67-129`, `packages/core/src/evolutionary-branch-population.ts:102-223`, `packages/core/src/multi-goal-rsi.ts:350-369`, `packages/core/src/index.ts:711-759`.
 
 </details>
 
@@ -2000,7 +2000,7 @@ Measure fitness on held-out tasks. `evolveChatPopulation` and `createChatFitness
 
 <details><summary>Source</summary>
 
-`packages/core/src/adaptation-promotion-gate.ts:67-103`, `packages/core/src/agent-self-modification.ts:570-578`, `packages/core/src/agent-self-modification.ts:668-679`, `packages/core/src/learning.ts:1846-1851`, `packages/core/src/framework.ts:3163-3165`, `packages/core/src/learning.ts:4450-4452`, `packages/core/src/rsi-pr-gate.ts:118-124`, `packages/core/src/local-rsi.ts:39`, `packages/core/src/evolutionary-branch-population.ts:121-123`, `packages/core/src/evolutionary-branch-population.ts:164`.
+`packages/core/src/adaptation-promotion-gate.ts:67-103`, `packages/core/src/agent-self-modification.ts:570-578`, `packages/core/src/agent-self-modification.ts:668-679`, `packages/core/src/learning.ts:1846-1851`, `packages/core/src/framework.ts:3163-3165`, `packages/core/src/learning.ts:4452-4454`, `packages/core/src/rsi-pr-gate.ts:118-124`, `packages/core/src/local-rsi.ts:39`, `packages/core/src/evolutionary-branch-population.ts:121-123`, `packages/core/src/evolutionary-branch-population.ts:164`.
 
 </details>
 

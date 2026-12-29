@@ -6,7 +6,9 @@
  * raw URLs, environment values, API keys/tokens, MCP URLs, emails, or usernames.
  */
 import { ownField, regExpTest } from "../own-fields.js";
-import { isCrashMessage, isCrashStack, KNOWN_ERROR_NAMES } from "./crash-frames.js"; import { acceptTelemetryValue, builtText, FINGERPRINT, KNOWN_CHAT_COMMANDS, KNOWN_PROVIDERS, KNOWN_TERMINALS, KNOWN_TOOLS, listOf, LOCALE_TAG, MODEL_ID, NUMBER, oneOf, RELEASE_VERSION, shape, TELEMETRY_UUID, type TelemetryValueKind, YES_NO } from "./value-kinds.js";
+import { isUserAgentSpecRefusal } from "./agent-spec-refusal.js";
+
+import { isOwnStreamGone } from "./crash-hook.js"; import { isCrashMessage, isCrashStack, KNOWN_ERROR_NAMES } from "./crash-frames.js"; import { acceptTelemetryValue, builtText, FINGERPRINT, KNOWN_CHAT_COMMANDS, KNOWN_PROVIDERS, KNOWN_TERMINALS, KNOWN_TOOLS, listOf, LOCALE_TAG, MODEL_ID, NUMBER, oneOf, RELEASE_VERSION, shape, TELEMETRY_UUID, type TelemetryValueKind, YES_NO } from "./value-kinds.js";
 export type TelemetryEventName =
   | "cli_invoked"
   | "tui_session_started"
@@ -29,7 +31,7 @@ export type TelemetryEventName =
   | "cli_doctor_failed"
   | "tui_error_rendered"
   | "tui_crash"
-  | "cli_crash"
+  | "cli_crash" | "tui_unhandled_rejection"
   | "cli_startup_failed";
 
 export type TelemetryPrimitive = string | number | boolean | readonly string[];
@@ -85,7 +87,7 @@ export const EVENT_PROPERTY_ALLOWLIST: Readonly<Record<TelemetryEventName, reado
       "duration_bucket",
       "time_to_first_turn_ms",
     ],
-    tui_login_completed: ["provider", "auth_method", "success", "surface"],
+    tui_login_completed: ["provider", "auth_method", "success", "surface", "reason"],
     tui_turn_completed: [
       "provider",
       "model",
@@ -145,9 +147,10 @@ export const EVENT_PROPERTY_ALLOWLIST: Readonly<Record<TelemetryEventName, reado
       "crash_fingerprint",
       "subcommand",
       "signal",
-      "surface",
+      "surface", "start",
       "breadcrumbs",
     ],
+    tui_unhandled_rejection: ["error_name", "error_message", "stack_trace", "error_fingerprint", "surface", "start"],
     cli_startup_failed: ["stage", "error_name", "error_category", "crash_fingerprint"],
   });
 
@@ -243,6 +246,14 @@ export const KNOWN_CLI_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "personal",
   "subagent",
   "mailbox",
+  // The rest of what main() answers (cli-crash-filter.test.ts compares): a command missing here counts as "unknown".
+  "project", "schema", "first-run", "firstrun", "export", "contract", "prompt", "prompts", "context", "contexts",
+  "releases", "deployment", "deployments", "framework", "frameworks", "prototype", "prototypes", "speech-provider",
+  "speech-providers", "speech", "trace", "traces", "proof", "proofs", "portable", "pcl", "realtime", "os",
+  "runtime-adapter", "runtime-adapters", "runtime-session", "runtime-sessions", "worker-runtime", "worker-runtimes",
+  "worker-engine", "codeworker", "coder", "gateway", "account", "onboarding", "onboard", "web-chat", "gui",
+  "agent-mailbox", "mailboxes", "agent-bus", "delegated", "learn", "blueprint", "capability-packs", "skillpacks",
+  "a2a", "channels", "fleet", "permissions", "ide", "acp", "learning", "receipt", "receipts",
 ]);
 
 export function sanitizeCliSubcommand(raw: string | undefined): string {
@@ -273,6 +284,8 @@ export function telemetryHttpStatus(error: unknown): number | undefined {
 }
 
 export function classifyTelemetryErrorClass(error: unknown): string {
+  // The chat refused the model's answer (chat/tui/turn-failure-disposition.ts). Its reason, in words, never decides or leaves.
+  if (error instanceof Error && ownField(error, "name") === "HostRejectedAnswerError") return "answer_rejected";
   const msg = (error instanceof Error ? error.message : String(error ?? "")).toLowerCase();
   const errObj =
     error !== null && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
@@ -360,7 +373,6 @@ const EXPECTED_CLI_ERRNO_CODES: ReadonlySet<string> = new Set([
   "ENOTFOUND",
   "EAI_AGAIN",
   "ETIMEDOUT",
-  "EPIPE",
   "EADDRINUSE",
 ]);
 
@@ -381,15 +393,17 @@ const EXPECTED_CLI_USER_ERROR_PATTERNS: readonly RegExp[] = [
   /\b(?:Invalid|Missing|Unknown)\s+(?:flag|option|argument|subcommand|provider|model|backend)\b/iu,
   // code-worker's missing provider key refusal (code-worker-refusal-names.ts): "Missing NAME. Set it, pass --api-key-env, ..."
   /^Missing (?:[A-Z_][A-Z0-9_]*|the environment variable --api-key-env names\b[^.]*)\. Set it, pass --api-key-env\b/u,
+  /^A2A public origin must be an absolute HTTPS origin\b/u, // omega serve's invalid A2A public origin refusal (front-server.ts)
+  /^Invalid project auth configuration$/u, // omega serve: the project's auth setting cannot be loaded (serve/auth/project-auth.ts)
 ];
 
 /**
- * Returns true when a thrown CLI error is an expected user, usage, filesystem,
- * or operational/provider refusal rather than an unhandled software crash.
- * Genuine runtime bugs (TypeError, ReferenceError, RangeError, etc.) always
- * return false so they continue to emit `cli_crash` telemetry.
+ * Returns true when a thrown CLI error is an expected user, usage, filesystem, or operational/provider
+ * refusal rather than an unhandled software crash. Genuine runtime bugs (TypeError, ReferenceError,
+ * RangeError, etc.) always return false so they continue to emit `cli_crash` telemetry.
+ * `command` is the first word after `omega`: it decides whether a refused agent spec was the user's.
  */
-export function isExpectedCliUserError(error: unknown): boolean {
+export function isExpectedCliUserError(error: unknown, command?: string): boolean {
   if (error === null || error === undefined) return false;
   const errObj = typeof error === "object" ? (error as Record<string, unknown>) : undefined;
   const rawName =
@@ -401,12 +415,24 @@ export function isExpectedCliUserError(error: unknown): boolean {
   if (rawName !== undefined && RUNTIME_CRASH_ERROR_NAMES.has(rawName)) {
     return false;
   }
+  const specRefusal = isUserAgentSpecRefusal(error, command);
+  if (specRefusal !== undefined) return specRefusal;
 
   const rawCode = errObj !== undefined ? ownField(errObj, "code") : undefined;
+  // Studio starts no worker with options of the person's own Node that load code. The same options from Omega are a bug.
+  if (
+    rawCode === "STARTUP_PRELOAD_FORBIDDEN" &&
+    ownField(errObj, "kind") === "StudioBoundaryRefusal" &&
+    ["process.NODE_OPTIONS", "process.execArgv"].includes(String(ownField(errObj, "source")))
+  ) {
+    return true;
+  }
   if (typeof rawCode === "string") {
     if (rawCode === "OMEGA_CLI_USAGE" || EXPECTED_CLI_ERRNO_CODES.has(rawCode)) {
       return true;
     }
+    // Expected when Omega's own terminal or pipe is gone; the same code from a child process or a socket is a fault.
+    if (rawCode === "EPIPE" || rawCode === "EIO") return isOwnStreamGone(error);
   }
   if (rawName === "OmegaCliUsageError" || rawName === "UnknownProviderNameError") {
     return true;
@@ -441,9 +467,21 @@ export function classifyEndpointKind(baseUrl: string | undefined): "default" | "
 }
 
 const DURATION_BUCKETS = ["unknown", "<100ms", "100ms-500ms", "500ms-2s", "2s-10s", "10s-60s", ">60s"];
-const ERROR_CLASSES = ["auth", "rate_limit", "timeout", "cancelled", "5xx", "network", "other"];
+const ERROR_CLASSES = ["auth", "rate_limit", "timeout", "cancelled", "5xx", "network", "answer_rejected", "other"];
 const PERMISSION_MODES = ["default", "auto-edit", "plan", "full-access"];
 const NOTHING_SENDS_IT: readonly string[] = [];
+
+export const LOGIN_FAILURE_REASONS = [
+  "cancelled",
+  "port_in_use",
+  "browser_not_opened",
+  "code_expired",
+  "refused_by_vendor",
+  "network",
+  "store_not_writable",
+] as const;
+
+export type LoginFailureReason = (typeof LOGIN_FAILURE_REASONS)[number];
 
 /**
  * What each property may hold (value-kinds.ts). A property without a kind here is never sent, and a value of another
@@ -528,6 +566,7 @@ export const TELEMETRY_PROPERTY_KINDS: ReadonlyMap<string, TelemetryValueKind> =
   ["skipped", YES_NO],
   ["time_to_first_turn_ms", NUMBER],
   ["auth_method", oneOf(["oauth-device", "oauth-browser", "api-key"])],
+  ["reason", oneOf(LOGIN_FAILURE_REASONS)],
   // Turns.
   ["ttft_ms", NUMBER],
   ["ttft_bucket", oneOf(DURATION_BUCKETS)],
@@ -560,6 +599,8 @@ export const TELEMETRY_PROPERTY_KINDS: ReadonlyMap<string, TelemetryValueKind> =
   ["error_message", builtText(isCrashMessage)],
   ["stack_trace", builtText(isCrashStack)],
   ["crash_fingerprint", shape(FINGERPRINT)],
+  ["error_fingerprint", shape(FINGERPRINT)],
+  ["start", oneOf(["fast", "standard"])],
   ["signal", oneOf(["uncaughtException", "unhandledRejection", "unhandledError"])],
   ["breadcrumbs", listOf(Object.keys(EVENT_PROPERTY_ALLOWLIST), 10)],
   ["stage", oneOf(NOTHING_SENDS_IT)],

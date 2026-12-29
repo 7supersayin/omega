@@ -14,6 +14,7 @@ import {
   ChatCompletionsCompatibleProvider,
   StructuredResponsesProvider,
   createProviderFromModel,
+  readServerSentEventData,
   runModelProviderConformanceKit
 } from "./models.js";
 import { createOllamaChatProvider } from "./ollama-chat.js";
@@ -48,6 +49,7 @@ const anthropicCut =
   sse({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Truncated answ" } }, "content_block_delta");
 const chatCut = sse({ id: "c", choices: [{ index: 0, delta: { role: "assistant", content: "Truncated answ" } }] });
 
+const EVENT_READERS: readonly string[] = ["anthropic messages", "chat completions", "azure openai", "openai responses", "vertex gemini native"];
 const adapters: readonly Adapter[] = [
   {
     name: "anthropic messages",
@@ -191,6 +193,65 @@ describe("a stream that ends before its terminal event", () => {
     expect(JSON.stringify(failed)).toMatch(/MODEL_STREAM_INTERRUPTED|stream ended before|terminated at EOF/);
   });
 
+  // The adapters that read server-sent events themselves, and say what they were waiting for.
+  const eventReaders = adapters.filter(({ name }) => EVENT_READERS.includes(name));
+  it.each([
+    ["nothing", "", "sent an answer with nothing in it"],
+    ["comments and fields with no data", ": keep-alive\r\n\r\nevent: ping\n\ndata:\n\n", "sent an answer with nothing in it"],
+    ["a page", "\n<!DOCTYPE html>\n<html><body>Please wait, sk-made-up-0123456789</body></html>", "sent a web page instead of an answer"],
+    ["plain text", "busy, sk-made-up-0123456789", "sent text that is not a streamed answer"],
+    ["a whole answer in one JSON body", JSON.stringify({ choices: [{ message: { content: "made-up" }, finish_reason: "stop" }] }), "sent text that is not a streamed answer"]
+  ])("a server that sends %s: the error says so, and does not repeat it", async (_what, body, says) => {
+    expect(eventReaders).toHaveLength(EVENT_READERS.length);
+    for (const adapter of eventReaders) {
+      const { error } = await outcome(ask(adapter.build(serve(body, "text/plain").fetch), { modelRetry: false }));
+      expect(codeOf(error)).toBe("MODEL_STREAM_INTERRUPTED");
+      // The sentence of any other stream that ended early stays in it.
+      expect(String(error), adapter.name).toContain("stream ended before");
+      expect(String(error), adapter.name).toContain(says);
+      expect(String(error), adapter.name).not.toContain("made-up");
+    }
+  });
+
+  it("a reader that is not told what ends an answer ends with the body, as before", async () => {
+    for (const context of [undefined, { providerId: "p", api: "a" }]) {
+      const read: string[] = [];
+      for await (const data of readServerSentEventData(new Response("busy").body!, undefined, context)) read.push(data);
+      expect(read).toEqual([]);
+    }
+  });
+
+  // The connection ends in good order in the middle of an event: nothing but the half event says that it was cut.
+  // Cohere and SAP AI Core read their events without a context, so there the half event is still a parse error.
+  const readsHalfEvents = adapters.filter(
+    (adapter) => typeof adapter.cut === "string" && !["cohere", "sap ai core"].includes(adapter.name)
+  );
+
+  it.each(readsHalfEvents.map((adapter) => [adapter.name, adapter] as const))("%s: a stream cut in the middle of its first event is interrupted, not a parse error", async (_name, adapter) => {
+    const vendor = serve((adapter.cut as string).slice(0, 40), adapter.contentType);
+    const result = await outcome(ask(adapter.build(vendor.fetch), { modelRetry: { maxRetries: 2, sleep: async () => {} } }));
+    expect(codeOf(result.error)).toBe("MODEL_STREAM_INTERRUPTED");
+    expect(vendor.calls()).toBe(3);
+  });
+
+  it.each(readsHalfEvents.map((adapter) => [adapter.name, adapter] as const))("%s: a stream cut in the middle of a later event is interrupted, not a parse error", async (_name, adapter) => {
+    const vendor = serve((adapter.cut as string) + (adapter.cut as string).slice(0, 40), adapter.contentType);
+    const result = await outcome(ask(adapter.build(vendor.fetch)));
+    expect(codeOf(result.error)).toBe("MODEL_STREAM_INTERRUPTED");
+  });
+
+  it.each([
+    ["half an event", '\n\ndata: {"id":"c","choices":[],"usage":{"prompt_tok'],
+    ["half a [DONE]", "\n\ndata: [DO"],
+    ["no blank line after the last event", ""]
+  ])("chat completions: a whole answer is the answer, with %s at its end", async (_name, tail) => {
+    const whole = chatCut + sse({ id: "c", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }).trimEnd();
+    const vendor = serve(whole + tail, "text/event-stream");
+    const provider = new ChatCompletionsCompatibleProvider({ id: "probe:m", model: "m", baseUrl: "https://example.invalid/v1", apiKey: "k", fetch: vendor.fetch });
+    expect((await ask(provider)).content).toBe("Truncated answ");
+    expect(vendor.calls()).toBe(1);
+  });
+
   it("chat completions: a stream cut inside a tool call's arguments is interrupted, and the tool never runs", async () => {
     let toolRuns = 0;
     const vendor = serve(
@@ -215,12 +276,12 @@ describe("a stream that ends before its terminal event", () => {
 });
 
 describe("sending a cut stream again", () => {
-  const cutThenWhole = () => {
+  const cutThenWhole = (first = sse({ type: "message_start", message: { id: "m", model: "x", usage: { input_tokens: 1, output_tokens: 0 } } }, "message_start")) => {
     let calls = 0;
     const fetch = (async () => {
       calls += 1;
       const body = calls === 1
-        ? sse({ type: "message_start", message: { id: "m", model: "x", usage: { input_tokens: 1, output_tokens: 0 } } }, "message_start")
+        ? first
         : anthropicCut +
           sse({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } }, "message_delta") +
           sse({ type: "message_stop" }, "message_stop");
@@ -242,8 +303,11 @@ describe("sending a cut stream again", () => {
     expect(vendor.calls()).toBe(1);
   });
 
-  it("is done when the policy opts in with isAdditionalReplaySafe: isModelStreamInterruptedError, before anything was shown", async () => {
-    const vendor = cutThenWhole();
+  it.each([
+    ["after its first event", undefined],
+    ["in the middle of its first event", anthropicCut.slice(0, 40)]
+  ])("is done when the policy opts in with isAdditionalReplaySafe: isModelStreamInterruptedError, before anything was shown: cut %s", async (_name, first) => {
+    const vendor = cutThenWhole(first);
     const result = await once(createProviderFromModel("anthropic:claude-sonnet-4-6", {
       apiKey: "k", env: {}, fetch: vendor.fetch, retry: { baseDelayMs: 0, isAdditionalReplaySafe: isModelStreamInterruptedError }
     }));

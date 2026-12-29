@@ -4,8 +4,9 @@ import { parseStudioEntryRunRequest, StudioProtocolError } from "@omega/studio-p
 import { assertServerChatTurn } from "../chat/server-turns.js";
 import { parseJsonBody, readBody } from "../http/body.js";
 import type { StudioRouteContext } from "../routes/route.js";
-import { assertKeepDecided, startStudioV1RunFromRequest, statelessPlacement } from "../threads/run-start.js";
+import { assertKeepDecided, isBridgeEntry, startStudioV1RunFromRequest, statelessPlacement } from "../threads/run-start.js";
 import { idempotencyKeyOf, setBatchKey } from "../threads/idempotency.js";
+import { requestForCaller } from "../receipts/run-caller.js";
 import { receipted } from "../receipts/write-receipts.js";
 
 export async function startStudioRunBatch(context: StudioRouteContext): Promise<void> {
@@ -35,6 +36,8 @@ export async function startStudioRunBatch(context: StudioRouteContext): Promise<
     }
   });
   assertKeepDecided(context, requests);
+  // One item that names somebody else refuses the whole batch, before any of it starts.
+  for (const request of requests) await requestForCaller(context, null, request, { isBridge: isBridgeEntry(context.state, request.entry) });
   // Stable per-item keys retain admitted progress if a later item cannot start. Fingerprint the WHOLE
   // batch so changing any item with the same key conflicts before starting anything new.
   const key = idempotencyKeyOf(context.req.headers);

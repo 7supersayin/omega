@@ -25,11 +25,13 @@ import { STUDIO_BOUNDARY_DISCLOSURE, type LoadedWorkerProject, type StudioWorker
 import type { StudioWorkerEntry, StudioWorkerProject, StudioWorkerStoreMethod, StudioWorkerTarget } from "./messages.js";
 import { refuseHostCodeUnderLayoutH } from "./layout-h.js";
 import { typeScriptLoadError } from "./typescript.js";
+import { workerProjectEnv } from "./worker-env.js";
+import { STUDIO_PROVIDERS } from "../keys/providers.js";
 import { studioCarriedAgents } from "../team/carried.js";
 import type { StudioSecretValues } from "../http/redaction.js";
 
 export interface ProtectedWorkerEntries {
-  loadWorkerProject(ticket: BoundaryTicket, target: StudioWorkerTarget, loader: StudioTypeScriptLoader): Promise<LoadedWorkerProject>;
+  loadWorkerProject(ticket: BoundaryTicket, target: StudioWorkerTarget, loader: StudioTypeScriptLoader, served?: boolean, dev?: boolean): Promise<LoadedWorkerProject>;
 }
 
 /** worker-runtime loads in PROJECT_LOADING; POLICY_ACTIVE is accepted as the SEAM-EXPORTS r1 shape. */
@@ -50,7 +52,7 @@ export function createProtectedWorkerEntries(
   const imports: ProtectedImports = protectedImportsFor(capability);
   const projectLoader: ProtectedProjectLoader = createProtectedProjectLoader(capability);
 
-  async function loadWorkerProject(ticket: BoundaryTicket, target: StudioWorkerTarget, loader: StudioTypeScriptLoader): Promise<LoadedWorkerProject> {
+  async function loadWorkerProject(ticket: BoundaryTicket, target: StudioWorkerTarget, loader: StudioTypeScriptLoader, served = false, dev = false): Promise<LoadedWorkerProject> {
     // The closure-issued ticket first: nothing about the target, loader or callback is read before it passes.
     lifecycle.assertLive(ticket, LOAD_STATES);
     function checked<T>(action: () => T): T {
@@ -68,6 +70,8 @@ export function createProtectedWorkerEntries(
       if (lifecycle.view().generationId === FIRST_GENERATION) checked((): void => { process.stderr.write(`${STUDIO_BOUNDARY_DISCLOSURE}\n`); });
       const loaded: ProtectedLoadedProject = await lifecycle.afterAwait(ticket, LOAD_STATES, projectLoader.load(ticket, source, {
         ...(secrets === undefined ? {} : { secrets }),
+        served,
+        dev,
         beforeImport: (values: readonly string[], exactValues?: readonly string[]): Promise<void> =>
           exactValues === undefined ? announceSecrets(values) : announceSecrets(values, exactValues)
       }));
@@ -97,9 +101,11 @@ export function createProtectedWorkerEntries(
             (name: StudioWorkerStoreMethod): boolean => typeof (selected as unknown as Record<string, unknown>)[name] === "function"));
         }
       }
+      const keyEnv: Record<string, string> | undefined = workerProjectEnv(STUDIO_PROVIDERS.flatMap((provider) => provider.variables));
       const description: StudioWorkerProject = {
         name: project.name, root: project.root, source: project.source, secretValues: [...project.secretValues],
         ...(project.exactSecretValues === undefined ? {} : { exactSecretValues: [...project.exactSecretValues] }),
+        ...(keyEnv === undefined ? {} : { keyEnv }),
         ...(project.skippedConfigs === undefined ? {} : { skippedConfigs: project.skippedConfigs.map((item) => ({ ...item })) }),
         entries: descriptions,
         // Read after the manifest env was applied: on means this worker sends traces to Future AGI.

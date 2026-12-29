@@ -44,13 +44,15 @@ export { isStudioInterruptedStep, STUDIO_WORKER_EXIT_PREFIX } from "../worker-ex
 export * from "../stream-modes.js";
 export * from "../tree.js";
 export * from "../society.js";
+export * from "../society-board.js";
+export * from "../society-control.js";
 export * from "../handoffs.js";
 export * from "../agent-runs.js";
 export type { StudioRunSteer, StudioRunSteerAgent, StudioRunSteerRequest, StudioRunSteerResult, StudioRunSteerTraceRecord } from "../run-steer.js";
 export { STUDIO_RUN_STEER_EVENT_KIND, STUDIO_RUN_STEERS_PROTOCOL, parseStudioRunSteerTraceRecord, studioSteerResendTemplate } from "../run-steer.js";
 export type * from "../chat.js";
 export {
-  STUDIO_CHAT_IMAGES_LIMIT_BYTES, STUDIO_CHAT_IMAGES_MAX, STUDIO_CHAT_IMAGE_TYPES, STUDIO_CHAT_PROTOCOL, STUDIO_CHAT_SEND_BODY_BYTES, studioChatStreamPieceOf
+  STUDIO_CHAT_IMAGES_LIMIT_BYTES, STUDIO_CHAT_IMAGES_MAX, STUDIO_CHAT_IMAGE_TYPES, STUDIO_CHAT_MESSAGE_LIMIT, STUDIO_CHAT_PROTOCOL, STUDIO_CHAT_SEND_BODY_BYTES, studioChatStreamPieceOf
 } from "../chat.js";
 export type { StudioEntryAgent, StudioTeamAddRequest, StudioTeamAddResult } from "../team.js";
 export { STUDIO_TEAM_METADATA_KEY, studioTeamAgentNotFoundMessage, studioTeamReceipt } from "../team.js";

@@ -176,7 +176,7 @@ The audit ledger has two modes. Unkeyed (`sha256`), anyone who can write the fil
 
 <details><summary>Source</summary>
 
-`packages/memory/src/event-log/types.ts:18-25`, `packages/memory/src/event-log/event-log.ts:376-436`, `packages/memory/src/event-log/hash-chain.ts:1-7`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:11-28`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:180-191`, `packages/core/src/audit-log-store.ts:38-50`, `packages/core/src/audit-log-store.ts:243`, `packages/core/src/audit-log-store.ts:274-306`, `packages/core/src/audit-chain-verify.ts:95-103`, `packages/core/src/audit-chain-anchor.ts:65-67`. [Cookbook 19](../../../examples/cookbook/19-least-privilege-audit-trail/README.md) re-chains an edited unkeyed ledger that still verifies, and shows the keyed cases failing.
+`packages/memory/src/event-log/types.ts:18-25`, `packages/memory/src/event-log/event-log.ts:376-436`, `packages/memory/src/event-log/hash-chain.ts:1-7`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:11-28`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:184-195`, `packages/core/src/audit-log-store.ts:40-52`, `packages/core/src/audit-log-store.ts:287`, `packages/core/src/audit-log-store.ts:321-353`, `packages/core/src/audit-chain-verify.ts:95-103`, `packages/core/src/audit-chain-anchor.ts:66-68`. [Cookbook 19](../../../examples/cookbook/19-least-privilege-audit-trail/README.md) re-chains an edited unkeyed ledger that still verifies, and shows the keyed cases failing.
 
 </details>
 
@@ -193,7 +193,7 @@ The audit ledger has two modes. Unkeyed (`sha256`), anyone who can write the fil
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/runtime/promotion-ledger.ts:15-18`, `packages/memory/src/event-log/hash-chain.ts:38-60`, `packages/core/src/harness-os/promotion/rules.ts:364-389`, `packages/agent-harness/src/agent/governance.ts:100`, `packages/cli/src/audit-command.ts:67-73`. [Cookbook 59](../../../examples/cookbook/59-proof-receipts-and-promotion-ledger/README.md) pins the truncation case for the promotion ledger.
+`packages/core/src/harness-os/runtime/promotion-ledger.ts:15-18`, `packages/memory/src/event-log/hash-chain.ts:103-106`, `packages/core/src/harness-os/promotion/rules.ts:364-389`, `packages/agent-harness/src/agent/governance.ts:100`, `packages/cli/src/audit-command.ts:67-73`. [Cookbook 59](../../../examples/cookbook/59-proof-receipts-and-promotion-ledger/README.md) pins the truncation case for the promotion ledger.
 
 </details>
 

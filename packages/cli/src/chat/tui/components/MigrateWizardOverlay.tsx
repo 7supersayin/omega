@@ -1,8 +1,13 @@
-import { Box, Text, useInput } from "ink";
+import { Box, Text } from "ink";
 import type { MigrationPlan } from "../../../migrate/types.js";
-import { asDesignerThemeTokens } from "../themes.js";
+import { cellWidth, cutToCells, padToCells } from "../../cell-width.js";
+import { consentShortcutsArmed } from "../consent-gesture.js";
+import { wasPressedAgain } from "../terminal-input-guard.js";
 import type { WithTheme } from "../types.js";
-import { boundedOverlayWidth } from "./overlay-width.js";
+import { notYet } from "./approval-keys.js";
+import { ChoiceScreen } from "./ChoiceScreen.js";
+import { insideFrame } from "./ListFrame.js";
+import { usePromptClock } from "./use-shown-ms.js";
 
 export interface MigrateWizardOverlayProps extends WithTheme {
   readonly plan: MigrationPlan;
@@ -13,128 +18,89 @@ export interface MigrateWizardOverlayProps extends WithTheme {
   readonly onApply?: () => void;
   readonly onRollback?: () => void;
   readonly onClose?: () => void;
+  /** Text is the begin of a message and goes there; the caller closes the page. */
+  readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
 }
 
-function clip(text: string, width: number): string {
-  if (text.length <= width) return text.padEnd(width);
-  return `${text.slice(0, Math.max(1, width - 1))}…`;
+/** The widths of two columns in `room`: each as wide as its longest text, and where that is too much the longer one gives way first. */
+function shared(first: number, second: number, room: number): readonly [number, number] {
+  if (first + second <= room) return [first, second];
+  const half = Math.floor(room / 2);
+  if (first <= half) return [first, room - first];
+  if (second <= half) return [room - second, second];
+  return [room - half, half];
 }
+
+/** The most rows that are listed. */
+const LISTED = 10;
 
 /**
- * Interactive `/migrate` 1-Command Migration Wizard Overlay.
- * Shows detected setups side-by-side (`SOURCE -> OMEGA TARGET`), guarantees read-only source files,
- * and supports Dry-Run preview, Atomic Apply with timestamped backup, and 1-click Rollback.
+ * `/migrate`: what another program left here that Omega can use, where each piece goes, and the ways on. Nothing is written before a line
+ * is chosen, and a key that came before the screen could be read chooses none.
  */
-export function MigrateWizardOverlay({
-  theme,
-  plan,
-  statusMessage,
-  lastBackupId,
-  columns,
-  onDryRun,
-  onApply,
-  onRollback,
-  onClose
-}: MigrateWizardOverlayProps) {
-  const tokens = asDesignerThemeTokens(theme);
-
-  useInput(
-    (ch, key) => {
-      if (key.escape || (key.ctrl && ch === "c")) {
-        onClose?.();
-        return;
-      }
-      if (key.return || ch === "a" || ch === "A") {
-        onApply?.();
-        return;
-      }
-      if (ch === "d" || ch === "D") {
-        onDryRun?.();
-        return;
-      }
-      if (ch === "r" || ch === "R") {
-        onRollback?.();
-      }
-    },
-    { isActive: onApply !== undefined || onDryRun !== undefined || onRollback !== undefined || onClose !== undefined }
-  );
-
-  const width = boundedOverlayWidth(columns, 114);
-
+export function MigrateWizardOverlay({ theme, plan, statusMessage, lastBackupId, columns, onDryRun, onApply, onRollback, onClose, onText }: MigrateWizardOverlayProps) {
+  const clock = usePromptClock("migrate");
+  const found = plan.selectedSources.length > 0;
+  const labels = [...new Set(plan.rows.map(({ sourceLabel }) => sourceLabel))];
+  const names = labels.length > 0 ? labels : plan.selectedSources;
+  const rows = plan.rows.slice(0, LISTED);
+  const widest = (texts: readonly string[]): number => Math.max(0, ...texts.map((text) => cellWidth(text)));
+  const room = insideFrame(columns ?? 80) - cellWidth(" → ");
+  // The two names come first; what a piece is gets what they leave, and at least a part where there is room for all three.
+  const details = Math.min(widest(rows.map((row) => row.detail)), Math.floor(room / 4)) + 2;
+  const [from, to] = shared(widest(rows.map((row) => row.fromDisplay)), widest(rows.map((row) => row.toTarget)), room - details);
+  const cell = (text: string, cells: number): string => padToCells(cutToCells(text, cells), cells);
   return (
-    <Box
-      flexDirection="column"
-      borderStyle="round"
-      borderColor={tokens.modalBorder}
-      backgroundColor={tokens.modalBg}
-      paddingX={2}
-      paddingY={1}
-      {...(width !== undefined ? { width } : {})}
+    <ChoiceScreen
+      key={lastBackupId ?? "first"}
+      theme={theme}
+      columns={columns}
+      title={found ? `Take over from ${[...(names.length > 1 ? [names.slice(0, -1).join(", ")] : []), names.at(-1)].join(" and ")}?` : "Nothing to take over was found"}
+      notes={[
+        ...(found ? ["Omega copies these. The files it reads stay as they are, and what it changes is backed up first."] : ["Omega looked in this folder and in your home folder."]),
+        ...(plan.mcpServers.length > 0 ? ["Tool servers also go to your own Omega settings, with the keys they use."] : []),
+      ]}
+      lines={[
+        ...(found ? [{ value: "apply" as const, words: "Yes, take them over" }, { value: "look" as const, words: "Look first, change nothing" }] : []),
+        ...(lastBackupId !== undefined ? [{ value: "undo" as const, words: "Undo it", more: `backup ${lastBackupId}` }] : []),
+        { value: "close" as const, words: lastBackupId !== undefined || !found ? "Close" : "Not now" },
+      ]}
+      marked={lastBackupId !== undefined ? "close" : "apply"}
+      digits={false}
+      letters={{ d: "look" }}
+      tooEarly={(value, key) =>
+        value === "look" || value === "close" || consentShortcutsArmed({ shownMs: clock.shownMs(), keyHeld: clock.keyHeld(), again: wasPressedAgain() })
+          ? undefined
+          : notYet(key, clock.shownMs())
+      }
+      onChoose={(value) => {
+        if (value === "close") return onClose?.();
+        if (value === "apply") onApply?.();
+        else if (value === "look") onDryRun?.();
+        else onRollback?.();
+        return "stays";
+      }}
+      onBack={() => onClose?.()}
+      onText={onText}
     >
-      <Box>
-        <Text color={tokens.highlight} bold>{"Ω 1-Command Zero-Friction Migration Wizard"}</Text>
-        <Text color={tokens.muted}>{`  (${plan.selectedSources.length} source${plan.selectedSources.length === 1 ? "" : "s"} · ${plan.rows.length} item${plan.rows.length === 1 ? "" : "s"})`}</Text>
-      </Box>
-
-      <Box marginTop={1} flexDirection="column">
-        <Text wrap="truncate-end">
-          <Text color={tokens.muted}>{"Detected  : "}</Text>
-          {plan.selectedSources.length > 0 ? (
-            <Text color={tokens.accentBright} bold>{plan.selectedSources.join(" · ")}</Text>
-          ) : (
-            <Text color={tokens.warn}>{"None detected in workspace or home"}</Text>
-          )}
-        </Text>
-        <Text wrap="truncate-end">
-          <Text color={tokens.muted}>{"Guarantee : "}</Text>
-          <Text color={tokens.success} bold>{"READ-ONLY source files"}</Text>
-          <Text color={tokens.muted}>{" · Timestamped backup in .omega/backups/ · 1-click rollback"}</Text>
-        </Text>
-      </Box>
-
-      {plan.rows.length > 0 ? (
+      {rows.length > 0 ? (
         <Box marginTop={1} flexDirection="column">
-          <Text color={tokens.accent} bold wrap="truncate-end">
-            {`${clip("SOURCE", 13)} │ ${clip("IMPORT ITEM", 24)} → ${clip("OMEGA TARGET", 24)} │ DETAIL`}
-          </Text>
-          <Text color={tokens.border} wrap="truncate-end">
-            {`${"─".repeat(13)}─┼─${"─".repeat(24)}───${"─".repeat(24)}─┼─${"─".repeat(28)}`}
-          </Text>
-          {plan.rows.slice(0, 10).map((row, idx) => (
-            <Text key={`${row.sourceId}-${row.fromDisplay}-${idx}`} wrap="truncate-end">
-              <Text color={tokens.accentBright}>{clip(row.sourceLabel, 13)}</Text>
-              <Text color={tokens.border}>{" │ "}</Text>
-              <Text color={tokens.text}>{clip(row.fromDisplay, 24)}</Text>
-              <Text color={tokens.highlight}>{" → "}</Text>
-              <Text color={tokens.success} bold>{clip(row.toTarget, 24)}</Text>
-              <Text color={tokens.border}>{" │ "}</Text>
-              <Text color={tokens.muted}>{row.detail}</Text>
+          {rows.map((row, index) => (
+            <Text key={`${row.sourceId}-${row.fromDisplay}-${index}`} color={theme.text} wrap="truncate-end">
+              {`${cell(row.fromDisplay, from)} → ${cell(row.toTarget, to)}`}
+              <Text color={theme.muted}>{`  ${row.detail}`}</Text>
             </Text>
           ))}
+          {plan.rows.length > rows.length ? <Text color={theme.muted}>{`and ${plan.rows.length - rows.length} more`}</Text> : null}
         </Box>
       ) : null}
-
-      {lastBackupId ? (
+      {statusMessage !== undefined && statusMessage !== "" ? (
         <Box marginTop={1}>
-          <Text color={tokens.success} wrap="truncate-end">
-            {`✓ Backup ready: ${lastBackupId}  (press [r] for 1-click rollback)`}
-          </Text>
-        </Box>
-      ) : null}
-
-      {statusMessage ? (
-        <Box marginTop={1}>
-          <Text color={tokens.accentBright} bold wrap="truncate-end">
+          <Text color={theme.text} bold>
             {statusMessage}
           </Text>
         </Box>
       ) : null}
-
-      <Box marginTop={1}>
-        <Text color={tokens.dim}>
-          {"[d] dry-run preview · [Enter / a] atomic apply · [r] 1-click rollback · [Esc] close"}
-        </Text>
-      </Box>
-    </Box>
+    </ChoiceScreen>
   );
 }

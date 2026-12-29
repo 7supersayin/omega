@@ -81,6 +81,7 @@ export interface AgentContractSandbox {
   readonly envKeys?: readonly string[] | undefined;
   readonly secretEnv?: readonly string[] | undefined;
   readonly commandAllowlist?: readonly string[] | undefined;
+  readonly trustedCommandLines?: readonly string[] | undefined;
   readonly commandDenylist?: readonly string[] | undefined;
 }
 
@@ -858,11 +859,11 @@ function policyWaiverExpired(expiresAt: string, checkedAt: string): boolean {
 }
 
 function riskAtLeast(risk: ToolRiskLevel, threshold: ToolRiskLevel): boolean {
-  return riskRank(risk) >= riskRank(threshold);
+  return reachesRisk(risk, threshold);
 }
 
 function riskExceeds(risk: ToolRiskLevel | "none", maxAllowed: ToolRiskLevel | "none"): boolean {
-  return riskRankWithNone(risk) > riskRankWithNone(maxAllowed);
+  return riskRankWithNone(risk) > (maxAllowed === "none" ? 0 : riskLimitRank(maxAllowed));
 }
 
 function riskRankWithNone(risk: ToolRiskLevel | "none"): number {
@@ -1008,7 +1009,7 @@ function resolveModel(
       severity: "error",
       code: "model.missing_provider",
       path: "$.model",
-      message: `No provider is registered for model '${agent.model}'. Register a provider matching the agent's model id: providers: [model] for createOmega/runAgent, or registry.register(model) on a ProviderRegistry for createAgentContract/OmegaRuntime. runAgent's providerFromModel is consulted only for vendor:model ids when no providers are given.`
+      message: `No provider is registered for model '${agent.model}'. Register a provider matching the agent's model id: providers: [model] for createOmega/runAgent${providerCallHint(agent.model)}, or registry.register(model) on a ProviderRegistry for createAgentContract/OmegaRuntime. runAgent's providerFromModel is consulted only for vendor:model ids when no providers are given.`
     });
     return { id: agent.model, status: "missing" };
   }
@@ -1185,6 +1186,7 @@ function normalizeSandbox(policy: SandboxPolicy | undefined, issues: AgentContra
     ...(policy.env !== undefined ? { envKeys: uniqueStrings(Object.keys(policy.env)) } : {}),
     ...(policy.secretEnv !== undefined ? { secretEnv: uniqueStrings(policy.secretEnv) } : {}),
     ...(policy.commandAllowlist !== undefined ? { commandAllowlist: uniqueStrings(policy.commandAllowlist) } : {}),
+    ...(policy.trustedCommandLines !== undefined ? { trustedCommandLines: uniqueStrings(policy.trustedCommandLines) } : {}),
     ...(policy.commandDenylist !== undefined ? { commandDenylist: uniqueStrings(policy.commandDenylist) } : {})
   };
 }
@@ -1210,18 +1212,7 @@ function maxRisk(risks: readonly ToolRiskLevel[]): ToolRiskLevel | undefined {
   return [...risks].sort((a, b) => riskRank(b) - riskRank(a))[0];
 }
 
-function riskRank(risk: ToolRiskLevel): number {
-  switch (risk) {
-    case "low":
-      return 1;
-    case "medium":
-      return 2;
-    case "high":
-      return 3;
-    case "critical":
-      return 4;
-  }
-}
+import { reachesRisk, riskLimitRank, riskRank } from "./tool-risk-level.js"; // imported here (hoisted): the lines above keep their numbers
 
 function uniqueStrings(values: readonly string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));
@@ -1291,4 +1282,14 @@ function stableHash(value: string): string {
   }
   return [h0, h1, h2, h3, h4, h5, h6, h7]
     .map((hash) => hash.toString(16).padStart(8, "0")).join("");
+}
+
+/** Vendors createProviderFromModel builds. Written out here: importing the model providers would make this small module load all of them. */
+const HINTED_VENDORS = new Set(["openai", "anthropic", "azure", "google", "gemini", "groq", "openrouter", "xai", "grok", "deepseek", "mistral", "bedrock", "ollama", "vertex"]);
+/** The one line that builds the provider of a `vendor:model` id whose vendor is in the list above; empty for any other id. */
+function providerCallHint(model: string): string {
+  const at = model.indexOf(":");
+  if (at < 1 || at === model.length - 1) return "";
+  if (!HINTED_VENDORS.has(model.slice(0, at).toLowerCase())) return "";
+  return ` (for this id: providers: [createProviderFromModel(${JSON.stringify(model)})])`;
 }

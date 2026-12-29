@@ -76,10 +76,10 @@ export function resolveModelTiers(options: ResolveModelTiersOptions = {}): Model
   const tiers: ModelTier[] = [];
 
   // 1) Gemini 3.5 Flash — PRIMARY. Vertex (SA) preferred; else an API-key Gemini tier if a key is present.
-  const project = env.GOOGLE_CLOUD_PROJECT;
+  const project = env.GOOGLE_CLOUD_PROJECT?.trim();
   const sa = loadServiceAccount(options.vertexSaPath ?? resolveVertexCredentialsPath(env));
   if (sa !== undefined && project !== undefined && project.length > 0) {
-    const location = options.vertexLocation ?? env.GOOGLE_CLOUD_LOCATION ?? "global";
+    const location = options.vertexLocation ?? (env.GOOGLE_CLOUD_LOCATION?.trim() || "global");
     const make = options.vertexProviderFactory ?? ((o) => createVertexGeminiProvider(o));
     const provider = make({ serviceAccount: sa, project, location, model: geminiModel });
     tiers.push({ name: "gemini-flash", spec: provider.id, provider });
@@ -107,7 +107,8 @@ export function resolveModelTiers(options: ResolveModelTiersOptions = {}): Model
 }
 
 // Imported here rather than at the top so the lines above keep their numbers (docs cite them).
-import { KEEP_LEXICAL, selectMemoryEmbedder } from "./memory-embedder-selection.js";
+import { KEEP_LEXICAL, selectMemoryEmbedder, type MemoryEmbedderProvider } from "./memory-embedder-selection.js";
+import { embedderRefusal } from "./model-policy.js";
 
 export interface ResolveDefaultEmbedderOptions {
   /** Credential/env source (default process.env). */
@@ -118,6 +119,8 @@ export interface ResolveDefaultEmbedderOptions {
   readonly model?: string;
   /** Vertex location. Default the adapter's `us-central1` (embedding models are regional). */
   readonly location?: string;
+  /** Gets why the managed settings refuse the provider, for a caller that says it in its own line. */
+  readonly onRefused?: ((why: string) => void) | undefined;
 }
 
 /**
@@ -216,13 +219,22 @@ function memoryEmbedderNotice(details: VertexEmbedderDisclosure): string {
 function selectEmbedder(options: ResolveDefaultEmbedderOptions): BatchMemoryEmbedder | undefined {
   const env = options.env ?? process.env;
   const say = (line: string): void => sayOnce(env, line);
+  const refusal = (provider: MemoryEmbedderProvider, address?: string, model?: string): string | undefined => embedderRefusal(env, provider, address, model);
   return selectMemoryEmbedder({
     env,
+    refusal,
+    onRefused: options.onRefused,
     vertex: (model, dimensions) =>
       resolveDefaultEmbedderImpl(
         { ...options, ...(model !== undefined ? { model } : {}) },
         (details) => say(memoryEmbedderNotice(details)),
-        dimensions
+        dimensions,
+        () => {
+          const refused = refusal("vertex", undefined, model ?? options.model ?? DEFAULT_VERTEX_EMBEDDING_MODEL);
+          if (refused === undefined) return;
+          say(`omega: memory recall may not use vertex: ${refused}; memory recall stays lexical.\n`);
+          throw new Error(refused);
+        }
       ),
     ...(options.model !== undefined ? { vertexModel: options.model } : {}),
     notice: say,
@@ -254,14 +266,16 @@ function sayOnce(env: object, line: string): void {
 function resolveDefaultEmbedderImpl(
   options: ResolveDefaultEmbedderOptions,
   disclose?: (details: VertexEmbedderDisclosure) => void,
-  dimensions?: number
+  dimensions?: number,
+  /** Throws when no request may be made any more. */
+  admit?: () => void
 ): BatchMemoryEmbedder | undefined {
   const env = options.env ?? (typeof process !== "undefined" ? process.env : {});
   // OMEGA_OFFLINE=1 keeps recall lexical: no text leaves the machine, whatever credentials are set.
   if (env.OMEGA_OFFLINE === "1") return undefined;
   const sa = loadServiceAccount(options.vertexSaPath ?? resolveVertexCredentialsPath(env));
   if (sa === undefined) return undefined;
-  const project = env.GOOGLE_CLOUD_PROJECT ?? (sa as { project_id?: string }).project_id;
+  const project = env.GOOGLE_CLOUD_PROJECT?.trim() ?? (sa as { project_id?: string }).project_id;
   if (project === undefined || project.length === 0) return undefined;
   const tokenSource = createServiceAccountTokenSource(sa);
   let getToken: () => Promise<string> = tokenSource;
@@ -280,12 +294,13 @@ function resolveDefaultEmbedderImpl(
       project,
     };
     let disclosed = false;
-    getToken = () => {
+    getToken = async () => {
+      admit?.();
       if (!disclosed) {
         disclosed = true;
         disclose(details);
       }
-      return tokenSource();
+      return await tokenSource();
     };
   }
   return createVertexEmbedder({

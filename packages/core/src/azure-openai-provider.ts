@@ -22,7 +22,7 @@
  */
 
 import { maskModelRequestForProvider as maskModelRequestSecrets } from "./provider-secret-mask.js"; import type { ChatCompletionsCompatibleOptions, ChatCompletionsCompatibleProvider } from "./models.js";
-import { globalModelFetch } from "./model-http-fetch.js";
+import { globalModelFetch } from "./model-http-fetch.js"; import { namesDeployment } from "./image-token-bound.js"; import { shareImageCosts } from "./request-image-tokens.js";
 import { modelServerEndpoints } from "./trace-context/active-embedding-recorder.js";
 import { modelCallDeadlineOptions, type ModelCallDeadlineOptions } from "./model-call-deadline.js";
 import type { JsonObject, ModelProvider, ModelRequest, ModelResponse, ModelStreamEvent } from "./types.js";
@@ -158,13 +158,13 @@ export class AzureOpenAIProvider implements ModelProvider {
       model: this.deployment,
       baseUrl: endpoint.baseUrl,
       ...(options.nativeStructuredOutput !== undefined ? { nativeStructuredOutput: options.nativeStructuredOutput } : {}),
-      fetch: azureTransport(options.fetch ?? globalModelFetch(), endpoint.apiVersion, auth, body),
+      fetch: markKeepsToHost(azureTransport(keepModelFetchOnHost(options.fetch ?? globalModelFetch()), endpoint.apiVersion, auth, body)),
       ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),
       ...(options.streamOptions !== undefined ? { streamOptions: options.streamOptions } : {}),
       ...(options.defaultHeaders !== undefined ? { defaultHeaders: options.defaultHeaders } : {}),
       ...modelCallDeadlineOptions(options)
     });
-    modelServerEndpoints.set(this, modelServerEndpoints.get(this.inner));
+    modelServerEndpoints.set(this, modelServerEndpoints.get(this.inner)); namesDeployment.add(this.inner);
     this.supports = this.inner.supports;
     const formatBytes = body.responseFormat !== undefined
       ? utf8Bytes(JSON.stringify({ response_format: body.responseFormat }))
@@ -178,7 +178,7 @@ export class AzureOpenAIProvider implements ModelProvider {
           : 0;
         return this.inner.hardBudget.estimateInputTokens(request) + formatBytes + renamed;
       }
-    };
+    }; shareImageCosts(this.hardBudget, this.inner.hardBudget);
   }
 
   /** The `id` given in the options, or `azure:<deployment>`. */
@@ -273,3 +273,5 @@ function utf8Bytes(value: string): number {
 
 // The dispatch-snapshot masking import is grouped with the value imports above.
 // Provider masking imports are kept with the other value imports above.
+import { keepModelFetchOnHost } from "./model-no-send.js";
+import { markKeepsToHost } from "./same-host-fetch.js";

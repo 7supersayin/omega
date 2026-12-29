@@ -60,10 +60,12 @@ describe("direct surfaces stay default-off and byte-identical", () => {
       return text.slice(start, close + indent.length + 3);
     };
     const pinned: Record<string, string> = {
-      "memory-command.ts: if (command === \"search\") {": "4aee8ad351257a8d490fc160844dba6b95a995ebbf22b66cf3ad9e578bf89d6a",
-      "memory-command.ts: async function memorySearch(": "ec662fae00f5daa9120459c849d8ac4628c5633441f7cd662c761225567b3e57",
-      "web-command.ts: if (req.method === \"GET\" && url.pathname === \"/api/memory\") {": "681281945011b892689a21f5d70822c38c2dbe9f371b08c8abc652169f589ee1",
-      "web-command.ts: async function handleMemory(": "952c52f83702365afc06eca634c062b4bff55116ce4d19de9cb0240bbe8572b1"
+      "memory-command.ts: if (command === \"search\") {": "39dca63d4ffa09a390754df5859a3ef7d9d43f6cbc3c939c0fa0e89f41725af7",
+      "memory-command.ts: async function memorySearch(": "452850804936744244bc5a0a99019c2b7d69f95c81d4f2553c542ec998a792c4",
+      // Reviewed again when omega web got a conversation for each login: the lookup takes that login's own memory, and still only calls memory.list().
+      // And when an error in it began to end its own request only (endsAlone): the call inside is the same.
+      "web-command.ts: if (req.method === \"GET\" && url.pathname === \"/api/memory\") {": "22484be1b7df5ef95366abebecf605004e0ee4415cf32ed216ed05aba85e5e11",
+      "web-command.ts: async function handleMemory(": "55877aa14302f08fc98eda9001245757dca749e2f8e510ea3c48700ef5cd237e"
     };
     const actual: Record<string, string> = {};
     for (const file of ["memory-command.ts", "web-command.ts"]) {

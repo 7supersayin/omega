@@ -146,10 +146,14 @@ identifiers; package `__init__.py` maps to its package, while root `__init__.py`
 is skipped. Only absolute imports whose first component matches an adapter root
 select a module; relative and dynamic imports do not. Matching find functions run
 in adapter-ID order. Normal parent-package and transitive imports can execute:
-this is **not an import sandbox**. Import/parse/find errors, invalid metadata,
-duplicate IDs, module collisions, and more than 64 entries fail the entire
-catalog with a neutral, non-runnable `discovery-error` entry. An empty catalog is
-valid but does not provide a ready agent.
+this is **not an import sandbox**. A file that does not import, parse or give its
+agents is an entry of its own with a `loadError`, and the others stay: the kind
+of the error, the first line of its text without keys and without values of the
+environment, the file and the line, and one step (`_load_errors.py`). A key that
+the file asked for while it was loading stands in that entry's `requiredEnv`.
+Invalid metadata, duplicate IDs and more than 64 entries fail the entire catalog
+with a neutral, non-runnable `discovery-error` entry. An empty catalog is valid
+but does not provide a ready agent.
 
 Adapter events use `kind` as the SSE event name, with the remaining fields as the
 JSON payload: `message(text)`, `update(node, data)`, `custom(name, data)`,
@@ -396,7 +400,8 @@ The update-only resume envelope is
 `as_node` is optional, but Studio always supplies a mapped root `checkpoint_id`:
 without a selector, an update at a dynamic interrupt could instead be a native
 Command that runs nodes. Native validation/refusal precedes writes. Successful
-edits emit `checkpoint {checkpointId,next}` and `final {output}` (the edited
+edits emit `checkpoint {checkpointId,next}` (with `messages {count,newest}`, the number
+of messages in its state and the newest one's id, when it has any) and `final {output}` (the edited
 values), with no node/update frame. A committed edit can survive a missing frame
 or final persistence failure; Studio must reconcile native root history before
 an implicit edit and must never replay an interrupted state mutation as Continue.

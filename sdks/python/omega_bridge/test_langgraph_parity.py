@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import patch
 
 S = None
-SELECTION_SHA256 = "b3887e43bd6873d04f4665d22331948b4aba21923b443639e8695bc80f940d58"
+SELECTION_SHA256 = "0664f471cb7c3dd71c3c188614efb0e22ab212d2f80fcd90d0b4337b22ac7282"
 
 
 class LangGraphRunParity(unittest.TestCase):

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   collapsePaste,
+  collapsePasteAtCursor,
+  expandPasteAtCursor,
   expandPastePlaceholders,
+  pasteInsert,
+  renumberPastes,
   PASTE_COLLAPSE_MIN_CHARS,
   PASTE_COLLAPSE_MIN_LINES,
   pastePlaceholderSpans,
@@ -36,18 +40,48 @@ describe("pasteQualifiesForCollapse (W1-13)", () => {
   });
 });
 
+describe("pasteInsert", () => {
+  const isCommand = (name: string) => name === "/plan";
+  const long = "word ".repeat(200).trim();
+  const token = `[${long.length} pasted letters]`;
+
+  it("keeps the command a big paste starts with, whatever stands around it", () => {
+    for (const head of ["/plan ", "/PLAN\n", "  /plan "]) {
+      const { text, paste } = pasteInsert(head + long, "", isCommand);
+      expect(paste!.payload.trim()).toBe(long);
+      expect(text).toBe(head + paste!.placeholder);
+      expect(expandPastePlaceholders(text, [paste!]).text).toBe(head + long);
+    }
+    expect(pasteInsert(`/plan ${long}`, "", isCommand).text).toBe(`/plan ${token}`);
+  });
+
+  it("puts the whole text into the token when it names no command, or the box holds text", () => {
+    for (const [text, draft] of [
+      [`/usr/lib ${long}`, ""],
+      [`see /plan ${long}`, ""],
+      [`/plan ${long}`, "about this: "],
+      ["/".repeat(700), ""],
+    ] as const)
+      expect(pasteInsert(text, draft, isCommand).paste).toMatchObject({ payload: text });
+  });
+
+  it("puts a short paste in as it is", () => {
+    expect(pasteInsert("/plan a small thing", "", isCommand)).toEqual({ text: "/plan a small thing" });
+  });
+});
+
 describe("collapsePaste", () => {
   it("labels a multi-line paste by its line count", () => {
     const payload = linesPayload(300);
     expect(collapsePaste(payload, "")).toEqual({
-      placeholder: "[pasted 300 lines — sent in full]",
+      placeholder: "[300 pasted lines]",
       payload,
     });
   });
 
   it("labels a huge single-line paste by its char count", () => {
     const payload = "y".repeat(734);
-    expect(collapsePaste(payload, "")?.placeholder).toBe("[pasted 734 chars — sent in full]");
+    expect(collapsePaste(payload, "")?.placeholder).toBe("[734 pasted letters]");
   });
 
   it("returns undefined for a small paste (inserts verbatim)", () => {
@@ -57,14 +91,14 @@ describe("collapsePaste", () => {
   it("disambiguates same-size pastes already in the draft with #2, #3, …", () => {
     const first = collapsePaste(linesPayload(10), "")!;
     const second = collapsePaste(linesPayload(10), `ctx ${first.placeholder}`)!;
-    expect(second.placeholder).toBe("[pasted 10 lines #2 — sent in full]");
+    expect(second.placeholder).toBe("[10 pasted lines #2]");
     const third = collapsePaste(linesPayload(10), `${first.placeholder} ${second.placeholder}`)!;
-    expect(third.placeholder).toBe("[pasted 10 lines #3 — sent in full]");
+    expect(third.placeholder).toBe("[10 pasted lines #3]");
   });
 });
 
 describe("pastePlaceholderSpans + atomic cursor helpers", () => {
-  const token = "[pasted 12 lines — sent in full]";
+  const token = "[12 pasted lines]";
   const value = `see ${token} ok`;
   const start = 4;
   const end = start + token.length;
@@ -74,8 +108,15 @@ describe("pastePlaceholderSpans + atomic cursor helpers", () => {
   });
 
   it("ignores lookalike text that is not the exact token shape", () => {
-    expect(pastePlaceholderSpans("[pasted lines — sent in full]")).toEqual([]); // no count
-    expect(pastePlaceholderSpans("[pasted 3 lines - sent in full]")).toEqual([]); // hyphen, not em dash
+    expect(pastePlaceholderSpans("[pasted lines]")).toEqual([]); // no count
+    expect(pastePlaceholderSpans("[3 lines pasted]")).toEqual([]);
+  });
+
+  it("finds the token of earlier versions, which a saved draft still holds", () => {
+    const earlier = "[pasted 1200 lines #2 — sent in full]";
+    expect(pastePlaceholderSpans(`see ${earlier}`)).toEqual([{ start: 4, end: 4 + earlier.length, token: earlier }]);
+    expect(expandPastePlaceholders(`see ${earlier}`, [{ placeholder: earlier, payload: "all of it" }]).text).toBe("see all of it");
+    expect(renumberPastes("[pasted 9 lines — sent in full]", [{ placeholder: "[pasted 9 lines — sent in full]", payload: "P" }], "[pasted 9 lines — sent in full]").text).toBe("[9 pasted lines]");
   });
 
   it("placeholderSpanBefore: matches when the cursor is inside or at the token end", () => {
@@ -93,7 +134,7 @@ describe("pastePlaceholderSpans + atomic cursor helpers", () => {
 });
 
 describe("splitPastePlaceholders (render segmentation)", () => {
-  const token = "[pasted 9 lines — sent in full]";
+  const token = "[9 pasted lines]";
 
   it("splits plain and token runs in order", () => {
     expect(splitPastePlaceholders(`fix ${token} now`)).toEqual([
@@ -106,6 +147,33 @@ describe("splitPastePlaceholders (render segmentation)", () => {
   it("a bare token is a single token segment; empty text has none", () => {
     expect(splitPastePlaceholders(token)).toEqual([{ text: token, isToken: true }]);
     expect(splitPastePlaceholders("")).toEqual([]);
+  });
+});
+
+describe("paste inspection editing", () => {
+  it("expands the token at the cursor and collapses the unchanged payload again", () => {
+    const payload = linesPayload(10);
+    const paste = collapsePaste(payload, "")!;
+    const tokenized = `before ${paste.placeholder} after`;
+    const tokenCursor = tokenized.indexOf(paste.placeholder) + 5;
+
+    const expanded = expandPasteAtCursor(tokenized, tokenCursor, [paste]);
+    expect(expanded?.text).toBe(`before ${payload} after`);
+    expect(expanded?.cursor).toBe(tokenized.indexOf(paste.placeholder) + payload.length);
+
+    const collapsed = collapsePasteAtCursor(expanded!.text, expanded!.cursor, [paste]);
+    expect(collapsed).toEqual({ text: tokenized, cursor: tokenized.indexOf(paste.placeholder) + paste.placeholder.length, paste });
+  });
+
+  it("does not collapse edited paste content", () => {
+    const payload = linesPayload(10);
+    const paste = collapsePaste(payload, "")!;
+    expect(collapsePasteAtCursor(`${payload}!`, payload.length + 1, [paste])).toBeUndefined();
+  });
+
+  it("leaves a token without a ledger payload untouched", () => {
+    const token = "[10 pasted lines]";
+    expect(expandPasteAtCursor(token, token.length, [])).toBeUndefined();
   });
 });
 
@@ -128,7 +196,7 @@ describe("expandPastePlaceholders (submit-time)", () => {
   });
 
   it("keeps in-draft order for same-token occurrences (#2 disambiguation upstream keeps this rare)", () => {
-    const token = "[pasted 10 lines — sent in full]";
+    const token = "[10 pasted lines]";
     const a: CollapsedPaste = { placeholder: token, payload: "PAYLOAD-A" };
     const b: CollapsedPaste = { placeholder: token, payload: "PAYLOAD-B" };
     const out = expandPastePlaceholders(`${token} ${token}`, [a, b]);
@@ -137,16 +205,16 @@ describe("expandPastePlaceholders (submit-time)", () => {
   });
 
   it("stale ledger entries lose to newer ones (delete token → repaste same size)", () => {
-    const stale: CollapsedPaste = { placeholder: "[pasted 10 lines — sent in full]", payload: "OLD" };
-    const live: CollapsedPaste = { placeholder: "[pasted 10 lines — sent in full]", payload: "NEW" };
-    const out = expandPastePlaceholders("[pasted 10 lines — sent in full]", [stale, live]);
+    const stale: CollapsedPaste = { placeholder: "[10 pasted lines]", payload: "OLD" };
+    const live: CollapsedPaste = { placeholder: "[10 pasted lines]", payload: "NEW" };
+    const out = expandPastePlaceholders("[10 pasted lines]", [stale, live]);
     expect(out.text).toBe("NEW");
     expect(out.expanded).toBe(1);
   });
 
   it("a token with no recorded payload stays literal — never invents content", () => {
-    const out = expandPastePlaceholders("[pasted 42 lines — sent in full]", []);
-    expect(out.text).toBe("[pasted 42 lines — sent in full]");
+    const out = expandPastePlaceholders("[42 pasted lines]", []);
+    expect(out.text).toBe("[42 pasted lines]");
     expect(out.expanded).toBe(0);
   });
 });
@@ -157,7 +225,7 @@ describe("applyComposerKey — W1-13 atomic paste tokens in the reducer", () => 
   it("collapses a big multi-line paste chunk into one token and reports the payload", () => {
     const payload = linesPayload(10);
     const r = applyComposerKey({ value: "ab", historyIndex: 0, cursor: 1 }, payload, noKeys, [], [], opts);
-    const token = "[pasted 10 lines — sent in full]";
+    const token = "[10 pasted lines]";
     expect(r.value).toBe(`a${token}b`);
     expect(r.cursor).toBe(1 + token.length);
     expect(r.collapsedPaste).toEqual({ placeholder: token, payload });
@@ -166,7 +234,7 @@ describe("applyComposerKey — W1-13 atomic paste tokens in the reducer", () => 
   it("collapses a huge single-line printable chunk (no newlines → the printable path)", () => {
     const payload = "z".repeat(700);
     const r = applyComposerKey({ value: "", historyIndex: 0 }, payload, noKeys, [], [], opts);
-    expect(r.value).toBe("[pasted 700 chars — sent in full]");
+    expect(r.value).toBe("[700 pasted letters]");
     expect(r.collapsedPaste?.payload).toBe(payload);
   });
 
@@ -184,7 +252,7 @@ describe("applyComposerKey — W1-13 atomic paste tokens in the reducer", () => 
   });
 
   it("backspace at the token end removes the WHOLE token", () => {
-    const token = "[pasted 10 lines — sent in full]";
+    const token = "[10 pasted lines]";
     const r = applyComposerKey(
       { value: `${token}x`, historyIndex: 0, cursor: token.length },
       "",
@@ -196,11 +264,28 @@ describe("applyComposerKey — W1-13 atomic paste tokens in the reducer", () => 
   });
 
   it("←/→ step over the token as one unit — the cursor never lands inside it", () => {
-    const token = "[pasted 10 lines — sent in full]";
+    const token = "[10 pasted lines]";
     const value = `hi ${token} yo`;
     const left = applyComposerKey({ value, historyIndex: 0, cursor: 3 + token.length }, "", { ...noKeys, leftArrow: true }, []);
     expect(left.cursor).toBe(3);
     const right = applyComposerKey({ value, historyIndex: 0, cursor: 3 }, "", { ...noKeys, rightArrow: true }, []);
     expect(right.cursor).toBe(3 + token.length);
+  });
+
+  it("text that goes back into a draft gets a free number and keeps its payload", () => {
+    const token = "[10 pasted lines]";
+    const paste: CollapsedPaste = { placeholder: token, payload: "PAYLOAD-A" };
+    expect(renumberPastes(`x ${token}`, [paste], "nothing")).toEqual({ text: `x ${token}`, pastes: [paste] });
+    const second = "[10 pasted lines #2]";
+    expect(renumberPastes(`x ${token}`, [paste], token)).toEqual({ text: `x ${second}`, pastes: [{ placeholder: second, payload: "PAYLOAD-A" }] });
+    expect(renumberPastes(token, [], token)).toEqual({ text: token, pastes: [] }); // typed by hand: it stands for nothing
+  });
+
+  it("collapsing an expanded paste again does not take the token of another one", () => {
+    const token = "[10 pasted lines]";
+    const ledger: readonly CollapsedPaste[] = [{ placeholder: token, payload: "PAYLOAD-A" }, { placeholder: token, payload: "PAYLOAD-B" }];
+    const edit = collapsePasteAtCursor(`PAYLOAD-A ${token}`, 3, ledger);
+    expect(edit?.text).toBe(`[10 pasted lines #2] ${token}`);
+    expect(expandPastePlaceholders(edit?.text ?? "", [...ledger, edit!.paste!]).text).toBe("PAYLOAD-A PAYLOAD-B");
   });
 });

@@ -65,7 +65,7 @@ Name the model as `<vendor>:<model>` in `OMEGA_LIVE_MODEL` and set that vendor's
 Not run by CI:
 
 ```text
-OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-4o-mini node examples/cookbook/16-mcp-notes-agent/index.mjs
+OPENAI_API_KEY=... OMEGA_LIVE_MODEL=openai:gpt-6-luna node examples/cookbook/16-mcp-notes-agent/index.mjs
 OMEGA_LIVE_MODEL=vertex:gemini-3.5-flash OMEGA_VERTEX_CREDS=/path/to/key.json node examples/cookbook/16-mcp-notes-agent/index.mjs
 ```
 
@@ -74,7 +74,7 @@ The live run gives the model one turn to call the notes tools (`maxTurns: 1`) an
 
 <details><summary>Source</summary>
 
-Three calls cover a tool turn, the answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:6136-6200`).
+Three calls cover a tool turn, the answer turn with tools off, and the one extra no-tool turn the runtime allows when a model still asks for a tool on the answer turn (`packages/core/src/runtime.ts:6229-6316`).
 
 </details>
 
@@ -133,7 +133,7 @@ A request with no answer fails after `requestTimeoutMs` (30 seconds by default),
 
 <details><summary>Source</summary>
 
-The client: `packages/core/src/mcp.ts:1354`, with its default timeout at `packages/core/src/mcp.ts:1386`. The environment keys: `packages/core/src/mcp.ts:1031`. A server exit rejects pending requests: `packages/core/src/mcp.ts:1693`.
+The client: `packages/core/src/mcp.ts:1414`, with its default timeout at `packages/core/src/mcp.ts:1446`. The environment keys: `packages/core/src/mcp.ts:1053`. A server exit rejects pending requests: `packages/core/src/mcp.ts:1773`.
 
 </details>
 
@@ -181,7 +181,7 @@ Trust never removes the gate from a tool that can write. It only lets you stop a
 
 <details><summary>Source</summary>
 
-The allowlist and catalog check: `packages/core/src/mcp-registry.ts:244`, `packages/core/src/mcp-registry.ts:250`. The import: `importMcpTools`, `packages/core/src/mcp.ts:3184`. The trust table: `mcpToolAnnotations`, `packages/core/src/mcp.ts:4087`. Chat's prefix: `packages/cli/src/chat/mcp-bridge.ts:445`.
+The allowlist and catalog check: `packages/core/src/mcp-registry.ts:244`, `packages/core/src/mcp-registry.ts:250`. The import: `importMcpTools`, `packages/core/src/mcp.ts:3344`. The trust table: `mcpToolAnnotations`, `packages/core/src/mcp.ts:4247`. Chat's prefix: `packages/cli/src/chat/mcp-bridge.ts:694`.
 
 </details>
 
@@ -240,7 +240,7 @@ When the server answers `isError: true`, the tool throws the server's text, so t
 
 <details><summary>Source</summary>
 
-The approval rule for annotated tools: `packages/core/src/runtime.ts:11726-11759`; the denial with no handler: `packages/core/src/runtime.ts:10965-10981`. An `isError` result throws: `packages/core/src/mcp.ts:4749-4787`.
+The approval rule for annotated tools: `packages/core/src/runtime.ts:11919-11952`; the denial with no handler: `packages/core/src/runtime.ts:11159-11175`. An `isError` result throws: `packages/core/src/mcp.ts:4909-4947`.
 
 </details>
 
@@ -278,7 +278,7 @@ export function registerWithCli({ notesFile, home = tempDir("omega-cookbook-16-h
 
 <details><summary>Source</summary>
 
-The command family: `packages/cli/src/mcp-command.ts:23`. The config file: `scopeFile`, `packages/cli/src/mcp-command.ts:579`, written with mode `0600` at `packages/cli/src/mcp-command.ts:681`. The masking: `packages/cli/src/mcp-command.ts:639`. The exit code of `test`: `packages/cli/src/mcp-command.ts:427`.
+The command family: `packages/cli/src/mcp-command.ts:31`. The config file: `scopeFile`, `packages/cli/src/mcp-command.ts:784`, written with mode `0600` at `packages/cli/src/mcp-command.ts:931`. The masking: `packages/cli/src/mcp-command.ts:868`. The exit code of `test`: `packages/cli/src/mcp-command.ts:606`.
 
 </details>
 
@@ -307,7 +307,7 @@ The command family: `packages/cli/src/mcp-command.ts:23`. The config file: `scop
 
 <details><summary>Source</summary>
 
-Chat passes `--trusted` on as `trustedServer`: `packages/cli/src/chat/mcp-bridge.ts:398`. Chat fills an empty env value from the shell: `packages/cli/src/chat/mcp-bridge.ts:701`, `packages/cli/src/chat/mcp-bridge.ts:763-796`. Project-scope servers are dropped: `packages/cli/src/chat/config.ts:674-692`.
+Chat passes `--trusted` on as `trustedServer`: `packages/cli/src/chat/mcp-bridge.ts:696`. Chat fills an empty env value from the shell: `packages/cli/src/chat/mcp-bridge.ts:1437`, `packages/cli/src/chat/mcp-bridge.ts:1521-1555`. Project-scope servers are dropped: `packages/cli/src/chat/config.ts:1074-1092`.
 
 </details>
 

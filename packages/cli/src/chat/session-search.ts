@@ -8,13 +8,14 @@
  * `DurableRunRecord[]` (io injected as a `listRecords` thunk in the tool): tests need no disk
  * store, and the module survives the W2-10 store-v2 migration under the same metadata contract.
  */
-import { withBuiltInToolIdentity, type DurableRunRecord, type JsonObject, type JsonValue, type Message, type ToolDefinition } from "@omega/core";
+import { withBuiltInToolIdentity, type DurableRunRecord, type DurableRunStore, type JsonObject, type JsonValue, type Message, type ToolDefinition } from "@omega/core";
 import { restoreSessionTitle, restoreTranscript } from "./session-controls.js"; import { CHAT_SESSION_USER_METADATA_KEY, sessionUserMatches } from "./chat-user-id.js";
+import type { ChatSessionIndexLookup } from "./session-store-v2.js"; import { ownField } from "../own-fields.js";
 import { CHAT_WORKFLOW_TURN_RECEIPT_PROTOCOL } from "./workflow-turn-receipt.js";
-import { readableCompactSummary } from "./auto-compaction.js";
+import { readableCompactSummary } from "./auto-compaction.js"; import { typedWords } from "./steer-delivery.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 import { isTooBroadQuery, queryTooBroadRefusal } from "./query-terms.js";
-import { countTranscriptTurns, isCompactionSummaryMessage, opensTranscriptTurn, transcriptRowTurns } from "./transcript-turns.js";
+import { countTranscriptTurns, isCompactionSummaryMessage, isNoteFromOmega, opensTranscriptTurn, transcriptRowTurns } from "./transcript-turns.js";
 
 export const SESSION_SEARCH_PROTOCOL = "omega-chat-session-search/v1" as const;
 
@@ -42,6 +43,8 @@ export interface SessionSearchMatch {
   readonly role?: string;
   /** True when the match is in a `/compact` summary row; the snippet then reads its decoded text. */
   readonly summary?: true;
+  /** True when the match is in a row that Omega wrote to the model: its role is `user`, but they are not the person's words. */
+  readonly note?: true;
 }
 
 /** Durable proof references stored on the matched session's own record. */
@@ -129,6 +132,29 @@ export function searchChatSessions(
   };
 }
 
+/** The chats in which these words were said, by id, each with a piece of that text. */
+export async function whereItWasSaid(
+  store: Pick<DurableRunStore, "list"> & Partial<ChatSessionIndexLookup>,
+  words: string,
+  whose: { readonly projectId: string; readonly userId?: string | undefined }
+): Promise<ReadonlyMap<string, string>> {
+  const { projectId } = whose;
+  const userId = ownField(whose, "userId");
+  const records = typeof store.searchCandidates === "function"
+    ? (await store.searchCandidates(words, projectId, userId)).records
+    : await store.list();
+  const { hits } = searchChatSessions(records, words, {
+    projectId,
+    ...(userId !== undefined ? { userId } : {}),
+    maxSessions: Number.MAX_SAFE_INTEGER,
+    maxMatchesPerSession: Number.MAX_SAFE_INTEGER
+  });
+  return new Map(hits.flatMap(({ sessionId, matches }) => {
+    const said = matches.find(({ field }) => field === "content");
+    return said === undefined ? [] : [[sessionId, said.snippet] as const];
+  }));
+}
+
 function searchOneSession(
   record: DurableRunRecord,
   normalizedQuery: string,
@@ -154,7 +180,7 @@ function searchOneSession(
     // A `/compact` summary row is matched on its decoded text, so a common word in its header is no hit.
     const decoded = message.role === "user" ? readableCompactSummary(raw) : undefined;
     const readable = decoded === undefined ? undefined : sanitizeExternalTerminalText(decoded);
-    const text = readable ?? raw;
+    const text = readable ?? (message.role === "user" ? typedWords(raw) : raw);
     if (!text.toLowerCase().includes(normalizedQuery)) {
       return;
     }
@@ -169,7 +195,8 @@ function searchOneSession(
         messageIndex: index + 1,
         ...(turn !== undefined ? { turn } : {}),
         role: message.role,
-        ...(readable !== undefined ? { summary: true as const } : {})
+        ...(readable !== undefined ? { summary: true as const } : {}),
+        ...(isNoteFromOmega(message) ? { note: true as const } : {})
       });
     }
   });
@@ -274,7 +301,22 @@ export interface CreateSessionSearchToolOptions {
   readonly getProjectId?: () => string | undefined;
   /** The chat's user: only that user's sessions are searched. */
   readonly userId?: string;
+  /** Whether the words of a saved chat may go to the model that asks (words-of-chats.ts). The others are left out, and counted. */
+  readonly admits?: (sessionId: string) => boolean;
 }
+
+/** The saved chats that the model may read, and what it is told of the others of this project. */
+async function readableRecords(options: CreateSessionSearchToolOptions): Promise<{ readonly records: readonly DurableRunRecord[]; readonly leftOut: JsonObject }> {
+  const all = await options.listRecords(), admits = options.admits, idOf = (record: DurableRunRecord): string => metadataString(record, CHAT_SESSION_METADATA_KEY) ?? "";
+  if (admits === undefined) return { records: all, leftOut: {} };
+  const userId = Object.hasOwn(options, "userId") ? options.userId : undefined;
+  const records = all.filter((record) => admits(idOf(record))), project = options.getProjectId?.(), current = options.getCurrentSessionId?.();
+  const others = all.filter((record) => !records.includes(record) && idOf(record) !== current && restoreTranscript(record).length > 0 && sessionUserMatches(metadataString(record, CHAT_SESSION_USER_METADATA_KEY), userId) &&
+    (project === undefined || metadataString(record, "projectId") === project)).length;
+  return { records, leftOut: others === 0 ? {} : { leftOut: others, leftOutWhy: LEFT_OUT_WHY } };
+}
+
+const LEFT_OUT_WHY = "These saved chats ran on a model of the user's own computer or server, or do not say where they ran, so their words are not given to this model. Tell the user so; /history --all <words> and /resume show them.";
 
 export interface SessionSearchToolInput extends JsonObject {
   readonly query?: JsonValue;
@@ -342,9 +384,9 @@ export function createSessionSearchTool(
         };
       }
       const limit = clampRange(typeof rawInput?.limit === "number" ? rawInput.limit : undefined, 1, 20, SESSION_SEARCH_MAX_SESSIONS);
-      let records: readonly DurableRunRecord[];
+      let records: readonly DurableRunRecord[], leftOut: JsonObject;
       try {
-        records = await options.listRecords();
+        ({ records, leftOut } = await readableRecords(options));
       } catch (error) {
         return {
           protocol: SESSION_SEARCH_PROTOCOL,
@@ -369,7 +411,7 @@ export function createSessionSearchTool(
         query: result.query,
         sessionsSearched: result.sessionsSearched,
         sessionsMatched: result.sessionsMatched,
-        shown: result.hits.length,
+        shown: result.hits.length, ...leftOut,
         truncated: result.truncated,
         hits: result.hits as unknown as JsonValue,
         next: {
@@ -489,7 +531,7 @@ export function recentChatSessions(records: readonly DurableRunRecord[], options
     const lastUserTurns = transcript
       .filter((message) => opensTranscriptTurn(message) && typeof message.content === "string")
       .slice(-RECENT_USER_TURNS)
-      .map((message) => clip(normalizeWhitespace(sanitizeExternalTerminalText(message.content as string)), RECENT_USER_TURN_MAX));
+      .map((message) => clip(normalizeWhitespace(sanitizeExternalTerminalText(typedWords(message.content as string))), RECENT_USER_TURN_MAX));
     if (decoded === undefined && lastUserTurns.length === 0) continue;
     const title = restoreSessionTitle(record);
     out.push({
@@ -505,9 +547,9 @@ export function recentChatSessions(records: readonly DurableRunRecord[], options
 }
 
 async function recentSessionsAnswer(options: CreateSessionSearchToolOptions, limit: number | undefined): Promise<JsonValue> {
-  let records: readonly DurableRunRecord[];
+  let records: readonly DurableRunRecord[], leftOut: JsonObject;
   try {
-    records = await options.listRecords();
+    ({ records, leftOut } = await readableRecords(options));
   } catch (error) {
     return {
       protocol: SESSION_SEARCH_PROTOCOL,
@@ -530,7 +572,7 @@ async function recentSessionsAnswer(options: CreateSessionSearchToolOptions, lim
     tool: "session_search",
     ok: true,
     recent: true,
-    shown: sessions.length,
+    shown: sessions.length, ...leftOut,
     sessions: sessions as unknown as JsonValue,
     note: RECENT_NOTE,
     next: { resume: "/resume <sessionId>" }
