@@ -360,7 +360,6 @@ export * from "./architecture-graph-proposal-queue.js";
 export * from "./workflow-communication-policies.js";
 export * from "./communication-trace-summary.js";
 export * from "./workflow.js";
-export { appendOnlyStateSteps, appendOnlySteps, copyAppendOnlyStepsMetadata, stateForJson } from "./workflow-finished-steps.js";
 export { isRefusal, refusal, RefusalError, refusalEnvelopeOf, runOutcomeCounts, scrubRefusalText, type RefusalEnvelope, type RefusalInit, type RefusalKind, type RunOutcomeBucket, type RunOutcomeCounts } from "./refusal-envelope.js";
 export type { WorkflowReducerFn } from "./workflow-reducers.js";
 export {

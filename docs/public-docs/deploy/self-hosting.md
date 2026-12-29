@@ -88,7 +88,7 @@ The CLI has no scheduler that runs by itself: cron starts each tick. [Cookbook 4
 
 <details><summary>Source</summary>
 
-`omega run --durable --queued` submits to the run store (`packages/cli/src/cli-main.ts:1589-1603`). The worker's providers and their default ids are `packages/cli/src/cli-main.ts:7870-7936`, and a claim is atomic, so several workers can drain one store ([Durable runs](../orchestration/durable-runs.md#durable-runs-and-workers)).
+`omega run --durable --queued` submits to the run store (`packages/cli/src/cli-main.ts:1876-1896`). The worker's providers and their default ids are `packages/cli/src/cli-main.ts:9697-9765`, and a claim is atomic, so several workers can drain one store ([Durable runs](../orchestration/durable-runs.md#durable-runs-and-workers)).
 
 </details>
 
@@ -128,7 +128,7 @@ For an unattended assistant, run `omega gateway` [under a supervisor](gateway-bo
 
 <details><summary>Source</summary>
 
-`examples/docs/deploy/self-hosting/host-check.test.ts` runs every refusal in the second table. The `omega personal` refusals are `packages/cli/src/cli-main.ts:786-789`; `omega serve`'s token check is `packages/agent-server/src/serve/token.ts:97`.
+`examples/docs/deploy/self-hosting/host-check.test.ts` runs every refusal in the second table. The `omega personal` refusals are `packages/cli/src/cli-main.ts:839-844`; `omega serve`'s token check is `packages/agent-server/src/serve/token.ts:97`.
 
 </details>
 
@@ -167,7 +167,7 @@ On servers, log in with an API key or its environment variable. Without a termin
 
 <details><summary>Source</summary>
 
-Credential file modes: `packages/cli/src/connect/store.ts:142-143`; the gateway files and their mode: `packages/gateway/src/fs-stores.ts:6-22`. `OMEGA_HOME` and `OMEGA_PROFILE`: `packages/cli/src/connect/store.ts:180-211`. The refusal without a terminal: `packages/cli/src/auth-command.ts:2234-2238`.
+Credential file modes: `packages/cli/src/connect/store.ts:142-143`; the gateway files and their mode: `packages/gateway/src/fs-stores.ts:6-22`. `OMEGA_HOME` and `OMEGA_PROFILE`: `packages/cli/src/connect/store.ts:180-211`. The refusal without a terminal: `packages/cli/src/auth-command.ts:2974-2978`.
 
 </details>
 

@@ -216,7 +216,7 @@ A stale call refused for withdrawal displays `Tool <name>: tool withdrawn. Check
 
 <details><summary>Source</summary>
 
-Outage row: `packages/cli/src/chat/status-formatters.ts:156-158`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:225-243` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6548-6553`, `packages/cli/src/chat/tui/live-controller.ts:6561-6569`, `packages/cli/src/chat/tui/live-controller.ts:6585-6593`, and `packages/cli/src/chat/tui/error-safety.ts:88-91`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:6097`.
+Outage row: `packages/cli/src/chat/status-formatters.ts:157-159`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:225-243` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6551-6556`, `packages/cli/src/chat/tui/live-controller.ts:6564-6572`, `packages/cli/src/chat/tui/live-controller.ts:6588-6596`, and `packages/cli/src/chat/tui/error-safety.ts:88-91`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:6100`.
 
 </details>
 
@@ -228,7 +228,7 @@ Time spent on MCP servers never causes `startup timed out after 30s` (`TUI-START
 
 <details><summary>Source</summary>
 
-The wait for servers: `packages/cli/src/chat/tui/live-controller.ts:962`, `packages/cli/src/chat/tui/live-controller.ts:5115-5126`; the waiting line: `packages/cli/src/chat/tui/live-controller.ts:15791-15805`; the line naming them: `packages/cli/src/chat/mcp-bridge.ts:1205-1217`; the 30 seconds: `packages/cli/src/chat/mcp-bridge.ts:640`. The startup limit: `packages/cli/src/chat/tui/live-controller.ts:960`, `packages/cli/src/chat/tui/live-controller.ts:964-975`, `packages/cli/src/chat/tui/live-controller.ts:5089-5106`. Returned messages: `packages/cli/src/chat/tui/App.tsx:2638`.
+The wait for servers: `packages/cli/src/chat/tui/live-controller.ts:965`, `packages/cli/src/chat/tui/live-controller.ts:5118-5129`; the waiting line: `packages/cli/src/chat/tui/live-controller.ts:15795-15809`; the line naming them: `packages/cli/src/chat/mcp-bridge.ts:1205-1217`; the 30 seconds: `packages/cli/src/chat/mcp-bridge.ts:640`. The startup limit: `packages/cli/src/chat/tui/live-controller.ts:963`, `packages/cli/src/chat/tui/live-controller.ts:967-978`, `packages/cli/src/chat/tui/live-controller.ts:5092-5109`. Returned messages: `packages/cli/src/chat/tui/App.tsx:2638`.
 
 </details>
 
@@ -238,7 +238,7 @@ For a user-configured server, `/mcp disable <name>` reports `✓ disabled "<name
 
 <details><summary>Source</summary>
 
-Disable and enable receipts: `packages/cli/src/chat/tui/mcp-toggle.ts:87-113`. Disabled-entry reconnect response: `packages/cli/src/chat/tui/live-controller.ts:6494-6501`. Live unload: `packages/cli/src/chat/tui/live-controller.ts:6860-6883`.
+Disable and enable receipts: `packages/cli/src/chat/tui/mcp-toggle.ts:87-113`. Disabled-entry reconnect response: `packages/cli/src/chat/tui/live-controller.ts:6497-6504`. Live unload: `packages/cli/src/chat/tui/live-controller.ts:6863-6886`.
 
 </details>
 
@@ -274,7 +274,7 @@ After a successful user-scope probe, exit and restart `omega chat --no-tui`. Che
 
 <details><summary>Source</summary>
 
-Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1164-1175`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:956-978`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
+Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1164-1175`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:957-979`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
 
 </details>
 
@@ -304,7 +304,7 @@ If the entry is not in the user list, check for a [project entry](#probe-a-proje
 
 <details><summary>Source</summary>
 
-Missing name response and reconnect scope: `packages/cli/src/mcp-command.ts:584-591`, `packages/cli/src/chat/tui/live-controller.ts:6478-6481`.
+Missing name response and reconnect scope: `packages/cli/src/mcp-command.ts:584-591`, `packages/cli/src/chat/tui/live-controller.ts:6481-6484`.
 
 </details>
 

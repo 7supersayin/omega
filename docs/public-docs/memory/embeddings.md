@@ -759,7 +759,7 @@ The `omega` CLI installs a default when it starts, and the default is off unless
 
 <details><summary>Source</summary>
 
-The resolution rules are `resolveStoreEmbedder` and `resolveDefaultMemoryEmbedder` (`packages/memory/src/memory-embedding-default.ts:89-134`). The CLI installs its source at start-up (`packages/cli/src/cli-main.ts:853`). The source builds an embedder only under `OMEGA_SEMANTIC_RECALL=1` (`packages/cli/src/model-resolver.ts:173-190`).
+The resolution rules are `resolveStoreEmbedder` and `resolveDefaultMemoryEmbedder` (`packages/memory/src/memory-embedding-default.ts:89-134`). The CLI installs its source at start-up (`packages/cli/src/cli-main.ts:928`). The source builds an embedder only under `OMEGA_SEMANTIC_RECALL=1` (`packages/cli/src/model-resolver.ts:173-190`).
 
 </details>
 

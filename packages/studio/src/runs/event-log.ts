@@ -14,7 +14,6 @@ import { consumeApprovalDecisions } from "./approval-recovery.js";
 import { applyDifference, differenceBetween, sameJson, type JsonDifference } from "./checkpoint-difference.js";
 import { BULK_EVENT_KINDS, leavesBulkOut } from "./event-read.js";
 import { StudioRunOwnershipLost } from "./run-index.js";
-import type { StudioRunEventPage } from "./run-store.js";
 
 export interface StudioLoggedEvent {
   readonly seq: number;
@@ -145,16 +144,6 @@ export class StudioEventLog {
     return this.db.prepare(`SELECT seq, event_json FROM studio_run_events WHERE run_id = ? AND seq > ?${" AND kind <> ?".repeat(without.length)} ORDER BY seq ASC`)
       .all(runId, afterSeq, ...without)
       .map(this.wholeEvents(runId));
-  }
-
-  listPage(runId: string, afterSeq = 0, limit = 100): StudioRunEventPage {
-    if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) throw new RangeError("afterSeq must be a non-negative integer");
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new RangeError("limit must be between 1 and 1000");
-    const rows = this.db.prepare(`SELECT seq, event_json FROM studio_run_events WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?`).all(runId, afterSeq, limit + 1);
-    const done = rows.length <= limit;
-    const selected = done ? rows : rows.slice(0, limit);
-    const events = selected.map(this.wholeEvents(runId));
-    return { events, nextSeq: events.at(-1)?.seq ?? afterSeq, done };
   }
 
   /** Reads a run's rows, given in seq order, as the events that were appended. */

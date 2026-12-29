@@ -182,28 +182,6 @@ describe("a run's checkpoints from the worker", () => {
     expect(texts(small.result.checkpoints)).toEqual(texts([...checkpoints, ...small.received]));
   });
 
-  it("runs and reads back 10,000 checkpoint steps with bounded transport", () => {
-    const started = performance.now();
-    const sender = new WorkerCheckpointSender([], true);
-    let newest: AgentWorkflowCheckpoint | undefined;
-    const received: AgentWorkflowCheckpoint[] = [];
-    let bytes = 0;
-    for (let at = 0; at < 10_000; at += 1) {
-      const checkpoint = { id: `checkpoint_${at}`, phase: "after_superstep", superstep: at, state: { step: at } } as unknown as AgentWorkflowCheckpoint;
-      const sent = sender.take({ kind: "workflow.checkpointed", checkpoint: { id: checkpoint.id } } as JsonObject, checkpoint);
-      bytes += sent.length ?? 0;
-      const whole = withWholeCheckpoint(sent.event as unknown as AgentWorkflowStreamEvent, sent.checkpointDelta, newest) as AgentWorkflowStreamEvent;
-      newest = whole.checkpoint;
-      received.push(newest!);
-    }
-    const elapsedMs = performance.now() - started;
-    expect(received).toHaveLength(10_000);
-    expect(received.at(-1)!.id).toBe("checkpoint_9999");
-    expect(received.at(-1)!.state.step).toBe(9_999);
-    expect(bytes).toBeGreaterThan(0);
-    console.log(`10k-step benchmark: ${elapsedMs.toFixed(1)} ms; transport=${bytes} chars; readback=${received.length}`);
-  });
-
   it("fail the attempt when a difference is to a checkpoint the parent does not have", () => {
     const event = { kind: "workflow.checkpointed", checkpoint: { id: "c2" } } as never;
     const delta = { baseId: "c1", difference: { o: { id: { v: "c3" } } } };

@@ -95,7 +95,7 @@ export interface WebApprovalQueue {
   ask(request: ToolApprovalRequest, why: string): Promise<ToolApprovalDecision> | undefined; /** Whether {@link ask} can put this call to somebody. */ canAsk(request: ToolApprovalRequest): boolean;
   /** Answers `GET /api/web-asks` and `POST /api/web-yes` for a login. False: the request is for another route. */
   answer(req: IncomingMessage, url: URL, res: ServerResponse, owner: () => object): boolean;
-  /** Ends the questions of a login that was replaced; `owner` is what {@link within} was given for it. */
+  /** Ends the questions of a login that was replaced, and puts no other to it: its turn may still run. `owner` is what {@link within} was given for it. */
   closeOwner(owner: object): void;
   /** The server stops: nothing waits any longer. */
   close(): void;
@@ -117,7 +117,7 @@ function wholeCall(request: ToolApprovalRequest): string | undefined {
 }
 
 export function createWebApprovalQueue(): WebApprovalQueue {
-  const turns = new AsyncScope<{ readonly owner: object; readonly signal: AbortSignal }>();
+  const turns = new AsyncScope<{ readonly owner: object; readonly signal: AbortSignal }>(); const replaced = new WeakSet<object>();
   const pending = new Map<string, { readonly owner: object; readonly question: WebApprovalQuestion; readonly settle: (approved: boolean, reason: string) => void }>();
   const send = (res: ServerResponse, status: number, body: object): void => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -133,10 +133,10 @@ export function createWebApprovalQueue(): WebApprovalQueue {
     return true;
   };
   return {
-    within: (turn, run) => turns.run(turn, run), canAsk: (request) => turns.getStore()?.signal.aborted === false && wholeCall(request) !== undefined,
+    within: (turn, run) => turns.run(turn, run), canAsk: (request) => { const turn = turns.getStore(); return turn?.signal.aborted === false && !replaced.has(turn.owner) && wholeCall(request) !== undefined; },
     ask(request, why) {
       const turn = turns.getStore();
-      const call = turn === undefined || turn.signal.aborted ? undefined : wholeCall(request);
+      const call = turn === undefined || turn.signal.aborted || replaced.has(turn.owner) ? undefined : wholeCall(request);
       if (turn === undefined || call === undefined) return undefined;
       return new Promise((resolve) => {
         const id = randomUUID();
@@ -167,7 +167,7 @@ export function createWebApprovalQueue(): WebApprovalQueue {
       });
       return true;
     },
-    closeOwner(owner) {
+    closeOwner(owner) { replaced.add(owner);
       for (const { owner: questionOwner, settle } of [...pending.values()]) {
         if (questionOwner === owner) settle(false, "The login ended before the person answered.");
       }

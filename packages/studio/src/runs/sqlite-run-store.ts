@@ -93,9 +93,6 @@ export class SqliteStudioRunEventStore implements StudioRunEventStore {
     const withoutBulk = leavesBulkOut(arguments);
     return now(() => withoutBulk ? listWithoutBulk(this.sqlite, runId) : this.sqlite.list(runId, afterSeq));
   }
-  listPage(runId: string, afterSeq: number, limit: number): Promise<import("./run-store.js").StudioRunEventPage> {
-    return now(() => this.sqlite.listPage(runId, afterSeq, limit));
-  }
   workflowRunOfAgent(agentRunId: string): Promise<string | undefined> { return now(() => this.sqlite.workflowRunOfAgent(agentRunId)); }
   count(runId: string): Promise<number> { return now(() => this.sqlite.count(runId)); }
   catchUp(runId: string, recorded: readonly JsonObject[]): Promise<number> { return now(() => this.sqlite.catchUp(runId, recorded)); }

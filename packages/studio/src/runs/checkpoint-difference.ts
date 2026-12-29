@@ -2,7 +2,7 @@
 // so the next one is the same text plus a step; its difference is only what is new. `applyDifference` gives back a value
 // with the same JSON text (key order included); the caller checks that before it keeps a difference (runs/checkpoint-rows.ts).
 
-import { appendOnlyStateSteps, appendOnlySteps, type JsonValue } from "@omega/core";
+import type { JsonValue } from "@omega/core";
 
 /**
  * How one value became another:
@@ -26,18 +26,6 @@ const DEEPEST = 8;
 type Fields = Readonly<Record<string, unknown>>;
 
 /** A plain object, as JSON.parse makes them. Any other object (a Date) is written by its own rules and is never looked into. */
-function lazyAppend(previous: readonly unknown[], tail: readonly unknown[]): readonly unknown[] {
-  let materialized: readonly unknown[] | undefined;
-  const result = new Array(previous.length + tail.length) as unknown[];
-  for (let at = 0; at < result.length; at += 1) {
-    Object.defineProperty(result, at, { enumerable: true, configurable: false, get: () => {
-      materialized ??= [...previous, ...tail];
-      return materialized[at];
-    } });
-  }
-  return result;
-}
-
 function isFields(value: unknown): value is Fields {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
@@ -78,7 +66,6 @@ export function sameJson(a: unknown, b: unknown): boolean {
  */
 export function sharingParts<Value>(previous: unknown, next: Value): Value {
   if (previous === next) return previous as Value;
-  if (appendOnlyStateSteps(previous, next) !== undefined) return next;
   if (Array.isArray(previous) && Array.isArray(next)) {
     const items = next.map((item: unknown, at) =>
       at < previous.length ? sharingParts(previous[at], item) : item,
@@ -115,19 +102,6 @@ export function differenceBetween(
   next: unknown,
   depth = 0,
 ): JsonDifference | undefined {
-  const appendedState = appendOnlyStateSteps(previous, next);
-  if (appendedState !== undefined) {
-    if (isFields(previous) && isFields(next)) {
-      const keys = Object.keys(next);
-      const beforeKeys = Object.keys(previous);
-      if (keys.length === beforeKeys.length && keys.every((key, at) => key === beforeKeys[at])
-        && keys.filter((key) => key !== "steps").every((key) => sameJson(valueOf(previous, key), valueOf(next, key)))) {
-        return appendedState.t.length === 0 ? undefined : { o: { steps: appendedState } };
-      }
-    }
-  }
-  const appended = appendOnlySteps(previous, next);
-  if (appended !== undefined) return appended.t.length === 0 ? undefined : appended;
   if (Array.isArray(previous) && Array.isArray(next)) {
     const shared = Math.min(previous.length, next.length);
     let kept = 0;
@@ -181,13 +155,8 @@ export function applyDifference(previous: unknown, difference: JsonDifference): 
   const values = new Map<string, unknown>();
   for (const key of Object.keys(previous))
     if (!removed.has(key)) values.set(key, valueOf(previous, key));
-  for (const key of Object.keys(changes)) {
-    const change = valueOf(changes, key) as JsonDifference;
-    const before = values.get(key);
-    if (key === "steps" && Array.isArray(before) && change.a !== undefined && change.t !== undefined
-      && change.a === before.length) values.set(key, lazyAppend(before, change.t));
-    else values.set(key, applyDifference(before, change));
-  }
+  for (const key of Object.keys(changes))
+    values.set(key, applyDifference(values.get(key), valueOf(changes, key) as JsonDifference));
   const order = difference.k ?? [...values.keys()];
   return Object.fromEntries(order.map((key) => [key, values.get(key)]));
 }

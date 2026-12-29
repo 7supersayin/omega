@@ -39,7 +39,7 @@ output.contains: Output contained 0/1 expected text fragment(s). Missing expecte
 
 <details><summary>Source</summary>
 
-Text output (`packages/cli/src/cli-main.ts:8722-8741`, `packages/cli/src/cli-main.ts:8667-8677`), the exit status, 1 when any case failed (`packages/cli/src/eval-ci-gate.ts:45-46`, `packages/core/src/evals.ts:380-382`), the `--json` summary (`packages/core/src/evals.ts:982-1050`) and the reason (`packages/core/src/evals.ts:1096-1106`).
+Text output (`packages/cli/src/cli-main.ts:10735-10762`, `packages/cli/src/cli-main.ts:10675-10685`), the exit status, 1 when any case failed (`packages/cli/src/eval-ci-gate.ts:45-46`, `packages/core/src/evals.ts:380-382`), the `--json` summary (`packages/core/src/evals.ts:982-1050`) and the reason (`packages/core/src/evals.ts:1096-1106`).
 
 </details>
 

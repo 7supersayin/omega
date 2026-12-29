@@ -15,7 +15,7 @@
  */
 import { maskLinesInPlace, typedJsonLine } from "../connect/masked-lines-in-place.js";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   deriveTrajectTraceId,
@@ -52,9 +52,8 @@ export const TRAJECTDB_REPLAY_MAX_RECORDS = 64;
 /** A reconnect replay has a wall-clock budget even when the pending queue is very large. */
 export const TRAJECTDB_REPLAY_BUDGET_MS = 5_000;
 const MAX_LOCAL_JSONL_READ_BYTES = 8 * 1024 * 1024;
-/** Pending replay state is streamed and capped so a damaged/huge queue cannot stall bridge startup. */
+/** Only the end of the queue is read, so a damaged or huge one cannot stall the start of a chat. */
 const MAX_PENDING_REMOTE_READ_BYTES = 4 * 1024 * 1024;
-const MAX_PENDING_REMOTE_ENTRIES = 4_096;
 const MAX_IN_MEMORY_TRAJECTORY_CACHE = 200;
 
 /**
@@ -68,37 +67,27 @@ function readPendingRemote(pathname: string): Map<string, string> {
   try {
     const file = new PinnedStoreFile(pathname);
     const held = file.directory.hold("read");
-    const fd = openSync(held.entry(file.name), "r");
-    let carry = "";
-    let total = 0;
-    const readLine = (line: string): void => {
+    let text: string;
+    try { text = endOfFile(held.entry(file.name), MAX_PENDING_REMOTE_READ_BYTES); held.refuseMovedReadSync(); } finally { held.closeSync(); }
+    for (const line of text.split("\n")) {
       try {
         const { pending, done, to } = JSON.parse(line) as PendingRemoteLine;
         if (typeof done === "string") ids.delete(done);
-        else if (typeof pending === "string" && typeof to === "string" && (ids.has(pending) || ids.size < MAX_PENDING_REMOTE_ENTRIES)) {
-          ids.set(pending, to);
-        }
-      } catch { /* damaged queue entries are ignored */ }
-    };
-    try {
-      const chunk = Buffer.allocUnsafe(64 * 1024);
-      while (total < MAX_PENDING_REMOTE_READ_BYTES) {
-        const count = readSync(fd, chunk, 0, Math.min(chunk.length, MAX_PENDING_REMOTE_READ_BYTES - total), total);
-        if (count === 0) break;
-        total += count;
-        carry += chunk.subarray(0, count).toString("utf8");
-        const lines = carry.split("\n");
-        carry = lines.pop() ?? "";
-        for (const line of lines) readLine(line);
-      }
-      if (total < MAX_PENDING_REMOTE_READ_BYTES && carry.length > 0) readLine(carry);
-      held.refuseMovedReadSync();
-    } finally {
-      closeSync(fd);
-      held.closeSync();
+        else if (typeof pending === "string" && typeof to === "string") ids.set(pending, to);
+      } catch { /* damaged queue entries are ignored, and so is a first line that was cut */ }
     }
   } catch { /* an absent or unreadable queue is empty */ }
   return ids;
+}
+/** The last `most` bytes. A turn's `done` stands behind it, so a turn that is read is never one that was sent already. */
+function endOfFile(pathname: string, most: number): string {
+  const fd = openSync(pathname, "r");
+  try {
+    const { size } = fstatSync(fd), bytes = Buffer.alloc(Math.min(size, most));
+    let got = 0;
+    for (let count = -1; got < bytes.length && count !== 0; got += count) count = readSync(fd, bytes, got, bytes.length - got, size - bytes.length + got);
+    return bytes.subarray(0, got).toString("utf8");
+  } finally { closeSync(fd); }
 }
 function queuePendingRemote(pathname: string, id: string, to: string): Promise<void> {
   const file = new PinnedStoreFile(pathname);
@@ -884,11 +873,8 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
   const replayedTo = new Set<string>();
   /** Prevent concurrent health probes from replaying the same server's queue twice. */
   const replayInFlight = new Set<string>();
-  const erasedForRemote = (id: string): boolean => {
-    const files = [storePath, legacyDefaultStorePath];
-    const erased = new Set(files.flatMap((file) => [...deletedTurnIds(file), ...erasedTurnIds(file)]));
-    return erased.has(id);
-  };
+  const erasedIds = (): ReadonlySet<string> => new Set([storePath, legacyDefaultStorePath].flatMap((file) => [...deletedTurnIds(file), ...erasedTurnIds(file)]));
+  const erasedForRemote = (id: string): boolean => erasedIds().has(id);
   const rememberPending = async (record: ChatTrajectoryRecord, url: string): Promise<void> => {
     if (pendingRemote.has(record.id) || erasedForRemote(record.id)) return;
     pendingRemote.set(record.id, serverDigest(url));
@@ -929,24 +915,22 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
         try {
           // Never let a reconnect storm turn a health probe into an unbounded queue drain. The
           // remainder stays durable in pendingRemote and is picked up by a later probe/restart.
-          const waiting: string[] = [];
-          for (const [id, to] of pendingRemote) {
-            if (to === server) waiting.push(id);
-            if (waiting.length >= TRAJECTDB_REPLAY_MAX_RECORDS) break;
-          } // of this server alone
+          const ofServer = [...pendingRemote].flatMap(([id, to]) => (to === server ? [id] : [])); // of this server alone
           const deadline = Date.now() + TRAJECTDB_REPLAY_BUDGET_MS;
           const isHere = recordsOfFolder(options.workspaceRoot, env);
-          const held = waiting.length === 0 ? undefined : new Map(
+          const held = new Map(ofServer.length === 0 ? [] :
             [legacyDefaultStorePath, storePath]
               .flatMap(readLocalTrajectories)
               .filter((record) => ownField(record, "userId") === scopedUserId && isHere(record))
-              .map((record) => [record.id, record])
+              .map((record): [string, ChatTrajectoryRecord] => [record.id, record])
           );
-          for (const id of waiting) {
+          // An explicitly erased turn is complete. A missing or differently scoped record stays queued and takes no place in
+          // the batch: the local reader is bounded, and a chat of another folder or --user may own this pending ID.
+          const erased = ofServer.length === 0 ? new Set<string>() : erasedIds();
+          const own = ofServer.filter((id) => held.has(id) || erased.has(id));
+          for (const id of own.slice(0, TRAJECTDB_REPLAY_MAX_RECORDS)) {
             if (Date.now() >= deadline) { replayFailed = true; break; }
-            const record = held?.get(id);
-            // An explicitly erased turn is complete. A missing or differently scoped record stays queued:
-            // the local reader is bounded, and another --user process may own this pending ID.
+            const record = held.get(id);
             if (erasedForRemote(id)) { await finishPending(id); continue; }
             if (record === undefined) continue;
             try {
@@ -969,11 +953,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
               replayFailed = true;
             }
           }
-          let hasMore = false;
-          for (const to of pendingRemote.values()) {
-            if (to === server) { hasMore = true; break; }
-          }
-          if (!replayFailed && !hasMore) replayedTo.add(normalized);
+          if (!replayFailed && own.length <= TRAJECTDB_REPLAY_MAX_RECORDS) replayedTo.add(normalized);
         } finally {
           replayInFlight.delete(normalized);
         }

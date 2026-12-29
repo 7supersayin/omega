@@ -257,7 +257,7 @@ An output-stage check or active final-answer verifier holds provider events. The
 
 <details><summary>Source</summary>
 
-The provider contract: `packages/core/src/types.ts:881-967`. `scriptedModel`: `packages/core/src/testing/scripted-model.ts:88-102`, and its `stream()`: `packages/core/src/testing/scripted-model.ts:151-166`. The echo model: `packages/core/src/models.ts:584-621`, `packages/core/src/framework.ts:4340-4352`. The runtime streams only when the provider has `stream()`: `packages/core/src/runtime.ts:1818-1825`, `packages/core/src/runtime.ts:10699`. The replay's event streams: `packages/core/src/testing/wire-replies.ts:1-13`.
+The provider contract: `packages/core/src/types.ts:881-967`. `scriptedModel`: `packages/core/src/testing/scripted-model.ts:88-102`, and its `stream()`: `packages/core/src/testing/scripted-model.ts:151-166`. The echo model: `packages/core/src/models.ts:585-622`, `packages/core/src/framework.ts:4340-4352`. The runtime streams only when the provider has `stream()`: `packages/core/src/runtime.ts:1818-1825`, `packages/core/src/runtime.ts:10699`. The replay's event streams: `packages/core/src/testing/wire-replies.ts:1-13`.
 
 </details>
 
@@ -327,7 +327,7 @@ The same agent file runs on the real vendor with its key set, and on recorded re
 
 <details><summary>Source</summary>
 
-`packages/core/src/testing/replay-fetch.ts:1-22` and `packages/core/src/testing/wire-replies.ts:1-13`. A provider takes `fetch` when it is built: `packages/core/src/models.ts:1177`, `packages/core/src/models.ts:2460`, `packages/core/src/models.ts:4546`. The stand-in rule: `packages/core/src/model-http-fetch.ts:259-293` and `packages/core/src/test-fetch-mark.ts:25-28`.
+`packages/core/src/testing/replay-fetch.ts:1-22` and `packages/core/src/testing/wire-replies.ts:1-13`. A provider takes `fetch` when it is built: `packages/core/src/models.ts:1178`, `packages/core/src/models.ts:2463`, `packages/core/src/models.ts:4550`. The stand-in rule: `packages/core/src/model-http-fetch.ts:259-293` and `packages/core/src/test-fetch-mark.ts:25-28`.
 
 </details>
 

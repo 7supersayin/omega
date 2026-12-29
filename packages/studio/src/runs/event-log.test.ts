@@ -79,20 +79,6 @@ describe("the event log of a long run", () => {
     }
   }, 30_000); // hundreds of whole checkpoints are written and read back
 
-  it("reads a 10,000-event history through bounded cursor pages", async () => {
-    const db = await open(), log = new StudioEventLog(db);
-    for (let at = 0; at < 10_000; at += 1) log.append("run", "mine", { kind: "workflow.step.finished", superstep: at });
-    const seen: number[] = []; let after = 0; let pages = 0;
-    for (;;) {
-      const page = log.listPage("run", after, 257); pages += 1;
-      expect(page.events.length).toBeLessThanOrEqual(257);
-      seen.push(...page.events.map(({ seq }) => seq));
-      after = page.nextSeq; if (page.done) break;
-    }
-    expect(pages).toBeGreaterThan(30);
-    expect(seen).toEqual(Array.from({ length: 10_000 }, (_, at) => at + 1));
-  }, 60_000);
-
   it("stores a short run's events as before", async () => {
     const db = await open(),
       log = new StudioEventLog(db);

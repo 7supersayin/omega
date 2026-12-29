@@ -10,7 +10,7 @@ import { isStreamedPiece, StudioApprovalDispatchMismatch, type StudioLoggedEvent
 import { BULK_EVENT_KINDS, leavesBulkOut } from "./event-read.js";
 import { inAmbientTransaction, query, transaction, type PostgresPool, type Transact } from "./postgres-connection.js";
 import { StudioRunOwnershipLost } from "./run-index.js";
-import type { StudioRunEventPage, StudioRunEventStore } from "./run-store.js";
+import type { StudioRunEventStore } from "./run-store.js";
 
 /** The run's event-log lock, for the rest of the transaction. `streamed`: a transaction whose commit does not wait for the disk (event-log.ts isStreamedPiece). */
 function lockRunLog(sql: Transact, runId: string, streamed = false): Promise<unknown> {
@@ -86,16 +86,6 @@ export class PostgresStudioRunEventStore implements StudioRunEventStore {
     const result = await query(this.pool, "read run events",
       `SELECT seq, event_json FROM studio_run_events WHERE run_id = $1 AND seq > $2${without.map((_, at) => ` AND kind <> $${String(at + 3)}`).join("")} ORDER BY seq ASC`, [runId, afterSeq, ...without]);
     return result.rows.map((row) => ({ seq: Number(row.seq), event: JSON.parse(String(row.event_json)) as JsonObject }));
-  }
-
-  async listPage(runId: string, afterSeq: number, limit: number): Promise<StudioRunEventPage> {
-    if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) throw new RangeError("afterSeq must be a non-negative integer");
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new RangeError("limit must be between 1 and 1000");
-    const result = await query(this.pool, "read a page of run events", "SELECT seq, event_json FROM studio_run_events WHERE run_id = $1 AND seq > $2 ORDER BY seq ASC LIMIT $3", [runId, afterSeq, limit + 1]);
-    const done = result.rows.length <= limit;
-    const rows = done ? result.rows : result.rows.slice(0, limit);
-    const events = rows.map((row) => ({ seq: Number(row.seq), event: JSON.parse(String(row.event_json)) as JsonObject }));
-    return { events, nextSeq: events.at(-1)?.seq ?? afterSeq, done };
   }
 
   async workflowRunOfAgent(agentRunId: string): Promise<string | undefined> {

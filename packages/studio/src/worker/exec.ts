@@ -86,16 +86,12 @@ export async function executeWorkerAttempt(ctx: StudioWorkerExecContext, request
       input: { ...request.context, input: request.input, signal: controller.signal }, ...(request.runId === undefined ? {} : { runId: request.runId }),
       onEvent: async (event) => {
         // This is the durable recorder's transport, not the compact client/event-log projection.
-        // Delta transport computes from the raw checkpoint before any growing state is cloned for JSON.
-        const rootCheckpoint = event.checkpoint !== undefined && (event.path === undefined || event.path.length === 0);
-        const { checkpoint: _checkpoint, ...withoutCheckpoint } = event;
-        const json = agentWorkflowStreamEventToJson(rootCheckpoint ? withoutCheckpoint : event, true);
-        const transport = rootCheckpoint ? { ...json, checkpoint: { id: event.checkpoint!.id } } : json;
+        const json = agentWorkflowStreamEventToJson(event, true);
         if (head === undefined && (event.path === undefined || event.path.length === 0)) {
           head = { id: event.workflowRunId, workflowId: event.workflowId, traceId: event.traceId, startedAt: event.timestamp };
         }
         // The parent keeps every event of the run in its record: past the budget, the event is refused and the run fails.
-        const { length: bytes, ...message } = checkpoints.take(transport, event.checkpoint);
+        const { length: bytes, ...message } = checkpoints.take(json, event.checkpoint);
         if (bytes === undefined || sent + bytes > budget) throw refused = new StudioRunResultTooLargeError(bytes === undefined ? undefined : sent + bytes, budget);
         sent += bytes;
         let ack: StudioWorkerEventAck;

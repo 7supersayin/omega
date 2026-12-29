@@ -22,6 +22,8 @@ describe("what needs a yes on the omega web page", () => {
   /** What the model was sent after the call. */
   let told = "";
   let hasCalled = false;
+  /** The model asks for the call once more after the first answer. */
+  let callsAgain = false;
   const provider: ModelProvider = {
     id: "asks-fixture",
     supports: ["text"],
@@ -31,6 +33,13 @@ describe("what needs a yes on the omega web page", () => {
         return {
           content: "",
           toolCalls: [{ id: "call-1", name: "shell" as never, arguments: { command } }],
+        };
+      }
+      if (callsAgain) {
+        callsAgain = false;
+        return {
+          content: "",
+          toolCalls: [{ id: "call-2", name: "shell" as never, arguments: { command } }],
         };
       }
       told = JSON.stringify(request.messages);
@@ -44,6 +53,7 @@ describe("what needs a yes on the omega web page", () => {
     command = "eval echo asked-$((40+2))";
     told = "";
     hasCalled = false;
+    callsAgain = false;
     handle = await createWebChatServer({ provider, workspace: folder });
   });
   afterEach(async () => {
@@ -118,6 +128,16 @@ describe("what needs a yes on the omega web page", () => {
     const yes = await call("/api/web-yes", second, { id: ask.id, approved: true });
     expect(yes.status).toBe(404);
     await vi.waitFor(() => expect(told).toContain("The login ended"), 10_000);
+    expect(told).not.toContain("asked-42");
+  });
+
+  it("puts no further question to a login that was replaced, so its turn ends", async () => {
+    callsAgain = true;
+    const first = await login(handle.launchUrl);
+    await askOnPage(first);
+    await login(handle.newLaunchUrl());
+    await vi.waitFor(() => expect(told).toContain("non-interactive"), 10_000);
+    expect(told).toContain("The login ended");
     expect(told).not.toContain("asked-42");
   });
 

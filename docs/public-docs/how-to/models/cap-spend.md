@@ -189,7 +189,7 @@ A token-only policy with no price refuses as `capability` (`packages/core/src/sp
 
 <details><summary>Source</summary>
 
-The Responses provider's image bound (`packages/core/src/models.ts:2463-2505`, `packages/core/src/image-token-bound.ts:1-62`). Anthropic's image and PDF bounds (`packages/core/src/models.ts:4547-4576`, `packages/core/src/models.ts:5914-5940`, `packages/core/src/anthropic-media-token-bound.ts:1-89`). Cached tokens at their own rates (`packages/core/src/spend-budget.ts:46-106`).
+The Responses provider's image bound (`packages/core/src/models.ts:2466-2508`, `packages/core/src/image-token-bound.ts:1-62`). Anthropic's image and PDF bounds (`packages/core/src/models.ts:4551-4580`, `packages/core/src/models.ts:5919-5945`, `packages/core/src/anthropic-media-token-bound.ts:1-89`). Cached tokens at their own rates (`packages/core/src/spend-budget.ts:46-106`).
 
 </details>
 

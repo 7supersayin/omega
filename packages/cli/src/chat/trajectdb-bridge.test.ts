@@ -1,5 +1,5 @@
 import * as http from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -775,6 +775,55 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
     });
     expect(await second.warmupAutoDetect()).toBe(true);
     expect(secondCalls).toHaveLength(64);
+  });
+
+  /** A chat of `ws` whose server is up, or not, and the ids that reached it. */
+  const chatOf = (home: string, ws: string, isUp: boolean, sent: string[]) =>
+    createTrajectDbBridge({
+      workspaceRoot: ws,
+      env: { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") },
+      storePath: path.join(home, "trajectories.jsonl"),
+      url: "http://replay-queue.test",
+      autoDetect: false,
+      now: () => 0,
+      transport: {
+        health: async () => isUp,
+        ingest: async (_url, record) => { if (!isUp) throw new Error("offline"); sent.push(record.id); },
+        searchHybrid: async () => []
+      }
+    });
+
+  it("sends the turns of this folder also when a full batch of another folder waits in front of them", async () => {
+    const home = makeTempDir("omega-tdb-replay-front-home-");
+    const [here, there] = [makeTempDir("omega-tdb-replay-here-"), makeTempDir("omega-tdb-replay-there-")];
+    const sent: string[] = [], other = chatOf(home, there, false, sent);
+    for (let at = 0; at < 64; at += 1) await other.recordTurn(turn(there, `other ${at}`));
+    const mine = await chatOf(home, here, false, sent).recordTurn(turn(here, "mine"));
+    expect(await chatOf(home, here, true, sent).warmupAutoDetect()).toBe(true);
+    expect(sent).toEqual([mine.id]);
+    expect(await chatOf(home, there, true, sent).warmupAutoDetect()).toBe(true);
+    expect(sent).toHaveLength(65);
+  });
+
+  it("reads the end of a long queue: the newest turn is sent, and one that was sent is not sent again", async () => {
+    const home = makeTempDir("omega-tdb-replay-long-home-"), ws = makeTempDir("omega-tdb-replay-long-ws-");
+    const sent: string[] = [], queue = path.join(home, "trajectories.jsonl.pending.jsonl");
+    const old = await chatOf(home, ws, false, sent).recordTurn(turn(ws, "sent before"));
+    const [line = ""] = readFileSync(queue, "utf8").split("\n");
+    const between = Array.from({ length: 60_000 }, (_, at) => `${line.replace(old.id, `trj-${at}`)}\n{"done":"trj-${at}"}\n`);
+    writeFileSync(queue, `${line}\n${between.join("")}{"done":"${old.id}"}\n`);
+    const fresh = await chatOf(home, ws, false, sent).recordTurn(turn(ws, "new"));
+    expect(statSync(queue).size).toBeGreaterThan(4 * 1024 * 1024);
+    expect(await chatOf(home, ws, true, sent).warmupAutoDetect()).toBe(true);
+    expect(sent).toEqual([fresh.id]);
+  });
+
+  it.runIf(existsSync("/proc/self/fd"))("leaves no folder open when nothing waits", () => {
+    const home = makeTempDir("omega-tdb-replay-open-home-"), ws = makeTempDir("omega-tdb-replay-open-ws-");
+    chatOf(home, ws, false, []);
+    const before = readdirSync("/proc/self/fd").length;
+    for (let at = 0; at < 20; at += 1) chatOf(home, ws, false, []);
+    expect(readdirSync("/proc/self/fd").length - before).toBeLessThan(10);
   });
 
   it("does not replay a turn erased while the server was offline", async () => {
