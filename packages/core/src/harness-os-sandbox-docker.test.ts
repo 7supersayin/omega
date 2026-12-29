@@ -71,6 +71,7 @@ import {
   type ResolvedContainerPolicy,
   type RunContainerResult
 } from "./harness-os-sandbox-docker.js";
+import { fakeNetworkLine } from "./harness-os/sandbox-docker/service-network.fixture.js";
 
 const BOGUS_BINARY = "/nonexistent/omega-container-runtime-bogus";
 const DOCKER_BIN = process.env.OMEGA_TEST_DOCKER_BIN ?? "docker";
@@ -845,6 +846,7 @@ describe("container sandbox portable release guards", () => {
       readonly byWorkspace: Map<string, Map<string, unknown>>;
     };
     internal.byWorkspace.set(workspace.id, new Map([["web", {
+      place: { networkId: "e".repeat(64), leave: async () => undefined },
       record: {
         id: "web",
         workspaceId: workspace.id,
@@ -895,6 +897,7 @@ describe("container sandbox portable release guards", () => {
       `removed=${JSON.stringify(removed)}`,
       `calls=${JSON.stringify(calls)}`,
       "printf '%s\\n' \"$*\" >> \"$calls\"",
+      fakeNetworkLine(path.dirname(runtime)),
       'if [ "$1" = "run" ]; then',
       '  for arg in "$@"; do case "$arg" in omega.sandbox.launch=*) printf "%s" "${arg#omega.sandbox.launch=}" > "$launch_file";; esac; done',
       '  printf "launch failed\\n" >&2',
@@ -962,6 +965,7 @@ describe("container sandbox portable release guards", () => {
     }]);
     writeFileSync(runtime, [
       "#!/bin/sh",
+      fakeNetworkLine(path.dirname(runtime)),
       'if [ "$1" = "run" ]; then printf "name already in use\\n" >&2; exit 125; fi',
       `if [ "$1" = "inspect" ] && [ "$4" = ${JSON.stringify(containerName)} ]; then printf '%s\\n' ${JSON.stringify(replacement)}; exit 0; fi`,
       `if [ "$1" = "rm" ]; then : > ${JSON.stringify(removed)}; exit 0; fi`,
