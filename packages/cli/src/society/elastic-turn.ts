@@ -536,7 +536,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
           return solved.text;
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err); if (bound.reason() === undefined) evidence.plan?.errors.set(unit.id, maskCaughtErrorText(err, message)); const refusal = societyProviderRefusal(err); if (refusal !== undefined) concerns.refused.set(unit.id, maskCaughtErrorText(err, refusal));
-          const failedAttempts = err instanceof Error ? memberFailureAttempts.get(err) : undefined; emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: false, summary: maskCaughtErrorText(err, refusal !== undefined ? `member failed: the provider refused its content (not retried): ${refusal}` : `member failed: ${message}`), at: Date.now(), ...(failedAttempts !== undefined ? { attempts: failedAttempts } : {}) });
+          const endReason = endReasonOfWords(message) ?? endReasonOf(err, true), failedAttempts = err instanceof Error ? memberFailureAttempts.get(err) : undefined; emit({ kind: "agent.end", nodeId: ROOT_ID, agentId, ok: false, summary: maskCaughtErrorText(err, refusal !== undefined ? `member failed: the provider refused its content (not retried): ${refusal}` : `member failed: ${message}`), at: Date.now(), ...(failedAttempts !== undefined ? { attempts: failedAttempts } : {}), ...(bound.reason() === "deadline" ? { reason: "timed_out" as const } : endReason !== undefined ? { reason: endReason } : {}) });
           throw err; // elastic captures this as MemberResult.error (a failed member is not fatal)
         }
       } finally {
@@ -902,3 +902,4 @@ function isModelStreamStalledMessage(message: string): boolean {
 
 /** Backstop for an elastic team whose members each have their own 20m work / 2h wall limits. */
 const ELASTIC_TEAM_BACKSTOP_MS = 12 * 60 * 60_000;
+import { endReasonOf, endReasonOfWords } from "../chat/child-status.js";

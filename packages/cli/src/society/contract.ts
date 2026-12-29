@@ -54,7 +54,7 @@ export type SocietyEvent =
   | { readonly kind: "agent.control"; readonly nodeId: string; readonly action: SocietyControlAction; readonly actor: string; readonly scope: string; readonly taskId?: string; readonly reason: string; readonly at?: number }
   | { readonly kind: "tool"; readonly nodeId: string; readonly agentId: string; readonly name: string; readonly state: SocietyStatus; readonly detail?: string }
   | { readonly kind: "agent.tool"; readonly nodeId: string; readonly agentId: string; readonly toolName: string; readonly ok: boolean; readonly executed?: boolean; readonly at?: number }
-  | { readonly kind: "agent.end"; readonly nodeId: string; readonly agentId: string; readonly ok: boolean; readonly summary?: string; readonly at?: number; readonly attempts?: number }
+  | { readonly kind: "agent.end"; readonly nodeId: string; readonly agentId: string; readonly ok: boolean; readonly summary?: string; readonly at?: number; readonly attempts?: number; /** Why it failed, when that was its time limit or that it never began. */ readonly reason?: ChildEndReason }
   // A member DMs a peer over the open mesh — the cooperation the glass-box view exists to show. Delivered
   // only (a blocked send never becomes an event). `crossNode` flags a message that crossed team boundaries.
   | { readonly kind: "mesh"; readonly from: string; readonly to: string; readonly content: string; readonly crossNode?: boolean; readonly at?: number }
@@ -135,6 +135,9 @@ export const EMPTY_SOCIETY_TREE: SocietyTree = { nodes: new Map(), totalAgents: 
 
 /** A member's attempts, merged into the `SocietyTreeAgent` declared above (declared here so the cited lines keep their numbers). */
 export interface SocietyTreeAgent {
+  /** Why it failed, when that was its time limit or that it never began; not there once it works again. */
+  readonly endReason?: ChildEndReason;
   /** How many times the member started, when more than once: a failed member whose part was run again. */
   readonly attempts?: number;
 }
+import type { ChildEndReason } from "../chat/child-status.js";

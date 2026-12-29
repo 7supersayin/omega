@@ -2173,7 +2173,7 @@ async function runChatCommand(
     maxRetries,
     sleep,
     getSubagents,
-    onLaneUsage: (usage, child) => sessionSpend.add(usage, "lanes", child), onTeamWatch: (event) => swarm.watch(event), onTaskStarted: (task) => laneReports.began(task, "omega"), onTaskSettled: (event) => { laneReports.settled(); const settledLine = settledLanes?.add(event, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, wordsOfChats.admitsHelper); if (settledLine !== undefined) beside.say(`\n  ${settledLine}\n`); notifyLine({ kind: "lane-settled", laneId: event.task.id, status: event.status, task: event.task.task }); if (event.status === "done" && event.task.worktree !== undefined) notifyLine({ kind: "merge-pending", taskId: event.task.id }); },
+    onLaneUsage: (usage, child) => sessionSpend.add(usage, "lanes", child), onTeamWatch: (event) => swarm.watch(event), onLaneNotice: (event) => { lineNotifyRouter(event); }, onTaskStarted: (task) => laneReports.began(task, "omega"), onTaskSettled: (event) => { laneReports.settled(); const settledLine = settledLanes?.add(event, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, wordsOfChats.admitsHelper); if (settledLine !== undefined) beside.say(`\n  ${settledLine}\n`); notifyLine({ kind: "lane-settled", laneId: event.task.id, status: event.status, task: event.task.task }); if (event.status === "done" && event.task.worktree !== undefined) notifyLine({ kind: "merge-pending", taskId: event.task.id }); },
     ...(preActionAuthorizer !== undefined ? { preActionAuthorizer } : {})
   });
   const backgroundTasks = backgroundRuntime.tasks; tasksBehind = () => [...backgroundRuntime.tasks];
@@ -2545,14 +2545,16 @@ async function runChatCommand(
   // `/continue-task` steer was lost. Let running lanes settle first, bounded so a lane whose provider
   // ignores its abort cannot hold exit open (the case-2f hang); a signal stops the wait at once.
   const settleLanesAfterInputEnded = async (): Promise<void> => {
-    const running = backgroundTasks.filter((task) => task.status === "running").map((task) => task.id);
+    // A workflow that waits for a reply can wait for days, and goes on without this program.
+    const atWork = (task: (typeof backgroundTasks)[number]): boolean => task.status === "running" && !waitsForReply(task);
+    const running = backgroundTasks.filter(atWork).map((task) => task.id);
     if (running.length === 0) return;
     const waitSeconds = Math.round(CHAT_LANE_SETTLE_ON_INPUT_END_MS / 1000);
     const notice = `\n  input ended while ${running.join(", ")} ${running.length === 1 ? "is" : "are"} running — ` +
       `waiting up to ${waitSeconds} s for ${running.length === 1 ? "it" : "them"} to settle (Ctrl-C stops waiting)\n`;
     if (json) process.stderr.write(notice); else writeOut(io, notice);
     const deadline = Date.now() + CHAT_LANE_SETTLE_ON_INPUT_END_MS;
-    while (!stopping && Date.now() < deadline && backgroundTasks.some((task) => task.status === "running")) {
+    while (!stopping && Date.now() < deadline && backgroundTasks.some(atWork)) {
       await waitForRunningBackgroundTasks(Math.min(250, Math.max(1, deadline - Date.now())));
     }
     const settled = backgroundTasks.filter((task) => running.includes(task.id))
@@ -4554,3 +4556,4 @@ import { lastExchangeOn } from "./chat/compaction-fork.js";
 import { hasNoRecord, notSavedExitLine, notSavedLine, takeChatSaveNews } from "./chat/session-saves.js";
 import { noAnswerFrom, ownServerName } from "./chat/own-server.js"; import { plainTroubleText } from "./chat/turn-output.js";
 import { ownEndpointInUse } from "./chat/own-endpoint-failure.js"; import { failedTurnProgressRecord, type FailedTurnProgress } from "./chat/failed-turn-progress.js";
+import { waitsForReply } from "./chat/child-status.js";

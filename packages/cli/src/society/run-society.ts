@@ -434,7 +434,8 @@ export async function runSociety(task: SocietyTask, opts: SocietyRunOptions, emi
       }
     } else if (event.kind === "agent.task.completed" && memberId !== undefined) {
       const summary = str(event.metadata?.["summary"]);
-      out({ kind: "agent.end", nodeId: event.nodeId, agentId: memberId, ok: event.metadata?.["ok"] !== false, ...(summary !== undefined ? { summary } : {}), at: Date.now() });
+      const ok = event.metadata?.["ok"] !== false, reason = ok ? undefined : endReasonOfWords(summary);
+      out({ kind: "agent.end", nodeId: event.nodeId, agentId: memberId, ok, ...(summary !== undefined ? { summary } : {}), at: Date.now(), ...(reason !== undefined ? { reason } : {}) });
     } else if (event.kind === "agent.control") {
       const action = controlAction(event.metadata?.["action"]);
       const metadata = event.metadata ?? {};
@@ -848,3 +849,4 @@ export function teamForming(elastic: boolean, memberCopies = false): Extract<Tea
 import { ELASTIC_TEAM_DEADLINE_MS } from "./elastic-execution-bound.js";
 import type { TeamWatchEvent } from "./member-watch.js";
 import { atOnceSet } from "./how-many-at-once.js";
+import { endReasonOfWords } from "../chat/child-status.js";

@@ -26,6 +26,7 @@ interface MutableAgent {
   startedAt?: number;
   endedAt?: number;
   attempts?: number;
+  endReason?: ChildEndReason;
 }
 
 interface MutableNode {
@@ -63,6 +64,15 @@ function stateFromStatus(status: SocietyStatus): SocietyWorkState {
     case "failed": return "failed";
     default: return "running";
   }
+}
+
+function aggregateNodeState(node: MutableNode): SocietyWorkState {
+  if (node.agents.length === 0) return node.state;
+  if (node.failedAgents === 0) return node.agents.some((agent) => agent.state === "running") ? "running" : "succeeded";
+  const failed = node.agents.filter((agent) => agent.status === "failed");
+  if (failed.length > 0 && failed.every((agent) => agent.state === "timed_out")) return "timed_out";
+  if (failed.length > 0 && failed.every((agent) => agent.state === "stopped")) return "stopped";
+  return "failed";
 }
 
 function stateFromDetail(detail: string | undefined): SocietyWorkState {
@@ -193,7 +203,7 @@ class MutableSocietyTreeFold implements SocietyTreeFold {
           this.totalAgents += 1;
         } else if (location.agent.status === "failed") {
           // A failed member started again: a retry of its part.
-          this.setAgentStatus(location, "running");
+          this.setAgentStatus(location, "running"); delete location.agent.endReason;
           location.agent.attempts = (location.agent.attempts ?? 1) + 1;
         }
         break;
@@ -225,6 +235,7 @@ class MutableSocietyTreeFold implements SocietyTreeFold {
         if (location !== undefined) {
           this.setAgentStatus(location, event.ok ? "ok" : "failed");
           if (!event.ok) location.agent.state = stateFromDetail(event.summary);
+          if (!event.ok && event.reason !== undefined) location.agent.endReason = event.reason; else delete location.agent.endReason;
           if (event.summary !== undefined) location.agent.activity = event.summary;
           if (event.at !== undefined) location.agent.endedAt = event.at;
           if (event.attempts !== undefined && event.attempts > 1) {
@@ -237,7 +248,7 @@ class MutableSocietyTreeFold implements SocietyTreeFold {
         const node = this.nodes.get(event.nodeId);
         if (node !== undefined) {
           node.status = node.failedAgents > 0 ? "failed" : "ok";
-          node.state = node.failedAgents > 0 ? "failed" : "succeeded";
+          node.state = aggregateNodeState(node);
         }
         break;
       }
@@ -265,7 +276,7 @@ class MutableSocietyTreeFold implements SocietyTreeFold {
           const root = this.nodes.get(this.rootId);
           if (root !== undefined) {
             root.status = root.failedAgents > 0 ? "failed" : "ok";
-            root.state = root.failedAgents > 0 ? "failed" : "succeeded";
+            root.state = aggregateNodeState(root);
           }
         }
         break;
@@ -456,3 +467,4 @@ export function societyTopology(tree: SocietyTree): string | undefined {
 
 // Display cuts are masked as cut. Imported last (hoisted) so the lines above keep their numbers.
 import { cutForDisplay, maskForDisplay } from "../display-cut.js";
+import type { ChildEndReason } from "../chat/child-status.js";

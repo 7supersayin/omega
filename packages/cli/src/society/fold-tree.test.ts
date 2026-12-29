@@ -288,4 +288,15 @@ describe("societyTopology (v2/L2 — persist the structure)", () => {
     ]);
     expect(societyTopology(tree)).toBe("research team[web-scout,doc-reader] · synthesis team[writer]");
   });
+
+  it("keeps why a member failed, beside its tries, until it works again", () => {
+    const begun: SocietyEvent[] = [{ kind: "plan", nodeId: "n", title: "t" }, { kind: "agent.start", nodeId: "n", agentId: "a", label: "a" }];
+    const memberOf = (events: readonly SocietyEvent[]) => foldSocietyTree([...begun, ...events]).nodes.get("n")!.agents[0]!;
+    const late: SocietyEvent = { kind: "agent.end", nodeId: "n", agentId: "a", ok: false, summary: "member execution timed out after 5ms", attempts: 3, reason: "timed_out" };
+    expect(memberOf([late])).toMatchObject({ status: "failed", endReason: "timed_out", attempts: 3 });
+    expect(memberOf([late, { kind: "agent.start", nodeId: "n", agentId: "a", label: "a" }])).not.toHaveProperty("endReason");
+    // One without a reason is still failed, and one that is done has none.
+    expect(memberOf([{ kind: "agent.end", nodeId: "n", agentId: "a", ok: false }])).toMatchObject({ status: "failed" });
+    expect(memberOf([{ ...late, ok: true }])).not.toHaveProperty("endReason");
+  });
 });
