@@ -326,7 +326,7 @@ import {
 } from "../response-scope-fidelity.js";
 import { withHostMemoryWrites, withMaskedMemoryWrites } from "../memory-masked-notice.js"; import { takeToolSecretNotice } from "../tool-secret-notice.js";
 import { personWrote } from "../undo-once.js"; import { howFilesAreLeft } from "../undo-plan.js"; import { beginReply, undoKeeps } from "../edit-history-recorder.js"; import { describeEditStep, fileUndoState, named, stepEditHistory, stepSingleFile } from "../edit-history-step.js"; import { UNDO_PLAN_CHANGED, isSameUndoPlan, isSaidWithFiles, nameOfPassed, notesOnCommands, notesOnPassed, onOneLine, planUndo, type UndoPlan } from "../undo-plan.js"; import { PassedMessages } from "../passed-messages.js"; import { takeHelperNotice } from "../helper-notice.js"; import { leftOutOfFacts, leftOutOfTurn, savedLine, savedInTurn } from "./left-out-of-memory.js";
-import { SchedulerService, nextFireOf, scheduledLineRefusal, scheduledPromptRefusal, scheduledWorkflowLine, waitingWorkflowNotice, waitsForItsWorkflow, type ScheduledTask, type ScheduledWorkflowTarget, type ScheduleTrigger } from "../scheduler.js";
+import { SchedulerService, nextFireOf, scheduledLineRefusal, scheduledPromptRefusal, scheduledTaskNotRunText, scheduledWorkflowLine, waitingWorkflowNotice, waitsForItsWorkflow, type ScheduledTask, type ScheduledTaskNotRun, type ScheduledWorkflowTarget, type ScheduleTrigger } from "../scheduler.js";
 import { resolvesToSavedWorkflow } from "../saved-workflow-lane.js";
 import { setMcpSecret } from "../mcp-secrets.js";
 import { resolveSavedWorkflowTarget } from "../saved-workflows.js";
@@ -3513,6 +3513,20 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     }
     return true;
   };
+  // A scheduled continuation of a task tree runs only on the tree and with the permission settings it was scheduled with.
+  let orchestrationAllowedThisSession = false;
+  const scheduledContinuations = createScheduledContinuations({
+    workspaceRoot: options.workspaceRoot,
+    env: options.io.env ?? process.env,
+    now: () => ({
+      tree: taskTreeReceipts.at(-1),
+      permissions: JSON.stringify([permissionModeFn(), activePermissionProfile?.() ?? "", browserAutonomyFn(), extraReadDirsFn(), extraWritableDirsFn(), omegaStoresTrusted()]),
+      unasked: permissionModeFn() === "full-access" || orchestrationAllowedThisSession
+    })
+  });
+  const sayContinuationNotRun = (id: string, reason: ScheduledTaskNotRun): void => {
+    handlers?.onMessage({ id: `sched-refused-${id}-${createIdentifierSuffix()}`, role: "system", text: `⏰ scheduled task ${id} not run: ${scheduledTaskNotRunText(reason)}. To continue the latest task tree, schedule it again with /schedule.` });
+  };
   const getScheduler = (): SchedulerService => {
     const trustedNow = omegaStoresTrusted();
     if (schedulerService === undefined || trustedNow !== schedulerBuiltTrusted) {
@@ -3523,6 +3537,12 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         place: wordsOfChats.goesTo, waits: scheduleWaitsHere,
         admit: (task) => {
           const refusal = scheduledLineRefusal(task.prompt);
+          const notRun = scheduledContinuations.refusal(task);
+          if (notRun !== undefined) {
+            if (task.notRun !== notRun) sayContinuationNotRun(task.id, notRun); // a repeating task says it once
+            if (task.trigger.kind !== "every") scheduledContinuations.forget(task.id); // its one time has passed
+            return notRun; // the scheduler keeps the reason with the task
+          }
           if (refusal === undefined) return true;
           // Report the skip without notifying or tagging it as a real turn.
           if (handlers !== undefined && !reportedScheduleRefusals.has(task.id)) {
@@ -3554,6 +3574,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           notifyRouter({ kind: "schedule-fired", taskId: task.id, prompt: task.prompt });
           if (scheduledFireHandler !== undefined) {
             const key = task.prompt.trim();
+            scheduledContinuations.handOver(task);
             scheduledTurnInputs.set(key, [...(scheduledTurnInputs.get(key) ?? []), task.id]);
             scheduledFireHandler(task.prompt, "scheduled", task.workflow);
           }
@@ -3625,7 +3646,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       inspect: sandbox === undefined ? undefined : (command) => sandbox.inspectCommand(command),
       confirm: scheduleMonitorConfirm, isConfined: sandbox !== undefined && chatShellConfined(sandbox), ...(sandbox === undefined ? {} : { toolRules: scheduleToolRules(sandbox) })
     }, origin);
-    return getScheduler().add({ prompt: spec.prompt, ...(spec.workflow !== undefined ? { workflow: spec.workflow } : {}), trigger });
+    return scheduledContinuations.allow(getScheduler().add({ prompt: spec.prompt, ...(spec.workflow !== undefined ? { workflow: spec.workflow } : {}), trigger }));
   };
   let approvalSeq = 0; const scheduleToolRules = (sandbox: LocalSandbox) => (command: string) => toolRulesForSchedule(command, sandbox, options.workspaceRoot, options.io.env ?? process.env, activePermissionProfile?.());
   // The live model provider. Provider-bound organs read this ref so onboarding/model switches reach society,
@@ -4077,8 +4098,11 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // or an idle slash command (no model turn active) all read `false`. See turnAsksForOrchestration.
   let turnOrchestrationConsent = { epoch: -1, requested: false, text: "" };
   const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: liveProvider?.route, endpoint: overlayVendor() }), limitUsd: () => tuiHardBudget?.budgetUsd }); void import("../team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(options.io.env ?? process.env)).catch(() => {});
-  const orchestrationRequestedThisTurn = (request: ToolApprovalRequest): boolean =>
-    modelTurnActive && turnOrchestrationConsent.epoch === turnEpoch && turnAsksForOrchestration(turnOrchestrationConsent, request, taskTreeReceipts, taskTreesStartedHere);
+  const orchestrationRequestedThisTurn = (request: ToolApprovalRequest): boolean => {
+    if (!modelTurnActive || turnOrchestrationConsent.epoch !== turnEpoch) return false;
+    const drivable = scheduledContinuations.drivableTrees(taskTreesStartedHere);
+    return drivable !== undefined && turnAsksForOrchestration(turnOrchestrationConsent, request, taskTreeReceipts, drivable);
+  };
   const history: Message[] = [];
   let saidOldestStay = false;
   /** The conversation before the newest message, as the chat's next run is sent it. Says it once when the oldest messages stay behind. */
@@ -9274,6 +9298,20 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       scheduledRunIds = handedOver.slice(0, ownRuns);
       if (handedOver.length > ownRuns) scheduledTurnInputs.set(text.trim(), handedOver.slice(ownRuns));
       else scheduledTurnInputs.delete(text.trim());
+      // The prompt can have waited behind a turn that started another tree, so it is looked at again here.
+      const continuationsNotRun = scheduledContinuations.startTurn(scheduledRunIds);
+      for (const { id, reason } of continuationsNotRun) {
+        schedulerService?.markNotRun(id, reason);
+        sayContinuationNotRun(id, reason);
+      }
+      if (continuationsNotRun.length > 0 && continuationsNotRun.length === scheduledRunIds.length) {
+        activeTurnOrigin = undefined;
+        scheduledRunIds = [];
+        pendingSubmittedTurnRouteText = undefined;
+        settleScheduledRuns();
+        h.onStatus({ busy: false, statusLabel: "ready", settledTurn: true }); // the queue goes on with its next item
+        return;
+      }
       // The operator typed this turn (not a scheduled task, a `/goal` iteration or a workflow route).
       const operatorTurn = turnOrigin === "operator" && goalLoop.workflowRouteTextFor(text) === undefined && text !== SWARMS_HAVE_ENDED; const typedForTurn = sentByCommand?.prompt === text ? sentByCommand.line : text; sentByCommand = undefined;
       if (operatorTurn) {
@@ -14273,6 +14311,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       if (decision === "session" || decision === "always") {
         void pending.request.onApprovalScope?.(decision);
       }
+      if (decision === "session" && pending.request.origin === undefined && pending.request.kind === "orchestration") orchestrationAllowedThisSession = true;
       // Several new files stood on the card, and the person answered it: no question for the others.
       if (cause === undefined) pending.request.onAnswerForAll?.(decision !== "deny");
       // The answer for the chat on an edit card is kept with its folder by the gate (`onApprovalScope` above); the mode
@@ -15708,6 +15747,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       return getScheduler().list();
     },
     cancelScheduledTask(id: string) {
+      scheduledContinuations.forget(id);
       return getScheduler().cancel(id);
     },
 
@@ -15968,7 +16008,7 @@ import { maskedTexts, type TeamLogPlace } from "./team-log.js"; import { createB
 import { LaneReports, tellPlan } from "./team-lanes.js";
 import { toolOutputSessionDirectory } from "./tool-output-artifacts.js";
 import { asThePerson, AT_A_PROVIDER } from "../places-of-words.js"; import { toolsForCommandsOfChats } from "../commands-of-chats.js"; import { brainWithPlace, createWordsOfChats, forgetEpisodes, goesAlongLine, helpersForModel, pastTurnsWithPlace, placeOfModel, providerName } from "../words-of-chats.js";
-import { dueTasks } from "../scheduler.js"; import { scheduleWaitsNotice } from "../schedule-surface.js";
+import { dueTasks } from "../scheduler.js"; import { createScheduledContinuations, scheduleWaitsNotice } from "../schedule-surface.js";
 import { earlierChats } from "../earlier-chats.js";
 import { chatsWithWords, chatsWithWordsLines } from "../chats-with-words.js";
 import { chatSessionRoute, otherPayer, sameSessionRoute, saveSessionRoute, sessionRouteKept, sessionRouteLost, type ChatSessionRoute, mayOpenAt, saveWhereItIsSaid, sessionRouteStays } from "../session-route.js";
