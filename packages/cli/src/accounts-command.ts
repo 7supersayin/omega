@@ -3,8 +3,8 @@ import { OmegaProviderStore } from "./providers/provider-store.js";
 import { listPooledAccountStatuses } from "./providers/account-pool.js";
 
 export interface AccountsCommandIo {
-  readonly stdout?: { write(chunk: string): unknown };
-  readonly stderr?: { write(chunk: string): unknown };
+  readonly stdout?: { write(chunk: string): boolean };
+  readonly stderr?: { write(chunk: string): boolean };
   readonly env?: NodeJS.ProcessEnv;
   readonly isTty?: boolean;
   readonly store?: OmegaProviderStore;
