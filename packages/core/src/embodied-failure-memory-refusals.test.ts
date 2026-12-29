@@ -40,7 +40,9 @@ describe("failure lessons skip refusals that say nothing about the tool", () => 
 
   it("still records a lesson for a tool whose own error only reads like a sandbox refusal", () => {
     expect(
-      failureMemoryFromToolResult(failed("file_read", "Sandbox path escapes root: said by a server"))?.content,
+      failureMemoryFromToolResult(
+        failed("file_read", "Sandbox path escapes root: said by a server"),
+      )?.content,
     ).toContain("try an alternative");
   });
 

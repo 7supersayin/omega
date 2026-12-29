@@ -9,7 +9,7 @@ import { directoryTrustAutoApprovalGate, recordDirectoryTrustDecision } from "./
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
 import { cp, fixtureSandbox, producerInput, warnsOfHidden, type Producer } from "./approval-sanitize-test-support.js";
 import { ApprovalOverlay } from "./tui/components/ApprovalOverlay.js";
-import { keyAlone, ownPromptTime } from "./tui/prompt-ready.test-helper.js";
+import { keyAlone, ownPromptTime, promptCounts } from "./tui/prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "./tui/theme.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
 import type { TuiApprovalDecision, TuiApprovalRequest } from "./tui/types.js";
@@ -122,7 +122,7 @@ for (const family of families) for (const columns of [120, 40]) {
       `${id}: real preview carries every wide change and warning provenance`).toBe(true);
       const view = mount(request, columns, rows);
       try {
-        await pause();
+        await promptCounts(); await pause();
         const screen = await painted(view.lastFrame() ?? "", columns, rows);
         const allPainted = fixture.glyphs.every((glyph) => glyphCount(screen.text, glyph) === fixture.repeats);
         // The content has a hidden character, so the first yes only opens the whole text.
@@ -142,7 +142,8 @@ for (const family of families) for (const columns of [120, 40]) {
       } finally { view.unmount(); }
       const other = mount(request, columns, rows);
       try {
-        await pause(); arm(); other.stdin.write(cp(13)); await enterCounts();
+        // A large card takes long to draw: time moved on before its prompt counts is lost, and the Enter with it.
+        await promptCounts(); await pause(); arm(); other.stdin.write(cp(13)); await enterCounts();
         // "No" is marked for what holds characters that nobody sees.
         expect.soft(other.decisions, `${id}: the opening Enter is a no, seen or unseen`).toEqual(["deny"]);
       } finally { other.unmount(); }

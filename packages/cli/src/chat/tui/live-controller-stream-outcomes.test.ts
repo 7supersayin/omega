@@ -136,7 +136,10 @@ describe("live chat stream outcomes", () => {
       .filter((label): label is string => typeof label === "string");
     // Waits inside the provider's own retry get a line only for a limit, an overload or a wait of a second or more
     // (transport-retry-hud.ts, pausesOf): these took 1 ms.
-    expect(labels.filter((label) => label.startsWith("↻")), labels.join("\n")).toEqual([]);
+    expect(
+      labels.filter((label) => label.startsWith("↻")),
+      labels.join("\n"),
+    ).toEqual([]);
   }, 45_000);
 
   it("a gateway provider built by its factory is retried by the chat's own layer, and the HUD names each retry", async () => {
@@ -186,7 +189,10 @@ describe("live chat stream outcomes", () => {
       .map((next) => next.statusLabel)
       .filter((label): label is string => typeof label === "string");
     // A 429 is the provider's limit: each wait for it has its line (turn-retry.ts, formatTransportRetryStatus).
-    expect(labels.filter((label) => label.startsWith("↻ The provider asks for a pause")), labels.join("\n")).toHaveLength(2);
+    expect(
+      labels.filter((label) => label.startsWith("↻ The provider asks for a pause")),
+      labels.join("\n"),
+    ).toHaveLength(2);
   }, 45_000);
 
   it("a reply the content filter cut short is shown with a notice", async () => {

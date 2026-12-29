@@ -319,12 +319,15 @@ describe("model history after a turn with no accepted reply", () => {
       });
       const last = provider.requests.at(-1)!;
       const sent = turnRows(
-        conversationRows({ ...last, messages: last.messages.filter((message) => (message.toolCalls?.length ?? 0) === 0) }).filter(
-          (row) => !row.startsWith("system: [MEMORY CONTEXT"),
-        ),
+        conversationRows({
+          ...last,
+          messages: last.messages.filter((message) => (message.toolCalls?.length ?? 0) === 0),
+        }).filter((row) => !row.startsWith("system: [MEMORY CONTEXT")),
         request,
       );
-      const sentCalls = last.messages.flatMap((message) => message.toolCalls ?? []).map((call) => call.name);
+      const sentCalls = last.messages
+        .flatMap((message) => message.toolCalls ?? [])
+        .map((call) => call.name);
       const record = (await savedRows()).at(-1)!;
       if (disposition === "cut off") {
         expect(sentCalls).toContain("file_read");

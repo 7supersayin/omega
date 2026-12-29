@@ -3,5 +3,17 @@
  * can check a verb without loading the `/skills` surface (skills-surface.ts) at chat start.
  */
 export const SKILLS_LIFECYCLE_SUBCOMMANDS: ReadonlySet<string> = new Set([
-  "list", "sign", "add", "install", "activate", "on", "deactivate", "off", "remove", "uninstall", "rollback", "undo", "verify"
+  "list",
+  "sign",
+  "add",
+  "install",
+  "activate",
+  "on",
+  "deactivate",
+  "off",
+  "remove",
+  "uninstall",
+  "rollback",
+  "undo",
+  "verify",
 ]);

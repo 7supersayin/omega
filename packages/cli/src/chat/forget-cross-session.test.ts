@@ -77,7 +77,9 @@ describe("/forget in a later session", () => {
     // The recalled copy and the exact words of another chat of this project go; an assistant's own paraphrase stays,
     // as in any other chat (forget-past-turns.test.ts). Another project's copy is never this project's.
     const left = (await store.list()).filter((record) => record.content.includes("tractor"));
-    expect(left.map((record) => `${record.workspaceId}/${record.agentId}: ${record.content}`).sort()).toEqual([
+    expect(
+      left.map((record) => `${record.workspaceId}/${record.agentId}: ${record.content}`).sort(),
+    ).toEqual([
       "proj-other/chat: I drive a green tractor",
       "proj-x/chat: You drive a green tractor.",
     ]);

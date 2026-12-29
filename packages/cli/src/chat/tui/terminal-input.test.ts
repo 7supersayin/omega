@@ -175,10 +175,10 @@ describe("submit disambiguation — Enter behaves the same typed or coalesced", 
     ]);
   });
 
-  it("text glued to a line feed (⌃J) is text THEN a newline, never a submit", () => {
+  it("text glued to a newline is text THEN submit (the composer reads it as ⌃J into a draft being written)", () => {
     expect(drive(["ship it\n"])).toEqual([
       { kind: "text", text: "ship it" },
-      { kind: "newline" }
+      { kind: "submit" }
     ]);
   });
 

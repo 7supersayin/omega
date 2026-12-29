@@ -492,8 +492,7 @@ describe("(v) an invalid --user is refused at launch", () => {
 });
 
 // BASE (8c31dd53) literals: what the chat built with no user flag. A line or TUI turn's run input also carries
-// memoryText (the text the turn recalls and stores, added after BASE); the saved session's input has none. A TUI
-// session with no background task no longer writes empty backgroundArtifacts/backgroundTasks lists.
+// memoryText (the text the turn recalls and stores, added after BASE); the saved session's input has none.
 const BASE = {
   policyOff: '{"enabled":true,"scopes":["session","workspace"],"topK":8,"writeUserMessages":true,"writeAssistantMessages":true,"tags":["conversation"]}',
   policyFixed50: '{"enabled":true,"scopes":["session","workspace"],"topK":10,"contextBudget":2048,"retrieval":{"replyPromotion":true,"replyPromotionRadius":1,"selectionRerank":"deterministic-v1","selectionRerankPool":50,"answerTimeSelection":false},"writeUserMessages":true,"writeAssistantMessages":true,"tags":["conversation"]}',
@@ -513,7 +512,7 @@ const BASE = {
   tuiSessionInput: '{"input":"","sessionId":"base-tui","workspaceId":"acme"}',
   tuiPreSearch: '{"text":"hello there","scopes":["workspace"],"workspaceId":"acme"}',
   tuiRuntimeRecallPrefix: '{"text":"hello there","scopes":["session","workspace"],"workspaceId":"acme","agentId":"omega-chat","sessionId":"base-tui","retrieval":',
-  tuiSessionKeys: "chatSessionId,chatSessionProtocol,executionCompositionAttestation,executionCompositionObservationHistory,projectId,transcript,workflowReceipt"
+  tuiSessionKeys: "backgroundArtifacts,backgroundTasks,chatSessionId,chatSessionProtocol,executionCompositionAttestation,executionCompositionObservationHistory,projectId,transcript,workflowReceipt"
 } as const;
 
 describe("(vi) without --user the chat builds what BASE built (byte-compare)", () => {
@@ -572,7 +571,7 @@ describe("(vi) without --user the chat builds what BASE built (byte-compare)", (
     expect(run.queries.filter((query) => query.startsWith(BASE.tuiRuntimeRecallPrefix))).toHaveLength(1);
     expect(run.queries.join("\n")).not.toContain("ownerId");
     const sessions = await stores.sessionStore.list();
-    // Read after the controller shut down, so its shutdown writes are in.
+    // Read after the controller shut down (it saves its background state on shutdown).
     expect(sessions.map((record) => Object.keys(record.metadata ?? {}).sort().join(","))).toEqual([BASE.tuiSessionKeys]);
     expect(sessions.map((record) => JSON.stringify(record.input))).toEqual([BASE.tuiSessionInput]);
   }, 60_000);

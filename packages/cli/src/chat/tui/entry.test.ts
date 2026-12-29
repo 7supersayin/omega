@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { saveGatewayAuth } from "../../gateway-auth-store.js";
-import { GATEWAY_DEFAULT_MODEL } from "../gateway-billed-cost.js";
+import { GATEWAY_DEFAULT_MODEL, GATEWAY_FALLBACK_MODEL } from "../gateway-billed-cost.js";
 import {
   createManagedTuiClientForHealthyEndpoint,
   createTerminalBenchReleaseLifecycleObserver,
@@ -233,7 +233,8 @@ describe("resolveFirstFrameModel", () => {
 
   it("the one-key gateway shows its default and strips the futureagi: prefix", () => {
     withHome((home) => {
-      expect(resolveFirstFrameModel(["--backend", "gateway"], { OMEGA_HOME: home, AGENTCC_API_KEY: oneKey() })).toBe("openai/gpt-5-mini");
+      // The one-key address is the vendor's own, so the chat starts on the small default (resolveGatewayDefault).
+      expect(resolveFirstFrameModel(["--backend", "gateway"], { OMEGA_HOME: home, AGENTCC_API_KEY: oneKey() })).toBe(GATEWAY_FALLBACK_MODEL);
       expect(resolveFirstFrameModel(["--model", "futureagi:anthropic/claude-x"], { OMEGA_HOME: home, AGENTCC_API_KEY: oneKey() })).toBe("anthropic/claude-x");
     });
   });

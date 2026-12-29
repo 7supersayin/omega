@@ -29,7 +29,7 @@
  * what the user meant:
  *
  *   - inside a bracketed paste          → newlines are content, never a submit
- *   - single line + one trailing CR     → the text, then a submit (a trailing LF is ⌃J: newlines)
+ *   - single line + one trailing break  → the text, then a submit (more LFs are ⌃J: newlines)
  *   - interior line breaks              → an unbracketed multi-line paste, never a submit
  *
  * Everything that is not text, a paste, or a submit is emitted as `raw` and handled by the existing
@@ -237,7 +237,7 @@ function decodePlainRun(run: string, nextToMarker: boolean): readonly TerminalIn
   if (isComposerNewlineSequence(run) || isComposerNewlineSequence(normalizeNewlines(run))) {
     return [{ kind: "newline" }];
   }
-  // Text then only line feeds is ⌃J typed fast: one newline per LF. Enter sends CR, never LF.
+  // ⌃J typed fast: one newline per LF. One line and one LF stays a line and its submit; the composer owns that case.
   const typedNewlines = lineFeedBurst(run); if (typedNewlines !== undefined) { return typedNewlines; }
   const normalized = normalizeNewlines(run);
   if (!normalized.includes("\n")) {
@@ -770,10 +770,13 @@ export function isKittyKeyReleaseSequence(chunk: string): boolean {
 
 const LINE_FEED_BURST = /^([^\r\n]*)(\n+)$/;
 
-/** A run of text followed only by LFs (no CR): the text, then one newline per LF. */
+/**
+ * A run of text followed only by LFs (no CR): the text, then one newline per LF. Not a whole line and one LF:
+ * a program drives the chat like that, and the composer reads it as ⌃J only into a draft being written.
+ */
 function lineFeedBurst(run: string): readonly TerminalInputEvent[] | undefined {
   const match = regExpExec(LINE_FEED_BURST, run);
-  if (match === null) {
+  if (match === null || (match[1]!.length > 0 && match[2]!.length === 1)) {
     return undefined;
   }
   const newlines = Array.from({ length: match[2]!.length }, (): TerminalInputEvent => ({ kind: "newline" }));
