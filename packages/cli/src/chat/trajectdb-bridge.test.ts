@@ -710,6 +710,37 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
     expect(calls).toEqual([record.id, record.id]);
   });
 
+  it("keeps a pending turn when a healthy replay attempt fails", async () => {
+    const home = makeTempDir("omega-tdb-replay-failed-home-");
+    const ws = makeTempDir("omega-tdb-replay-failed-ws-");
+    const storePath = path.join(home, "trajectories.jsonl");
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") };
+    let healthy = false;
+    let failIngest = true;
+    const calls: string[] = [];
+    const transport: TrajectDbRemoteTransport = {
+      health: async () => healthy,
+      ingest: async (_url, record) => {
+        calls.push(record.id);
+        if (failIngest) throw new Error("temporary ingest failure");
+      },
+      searchHybrid: async () => []
+    };
+    const first = createTrajectDbBridge({ workspaceRoot: ws, env, storePath, url: "http://replay-failure.test", autoDetect: false, transport });
+    const record = await first.recordTurn(turn(ws, "keep this pending through a failed replay"));
+    expect(calls).toEqual([record.id]);
+
+    healthy = true;
+    failIngest = true;
+    const second = createTrajectDbBridge({ workspaceRoot: ws, env, storePath, url: "http://replay-failure.test", autoDetect: false, transport });
+    expect(await second.warmupAutoDetect()).toBe(true);
+    expect(calls).toEqual([record.id, record.id]);
+
+    failIngest = false;
+    expect((await second.probeAndConnect("http://replay-failure.test")).connected).toBe(true);
+    expect(calls).toEqual([record.id, record.id, record.id]);
+  });
+
   it("does not replay a turn erased while the server was offline", async () => {
     const home = makeTempDir("omega-tdb-replay-erased-home-");
     const ws = makeTempDir("omega-tdb-replay-erased-ws-");

@@ -894,16 +894,34 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       lastProbeError = undefined;
       remoteRetryAt = undefined;
       if (!replayedTo.has(normalized)) {
-        replayedTo.add(normalized); const waiting = [...pendingRemote].flatMap(([id, to]) => (to === serverDigest(normalized) ? [id] : [])); // of this server alone
-        const held = waiting.length === 0 ? undefined : new Map([legacyDefaultStorePath, storePath].flatMap(readLocalTrajectories).map((record) => [record.id, record]));
+        // Marked before the first send, so that two probes at once send nothing twice; a failed send takes the mark back below.
+        replayedTo.add(normalized);
+        let replayFailed = false;
+        const server = serverDigest(normalized);
+        const waiting = [...pendingRemote].flatMap(([id, to]) => (to === server ? [id] : [])); // of this server alone
+        const isHere = recordsOfFolder(options.workspaceRoot, env);
+        const held = waiting.length === 0 ? undefined : new Map(
+          [legacyDefaultStorePath, storePath]
+            .flatMap(readLocalTrajectories)
+            .filter((record) => ownField(record, "userId") === scopedUserId && isHere(record))
+            .map((record) => [record.id, record])
+        );
         for (const id of waiting) {
-          const record = held?.get(id); // an erased turn is not there any more
-          if (record === undefined || erasedForRemote(id)) { await finishPending(id); continue; }
+          const record = held?.get(id);
+          // An explicitly erased turn is complete. A missing or differently scoped record stays queued:
+          // the local reader is bounded, and another --user process may own this pending ID.
+          if (erasedForRemote(id)) { await finishPending(id); continue; }
+          if (record === undefined) continue;
           try {
             sentTo.add(normalized); await transport.ingest(normalized, record, apiKey, { timeoutMs: TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS, maxRetries: 0 });
             await finishPending(record.id);
-          } catch { await finishPending(record.id); }
+          } catch {
+            // Keep the ID queued: a healthy probe does not guarantee that this ingest succeeded.
+            // A later probe or process restart must be able to retry the turn.
+            replayFailed = true;
+          }
         }
+        if (replayFailed) replayedTo.delete(normalized);
       }
       let persisted = false;
       if ((opts?.persist ?? options.persistConfig) === true && targetUrl !== undefined) {
