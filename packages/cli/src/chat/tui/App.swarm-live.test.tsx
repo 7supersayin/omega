@@ -170,7 +170,9 @@ describe("/swarm", () => {
     const frame = chat.frame();
     expect(frame.indexOf("/swarm list")).toBeLessThan(frame.indexOf("swarm-1 "));
     await chat.type("/swar", false);
-    await vi.waitFor(() => expect(chat.frame()).toContain("Speak to a swarm that works"));
+    await vi.waitFor(() =>
+      expect(chat.frame()).toContain("Speak to a running swarm, or make it larger"),
+    );
   });
 
   it("new is a message to Omega when it is free, and starts at once while it writes", async () => {

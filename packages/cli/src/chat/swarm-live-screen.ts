@@ -7,8 +7,8 @@
 export const SWARM_COMMAND = {
   name: "/swarm",
   summary: "speak to the swarms that work, add agents or start another one",
-  menuText: "speak to a swarm that works, add agents to it, or start another one",
-  usage: "/swarm steer <words> | /swarm add <task> | /swarm new <task> | /swarm list",
+  menuText: "speak to a running swarm, or make it larger",
+  usage: "/swarm | /swarm steer <words> | /swarm add <task> | /swarm new <task>",
   aliases: ["/swarms"],
   acceptsArgs: true,
   category: "workflow",
