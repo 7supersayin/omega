@@ -11,7 +11,7 @@
  * keep running; call again with the runId to resume or adopt them.
  */
 import type { JsonObject, JsonValue, OmegaDurableTaskJournalStore, ToolDefinition } from "@omega/core";
-import { createChildProcessInterpreterHost, tapOrchestrationSandboxReceipt, withOrchestrationSandboxReceipt, type OrchestrationInterpreterHost } from "./orchestration-script-host.js";
+import type { OrchestrationInterpreterHost } from "./orchestration-script-host.js"; import { childProcessInterpreterHostLater } from "./orchestration-script-host-later.js"; import { tapOrchestrationSandboxReceipt, withOrchestrationSandboxReceipt } from "./orchestration-script-sandbox-receipt.js";
 import { ORCHESTRATION_SCRIPT_RUN_ID_PATTERN, captureOrchestrationRoster, newOrchestrationRunId, orchestrationRunLockPath } from "./orchestration-script-journal.js";
 import { orchestrationLaneRunKey, type OrchestrationLaneLauncher, type OrchestrationLaneOptions } from "./orchestration-script-lanes.js";
 import {
@@ -36,7 +36,7 @@ import {
   resolveOrchestrationScriptLimits,
   type OrchestrationScriptLimits
 } from "./orchestration-script-limits.js";
-import { startOrchestrationRun, type OrchestrationRunSnapshot, type StartOrchestrationRunInput } from "./orchestration-script-run.js";
+import type { OrchestrationRunSnapshot, StartOrchestrationRunInput } from "./orchestration-script-run.js";
 import { orchestrationNetworkScanError, scanOrchestrationScript } from "./orchestration-script-scan.js";
 import { ownField, regExpTest } from "../own-fields.js";
 import type { ChatPermissionMode } from "./operator-state.js";
@@ -180,7 +180,7 @@ function reportingLauncher(launcher: OrchestrationLaneLauncher, report: () => vo
 const live = new Set<string>();
 
 function createOrchestrationScriptToolBase(options: CreateOrchestrationScriptToolOptions): ToolDefinition {
-  const host = withOrchestrationPhaseApi((Object.hasOwn(options, "host") ? options.host : undefined) ?? createChildProcessInterpreterHost());
+  const host = withOrchestrationPhaseApi((Object.hasOwn(options, "host") ? options.host : undefined) ?? childProcessInterpreterHostLater());
   const env = options.env ?? process.env;
   const isOffSwitchSet = (): boolean => orchestrationScriptsSwitchedOff(env, process.argv)
     || (env !== process.env && orchestrationScriptsSwitchedOff(process.env, []));
@@ -326,7 +326,7 @@ function createOrchestrationScriptToolBase(options: CreateOrchestrationScriptToo
               } }
             : {})
         };
-        const handle = await startOrchestrationRun(runInput);
+        const handle = await (await import("./orchestration-script-run.js")).startOrchestrationRun(runInput);
         // A fresh in-memory run leaves no file for the approval gate to find on a relaunch.
         if (journalPath === undefined && explicitRunId === undefined && owner !== undefined) {
           const approvedWorkspace = approved === undefined ? undefined : ownField(approved, "workspaceRoot");
@@ -433,7 +433,7 @@ export function createOrchestrationScriptTool(options: CreateOrchestrationScript
   const recorder = options.studioRecorder;
   if (recorder === undefined || recorder === null) return createOrchestrationScriptToolBase(options);
   const calls = new AsyncScope<OrchestrationScriptRecordingCall>();
-  const host = (Object.hasOwn(options, "host") ? options.host : undefined) ?? createChildProcessInterpreterHost();
+  const host = (Object.hasOwn(options, "host") ? options.host : undefined) ?? childProcessInterpreterHostLater();
   const tool = createOrchestrationScriptToolBase({
     ...options,
     host: recordingInterpreterHost(host, () => calls.getStore()),
