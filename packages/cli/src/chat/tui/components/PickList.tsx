@@ -22,7 +22,13 @@ import { airRows, insideFrame, ListFrame, ListNote, ListRow } from "./ListFrame.
 import { wrapWords } from "./approval-card-text.js";
 import { MarkedRow } from "./surface/MarkedRow.js";
 import { modelPickerRowBudget } from "./model-picker-window.js";
-import { deleteLastWord } from "./ApiKeyOverlay.js";
+
+/** Ctrl-W in every field and search of these screens: the last word goes, with the spaces behind it, as in the message box. */
+export function deleteLastWord(text: string): string {
+  let end = text.trimEnd().length;
+  while (end > 0 && text.charAt(end - 1).trim() !== "") end -= 1;
+  return text.slice(0, end);
+}
 
 export interface PickRow {
   readonly id: string;

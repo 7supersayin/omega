@@ -18,7 +18,7 @@ import { wrapWords } from "./approval-card-text.js";
 import { cardWordsWidth } from "./surface/card-words.js";
 import { ChoiceRow } from "./surface/ChoiceRow.js";
 import { QuestionCard } from "./surface/QuestionCard.js";
-import { deleteLastWord } from "./ApiKeyOverlay.js";
+import { deleteLastWord } from "./PickList.js";
 import { HintRow, Row } from "./surface/index.js";
 import { consentShortcutsArmed } from "../consent-gesture.js";
 import { usePromptClock } from "./use-shown-ms.js"; import { nextPressCounts, wasPressedAgain } from "../terminal-input-guard.js";

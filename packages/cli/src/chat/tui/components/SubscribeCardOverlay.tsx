@@ -5,6 +5,7 @@ import type { WithTheme } from "../types.js";
 import { ChoiceScreen } from "./ChoiceScreen.js";
 import { AddressRow } from "./InsufficientCreditsCard.js";
 import { wrapWords } from "./approval-card-text.js";
+import { insideFrame } from "./ListFrame.js";
 
 export interface SubscribeCardOverlayProps extends WithTheme {
   readonly data: SubscribeViewData;
@@ -18,10 +19,13 @@ export interface SubscribeCardOverlayProps extends WithTheme {
 const widthOf = (texts: readonly string[]): number => Math.max(...texts.map((text) => cellWidth(text)));
 const NAMES = widthOf(FUTURE_AGI_PLANS.map(({ name }) => name));
 const PRICES = widthOf(FUTURE_AGI_PLANS.map(({ priceLabel }) => priceLabel));
+/** The fewest cells beside the price that are worth a column of their own. */
+const BESIDE_FROM = 24;
 
 /** `/subscribe`: the plans with their prices, the one in use, and where it is changed. */
 export function SubscribeCardOverlay({ theme, data, columns, onRefresh, onClose, onText }: SubscribeCardOverlayProps) {
   const active = normalizeFutureAgiPlanId(data.activePlan);
+  const room = insideFrame(columns ?? 80);
   const { modelMarkupPct, vcpuPerHourUsd, pausedIdleUsd } = CANONICAL_COMPUTE_PRICING;
   return (
     <ChoiceScreen
@@ -49,12 +53,21 @@ export function SubscribeCardOverlay({ theme, data, columns, onRefresh, onClose,
       <Box flexDirection="column" marginTop={1}>
         {FUTURE_AGI_PLANS.map((plan) => {
           const isYours = data.authenticated && plan.id === active;
-          const width = Math.max(12, (columns ?? 80) - NAMES - PRICES - 6);
-          const summary = `${isYours ? "your plan · " : ""}${plan.includedSummary}`;
+          const includes = `${isYours ? "your plan · " : ""}${plan.includedSummary}`;
+          const label = `${padToCells(plan.name, NAMES)}  ${padToCells(plan.priceLabel, PRICES)}  `;
+          // What it includes stands beside the price, and goes on below itself; without room for that, below the name.
+          const isBeside = room - cellWidth(label) >= BESIDE_FROM;
+          const indent = isBeside ? cellWidth(label) : 2;
+          const rows = wrapWords(includes, room - indent);
           return (
             <Box key={plan.id} flexDirection="column">
-              <Text color={theme.text} bold={isYours}>{`${padToCells(plan.name, NAMES)}  ${padToCells(plan.priceLabel, PRICES)}`}</Text>
-              {wrapWords(summary, width).map((line, index) => <Text key={`${plan.id}-${index}`} color={theme.muted}>{`  ${line}`}</Text>)}
+              <Text color={theme.text} bold={isYours} wrap="truncate-end">
+                {label}
+                {isBeside ? <Text color={theme.muted}>{rows[0]}</Text> : null}
+              </Text>
+              {(isBeside ? rows.slice(1) : rows).map((row) => (
+                <Text key={row} color={theme.muted} bold={isYours}>{`${" ".repeat(indent)}${row}`}</Text>
+              ))}
             </Box>
           );
         })}

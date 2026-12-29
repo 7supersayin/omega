@@ -24,7 +24,8 @@ import { filterChunkText, usePickerInput } from "../picker-input.js";
 import type { WithTheme } from "../types.js";
 import { msSince } from "../typing-pause.js";
 import { NO_KEY_HAS_SPACES, TypedKeyText } from "../typed-key-text.js";
-import { deleteLastWord, secretInputText } from "./ApiKeyOverlay.js";
+import { secretInputText } from "./ApiKeyOverlay.js";
+import { deleteLastWord } from "./PickList.js";
 import { FieldRow, KeyCard, Said, useIsLow } from "./surface/index.js";
 
 /** Pieces of one paste come within this time (ms). */
@@ -258,6 +259,7 @@ export function OwnServiceScreen({
       }
       if (pressed.ctrl && (ch === "w" || ch === "W")) {
         set(deleteLastWord(value));
+        if (now === "key" && liveKey() === "") emptyKey();
         return undefined;
       }
       if (pressed.ctrl || pressed.meta || pressed.tab) return undefined;
