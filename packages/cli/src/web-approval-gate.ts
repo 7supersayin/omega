@@ -38,6 +38,7 @@
  * annotations at all is still never gated and no posture here can refuse it; the sandbox denylist +
  * anti-leak (`web-command.ts` `webSandboxFactory`) remain the layer that governs at execution time.
  */
+import { randomUUID } from "node:crypto";
 import { builtInToolCallName, classifyHardenedCommandRisk, classifyOmegaCommandRisk, terminalExecArgumentsNeedShell, type OmegaCommandRiskLevel, type SandboxCommandInspection, type ToolApprovalDecision, type ToolApprovalRequest } from "@omega/core";
 import { SHELL_LIKE_TOOL_NAMES, SHELL_LINE_ESCALATIONS, extractShellPathCandidates, notOmegasCommandRefusal, outsideAsTheShellReads, outsideWorkspacePathForWorkspace, refuseWithoutShell, terminalCommandEscalation } from "./chat/approval-gate.js";
 import { askedFirstRefusal } from "./chat/asked-first.js"; import { hasHiddenApprovalText } from "./chat/terminal-text-sanitizer.js"; import { refuseTooManyWords } from "./chat/too-many-words.js";
@@ -71,6 +72,48 @@ export function webApprovalPosture(isTrusted: boolean): {
   };
 }
 
+export interface WebApprovalQuestion {
+  readonly id: string;
+  readonly toolName: string;
+  readonly reason: string;
+}
+
+export interface WebApprovalQueue {
+  readonly wait: (request: ToolApprovalRequest, denied: ToolApprovalDecision) => Promise<ToolApprovalDecision>;
+  readonly list: () => readonly WebApprovalQuestion[];
+  readonly answer: (id: string, approved: boolean) => boolean;
+  readonly close: () => void;
+}
+
+export function createWebApprovalQueue(): WebApprovalQueue {
+  const pending = new Map<string, { readonly question: WebApprovalQuestion; readonly resolve: (decision: ToolApprovalDecision) => void }>();
+  const wait = (request: ToolApprovalRequest, denied: ToolApprovalDecision): Promise<ToolApprovalDecision> =>
+    new Promise((resolve) => {
+      const id = randomUUID();
+      pending.set(id, {
+        question: { id, toolName: String(request.toolName), reason: denied.reason ?? "This action needs your approval." },
+        resolve,
+      });
+    });
+  return {
+    wait,
+    list: () => [...pending.values()].map(({ question }) => question),
+    answer(id, approved) {
+      const item = pending.get(id);
+      if (item === undefined) return false;
+      pending.delete(id);
+      item.resolve(approved ? { approved: true, reason: "Approved on the omega web page." } : { approved: false, reason: item.question.reason });
+      return true;
+    },
+    close() {
+      for (const [id, item] of pending) {
+        pending.delete(id);
+        item.resolve({ approved: false, reason: item.question.reason + " The web server stopped." });
+      }
+    },
+  };
+}
+
 export interface WebApprovalGateOptions {
   /**
    * The directory-trust posture of the workspace THIS SERVER serves, read FRESH on every call so a
@@ -91,6 +134,7 @@ export interface WebApprovalGateOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Workspace root served by this web instance, for outside-workspace path/symlink escalation parity with chat. */
   readonly workspaceRoot?: string;
+  readonly approvalQueue?: WebApprovalQueue;
 }
 
 /** What a reduced directory refuses, and where the action can still run. */
@@ -109,7 +153,7 @@ export function webReducedTrustRefusal(toolName: string): string {
 export function createWebApprovalHandler(
   options: WebApprovalGateOptions
 ): (request: ToolApprovalRequest) => Promise<ToolApprovalDecision> {
-  return async function webApproveTool(request: ToolApprovalRequest): Promise<ToolApprovalDecision> {
+  const webApproveTool = async (request: ToolApprovalRequest): Promise<ToolApprovalDecision> => {
     const builtIn = builtInToolCallName(request) ?? ""; // Omega's own tool, by identity, never a name alone
     // A reduced directory withholds this surface's auto-approvals. Local reads are untouched — the same
     // half of the posture the terminal leaves alone — and a read that reaches the network asks, which
@@ -208,6 +252,11 @@ export function createWebApprovalHandler(
     }
     // Moderate/high/critical in a non-interactive web session → fail-closed deny.
     return { approved: false, reason: `Denied: ${level}-risk command requires interactive approval (web is non-interactive).` };
+  };
+  return async (request) => {
+    const denied = await webApproveTool(request);
+    if (denied.approved || options.approvalQueue === undefined || !/\bnon-interactive\b/u.test(denied.reason ?? "")) return denied;
+    return options.approvalQueue.wait(request, denied);
   };
 }
 
