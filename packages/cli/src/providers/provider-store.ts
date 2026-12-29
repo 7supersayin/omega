@@ -212,7 +212,9 @@ export class OmegaProviderStore {
           status: input.status ?? "active",
           ...(input.binding !== undefined ? { binding: input.binding } : {}),
           ...(input.meta !== undefined ? { meta: input.meta } : {}),
-          ...(input.status === undefined || input.status === "active" ? { deadReason: undefined, lastErrorCode: undefined, lastErrorReason: undefined } : {})
+          ...(input.status === undefined || input.status === "active"
+            ? { deadReason: undefined, lastErrorCode: undefined, lastErrorReason: undefined, cooldownUntil: undefined, quotaExhaustedUntil: undefined }
+            : {})
         };
         const cleaned = withoutUndefined(refreshed);
         await this.writeNative({ ...current, accounts: current.accounts.map((a) => a.id === existing.id ? cleaned : a), secrets: { ...current.secrets, [existing.id]: materialToDisk(input.material) } });
