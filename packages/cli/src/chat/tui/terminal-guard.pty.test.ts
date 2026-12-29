@@ -73,9 +73,38 @@ describe.skipIf(!hasPython || process.platform === "win32")("terminal guard", ()
     const seen = run(
       `guard.pictures(${JSON.stringify("\u001b_Gi=1\u001b\\")}); guard.pictures(""); process.kill(process.pid, 'SIGKILL')`,
     );
-    expect(seen.slice(seen.indexOf("ON\n") + 3)).toMatch(/^\u001b\[\?1000l/u);
+    expect(seen.slice(seen.indexOf("ON\n") + 3).replace(/^Killed\n/u, "")).toMatch(/^\u001b\[\?1000l/u);
   }, 40_000);
   it("a chat that ends in order writes nothing twice", () => {
     expect(run("guard.end(); setTimeout(() => process.exit(0), 100)")).toBe("ON\n");
   }, 40_000);
+});
+
+/** Kill immediately after alternate-screen/raw-mode entry and inspect the same PTY slave. */
+async function runRawKill(delayMs: number): Promise<{ canonical: boolean; echo: boolean }> {
+  const root = mkdtempSync(path.join(os.tmpdir(), "omega-guard-raw-"));
+  roots.push(root);
+  const program = path.join(root, "raw-kill.ts"), script = path.join(root, "raw-kill.py");
+  writeFileSync(program, `import { guardTerminal } from ${JSON.stringify(path.resolve(import.meta.dirname, "terminal-guard.ts"))};
+const guard = guardTerminal("\u001b[?1049l");
+await new Promise((resolve) => setTimeout(resolve, 100));
+process.stdout.write("\u001b[?1049h");
+process.stdin.setRawMode(true);
+setTimeout(() => process.kill(process.pid, "SIGKILL"), ${delayMs});`);
+  writeFileSync(script, `import fcntl, os, pty, sys, termios, time\nmaster, slave = pty.openpty()\nos.chdir("/home/nikhil_futureagi_com/p0-gap-4-fast-paint")\npid = os.fork()\nif pid == 0:\n    os.setsid()\n    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)\n    os.dup2(slave, 0); os.dup2(slave, 1); os.dup2(slave, 2)\n    os.close(master); os.close(slave)\n    os.execv(${JSON.stringify(process.execPath)}, [${JSON.stringify(process.execPath)}, "--import", "tsx", sys.argv[1]])\nos.waitpid(pid, 0)\ntime.sleep(0.15)\nattrs = termios.tcgetattr(slave)\nprint("1" if attrs[3] & termios.ICANON else "0", "1" if attrs[3] & termios.ECHO else "0")\nos.close(master); os.close(slave)\n`);
+  const result = await new Promise<string>((resolve, reject) => {
+    try { resolve(execFileSync("python3", [script, program], { encoding: "utf8", timeout: 30_000 })); } catch (error) { reject(error); }
+  });
+  const [canonical, echo] = result.trim().split(/\s+/u);
+  return { canonical: canonical === "1", echo: echo === "1" };
+}
+
+describe.skipIf(!hasPython || process.platform === "win32")("early raw-mode crash guard", () => {
+  it.each([1, 5, 10, 25, 50])(
+    "restores canonical input and echo after SIGKILL at %ims",
+    async (delayMs) => {
+      expect(await runRawKill(delayMs)).toEqual({ canonical: true, echo: true });
+    },
+    40_000,
+  );
 });

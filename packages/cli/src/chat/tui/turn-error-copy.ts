@@ -254,6 +254,13 @@ export function formatTuiStartupException(error: unknown): string {
       "Fix: free some disk space, then start omega again.",
     );
   }
+  if (isStartupMissingModuleError(error, cause)) {
+    return [
+      `Startup failed: omega could not load required file ${startupMissingModuleBasename(cause)}.`,
+      "Fix: run `omega update` to replace the installed files, or reinstall omega, then start again.",
+      `[${TUI_STARTUP_EXCEPTION_CODE}]`,
+    ].join("\n");
+  }
   if (isStartupMissingPathError(cause)) {
     return line(
       "Startup failed: a file or folder this session needs is missing.",
@@ -312,6 +319,17 @@ function isStartupPermissionError(message: string): boolean {
 
 function isStartupDiskFullError(message: string): boolean {
   return /\bENOSPC\b/u.test(message) || /no space left on device/iu.test(message);
+}
+
+function isStartupMissingModuleError(error: unknown, message: string): boolean {
+  const code = typeof error === "object" && error !== null && "code" in error ? (error as { readonly code?: unknown }).code : undefined;
+  return code === "ERR_MODULE_NOT_FOUND" || /\bERR_MODULE_NOT_FOUND\b/u.test(message) || /Cannot find (?:module|package)/iu.test(message);
+}
+
+function startupMissingModuleBasename(message: string): string {
+  const token = /Cannot find (?:module|package)\s+['"]?([^'"\s]+)/iu.exec(message)?.[1];
+  const basename = token?.split(/[\\/]/u).at(-1)?.split(/[?#]/u)[0];
+  return basename !== undefined && /^[A-Za-z0-9._-]{1,128}$/u.test(basename) ? basename : "required chunk";
 }
 
 function isStartupMissingPathError(message: string): boolean {

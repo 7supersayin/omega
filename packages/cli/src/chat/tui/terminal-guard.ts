@@ -5,6 +5,8 @@
  * switches everything back and writes what the chat had last kept for the shell. Not on Windows, which has no `sh`.
  */
 import type { Writable } from "node:stream";
+import { spawnSync as nodeSpawnSync } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { ON_WINDOWS, spawn } from "../../own-programs.js";
 import { MARKING_DISABLE } from "./mouse.js";
 import { KEYBOARD_ENHANCE_DISABLE } from "./terminal-input.js";
@@ -23,7 +25,7 @@ const PICTURES = "\\p";
  * `$1`: what switches the terminal back. Lines on stdin: words for `printf %b`, what gives pictures back (first, on the screen where they stand), or
  * `done`. It outlives a hang-up. All of it is one print: the shell says "Killed" at the same moment, and that would stand in the middle.
  */
-const SCRIPT = `trap '' HUP INT QUIT TERM; words=; pictures=; while IFS= read -r line; do case "$line" in '${DONE}') exit 0;; '${PICTURES}'*) pictures="\${line#??}";; *) words=$line;; esac; done; printf '%b%b%b' "$pictures" "$1" "$words" > /dev/tty`;
+const SCRIPT = `trap '' HUP INT QUIT TERM; saved=$2; [ -n "$saved" ] || saved=$(stty -g < /dev/tty 2>/dev/null || true); restore_tty() { if [ -n "$saved" ] && stty "$saved" < /dev/tty 2>/dev/null; then :; else stty sane < /dev/tty 2>/dev/null || true; fi; }; words=; pictures=; while IFS= read -r line; do case "$line" in '${DONE}') restore_tty; exit 0;; '${PICTURES}'*) pictures="\${line#??}";; *) words=$line;; esac; done; restore_tty; printf '%b%b%b' "$pictures" "$1" "$words" > /dev/tty`;
 
 /** Text for `printf %b`: one line, and nothing in it is an order to the shell. */
 function printfText(text: string): string {
@@ -47,12 +49,30 @@ export interface TerminalGuard {
 
 const NONE: TerminalGuard = { keep() {}, pictures() {}, end() {} };
 
-export function guardTerminal(restore: string, start: typeof spawn = spawn): TerminalGuard {
+/** Snapshot the controlling terminal before Ink can enable raw mode. */
+function terminalSettings(): string | undefined {
+  if (ON_WINDOWS) return undefined;
+  let tty: number | undefined;
+  try {
+    tty = openSync("/dev/tty", "r");
+    const result = nodeSpawnSync("stty", ["-g"], { stdio: [tty, "pipe", "ignore"], encoding: "utf8" });
+    const saved = typeof result.stdout === "string" ? result.stdout.trim() : "";
+    return /^[0-9a-f:]+$/iu.test(saved) ? saved : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (tty !== undefined) {
+      try { closeSync(tty); } catch { /* terminal may already be gone */ }
+    }
+  }
+}
+
+export function guardTerminal(restore: string, start: typeof spawn = spawn, saved = terminalSettings()): TerminalGuard {
   if (ON_WINDOWS) return NONE;
   let pipe: Writable | undefined;
   try {
     // Without Omega's name: whoever ends everything of that name (`pkill -9 -f omega`) needs the guard most.
-    const child = start("sh", ["-c", SCRIPT, "terminal-guard", printfText(restore)], {
+    const child = start("sh", ["-c", SCRIPT, "terminal-guard", printfText(restore), saved ?? ""], {
       stdio: ["pipe", "ignore", "ignore"],
       env: { PATH: process.env.PATH ?? "" },
     });
@@ -93,6 +113,7 @@ export function guardTerminal(restore: string, start: typeof spawn = spawn): Ter
 }
 
 let current: TerminalGuard = NONE;
+let savedForScreen: string | undefined;
 
 /** The guard of this chat, for the App. */
 export function terminalGuard(): TerminalGuard {
@@ -100,15 +121,19 @@ export function terminalGuard(): TerminalGuard {
 }
 
 export function setTerminalGuard(guard: TerminalGuard = NONE): void {
-  current.end();
+  const previous = current;
   current = guard;
   guarded = undefined;
+  if (guard === NONE) savedForScreen = undefined;
+  // Install the replacement before ending the old pipe: a crash during handoff still has a guard.
+  previous.end();
 }
 
 let guarded: string | undefined;
 /** Guards the screen that is up, from its first picture on. Each guard is a program of its own, so there is a new one only for another way back. */
 export function guardScreen(restore: string): void {
   if (restore === guarded) return;
-  setTerminalGuard(guardTerminal(restore));
+  savedForScreen ??= terminalSettings();
+  setTerminalGuard(guardTerminal(restore, spawn, savedForScreen));
   guarded = restore;
 }

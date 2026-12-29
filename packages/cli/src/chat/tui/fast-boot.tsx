@@ -52,6 +52,16 @@ export async function startupFailureText(
       typeof error === "object" && error !== null && Object.hasOwn(error, "code")
         ? (error as { readonly code?: unknown }).code
         : undefined;
+    const message = error instanceof Error ? error.message : String(error);
+    if (code === "ERR_MODULE_NOT_FOUND" || /Cannot find (?:module|package)/iu.test(message)) {
+      const token = /Cannot find (?:module|package)\s+['"]?([^'"\s]+)/iu.exec(message)?.[1]?.split(/[\\/]/u).at(-1)?.split(/[?#]/u)[0];
+      const name = token !== undefined && /^[A-Za-z0-9._-]{1,128}$/u.test(token) ? token : "required chunk";
+      return [
+        `Startup failed: omega could not load required file ${name}.`,
+        "Fix: run `omega update` to replace the installed files, or reinstall omega, then start again.",
+        "[TUI-STARTUP-002]",
+      ].join("\n");
+    }
     return [
       "Startup failed: omega could not load its own files.",
       "Fix: start omega again; if it repeats, reinstall omega.",
@@ -877,9 +887,11 @@ export async function tryRunFastChatTui(
   const asked = checked === undefined ? await folderQuestion(seed, env) : undefined;
   const out = process.stdout;
   const altScreen = seed.fullscreen && out.isTTY === true;
+  // The guard must own the terminal before either alternate-screen or raw-mode entry.
+  // guardScreen is idempotent, so App can hand it the final background restoration later.
+  if (out.isTTY === true) guardFirstScreen();
   if (altScreen) {
     out.write(`${enterScreen()}\x1b[H`);
-    guardFirstScreen();
   }
 
   stopStartupProgress();
@@ -1031,6 +1043,7 @@ export async function tryRunFastChatTui(
     { exitOnCtrlC: false },
   );
   unmountInstance = unmount;
+  if (out.isTTY === true) guardFirstScreen(); // idempotent handoff after Ink has drawn the first picture
   // This start never passes through cli-main, which reports an uncaught error for every other command. The sender
   // comes with the chat's own code, which needs it anyway, as soon as the core is there (load-app.ts): on its own it would bring the core
   // in one piece, and no letter that is typed meanwhile would be shown until it is there.
