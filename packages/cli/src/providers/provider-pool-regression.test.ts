@@ -164,4 +164,130 @@ describe("multi-account pool regressions", () => {
     expect(isCredentialRateLimit({ status: 429, message: "too many requests" })).toBe(true);
     expect(availableQuotaAccounts([{ ...first, quotaExhaustedUntil: Date.now() + 60_000 }, second])).toEqual([second]);
   });
+  it("orders only healthy candidates for every strategy without mutating the pool", () => {
+    const account = (id: string, requestCount: number, createdAt: string, patch: Record<string, unknown> = {}) => ({
+      id,
+      providerId: "openai",
+      label: id,
+      authMethod: "api-key",
+      scope: "local",
+      createdAt,
+      status: "active",
+      requestCount,
+      provenance: "providers-v2",
+      ...patch,
+    }) as never;
+    const primary = account("primary", 4, "2026-01-01T00:00:00.000Z");
+    const leastUsed = account("least-used", 1, "2026-01-02T00:00:00.000Z");
+    const cooldown = account("cooldown", 0, "2026-01-03T00:00:00.000Z", { cooldownUntil: 2_000 });
+    const revoked = account("revoked", 0, "2026-01-04T00:00:00.000Z", { status: "revoked" });
+    const pool = [primary, leastUsed, cooldown, revoked];
+    const now = 1_000;
+    expect(selectPooledAccounts(pool, "fill_first", now).map((entry) => entry.id)).toEqual(["primary", "least-used"]);
+    expect(selectPooledAccounts(pool, "least_used", now).map((entry) => entry.id)).toEqual(["least-used", "primary"]);
+    expect(selectPooledAccounts(pool, "round_robin", now, 1).map((entry) => entry.id)).toEqual(["least-used", "primary"]);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      expect(selectPooledAccounts(pool, "random", now).map((entry) => entry.id)).toEqual(["least-used", "primary"]);
+    } finally {
+      random.mockRestore();
+    }
+    expect(pool.map((entry) => entry.id)).toEqual(["primary", "least-used", "cooldown", "revoked"]);
+  });
+
+  it("persists provider-specific strategies and falls back to the default after reopening", async () => {
+    const { store, dir } = await fixture();
+    try {
+      await store.setStrategy(undefined, "round_robin");
+      await store.setStrategy("anthropic", "least_used");
+      expect(await store.getStrategy("anthropic")).toBe("least_used");
+      expect(await store.getStrategy("openai")).toBe("round_robin");
+      const reopened = new OmegaProviderStore({ dir, env: {} });
+      expect(await reopened.getStrategy("anthropic")).toBe("least_used");
+      expect(await reopened.getStrategy("openai")).toBe("round_robin");
+      expect((await reopened.list()).strategies).toEqual({ default: "round_robin", anthropic: "least_used" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("scopes API-key deduplication by provider and allocates a new id for a different key", async () => {
+    const { store, dir } = await fixture();
+    try {
+      const openrouter = await store.addAccount({
+        providerId: "openrouter", label: "shared", authMethod: "api-key",
+        material: { kind: "api-key", secret: new RedactedSecret("sk-cross-provider", "test") },
+        idSeed: "shared",
+      });
+      const sameOpenrouter = await store.addAccount({
+        providerId: "openrouter", label: "renamed", authMethod: "api-key",
+        material: { kind: "api-key", secret: new RedactedSecret("sk-cross-provider", "test") },
+        idSeed: "different-seed",
+      });
+      const openai = await store.addAccount({
+        providerId: "openai", label: "same material", authMethod: "api-key",
+        material: { kind: "api-key", secret: new RedactedSecret("sk-cross-provider", "test") },
+        idSeed: "shared",
+      });
+      const different = await store.addAccount({
+        providerId: "openrouter", label: "different", authMethod: "api-key",
+        material: { kind: "api-key", secret: new RedactedSecret("sk-different", "test") },
+        idSeed: "shared",
+      });
+      expect(sameOpenrouter.id).toBe(openrouter.id);
+      expect(sameOpenrouter.label).toBe("renamed");
+      expect(openai.id).not.toBe(openrouter.id);
+      expect(different.id).not.toBe(openrouter.id);
+      expect((await store.accountsFor("openrouter")).map((entry) => entry.id)).toHaveLength(2);
+      expect((await store.accountsFor("openai")).map((entry) => entry.id)).toEqual([openai.id]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refreshes an OAuth principal in place and clears terminal health state", async () => {
+    const { store, dir } = await fixture();
+    try {
+      const first = await store.addAccount({
+        providerId: "anthropic", label: "old", authMethod: "oauth",
+        binding: { kind: "chatgpt-account", id: "principal-refresh" },
+        material: {
+          kind: "oauth",
+          access: new RedactedSecret("access-old", "test"),
+          refresh: new RedactedSecret("refresh-old", "test"),
+        },
+      });
+      await store.markRateLimited(first.id, Date.now() + 60_000, "temporary");
+      await store.markRevoked(first.id, "invalid_grant");
+      const refreshed = await store.addAccount({
+        providerId: "anthropic", label: "new", authMethod: "oauth",
+        binding: { kind: "chatgpt-account", id: "principal-refresh" },
+        material: {
+          kind: "oauth",
+          access: new RedactedSecret("access-new", "test"),
+          refresh: new RedactedSecret("refresh-new", "test"),
+        },
+      });
+      expect(refreshed.id).toBe(first.id);
+      expect(refreshed).toMatchObject({ label: "new", status: "active" });
+      expect(refreshed).not.toHaveProperty("cooldownUntil");
+      expect(refreshed).not.toHaveProperty("deadReason");
+      expect(refreshed).not.toHaveProperty("lastErrorCode");
+      expect((await store.accountsFor("anthropic"))).toHaveLength(1);
+      expect((await store.resolveSecret(first.id) as { kind: "oauth"; access: RedactedSecret }).access.reveal()).toBe("access-new");
+      const otherProvider = await store.addAccount({
+        providerId: "openai", label: "same principal", authMethod: "oauth",
+        binding: { kind: "chatgpt-account", id: "principal-refresh" },
+        material: {
+          kind: "oauth",
+          access: new RedactedSecret("openai-access", "test"),
+          refresh: new RedactedSecret("openai-refresh", "test"),
+        },
+      });
+      expect(otherProvider.id).not.toBe(first.id);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
 });
