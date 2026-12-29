@@ -7,7 +7,7 @@
       "packages/cli/src/chat/omega-runtime.ts:863-876": [{ "text": "};", "sha": "af4adb953feb" }],
       "packages/cli/src/connect/backend.ts:377": [{ "text": "): Response {", "sha": "e6dcb01ff5a3" }],
       "packages/cli/src/web-agent-spec.ts:31-35": [{ "text": "export function webAgentFromSpec(base: OmegaAgent, spec: AgentSpec, model: string, toolkitNames: readonly string[]): OmegaAgent {", "sha": "8bc992dd2eea" }],
-      "packages/cli/src/web-approval-gate.ts:127-151": [{ "text": "const command = commandLineFromArgs(request.arguments), notOmegas = builtIn === \"\"; // a tool that is not Omega's own: never more permissive", "sha": "4442f925a141" }],
+      "packages/cli/src/web-approval-gate.ts:229-253": [{ "text": "const command = commandLineFromArgs(request.arguments), notOmegas = builtIn === \"\"; // a tool that is not Omega's own: never more permissive", "sha": "4442f925a141" }],
       "packages/cli/src/web-command.ts:139-151": [{ "text": "function webAgent(model: string): OmegaAgent {", "sha": "bd3611d32639" }],
       "packages/cli/src/web-command.ts:172-207": [{ "text": "async function resolveWebProvider(", "sha": "2e85d9041b96" }],
       "packages/cli/src/web-command.ts:182-196": [{ "text": "if (backend !== undefined && backend !== \"echo\" && backend !== \"gateway\") {", "sha": "cc565bcb7d3c" }],
@@ -18,10 +18,10 @@
       "packages/cli/src/web-command.ts:253": [{ "text": "const RUN_LOG_CAP = 100;", "sha": "c932e3c9fb2f" }],
       "packages/cli/src/web-command.ts:352-404": [{ "text": "/**", "sha": "58f2072298cc" }],
       "packages/cli/src/web-command.ts:424": [{ "text": "const workspaceRoot = options.workspace ?? process.cwd(); letYesCoverWhatCameLater(\"asks as answered\"); // the page has no question about hooks, and runs none", "sha": "ee32232a3881" }],
-      "packages/cli/src/web-command.ts:520-537": [{ "text": "const requestHandler = (req: import(\"node:http\").IncomingMessage, res: import(\"node:http\").ServerResponse): void => {", "sha": "17255d860266" }],
-      "packages/cli/src/web-command.ts:539-652": [{ "text": "if (req.method === \"GET\" && url.pathname === \"/\") {", "sha": "afb3b5502271" }],
+      "packages/cli/src/web-command.ts:522-539": [{ "text": "const requestHandler = (req: import(\"node:http\").IncomingMessage, res: import(\"node:http\").ServerResponse): void => {", "sha": "17255d860266" }],
+      "packages/cli/src/web-command.ts:542-655": [{ "text": "if (req.method === \"GET\" && url.pathname === \"/\") {", "sha": "afb3b5502271" }],
       "packages/cli/src/web-command.ts:67-94": [{ "text": "/** Paths a web agent's tools must never touch (same anti-leak posture as the terminal chat). */", "sha": "05306fd78355" }],
-      "packages/cli/src/web-command.ts:696": [{ "text": "const sessionId = typeof parsed.sessionId === \"string\" && parsed.sessionId.length > 0 ? parsed.sessionId : \"web\";", "sha": "7bd17e6de018" }],
+      "packages/cli/src/web-command.ts:699": [{ "text": "const sessionId = typeof parsed.sessionId === \"string\" && parsed.sessionId.length > 0 ? parsed.sessionId : \"web\";", "sha": "7bd17e6de018" }],
       "packages/core/src/framework.ts:4366-4433": [{ "text": "* `chat-completions`. Pass `baseUrl`: the default is the placeholder `https://models.example/v1`.", "sha": "f3ad36a3f6e9" }]
     }
   }

@@ -3,9 +3,9 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/integrations/observability/futureagi.md": {
-      "packages/core/src/futureagi-content.ts:123-139": [{ "text": "export function flattenMessages(prefix: string, messages: readonly Message[], content: ContentEncoder): JsonObject {", "sha": "4369612bc4f8" }],
-      "packages/core/src/futureagi-content.ts:166-170": [{ "text": "export function environmentSecretValues(env: Readonly<Record<string, string | undefined>>): string[] {", "sha": "d299cbc040d6" }],
-      "packages/core/src/futureagi-content.ts:40-115": [{ "text": "export class ContentEncoder {", "sha": "313f1b26dbca" }],
+      "packages/core/src/futureagi-content.ts:161-181": [{ "text": "export function flattenMessages(", "sha": "c6ad16dde896" }],
+      "packages/core/src/futureagi-content.ts:218-228": [{ "text": "export function environmentSecretValues(", "sha": "2ad979eada71" }],
+      "packages/core/src/futureagi-content.ts:44-152": [{ "text": "export class ContentEncoder {", "sha": "d00fc24714ed" }],
       "packages/core/src/futureagi-exporter.ts:49-114": [{ "text": "export class FutureAgiTraceExporter {", "sha": "45f866943778" }],
       "packages/core/src/futureagi-spans.ts:114-147": [{ "text": "export function toFutureAgiTraceRequest(", "sha": "07acc6eee5d1" }],
       "packages/core/src/futureagi-spans.ts:210": [{ "text": "}", "sha": "d10b36aa74a5" }],
