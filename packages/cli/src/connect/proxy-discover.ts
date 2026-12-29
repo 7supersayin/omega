@@ -463,9 +463,9 @@ export function noteSignInRoute(providerId: string, find?: () => ProxyWayOut | u
   else waysOut.set(providerId, find);
 }
 
-/** The way out for a failure in the words of a model provider: `Model provider <id> failed: ...`. */
+/** The way out for a failure in the words of a model provider: `Model provider <id> failed: ...`, also with the name of the error before it. */
 export function proxyWayOutOf(failure: string): ProxyWayOut | undefined {
-  const [, id = ""] = /^Model provider (\S{1,200}) failed:/u.exec(failure) ?? [];
+  const [, id = ""] = /^(?:[\w$]{1,60}: )?Model provider (\S{1,200}) failed:/u.exec(failure) ?? [];
   try {
     return waysOut.get(id)?.();
   } catch {

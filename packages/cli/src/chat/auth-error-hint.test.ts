@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  accountFailureLines,
   decorateTurnError,
   isAuthError,
+  proxyNextStep,
   isBareForbidden,
   isEntitlementError,
   isModelUnavailableError,
@@ -22,6 +24,7 @@ import {
   withoutQuotedText
 } from "./auth-error-hint.js";
 import { resolveConnectBackend } from "../connect/backend.js";
+import { formatTuiTurnError } from "./tui/turn-error-copy.js";
 import { RedactedSecret } from "../connect/redacted-secret.js";
 import { OmegaConnectStore } from "../connect/store.js";
 
@@ -561,6 +564,7 @@ describe("a proxy beside a sign-in that is refused or used up", () => {
     mkdirSync(path.join(home, ".codex"), { recursive: true });
     writeFileSync(path.join(home, ".codex", "config.toml"), `model_provider = "own"\n[model_providers.own]\nbase_url = "${PROXY}/v1"\n`);
   };
+  const text = (lines: readonly string[]): string => lines.join("\n");
   /** The failure of a real request with a saved sign-in, in the words of the chat. */
   async function failed(vendor: "anthropic" | "openai", status: number, error: object, from = env()): Promise<string[]> {
     const store = new OmegaConnectStore({ dir: path.join(home, ".omega"), env: from });
@@ -571,7 +575,14 @@ describe("a proxy beside a sign-in that is refused or used up", () => {
     const message = await resolved.provider
       .generate({ agent, messages: [{ role: "user", content: "hi" }], tools: [], modalities: ["text"] })
       .then(() => "", (thrown: Error) => thrown.message);
-    return decorateTurnError(message).split("\n");
+    const lines = decorateTurnError(message).split("\n");
+    // The full-screen chat and a script say the same, by their own ways to this text.
+    const onScreen = formatTuiTurnError(new Error(message)).replace("your plan or key", resolved.model);
+    expect(onScreen.split("\n").slice(0, 2)).toEqual(lines.slice(0, 2));
+    const inScript = accountFailureLines(message);
+    if (inScript !== undefined) expect(inScript[1]).toBe(lines[1]);
+    expect(proxyNextStep(message) !== undefined).toBe(text(lines).includes("proxy at") || status === 529);
+    return lines;
   }
   const REVOKED = { type: "authentication_error", message: "OAuth token revoked" };
   const USED_UP = { type: "usage_limit_reached", message: "The usage limit has been reached" };

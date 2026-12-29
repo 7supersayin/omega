@@ -251,6 +251,7 @@ describe("proxyWayOutOf", () => {
       "127.0.0.1:8317",
     );
     expect(proxyWayOutOf("Model provider made-up-model-2 failed: 429 {}")).toBeUndefined();
+    expect(proxyWayOutOf("Error: Model provider made-up-model failed: 401")).toBeDefined();
     expect(proxyWayOutOf("made-up-model failed")).toBeUndefined();
     noteSignInRoute("made-up-model", () => {
       throw new Error("no home");

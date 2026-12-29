@@ -976,6 +976,14 @@ export function decorateTurnError(message: string, metadata?: ProviderUsageStatu
   return [headline, `Fix: ${proxyStep(wayOut)} (${other}).`, ...rest].join("\n");
 }
 
+/** The same step as a sentence of its own, for the chats that have their own words for a refused sign-in. Undefined without a proxy to go to. */
+export function proxyNextStep(message: string): string | undefined {
+  const wayOut = proxyWayOutOf(message);
+  if (wayOut === undefined) return undefined;
+  const step = proxyStep(wayOut);
+  return `${step.charAt(0).toUpperCase()}${step.slice(1)}.`;
+}
+
 function proxyStep({ host, tool, address, connected }: ProxyWayOut): string {
   if (connected !== undefined) return `type /model ${connected} to go through your proxy at ${host}`;
   const owner = tool === "codex" ? "Codex" : "Claude Code";
