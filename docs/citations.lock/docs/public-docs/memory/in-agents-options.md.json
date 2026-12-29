@@ -6,7 +6,7 @@
       "packages/core/src/contexts.ts:181-280": [{ "text": "export async function assembleContextPack(request: ContextAssemblyRequest): Promise<ContextPack> {", "sha": "88a7eb087721" }],
       "packages/core/src/contexts.ts:710-738": [{ "text": "", "sha": "dc07b5be857d" }],
       "packages/core/src/framework.ts:7598-7625": [{ "text": "}", "sha": "3c79c941b5cb" }],
-      "packages/core/src/runtime.ts:10294-10347": [{ "text": "// `enabled` gates the automatic writes as well as recall: a policy that says memory is off", "sha": "48b854c74ce4" }],
+      "packages/core/src/runtime.ts:10294-10347": [{ "text": "// `enabled` gates the automatic writes as well as recall: a policy that says memory is off", "sha": "e81ddd712281" }],
       "packages/core/src/runtime.ts:12139-12245": [{ "text": "async function applyMemoryWriteGate(", "sha": "6801e70887f2" }],
       "packages/core/src/runtime.ts:12482-12500": [{ "text": "/**", "sha": "4946577bd1bf" }],
       "packages/core/src/semantic-goal.ts:124-130": [{ "text": "finish() {", "sha": "9d119397d0cf" }],

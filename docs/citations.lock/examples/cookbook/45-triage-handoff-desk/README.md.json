@@ -18,7 +18,7 @@
       "packages/core/src/runtime.ts:11605-11625": [{ "text": "/** Convert a reserved-handoff tool call into a HandoffRequest, enforcing the allowlist. */", "sha": "f1b7b9e1d8b6" }],
       "packages/core/src/runtime.ts:4891-4900": [{ "text": "...[...adoptedForgedToolNames].filter((n) => this.tools.get(n) !== undefined)", "sha": "805046305e75" }],
       "packages/core/src/runtime.ts:7240-7277": [{ "text": "let sharedBudgetRemaining: number | undefined;", "sha": "0e85c24ac12b" }],
-      "packages/core/src/runtime.ts:9299-9313": [{ "text": "const error = \"not run: a sibling tool failed under the fail_fast reliability policy\";", "sha": "ecb110003cc5" }],
+      "packages/core/src/runtime.ts:9299-9313": [{ "text": "const error = \"not run: a sibling tool failed under the fail_fast reliability policy\";", "sha": "27d766e1762d" }],
       "packages/core/src/tools.ts:567-583": [{ "text": "/**", "sha": "3e69ad423e95" }],
       "packages/core/src/types.ts:1037-1091": [{ "text": "export interface HandoffRoutePolicy {", "sha": "7a20fae9da85" }],
       "packages/core/src/types.ts:370-371": [{ "text": "/** The spec of the agent the call is made for. Its instructions are already in `messages`, inside the system message. */", "sha": "43b2d7294aa7" }],

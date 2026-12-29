@@ -12,13 +12,13 @@
       "packages/core/src/runtime.ts:7310-7350": [{ "text": "completionAuditActive,", "sha": "440571ee06bc" }],
       "packages/core/src/runtime.ts:7356-7365": [{ "text": "const sharedBudgetDenied = options.toolCallBudget !== undefined", "sha": "e28e5ed54ce0" }],
       "packages/core/src/runtime.ts:7370-7413": [{ "text": "metadata: {", "sha": "46b146b7b84a" }],
-      "packages/core/src/runtime.ts:7414-7462": [{ "text": "content: JSON.stringify(result.content)", "sha": "5b84643955bb" }],
+      "packages/core/src/runtime.ts:7414-7462": [{ "text": "content: JSON.stringify(result.content)", "sha": "7ad6bdc6752a" }],
       "packages/core/src/runtime.ts:7699-7714": [{ "text": "// reading a schema error about fields it did send.", "sha": "26c8e38338ff" }],
-      "packages/core/src/runtime.ts:7801-7847": [{ "text": "// The journal keys a step by the model's own call. When beforeTool edited the arguments,", "sha": "bc375a9ade65" }],
+      "packages/core/src/runtime.ts:7801-7847": [{ "text": "// The journal keys a step by the model's own call. When beforeTool edited the arguments,", "sha": "5d78ec49c021" }],
       "packages/core/src/runtime.ts:7918-7975": [{ "text": "}", "sha": "f5d8cef8078c" }],
-      "packages/core/src/runtime.ts:8002-8050": [{ "text": "...journaledMiddlewareEdits(existing.metadata), ...(replayedApprovalEdit(existing.metadata)?.trace ?? {})", "sha": "796707e58865" }],
+      "packages/core/src/runtime.ts:8002-8050": [{ "text": "...journaledMiddlewareEdits(existing.metadata), ...(replayedApprovalEdit(existing.metadata)?.trace ?? {})", "sha": "8d05760ee97b" }],
       "packages/core/src/runtime.ts:8609-8669": [{ "text": "await settleAbortedPreExecutionStart(error);", "sha": "f592778cddb2" }],
-      "packages/core/src/runtime.ts:8725-8734": [{ "text": "let result: ToolResult; defineRunTranscript(toolContext, toolTurnTranscript);", "sha": "1e1c1babbb61" }],
+      "packages/core/src/runtime.ts:8725-8734": [{ "text": "let result: ToolResult, toolEffect: ToolEffectDisposition = \"confirmed_no_effect\", nextStillRunning = false; defineRunTranscript(toolContext, toolTurnTranscript);", "sha": "7d7031bda4bc" }],
       "packages/core/src/tools.ts:634-654": [{ "text": "if (tool && this.options.validateInput) {", "sha": "8eddfb8504a4" }],
       "packages/core/src/tools.ts:943-948": [{ "text": "const failed: ToolResult = {", "sha": "e864a5483ca5" }]
     }

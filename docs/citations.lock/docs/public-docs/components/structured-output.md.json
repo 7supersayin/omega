@@ -89,7 +89,7 @@
       "packages/core/src/runtime.ts:5750-5753": [{ "text": "// workspace mutations exist in headless autonomous mode (strictly capped per run).", "sha": "50a75050fb60" }],
       "packages/core/src/runtime.ts:6047-6048": [{ "text": "// A repeat or replacement is refused, with nothing admitted, recorded or sent, while an earlier send of", "sha": "1d75df072703" }],
       "packages/core/src/runtime.ts:6174-6176": [{ "text": "const refitWire = await prepareRefitCall(retryMessages, refit?.trim !== undefined ? \"context_overflow\" : \"tool_result_media\");", "sha": "4a61b0644a2e" }],
-      "packages/core/src/runtime.ts:6475-6485": [{ "text": "const result: ToolResult = {", "sha": "2f41d2209d97" }],
+      "packages/core/src/runtime.ts:6475-6485": [{ "text": "const result: ToolResult = {", "sha": "a37f14a8e577" }],
       "packages/core/src/runtime.ts:6519": [{ "text": "// A reply the provider stopped at the context window: none of its tool calls may run (a call can be cut anywhere), and the run", "sha": "2e946e95ab77" }],
       "packages/core/src/runtime.ts:7699-7714": [{ "text": "// reading a schema error about fields it did send.", "sha": "26c8e38338ff" }, { "text": "// reading a schema error about fields it did send.", "sha": "26c8e38338ff" }],
       "packages/core/src/runtime.ts:7912-7914": [{ "text": "}, responseIdentity.tenancy);", "sha": "e26c3f14c8a4" }],

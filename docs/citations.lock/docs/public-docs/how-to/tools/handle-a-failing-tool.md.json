@@ -3,11 +3,11 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/how-to/tools/handle-a-failing-tool.md": {
-      "packages/core/src/runtime-tool-result-screen.ts:589-599": [{ "text": "export function projectToolErrorForModel(", "sha": "b49729ad0c5c" }],
+      "packages/core/src/runtime-tool-result-screen.ts:625-635": [{ "text": "export function projectToolErrorForModel(", "sha": "b49729ad0c5c" }],
       "packages/core/src/runtime.ts:1697-1705": [{ "text": "readonly artifactAppName?: string;", "sha": "e1bf91208fa9" }],
       "packages/core/src/runtime.ts:2387": [{ "text": "/** The resolved `dualProcess` option; see {@link OmegaRuntimeOptions.dualProcess}. */", "sha": "556c96fa18a2" }],
       "packages/core/src/runtime.ts:7278-7308": [{ "text": "|| sharedBudgetRemaining === 0", "sha": "6cb8d2b49e98" }],
-      "packages/core/src/runtime.ts:8724-8734": [{ "text": "};", "sha": "13cc0f424f2b" }],
+      "packages/core/src/runtime.ts:8724-8734": [{ "text": "};", "sha": "18539033a029" }],
       "packages/core/src/runtime.ts:8735-8742": [{ "text": "taskId: journalExecution.taskId,", "sha": "69e94ed73e47" }],
       "packages/core/src/tool-guards.ts:78-107": [{ "text": "export function createToolTimeout(toolName: string, timeoutMs: number, parent: AbortSignal | undefined): ToolTimeout {", "sha": "2a344827c369" }],
       "packages/core/src/tools.ts:787": [{ "text": "timeout = timeoutMs === undefined ? undefined : createToolTimeout(name, timeoutMs, context.signal);", "sha": "6526a6642fe6" }],

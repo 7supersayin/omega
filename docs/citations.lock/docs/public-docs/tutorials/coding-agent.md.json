@@ -6,7 +6,7 @@
       "packages/core/src/agent-toolkit.ts:215-228": [{ "text": "export function createFullAccessAgentToolkit(options: FullAccessToolkitOptions = {}): FullAccessToolkit {", "sha": "762683f6da45" }],
       "packages/core/src/agent-toolkit.ts:48-69": [{ "text": "/**", "sha": "e7e4ed1a353b" }],
       "packages/core/src/baseline-bash-tools.ts:60-71": [{ "text": "/** Default command timeout in ms (default 60000). */ readonly defaultTimeoutMs?: number;", "sha": "adddb20b807f" }],
-      "packages/core/src/harness-os/process/kernel.ts:374-388": [{ "text": "const breach = firstBudgetBreach(record.budget, spend);", "sha": "82044fc3ca8a" }],
+      "packages/core/src/harness-os/process/kernel.ts:385-399": [{ "text": "const breach = firstBudgetBreach(record.budget, spend);", "sha": "82044fc3ca8a" }],
       "packages/core/src/harness-os/reality/command-oracle.ts:166-169": [{ "text": "const summary =", "sha": "d315803fceec" }],
       "packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:57-64": [{ "text": "try {", "sha": "65240c91f61a" }],
       "packages/core/src/harness-os/sdk/define-agent-process.ts:107-109": [{ "text": "* @remarks Security: `main` runs in the host process with the host's privileges. `ctx.exec`,", "sha": "1f14f2b64e00" }],
@@ -26,14 +26,14 @@
       "packages/core/src/runtime.ts:2460": [{ "text": "this.unannotatedTools = runtimeGateOption(options, \"unannotatedTools\") ?? \"allow\";", "sha": "ae46ada1c90b" }],
       "packages/core/src/sandbox-shell-confinement.ts:27-37": [{ "text": "* - **The policy's own protected paths and system-control programs: yes, by name.** The secret", "sha": "89a7505f1836" }],
       "packages/core/src/sandbox-shell-confinement.ts:40-47": [{ "text": "* ## Mechanisms", "sha": "6a09f61402dd" }],
-      "packages/core/src/sandbox-shell-confinement.ts:511-515": [{ "text": "const writableRoots = dedupeSorted([", "sha": "dfdef7d41150" }],
+      "packages/core/src/sandbox-shell-confinement.ts:515-519": [{ "text": "const writableRoots = dedupeSorted([", "sha": "dfdef7d41150" }],
       "packages/core/src/sandbox-shell-confinement.ts:63-71": [{ "text": "/**", "sha": "541caf6cc055" }],
       "packages/core/src/sandbox.ts:1161-1164": [{ "text": "const cwd = this.resolveInsideRoot(command.cwd ?? \".\");", "sha": "66d96ed5d89a" }],
       "packages/core/src/sandbox.ts:1893-1934": [{ "text": "}", "sha": "bf0b04eaa105" }],
       "packages/core/src/sandbox.ts:1993-2025": [{ "text": "* Returns the whole line it graded, and whether `commandApprover` approved it; `undefined` without a policy. `unread`: the", "sha": "02fa3acab8b1" }],
       "packages/core/src/sandbox.ts:7163-7189": [{ "text": "}", "sha": "dfef8ad30d6a" }],
       "packages/core/src/sandbox.ts:7191-7199": [{ "text": "* (its script or input is code the guard never reads); a spawned shell that runs a script or its", "sha": "4b87261bb67e" }],
-      "packages/core/src/worker-command-approval.ts:903-943": [{ "text": "*/", "sha": "6d67cbdf5238" }]
+      "packages/core/src/worker-command-approval.ts:917-957": [{ "text": "*/", "sha": "6d67cbdf5238" }]
     }
   }
 }

@@ -88,7 +88,7 @@
       "packages/core/src/runtime.ts:6011": [{ "text": "streamTiming.startedAt = performance.now(); streamTiming.firstChunkMs = undefined; streamTiming.outputSeen = false; streamTiming.userVisibleTextEmitted = false;", "sha": "847b5a3c99dc" }],
       "packages/core/src/runtime.ts:8257-8278": [{ "text": "}, turnCallLog),", "sha": "30ef697df32f" }],
       "packages/core/src/runtime.ts:840-844": [{ "text": "function unavailableExecutedVerificationVerdict(", "sha": "b1a5dd65e995" }],
-      "packages/core/src/runtime.ts:8725-8734": [{ "text": "let result: ToolResult; defineRunTranscript(toolContext, toolTurnTranscript);", "sha": "1e1c1babbb61" }],
+      "packages/core/src/runtime.ts:8725-8734": [{ "text": "let result: ToolResult, toolEffect: ToolEffectDisposition = \"confirmed_no_effect\", nextStillRunning = false; defineRunTranscript(toolContext, toolTurnTranscript);", "sha": "7d7031bda4bc" }],
       "packages/core/src/tracing.ts:223-255": [{ "text": "/** Options for `toOpenTelemetryGenAIExport`. */", "sha": "a52b40bcf510" }],
       "packages/core/src/tracing.ts:296-314": [{ "text": "export function toOpenTelemetryGenAIExport(events: readonly TraceEvent[], options: OTelExportOptions = {}): OTelTraceExport {", "sha": "e22b3b8930ea" }],
       "packages/core/src/tracing.ts:327-340": [{ "text": "function evictOldestTraces(events: TraceEvent[], target: number, currentTraceId: string): void {", "sha": "7e6fb40b66bb" }],
