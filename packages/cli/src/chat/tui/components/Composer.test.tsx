@@ -1,8 +1,9 @@
+import stringWidth from "string-width";
 import { messageBoxRow, messageBoxText } from "../message-box.test-helper.js";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
-import { Composer, applyComposerKey, composerLineRuns, composerVisualLines, draftWindow, pasteChunkText, type ComposerKey } from "./Composer.js";
+import { Composer, applyComposerKey, composerLineRuns, composerOffsetAt, composerVisualLines, draftWindow, pasteChunkText, type ComposerKey } from "./Composer.js";
 import type { SlashMenuEntry } from "./SlashMenu.js";
 import { defaultTuiTheme, plainTuiTheme, type TuiTheme } from "../theme.js";
 import type { ChatCompletionListPathEntries, ChatCompletionPathEntry } from "../../input-completion.js";
@@ -27,6 +28,39 @@ function k(partial: Partial<ComposerKey> = {}): ComposerKey {
 }
 
 const noKeys = k();
+
+describe("composerOffsetAt: the place behind a cell", () => {
+  it("is where the cursor would be drawn, for every place of a message of several rows", () => {
+    for (const [value, width] of [
+      ["it has to be broken somewhere\n\nand a second line", 12],
+      ["abcdefghij", 4],
+      ["看 这里的文字 end\ngrößer als über", 8],
+      ["short", 0],
+    ] as const)
+      for (let at = 0; at <= value.length; at += 1) {
+        const lines = composerVisualLines(value, at, width);
+        const row = lines.findIndex(({ cursorCol }) => cursorCol !== undefined);
+        const col = stringWidth(lines[row]!.text.slice(0, lines[row]!.cursorCol));
+        expect([value, at, composerOffsetAt(value, at, width, row, col)]).toEqual([value, at, at]);
+      }
+  });
+
+  it("is the begin of a wide letter in both of its cells, and stays in the row right of its end and left of its begin", () => {
+    expect([0, 1, 2, 3].map((col) => composerOffsetAt("字a", 0, 10, 0, col))).toEqual([0, 0, 1, 2]);
+    expect(composerOffsetAt("abcd efgh", 0, 5, 0, 99)).toBe(4); // before the space that ends the row
+    expect(composerOffsetAt("abcd efgh", 0, 5, 1, -3)).toBe(5);
+    expect(composerOffsetAt("ab\ncd", 0, 10, 0, 99)).toBe(2);
+    expect(composerOffsetAt("ab\ncd", 0, 10, 9, 0)).toBe(5);
+  });
+
+  it("is never inside of a folded paste, but at its nearer side", () => {
+    const token = "[300 pasted lines]";
+    const value = `see ${token} please`, end = 4 + token.length;
+    expect(composerOffsetAt(value, 0, 200, 0, 6)).toBe(4);
+    expect(composerOffsetAt(value, 0, 200, 0, end - 2)).toBe(end);
+    expect(composerOffsetAt(value, 0, 200, 0, end + 3)).toBe(end + 3);
+  });
+});
 
 describe("composerVisualLines (S10 — width-aware wrap + hanging indent)", () => {
   it("no wrap when width <= 0 (one visual line per logical line)", () => {

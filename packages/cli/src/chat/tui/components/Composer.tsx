@@ -1,5 +1,6 @@
 import { Box, Text, cellsAtMost, renderToString, useInput, useStdin, useStdout, type DOMElement, type Key } from "ink";
 import stringWidth from "string-width";
+import { absoluteLayoutOrigin } from "../hardware-cursor.js";
 import { useSignWidths } from "../ink-widths.js";
 import { asCounted, cellWidth, followWideSigns } from "../../cell-width.js"; import { insideMargins } from "../page.js";
 import { HardwareCursor } from "./HardwareCursor.js";
@@ -307,6 +308,35 @@ export function composerVisualLines(value: string, cursor: number, width: number
   return out;
 }
 
+/**
+ * The place in `value` that stands in cell `col` of row `row` of {@link composerVisualLines}, both counted from 0. What stands left of the
+ * text is its begin, and what is right of it is the end of that row, not the begin of the next one. A folded paste is one thing: the
+ * cursor goes to the nearer side of it.
+ */
+export function composerOffsetAt(value: string, cursor: number, width: number, row: number, col: number): number {
+  const w = width > 0 ? width : Infinity;
+  let offset = 0;
+  let left = Math.max(0, row);
+  let at = value.length;
+  for (const line of value.split("\n")) {
+    const chunks = w === Infinity || line === "" ? [line] : wrapByDisplayWidth(line, w);
+    // The row that the cursor has for itself behind a full one.
+    if (line !== "" && cursor === offset + line.length && wrapCellWidth(chunks.at(-1) ?? "") >= w) chunks.push("");
+    if (left < chunks.length) {
+      const chunk = chunks[left]!;
+      const isLast = left === chunks.length - 1;
+      const inChunk = indexAtBidiDisplayCol(chunk, col);
+      const start = offset + chunks.slice(0, left).reduce((sum, { length }) => sum + length, 0);
+      at = start + (inChunk >= chunk.length && !isLast ? graphemeSpanAt(chunk, chunk.length - 1).start : inChunk);
+      break;
+    }
+    left -= chunks.length;
+    offset += line.length + 1;
+  }
+  const paste = pastePlaceholderSpans(value).find(({ start, end }) => start < at && at < end);
+  return paste === undefined ? at : at - paste.start < paste.end - at ? paste.start : paste.end;
+}
+
 /** Rows of the terminal that stay free for the frame, the hint and the status line below a long draft. */
 const ROWS_BESIDE_DRAFT = 10;
 
@@ -528,6 +558,11 @@ export interface ComposerProps extends WithTheme {
   readonly hardwareCursor?: boolean;
   /** True while the terminal's cursor stands in the input. */
   readonly cursorInInputRef?: RefObject<boolean>;
+  /**
+   * Set to a function while this box stands there: it puts the cursor to a cell of the window (counted from 1, as the mouse reports it),
+   * and says whether that cell is in the rows of the text.
+   */
+  readonly clickRef?: RefObject<((row: number, col: number) => boolean) | undefined>;
   /** Terminal width — sizes the bordered input box to fill the row. */
   readonly columns?: number;
   /** The height of the window: a low one has no empty rows in the box. */
@@ -1262,6 +1297,7 @@ export const Composer = memo(function Composer({
   previewInputCost,
   hardwareCursor = false,
   cursorInInputRef,
+  clickRef,
   slashArgChoiceOverrides
 }: ComposerProps) {
   useSignWidths();
@@ -2635,6 +2671,25 @@ export const Composer = memo(function Composer({
   const visualLines = useMemo(() => composerVisualLines(draftOnScreen(hidden?.text ?? value), hidden?.cursor ?? curCursor, textWidth), [value, hidden, curCursor, textWidth]);
   // Behind the key where there is room for it, else in the row below the box.
   const keyNoteFits = hidden?.isLast === true && textWidth > displayWidth(`${visualLines.at(-1)?.text ?? ""}   ${LOOKS_LIKE_A_KEY}`);
+  useLayoutEffect(() => {
+    if (clickRef === undefined) return undefined;
+    clickRef.current = (row, col) => {
+      const element = wordsRef.current;
+      const origin = absoluteLayoutOrigin(element);
+      if (origin === undefined || historySearch !== undefined) return false;
+      const line = row - 1 - origin.y;
+      if (line < 0 || line >= (element?.yogaNode?.getComputedHeight() ?? 0)) return false;
+      if (draftRef.current.value !== value) return true; // another text is on its way to the screen
+      const shown = Math.min(Math.max(shownRows.start, shownRows.start + line - (shownRows.start > 0 ? 1 : 0)), shownRows.end - 1);
+      const place = composerOffsetAt(draftOnScreen(hidden?.text ?? value), hidden?.cursor ?? curCursor, textWidth, shown, col - 1 - origin.x);
+      const at = hidden === undefined ? place : behindHidden(value, place);
+      setCursor(vimEnabled && liveVim().mode === "normal" ? Math.max(0, Math.min(at, value.length - 1)) : at);
+      return true;
+    };
+    return () => {
+      clickRef.current = undefined;
+    };
+  });
   // The hardware cursor sits on the row that holds the caret, behind the text before it.
   const cursorRow = visualLines.findIndex((vline) => vline.cursorCol !== undefined);
   const cursorRowLine = cursorRow >= 0 ? visualLines[cursorRow] : undefined;
@@ -2799,3 +2854,15 @@ export const Composer = memo(function Composer({
 
 /** From when on an Enter in a message that came back is meant for it (ms). */
 const RETURNED_ENTER_MS = 1_200;
+
+/** The place in `value` whose place on the screen, where keys are hidden, is `shown`: the first one that is not before it. */
+function behindHidden(value: string, shown: number): number {
+  let from = 0;
+  let to = value.length;
+  while (from < to) {
+    const middle = (from + to) >> 1;
+    if ((keysHidden(value, middle)?.cursor ?? middle) < shown) from = middle + 1;
+    else to = middle;
+  }
+  return from;
+}
