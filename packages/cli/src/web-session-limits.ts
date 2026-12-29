@@ -4,12 +4,13 @@
  * used it for as long as a login lasts, and the one used longest ago ends when there are too many. One that is answering
  * stays. The next message to a session that ended begins a new conversation.
  */
+import { getHeapStatistics } from "node:v8";
 
 /** As long as a login of `omega web` lasts. */
 export const WEB_SESSION_IDLE_MS = 8 * 60 * 60_000;
 /** As many as the page keeps conversations (WEB_CONVERSATIONS_MAX). */
 export const WEB_SESSIONS_MAX = 200;
-/** Heap usage at which cold web sessions are reclaimed. */
+/** The part of the heap this process may use (not of what it has so far) at which cold web sessions are reclaimed. */
 export const WEB_HEAP_PRESSURE_PCT = 0.9;
 
 export interface WebSessionLimits<Session extends { readonly history: readonly unknown[] }> {
@@ -19,6 +20,12 @@ export interface WebSessionLimits<Session extends { readonly history: readonly u
   checkHeap(): void;
   /** The server stops: every session ends. */
   end(): void;
+}
+
+/** The fields of `v8.getHeapStatistics()` that are read. */
+export interface WebHeapUsage {
+  readonly used_heap_size: number;
+  readonly heap_size_limit: number;
 }
 
 interface Kept<Session> {
@@ -36,14 +43,12 @@ export function createWebSessionLimits<Session extends { readonly history: reado
     idleMs = WEB_SESSION_IDLE_MS,
     max = WEB_SESSIONS_MAX,
     heapPressurePct = WEB_HEAP_PRESSURE_PCT,
-    heapUsage = () => process.memoryUsage(),
-    onHeapPressure,
+    heapUsage = getHeapStatistics,
   }: {
     readonly idleMs?: number;
     readonly max?: number;
     readonly heapPressurePct?: number;
-    readonly heapUsage?: () => NodeJS.MemoryUsage;
-    readonly onHeapPressure?: (usage: NodeJS.MemoryUsage) => void;
+    readonly heapUsage?: () => WebHeapUsage;
   } = {},
 ): WebSessionLimits<Session> {
   /** Of every login, the one used longest ago first. */
@@ -58,14 +63,8 @@ export function createWebSessionLimits<Session extends { readonly history: reado
 
   const checkHeap = (): void => {
     if (heapPressurePct <= 0 || heapPressurePct > 1) return;
-    let usage: NodeJS.MemoryUsage;
-    try {
-      usage = heapUsage();
-    } catch {
-      return;
-    }
-    if (usage.heapTotal <= 0 || usage.heapUsed / usage.heapTotal < heapPressurePct) return;
-    onHeapPressure?.(usage);
+    const { used_heap_size: used, heap_size_limit: limit } = heapUsage();
+    if (limit <= 0 || used / limit < heapPressurePct) return;
     // Reclaim cold sessions in LRU order. Active requests are always retained.
     for (const [session, kept] of all) {
       if (kept.uses > 0) continue;

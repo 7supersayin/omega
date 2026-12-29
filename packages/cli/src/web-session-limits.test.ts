@@ -89,7 +89,7 @@ describe("the limits of the chat sessions", () => {
     let high = false;
     const kept = createWebSessionLimits<Session>(() => ({ history: [] }), {
       max: 4,
-      heapUsage: () => ({ heapUsed: high ? 95 : 10, heapTotal: 100, rss: 0, external: 0, arrayBuffers: 0 }),
+      heapUsage: () => ({ used_heap_size: high ? 95 : 10, heap_size_limit: 100 }),
     });
     const sessions = new Map<string, Session>();
     say(kept, sessions, "cold");
