@@ -167,16 +167,17 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
   const visible = enabled ? messages.slice(start, end) : EMPTY;
   const isUp = enabled && scroll.isUp;
   const { atEnd } = scroll;
-  const shown = useRef({ start, end, gap, visible, isUp, atEnd });
+  const saysNews = enabled && scroll.saysNews;
+  const shown = useRef({ start, end, gap, visible, isUp, atEnd, saysNews });
   // A drawing can be given up for a smaller one that comes first. So this is written when the boxes are really there: such an effect runs
   // before Ink lays them out. Else the old boxes would be taken for the messages of a window that nobody saw.
-  useInsertionEffect(() => { shown.current = { start, end, gap, visible, isUp, atEnd }; });
+  useInsertionEffect(() => { shown.current = { start, end, gap, visible, isUp, atEnd, saysNews }; });
 
   /** Whether the boxes that are there hold all that is seen now, and nobody who draws the App has to know more than it knew. */
   const isAllDrawn = (): boolean => {
     const { current: was } = shown;
     const now = scroll.window();
-    return now.start >= was.start && now.end <= was.end && now.gap === was.gap && scroll.isUp === was.isUp && scroll.atEnd === was.atEnd;
+    return now.start >= was.start && now.end <= was.end && now.gap === was.gap && scroll.isUp === was.isUp && scroll.atEnd === was.atEnd && scroll.saysNews === was.saysNews;
   };
   /**
    * Most steps of a wheel stay within the messages that are drawn already. The column is then only put to another row, and the App, which
@@ -410,7 +411,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     ownMessage: () => (ownMessage() === undefined ? undefined : windowRows().top),
     below: newsRow,
     goToOwnMessage: () => goToOwnMessage("up"),
-    goToEnd: () => { wheelRef.current?.settle(); scroll.toEnd(); drawSoon(); },
+    goToEnd: () => toLatest(),
     bar: () => paintedBar.current,
     goToPart: (part) => { scroll.toPart(part); drawSoon(); },
   }));
@@ -524,7 +525,8 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     if (drawWholeStarOnly((box) => windowRows().top + free - screenRow(box))) layout();
     selection.placed();
     findPlaced();
-    if (scroll.isUp !== shown.current.isUp) drawSoon();
+    // The running answer grows without the App: when its beginning is news, or was seen, the way back says so.
+    if (scroll.isUp !== shown.current.isUp || scroll.saysNews !== shown.current.saysNews) drawSoon();
     noteNews();
   };
   const placeRef = useRef(placeColumn);

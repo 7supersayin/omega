@@ -269,13 +269,13 @@ describe("the way back to the newest row", () => {
 
   function Page({
     isUp,
-    said,
+    hasNew = false,
     onJump,
     pill,
     columns = 80,
   }: {
     readonly isUp: boolean;
-    readonly said: number;
+    readonly hasNew?: boolean;
     readonly onJump: () => void;
     readonly pill?: React.RefObject<JumpPill | null>;
     readonly columns?: number;
@@ -286,7 +286,7 @@ describe("the way back to the newest row", () => {
         <JumpToBottom
           theme={defaultTuiTheme}
           isUp={isUp}
-          said={said}
+          hasNewBelow={() => hasNew}
           columns={columns}
           onScrollToBottom={onJump}
           pillRef={pill}
@@ -297,7 +297,8 @@ describe("the way back to the newest row", () => {
       </Box>
     );
   }
-  async function pageOf(first: { readonly isUp: boolean; readonly said: number }) {
+  type Seen = { readonly isUp: boolean; readonly hasNew?: boolean };
+  async function pageOf(first: Seen) {
     const [onJump, pill, stdout] = [vi.fn(), createRef<JumpPill>(), new Screen(80, 24)];
     let picture = "";
     const instance = render(<Page {...first} onJump={onJump} pill={pill} />, {
@@ -313,7 +314,7 @@ describe("the way back to the newest row", () => {
       instance.unmount();
       instance.cleanup();
     });
-    const show = (next: { readonly isUp: boolean; readonly said: number }): readonly string[] => {
+    const show = (next: Seen): readonly string[] => {
       instance.rerender(<Page {...next} onJump={onJump} pill={pill} />);
       return plain(picture)
         .split("\n")
@@ -323,104 +324,20 @@ describe("the way back to the newest row", () => {
   }
 
   it("is there only while one reads further up, says when something new came, and moves no row", async () => {
-    const { show } = await pageOf({ isUp: false, said: 1 });
+    const { show } = await pageOf({ isUp: false });
     const rows = (words: string): readonly unknown[] => [
       "the last row",
       words === "" ? "" : expect.stringMatching(new RegExp(`^ +${words}$`, "u")),
       "the message box",
     ];
-    expect(show({ isUp: false, said: 2 }).slice(0, 3)).toEqual(rows(""));
-    expect(show({ isUp: true, said: 2 }).slice(0, 3)).toEqual(rows("↓ Jump to bottom \\(End\\)"));
-    expect(show({ isUp: true, said: 3 }).slice(0, 3)).toEqual(
+    expect(show({ isUp: false }).slice(0, 3)).toEqual(rows(""));
+    expect(show({ isUp: true }).slice(0, 3)).toEqual(rows("↓ Jump to bottom \\(End\\)"));
+    expect(show({ isUp: true, hasNew: true }).slice(0, 3)).toEqual(
       rows("↓ New messages · Jump to bottom \\(End\\)"),
     );
-    expect(show({ isUp: false, said: 3 }).slice(0, 3)).toEqual(rows(""));
-    // What was seen at the end is not new any more.
-    expect(show({ isUp: true, said: 3 }).slice(0, 3)).toEqual(rows("↓ Jump to bottom \\(End\\)"));
+    expect(show({ isUp: false }).slice(0, 3)).toEqual(rows(""));
+    expect(show({ isUp: true }).slice(0, 3)).toEqual(rows("↓ Jump to bottom \\(End\\)"));
   });
-
-  /** A window of 20 rows, and a column with a question of 2 rows and an answer of 50, which begins in it or below it. */
-  const place = (top: number, answerAt: number) => {
-    const node = (at: number, height: number, childNodes: readonly unknown[] = []) => ({
-      nodeName: "ink-box",
-      childNodes,
-      yogaNode: { getComputedTop: () => at, getComputedHeight: () => height },
-    });
-    const as = (value: unknown) => ({ current: value as DOMElement });
-    return {
-      viewportRef: as(node(0, 20)),
-      contentRef: as(node(top, answerAt + 50, [node(0, 2), node(answerAt, 50)])),
-    };
-  };
-  const ASKED: TuiMessage = { id: "u", role: "user", text: "?" };
-  const ANSWERED: TuiMessage = { id: "a", role: "assistant", text: "!" };
-
-  it.each([
-    ["is no news when it is finished for who reads it", -5, 2, "↓ Jump to bottom"],
-    ["is news when it is finished for who reads further up", 0, 40, "↓ New messages"],
-  ] as const)(
-    "an answer that was seen while it was written %s",
-    async (_, top, answerAt, words) => {
-      const listeners = new Set<() => void>();
-      let isWriting = false;
-      const writing = {
-        subscribe: (listener: () => void) => {
-          listeners.add(listener);
-          return () => void listeners.delete(listener);
-        },
-        isOn: () => isWriting,
-      };
-      const write = (on: boolean): void => {
-        isWriting = on;
-        for (const listener of listeners) listener();
-      };
-      const stdout = new Screen(80, 24);
-      let picture = "";
-      stdout.write = ((chunk: string) => {
-        picture = chunk;
-        return true;
-      }) as unknown as typeof stdout.write;
-      const page = (isUp: boolean, drawn: readonly TuiMessage[]) => (
-        <Box flexDirection="column" width={80}>
-          <JumpToBottom
-            theme={defaultTuiTheme}
-            isUp={isUp}
-            said={drawn.length}
-            writing={writing}
-            drawn={drawn}
-            columns={80}
-            onScrollToBottom={nothing}
-            {...(isUp ? place(top, answerAt) : place(20 - answerAt - 50, answerAt))}
-          />
-          <Box marginTop={1}>
-            <Text>the message box</Text>
-          </Box>
-        </Box>
-      );
-      const instance = render(page(false, [ASKED]), {
-        stdout: stdout as unknown as NodeJS.WriteStream,
-        patchConsole: false,
-        debug: true,
-      });
-      cleanups.push(() => {
-        instance.unmount();
-        instance.cleanup();
-      });
-      const rest = () => new Promise((resolve) => setTimeout(resolve, 20));
-      write(true); // its first words come while the newest row is seen
-      await rest();
-      instance.rerender(page(true, [ASKED]));
-      await rest();
-      expect(plain(picture), "it only grows").toContain("↓ Jump to bottom");
-      write(false);
-      instance.rerender(page(true, [ASKED, ANSWERED]));
-      await rest();
-      expect(plain(picture)).toContain(words);
-      write(true); // the next one begins below
-      await rest();
-      expect(plain(picture)).toContain("↓ New messages");
-    },
-  );
 
   it("is not there while the last rows are marked: the chat stands still then, and nothing is out of sight", async () => {
     const box = (top: number, height: number) => ({
@@ -440,7 +357,7 @@ describe("the way back to the newest row", () => {
           <JumpToBottom
             theme={defaultTuiTheme}
             isUp
-            said={1}
+            hasNewBelow={() => true}
             columns={80}
             onScrollToBottom={nothing}
             viewportRef={box(0, 20)}
@@ -460,12 +377,12 @@ describe("the way back to the newest row", () => {
       return plain(picture);
     };
     expect(await drawn(-80)).not.toContain("↓"); // the last row of the column is the last row of the window
-    expect(await drawn(-79)).toContain("↓ Jump to bottom");
+    expect(await drawn(-79)).toContain("↓ New messages");
   });
 
   it("goes there when it is clicked, and for nothing beside it", async () => {
-    const { show, pill, onJump } = await pageOf({ isUp: false, said: 1 });
-    const at = show({ isUp: true, said: 1 })[1]!.indexOf("↓") + 1;
+    const { show, pill, onJump } = await pageOf({ isUp: false });
+    const at = show({ isUp: true })[1]!.indexOf("↓") + 1;
     for (const [col, row] of [
       [at, 1],
       [at, 3],
@@ -483,7 +400,7 @@ describe("the way back to the newest row", () => {
     expect(pill.current!.clicked(click("press", at, 2))).toBe(true);
     expect(pill.current!.clicked(click("release", at + 3, 2))).toBe(true);
     expect(onJump).toHaveBeenCalledTimes(1);
-    show({ isUp: false, said: 1 });
+    show({ isUp: false });
     expect(pill.current!.clicked(click("press", at, 2))).toBe(false);
   });
 
@@ -493,11 +410,16 @@ describe("the way back to the newest row", () => {
         const words = jumpWords(hasNew, columns - 8);
         expect(words.startsWith("↓")).toBe(true);
         expect(words.length).toBeLessThanOrEqual(columns - 8);
-        const picture = renderToString(<Page isUp said={1} onJump={nothing} columns={columns} />, {
-          columns,
-        });
+        const picture = renderToString(
+          <Page isUp hasNew={hasNew} onJump={nothing} columns={columns} />,
+          {
+            columns,
+          },
+        );
         expect(plain(picture).split("\n")).toHaveLength(3);
-        expect(plain(picture).split("\n")[1]).toMatch(/^ *↓ [^\n]*\) *$/u);
+        expect(plain(picture).split("\n")[1]).toMatch(
+          hasNew ? /^ *↓ New[^\n]*$/u : /^ *↓ [^\n]*\) *$/u,
+        );
       }
   });
 });

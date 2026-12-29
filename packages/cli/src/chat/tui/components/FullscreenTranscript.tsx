@@ -1,5 +1,5 @@
 import { Box, type DOMElement, Text } from "ink";
-import { memo, type ReactNode, type RefObject, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, type ReactNode, type RefObject, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { cellWidth } from "../../cell-width.js";
 import { CHAT_START } from "../fullscreen-scroll.js";
 import type { MouseButtonEvent } from "../mouse.js";
@@ -89,21 +89,15 @@ export interface JumpToBottomProps extends WithTheme {
    */
   readonly viewportRef?: RefObject<DOMElement | null> | undefined;
   readonly contentRef?: RefObject<DOMElement | null> | undefined;
-  /** The messages in that column up to the newest one; undefined while the newest one is not in it. */
-  readonly drawn?: readonly TuiMessage[] | undefined;
-  /** How many things were said in the chat. More than when its newest row was seen last means that something came below. */
-  readonly said: number;
   /**
-   * Whether an answer is being written, for a chat whose running text is not in what it draws. That it grows is no news; that it is finished
-   * is, unless it is the one that somebody reads.
+   * Whether Omega has said something below that nobody has seen the beginning of (`FullscreenTranscript.hasNewBelow`). The scrolling chat keeps
+   * the one count of it; it is asked when the layout is finished, so the words fit the picture that is painted next.
    */
-  readonly writing?: { readonly subscribe: (listener: () => void) => () => void; readonly isOn: () => boolean } | undefined;
+  readonly hasNewBelow: () => boolean;
   readonly columns: number;
   readonly onScrollToBottom: () => void;
   readonly pillRef?: RefObject<JumpPill | null> | undefined;
 }
-
-const NOBODY_WRITES = { subscribe: () => () => {}, isOn: () => false };
 
 /** The words of the pill, the longest that have room. */
 export function jumpWords(hasNew: boolean, room: number): string {
@@ -129,32 +123,16 @@ function hidesRows(window: DOMElement | null | undefined, column: DOMElement | n
   return column.yogaNode.getComputedTop() + column.yogaNode.getComputedHeight() > window.yogaNode.getComputedHeight();
 }
 
-/** Whether a row of what was said last stands in the window or above it. */
-function showsNewest(window: DOMElement | null | undefined, column: DOMElement | null | undefined, drawn: readonly TuiMessage[]): boolean {
-  const at = drawn.map(({ role }) => role === "user" || role === "assistant").lastIndexOf(true);
-  const box = column?.childNodes.filter((node) => node.nodeName === "ink-box")[at];
-  if (window?.yogaNode === undefined || column?.yogaNode === undefined || box?.yogaNode === undefined) return false;
-  return column.yogaNode.getComputedTop() + box.yogaNode.getComputedTop() < window.yogaNode.getComputedHeight();
-}
-
 /**
  * The way back to the newest row while one reads further up: one line in the empty row between the chat and the message box. It takes no row
  * of its own, so nothing moves when it comes or goes, and it covers no word. A click on it goes there, as End does.
  */
-export const JumpToBottom = memo(function JumpToBottom({ theme, isUp, said, writing = NOBODY_WRITES, columns, onScrollToBottom, pillRef, viewportRef, contentRef, drawn }: JumpToBottomProps) {
-  // An answer goes one step when it begins and one when it is finished.
-  const newest = 2 * said + (useSyncExternalStore(writing.subscribe, writing.isOn) ? 1 : 0);
-  /** As far as somebody has seen it. */
-  const seen = useRef(newest);
+export const JumpToBottom = memo(function JumpToBottom({ theme, isUp, hasNewBelow, columns, onScrollToBottom, pillRef, viewportRef, contentRef }: JumpToBottomProps) {
   // Ink has laid out a commit before its effects run, so this is the picture that is painted next.
   const [pill, setPill] = useState<"none" | "back" | "new">("none");
   useLayoutEffect(() => {
-    const [window, column] = [viewportRef?.current, contentRef?.current];
-    const hides = hidesRows(window, column) ?? isUp;
-    // Whoever saw how it was written and reads it now knows it. One that came whole below the window of somebody at the top is not seen yet.
-    const isRead = newest === 2 * said && seen.current === newest - 1 && drawn !== undefined && showsNewest(window, column, drawn);
-    if (!hides || isRead) seen.current = newest;
-    setPill(!isUp || !hides ? "none" : seen.current === newest ? "back" : "new");
+    const hides = hidesRows(viewportRef?.current, contentRef?.current) ?? isUp;
+    setPill(!isUp || !hides ? "none" : hasNewBelow() ? "new" : "back");
   });
   const box = useRef<DOMElement | null>(null);
   const isPressed = useRef(false);

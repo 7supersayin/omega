@@ -3516,12 +3516,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       onDrawn: sideOnDrawn,
     },
   });
-  const jumpPill = useRef<JumpPill | null>(null), toLatestRef = useRef(fsTranscript.toLatest);
-  toLatestRef.current = fsTranscript.toLatest;
+  const jumpPill = useRef<JumpPill | null>(null), toLatestRef = useRef(fsTranscript.scrollToBottom);
+  toLatestRef.current = fsTranscript.scrollToBottom;
   const jumpToBottom = useCallback(() => toLatestRef.current(), []);
-  // The running answer has a store of its own, and the App is not drawn for its words: the pill listens to it.
-  const answerIsWritten = useMemo(() => ({ subscribe: liveStreamStore.subscribe, isOn: () => liveStreamStore.getSnapshot().streaming !== "" }), [liveStreamStore]);
-  const saidCount = useMemo(() => ownScreenMessages.reduce((count, { role }) => (role === "user" || role === "assistant" ? count + 1 : count), 0), [ownScreenMessages]);
   // Whatever comes meanwhile waits behind the search: a letter that was meant for it must never answer a question.
   const findIsOpen = fullscreen && bottomPage?.kind === "find", [findWaits, setFindWaits] = useState(false), openFindRef = useRef<() => FindAnswer>(() => "not here");
   openFindRef.current = () => {
@@ -9135,7 +9132,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           {cardIsAbove && hasRowAbove ? (lastChatsCard === undefined ? <CardGap /> : <Box marginTop={1} flexShrink={0}>{lastChatsCard}</Box>)
             : nobodySpoke && hasRowAbove && !cardIsBeside && !isStartPage ? <StartGap theme={theme} columns={cols} isFirst={firstStart && !hasSpokenRef.current} mayHaveLastChat={looksForLastChat && !hasSpokenRef.current} lastChat={lastChat === undefined || hasSpokenRef.current ? undefined : lastChatRow(lastChat, pageColumns(insideMargins(cols)))} /> : null}
           {pendingLogin.view === undefined || (pendingLogin.view.flow !== "browser" && signInCard.nextTryAt === undefined) ? null : <Box paddingX={marginOf(cols)} marginTop={1}><SignInWait theme={theme} view={pendingLogin.view} isOpened={signInCard.browser?.isOpened} nextTryAt={signInCard.nextTryAt} note={signInCard.browser?.note} escStops={!vimEnabled} columns={cols} motion={motionLevel} /></Box>}
-          <Box ref={boxInChat} flexDirection="column" flexShrink={0}>{fullscreen && !isRead ? <JumpToBottom theme={theme} isUp={!fsTranscript.atEnd()} said={saidCount} writing={answerIsWritten} drawn={fsTranscript.gap === 0 ? fsTranscript.visible : undefined} columns={cols} onScrollToBottom={jumpToBottom} pillRef={jumpPill} viewportRef={fsTranscript.viewportRef} contentRef={fsTranscript.contentRef} /> : null}<RowsForStar.Provider value={isStartPage ? rowsForStar(rows) : 0}><Composer
+          <Box ref={boxInChat} flexDirection="column" flexShrink={0}>{fullscreen && !isRead ? <JumpToBottom theme={theme} isUp={!fsTranscript.atEnd()} hasNewBelow={fsTranscript.hasNewBelow} columns={cols} onScrollToBottom={jumpToBottom} pillRef={jumpPill} viewportRef={fsTranscript.viewportRef} contentRef={fsTranscript.contentRef} /> : null}<RowsForStar.Provider value={isStartPage ? rowsForStar(rows) : 0}><Composer
           key={slashQuestion?.id ?? "composer"}
           theme={theme}
           answeringQuestion={slashQuestion !== undefined}

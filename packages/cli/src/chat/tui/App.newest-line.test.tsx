@@ -68,7 +68,7 @@ const ESC = String.fromCharCode(27);
 const PAGE_UP = `${ESC}[5~`;
 const ANSWER = Array.from({ length: 80 }, (_, at) => `the line ${at} of the answer`).join("\n\n");
 
-async function readsFurtherUp() {
+async function readsFurtherUp(hasMouse = false) {
   const terminal = new Terminal({ cols: 100, rows: 30, allowProposedApi: true, convertEol: true });
   terminal.write(`${ESC}[?1049h${ESC}[H`);
   const stdout = new TerminalStdout(100, 30, terminal) as unknown as NodeJS.WriteStream;
@@ -105,7 +105,7 @@ async function readsFurtherUp() {
       columns={100}
       rows={30}
       fullscreen
-      env={{ OMEGA_TUI_FULLSCREEN_MOUSE: "0" }}
+      env={{ OMEGA_TUI_FULLSCREEN_MOUSE: hasMouse ? "1" : "0" }}
       keymapStore={{ load: () => ({}), save: () => {} }}
       detectReusableLogins={() => []}
     />,
@@ -170,3 +170,69 @@ it.each([
   handlers.onMessage({ id: "a2", role: "assistant", text: "words that came later" });
   await shows("words that came later");
 });
+
+/** The row of the way back and the row of the message box, counted from 0. */
+const places = (screen: string): readonly [pill: number, box: number] => {
+  const rows = screen.split("\n");
+  return [
+    rows.findIndex((row) => row.includes("\u2193")),
+    rows.findIndex((row) => row.includes("What should we do?")),
+  ];
+};
+const BACK = /^ *\u2193 Jump to bottom \(End\) *$/mu;
+const NEWS = /^ *\u2193 New messages \u00b7 Jump to bottom \(End\) *$/mu;
+
+it.each([
+  ["End", `${ESC}[4~`],
+  ["Ctrl+Down", `${ESC}[1;5B`],
+  ["Alt+Down", `${ESC}[1;3B`],
+  ["a click on the pill", "click"],
+])(
+  "%s takes the pill and its news away together, and no row moves",
+  async (_, keys) => {
+    const { key, shows, screen, handlers } = await readsFurtherUp(true);
+    const jump = async (): Promise<void> => {
+      if (keys !== "click") return key(keys);
+      const [pill] = places(screen());
+      const col = screen().split("\n")[pill]!.indexOf("Jump") + 1;
+      await key(`${ESC}[<0;${col};${pill + 1}M`);
+      await key(`${ESC}[<0;${col};${pill + 1}m`);
+    };
+    await shows(BACK);
+    const [pill, box] = places(screen());
+    // Two answers and the person's own words: one pill with one sentence, in the same row, over the same box.
+    handlers.onMessage({ id: "a2", role: "assistant", text: "words that came later" });
+    await shows(NEWS);
+    handlers.onMessage({ id: "a3", role: "assistant", text: "and more of them" });
+    await key("");
+    expect(
+      screen()
+        .split("\n")
+        .filter((row) => /\u2193|New message/u.test(row)),
+    ).toHaveLength(1);
+    expect(places(screen())).toEqual([pill, box]);
+    await jump();
+    await shows("and more of them");
+    expect(screen()).not.toContain("\u2193");
+    expect(places(screen())[1]).toBe(box);
+    // What was seen at the end is no news for who goes up again.
+    await key(PAGE_UP);
+    await shows(BACK);
+    expect(screen()).not.toMatch(/New message/u);
+  },
+  30_000,
+);
+
+it("the pill hears of an answer that begins below, though nothing else of the App is drawn for it, and is quiet once it is read", async () => {
+  const { key, shows, screen, handlers } = await readsFurtherUp();
+  await shows(BACK);
+  handlers.onStatus({ statusLabel: "working", busy: true });
+  handlers.onStreamDelta("the first words of the next one\n");
+  await shows(NEWS);
+  handlers.onStreamEnd();
+  handlers.onStatus({ statusLabel: "ready", busy: false, settledTurn: true });
+  await shows(NEWS);
+  await key(`${ESC}[4~`);
+  await shows("the first words of the next one");
+  expect(screen()).not.toContain("\u2193");
+}, 30_000);
