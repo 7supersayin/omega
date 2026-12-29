@@ -86,8 +86,8 @@ export const TASK_CONTRACT_DESCRIPTION =
 export const PARTS_THAT_WRITE_GUIDANCE =
   "A part that names `files` writes them, side by side with the others; a part without `files` only reads. " +
   "Cut the work so that no file stands in two parts, one file for each part where that is possible, and keep shared entrypoint wiring clear. " +
-  "Where two or more of them write in a git repository, each works in a git worktree of its own: there it can run commands and tests, and " +
-  "they send each other messages, but none sees the files of the others. Elsewhere they share one copy, run no commands and cannot ask each other. " +
+  "Where two or more of them write in a git repository, each works in a git worktree of its own. Where this computer can keep commands inside it, they run commands and tests there. " +
+  "They send each other messages, but none sees the files of the others. Elsewhere they share one copy, run no commands and cannot ask each other. " +
   "So always put the complete shared contract in `task`: runtime and module format, " +
   "coordinate/unit and state conventions, dependency strategy (prefer self-contained zero-dependency modules or verified local/importmap " +
   "packages over unverified bare imports or external CDNs), and the exact exported symbol names and signatures each file offers to the others. " +

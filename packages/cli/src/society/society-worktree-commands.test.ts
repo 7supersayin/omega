@@ -70,6 +70,42 @@ async function inLanes(
   );
 }
 
+describe("the file tools of an agent in its worktree", () => {
+  it("write and delete nothing through the link to the installed packages, nor in the shared repository", async () => {
+    const swarm = await startSocietyWorktrees({
+      workspaceRoot: repo,
+      policy: "per-agent",
+      // Also where the part itself names such a file.
+      parts: [{ id: "a", writes: true, files: ["node_modules/dep/index.js"] }],
+      keepsCommandsOutOf: () => true,
+    });
+    await swarm.inWorktree("a", async (own) => {
+      const { root } = own!;
+      expect(lstatSync(path.join(root, "node_modules")).isSymbolicLink()).toBe(true);
+      const sandbox = (await chatSocietyMemberCopyTools({
+        workspaceRoot: repo,
+        tools: [],
+      }).sandboxFor(root)) as LocalSandbox;
+      const inside = "node_modules/dep/index.js";
+      for (const file of [
+        inside,
+        path.join(root, inside),
+        "node_modules/dep/new.js",
+        path.join(repo, inside),
+        path.join(repo, ".git/config"),
+        ".git",
+      ])
+        await expect(sandbox.writeFile(file, "changed\n"), file).rejects.toThrow();
+      await expect(sandbox.deleteFile(inside)).rejects.toThrow();
+      await expect(sandbox.moveFile("src/a.js", "node_modules/dep/a.js")).rejects.toThrow();
+      await sandbox.writeFile("src/mine.js", "mine\n");
+      expect(readFileSync(path.join(root, "src/mine.js"), "utf8")).toBe("mine\n");
+    });
+    expect(readdirSync(path.join(repo, "node_modules/dep"))).toEqual(["index.js"]);
+    expect(readFileSync(path.join(repo, "node_modules/dep/index.js"), "utf8")).toBe("dep\n");
+  }, 60_000);
+});
+
 describe("the commands of an agent in its worktree", () => {
   it("change neither the shared repository, nor the installed packages, nor another agent's files, or there are none", async () => {
     const before = {
