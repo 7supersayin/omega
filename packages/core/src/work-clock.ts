@@ -133,7 +133,8 @@ export class WorkClock {
 
   /**
    * Ensures active team work limits have at least `grantMs` remaining when an agent makes progress.
-   * Propagates to parent team clocks unless `countsEverything` is set.
+   * Propagates to enclosing clocks unless `countsEverything` is set, so a nested team
+   * can keep the helper that owns it alive when one of its steps completes.
    */
   extend(grantMs: number): void {
     if (this.over || this.countsEverything || !Number.isFinite(grantMs) || grantMs <= 0) return;
@@ -152,7 +153,7 @@ export class WorkClock {
       }
     }
     if (added > 0) this.extendedTotalMs += added;
-    if (this.parent?.of === "team") this.parent.extend(grantMs);
+    this.parent?.extend(grantMs);
   }
 
   /** A question to a person is open, or waits its turn. The function it returns says that it is answered or closed. */
@@ -223,7 +224,9 @@ export class WorkClock {
 
   private stands(): boolean {
     if (this.over || this.countsEverything) return false;
-    return this.paused === this.inner && (this.inner > 0 || this.questions > 0 || this.modelWaits > 0);
+    return (
+      this.paused === this.inner && (this.inner > 0 || this.questions > 0 || this.modelWaits > 0)
+    );
   }
 
   private wallStands(): boolean {

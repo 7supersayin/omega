@@ -610,3 +610,38 @@ describeHere("a click on a blue name, with the message box at the bottom", () =>
     await chat.seen("/editor shows those on this computer");
   });
 });
+
+describeHere("a click into the message box", () => {
+  const PASTE = Array.from({ length: 12 }, (_, n) => `row ${n + 1}`).join("\n");
+
+  it("puts the cursor there, in the second row of a message and beside a folded paste, and what is typed lands there", async () => {
+    const chat = await openChat({});
+    await chat.type("first words", "\n", "second words ", `\u001B[200~${PASTE}\u001B[201~`);
+    await chat.seen("12 pasted lines");
+    const at = async (text: string, cells = 0): Promise<void> => {
+      const { col, row } = chat.place(text);
+      await chat.type(`\u001B[<0;${col - 1 + cells};${row}M`, `\u001B[<0;${col - 1 + cells};${row}m`);
+    };
+    await at("second words", 7);
+    await chat.type("X");
+    await chat.seen("second Xwords");
+    await at("first words", 6);
+    await chat.type("Y");
+    await chat.seen("first Ywords");
+    await at("12 pasted lines", 3); // the nearer side of it is its begin
+    await chat.type("Z");
+    await chat.seen(/second Xwords Z.?12 pasted lines/u);
+    await at("first Ywords", 40); // right of the text: the end of that row
+    await chat.type("!");
+    await chat.seen("first Ywords!");
+  });
+
+  it("is no text, and one in the chat above moves nothing", async () => {
+    const chat = await openChat({});
+    await chat.say("a1", "An answer without names.", "without names");
+    await chat.type("some words");
+    await chat.click("An answer");
+    await chat.type("!");
+    await chat.seen("some words!");
+  });
+});

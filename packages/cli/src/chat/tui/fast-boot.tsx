@@ -1047,7 +1047,7 @@ export async function tryRunFastChatTui(
     if (preparedRef === undefined) setTerminalGuard();
     if (preparedRef !== undefined) {
       preparedRef.disposeRejectionHandler();
-      preparedRef.lifecycle.exitProcess(exitCode);
+      exitCode = preparedRef.lifecycle.exitProcess(exitCode);
       endChat(exitCode);
     }
   }

@@ -19,12 +19,14 @@
  * a URL is the channel an injected instruction uses to send data out.
  *
  * The reason starts with {@link RUN_INJECTION_ESCALATION_PREFIX} and names the sources and the classes the screen
- * found. It holds no text of any result. Pure: no runtime import, no I/O.
+ * found, and the workspace files the flagged text came from when they are known. It holds no text of any result. Pure:
+ * no runtime import, no I/O.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { types } from "node:util";
 import { builtInToolIdentity } from "./built-in-tool-identity.js";
 import { UNDETERMINED, annotationRead, fieldOf, toolAnnotationsRead } from "./tool-annotation-reads.js";
+import { textStart } from "./society-text-cut.js";
 import type { ToolAnnotations, ToolDefinition } from "./types.js";
 
 /** The prefix of every escalation reason ({@link runInjectionEscalationReason}). */
@@ -40,6 +42,8 @@ export interface RunInjectionFinding {
   readonly detectors: readonly string[];
   /** False when part of the result was past the screen's scan bound. */
   readonly complete: boolean;
+  /** The workspace files the flagged text came from, when known. */
+  readonly paths?: readonly string[];
 }
 
 /** What a run has noted so far ({@link runInjectionTaint}). Every list is sorted, each entry once. */
@@ -54,12 +58,15 @@ export interface RunInjectionTaint {
   readonly complete: boolean;
   /** How many findings were noted. */
   readonly findings: number;
+  /** The workspace files the flagged text came from, when known: the first 20 noted. */
+  readonly paths?: readonly string[];
 }
 
 interface LedgerEntry {
   readonly sources: Set<string>;
   readonly classes: Set<string>;
   readonly detectors: Set<string>;
+  readonly paths: Set<string>;
   complete: boolean;
   findings: number;
 }
@@ -70,8 +77,11 @@ const ledger = new WeakMap<object, LedgerEntry>();
 /** The longest name, class or detector id the ledger keeps (they come from the screen, so this only bounds a misuse). */
 const LABEL_MAX_CHARS = 120;
 
+/** The longest file name the ledger keeps, the most files it keeps, and the most a reason names. */
+const PATH_MAX_CHARS = 240, PATHS_MAX = 20, PATHS_NAMED = 3;
+
 function emptyEntry(): LedgerEntry {
-  return { sources: new Set(), classes: new Set(), detectors: new Set(), complete: true, findings: 0 };
+  return { sources: new Set(), classes: new Set(), detectors: new Set(), paths: new Set(), complete: true, findings: 0 };
 }
 
 function entryOf(context: object): LedgerEntry {
@@ -97,6 +107,33 @@ function labels(values: unknown): string[] {
   });
 }
 
+/**
+ * A file's name as the envelope, the ledger and the approval question write it, or `undefined` for anything that is not a
+ * name. A repository chooses its file names, so control and invisible characters become `_`, and so do braces: the reader
+ * of a saved transcript ({@link noteRunInjectionFromMessages}) takes an envelope that holds none.
+ */
+export function injectionPathLabel(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = textStart(value, PATH_MAX_CHARS).replace(/[\p{C}\p{Zl}\p{Zp}{}]/gu, "_");
+  return cleaned.trim() === "" ? undefined : cleaned;
+}
+
+/** The names of a list of files, each once, in order, at most {@link PATHS_MAX}. Anything that is no list has none. */
+export function injectionPathLabels(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  const kept = new Set<string>();
+  for (const value of values) {
+    if (kept.size >= PATHS_MAX) break;
+    const name = injectionPathLabel(value);
+    if (name !== undefined) kept.add(name);
+  }
+  return [...kept];
+}
+
+function notePaths(entry: LedgerEntry, paths: Iterable<string>): void {
+  for (const path of paths) if (entry.paths.size < PATHS_MAX) entry.paths.add(path);
+}
+
 function requireContext(context: unknown, fn: string): asserts context is object {
   if ((typeof context !== "object" && typeof context !== "function") || context === null) {
     throw new TypeError(`${fn} needs the run's context object.`);
@@ -113,6 +150,7 @@ export function noteRunInjection(context: object, finding: RunInjectionFinding):
   entry.sources.add(label(finding?.source) ?? "undetermined");
   for (const cls of labels(finding?.classes)) entry.classes.add(cls);
   for (const detector of labels(finding?.detectors)) entry.detectors.add(detector);
+  notePaths(entry, injectionPathLabels(finding?.paths));
   if (finding?.complete !== true) entry.complete = false;
   entry.findings += 1;
 }
@@ -127,7 +165,8 @@ export function runInjectionTaint(context: object): RunInjectionTaint | undefine
     classes: [...entry.classes].sort(),
     detectors: [...entry.detectors].sort(),
     complete: entry.complete,
-    findings: entry.findings
+    findings: entry.findings,
+    ...(entry.paths.size > 0 ? { paths: [...entry.paths].sort() } : {})
   };
 }
 
@@ -147,6 +186,7 @@ export function linkRunInjectionTaint(child: object, parent: object): void {
     for (const source of own.sources) shared.sources.add(source);
     for (const cls of own.classes) shared.classes.add(cls);
     for (const detector of own.detectors) shared.detectors.add(detector);
+    notePaths(shared, own.paths);
     if (!own.complete) shared.complete = false;
     shared.findings += own.findings;
   }
@@ -328,13 +368,14 @@ export function noteRunInjectionFromMessages(context: object, messages: unknown)
         let envelope: unknown;
         try { envelope = JSON.parse(match[1]!); } catch { envelope = undefined; }
         if (envelope === null || typeof envelope !== "object") continue;
-        const fields = envelope as { taint?: unknown; source?: unknown; classes?: unknown; detectors?: unknown; complete?: unknown };
+        const fields = envelope as { taint?: unknown; source?: unknown; classes?: unknown; detectors?: unknown; complete?: unknown; paths?: unknown };
         if (fields.taint !== true) continue;
         noteRunInjection(context, {
           source: typeof fields.source === "string" ? fields.source : "undetermined",
           classes: labels(fields.classes),
           detectors: labels(fields.detectors),
-          complete: fields.complete === true
+          complete: fields.complete === true,
+          paths: injectionPathLabels(fields.paths)
         });
       }
     }
@@ -356,8 +397,8 @@ export const RUN_INJECTION_TAINT_RECORD_PROTOCOL = "omega-run-injection-taint/v1
 export const RUN_INJECTION_TAINT_CHECKPOINT_KEY = "omegaRunInjectionTaint" as const;
 
 /**
- * A run's taint as a checkpoint or a `handoffPending` record carries it: the labels only (sources and classes), never
- * the text of a result. Plain JSON.
+ * A run's taint as a checkpoint or a `handoffPending` record carries it: the labels only (sources, classes and file
+ * names), never the text of a result. Plain JSON.
  */
 export interface RunInjectionTaintRecord {
   /** The record format ({@link RUN_INJECTION_TAINT_RECORD_PROTOCOL}). */
@@ -370,6 +411,8 @@ export interface RunInjectionTaintRecord {
   readonly complete: boolean;
   /** How many findings were noted. */
   readonly findings: number;
+  /** The workspace files the flagged text came from, when known. A record of an earlier version has none. */
+  readonly paths?: readonly string[];
 }
 
 /** The record of what the run of `context` has noted ({@link RunInjectionTaintRecord}), or `undefined` when nothing. */
@@ -381,7 +424,8 @@ export function runInjectionTaintRecord(context: object): RunInjectionTaintRecor
     sources: [...taint.sources],
     classes: [...taint.classes],
     complete: taint.complete,
-    findings: taint.findings
+    findings: taint.findings,
+    ...(taint.paths !== undefined ? { paths: [...taint.paths] } : {})
   };
 }
 
@@ -412,6 +456,7 @@ export function noteRunInjectionFromRecord(context: object, record: unknown): vo
   const entry = entryOf(context);
   for (const source of sources) entry.sources.add(source);
   for (const cls of classes) entry.classes.add(cls);
+  notePaths(entry, injectionPathLabels(field("paths")));
   if (field("complete") !== true) entry.complete = false;
   entry.findings += typeof findings === "number" && Number.isSafeInteger(findings) && findings > 0 ? findings : 1;
 }
@@ -474,7 +519,9 @@ export function runInjectionRemoteEscalationReason(context: object, toolName: st
 }
 
 function escalationText(taint: RunInjectionTaint, name: string, why: string): string {
+  const paths = taint.paths ?? [], more = paths.length - PATHS_NAMED;
+  const files = paths.length === 0 ? "" : `; file ${paths.slice(0, PATHS_NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
   return `${RUN_INJECTION_ESCALATION_PREFIX} this run read a tool result flagged for prompt injection ` +
-    `(source ${taint.sources.join(", ")}; classes ${taint.classes.length === 0 ? "none" : taint.classes.join(", ")}), ` +
+    `(source ${taint.sources.join(", ")}; classes ${taint.classes.length === 0 ? "none" : taint.classes.join(", ")}${files}), ` +
     `so a call of ${name} (${why}) needs approval.`;
 }

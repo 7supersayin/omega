@@ -173,7 +173,7 @@ export function createManagedRuntimeSandbox(
     if (fs === undefined || typeof candidate.withHostWorkspaceOperation !== "function") {
       return operation();
     }
-    return candidate.withHostWorkspaceOperation(ctx.workspace, operation);
+    return cancellableWait(filesystemSignal, operation, (admitted) => (candidate as HostWorkspaceOperationFence).withHostWorkspaceOperation(ctx.workspace, admitted));
   };
 
   const broker = ownField(options, "broker");
@@ -529,8 +529,11 @@ function resolveManagedCommandCwd(
 }
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted !== true) return;
-  const reason = signal.reason;
+  if (signal?.aborted === true) throw abortError(signal);
+}
+
+function abortError(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
   const error = new Error(
     reason instanceof Error
       ? reason.message
@@ -539,7 +542,41 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
         : "Sandbox operation aborted."
   );
   error.name = "AbortError";
-  throw error;
+  return error;
+}
+
+/**
+ * Run `operation` through a provider fence that may make it wait. A cancel during the wait rejects at once and
+ * `operation` then never starts; once it has started it is left to finish.
+ */
+async function cancellableWait<T>(
+  signal: AbortSignal | undefined,
+  operation: () => Promise<T>,
+  fence: (admitted: () => Promise<T>) => Promise<T>
+): Promise<T> {
+  if (signal === undefined) return fence(operation);
+  let state: "waiting" | "started" | "cancelled" = "waiting";
+  let onAbort = (): void => undefined;
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      if (state !== "waiting") return;
+      state = "cancelled";
+      reject(abortError(signal));
+    };
+  });
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await Promise.race([
+      fence(async () => {
+        if (state === "cancelled") throw abortError(signal);
+        state = "started";
+        return operation();
+      }),
+      cancelled
+    ]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 /** Combine the per-drive cancel signal with an optional command-level signal (either aborting cancels). */

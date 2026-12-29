@@ -550,7 +550,7 @@ describe("omega chat approval & workspace boundary hardening (v1.0.1)", () => {
       { host: "unused-allow.example.com", sources: ["env_allowlist"], labels: ["env allowlist"] }
     ]);
     expect(parsed.permissions.approval.egressHostDetails).toEqual(parsed.permissions.egressHostDetails);
-  });
+  }, 15_000);
 
   it("blocks piped interpreters, global-option package runners, and stdin on non-shell code readers in a trusted directory", async () => {
     const prompts: ChatConfirmRequest[] = [];

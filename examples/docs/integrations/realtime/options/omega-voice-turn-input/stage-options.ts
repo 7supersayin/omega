@@ -11,7 +11,7 @@ export async function main(audio: Uint8Array) {
       language: "pt",
       prompt: "Branch names: Mission, Soma."
     },
-    synthesize: { voice: "nova", format: "opus", speed: 1.1 }, // (2)
+    synthesize: { voice: "coral", format: "wav", speed: 1.1 }, // (2)
     run: async (transcript) => `Recebido: ${transcript}`
   });
 }

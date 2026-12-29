@@ -28,7 +28,7 @@ Read this page to look up an option. The use cases, each with a tested example, 
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/process/types.ts:280-288`, `packages/core/src/harness-os/process/kernel.ts:121-127`, `packages/core/src/harness-os/process/budget.ts:80-90`, `packages/core/src/harness-os/process/budget.ts:111-114`.
+`packages/core/src/harness-os/process/types.ts:280-288`, `packages/core/src/harness-os/process/kernel.ts:129-135`, `packages/core/src/harness-os/process/budget.ts:80-90`, `packages/core/src/harness-os/process/budget.ts:111-114`.
 
 </details>
 
@@ -113,7 +113,7 @@ after 90 s: killed, wallMs 90000 (budget)
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/process/types.ts:53-91`, `packages/core/src/harness-os/process/types.ts:170-206`, `packages/core/src/harness-os/process/kernel.ts:192-245`, `packages/core/src/harness-os/process/budget.ts:43-68`, `packages/core/src/harness-os/process/kernel.ts:345-358`, `packages/core/src/harness-os/process/tree.ts:13-18`.
+`packages/core/src/harness-os/process/types.ts:53-91`, `packages/core/src/harness-os/process/types.ts:170-206`, `packages/core/src/harness-os/process/kernel.ts:202-255`, `packages/core/src/harness-os/process/budget.ts:43-68`, `packages/core/src/harness-os/process/kernel.ts:355-368`, `packages/core/src/harness-os/process/tree.ts:13-18`.
 
 </details>
 
@@ -217,7 +217,7 @@ Every call moves a process only along this table. Any other move throws `illegal
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/process/types.ts:208-278`, `packages/core/src/harness-os/process/types.ts:355-362`, `packages/core/src/harness-os/sdk/process-stop.ts:143-153`, `packages/core/src/harness-os/sdk/process-stop.ts:171-182`, `packages/core/src/harness-os/process/kernel.ts:255-274`, `packages/core/src/harness-os/process/kernel.ts:300-343`, `packages/core/src/harness-os/process/kernel.ts:401-482`, `packages/core/src/harness-os/process/lifecycle.ts:26-36`, `packages/core/src/harness-os/process/tree.ts:49-58`, `packages/core/src/harness-os/process/tree.ts:177-212`.
+`packages/core/src/harness-os/process/types.ts:208-278`, `packages/core/src/harness-os/process/types.ts:355-362`, `packages/core/src/harness-os/sdk/process-stop.ts:143-153`, `packages/core/src/harness-os/sdk/process-stop.ts:171-182`, `packages/core/src/harness-os/process/kernel.ts:265-284`, `packages/core/src/harness-os/process/kernel.ts:310-353`, `packages/core/src/harness-os/process/kernel.ts:412-493`, `packages/core/src/harness-os/process/lifecycle.ts:26-36`, `packages/core/src/harness-os/process/tree.ts:49-58`, `packages/core/src/harness-os/process/tree.ts:177-212`.
 
 </details>
 
@@ -395,7 +395,7 @@ A preemption reaches running code only through the process table. A `defineAgent
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/process/tree.ts:61-100`, `packages/core/src/harness-os/process/tree.ts:241-308`, `packages/core/src/harness-os/process/kernel.ts:437-439`, `packages/core/src/harness-os/process/kernel.ts:498-505`, `packages/core/src/harness-os/process/snapshot.ts:33-61`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:54-84`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:120-177`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:185-214`. The controller pauses the process and defers its item: `packages/core/src/harness-os/runtime/preemption-controller.ts:112-121`; the task id is a receipt: `packages/core/src/harness-os/process-queue/scheduler.ts:181-184`.
+`packages/core/src/harness-os/process/tree.ts:61-100`, `packages/core/src/harness-os/process/tree.ts:241-308`, `packages/core/src/harness-os/process/kernel.ts:448-450`, `packages/core/src/harness-os/process/kernel.ts:509-516`, `packages/core/src/harness-os/process/snapshot.ts:33-61`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:55-85`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:121-180`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:188-217`. The controller pauses the process and defers its item: `packages/core/src/harness-os/runtime/preemption-controller.ts:112-121`; the task id is a receipt: `packages/core/src/harness-os/process-queue/scheduler.ts:181-184`.
 
 </details>
 
@@ -431,7 +431,7 @@ A Postgres snapshot row holds the snapshot's header and its process ids; each pr
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/runtime/durable-process-kernel.ts:47-52`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:86-108`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:115-337`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:368-387`, `packages/core/src/harness-os/process/kernel.ts:85-111`.
+`packages/core/src/harness-os/runtime/durable-process-kernel.ts:48-53`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:87-109`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:116-343`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:374-397`, `packages/core/src/harness-os/process/kernel.ts:91-117`.
 
 </details>
 
@@ -774,7 +774,7 @@ export async function main() {
 
 - `id`, required. An id in use, or destroyed, throws `duplicate_id`.
 - `label`, which label-scoped secret grants match.
-- `spec` for the new workspace: `files`, `prefix`, `baseDir`, `label` and `ownershipScope`.
+- `spec` for the new workspace: the fields of [SandboxWorkspaceSpec](sandbox-options.md#sandboxworkspacespec), such as `files`, `fileModes`, `directoryModes` and `prefix`.
 
 `exec(id, input)` takes the sandbox command fields in [SandboxExecInput](sandbox-options.md) plus `secretKeys`, the names of the secrets this command needs.
 
@@ -831,6 +831,9 @@ export async function main() {
 
 - **`tenantId`** is the isolation line between tenants that share a directory or a state store: a runtime for `globex` does not see `acme`'s sandbox.
 - **`rootDir` or `stateStore`** configures where registry and meter records are written. A sandbox is carried across a restart by hibernation: its files are in the artifact store, and `resume` rebuilds a fresh workspace from them.
+- **What a snapshot keeps.** With the local and the container provider: every file and every folder, an empty one too, with its permissions and the time of its last change, and every symbolic link that stays inside the workspace. Only the ordinary read, write and run permissions are kept, never the set-user, set-group or sticky bit. With `workspaceIo`, files and their permissions. A snapshot saved by an older Omega restores what it holds.
+- **What it does not keep.** A link that leaves the workspace, also through another link, is not restored. Neither is a pipe or a socket, nor a link whose target is not valid UTF-8. In a container, a link to the Python interpreter of the image is, so a Python environment still runs after a sleep. A local sandbox has no image: an environment made with `python3 -m venv` has to be made again. What was left out is named in the metadata of the snapshot, which `snapshot` returns and the record of `hibernate` has as `snapshotRef.metadata`: `leftOutCount` says how many, and `leftOut` names the first 20, such as `data -> /mnt/data`. The snapshot itself names all of them. On Windows a local sandbox with a link does not sleep, and says which link it is.
+- **A copy from a snapshot.** `restoreSnapshotWorkspace(artifacts, snapshotRef, { tenantId, sandboxId })` checks a whole snapshot and returns all it holds as fields of a workspace spec: `allocate({ id: "copy", spec: { ...contents } })` makes the same workspace again under another name. `restoreSnapshotFiles` returns the files alone, and their permissions when you pass it an object for them.
 - **`secretBroker`** is required for any `secretKeys`. [SecretBrokerOptions](#secretbrokeroptions) covers the grants.
 - **The meter.** Without a `stateStore`, the sandbox keeps its meter with `createManagedSandboxMeterStore({ rootDir, tenantId })`. It appends one line per charge to `meter.jsonl` under `rootDir`, or keeps it in memory without one, and adds the lines back up on the next start. A malformed line other than a torn last one stops it from opening with `corrupt_state`. `report(id)` returns `execCount`, `wallMs`, `outputBytes`, `serviceWallMs` and `serviceCount`.
 - **Host readings.** Once a reading has been charged with `meterResources(id, { cpuSeconds, memoryGiBSeconds, eventId })`, `report(id)` also returns `cpuSeconds`, `memoryGiBSeconds`, `resourceSampleCount` and `resourceUpdatedAt`. Whoever owns the container takes the reading from the host (the cgroup's `cpu.stat` and memory). An `eventId` is scoped to its sandbox: a repeated one is charged once, even across a restart, and other sandboxes may reuse it. A reading that would overflow the meter throws `invalid_options`. A reading is not activity, so it does not keep a sandbox from going idle in any case.

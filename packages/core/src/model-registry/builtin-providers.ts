@@ -10,6 +10,7 @@
  * It is a default, not a limit.
  */
 import type { AuthMethodDescriptor, EndpointDescriptor, ProviderDescriptor } from "./descriptors.js";
+import { OPENAI_DEFAULT_MODELS } from "./openai-default-models.js";
 
 const API_KEY: AuthMethodDescriptor = { id: "api-key", label: "API key" };
 const NONE: AuthMethodDescriptor = { id: "none", label: "No credential (local server)" };
@@ -469,7 +470,7 @@ const NATIVE_ENDPOINTS: readonly EndpointDescriptor[] = [
     transport: "responses",
     baseUrl: "https://api.openai.com/v1",
     authMethods: ["api-key"],
-    defaultModel: "gpt-6.2-sol",
+    defaultModel: OPENAI_DEFAULT_MODELS.standard,
     modelEnv: "OMEGA_OPENAI_MODEL"
   },
   {

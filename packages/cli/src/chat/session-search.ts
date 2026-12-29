@@ -15,7 +15,7 @@ import { CHAT_WORKFLOW_TURN_RECEIPT_PROTOCOL } from "./workflow-turn-receipt.js"
 import { readableCompactSummary } from "./auto-compaction.js"; import { typedWords } from "./steer-delivery.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 import { isTooBroadQuery, queryTooBroadRefusal } from "./query-terms.js";
-import { countTranscriptTurns, isCompactionSummaryMessage, opensTranscriptTurn } from "./transcript-turns.js";
+import { countTranscriptTurns, isCompactionSummaryMessage, isNoteFromOmega, opensTranscriptTurn } from "./transcript-turns.js";
 
 export const SESSION_SEARCH_PROTOCOL = "omega-chat-session-search/v1" as const;
 
@@ -43,6 +43,8 @@ export interface SessionSearchMatch {
   readonly role?: string;
   /** True when the match is in a `/compact` summary row; the snippet then reads its decoded text. */
   readonly summary?: true;
+  /** True when the match is in a row that Omega wrote to the model: its role is `user`, but they are not the person's words. */
+  readonly note?: true;
 }
 
 /** Durable proof references stored on the matched session's own record. */
@@ -189,7 +191,8 @@ function searchOneSession(
         messageIndex: index + 1,
         turn: Math.floor(index / 2) + 1,
         role: message.role,
-        ...(readable !== undefined ? { summary: true as const } : {})
+        ...(readable !== undefined ? { summary: true as const } : {}),
+        ...(isNoteFromOmega(message) ? { note: true as const } : {})
       });
     }
   });

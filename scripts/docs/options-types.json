@@ -501,7 +501,7 @@
   },
   "counts": {
     "types": 1741,
-    "fields": 14046
+    "fields": 14052
   },
   "types": [
     {
@@ -4730,6 +4730,7 @@
       "fields": [
         "maxFiles",
         "rejectSymlinks",
+        "onWorkspaceTree",
         "label"
       ]
     },
@@ -29625,6 +29626,16 @@
           "name": "rawStringToolResults",
           "from": "OmegaRuntimeRunOptions",
           "in": "packages/core/src/runtime.ts"
+        },
+        {
+          "name": "typedInput",
+          "from": "OmegaRuntimeRunOptions",
+          "in": "packages/core/src/runtime.ts"
+        },
+        {
+          "name": "saveTurnNotes",
+          "from": "OmegaRuntimeRunOptions",
+          "in": "packages/core/src/runtime.ts"
         }
       ]
     },
@@ -37278,6 +37289,9 @@
         "baseDir",
         "files",
         "fileModes",
+        "directoryModes",
+        "modifiedTimes",
+        "links",
         "ownershipScope"
       ]
     },

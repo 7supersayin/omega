@@ -3,7 +3,7 @@ import { builtInToolCallName } from "./built-in-tool-identity.js";
 import { ownField, regExpExec, regExpReplace, regExpTester, regExpTest } from "./own-fields.js"; import { WRITTEN_SIGN } from "./secret-key-starts.js";
 import { isSensitiveSecretFieldName, redactSecretsInJsonValue, redactSecretValuesInText, secretValueShape } from "./secret-redaction.js"; import { markerDetectors, mergedRegionDetectors, type LeafCounter } from "./runtime-tool-result-screen-markers.js";
 import { refusalForModel } from "./sandbox-refusal.js"; import { KEY_STARTS, NAMED_KEYS } from "./secret-key-starts.js"; import { recordRaisedErrorMessage, toolResultFailure, toolResultModelError } from "./tool-result-failure.js"; import { jsonProjection } from "./tool-result-json.js"; import type { JsonObject, JsonValue, ToolCall, ToolDefinition, ToolResult, TraceSink } from "./types.js"; import { traceEvent } from "./tracing.js";
-import { isUntrustedResultScreenOptedOut, notePreRedactedStrings, preRedactedStrings, screenUntrustedToolResult, untrustedResultSource, type UntrustedContentEnvelope } from "./untrusted-tool-result-screen.js";
+import { injectionPathLabels } from "./run-injection-taint.js"; import { isUntrustedResultScreenOptedOut, notePreRedactedStrings, preRedactedStrings, screenUntrustedToolResult, untrustedResultSource, type UntrustedContentEnvelope } from "./untrusted-tool-result-screen.js";
 /**
  * What the runtime does with a tool's result on its way to the model and the trace: the tool's own
  * projection (failing closed when it throws), the untrusted-result screen (on by default), the secret screen (on by
@@ -526,13 +526,49 @@ export function toolResultScreenOption(value: unknown, name = "redactToolResultS
 /**
  * The untrusted-result screen over a projected value: run for every non-opted-out tool, using recognised web/MCP
  * provenance or `undetermined` when provenance is absent. A circular value throws the screen's `TypeError`, which is not
- * a projection failure.
+ * a projection failure. When a file tool of Omega read the flagged text, the envelope names the files (`paths`), so the
+ * approval question of a later call can name them.
  */
 function screenUntrustedProjection(tool: ToolDefinition | undefined, value: JsonValue): ToolResultProjection {
   if (tool !== undefined && isUntrustedResultScreenOptedOut(tool)) return { value };
   const source = untrustedResultSource(tool) ?? "undetermined";
   const screened = screenUntrustedToolResult(source, value);
-  return screened.untrustedContent === undefined ? { value: screened.value } : { value: screened.value, untrustedContent: screened.untrustedContent };
+  if (screened.untrustedContent === undefined) return { value: screened.value };
+  const paths = screened.untrustedContent.taint ? flaggedFiles(tool, screened.value) : [];
+  if (paths.length === 0) return { value: screened.value, untrustedContent: screened.untrustedContent };
+  // A flagged value is an object that carries its envelope: the copy holds the envelope with the files in its place.
+  const untrustedContent: UntrustedContentEnvelope = Object.freeze({ ...screened.untrustedContent, paths: Object.freeze(paths) });
+  const named = { ...(screened.value as { readonly [key: string]: JsonValue }), untrustedContent: untrustedContent as unknown as JsonValue };
+  const preRedacted = preRedactedStrings(screened.value);
+  if (preRedacted !== undefined) notePreRedactedStrings(named, preRedacted);
+  return { value: named, untrustedContent };
+}
+
+/** The start of every text the untrusted-result screen puts in place of what it took out. */
+const SCREEN_MARKER = /\[untrusted-(?:instruction removed|content withheld):/u;
+
+/**
+ * The files whose text the screen neutralised in a result of one of Omega's own file tools; none for every other tool.
+ * The names are read from the screened result: a file's name can hold an instruction too, and what was taken out stays out.
+ */
+function flaggedFiles(tool: ToolDefinition | undefined, screened: JsonValue): string[] {
+  let name: string | undefined;
+  try {
+    name = tool === undefined ? undefined : builtInToolCallName({ toolName: tool.name, annotations: ownField(tool, "annotations") });
+  } catch {
+    return []; // annotations that cannot be read name no file; the result is flagged all the same
+  }
+  const field = (holder: unknown, key: string): unknown => typeof holder === "object" && holder !== null ? ownField(holder, key) : undefined;
+  if (name === "file_read") return injectionPathLabels([field(screened, "path")]);
+  if (name !== "file_search" && name !== "grep") return [];
+  const matches = field(screened, "matches");
+  if (Array.isArray(matches)) {
+    return injectionPathLabels(matches.filter((match) => regExpTest(SCREEN_MARKER, JSON.stringify(match) ?? "")).map((match) => field(match, "path")));
+  }
+  // grep prints `file:line:text`, and `line:text` when it searched one file. The screen leaves the start of a changed line.
+  if (typeof matches !== "string") return [];
+  return injectionPathLabels(matches.split("\n").filter((line) => regExpTest(SCREEN_MARKER, line)).map((line) =>
+    regExpTest(/^\d+:/u, line) ? field(field(screened, "evidence"), "path") : regExpExec(/^(.+?):\d+:/u, line)?.[1]));
 }
 
 /** What {@link screenToolErrorAtSource} left on one error: the screened message, the envelope, the redacted strings. */

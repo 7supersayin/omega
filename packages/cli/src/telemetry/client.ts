@@ -31,15 +31,17 @@ import {
   DETACHED_SEND_TIMEOUT_MS,
   fetchUntil,
   postTelemetryBatch,
+  queueTelemetryEvents,
   spawnDetachedFlush,
   type SpawnDetachedFlushOptions,
 } from "./detached-flush.js";
 import {
-  appendToTelemetryQueue,
-  loadTelemetryQueue,
+  deleteTelemetryQueueFiles,
   MAX_TELEMETRY_QUEUE_EVENTS,
   removeFromTelemetryQueue,
   removeQueueCopy,
+  saveTelemetryQueue,
+  takeTelemetryQueue,
   writeQueueCopy,
   type QueuedTelemetryEvent,
 } from "./queue.js";
@@ -273,7 +275,7 @@ export function createTelemetryClient(options: TelemetryClientOptions = {}): Tel
     if (item === undefined) return;
     // Persist crashes synchronously to the bounded disk queue so abrupt process exit
     // (e.g. after uncaughtExceptionMonitor) never drops the scrubbed crash report.
-    appendToTelemetryQueue([item], env, now());
+    queueTelemetryEvents([item], env, now());
     ensureTimer();
   };
 
@@ -366,7 +368,7 @@ export function createTelemetryClient(options: TelemetryClientOptions = {}): Tel
       // The disk queue belongs to the detached flusher: a sent crash (persisted when captured) leaves it, and
       // a failed batch joins it for the flusher to send.
       if (ok) removeFromTelemetryQueue(toSend, env, now());
-      else appendToTelemetryQueue(toSend, env, now());
+      else queueTelemetryEvents(toSend, env, now());
       return ok;
     } finally {
       flushing = false;
@@ -383,23 +385,34 @@ export function createTelemetryClient(options: TelemetryClientOptions = {}): Tel
     const cfg = currentConfig();
     const isOn = maySendTelemetry(cfg);
     // Before any wait: after an uncaught error the process ends right after this call.
-    if (isOn) appendToTelemetryQueue(mine, env, now());
-    try {
-      if (copy !== undefined) rmSync(copy, { force: true });
-    } catch {
-      // It stays, and a flusher finds each event twice under one id.
+    // `copy` is one of the queue's files and goes away below, so what it holds is written here all the same.
+    const saved = !isOn || saveTelemetryQueue(mine, env, now());
+    if (saved) {
+      try {
+        if (copy !== undefined) rmSync(copy, { force: true });
+      } catch {
+        // It stays, and a flusher finds each event twice under one id.
+      }
+      copy = undefined;
     }
-    copy = undefined;
     if (!isOn) return false;
+    queueTelemetryEvents([], env, now()); // nothing new: it only keeps the queue within its limits
     // As a container's main process (pid 1, or the child of an init such as tini) or a service under systemd,
     // this exit takes the whole process tree down, the detached flusher with it: send here, bounded, instead,
-    // with the offline queue (crash reports, earlier failed sends) included.
+    // with the offline queue (crash reports, earlier failed sends) included. The files stay until the reply is here:
+    // after an uncaught crash the process ends before that, and the next command sends them. A flusher outside this
+    // process tree may be sending the same files, and a repeat has the same id.
     const ids = options.processIds ?? { pid: process.pid, ppid: process.ppid };
     if (ids.pid === 1 || ids.ppid === 1) {
-      const onDisk = loadTelemetryQueue(env, now());
-      const saved = new Set(onDisk.map(({ uuid }) => uuid));
-      buffer = [...onDisk, ...mine.filter(({ uuid }) => !saved.has(uuid))]; // not on disk: a home that cannot be written to
-      await flush({ timeoutMs: DEFAULT_EXIT_FLUSH_TIMEOUT_MS });
+      if (typeof fetchImpl !== "function") return false;
+      const { files, events } = takeTelemetryQueue(env, now());
+      const saved = new Set(events.map(({ uuid }) => uuid));
+      const all = [...events, ...mine.filter(({ uuid }) => !saved.has(uuid))]; // not on disk: a home that cannot be written to
+      if (
+        all.length === 0 ||
+        (await postTelemetryBatch(cfg, all, DEFAULT_EXIT_FLUSH_TIMEOUT_MS, fetchImpl))
+      )
+        deleteTelemetryQueueFiles(files);
       return false;
     }
     return await (options.spawnDetachedFlush ?? spawnDetachedFlush)({ env, nowMs: now() });

@@ -24,6 +24,7 @@ import type {
 import { AgentProcessError, createAgentProcessKernel, restoreAgentProcessKernel } from "../../harness-os-process-kernel.js";
 import { parseJsonOfFile } from "@omega/memory/json-fault";
 import { readJsonSync, writeBytesAtomicSync } from "./persistence.js";
+import { ProcessTableTexts, continuesEvents, joinRecordText, sameRecordText, type ProcessRecordText } from "./process-table-text.js";
 import { runPsqlStatement } from "./psql-bridge.js";
 
 /** Kernel methods that change state; each is followed by a snapshot write-through. */
@@ -129,6 +130,7 @@ export function createDurableProcessKernel(
   const mutate = <T>(operation: (staged: AgentProcessKernel) => T): T => {
     assertUsable();
     let publishedError: { error: unknown } | undefined;
+    const shared = sharesRecords.has(store.saveSnapshot);
     const out = transactAgentProcessKernel(inner, operation, (next) => {
       try {
         store.saveSnapshot(next);
@@ -137,7 +139,8 @@ export function createDurableProcessKernel(
         let persisted: AgentProcessKernelSnapshot | undefined;
         try { persisted = store.loadSnapshot(); }
         catch { quarantined = true; throw error; }
-        if (isDeepStrictEqual(persisted, next)) {
+        // Storage gives plain objects back, the table may hold a class value: compare what a copy holds.
+        if (isDeepStrictEqual(persisted, shared ? structuredClone(next) : next)) {
           publishedError = { error };
           return;
         }
@@ -151,7 +154,7 @@ export function createDurableProcessKernel(
         if (!unchanged) quarantined = true;
         throw error;
       }
-    });
+    }, shared);
     if (publishedError !== undefined) throw publishedError.error;
     return out;
   };
@@ -328,12 +331,15 @@ function damagedRecordError(file: string, error: Error, copyProblem: string, wha
 
 /** File-backed snapshot store preserving the original `<rootDir>/process/kernel.snapshot.json` behavior. */
 export function createFileProcessKernelSnapshotStore(snapshotPath: string): AgentProcessKernelSnapshotStore {
-  return {
+  const texts = new ProcessTableTexts();
+  const store: AgentProcessKernelSnapshotStore = {
     loadSnapshot: () => readJsonSync<AgentProcessKernelSnapshot>(snapshotPath),
-    saveSnapshot: (snapshot) => writeBytesAtomicSync(snapshotPath, Buffer.from(`${JSON.stringify(snapshot)}\n`, "utf8"), {
+    saveSnapshot: (snapshot) => writeBytesAtomicSync(snapshotPath, Buffer.from(`${texts.read(snapshot).snapshot()}\n`, "utf8"), {
       keepPreviousAs: processRecordCopy(snapshotPath)
     })
   };
+  sharesRecords.add(store.saveSnapshot);
+  return store;
 }
 
 /** Open a synchronous SQLite-backed process-kernel snapshot store. */
@@ -366,6 +372,10 @@ interface AgentProcessSqliteModule {
 }
 
 class AgentProcessKernelSqliteSnapshotStore implements AgentProcessKernelSnapshotStore {
+  private readonly texts = new ProcessTableTexts();
+  /** The text behind the rows of the two `_current` tables, and the database's change counter when they were written. */
+  private written: { readonly dataVersion: number; readonly texts: ReadonlyMap<string, ProcessRecordText> } | undefined;
+
   private constructor(private readonly db: AgentProcessSqliteDatabase) {}
 
   static open(options: AgentProcessKernelSqliteSnapshotStoreOptions): AgentProcessKernelSqliteSnapshotStore {
@@ -399,13 +409,22 @@ class AgentProcessKernelSqliteSnapshotStore implements AgentProcessKernelSnapsho
   saveSnapshot(snapshot: AgentProcessKernelSnapshot): void {
     this.db.exec("BEGIN IMMEDIATE;");
     try {
+      const table = this.texts.read(snapshot);
       this.db
         .prepare(
           "INSERT INTO omega_process_kernel_snapshots (captured_at, process_count, payload_json) VALUES (?, ?, ?)"
         )
-        .run(snapshot.capturedAt, snapshot.processes.length, JSON.stringify(snapshot));
-      this.db.prepare("DELETE FROM omega_agent_process_events_current").run();
-      this.db.prepare("DELETE FROM omega_agent_processes_current").run();
+        .run(snapshot.capturedAt, table.records.length, table.snapshot());
+      // The rows still are what this store wrote, unless another connection has changed the database since. Then only
+      // what changed is written: all rows again for each model answer cost time for every answer ever given.
+      const dataVersion = Number((this.db.prepare("PRAGMA data_version").get() as { readonly data_version: number }).data_version);
+      let written = this.written?.dataVersion === dataVersion ? this.written.texts : undefined;
+      const texts = new Map(table.records.map((record) => [record.ref.id, table.textOf(record)]));
+      if (written === undefined || [...written.keys()].some((id) => !texts.has(id))) {
+        written = undefined;
+        this.db.prepare("DELETE FROM omega_agent_process_events_current").run();
+        this.db.prepare("DELETE FROM omega_agent_processes_current").run();
+      }
       const insertProcess = this.db.prepare(`
         INSERT INTO omega_agent_processes_current (
           process_id,
@@ -435,6 +454,32 @@ class AgentProcessKernelSqliteSnapshotStore implements AgentProcessKernelSnapsho
           event_count,
           payload_json
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (process_id) DO UPDATE SET
+          kind = excluded.kind,
+          status = excluded.status,
+          agent_id = excluded.agent_id,
+          agent_name = excluded.agent_name,
+          society_id = excluded.society_id,
+          session_id = excluded.session_id,
+          trace_id = excluded.trace_id,
+          parent_process_id = excluded.parent_process_id,
+          host = excluded.host,
+          role = excluded.role,
+          duty = excluded.duty,
+          cost_usd = excluded.cost_usd,
+          tokens = excluded.tokens,
+          wall_ms = excluded.wall_ms,
+          created_at = excluded.created_at,
+          started_at = excluded.started_at,
+          updated_at = excluded.updated_at,
+          heartbeat_at = excluded.heartbeat_at,
+          stale_since = excluded.stale_since,
+          orphaned_since = excluded.orphaned_since,
+          ended_at = excluded.ended_at,
+          end_reason = excluded.end_reason,
+          end_reason_category = excluded.end_reason_category,
+          event_count = excluded.event_count,
+          payload_json = excluded.payload_json
       `);
       const insertEvent = this.db.prepare(`
         INSERT INTO omega_agent_process_events_current (
@@ -449,14 +494,22 @@ class AgentProcessKernelSqliteSnapshotStore implements AgentProcessKernelSnapsho
           payload_json
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      for (const record of snapshot.processes) {
-        insertProcessRow(insertProcess, record);
-        for (const event of record.events) {
-          insertEventRow(insertEvent, event);
+      const deleteEvents = this.db.prepare("DELETE FROM omega_agent_process_events_current WHERE process_id = ?");
+      for (const record of table.records) {
+        const text = texts.get(record.ref.id)!;
+        const before = written?.get(record.ref.id);
+        if (before !== undefined && sameRecordText(before, text)) continue;
+        insertProcessRow(insertProcess, record, joinRecordText(text));
+        const kept = before !== undefined && continuesEvents(text, before) ? before.events.length : 0;
+        if (before !== undefined && kept === 0) deleteEvents.run(record.ref.id);
+        for (let index = kept; index < record.events.length; index += 1) {
+          insertEventRow(insertEvent, record.events[index]!, text.events[index]!);
         }
       }
       this.db.exec("COMMIT;");
+      this.written = { dataVersion, texts };
     } catch (error) {
+      this.written = undefined;
       try { this.db.exec("ROLLBACK;"); } catch { /* SQLite already ended it: a full disk, an I/O error. The first error is the one to report. */ }
       throw error;
     }
@@ -472,7 +525,8 @@ class AgentProcessKernelPostgresSnapshotStore implements AgentProcessKernelSnaps
   private readonly snapshotsRef: string;
   private readonly processesRef: string;
   private readonly eventsRef: string;
-  private readonly lastPersistedProcesses = new Map<string, { readonly payloadJson: string; readonly eventCount: number }>();
+  private readonly texts = new ProcessTableTexts(jsonbText);
+  private readonly lastPersistedProcesses = new Map<string, ProcessRecordText>();
 
   private constructor(input: {
     readonly client: AgentProcessKernelPostgresQueryClient;
@@ -526,17 +580,16 @@ class AgentProcessKernelPostgresSnapshotStore implements AgentProcessKernelSnaps
       return undefined;
     }
     const snapshot = assembleProcessKernelSnapshot(JSON.parse(String(row["payload_json"])));
+    const { textOf } = this.texts.read(snapshot);
     this.lastPersistedProcesses.clear();
     for (const record of snapshot.processes) {
-      this.lastPersistedProcesses.set(record.ref.id, {
-        payloadJson: JSON.stringify(record),
-        eventCount: record.events.length
-      });
+      this.lastPersistedProcesses.set(record.ref.id, textOf(record));
     }
     return snapshot;
   }
 
   saveSnapshot(snapshot: AgentProcessKernelSnapshot): void {
+    const table = this.texts.read(snapshot);
     const parts: string[] = ["BEGIN;"];
     const params: unknown[] = [];
     parts.push(`
@@ -553,9 +606,9 @@ class AgentProcessKernelPostgresSnapshotStore implements AgentProcessKernelSnaps
       protocol: snapshot.protocol,
       version: snapshot.version,
       capturedAt: snapshot.capturedAt,
-      processIds: snapshot.processes.map((record) => record.ref.id)
+      processIds: table.records.map((record) => record.ref.id)
     };
-    params.push(snapshot.capturedAt, snapshot.processes.length, jsonbText(header));
+    params.push(snapshot.capturedAt, table.records.length, jsonbText(header));
     // Keep snapshot history bounded so omega_process_kernel_snapshots never grows without limit.
     parts.push(`
       DELETE FROM ${this.snapshotsRef}
@@ -563,16 +616,16 @@ class AgentProcessKernelPostgresSnapshotStore implements AgentProcessKernelSnaps
     `);
 
     const nextIds = new Set<string>();
-    const nextCache = new Map<string, { readonly payloadJson: string; readonly eventCount: number }>();
+    const nextCache = new Map<string, ProcessRecordText>();
 
-    for (const record of snapshot.processes) {
+    for (const record of table.records) {
       const pid = record.ref.id;
       nextIds.add(pid);
-      const payloadJson = JSON.stringify(record);
-      nextCache.set(pid, { payloadJson, eventCount: record.events.length });
+      const text = table.textOf(record);
+      nextCache.set(pid, text);
 
       const prev = this.lastPersistedProcesses.get(pid);
-      if (prev !== undefined && prev.payloadJson === payloadJson) {
+      if (prev !== undefined && sameRecordText(prev, text)) {
         continue;
       }
 
@@ -632,9 +685,9 @@ class AgentProcessKernelPostgresSnapshotStore implements AgentProcessKernelSnaps
           event_count = EXCLUDED.event_count,
           payload_json = EXCLUDED.payload_json;
       `);
-      params.push(...postgresProcessParams(record));
+      params.push(...postgresProcessParams(record, joinRecordText(text)));
 
-      const startEventIndex = prev !== undefined && prev.eventCount <= record.events.length ? prev.eventCount : 0;
+      const startEventIndex = prev !== undefined && prev.events.length <= record.events.length ? prev.events.length : 0;
       for (let eIdx = startEventIndex; eIdx < record.events.length; eIdx += 1) {
         const event = record.events[eIdx]!;
         parts.push(`
@@ -658,7 +711,7 @@ class AgentProcessKernelPostgresSnapshotStore implements AgentProcessKernelSnaps
             category = EXCLUDED.category,
             payload_json = EXCLUDED.payload_json;
         `);
-        params.push(...postgresEventParams(event));
+        params.push(...postgresEventParams(event, text.events[eIdx]!));
       }
     }
 
@@ -744,6 +797,17 @@ class AgentProcessKernelPostgresSnapshotStore implements AgentProcessKernelSnaps
   }
 }
 
+/**
+ * `saveSnapshot` of the built-in stores: they turn the records into text and keep none, so they get the table's own.
+ * Every other function, also one around these, gets copies made at the save, which it can keep, edit or freeze.
+ * Marked as pure: a statement of its own here would load this module, and Postgres, with every chat.
+ */
+const sharesRecords = /* @__PURE__ */ (() =>
+  new WeakSet<AgentProcessKernelSnapshotStore["saveSnapshot"]>([
+    AgentProcessKernelSqliteSnapshotStore.prototype.saveSnapshot,
+    AgentProcessKernelPostgresSnapshotStore.prototype.saveSnapshot
+  ]))();
+
 function setupProcessKernelSchema(db: AgentProcessSqliteDatabase): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS omega_process_kernel_snapshots (
@@ -805,7 +869,7 @@ function setupProcessKernelSchema(db: AgentProcessSqliteDatabase): void {
   `);
 }
 
-function insertProcessRow(statement: AgentProcessSqliteStatement, record: AgentProcessRecord): void {
+function insertProcessRow(statement: AgentProcessSqliteStatement, record: AgentProcessRecord, payloadJson: string): void {
   statement.run(
     record.ref.id,
     record.kind,
@@ -832,11 +896,11 @@ function insertProcessRow(statement: AgentProcessSqliteStatement, record: AgentP
     sqliteNullableText(record.endReason),
     sqliteNullableText(record.endReasonCategory),
     record.events.length,
-    JSON.stringify(record)
+    payloadJson
   );
 }
 
-function insertEventRow(statement: AgentProcessSqliteStatement, event: AgentProcessEvent): void {
+function insertEventRow(statement: AgentProcessSqliteStatement, event: AgentProcessEvent, payloadJson: string): void {
   statement.run(
     event.processId,
     event.seq,
@@ -846,7 +910,7 @@ function insertEventRow(statement: AgentProcessSqliteStatement, event: AgentProc
     sqliteNullableText(event.fromStatus),
     sqliteNullableText(event.toStatus),
     sqliteNullableText(event.category),
-    JSON.stringify(event)
+    payloadJson
   );
 }
 
@@ -925,7 +989,7 @@ class PsqlAgentProcessKernelClient implements AgentProcessKernelPostgresQueryCli
   }
 }
 
-function postgresProcessParams(record: AgentProcessRecord): readonly unknown[] {
+function postgresProcessParams(record: AgentProcessRecord, payloadJson: string): readonly unknown[] {
   return [
     record.ref.id,
     record.kind,
@@ -952,11 +1016,11 @@ function postgresProcessParams(record: AgentProcessRecord): readonly unknown[] {
     nullableText(record.endReason),
     nullableText(record.endReasonCategory),
     record.events.length,
-    jsonbText(record)
+    payloadJson
   ];
 }
 
-function postgresEventParams(event: AgentProcessEvent): readonly unknown[] {
+function postgresEventParams(event: AgentProcessEvent, payloadJson: string): readonly unknown[] {
   return [
     event.processId,
     event.seq,
@@ -966,7 +1030,7 @@ function postgresEventParams(event: AgentProcessEvent): readonly unknown[] {
     nullableText(event.fromStatus),
     nullableText(event.toStatus),
     nullableText(event.category),
-    jsonbText(event)
+    payloadJson
   ];
 }
 

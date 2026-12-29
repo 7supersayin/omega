@@ -1000,6 +1000,19 @@ export function copyReceiptLine(entry: TranscriptEntry, delivery: CopyDelivery):
   return copiedInWords(what, delivery) + (hasCode && delivery !== "none" ? " /copy code copies only its code." : "");
 }
 
+/** An answer as a Markdown quote: `>` before every line, so that it stays one quote where it is pasted. */
+export function quoteAnswerText(text: string): string {
+  return text
+    .trimEnd()
+    .split(/\r?\n/u)
+    .map((line) => (line.length === 0 ? ">" : `> ${line}`))
+    .join("\n");
+}
+
+/** What the reader says after `c`. */
+export const quoteReceiptLine = (entry: TranscriptEntry, delivery: CopyDelivery): string =>
+  copiedInWords(`answer ${entry.n} as a quote`, delivery);
+
 /** Of the terminal's own clipboard nobody hears whether it took the text. */
 const copiedInWords = (what: string, delivery: CopyDelivery): string =>
   delivery === "clipboard"
@@ -1100,16 +1113,31 @@ export function pagerPositionLine(top: number, viewport: number, totalLines: num
   return `lines ${top + 1}–${Math.min(totalLines, top + viewport)} of ${totalLines}`;
 }
 
-/** Footer keys: as many as stand in one row of `room` cells next to the position text, the way out always. */
+/**
+ * Footer keys: as many as stand in one row of `room` cells next to the position text, the way out always. `quote` is the answer that `c`
+ * copies, 0 while no answer is on the screen, and undefined where there is none at all.
+ */
 export function pagerFooterHint(
   wrapMode = true,
   diffView?: "split" | "inline",
   room = Infinity,
+  quote?: number,
 ): string {
   const wrap = diffView === "split" ? "" : wrapMode ? "w no-wrap · " : "w wrap ←/→ · ";
   const diff =
     diffView === undefined ? "" : `s ${diffView === "split" ? "inline" : "split"} [/] hunk · `;
+  const copies = quote === undefined ? "" : quote === 0 ? "Tab answer · " : `Tab answer · c quote ${quote} · `;
   const forms = [
+    ...(copies === ""
+      ? []
+      : [
+          `↑↓ · / search n/N · ${copies}e edit · r raw · ${wrap}${diff}/copy <n> · Esc closes`,
+          `↑↓ · / search n/N · ${copies}r raw · ${diff}/copy <n> · Esc closes`,
+          `↑↓ · / search n/N · ${copies}r raw · Esc closes`,
+          `↑↓ · / search · ${copies}Esc closes`,
+          `${copies}Esc closes`,
+          quote === 0 ? "Tab answer · Esc closes" : `c quote ${quote} · Esc closes`,
+        ]),
     `↑↓ · / search n/N · e edit · r raw · ${wrap}${diff}/copy <n> · Esc closes`,
     `↑↓ · / search n/N · r raw · ${diff}/copy <n> · Esc closes`,
     ...(diff === "" ? [] : [`↑↓ · / search n/N · r raw · ${diff}Esc closes`]),

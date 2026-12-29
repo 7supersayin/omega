@@ -93,8 +93,9 @@ export async function runDailyCheck(input: {
       ...(seams !== undefined ? { seams } : {}),
     });
     if (result.kind === "error") {
+      const previous = readUpdateCheckState(env);
       const lastCheck = Date.now() - DEFAULT_INTERVAL_MS + RETRY_MS;
-      persistUpdateCheckState({ ...readUpdateCheckState(env), lastCheck }, env);
+      persistUpdateCheckState({ ...(previous ?? {}), lastCheck, notChecked: { why: "network", ...(previous?.lastCheck === undefined ? {} : { last: previous.lastCheck }) } }, env);
       return;
     }
     const checked = {

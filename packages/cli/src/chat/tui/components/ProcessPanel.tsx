@@ -16,8 +16,9 @@ import { formatHostResourceUsage, type HostResourceUsage } from "../../process-r
 import { parseMouseEvent } from "../mouse.js";
 import { rolesOf } from "../theme.js";
 import { ChoiceHint, PAGE_HINT } from "./choice-hint.js";
-import { ChoiceScreen } from "./ChoiceScreen.js";
+import { ChoiceScreen, linesInView } from "./ChoiceScreen.js";
 import { ListFrame } from "./ListFrame.js";
+import { listCardRows } from "./surface/ListCard.js";
 import { MarkedRow } from "./surface/MarkedRow.js";
 import type { Tone } from "./surface/Words.js";
 
@@ -97,7 +98,7 @@ function ProcessRow({
       <MarkedRow
         theme={theme}
         isMarked={selected}
-        words={[{ text: `${statusGlyph(proc.status)} `, tone: TONES.get(proc.status) ?? "omega" }, { text: `[${kindTag(proc.kind)}] `, tone: "muted" }, partHiddenFirst(inOneLine(proc.label))]}
+        words={[{ text: `${statusGlyph(proc.status)} `, tone: proc.attention?.needsYou === true || proc.attention?.stalled !== undefined ? "waits" : TONES.get(proc.status) ?? "omega" }, { text: `[${kindTag(proc.kind)}] `, tone: "muted" }, partHiddenFirst(inOneLine(proc.label))]}
         {...(proc.detail === undefined ? {} : { more: inOneLine(proc.detail) })}
       />
       {selected && proc.output !== undefined && proc.output.trim().length > 0 ? (
@@ -107,7 +108,12 @@ function ProcessRow({
   );
 }
 
+/** Below the list: the rows at the bottom of the window, and the one that Ink keeps free. */
+const ROWS_BELOW = 3;
+
 export interface ProcessPanelProps extends WithTheme {
+  /** Of the window: only the lines around the marked one are drawn that it has room for. */
+  readonly rows?: number | undefined;
   readonly processes: readonly RunningProcess[];
   /** Current resource sample for the main Omega process and its workspace filesystem. */
   readonly resources?: HostResourceUsage;
@@ -130,7 +136,7 @@ export interface ProcessPanelProps extends WithTheme {
  * fixed-width kind tag, the label, and an optional detail. Empty list → a single muted line. The kill hint
  * appears only when `onCancel` is wired (the integrator owns the actual interrupt).
  */
-export function ProcessPanel({ theme, processes, resources, selectedId, onCancel, onKey, onText }: ProcessPanelProps) {
+export function ProcessPanel({ rows, theme, processes, resources, selectedId, onCancel, onKey, onText }: ProcessPanelProps) {
   const summary = summarizeProcesses(processes);
   // Enter opens what can be done with the marked one. No letter stops anything: it would be the begin of a message.
   const [openId, setOpenId] = useState<string | undefined>(undefined);
@@ -170,11 +176,18 @@ export function ProcessPanel({ theme, processes, resources, selectedId, onCancel
     );
   }
 
+  const marked = processes.findIndex(({ id }) => id === selectedId);
+  // The empty row above, the use of the machine, and what the marked one has printed last.
+  const around = 1 + (resources === undefined ? 0 : 1) + ((processes[marked]?.output ?? "").trim() === "" ? 0 : 1);
+  const room = rows === undefined ? processes.length : rows - ROWS_BELOW - listCardRows(theme, rows) - around;
+  const { start, end } = linesInView(processes.length, Math.max(0, marked), room);
+  const isCut = end - start < processes.length;
   return (
     <ListFrame
       theme={theme}
+      rows={rows}
       title="Running work"
-      note={`${summary.running} active · ${summary.total} total`}
+      note={isCut ? `${summary.running} active · ${start + 1} to ${end} of ${summary.total}` : `${summary.running} active · ${summary.total} total`}
       head={resources === undefined ? undefined : <Text color={rolesOf(theme).muted} wrap="truncate-end">{formatHostResourceUsage(resources)}</Text>}
       foot={
         processes.length > 0 && onCancel !== undefined ? (
@@ -187,7 +200,7 @@ export function ProcessPanel({ theme, processes, resources, selectedId, onCancel
       {processes.length === 0 ? (
         <Text color={rolesOf(theme).muted}>Nothing runs right now.</Text>
       ) : (
-        processes.map((proc) => (
+        processes.slice(start, end).map((proc) => (
           <ProcessRow key={proc.id} theme={theme} proc={proc} selected={proc.id === selectedId} />
         ))
       )}

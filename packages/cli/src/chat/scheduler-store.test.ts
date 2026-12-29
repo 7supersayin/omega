@@ -42,6 +42,31 @@ describe("FileScheduledTaskStore", () => {
     expect(new FileScheduledTaskStore(file).load()).toEqual([]);
   });
 
+  it("leaves out entries that are not usable tasks, says how many, and keeps them in the file at every write", () => {
+    const file = path.join(dir, "mixed.json");
+    const unusable = [
+      { ...sample, id: "far-once", trigger: { kind: "once", at: 8.64e15 + 1 } },
+      { ...sample, id: "far-every", trigger: { kind: "every", intervalMs: 1_000, nextAt: 9e15 } },
+      { ...sample, id: "no-interval", trigger: { kind: "every", intervalMs: 0, nextAt: 1 } },
+      { ...sample, id: "text-time", trigger: { kind: "once", at: "soon" } },
+      { ...sample, id: "no-trigger", trigger: null },
+      { ...sample, id: "no-check", trigger: { kind: "monitor" } },
+      { ...sample, id: "odd-check", trigger: { kind: "monitor", check: { kind: "command" } } },
+      null,
+      "text"
+    ];
+    writeFileSync(file, JSON.stringify([...unusable, sample]), "utf8");
+    const store = new FileScheduledTaskStore(file);
+    expect(store.load()).toEqual([sample]);
+    expect(store.skipped).toBe(unusable.length);
+    const fired = { ...sample, status: "fired" as const };
+    store.save([fired]);
+    expect(store.load()).toEqual([fired]);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([fired, ...unusable]);
+    store.mutate((tasks) => tasks.filter(() => false));
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(unusable);
+  });
+
   it("save pretty-prints (human-inspectable)", () => {
     const file = path.join(dir, "p.json");
     new FileScheduledTaskStore(file).save([sample]);

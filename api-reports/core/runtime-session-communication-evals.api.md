@@ -1176,6 +1176,9 @@ interface ToolCall {
     readonly providerMetadata?: JsonValue;
 }
 
+// @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
 // @public (undocumented)
 type ToolName = string;
 
@@ -1185,6 +1188,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)

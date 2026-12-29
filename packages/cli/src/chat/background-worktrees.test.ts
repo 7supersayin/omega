@@ -133,6 +133,29 @@ describe("background worktrees — leak-proof lifecycle", () => {
     expect(existsSync(created.value.worktree.path)).toBe(false);
   });
 
+  it("names each new file of a lane in its status and its stat, and leaves the lane's index as it is", async () => {
+    const prepared = await prepareBackgroundWorktree({ workspaceRoot: repo, sessionId: "s1", taskId: "new-files" });
+    if (!prepared.ok) throw new Error(prepared.reason);
+    const checkout = prepared.worktree.path;
+    mkdirSync(path.join(checkout, "new", "deep"), { recursive: true });
+    writeFileSync(path.join(checkout, "new", "deep", "one.txt"), "1\n2\n");
+    writeFileSync(path.join(checkout, "new", "logo.png"), Buffer.from([137, 80, 78, 71, 0, 255]));
+    writeFileSync(path.join(checkout, "a.txt"), "changed\n");
+    const { status, diffStat, diffSummary } = await summarizeBackgroundWorktree(prepared.worktree);
+    expect(status?.split("\n").map((line) => line.trim())).toEqual(["M a.txt", "?? new/deep/one.txt", "?? new/logo.png"]);
+    expect(diffStat).toMatch(/new\/deep\/one\.txt \| +2 \+\+/u);
+    expect(diffStat).toMatch(/new\/logo\.png +\| +Bin 0 -> 6 bytes/u);
+    expect(diffStat).toContain("3 files changed");
+    expect(diffSummary).not.toContain("one.txt");
+    expect(git(checkout, ["ls-files"])).toBe("a.txt\n");
+
+    // A very long list is told by folder.
+    for (let at = 0; at < 1_000; at += 1) writeFileSync(path.join(checkout, "new", "deep", `number-${at}`), "");
+    const long = await summarizeBackgroundWorktree(prepared.worktree);
+    expect(long.status?.split("\n").map((line) => line.trim())).toEqual(["M a.txt", "?? new/"]);
+    expect(long.diffStat).toContain("1 file changed");
+  });
+
   it("exports tracked and untracked lane edits before the checkout is removed", async () => {
     const prepared = await prepareBackgroundWorktree({ workspaceRoot: repo, sessionId: "s1", taskId: "recovery" });
     expect(prepared.ok).toBe(true);

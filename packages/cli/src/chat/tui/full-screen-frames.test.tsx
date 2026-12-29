@@ -15,9 +15,9 @@ vi.mock("../reusable-login.js", async (importOriginal) => ({
   detectReusableLogins: () => [],
 }));
 
-import { Box, Text, render as inkRender, renderToString, useStdout } from "ink";
+import { Box, Text, render as inkRender, renderToString, useStdout, type DOMElement } from "ink";
 import { Terminal } from "@xterm/headless";
-import type { ReactElement } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { ChatApp } from "./App.js";
 import { buildTrustCeremony } from "../directory-trust.js";
 import { ApprovalOverlay } from "./components/ApprovalOverlay.js";
@@ -305,6 +305,57 @@ describe("full-screen frames", () => {
       expect(box.join("")).toContain("LAST");
     }
   });
+  it.each([
+    [40, 20],
+    [60, 20],
+    [30, 20],
+    [40, 11],
+  ])("lays the rows of the app over the first picture of a window that grows to %i by %i", async (columns, rows) => {
+    const stdout = new ScreenStdout(40, 10);
+    let pictures = 0;
+    function Laid() {
+      const [size, setSize] = useState([stdout.columns, stdout.rows] as const);
+      const box = useRef<DOMElement | null>(null);
+      useEffect(() => {
+        const resized = (): void => setSize([stdout.columns, stdout.rows]);
+        stdout.on("resize", resized);
+        return () => void stdout.off("resize", resized);
+      }, []);
+      useLayoutEffect(() => {
+        let root: DOMElement = box.current!;
+        while (root.parentNode !== undefined) root = root.parentNode;
+        (root as DOMElement & { onRows?: (output: string) => string }).onRows = (output) => {
+          pictures += 1;
+          return output.replace("row 1 ", "ROW 1 ");
+        };
+      }, []);
+      return (
+        <Box ref={box}>
+          <Screen lines={filled(...(size as [number, number]))} rows={size[1]} />
+        </Box>
+      );
+    }
+    const { rerender } = mount(<Laid />, stdout);
+    await stdout.screen();
+    rerender(<Laid />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    stdout.resizeTo(columns, rows);
+    await vi.waitFor(async () => {
+      await stdout.screen();
+      expect(textOf(stdout)).toContain(`row ${rows - 1} `);
+    }, patient);
+    expect(textOf(stdout).split("\n")[1]).toMatch(/^ROW 1 /u);
+    expect(pictures).toBeGreaterThan(0);
+    // Nothing that waited comes behind it.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await stdout.screen();
+    const shown = textOf(stdout).split("\n");
+    expect(shown.slice(0, rows).map((row) => row.slice(0, 5).toLowerCase())).toEqual(
+      Array.from({ length: rows }, (_, y) => `row ${y} `.slice(0, 5)),
+    );
+    expect(stdout.written).not.toContain(CLEAR_SCROLLBACK);
+  });
+
   it("cuts a row the terminal draws wider than measured, and moves no other row", async () => {
     let now = 1_000;
     vi.spyOn(performance, "now").mockImplementation(() => now);
@@ -663,6 +714,28 @@ describe("full-screen chat", () => {
     expect([stdout.columns, stdout.rows]).toEqual([80, 24]);
     await vi.waitFor(() => expect(boxEnds()).toBeLessThanOrEqual(80), patient);
     expect(boxEnds()).toBeGreaterThan(70);
+  });
+  it("keeps the scroll bar and the own message when the window grows while one reads further up", async () => {
+    const stdout = new ScreenStdout(80, 24);
+    const stdin = new QuietStdin();
+    const handlers = await openChat(stdout, stdin);
+    handlers.onMessage({ id: "u1", role: "user", text: "tell me all of it" });
+    const points = Array.from({ length: 150 }, (_, at) => `- point ${at + 1} is one row`);
+    handlers.onMessage({ id: "a1", role: "assistant", text: points.join("\n") });
+    await vi.waitFor(() => expect(textOf(stdout)).toContain("point 150 is"), patient);
+    const signs = (): readonly boolean[] => [
+      textOf(stdout).includes("\u2590"),
+      textOf(stdout).includes("tell me all of it"),
+    ];
+    for (let page = 0; page < 3; page += 1) {
+      stdin.type(`${ESC}[5~`);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    await vi.waitFor(() => expect(signs()).toEqual([true, true]), patient);
+    stdout.resizeTo(80, 50);
+    await new Promise((resolve) => setTimeout(resolve, 600)); // nothing is running, and no key comes
+    await stdout.screen();
+    expect(signs()).toEqual([true, true]);
   });
   it("shows the shell a cursor when the chat hides its own", async () => {
     const stdout = new ScreenStdout(40, 8);

@@ -155,7 +155,7 @@ export function chat(web, message, { sessionId = "demo" } = {}) {
 
 <details><summary>Source</summary>
 
-Backend selection (`packages/cli/src/web-command.ts:172-207`); the port check (`packages/cli/src/web-command.ts:1863-1869`); the on-disk store (`packages/cli/src/web-command.ts:1889-1894`).
+Backend selection (`packages/cli/src/web-command.ts:172-207`); the port check (`packages/cli/src/web-command.ts:1883-1889`); the on-disk store (`packages/cli/src/web-command.ts:1909-1914`).
 
 </details>
 
@@ -192,7 +192,7 @@ A `sessionId` keys an in-memory history. Turn 2 uses the same one, so `omega web
 
 <details><summary>Source</summary>
 
-The routes (`packages/cli/src/web-command.ts:531-644`); the default session (`packages/cli/src/web-command.ts:688`); the trace cap (`packages/cli/src/web-command.ts:251`).
+The routes (`packages/cli/src/web-command.ts:539-652`); the default session (`packages/cli/src/web-command.ts:696`); the trace cap (`packages/cli/src/web-command.ts:253`).
 
 </details>
 
@@ -226,7 +226,7 @@ The endpoint received no request while these ran, and the traces still list two 
 
 <details><summary>Source</summary>
 
-The checks (`packages/cli/src/web-command.ts:344-396`) and where every request passes them (`packages/cli/src/web-command.ts:512-529`).
+The checks (`packages/cli/src/web-command.ts:352-404`) and where every request passes them (`packages/cli/src/web-command.ts:520-537`).
 
 </details>
 
@@ -243,7 +243,7 @@ The checks (`packages/cli/src/web-command.ts:344-396`) and where every request p
 
 <details><summary>Source</summary>
 
-The built-in agent (`packages/cli/src/web-command.ts:139-151`) and `--spec` (`packages/cli/src/web-agent-spec.ts:31-35`); the host warning (`packages/cli/src/web-command.ts:1865-1871`); the sandbox, its denied commands and paths (`packages/cli/src/web-command.ts:67-94`) and the default workspace (`packages/cli/src/web-command.ts:416`); the shell approval rule (`packages/cli/src/web-approval-gate.ts:106-130`); the verifier skipped for conversational turns and read-only runs (`packages/cli/src/chat/omega-runtime.ts:830-840`, `packages/cli/src/chat/omega-runtime.ts:863-876`); the vendor list (`packages/cli/src/connect/backend.ts:377`); the vendor refusal (`packages/cli/src/web-command.ts:182-196`).
+The built-in agent (`packages/cli/src/web-command.ts:139-151`) and `--spec` (`packages/cli/src/web-agent-spec.ts:31-35`); the host warning (`packages/cli/src/web-command.ts:1885-1891`); the sandbox, its denied commands and paths (`packages/cli/src/web-command.ts:67-94`) and the default workspace (`packages/cli/src/web-command.ts:424`); the shell approval rule (`packages/cli/src/web-approval-gate.ts:127-151`); the verifier skipped for conversational turns and read-only runs (`packages/cli/src/chat/omega-runtime.ts:830-840`, `packages/cli/src/chat/omega-runtime.ts:863-876`); the vendor list (`packages/cli/src/connect/backend.ts:377`); the vendor refusal (`packages/cli/src/web-command.ts:182-196`).
 
 </details>
 

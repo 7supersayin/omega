@@ -912,4 +912,18 @@ describe("notifications surface", () => {
     expect(snapshot.telegram).toEqual({ configured: true, chatId: "9", tokenPresent: true });
     expect(snapshot.store).toEqual({ persistent: true });
   });
+
+  it("counts a workflow that waits for your reply as one that needs you", async () => {
+    const out = capture();
+    const workflowRun = { phase: "waiting", runId: "run-1" };
+    const command = createNotificationsSlashCommand({
+      io: { stdout: out.stdout }, json: false, notifySettingsStore: memoryNotifySettingsStore(),
+      getBackgroundTasks: () => [{ id: "bg-1", target: "workflow", task: "/ask", status: "running", workflowRun }],
+    });
+    await command.run("/notifications", {} as never);
+    expect(out.text()).toContain("Background tasks: 1 needs your reply — see /tasks");
+    await command.run("/notifications --json", {} as never);
+    expect(out.text()).toContain('"attention":1');
+    expect(out.text()).toContain("1 task(s) wait for your reply");
+  });
 });

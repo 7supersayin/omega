@@ -112,7 +112,7 @@ Source:
 
 - `packages/browser-tools-provider/src/consequential-action.ts:11-14`
 - `packages/browser-tools-provider/src/consequential-action.ts:86-114`
-- `packages/browser-tools-provider/src/index.ts:10072-10112`
+- `packages/browser-tools-provider/src/index.ts:10073-10113`
 - `packages/cli/src/agent-platform-tools.ts:263-263`
 - `packages/agent-harness/src/agents/browser.ts:374-394`
 
@@ -126,9 +126,9 @@ Set `deniedOrigins` to block exact http(s) origins or `*.example.com` subdomain 
 
 Source:
 
-- `packages/browser-tools-provider/src/index.ts:448-464`
-- `packages/browser-tools-provider/src/index.ts:7856-7880`
-- `packages/browser-tools-provider/src/index.ts:8183-8199`
+- `packages/browser-tools-provider/src/index.ts:449-465`
+- `packages/browser-tools-provider/src/index.ts:7857-7881`
+- `packages/browser-tools-provider/src/index.ts:8184-8200`
 - `packages/agent-harness/src/agents/browser.ts:45-57`
 
 </details>
@@ -163,7 +163,7 @@ The Anthropic provider sends `strict: true` on each function tool whose schema t
 Source:
 
 - `packages/core/src/models.ts:5329-5338`
-- `packages/core/src/models.ts:10442-10447`
+- `packages/core/src/models.ts:10468-10473`
 - `packages/core/src/structured-output-native.ts:137-158`
 
 </details>
@@ -269,8 +269,8 @@ Source:
 Source:
 
 - `packages/cli/src/society-run-command.ts:1-24`
-- `packages/cli/src/society-run-command.ts:46-55`
-- `packages/cli/src/society-run-command.ts:242-380`
+- `packages/cli/src/society-run-command.ts:47-56`
+- `packages/cli/src/society-run-command.ts:248-392`
 
 </details>
 
@@ -282,8 +282,8 @@ Source:
 
 Source:
 
-- `packages/cli/src/serve-token-command.ts:13-45`
-- `packages/cli/src/serve-token-command.ts:110-144`
+- `packages/cli/src/serve-token-command.ts:15-47`
+- `packages/cli/src/serve-token-command.ts:127-156`
 - `packages/cli/src/cli-main.ts:1510`
 
 </details>

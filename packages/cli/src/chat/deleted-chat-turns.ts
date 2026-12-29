@@ -1,16 +1,18 @@
 /**
- * The past turns of a deleted chat stay in `trajectories.jsonl` (chat-words-left.ts names them), but no chat recalls them.
- * `/delete` adds one line to that file with the name, the folder and the user of the chat, and `omega memory erase` one for each
- * chat it erased. What stands before the line is of the deleted chat, what the chat records after it is recalled as before. The line has no `id` and no `goal`, so a version that
+ * `/delete` and `omega memory erase` take the past turns of a chat out of `trajectories.jsonl` (trajectory-erasure.ts). No chat
+ * recalls those that stay: that cannot be taken out, that may be of another chat too, or that an earlier version left. For them,
+ * one line in that file has the name, the folder and the user of the chat. What stands before the line is of the deleted chat, what the chat records after it is recalled as before. The line has no `id` and no `goal`, so a version that
  * does not know it skips it.
  *
  * `/forget` adds a line too, with the ids of the turns that have an erased fact in their words, and its undo one that takes them back.
+ * An erase adds one with the ids of the rows it took out, and nothing else of them: a server can still have copies.
  */
 import {
   appendFileSync,
   closeSync,
   existsSync,
   fstatSync,
+  mkdirSync,
   openSync,
   readFileSync,
   readSync,
@@ -21,6 +23,7 @@ import { ownField } from "../own-fields.js";
 
 const DELETED_CHAT = "deletedChat";
 const FORGOTTEN_TURNS = "forgottenTurns";
+const ERASED_TURNS = "erasedTurns";
 
 /** A chat by the names that its records of past turns have. */
 export interface DeletedChat {
@@ -32,10 +35,47 @@ export interface DeletedChat {
 /** A name with a UUID is of one chat only. Any other, such as `main`, another folder can have too. */
 export const ONE_CHAT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/u;
 
+/** The names in a line that marks a deleted chat; undefined for any other line. */
+export function markedChat(row: unknown): Record<string, unknown> | undefined {
+  const chat: unknown =
+    row !== null && typeof row === "object"
+      ? ownField(row as Record<string, unknown>, DELETED_CHAT)
+      : undefined;
+  return chat !== null && typeof chat === "object" ? (chat as Record<string, unknown>) : undefined;
+}
+
+/** Notes in `file` that the rows with these ids were erased, so that no chat is given the copy that a server has of one. */
+export function noteErasedTurns(file: string, ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const line = { [ERASED_TURNS]: { ids: [...new Set(ids)], at: new Date().toISOString() } };
+  if (existsSync(file)) appendLine(file, line);
+  else appendFileSync(file, `${JSON.stringify(line)}\n`, { encoding: "utf8", mode: 0o600 });
+}
+
+/** The ids of the rows that an erase took out, as `file` notes them. */
+export function erasedTurnIds(file: string): readonly string[] {
+  let text: string;
+  try {
+    if (!statSync(file).isFile()) return [];
+    text = readFileSync(file, "utf8");
+  } catch {
+    return [];
+  }
+  if (!text.includes(`"${ERASED_TURNS}"`)) return [];
+  return text
+    .split("\n")
+    .flatMap((line) =>
+      line.includes(`"${ERASED_TURNS}"`)
+        ? markOf(ownField(rowOf(line) ?? {}, ERASED_TURNS)).ids
+        : [],
+    );
+}
+
 const textOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
 /** The same for all records of one chat; undefined for a record that names none. */
-function chatKey(row: unknown): string | undefined {
+export function chatKey(row: unknown): string | undefined {
   if (row === null || typeof row !== "object") return undefined;
   const { sessionId, workspace, userId } = {
     sessionId: ownField(row, "sessionId"),

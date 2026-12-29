@@ -28,6 +28,7 @@ import { oneLine, truncateText, writeOut } from "./utils.js";
 import { wordToCopy } from "../copy-line.js";
 import { andThen, goOnCommand } from "./go-on-command.js";
 import { isNotInPlan } from "./usage-limit-error.js";
+import { buildEndpointTurnFailure } from "./own-endpoint-failure.js";
 
 /** A retry can not help a refused or expired credential, so that failure names the sign-in instead of /retry. */
 export const TURN_CREDENTIAL_REFUSED = "The provider refused your sign-in or key.";
@@ -186,7 +187,7 @@ export function writeOneShotFailureForScript(
   refusedModel?: RefusedModelAdvice,
 ): void {
   const before = failureIn190({ ...input, message: copilotRefusalIn190(input.message) }, refusedModel);
-  const now = withRefusedModel(buildOneShotTurnFailure(input), refusedModel);
+  const now = withRefusedModel(buildEndpointTurnFailure(input), refusedModel);
   // No script reads the screen of a person: they get one text, the better one.
   if ((io.stdout ?? process.stdout).isTTY === true) {
     writeOut(io, formatOneShotTurnFailure(now));
@@ -204,7 +205,7 @@ export function writeOneShotFailureForScript(
 
 /** A failed `-p` run with `--json`: the record on stdout, in the words a script knows. */
 export function oneShotFailureRecord(input: OneShotTurnFailureInput, refusedModel?: RefusedModelAdvice): OneShotTurnFailure {
-  const record = buildOneShotTurnFailure({
+  const record = buildEndpointTurnFailure({
     ...input,
     message: copilotRefusalIn190(input.message),
     record: true,
@@ -215,7 +216,7 @@ export function oneShotFailureRecord(input: OneShotTurnFailureInput, refusedMode
 /** What that record does not say better goes to stderr. */
 export function writeBesideRecord(io: ChatCommandIo, input: OneShotTurnFailureInput, refusedModel?: RefusedModelAdvice): void {
   const isPlan = fixOfPlanLimit(input, refusedModel) !== undefined;
-  const now = withRefusedModel(buildOneShotTurnFailure(input), isPlan ? refusedModel : undefined);
+  const now = withRefusedModel(buildEndpointTurnFailure(input), isPlan ? refusedModel : undefined);
   const record = oneShotFailureRecord(input, refusedModel);
   const stderr = io.stderr ?? process.stderr;
   if (now.cause.detail !== record.cause.detail) stderr.write(`  Cause: ${now.cause.detail}\n`);

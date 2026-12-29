@@ -17,7 +17,7 @@
  */
 import { beforePartHiddenNote } from "../terminal-text-sanitizer.js";
 import { COMMAND_OF_A_STEP, type RunningProcess } from "../process-registry.js";
-import type { LaneAttention } from "../lane-attention.js";
+import { type LaneAttention, laneNote } from "../lane-attention.js";
 import { runningName } from "./command-words.js";
 import { formatActivityElapsed, plainLine } from "./live-activity.js"; import { redactApprovalVisibleText } from "../sensitive-text-redaction.js";
 
@@ -44,7 +44,7 @@ export interface TrayEntry {
   readonly since: number;
   readonly status: TrayStatus;
   readonly endedAt?: number;
-  /** Why a finished row failed, when known. */
+  /** Why a finished row failed, when known; of a lane at work, that it needs you or is silent. */
   readonly reason?: string;
   /** A `!` line that ended without a result: the word the row shows instead of a time. */
   readonly noResult?: string;
@@ -98,6 +98,7 @@ export function trayEntriesFromProcesses(
         since: startedAt(p.startedAt, now),
         status: p.status,
         ...(p.attention !== undefined ? { attention: p.attention } : {}),
+        ...(laneNote(p.attention) !== undefined ? { reason: laneNote(p.attention)! } : {}),
       });
     } else if (p.kind === "shell" && p.detail === COMMAND_OF_A_STEP) {
       continue; // its step names it, while it runs and when it ends
@@ -311,12 +312,12 @@ export function trayView(state: TrayState, now: number, columns: number): TrayVi
         ? formatActivityElapsed(now - e.since)
         : e.noResult ?? `${e.status === "done" ? "done" : e.status === "stale" ? (e.kind === "task" ? "stopped, resumable" : "stopped") : "failed"} after ${formatActivityElapsed((e.endedAt ?? now) - e.since)}`;
     const tag = TAGS[e.kind];
-    const reason = e.status === "failed" && e.reason !== undefined ? ` — ${e.reason}` : "";
+    const reason = (e.status === "failed" || e.status === "running") && e.reason !== undefined ? ` — ${e.reason}` : "";
     const free = width - 2 - (tag.trim().length > 0 ? tag.length + 1 : 0) - time.length - 3;
     return {
       id: e.id,
       glyph: glyphFor(e.status),
-      tone: e.status,
+      tone: e.status === "running" && (e.attention?.stalled !== undefined || e.attention?.needsYou === true) ? "stale" : e.status,
       tag: tag.trim().length > 0 ? tag : "",
       text: clipCells(`${e.label}${reason}`, Math.max(6, free)),
       time,

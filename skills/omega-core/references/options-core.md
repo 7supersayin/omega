@@ -1148,7 +1148,7 @@ Fields: `task`, `members`, `run`.
 
 Import from `@future-agi/omega-core`; declared in `packages/core/src/harness-os/sandbox/types.ts`; reached from `createContainerSandboxProvider().collectArtifacts(options) (@future-agi/omega-core API imported by a docs example)`.
 
-Fields: `maxFiles`, `rejectSymlinks`, `label`.
+Fields: `maxFiles`, `rejectSymlinks`, `onWorkspaceTree`, `label`.
 
 ## CollectiveKnowledgeLedgerOptions
 
@@ -5552,7 +5552,7 @@ Fields: `providers`, `tools`, `artifactService`, `artifactAppName`, `skills`, `m
 
 Import from `@future-agi/omega-core`; declared in `packages/core/src/runtime.ts`; reached from `new OmegaRuntime().run(options)`.
 
-Fields: `priorToolOffers`, `toolErrors`, `toolRetry`, `onModelRefusal`, `model`, `subagentModelPolicy`, `subagentModelId`, `onModelStreamEvent`, `onModelResponse`, `onModelFailure`, `onToolPlan`, `onToolExecutionStarted`, `onToolExecutionSettled`, `onToolResult`, `onTurnCommitted`, `onToolApprovalPending`, `pendingToolTurn`, `receiptCarry`, `signal`, `shellJobs`, `initialToolChoice`, `parallelToolCalls`, `initialReasoningEffort`, `modelSettings`, `maxToolCalls`, `toolCallBudget`, `strictToolAllowlist`, `suppressEmbodimentEpisodeWrites`, `suppressAdaptiveToolObservations`, `skipAdversarialVerify`, `completionContract`, `continueOnOutputTruncation`, `cacheSafeOverflowTrim`, `contextOverflowRefillFraction`, `onContextWindowExceeded`, `failOnOutputTruncation`, `verifyBeforeFinish`, `budgetWarning`, `requestBodyLimitBytes`, `verifyGate`, `epistemicLedger`, `pidBudgetController`, `promptCacheKey`, `workspaceTransactions`, `contractVerifier`, `preFinishCheck`, `completionAudit`, `actionFollowThrough`, `journal`, `agents`, `streamReadOnlyVerificationTurns (from OmegaRuntimeRunOptions)`, `onSelectedToolPlan (from OmegaRuntimeRunOptions)`, `deadline (from OmegaRuntimeRunOptions)`, `deadlineFinishNudge (from OmegaRuntimeRunOptions)`, `deadlineCounters (from OmegaRuntimeRunOptions)`, `onBeforeCompact (from OmegaRuntimeRunOptions)`, `outputTruncation (from OmegaRuntimeRunOptions)`, `runContext (from OmegaRuntimeRunOptions)`, `dedupeIdenticalMutations (from OmegaRuntimeRunOptions)`, `modelRetry (from OmegaRuntimeRunOptions)`, `inputAuthoredByOwner (from OmegaRuntimeRunOptions)`, `beforeFirstModelDispatch (from OmegaRuntimeRunOptions)`, `rawStringToolResults (from OmegaRuntimeRunOptions)`.
+Fields: `priorToolOffers`, `toolErrors`, `toolRetry`, `onModelRefusal`, `model`, `subagentModelPolicy`, `subagentModelId`, `onModelStreamEvent`, `onModelResponse`, `onModelFailure`, `onToolPlan`, `onToolExecutionStarted`, `onToolExecutionSettled`, `onToolResult`, `onTurnCommitted`, `onToolApprovalPending`, `pendingToolTurn`, `receiptCarry`, `signal`, `shellJobs`, `initialToolChoice`, `parallelToolCalls`, `initialReasoningEffort`, `modelSettings`, `maxToolCalls`, `toolCallBudget`, `strictToolAllowlist`, `suppressEmbodimentEpisodeWrites`, `suppressAdaptiveToolObservations`, `skipAdversarialVerify`, `completionContract`, `continueOnOutputTruncation`, `cacheSafeOverflowTrim`, `contextOverflowRefillFraction`, `onContextWindowExceeded`, `failOnOutputTruncation`, `verifyBeforeFinish`, `budgetWarning`, `requestBodyLimitBytes`, `verifyGate`, `epistemicLedger`, `pidBudgetController`, `promptCacheKey`, `workspaceTransactions`, `contractVerifier`, `preFinishCheck`, `completionAudit`, `actionFollowThrough`, `journal`, `agents`, `streamReadOnlyVerificationTurns (from OmegaRuntimeRunOptions)`, `onSelectedToolPlan (from OmegaRuntimeRunOptions)`, `deadline (from OmegaRuntimeRunOptions)`, `deadlineFinishNudge (from OmegaRuntimeRunOptions)`, `deadlineCounters (from OmegaRuntimeRunOptions)`, `onBeforeCompact (from OmegaRuntimeRunOptions)`, `outputTruncation (from OmegaRuntimeRunOptions)`, `runContext (from OmegaRuntimeRunOptions)`, `dedupeIdenticalMutations (from OmegaRuntimeRunOptions)`, `modelRetry (from OmegaRuntimeRunOptions)`, `inputAuthoredByOwner (from OmegaRuntimeRunOptions)`, `beforeFirstModelDispatch (from OmegaRuntimeRunOptions)`, `rawStringToolResults (from OmegaRuntimeRunOptions)`, `typedInput (from OmegaRuntimeRunOptions)`, `saveTurnNotes (from OmegaRuntimeRunOptions)`.
 
 ## OmegaSchemaMigrationPlanOptions
 
@@ -7352,7 +7352,7 @@ Fields: `approvedBaseDir`, `ownershipScope`.
 
 Import from `@future-agi/omega-core`; declared in `packages/core/src/harness-os/sandbox/types.ts`; reached from `createContainerSandboxProvider().createWorkspace(spec) (@future-agi/omega-core API imported by a docs example)`.
 
-Fields: `label`, `prefix`, `baseDir`, `files`, `fileModes`, `ownershipScope`.
+Fields: `label`, `prefix`, `baseDir`, `files`, `fileModes`, `directoryModes`, `modifiedTimes`, `links`, `ownershipScope`.
 
 ## SapAiCoreChatProviderOptions
 

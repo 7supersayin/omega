@@ -878,7 +878,8 @@ describe("request paths in the source", () => {
       '/channels/telegram/${String(field(entry, "entryId"))}',
       '/channels/telegram/${shown(field(entry, "entryId"))}',
     ],
-    "chat/forged-tools.ts": ["encodeURIComponent(FORGE_TEST_NETWORK_DENY)"],
+    // Omega's own code in a data: address, for `node --import`.
+    "chat/forged-tools.ts": ["encodeURIComponent(source)"],
     // A file in the person's home folder, for a path written with `~` or `$HOME`.
     "chat/home-signs.ts": ["${base}/${match[2]}", "${base}/${written.slice(prefix.length)}"],
     // The name and secret of a client in a Basic header (RFC 6749, 2.3.1).

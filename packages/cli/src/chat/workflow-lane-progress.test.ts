@@ -145,4 +145,16 @@ describe("workflow lane progress", () => {
     expect(notice).not.toContain("\n");
     expect(formatWorkflowLaneStepNotice({ taskId: "bg-4", ref: { ...progressRef, phase: "succeeded" } })).toContain("succeeded");
   });
+
+  it("a step that ran out of time says so, until it is tried again", async () => {
+    const { formatWorkflowLaneProgress, initialWorkflowLaneProgress, reduceWorkflowLaneProgress } = await load();
+    const begin = initialWorkflowLaneProgress({ nodes: NODES });
+    const error = "Workflow node draft timed out after 500 ms.";
+    const out = reduceWorkflowLaneProgress(begin, event("workflow.step.failed", { nodeId: "draft", error }));
+    expect(out.steps[1]).toMatchObject({ state: "failed", reason: "timed_out" });
+    expect(formatWorkflowLaneProgress(ref({ progress: out }))).toContain("failed, timed out");
+    const again = reduceWorkflowLaneProgress(out, event("workflow.step.started", { nodeId: "draft" }));
+    expect(again.steps[1]).not.toHaveProperty("reason");
+    expect(reduceWorkflowLaneProgress(begin, event("workflow.step.failed", { nodeId: "draft", error: "boom" })).steps[1]).not.toHaveProperty("reason");
+  });
 });

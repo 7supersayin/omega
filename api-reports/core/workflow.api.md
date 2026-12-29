@@ -3964,6 +3964,12 @@ interface OmegaRuntimeRunOptions {
     readonly rawStringToolResults?: boolean;
 }
 
+// @public (undocumented)
+interface OmegaRuntimeRunOptions {
+    readonly saveTurnNotes?: () => boolean;
+    readonly typedInput?: string;
+}
+
 // @public
 type OmegaSpeechAudioInput = Uint8Array | ArrayBuffer | Blob;
 
@@ -5756,6 +5762,9 @@ interface ToolDefinition<TInput extends JsonObject = JsonObject, TOutput extends
 }
 
 // @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
+// @public
 type ToolErrorPolicy = "return" | "raise" | ((error: unknown, call: ToolCall) => "return" | "raise");
 
 // @public (undocumented)
@@ -6110,6 +6119,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)

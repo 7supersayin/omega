@@ -13,7 +13,7 @@
       "packages/core/src/runtime.ts:2458": [{ "text": "this.approvalRiskThreshold = runtimeGateOption(options, \"approvalRiskThreshold\") ?? \"high\";", "sha": "cc2d202d1b3f" }],
       "packages/core/src/runtime.ts:7832-7836": [{ "text": "taskId: journalTaskId,", "sha": "496545bc5b7f" }],
       "packages/core/src/runtime.ts:7848-7859": [{ "text": "toolResultMediaNonReplayable: true,", "sha": "c432ad01391b" }],
-      "packages/core/src/runtime.ts:8861-8882": [{ "text": "// Physical failure is host-visible, never model-visible. Diagnostics must not replace it.", "sha": "ec925655386c" }],
+      "packages/core/src/runtime.ts:8861-8882": [{ "text": "// Physical failure is host-visible, never model-visible. Diagnostics must not replace it.", "sha": "8baebbd6f898" }],
       "packages/core/src/tool-dispatch.ts:34-48": [{ "text": "export async function dispatchToolCalls<C, R>(", "sha": "3313ee82fc24" }]
     }
   }

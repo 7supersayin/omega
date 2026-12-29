@@ -35,10 +35,39 @@ const STEERING_HEADER_EXACT = new Set([
   "[execution result reconciliation]",
   "[computed result fidelity guard]",
   "[candidate verification]",
+  "[candidate resolution receipt boundary]",
+  "[answer contract audit]",
+  "[answer contract before execution]",
+  "[browser aggregate entity-identity guard]",
+  "[browser aggregate evidence requirement]",
+  "[browser aggregate evidence requirement — no aggregatable table on this page]",
+  "[browser aggregate provenance conflict]",
+  "[browser aggregate requirement released — this page has no aggregatable table]",
+  "[browser complete aggregate scope guard]",
+  "[browser completion continuation]",
+  "[browser completion critic: escalation]",
+  "[browser completion critic: progress guard]",
+  "[browser dashboard scope guard]",
+  "[browser full-history scope guard]",
+  "[browser semantic loop guard]",
+  "[browser semantic loop guard: escalation]",
+  "[browser table aggregate scope guard]",
+  "[browser windowed aggregate scope guard]",
+  "[implementation completion continuation]",
+  "[implementation completion critic: escalation]",
+  "[implementation completion critic: progress guard]",
+  "[implementation completion gate]",
+  "[implementation progress guard]",
+  "[implementation progress guard: escalation]",
+  "[implementation verification gate]",
+  "[structured-row deadline audit]",
+  "[structured-row evidence check]",
+  "[structured-row mapping check]",
+  "[structured-row retrieval progress]",
 ]);
 
-/** Families whose producers vary the header tail (`[implementation progress guard: escalation]`). */
-const STEERING_HEADER_FAMILY = /^\[(?:implementation|browser|structured-row|answer contract|candidate resolution) [^\]\n]*\]/u;
+/** What an earlier version took for such a header. A message of the person can begin like this too. */
+const EARLIER_HEADER_FAMILY = /^\[(?:implementation|browser|structured-row|answer contract|candidate resolution) [^\]\n]*\]/u;
 
 /** True for a controller instruction to the model that was stored as a user row. */
 export function isRuntimeSteeringText(text: string): boolean {
@@ -46,7 +75,12 @@ export function isRuntimeSteeringText(text: string): boolean {
   if (!head.startsWith("[")) return false;
   const close = head.indexOf("]");
   if (close < 0) return false;
-  return STEERING_HEADER_EXACT.has(head.slice(0, close + 1)) || STEERING_HEADER_FAMILY.test(head);
+  return STEERING_HEADER_EXACT.has(head.slice(0, close + 1));
+}
+
+/** True for a message of the person that an earlier version saved as an instruction of its own, for how it begins (`[browser bug] ...`). */
+export function wasTakenForSteering(text: string): boolean {
+  return EARLIER_HEADER_FAMILY.test(text.trimStart()) && !isRuntimeSteeringText(text);
 }
 
 function isCompactionSummary(text: string): boolean {

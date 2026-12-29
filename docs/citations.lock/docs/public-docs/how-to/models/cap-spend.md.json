@@ -4,10 +4,10 @@
   "docs": {
     "docs/public-docs/how-to/models/cap-spend.md": {
       "packages/cli/src/chat/help-text.ts:74-75": [{ "text": "...helpOption(\"--token-budget <n>\", \"Warn past this many tokens, every model call counted; stop new team-route/task-tree members, not the lead.\"),", "sha": "bd9dd9064f6b" }],
-      "packages/cli/src/chat/turn-cost.ts:154-298": [{ "text": "/** A `vendor:` prefix, as on `vertex:gemini-3.5-flash` or `anthropic:claude-sonnet-5`. */", "sha": "e1ec2e43b9fc" }],
+      "packages/cli/src/chat/turn-cost.ts:154-321": [{ "text": "/** A `vendor:` prefix, as on `vertex:gemini-3.5-flash` or `anthropic:claude-sonnet-5`. */", "sha": "db0d3fdb9c80" }],
       "packages/core/src/anthropic-media-token-bound.ts:1-89": [{ "text": "/**", "sha": "7d5720f14001" }],
       "packages/core/src/image-token-bound.ts:1-62": [{ "text": "/**", "sha": "c52022d42c4f" }],
-      "packages/core/src/model-list-prices.ts:112-291": [{ "text": "/**", "sha": "4e7a33294175" }],
+      "packages/core/src/model-list-prices.ts:113-294": [{ "text": "/**", "sha": "28aa0893404f" }],
       "packages/core/src/models.ts:2463-2505": [{ "text": "constructor(options: StructuredResponsesOptions) {", "sha": "9e47ac4a46cb" }],
       "packages/core/src/models.ts:4547-4576": [{ "text": "private readonly toolSearch: \"regex\" | \"bm25\" | false | undefined;", "sha": "cc65a5f7b17c" }],
       "packages/core/src/models.ts:5914-5940": [{ "text": "throw new TypeError(\"AnthropicMessagesProvider cannot mix documents with citations on and off in one request: set citations on all of them or none.\");", "sha": "fa374f29be48" }],

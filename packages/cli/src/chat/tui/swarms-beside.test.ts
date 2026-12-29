@@ -113,6 +113,78 @@ describe("swarms beside the chat", () => {
     expect(messages.map(({ text }) => text).join("\n")).not.toMatch(/bg-|lane|background/iu);
   }, 60_000);
 
+  it("the model hears the numbers of the screen: how many were asked for, began, are done and gave nothing, and why fewer", async () => {
+    const goals = ["read cart.js", "read tax.js", "read price.js"];
+    chat = await openSwarmChat({
+      replies: [
+        { calls: [swarmCall("call-1", "make the checkout fast", goals)] },
+        { text: "They look at it." },
+        { text: "Here it is." },
+      ],
+      member: (_, goal) => {
+        if (goal === "read tax.js") throw new Error("the model is gone");
+        return undefined;
+      },
+    });
+    const { until, answers, status, send, release, jobs, model } = chat;
+    send("use 200 agents for the checkout");
+    await until(() => answers().includes("They look at it.") && status.busy === false);
+    // The answer of the call that started them.
+    const begun = textOf(model.chat[1]!);
+    expect(begun).toMatch(/"askedFor":\s*200/u);
+    expect(begun).toMatch(/"parts":\s*3/u);
+    release(...goals);
+    await until(() => answers().includes("Here it is.") && status.busy === false);
+    const [report] = withResults();
+    const [, numbers] = /^Its agents: (\{.*\})$/mu.exec(textOf(report!)) ?? [];
+    const shown = jobs()[0]!.numbers;
+    expect(shown).toMatchObject({ all: 3, done: 2, failed: 1, asked: 200 });
+    expect(JSON.parse(numbers!)).toMatchObject({
+      askedFor: 200,
+      worked: shown.all,
+      atWorkNow: 0,
+      tasks: 3,
+      done: shown.done,
+      noResult: shown.failed + shown.stopped,
+      tellThePerson: expect.stringContaining(
+        "1 gave no result. You asked for 200 agents: the work was split into 3 tasks.",
+      ) as string,
+    });
+  }, 60_000);
+
+  it("two swarms of one message each have their own numbers, and the last one those of both", async () => {
+    const more = ["look at german", "look at french", "look at dutch"];
+    chat = await openSwarmChat({
+      replies: [
+        { calls: [CHECKOUT, swarmCall("call-2", "find missing texts", more)] },
+        { text: "Two swarms look at it." },
+        { text: "The checkout is known." },
+        { text: "All is known." },
+      ],
+    });
+    const { until, answers, status, send, release } = chat;
+    send(ASK);
+    await until(() => work([...FIRST, ...more]) && status.busy === false);
+    release(...FIRST);
+    await until(() => answers().includes("The checkout is known.") && status.busy === false);
+    release(...more);
+    await until(() => answers().includes("All is known.") && status.busy === false);
+    const told = withResults().map(
+      (one) =>
+        JSON.parse(
+          /^Its agents: (\{.*\})$/mu.exec(textOf(one).split("find missing texts\n").at(-1)!)![1]!,
+        ) as JsonObject,
+    );
+    expect(told[0]).toMatchObject({ worked: 2, tasks: 2, done: 2, mostAtTheSameTime: 2 });
+    expect(told[0]).not.toHaveProperty("allSwarmsOfThatMessage");
+    expect(told.at(-1)).toMatchObject({
+      worked: 3,
+      tasks: 3,
+      done: 3,
+      allSwarmsOfThatMessage: { worked: 5, tasks: 5, done: 5 },
+    });
+  }, 60_000);
+
   it("gives the results to a message of the person that comes first", async () => {
     const { until, answers, status, release, send, model } = await both([
       { text: "Hello.", gate: "the greeting" },

@@ -736,6 +736,9 @@ interface ToolDefinition<TInput extends JsonObject = JsonObject, TOutput extends
     readonly isConcurrencySafe?: (input: JsonObject) => boolean;
 }
 
+// @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
 // @public (undocumented)
 type ToolEvidenceKind = "argument_keys" | "path" | "command" | "stdout" | "stderr" | "content_preview" | "screenshot" | "transcript" | "diff" | "artifact_uri" | "permission_decision";
 
@@ -818,6 +821,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)

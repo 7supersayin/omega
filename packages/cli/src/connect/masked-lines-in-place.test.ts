@@ -199,6 +199,8 @@ const NO_NEED: Record<string, string> = {
     "relative workspace paths written by an agent, which have to stay exact",
   "chat/kept-files.ts": "the path of a kept file, which has to stay exact",
   "chat/running-steps.ts": "masks each text of a row before it becomes JSON",
+  "chat/trajectory-erasure.ts":
+    "rows of past turns that stay when others are taken out, as they were masked before",
   "chat/tui/kept-steps.ts":
     "each line and each output goes through the mask of the teams (team-log.ts)",
   "chat/tui/tool-output-artifacts.ts": "the printed text, masked as text; no JSON",

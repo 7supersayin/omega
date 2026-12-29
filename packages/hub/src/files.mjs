@@ -289,18 +289,22 @@ export function checkFiles(walked, where, { published = false, source = false, t
   for (const rel of walked.symlinks) fail(`${rel} is a symlink`, "copy the file in instead", `${where}/${rel}`);
   for (const rel of walked.nodeModules) fail(`${rel} is a node_modules folder`, "delete it; entries import only node:* built-ins and shipped Omega packages", `${where}/${rel}`);
   let total = 0;
+  const secrets = new Set();
   for (const file of walked.files) {
     total += file.bytes;
     const base = path.posix.basename(file.rel);
     const at = `${where}/${file.rel}`;
-    if (/^\.env(?:\..*)?$/.test(base) && base !== ENV_EXAMPLE_FILE) {
-      fail(`${file.rel} may hold real values`, `delete it; list names only in ${ENV_EXAMPLE_FILE}`, at);
-      continue;
-    }
     const known = onAnyDisk(base);
     if (LOCK_FILES.has(known) || MANAGER_FILES.has(known)) {
       const kind = LOCK_FILES.has(known) ? "is a lock file" : "has settings of a package manager";
       fail(`${file.rel} ${kind}: it decides which packages are installed, and nobody reads that in a review`, "delete it", at);
+      continue;
+    }
+    // An entry that is out already is held to the names it was published by.
+    const secret = published ? (/^\.env(?:\..*)?$/.test(base) && base !== ENV_EXAMPLE_FILE ? file.rel : null) : secretPath(file.rel);
+    if (secret !== null) {
+      if (!secrets.has(secret)) fail(`${secret} may hold real values`, `delete it; list names only in ${ENV_EXAMPLE_FILE}`, `${where}/${secret}`);
+      secrets.add(secret);
       continue;
     }
     const strange = oddName(file.rel) ?? (published ? null : strangeKind(file.rel, source));
@@ -423,6 +427,7 @@ export function checkSelfContained(walked, root, where) {
   return { findings, imports: [...imports].sort() };
 }
 
+const HOME_PATH = "a personal home path";
 /**
  * Values that look like credentials. Names (OPENAI_API_KEY) are fine; values never belong in an entry.
  * @type {[string, RegExp][]}
@@ -434,11 +439,159 @@ export const SECRET_PATTERNS = [
   ["a Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/],
   ["a Slack token", /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
   ["a private key", new RegExp("-----BEGIN [A-Z ]*" + "PRIVATE KEY-----")],
-  ["a personal home path", new RegExp("(?:/" + "Users/|/home/)[A-Za-z0-9._-]+/")]
+  [HOME_PATH, new RegExp("(?:/" + "Users/|/home/)[A-Za-z0-9._-]+/")]
+];
+
+/**
+ * The folders, file names and text shapes that `omega deploy` takes for secrets (packages/agent-server/src/deploy/bundle.ts
+ * and secret-shapes.ts). This package has no dependencies, so the list stands here too: test/secret-rules.test.mjs compares
+ * it with the rules that both bundlers follow, as recorded in sdks/python/omega_client/tests/bundle-vectors.json.
+ */
+const SECRET_FOLDERS = new Set(["secrets",".secrets",".ssh",".aws",".kube"]);
+const SECRET_FILES = new Set([
+  ".env", ".envrc", ".dev.vars", ".npmrc", ".netrc", ".pypirc", ".htpasswd", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+  "credentials.json", "token.json", "secrets.json", "secrets.yaml", "secrets.yml", "kubeconfig", "kubeconfig.yaml", "kubeconfig.yml"
+]);
+const SECRET_NAMES = [
+  /^\.env\.(?!example$)/i,
+  /^\.dev\.vars\./i,
+  /^credentials[^/]*\.json$/i,
+  /(?:^|[-_.])service[-_]?account(?:[-_.].*)?\.json$/i,
+  /\.tfstate(?:\.backup)?$/i,
+  /\.tfvars(?:\.json)?$/i,
+  /\.(?:pem|key|p12|pfx|jks|keystore)$/i
+];
+
+/** The part of a path that is named like a secret: its first such folder (`config/secrets/`), else the file; or null. */
+export function secretPath(rel) {
+  const parts = rel.split("/");
+  const folder = parts.slice(0, -1).findIndex((part) => SECRET_FOLDERS.has(part));
+  if (folder >= 0) return `${parts.slice(0, folder + 1).join("/")}/`;
+  const name = parts.at(-1);
+  return SECRET_FILES.has(name.toLowerCase()) || SECRET_NAMES.some((pattern) => pattern.test(name)) ? rel : null;
+}
+
+/** What a manual or a template writes in the place of a key. */
+const STAND_IN =
+  "(?![A-Za-z0-9_-]{0,200}(?:your|YOUR|Your|here|HERE|fake|FAKE|test|TEST|demo|DEMO|dummy|DUMMY|sample|SAMPLE|example|EXAMPLE|xxxxx|XXXXX|aaaaaa|AAAAAA|000000|111111|123456|abcdef|ABCDEF|change|CHANGE|replace|REPLACE|insert|INSERT|placeholder|PLACEHOLDER))";
+
+/**
+ * How the keys of the services begin that Omega knows, and what a whole one looks like; `true` for one with letters before it.
+ * @type {[string, string, true?][]}
+ */
+const KEY_SHAPES = [
+  ["sk-ant-", String.raw`sk-ant-(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{20,}`],
+  ["sk-proj-", String.raw`sk-proj-(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{20,}`],
+  ["sk-svcacct-", String.raw`sk-svcacct-(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{20,}`],
+  ["sk-admin-", String.raw`sk-admin-(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{20,}`],
+  ["sk-or-", String.raw`sk-or-(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{20,}`],
+  ["sk-lf-", String.raw`sk-lf-(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{20,}`],
+  ["lsv2_", String.raw`lsv2_(?:pt|sk)_[0-9a-f]{32}_[0-9a-f]{10}(?![A-Za-z0-9])`],
+  ["pplx-", String.raw`pplx-[A-Za-z0-9]{48}(?![A-Za-z0-9])`],
+  ["nvapi-", String.raw`nvapi-[A-Za-z0-9_-]{60,}`],
+  ["csk-", String.raw`csk-[a-z0-9]{48}(?![A-Za-z0-9])`],
+  ["r8_", String.raw`r8_[A-Za-z0-9]{37}(?![A-Za-z0-9])`],
+  ["jina_", String.raw`jina_[A-Za-z0-9_-]{60,}`],
+  ["llx-", String.raw`llx-[A-Za-z0-9]{48}(?![A-Za-z0-9])`],
+  ["glpat-", String.raw`glpat-(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{20,}`],
+  ["gldt-", String.raw`gldt-(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{20,}`],
+  ["glrt-", String.raw`glrt-(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{20,}`],
+  ["glptt-", String.raw`glptt-[0-9a-f]{40}(?![A-Za-z0-9])`],
+  ["glcbt-", String.raw`glcbt-[A-Za-z0-9]{1,5}_[A-Za-z0-9_-]{20}(?![A-Za-z0-9])`],
+  ["gloas-", String.raw`gloas-[A-Za-z0-9_-]{64}(?![A-Za-z0-9])`],
+  ["npm_", String.raw`npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])`],
+  ["pypi-AgEIcHlwaS5vcmc", String.raw`pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}`],
+  ["pypi-AgENdGVzdC5weXBpLm9yZw", String.raw`pypi-AgENdGVzdC5weXBpLm9yZw[A-Za-z0-9_-]{50,}`],
+  ["dckr_", String.raw`dckr_(?:pat|oat)_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{27,}`],
+  [".atlasv1.", String.raw`[A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_-]{60,}`, true],
+  ["HRKU-AA", String.raw`HRKU-AA[A-Za-z0-9_-]{58,}`],
+  ["fo1_", String.raw`fo1_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{43,}`],
+  ["fm1a_", String.raw`fm1a_[A-Za-z0-9+/]{100,}={0,3}`],
+  ["fm1r_", String.raw`fm1r_[A-Za-z0-9+/]{100,}={0,3}`],
+  ["fm2_", String.raw`fm2_[A-Za-z0-9+/]{100,}={0,3}`],
+  ["dop_v1_", String.raw`dop_v1_[0-9a-f]{64}(?![A-Za-z0-9])`],
+  ["doo_v1_", String.raw`doo_v1_[0-9a-f]{64}(?![A-Za-z0-9])`],
+  ["dor_v1_", String.raw`dor_v1_[0-9a-f]{64}(?![A-Za-z0-9])`],
+  ["hvs.", String.raw`hvs\.(?:[A-Za-z0-9]{24}(?![A-Za-z0-9_(-])|[A-Za-z0-9_-]{90,})`],
+  ["hvb.", String.raw`hvb\.[A-Za-z0-9_-]{130,}`],
+  ["dp.", String.raw`dp\.(?:pt|ct|sa|scim|audit|st(?:\.[a-z0-9_-]{2,35})?)\.[A-Za-z0-9]{40,}(?![A-Za-z0-9])`],
+  ["tskey-", String.raw`tskey-[a-z]+-[A-Za-z0-9]{10,}-[A-Za-z0-9]{20,}(?![A-Za-z0-9])`],
+  ["AGE-SECRET-KEY-1", String.raw`AGE-SECRET-KEY-1[0-9A-Z]{58}(?![A-Za-z0-9])`],
+  ["ops_eyJ", String.raw`ops_eyJ[A-Za-z0-9+/]{100,}={0,2}`],
+  ["GOCSPX-", String.raw`GOCSPX-[A-Za-z0-9_-]{28}(?![A-Za-z0-9])`],
+  ["ya29.", String.raw`ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{60,}`],
+  ["AQ.", String.raw`AQ\.(?=[A-Za-z_-]{0,40}[0-9])[A-Za-z0-9_-]{40,}`],
+  ["lin_", String.raw`lin_(?:api|oauth)_[A-Za-z0-9]{40,}(?![A-Za-z0-9])`],
+  ["ntn_", String.raw`ntn_[A-Za-z0-9]{46}(?![A-Za-z0-9])`],
+  ["ATATT3", String.raw`ATATT3[A-Za-z0-9_-]{100,}(?:=[0-9A-F]{8})?`],
+  ["ATCTT3", String.raw`ATCTT3[A-Za-z0-9_-]{60,}(?:=[0-9A-F]{8})?`],
+  ["apify_api_", String.raw`apify_api_[A-Za-z0-9]{36}(?![A-Za-z0-9])`],
+  ["xoxe-", String.raw`xoxe-[0-9]-[A-Za-z0-9-]{100,}`],
+  ["xapp-", String.raw`xapp-[0-9]-[A-Z0-9]{9,}-[0-9]{9,}-[0-9a-f]{64}(?![A-Za-z0-9])`],
+  ["figd_", String.raw`figd_[A-Za-z0-9_-]{40,}`],
+  ["PMAK-", String.raw`PMAK-[0-9a-f]{24}-[0-9a-f]{34}(?![A-Za-z0-9])`],
+  ["shp", String.raw`shp(?:at|ca|pa|ss|ua)_[0-9a-f]{32}(?![A-Za-z0-9])`],
+  ["sq0csp-", String.raw`sq0csp-[A-Za-z0-9_-]{43,}`],
+  ["SG.", String.raw`SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9])`],
+  ["sbp_", String.raw`sbp_[0-9a-f]{40}(?![A-Za-z0-9])`],
+  ["sb_secret_", String.raw`(?!\w{10}N7UND0UgjKTVK-Uodkm0Hg_xSvEMPvz)sb_secret_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{28,}`],
+  ["phx_", String.raw`phx_[A-Za-z0-9]{43,}(?![A-Za-z0-9])`],
+  ["sntrys_eyJ", String.raw`sntrys_eyJ[A-Za-z0-9+/=_-]{60,}`],
+  ["sntryu_", String.raw`sntryu_[0-9a-f]{64}(?![A-Za-z0-9])`],
+  ["glsa_", String.raw`glsa_[A-Za-z0-9]{32}_[0-9a-f]{8}(?![A-Za-z0-9])`],
+  ["glc_eyJ", String.raw`glc_eyJ[A-Za-z0-9+/]{40,}={0,2}`],
+  ["fw_", String.raw`(?=[A-Za-z_]{1,80}[0-9])fw_(?=[a-z]*[A-Z0-9])[A-Za-z0-9]{20,}(?![A-Za-z0-9_])`],
+  ["tgp_v1_", String.raw`tgp_v1_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{20,}`],
+  ["ABSKQmVkcm9ja0FQSUtleS", String.raw`ABSKQmVkcm9ja0FQSUtleS[A-Za-z0-9+/]{40,}={0,2}`],
+  ["tvly-", String.raw`tvly-(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9-]{20,}`],
+  ["pcsk_", String.raw`pcsk_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_]{20,}`],
+  ["ghs_", String.raw`ghs_[0-9]{1,20}_eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}`],
+  ["bedrock-api-key-", String.raw`bedrock-api-key-[A-Za-z0-9+/]{100,}={0,2}`],
+  ["cfk_", String.raw`cfk_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{40,}`],
+  ["cfut_", String.raw`cfut_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{40,}`],
+  ["cfat_", String.raw`cfat_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9_-]{40,}`],
+  ["vcp_", String.raw`(?=[A-Za-z_]{1,80}[0-9])vcp_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9]{24,}(?![A-Za-z0-9])`],
+  ["vci_", String.raw`(?=[A-Za-z_]{1,80}[0-9])vci_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9]{24,}(?![A-Za-z0-9])`],
+  ["vca_", String.raw`(?=[A-Za-z_]{1,80}[0-9])vca_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9]{24,}(?![A-Za-z0-9])`],
+  ["vcr_", String.raw`(?=[A-Za-z_]{1,80}[0-9])vcr_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9]{24,}(?![A-Za-z0-9])`],
+  ["vck_", String.raw`(?=[A-Za-z_]{1,80}[0-9])vck_(?=[a-z_-]{0,40}[A-Z0-9])[A-Za-z0-9]{24,}(?![A-Za-z0-9])`],
+  ["gh", String.raw`gh[pousr]_[A-Za-z0-9]{30,}(?![A-Za-z0-9])`],
+  ["github_pat_", String.raw`github_pat_[A-Za-z0-9_]{40,}`],
+  ["k_live_", String.raw`[sr]k_live_[A-Za-z0-9]{16,}(?![A-Za-z0-9])`],
+  ["whsec_", String.raw`whsec_[A-Za-z0-9]{24,}(?![A-Za-z0-9])`],
+  ["AKIA", String.raw`AKIA[0-9A-Z]{16}(?![A-Za-z0-9])`],
+  ["ASIA", String.raw`ASIA[0-9A-Z]{16}(?![A-Za-z0-9])`],
+  ["hf_", String.raw`hf_[A-Za-z0-9]{30,}(?![A-Za-z0-9])`],
+  ["xox", String.raw`xox[abposr]-(?=[A-Za-z-]{0,20}[0-9])[A-Za-z0-9-]{16,}`],
+  ["AIza", String.raw`AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9])`],
+  ["gsk_", String.raw`gsk_[A-Za-z0-9]{40,}(?![A-Za-z0-9])`],
+  ["xai-", String.raw`xai-[A-Za-z0-9]{40,}(?![A-Za-z0-9])`],
+  ["sk-", String.raw`sk-(?=[A-Za-z]{0,31}[0-9])[A-Za-z0-9]{32,}(?![A-Za-z0-9])`],
+];
+
+/**
+ * Text that a deploy refuses to ship, each with the words a finding names it by.
+ * @type {[string, RegExp][]}
+ */
+export const DEPLOY_SECRETS = [
+  ["an embedded private key", /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/],
+  ["an API key", /\bsk-(?:ant-|proj-|live-|test-)[A-Za-z0-9_-]{16,}/],
+  ["a live API key", /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}/],
+  ["a webhook secret", /\bwhsec_[A-Za-z0-9_-]{16,}/],
+  ["a GitHub token", /\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}/],
+  ["a GitHub personal access token", /\bgithub_pat_[A-Za-z0-9_]{20,}/],
+  ["a GitLab token", /\bglpat-[A-Za-z0-9_-]{16,}/],
+  ["a Hugging Face token", /\bhf_[A-Za-z0-9]{20,}/],
+  ["an AWS access key id", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
+  ["a Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/],
+  ["a Slack token", /\bxox[baprs]-[A-Za-z0-9-]{16,}/],
+  ["an npm token", /\bnpm_[A-Za-z0-9]{36}\b/],
+  ["a connection URI with an embedded password", /\b(?:postgres(?:ql)?|rediss?|mongodb(?:\+srv)?):\/\/(?!(?:[^/\s:@]*\$\{\w{1,128}:[-?][^{}\s/:@]*\}){0,8}[^/\s:@]*(?::(?:\$?\{(?:\d{0,2}|[A-Za-z_$](?:[\w$.?!()[\]]|\[\\?["'][\w.-]{1,64}\\?["']\]|(?:get|getenv|env)\(\\?["'][\w.-]{1,64}\\?["']\)){0,200}(?::?-|:\?[\w.-]{0,64})?)\}|\$?\{\{[A-Za-z_$][\w$.]{0,200}\}\}|\$[A-Za-z_]\w{0,200}|%(?:\([\w.-]{1,64}\))?s|<[A-Za-z_][\w.-]{0,64}>|["'\x60]\+[A-Za-z_$](?:[\w$.?!()[\]]|\[\\?["'][\w.-]{1,64}\\?["']\]|(?:get|getenv|env)\(\\?["'][\w.-]{1,64}\\?["']\)){0,200}\+["'\x60]){1,16})?@(?![^/\s@"'\x60]{0,1000}@))[^/\s:@]+:[^/\s@]+@/i],
+  ...KEY_SHAPES.map(([start, body, isInside]) => /** @type {[string, RegExp]} */ ([`a secret key (${start}...)`, new RegExp(isInside ? body : `\\b${STAND_IN}${body}`)]))
 ];
 
 /** R6: every live key is documented in `keys`, and no file holds a credential value. */
-export function checkKeys(manifest, walked, where) {
+export function checkKeys(manifest, walked, where, { published = false } = {}) {
   const out = [];
   const documented = new Set((Array.isArray(manifest.keys) ? manifest.keys : []).filter(isObject).map((key) => key.name));
   const live = Array.isArray(manifest.models?.live) ? manifest.models.live : [];
@@ -447,17 +600,23 @@ export function checkKeys(manifest, walked, where) {
       if (!documented.has(name)) out.push(finding("R6", `${where}/omega.hub.json`, `${item.model} needs ${name}, which \`keys\` does not document`, `add { "name": "${name}", "why": ..., "get": ..., "for": "live", "secret": true } to keys`));
     }
   }
-  return [...out, ...checkValues(walked, where)];
+  return [...out, ...checkValues(walked, where, { published })];
 }
 
-/** R6: no file holds a credential value. */
-export function checkValues(walked, where) {
+/**
+ * R6: no file holds a credential value. A finding names the file and the kind of value, never the text. An entry that is
+ * out already (`published`) is held to the shapes it was published by.
+ */
+export function checkValues(walked, where, { published = false } = {}) {
   const out = [];
   for (const file of walked.files) {
     if (!isText(file.rel) || file.bytes > SOURCE_LIMITS.textBytes) continue;
     const text = readFileSync(file.abs, "utf8");
-    for (const [label, pattern] of SECRET_PATTERNS) {
-      if (pattern.test(text)) out.push(finding("R6", `${where}/${file.rel}`, `holds what looks like ${label}`, "remove it; entries name keys, never values or personal paths"));
+    const found = SECRET_PATTERNS.filter(([, pattern]) => pattern.test(text)).map(([label]) => label);
+    // One key is named once: the deploy's list has most of the shapes above in a form of its own.
+    const other = published || found.some((label) => label !== HOME_PATH) ? undefined : DEPLOY_SECRETS.find(([, pattern]) => pattern.test(text));
+    for (const label of other === undefined ? found : [...found, other[0]]) {
+      out.push(finding("R6", `${where}/${file.rel}`, `holds what looks like ${label}`, "remove it; entries name keys, never values or personal paths"));
     }
   }
   return out;

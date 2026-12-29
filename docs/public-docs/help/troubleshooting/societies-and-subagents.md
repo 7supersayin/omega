@@ -92,7 +92,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`packages/core/src/society-runtime.ts:1725-1740` and `packages/core/src/society-runtime.ts:3133-3138`.
+`packages/core/src/society-runtime.ts:1734-1749` and `packages/core/src/society-runtime.ts:3149-3154`.
 
 </details>
 
@@ -126,7 +126,7 @@ export function workerErrors(result: SocietyRunResult): string[] {
 
 <details><summary>Source</summary>
 
-`packages/core/src/society-runtime.ts:4598-4606`.
+`packages/core/src/society-runtime.ts:4614-4622`.
 
 </details>
 
@@ -171,7 +171,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The defaults (`packages/core/src/society-runtime.ts:532-539`), the default with a worker (`packages/core/src/society-termination-defaults.ts:51-54`, `packages/core/src/society-termination-defaults.ts:94-104`), the wall-clock check (`packages/core/src/society-runtime.ts:6380-6382`) and each member's time (`packages/core/src/society-runtime.ts:6465-6467`).
+The defaults (`packages/core/src/society-runtime.ts:532-539`), the default with a worker (`packages/core/src/society-termination-defaults.ts:51-54`, `packages/core/src/society-termination-defaults.ts:94-104`), the wall-clock check (`packages/core/src/society-runtime.ts:6401-6403`) and each member's time (`packages/core/src/society-runtime.ts:6486-6488`).
 
 </details>
 
@@ -209,7 +209,7 @@ export function main() {
 
 <details><summary>Source</summary>
 
-`packages/core/src/delegate-society-tool.ts:533-548`, and the default depth (`packages/core/src/delegate-society-tool.ts:196`).
+`packages/core/src/delegate-society-tool.ts:537-552`, and the default depth (`packages/core/src/delegate-society-tool.ts:198`).
 
 </details>
 

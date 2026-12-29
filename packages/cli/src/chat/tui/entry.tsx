@@ -1,12 +1,12 @@
-import { createTuiExitText } from "./exit-epilogue.js"; import { knowKeys, leaveUnsentWords, wordsBelongTo } from "./unsent-words.js"; import { inputTurn } from "./load-app.js"; import { asItIsKept } from "./kept-words.js"; import { terminalGuard } from "./terminal-guard.js"; import { messageBoxAtBottom } from "./message-box.js"; import { sessionLineOnExit } from "../session-saves.js"; import { currentLiveChatSessionRef } from "../session-switch.js";
+import { createTuiExitText, readTuiExitEpilogue } from "./exit-epilogue.js"; import { knowKeys, leaveUnsentWords, wordsBelongTo } from "./unsent-words.js"; import { inputTurn } from "./load-app.js"; import { asItIsKept } from "./kept-words.js"; import { terminalGuard } from "./terminal-guard.js"; import { messageBoxAtBottom } from "./message-box.js"; import { sessionLineOnExit } from "../session-saves.js"; import { currentLiveChatSessionRef } from "../session-switch.js";
 import { startNews } from "./start-news.js"; import { keepMemorySmall } from "./less-memory.js";
 import { writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { render } from "ink"; import { inkCountsWideSigns } from "./ink-widths.js"; import { askingWidthsToo, expectWideSigns, startAsksWidths } from "./sign-widths.js";
-import { stopStartupProgress } from "../../startup-progress.js"; import { isReaderGone, leaveExitToShutdown, onReaderGoneShutDown } from "../../broken-pipe.js";
+import { stopStartupProgress } from "../../startup-progress.js"; import { isTerminalGone, leaveExitToShutdown, onReaderGoneShutDown } from "../../broken-pipe.js";
 import { createElement } from "react";
 import { ChatApp, type ChatAppProps } from "./App.js";
-import { TuiCrashBoundary } from "./components/TuiCrashBoundary.js";
+import { crashWayBack, crashWayBackIs, START_AGAIN, TuiCrashBoundary } from "./components/TuiCrashBoundary.js";
 import { getTelemetryClient, reportUnhandledRejection } from "../../telemetry/index.js";
 import { keepProgramWarnings, makeRoomForExitListeners } from "../../exit-listeners.js";
 import { formatTuiBackgroundError, formatTuiRenderCrash } from "./turn-error-copy.js";
@@ -407,9 +407,9 @@ export interface TuiLifecycleCleanup {
   dispose(): void;
   /**
    * `/exit` and signal paths: restore the terminal, bound shutdown, then terminate the process so a
-   * model socket that ignores abort cannot pin the event loop.
+   * model socket that ignores abort cannot pin the event loop. Returns the code the process ends with.
    */
-  exitProcess(code?: number): void;
+  exitProcess(code?: number): number;
 }
 
 /**
@@ -509,7 +509,7 @@ export function installTuiLifecycleCleanup(options: TuiLifecycleCleanupOptions):
     cleanup,
     shutdown,
     dispose,
-    exitProcess: (code: number = 0) => terminate(code),
+    exitProcess: (code: number = 0) => { terminate(code); return code; },
   };
 }
 
@@ -898,29 +898,45 @@ export async function prepareChatTuiLaunch(
   else nothingIsKept();
   const originalStop = controller.stop.bind(controller);
   let unmountRenderer: (() => void) | undefined = hooks?.existingUnmount;
-  const exitText = createTuiExitText(controller, (text) => { out.write(text); }, (save) => sessionLineOnExit(currentLiveChatSessionRef(), save === "saved", (ownSession) => anotherChatNotice(workspaceRoot, { env: io.env ?? process.env, ownSession }) !== undefined));
+  // Set when the screen broke off for good. Several paths then ask for an exit: the broken chat stops its controller while it is
+  // taken down, and Ink ends. None of them may report success, whichever comes first.
+  let crashText: string | undefined;
+  /** The sentence with the command that opens this very chat, once a turn of it is saved. */
+  const wayBack = (): string | undefined => {
+    const live = currentLiveChatSessionRef();
+    const isSaved = /^Saved\b/mu.test(readTuiExitEpilogue(controller)) && sessionLineOnExit(live, true)?.startsWith("Saved") === true;
+    return isSaved && live !== undefined ? goesOnHere(live.sessionId, true) : undefined;
+  };
+  crashWayBackIs(wayBack);
+  const hasOwnScreen = (): boolean => viewHasOwnScreen() || ((chatHasOwnScreen() ?? altScreen) && hooks?.leftAltScreen?.() !== true);
+  const exitText = createTuiExitText(controller, (text) => { out.write(text); }, (save) => sessionLineOnExit(currentLiveChatSessionRef(), save === "saved", (ownSession) => crashText !== undefined || anotherChatNotice(workspaceRoot, { env: io.env ?? process.env, ownSession }) !== undefined));
   let notSent = "";
-  const lifecycle = installTuiLifecycleCleanup({
+  const terminalLifecycle = installTuiLifecycleCleanup({
     controller: { stop: originalStop, ...(controller.shutdown !== undefined ? { shutdown: controller.shutdown.bind(controller) } : {}) }, shutdownTimeoutMs: () => controller.exitLimitMs?.(), beforeTerminate: () => controller.nameLanesLeft?.(),
     freezeRenderer: (isCrash) => {
       try {
         notSent = leaveUnsentWords(managedEnv, { isCrash }); // before the terminal is touched: it can be gone
-        exitText.read();
+        if (crashText === undefined) exitText.read();
         unmountRenderer?.();
       } finally { terminalTitle?.close((sequence) => writeTerminalRestore(out, sequence)); } // every exit path (/exit, Ctrl-C, a signal, a crash) gets the terminal's own title back, even when the renderer throws
     },
     afterRestore: () => {
       if (notSent !== "") out.write(notSent);
+      if (crashText !== undefined) out.write(crashText);
       exitText.print();
     },
     beforeExit: exitText.flush,
     readsFirst: () => inputTurn().then(inputTurn),
     output: out,
     input: process.stdin,
-    get alternateScreen() { return viewHasOwnScreen() || ((chatHasOwnScreen() ?? altScreen) && hooks?.leftAltScreen?.() !== true); },
+    get alternateScreen() { return hasOwnScreen(); },
     restoreInputModes: out.isTTY === true,
     restoreKeyboardEnhance: consumeKeyboardEnhanceRestore
   });
+  const lifecycle: TuiLifecycleCleanup = {
+    ...terminalLifecycle,
+    exitProcess: (code = 0) => terminalLifecycle.exitProcess(code === 0 && crashText !== undefined ? 1 : code),
+  };
   let exitArmed = false;
   controller.stop = () => {
     if (exitArmed) return;
@@ -931,14 +947,23 @@ export async function prepareChatTuiLaunch(
   };
 
   const exitOnCrash = (detail: string, error?: unknown, recoverable = false): void => {
+    if (!recoverable && crashText === undefined) {
+      // The card goes away with a screen of its own. The line about the session comes below, once the last save has ended.
+      crashText = hasOwnScreen() ? `${formatTuiRenderCrash(error ?? detail, crashWayBack() === START_AGAIN ? START_AGAIN : "")}\n` : "";
+      try { exitText.read(); } catch { /* it comes from the chat that broke */ } // now: the chat withdraws it while it is taken down
+    }
     // Capture scrubbed crash metadata and hand it to the detached flusher without blocking exit.
-    const telemetry = getTelemetryClient({ env: process.env });
-    telemetry.captureCrash("tui_crash", error instanceof Error ? error : new Error(detail), { surface: "tui_render" });
+    let sent: Promise<unknown> = Promise.resolve();
+    try {
+      const telemetry = getTelemetryClient({ env: process.env });
+      telemetry.captureCrash("tui_crash", error instanceof Error ? error : new Error(detail), { surface: "tui_render" });
+      sent = telemetry.flushDetached();
+    } catch { /* a report that cannot be made does not keep the chat open */ }
     if (recoverable) {
-      void telemetry.flushDetached();
+      sent.catch(() => {});
       return;
     }
-    void telemetry.flushDetached().finally(() => {
+    void awaitBounded(sent.then(() => undefined), TUI_SHUTDOWN_TIMEOUT_MS).then(() => {
       // The card is committed by the time this fires; give Ink a tick to flush the frame to the
       // terminal, then take the bounded-exit path with a failure code.
       setTimeout(() => lifecycle.exitProcess(1), 0);
@@ -999,13 +1024,13 @@ export async function runChatTui(args: readonly string[], io: ChatCommandIo = {}
     // tree). A crashed UI must never read as a clean exit: say what happened and exit non-zero.
     exitCode = 1;
     try {
-      process.stderr.write(`${formatTuiRenderCrash(error)}\n`);
+      process.stderr.write(`${formatTuiRenderCrash(error, crashWayBack())}\n`);
     } catch {
       // stderr may already be gone; the non-zero exit still tells the truth.
     }
   } finally {
     prepared.disposeRejectionHandler();
-    prepared.lifecycle.exitProcess(exitCode);
+    exitCode = prepared.lifecycle.exitProcess(exitCode);
   }
   return exitCode;
 }
@@ -1158,7 +1183,7 @@ import { attachTerminalTitle, createTerminalTitle, silenceTerminalTitle, termina
 function whenTerminalIsGone(input: TuiLifecycleInput, hangUp: () => void): () => void {
   if (input.isTTY !== true || input.on === undefined) return () => {};
   const onError = (error: NodeJS.ErrnoException): void => {
-    if (!isReaderGone(error)) throw error;
+    if (!isTerminalGone(error)) throw error;
     hangUp();
   };
   input.on("end", hangUp);
@@ -1173,6 +1198,7 @@ import { startModel } from "../start-default-model.js";
 import { startedWithArgs } from "../kept-backend.js"; import { argsWithNamedProvider, savedProviderLeft, savedSignInLine } from "../line-model-target.js";
 import { chatHasOwnScreen, forgetChatScreen, viewHasOwnScreen } from "./use-own-screen.js";
 import { firstScreen } from "../first-screen.js";
+import { goesOnHere } from "../chat-to-copy.js";
 import { chatTells, nothingIsKept } from "../before-chat.js";
 import { redactSensitiveText } from "../local-diagnostics.js";
 import { nameOnScreen, sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";

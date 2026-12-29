@@ -19,7 +19,7 @@ import { goesOnHere } from "./chat-to-copy.js";
 import { liveChatSessionRef, switchLiveChatSession } from "./session-switch.js";
 
 /** A chat whose record could not be made has an id that starts with this until a later save makes one. */
-const STAND_IN = "chat-ephemeral-";
+export const STAND_IN = "chat-ephemeral-";
 
 /** A store that tells where it is and whether its folder is still there (session-store-v2.ts). */
 interface PlacedStore {
@@ -98,6 +98,14 @@ export const savedUnder = (recordId: string): string => movedTo.get(recordId) ??
 
 /** No save of this chat has made a record: there is nothing to resume. */
 export const hasNoRecord = (recordId: string): boolean => savedUnder(recordId).startsWith(STAND_IN);
+
+/** The project of a chat that has no record on disk yet: `/resume` typed in it looks for the earlier chats there. */
+export function projectWithoutRecord(recordId: string): string | undefined {
+  const projectId = hasNoRecord(recordId)
+    ? chats.get(savedUnder(recordId))?.parts?.metadata?.["projectId"]
+    : undefined;
+  return typeof projectId === "string" ? projectId : undefined;
+}
 
 /** The record was just read from the disk. */
 export function noteChatRead(record: DurableRunRecord): void {

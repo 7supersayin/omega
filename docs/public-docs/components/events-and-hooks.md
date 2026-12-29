@@ -753,7 +753,7 @@ The public package defines `TaskEvent` records with a per-task `seq`. Whether a 
 
 <details><summary>Source</summary>
 
-Drive identity and ordering (`packages/core/src/harness-os/managed/agent-loop/observations.ts:82-106`); host observations take the drive's id as `runId` and `traceId` (`packages/core/src/harness-os/managed/agent-loop/observations.ts:347-353`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:362-381`). The member lifecycle and what it carries (`packages/core/src/harness-os/managed/agent-loop/nested-observation.ts:56-118`). The member's session id and run options, which have no `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2195-2237`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2530-2537`); targets come from the root run's `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2265-2275`). `run.started` carries the session id (`packages/core/src/runtime.ts:2867`). The task log's types (`packages/core/src/harness-os/managed/types.ts:987-1041`); the durable service is private (`packages/core/src/harness-os-managed-agents.ts:1-8`).
+Drive identity and ordering (`packages/core/src/harness-os/managed/agent-loop/observations.ts:82-106`); host observations take the drive's id as `runId` and `traceId` (`packages/core/src/harness-os/managed/agent-loop/observations.ts:347-353`, `packages/core/src/harness-os/managed/agent-loop/observations.ts:362-381`). The member lifecycle and what it carries (`packages/core/src/harness-os/managed/agent-loop/nested-observation.ts:56-118`). The member's session id and run options, which have no `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2195-2237`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:2530-2537`); targets come from the root run's `onToolPlan` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2265-2275`). `run.started` carries the session id (`packages/core/src/runtime.ts:2867`). The task log's types (`packages/core/src/harness-os/managed/types.ts:988-1042`); the durable service is private (`packages/core/src/harness-os-managed-agents.ts:1-8`).
 
 </details>
 
@@ -768,7 +768,7 @@ One more surface reports events, on its own page:
 
 <details><summary>Source</summary>
 
-The gateway's events and its fail-soft `emit` (`packages/gateway/src/types.ts:230-236`, `packages/gateway/src/runner.ts:150-154`).
+The gateway's events and its fail-soft `emit` (`packages/gateway/src/types.ts:230-237`, `packages/gateway/src/runner.ts:154-158`).
 
 </details>
 

@@ -365,11 +365,20 @@ function piecesOf(text: string): ReadonlySet<string> {
   return new Set([/[\n;&|]/, /[\n;&|(){}`"']/].flatMap((signs) => texts.flatMap((one) => one.split(signs))).map((piece) => piece.trim()).filter((piece) => /\S\s+\S/.test(piece) || piece.includes("=")));
 }
 
-/** What stands at each place of a line where a shell may start a command: a rule may name one there that the reading did not find. Internal. */
+/**
+ * What stands at each place of a line where a shell may start a command, and what that starts behind a setting, a redirect or a program
+ * such as `env`: a rule may name one there that the reading did not find. Internal.
+ */
 export function startsOfCommands(line: string): readonly string[] {
-  spendShellReading(line.length);
-  const pieces = line.split(/[\n;&|(){}`"']/).map((piece) => piece.trim().replace(/^(?:(?:!|do|then|else|elif|if|while|until|time)\s+)+/, ""));
-  return [...new Set(pieces)].filter((piece) => piece !== "");
+  const texts = new Set([line, joinedLines(line)].flatMap((text) => [text, text.replace(/([<>])[&|]/g, "$1")])); // the `&` of `2>&1` ends no command
+  for (const text of [...texts]) texts.add(text.replace(/(\)[^\s;&|(){}`"']+)[ \t]/g, "$1\n")); // a word right behind a `)` may belong to a list
+  spendShellReading([...texts].reduce((sum, text) => sum + text.length, 0));
+  const pieces = new Set([...texts].flatMap((text) => text.split(/[\n;&|(){}`"']/)).map((piece) => piece.trim().replace(/^(?:(?:!|do|then|else|elif|if|while|until|time(?:\s+-p)?)\s+)+/, "")));
+  return unique([...pieces].filter((piece) => piece !== "").flatMap((piece) => {
+    if (!/[\s\\]/.test(piece)) return [piece];
+    const { all, ruled } = readShellSegments(piece);
+    return [piece, ...all, ...ruled];
+  }));
 }
 
 /** Reads `text` once more by the simpler rules, where its parts may end elsewhere: what counts is the stricter answer. */

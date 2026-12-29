@@ -94,6 +94,25 @@ function jsonLines(output: string): unknown[] {
 }
 
 describe("plan slash surface", () => {
+  it("leaves the goal once in the notes as it was typed, and no prompt made from it", async () => {
+    const typed: (string | undefined)[] = [];
+    const command = createPlanSlashCommand({
+      io: { stdout: capture().stdout },
+      json: false,
+      getHistory: () => [],
+      runModel: async (prompt, _history, notes) => {
+        typed.push(notes?.typedInput);
+        return runOutput({ id: `run-${typed.length}`, content: prompt.includes("Execute ONLY this step") ? "did it" : planText() });
+      },
+      confirmStep: async () => "approved",
+      persistTranscript: async () => undefined
+    });
+    await command.run("/plan wire three lane breakdown", {});
+    expect(typed).toEqual(["wire three lane breakdown", "", ""]);
+    await command.run("/plan wire it again --draft", {});
+    expect(typed.at(-1)).toBe("wire it again");
+  });
+
   it("threads workflow cockpit evidence through plan prompts, JSON receipts, gated steps, and persistence", async () => {
     const h = createHarness({ workflowReceipt: planWorkflowReceipt() });
 

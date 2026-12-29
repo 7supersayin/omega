@@ -217,7 +217,7 @@ async function serveCommand(args: readonly string[], io: ServeCommandIo = DEFAUL
   } catch (error) {
     io.printError(error instanceof ServeTokenError || error instanceof Error ? error.message : String(error));
     return isOmegaCliUsageError(error) ? 2 : 1;
-  }
+  } const warning = sharedTokenFileWarning(token); if (warning !== undefined) io.printError(`omega serve: ${warning}`);
   const options: AgentServerOptions = {
     projectPath: parsed.projectPath, host: parsed.host, port: parsed.port, token: token.token ?? token.digest, storePath: parsed.storePath,
     ...serveTokenSourceOption(token),
@@ -565,7 +565,7 @@ function serveIncompleteShutdown(executing: number): string {
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { maskCaughtErrorText } from "./environment-variable-name.js";
-import { SERVE_TOKEN_USAGE } from "./serve-token-command.js";
+import { SERVE_TOKEN_USAGE, sharedTokenFileWarning } from "./serve-token-command.js";
 import { isIP } from "node:net";
 
 /**

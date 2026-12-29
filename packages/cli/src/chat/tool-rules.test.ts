@@ -90,7 +90,7 @@ describe("a rule with an address", () => {
     expect(denies(rule, page(url))).toBe("defer");
   });
 
-  it("an allow rule does not begin to let something through", () => {
+  it("an allow rule in the form of another tool, or for an address, lets nothing through", () => {
     for (const rule of [
       "web_fetch:*example.com*",
       "WebFetch(domain:example.com)",

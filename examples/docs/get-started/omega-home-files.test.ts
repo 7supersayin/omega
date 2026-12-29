@@ -61,6 +61,8 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   [cli("chat/home-entries.ts")]: { writes: [], other: HOME_ENTRIES },
   [cli("chat/omega-dir.ts")]: { writes: ["drive-noted"] },
   [cli("doctor/home-drive.ts")]: { writes: [] },
+  // Keeps these places closed for a tool that a team wrote, and writes nothing there.
+  [cli("chat/team-tool-sandbox.ts")]: { writes: [] },
   [cli("connect/local-model-file.ts")]: { writes: [], other: ["config.json"] },
   [cli("connect/hook-word.ts")]: { writes: ["hook.key"] },
   // Reads which home the Omega above a command was started with, and writes nothing.

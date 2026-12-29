@@ -19,7 +19,7 @@ import {
   type ChatConfig
 } from "./config.js";
 import { customProviderDefaultModel } from "./custom-providers.js";
-import { providerNameNotShown, shownProviderName } from "../provider-name-refusal.js";
+import { closestProviderNames, providerNameNotShown, shownProviderName } from "../provider-name-refusal.js";
 import type { ChatConfigDiagnostic } from "./config.js";
 import {
   chatProviderBackendChoices,
@@ -241,51 +241,14 @@ const UNKNOWN_BACKEND_DETAIL = /^unknown custom provider:/i;
 /** `formatModelWithoutBackendMessage`'s wording: `--model <id>` with no backend named or configured. */
 const MODEL_WITHOUT_BACKEND_DETAIL = /^--model (\S+) names no backend\b/u;
 
-function editDistanceWithin(a: string, b: string, limit: number): boolean {
-  if (Math.abs(a.length - b.length) > limit) {
-    return false;
-  }
-  let previous = Array.from({ length: b.length + 1 }, (_unused, index) => index);
-  for (let i = 1; i <= a.length; i += 1) {
-    const current = [i, ...new Array<number>(b.length).fill(0)];
-    for (let j = 1; j <= b.length; j += 1) {
-      const substitution = (previous[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1);
-      current[j] = Math.min(substitution, (previous[j] ?? 0) + 1, (current[j - 1] ?? 0) + 1);
-    }
-    previous = current;
-  }
-  return (previous[b.length] ?? limit + 1) <= limit;
-}
-
 /**
- * A typo'd backend is the common case, and it is the one the operator can fix in one keystroke. Match
- * against backend names AND their aliases; return the BACKEND either way, since that is what `--backend`
- * takes. Undefined when nothing is close — a wrong guess here is worse than no guess.
+ * The backend list as ONE line, the providers the user added first: as many names as fit, then how many more. The full
+ * alias table on screen was the wall this card exists to replace (measured: 3 wrapped lines + an alias line).
  */
-function closestBackendName(typed: string): string | undefined {
-  const needle = typed.trim().toLowerCase();
-  if (needle.length === 0) {
-    return undefined;
-  }
-  for (const entry of chatProviderCatalog()) {
-    for (const candidate of [entry.backend, ...entry.aliases]) {
-      if (candidate === needle) {
-        continue;
-      }
-      if (editDistanceWithin(needle, candidate, needle.length <= 4 ? 1 : 2)) {
-        return entry.backend;
-      }
-    }
-  }
-  return undefined;
-}
-
-/**
- * The backend list as ONE line: as many names as fit, then how many more. The full alias table on
- * screen was the wall this card exists to replace (measured: 3 wrapped lines + an alias line).
- */
-function backendChoicesLine(width: number): string {
-  const choices = chatProviderBackendChoices();
+function backendChoicesLine(width: number, env: NodeJS.ProcessEnv): string {
+  const catalog = new Set(chatProviderCatalog().map((entry) => entry.backend));
+  const own = chatBackendNames(env).map((entry) => entry.name).filter((name) => !catalog.has(name));
+  const choices = [...own, ...chatProviderBackendChoices().filter((choice) => !own.includes(choice))];
   let line = "";
   let shown = 0;
   for (const choice of choices) {
@@ -332,18 +295,20 @@ export function buildChatStartupActionableFailure(input: {
   readonly backend: string;
   readonly model: string;
   readonly detail: string;
+  /** Where the providers the user added are looked up; the environment of this process when not given. */
+  readonly env?: NodeJS.ProcessEnv;
 }, profile?: ChatProfileSelection): ChatStartupActionableFailure {
   const detail = input.detail.trim().split("\n")[0]?.trim() ?? "";
   if (UNKNOWN_BACKEND_DETAIL.test(detail)) {
-    const suggestion = closestBackendName(input.backend); const gone = goneProvider(input.backend); if (gone !== undefined) return goneProviderFailure(gone);
+    const env = input.env ?? process.env, suggestion = closestProviderNames(input.backend, chatBackendNames(env), 1)[0]; const gone = goneProvider(input.backend, env); if (gone !== undefined) return goneProviderFailure(gone, env);
     return {
-      summary: chatBackendNameForCard(input.backend, (shown) => `no backend named "${shown}"`, (notShown) => `no backend: ${notShown}`),
+      summary: chatBackendNameForCard(input.backend, (shown) => `no backend named "${shown}"`, (notShown) => `no backend: ${notShown}`, env),
       fixes: [
         suggestion !== undefined
           ? { label: "next", text: `start again with --backend ${suggestion}   (closest match)` }
           : { label: "next", text: "start again with --backend <name>, one of:" },
-        { label: "backends", text: backendChoicesLine(72) },
-        { label: "custom", text: "declare any other name in OMEGA_PROVIDERS_FILE" }
+        { label: "backends", text: backendChoicesLine(72, env) },
+        { label: "custom", text: "omega providers add --openai-compatible <url> --id <name>   (adds your own)" }
       ]
     };
   }
@@ -367,7 +332,7 @@ export function buildChatStartupActionableFailure(input: {
   // the operator never asked for; the problem is the missing backend, and the fix is to name one.
   const modelWithoutBackend = MODEL_WITHOUT_BACKEND_DETAIL.exec(detail);
   if (modelWithoutBackend !== null) {
-    const model = modelWithoutBackend[1]!, named = backendNamedIn(model), listed = /\. Listed by: (.+)\. Pass --backend (.+) --model \S+\.(?: (.+)\.)?$/u.exec(detail); if (listed !== null) return { summary: `--model ${model} names no backend, and none is selected`, fixes: [{ label: "next", text: `start again with --backend ${listed[2]!} --model ${wordToCopy(model, "MODEL")}` }, { label: "listed by", text: listed[1]! }, ...(listed[3] === undefined ? [] : [{ label: "key", text: listed[3] }])] }; const gone = goneProviderOfModel(model); if (gone !== undefined) return goneProviderFailure(gone);
+    const model = modelWithoutBackend[1]!, named = backendNamedIn(model), listed = /\. Listed by: (.+)\. Pass --backend (.+) --model \S+\.(?: (.+)\.)?$/u.exec(detail); if (listed !== null) return { summary: `--model ${model} names no backend, and none is selected`, fixes: [{ label: "next", text: `start again with --backend ${listed[2]!} --model ${wordToCopy(model, "MODEL")}` }, { label: "listed by", text: listed[1]! }, ...(listed[3] === undefined ? [] : [{ label: "key", text: listed[3] }])] }; const gone = goneProviderOfModel(model); if (gone !== undefined) return goneProviderFailure(gone, input.env ?? process.env);
     return {
       summary: `--model ${model} names no backend, and none is configured`,
       fixes: named !== undefined ? [{ label: "next", text: `start again with --backend ${named.backend} --model ${wordToCopy(named.model, "MODEL")}` }] : [
@@ -534,7 +499,8 @@ export async function resolveChatStartupRuntime(
     const actionable = buildChatStartupActionableFailure({
       backend: setupBackend,
       model: setupModel,
-      detail: withProjectProfile(backend.message, sessionIo.profile)
+      detail: withProjectProfile(backend.message, sessionIo.profile),
+      env: profileResolution.env
     }, sessionIo.profile);
     const formatted = formatChatStartupFailureMessage(guidance, json, liveTerminalUx, actionable).trim();
     const unknown = extractUnknownModelLine(backend.message);
@@ -803,11 +769,11 @@ export function chatStartupFailureExitCode(context: Pick<ChatStartupFailureConte
 
 /**
  * A backend name as a startup card or its `--json` record shows it: `shown(name)` when the name is
- * a word within a typo of a backend the catalog lists, else `notShown("the backend name given (not shown)")`, so a key
- * or a passphrase given as `--backend`, or saved as the backend, is never repeated.
+ * a word within a typo of a known backend, one the user added too, else `notShown("the backend name given (not shown)")`,
+ * so a key or a passphrase given as `--backend`, or saved as the backend, is never repeated.
  */
-export function chatBackendNameForCard(backend: string, shown: (name: string) => string, notShown: (text: string) => string): string {
-  const name = shownProviderName(backend, chatProviderCatalog().map((entry) => ({ name: entry.backend, aliases: entry.aliases })));
+export function chatBackendNameForCard(backend: string, shown: (name: string) => string, notShown: (text: string) => string, env: NodeJS.ProcessEnv = process.env): string {
+  const name = shownProviderName(backend, chatBackendNames(env));
   return name !== undefined ? shown(name) : notShown(providerNameNotShown("backend"));
 }
 import { augmentChatArgsWithMemoryBlocksConfig } from "./memory-block-flag.js"; // L4k, appended so no line above moves
@@ -878,16 +844,16 @@ import { startedWithArgs } from "./kept-backend.js"; import { argsWithNamedProvi
 import { leftSavedProviderLine } from "./saved-payer.js";
 
 /** The card for a name whose service closed or moved: the new address and how to add it, or the other backends. */
-function goneProviderFailure(gone: GoneProvider): ChatStartupActionableFailure {
+function goneProviderFailure(gone: GoneProvider, env: NodeJS.ProcessEnv): ChatStartupActionableFailure {
   return {
     summary: gone.what,
     fixes: gone.moved !== undefined
       ? [{ label: "next", text: `add the new address: ${gone.moved.add}` }, { label: "then", text: gone.moved.chat }]
-      : [{ label: "next", text: "start again with another --backend <name>, one of:" }, { label: "backends", text: backendChoicesLine(72) }]
+      : [{ label: "next", text: "start again with another --backend <name>, one of:" }, { label: "backends", text: backendChoicesLine(72, env) }]
   };
 }
 import { SEND_IT_YOURSELF } from "../connect/saved-key-address.js";
-import { goneProvider, goneProviderOfModel, type GoneProvider } from "../gone-provider.js";
+import { goneProvider, goneProviderOfModel, type GoneProvider } from "../gone-provider.js"; import { chatBackendNames } from "../backend-name-refusal.js"; // appended so no line above moves
 import { wordToCopy } from "../copy-line.js";
 import { KEYLESS_FALLBACK_SCRIPT_NOTICE, withoutModel } from "./backend-resolution.js"; import type { UnlistedService } from "./unlisted-service.js"; import { ciEnvironment } from "./directory-trust-line-card.js"; // appended so no line above moves
 

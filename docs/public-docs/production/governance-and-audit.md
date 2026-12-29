@@ -121,7 +121,7 @@ Pass a `signingKey` whenever someone who can write the file must not be able to 
 
 <details><summary>Source</summary>
 
-The constructors, the write path and the anchor (`packages/core/src/audit-log-store.ts:201-263`, `packages/core/src/audit-log-store.ts:347-386`); the keyed and unkeyed hashes (`packages/core/src/audit-log-store.ts:179-199`).
+The constructors, the write path and the anchor (`packages/core/src/audit-log-store.ts:202-309`, `packages/core/src/audit-log-store.ts:416-511`); the keyed and unkeyed hashes (`packages/core/src/audit-log-store.ts:180-200`).
 
 </details>
 
@@ -244,7 +244,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`OmegaAuditLogFilter`, `OmegaAuditLogRecordOptions` and the sort (`packages/core/src/audit-log-store.ts:60-82`, `packages/core/src/audit-log-store.ts:121-177`); entry ids and the hashed fields (`packages/core/src/audit-log-store.ts:179-199`); `authorizeOmegaOperation` and its fingerprint (`packages/core/src/operation-authorization.ts:70-132`); the metadata the table sets (`packages/core/src/harness-os/syscall/table.ts:243-254`).
+`OmegaAuditLogFilter`, `OmegaAuditLogRecordOptions` and the sort (`packages/core/src/audit-log-store.ts:61-83`, `packages/core/src/audit-log-store.ts:122-178`); entry ids and the hashed fields (`packages/core/src/audit-log-store.ts:180-200`); `authorizeOmegaOperation` and its fingerprint (`packages/core/src/operation-authorization.ts:70-132`); the metadata the table sets (`packages/core/src/harness-os/syscall/table.ts:243-254`).
 
 </details>
 
@@ -343,7 +343,7 @@ An unkeyed ledger catches accidents, not someone who can rewrite the file. A key
 
 <details><summary>Source</summary>
 
-The entry (`packages/core/src/audit-log-store.ts:30-58`); `verifyChain` reads the file fresh (`packages/core/src/audit-log-store.ts:280-307`); the checks, the downgrade rule and the break reasons (`packages/core/src/audit-chain-verify.ts:32-36`, `packages/core/src/audit-chain-verify.ts:91-119`).
+The entry (`packages/core/src/audit-log-store.ts:31-59`); `verifyChain` reads the file fresh (`packages/core/src/audit-log-store.ts:326-353`); the checks, the downgrade rule and the break reasons (`packages/core/src/audit-chain-verify.ts:32-36`, `packages/core/src/audit-chain-verify.ts:91-119`).
 
 </details>
 

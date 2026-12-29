@@ -45,7 +45,7 @@ import { exclusionOperands, literalShellField, readsGitObjects, shellFieldInfo, 
 import { CHANGES_NAMES, INSTEAD_OF_BRACKETS, insteadOfPattern, insteadOfReading, isLongerText, keyFiles, mentionedWords, mentionOfInput, messageWords, patternUse, plainWords, changesFiles, onlyReads, readWords, showsItsInput, startedFile, takesNoNames, wordsPassedOver, type PatternUse, type ShellMention } from "./shell-line-mentions.js";
 import { mayTakeKeptText } from "./shell-line-kept-text.js";
 import { checkLauncherAssignment, checkShellPrograms, CODE_VARIABLES, LAUNCHER_VARIABLE_ASSIGNMENT, MAY_BE_RUN, onlyIgnoresSignals, UNFOLLOWED_PROGRAMS, UNREAD_PROGRAMS, type ShellProgramHost } from "./shell-line-programs.js";
-import { gitTargetIsProtected, type PathKind } from "./shell-line-git-writes.js";
+import { gitTargetIsProtected, type GitRepositoryTarget, type PathKind } from "./shell-line-git-writes.js";
 import { CODE_VARIABLE_MENTION, DIGIT_VARIABLES, QUOTED_SUBSTITUTION, SET_BY_THE_SHELL, assignmentTargets, collectFunctionNames, collectShellVariableFacts, readsItsOwnAssignment, variablesRead, type ShellVariableFacts } from "./shell-line-variables.js";
 import { powerShellAsShellLine } from "./shell-line-powershell-text.js";
 import { givesNoInput, isPowerShell, isShellProgram, readsLinesLikeBash, scanShellInvocation, shellProgramName } from "./shell-line-wrappers.js";
@@ -450,6 +450,7 @@ async function walkWhole(walk: ShellLineWalk, argv: readonly string[], policy: S
         await walk.zshOnlyConstructs(text);
         if (zshDivergence !== undefined) walk.zshDeniedNames(text);
       }
+      await walk.readRounds();
       const unread = zshDivergence === undefined ? argv.map((word, index) => (index === scan.command ? walk.unreadText(text) : word)) : argv;
       const notPassedOver = zshDivergence === undefined ? argv.map((word, index) => (index === scan.command ? walk.textNotPassedOver(text) : word)) : argv;
       return walk.verdict(true, unmentioned, unread, notPassedOver);
@@ -494,6 +495,8 @@ class ShellLineWalk implements ShellProgramHost {
   private readonly unsure: Map<string, Held>[] = [];
   /** Whether the list of the `for` just read may have no word. */
   private loopMayBeEmpty = false;
+  /** How many words that list has at most. */
+  private loopWords = 0;
   /** False for another shell that reads lines like bash: some builtins are bash's own. */
   isBash = true;
   /** The line has words of bash that another shell takes for the name of a program: what follows them there sets nothing. */
@@ -577,6 +580,8 @@ class ShellLineWalk implements ShellProgramHost {
 
   readonly denylist: readonly string[];
   readonly gitTargetsProtectedRepository: ShellProgramHost["gitTargetsProtectedRepository"];
+  /** The same, from the folders that `paths` knows. */
+  private readonly gitTargetsFrom: ((target: GitRepositoryTarget, paths: ShellPathTracker) => Promise<boolean>) | undefined;
   readonly asksAboutGit: boolean;
 
   constructor(private readonly policy: ShellLineReadingPolicy, private rawAll: string, private readonly reads: PathReads, private readonly outside?: ShellLineWalk) {
@@ -586,14 +591,15 @@ class ShellLineWalk implements ShellProgramHost {
       const info = await stat(candidate); // through `lookup`, so never on another computer
       return info.isDirectory() ? "directory" : info.isFile() ? "file" : "other";
     });
-    this.gitTargetsProtectedRepository = protectedGit === undefined ? undefined : async (target) => {
+    this.gitTargetsFrom = protectedGit === undefined ? undefined : async (target, paths) => {
       // GIT_DIR / GIT_COMMON_DIR in the command's environment or anywhere in the line point git elsewhere.
       if (policy.env["GIT_DIR"] !== undefined || policy.env["GIT_COMMON_DIR"] !== undefined || this.matches(NAMES_A_GIT_FOLDER)) return policy.asksAboutGit === true;
       if (target.isNamed === true && policy.asksAboutGit === true) return true;
-      const bases = this.paths.possibleCwds(this.gitIsCommand);
+      const bases = paths.possibleCwds(paths === this.paths && this.gitIsCommand);
       if (bases === undefined) this.unresolve("unresolvable_path_shape", "a git write after a cd the guard cannot follow");
       return bases !== undefined && gitTargetIsProtected(bases, target, protectedGit, reads.realPath, kindOf);
     };
+    this.gitTargetsProtectedRepository = this.gitTargetsFrom === undefined ? undefined : (target) => this.gitTargetsFrom!(target, this.paths);
     this.paths = new ShellPathTracker(policy, (factor, detail, file) => this.unresolve(factor, detail, file), reads, policy.cwdOnHost === undefined || policy.cwdOnHost === policy.cwd ? 1 : 2);
   }
 
@@ -624,6 +630,22 @@ class ShellLineWalk implements ShellProgramHost {
   /** There were more of them than are looked at. */
   private walksCut = false;
 
+  /** Reads the loops and the functions of the line again, from where their later rounds and their calls start (`shell-line-paths.ts`). */
+  async readRounds(): Promise<void> {
+    if (this.denied !== undefined || this.paths.hit !== undefined) return;
+    await this.paths.readRounds(() => this.denied !== undefined);
+  }
+
+  /** For a command that is read again: only what its `git` writes from the folders of `paths` counts. */
+  private onlyGit(paths: ShellPathTracker): ShellProgramHost {
+    const nothing = async (): Promise<void> => undefined;
+    return {
+      denylist: [], asksAboutGit: this.asksAboutGit, deniedProgram: () => false, isDenied: () => this.denied !== undefined,
+      deny: (program, via) => this.deny(program, via), unresolve: () => undefined, functionNames: () => this.functionNames(),
+      gitTargetsProtectedRepository: (target) => this.gitTargetsFrom!(target, paths), nestedText: nothing, filledScript: nothing
+    };
+  }
+
   /** Remembers a walk, to be looked at once the line is read ({@link refuseFollowedLinks}). `wrapped`: `xargs` and others started it. */
   private noteWalk(words: readonly (string | undefined)[], wrapped: boolean, inText?: readonly string[], fields?: readonly ShellFieldInfo[]): void {
     if (this.policy.elsewhere === true || this.policy.namesOnly === true || this.policy.protectedPathOf === undefined || words === UNFOLLOWED_PROGRAMS || this.walksCut) return;
@@ -636,6 +658,7 @@ class ShellLineWalk implements ShellProgramHost {
       if (walk === undefined) return;
       if (this.walks.length >= MAX_WALKS) this.walksCut = true;
       else this.walks.push({ walk, from });
+      if (inText === undefined) this.paths.parts?.also((paths) => { if (this.walks.length < MAX_WALKS) this.walks.push({ walk, from: paths.folders() }); else this.walksCut = true; });
     };
     note(folderWalk(texts, inText !== undefined || (this.namesGoOn && this.matches(HANDS_ON)), inText !== undefined, isGiven));
     // With `globstar` a `**` names every file below a folder. Only the ones right in it are among the paths that were checked.
@@ -930,14 +953,17 @@ class ShellLineWalk implements ShellProgramHost {
   }
 
   private async tokens(tokens: readonly ShellToken[], frame: Frame): Promise<void> {
-    const marks = this.unsure.length;
+    const marks = this.unsure.length, { parts } = this.paths, open = parts?.depth ?? 0;
     const loops = new Map<string, readonly [before: Held, mayBeEmpty: boolean]>();
     try {
       const steps = parseShellSteps(this.inScript ? withFilesOfRedirects(tokens) : tokens, this.plainSh);
       for (const step of steps) {
         if (this.denied !== undefined) return;
         this.spendAgain(SECOND_READING_COST.command);
-        if (step.kind === "mark") this.unsure.push(new Map());
+        if (step.kind === "enter") parts?.enter(step.scope, step);
+        else if (step.kind === "leave") parts?.leaveTo(Math.max(open, parts.depth - 1));
+        else if (step.kind === "branch") parts?.branch(step);
+        else if (step.kind === "mark") this.unsure.push(new Map());
         else if (step.kind === "join") for (const [name, before] of this.unsure.pop() ?? []) this.mayHoldAgain(name, before);
         else if (step.kind === "done") {
           const [before, mayBeEmpty] = loops.get(step.name) ?? [undefined, false];
@@ -948,13 +974,16 @@ class ShellLineWalk implements ShellProgramHost {
           this.doubtful.delete(step.name); // the body runs only with a value of the list
           this.loopMayBeEmpty = step.select === true;
           this.loopIsShown = this.onlyShown(step.name, steps);
+          this.loopWords = 0;
           await this.event(step, frame);
+          parts?.listWasRead(step.select === true ? Infinity : this.loopWords);
           if (step.select === true) this.setLoop(step.name, [""]);
           loops.set(step.name, [before, this.loopMayBeEmpty]);
         } else await this.event(step, frame);
       }
     } finally {
       this.unsure.length = marks;
+      parts?.leaveTo(open);
     }
   }
 
@@ -1029,20 +1058,24 @@ class ShellLineWalk implements ShellProgramHost {
       if (combos.length > MAX_LOOP_BINDINGS) { combos = [[]]; break; }
     }
     // What the event assigns, over every combination: a value per combination (undefined: not literal).
-    const assigned = new Map<string, Set<string> | undefined>();
-    for (const combo of combos) {
-      if (this.denied !== undefined) return;
-      combo.forEach(([name, value]) => this.binding.set(name, value));
-      try {
-        for (const [name, value] of await this.eventOnce(event, frame, combos.length === 1)) {
-          const seen = assigned.has(name) ? assigned.get(name) : new Set<string>();
-          assigned.set(name, value === undefined || seen === undefined ? undefined : seen.add(value));
+    const assigned = new Map<string, Set<string> | undefined>(), { parts } = this.paths;
+    const readAll = async (): Promise<void> => {
+      for (const combo of combos) {
+        if (this.denied !== undefined) return;
+        if (combos.length > 1) parts?.nextWay();
+        combo.forEach(([name, value]) => this.binding.set(name, value));
+        try {
+          for (const [name, value] of await this.eventOnce(event, frame, combos.length === 1)) {
+            const seen = assigned.has(name) ? assigned.get(name) : new Set<string>();
+            assigned.set(name, value === undefined || seen === undefined ? undefined : seen.add(value));
+          }
+        } finally {
+          combo.forEach(([name]) => this.binding.delete(name));
         }
-      } finally {
-        combo.forEach(([name]) => this.binding.delete(name));
       }
-    }
-    if (event.kind !== "command") return;
+    };
+    await (parts === undefined ? readAll() : parts.ways(combos.length, readAll));
+    if (event.kind !== "command" || this.denied !== undefined) return;
     // In a list that ends with `&`, or with a file that can not be opened, it does not set them here. Only bash does set `x=1 <file`, which has no command.
     const mayNotSet = event.background === true || this.mayLackWords || ((event.words.length > 0 || !this.isBash) && event.redirects.some(mayNotOpen))
       || (!this.isBash && event.words.some((word) => /^(?:declare|typeset|builtin|time)$/.test(plainText(word) ?? ""))); // a builtin another shell may not have
@@ -1196,6 +1229,10 @@ class ShellLineWalk implements ShellProgramHost {
     const outer = this.gitIsCommand;
     this.gitIsCommand = this.depth === 0 && this.subDepth === 0 && path.basename(fields[0]?.literal ?? "") === "git";
     const reported = this.reports;
+    if (this.gitTargetsFrom !== undefined && fields.some(({ literal }) => literal !== undefined && shellProgramName(literal) === "git")) {
+      this.paths.parts?.command(fields);
+      this.paths.parts?.also((paths) => checkShellPrograms(this.onlyGit(paths), fields, 0, undefined));
+    }
     this.namesGoOn = output === undefined || !output.listed;
     try {
       await checkShellPrograms(this, fields, 0, effectiveStdin, false, false, onlyIgnoresSignals(event.words));
@@ -1209,7 +1246,7 @@ class ShellLineWalk implements ShellProgramHost {
     // Only a `cd` that certainly runs here, as bash's own builtin, says where the shell is (`shell-line-paths.ts`).
     const plain = single && event.certain && event.background !== true && this.depth === 0 && this.subDepth === 0 && event.assignments.length === 0 && event.redirects.length === 0
       && this.functionNames().size === 0 && !this.matches(RENAMES);
-    await this.paths.trackCd(fields, home.kind === "text" ? home.text : undefined, this.matches(NAMES_CDPATH), plain);
+    await this.paths.trackCd(fields, home.kind === "text" ? home.text : undefined, this.matches(NAMES_CDPATH), plain, event.sure && event.background !== true);
     const out: Array<readonly [string, string | undefined]> = [];
     for (const target of assignmentTargets(event, this.functionNames().size > 0).targets) {
       if (!target.trackable || target.word === undefined || this.untracked(target.name)) continue;
@@ -1261,11 +1298,14 @@ class ShellLineWalk implements ShellProgramHost {
 
   /** A substitution body (`$(…)`, `<(…)`, inside `${…}` or `$((…))`): a subshell, walked in place. */
   private async body(tokens: readonly ShellToken[], frame: Frame): Promise<void> {
+    const { parts } = this.paths, open = parts?.depth ?? 0;
     this.subDepth += 1;
+    parts?.enter("subshell", { sure: true });
     try {
       await this.tokens(tokens, frame);
     } finally {
       this.subDepth -= 1;
+      parts?.leaveTo(open);
     }
   }
 
@@ -1273,6 +1313,7 @@ class ShellLineWalk implements ShellProgramHost {
   private async loop(name: string, words: readonly ShellWord[] | undefined, frame: Frame, scope: ShellExpansionScope, nested: (readonly ShellToken[])[]): Promise<void> {
     if (words === undefined) {
       const given = frame.positional?.slice(1);
+      this.loopWords = Math.max(this.loopWords, given?.length ?? Infinity);
       this.loopMayBeEmpty ||= given === undefined || given.length === 0;
       this.setLoop(name, given);
       return;
@@ -1290,6 +1331,7 @@ class ShellLineWalk implements ShellProgramHost {
       if (found === undefined) { values = undefined; break; }
       values.push(...found);
     }
+    this.loopWords = Math.max(this.loopWords, values?.length ?? Infinity);
     // with `nullglob` a pattern that matches nothing is no word
     this.loopMayBeEmpty ||= values?.length === 0 || (this.paths.globRelaxed && fields.every((field) => field.literal === undefined));
     this.setLoop(name, values);
@@ -1547,10 +1589,13 @@ class ShellLineWalk implements ShellProgramHost {
     this.joined = `${joined}\n${withJoinedLines(text)}`; // only the new text: a line may hold thousands of them
     const around = this.namesAsWritten;
     this.namesAsWritten = namesAsWritten;
+    const { parts } = this.paths, open = parts?.depth ?? 0;
+    parts?.enter(/^a (?:nested shell|shell reading)/.test(why) ? "subshell" : "group", { sure: false });
     this.depth += 1;
     try {
       await this.line(text, positional);
     } finally {
+      parts?.leaveTo(open);
       this.depth -= 1;
       this.namesAsWritten = around;
       this.isTried = isTried;

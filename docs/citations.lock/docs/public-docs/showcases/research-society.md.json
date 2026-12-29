@@ -8,7 +8,7 @@
       "packages/core/src/forge-run-offer.ts:58-75": [{ "text": "export async function beginForgedToolRun(", "sha": "0c263a460966" }],
       "packages/core/src/forge-run-offer.ts:84-111": [{ "text": "export async function offerAdoptedForgedTools(", "sha": "8e5502358ff6" }],
       "packages/core/src/forge-tool.ts:111-119": [{ "text": "annotations: withBuiltInToolIdentity(FORGE_TOOL_NAME, { // Omega's own tool; never read-only", "sha": "06eba9be2344" }],
-      "packages/core/src/harness-os/runtime/promotion-ledger.ts:97-102": [{ "text": "record(decision: PromotionDecision): PromotionDecision;", "sha": "a70271fc597f" }],
+      "packages/core/src/harness-os/runtime/promotion-ledger.ts:98-103": [{ "text": "record(decision: PromotionDecision): PromotionDecision;", "sha": "a70271fc597f" }],
       "packages/core/src/harness-os/runtime/types.ts:425-444": [{ "text": "export interface HarnessOsPromotionApi {", "sha": "8a82c0cfb193" }],
       "packages/core/src/harness-os/sdk/define-harness.ts:39-40": [{ "text": "* `handle.stop()` has run. With `rootDir` set, the process table, memory log, artifacts and promotion", "sha": "e1dc11e8731e" }],
       "packages/core/src/harness-os/sdk/define-memory-view.ts:79": [{ "text": "includeUnverified: config.includeUnverified ?? false", "sha": "a59dc458fe5e" }],
@@ -17,7 +17,7 @@
       "packages/core/src/runtime-tool-forge.ts:220-224": [{ "text": "/** The policy of a forge's tools when it has `governedAdmission` and no `forgedToolApproval`. */", "sha": "2546138e3a4b" }],
       "packages/core/src/runtime.ts:4501-4504": [{ "text": "}", "sha": "dc3dcbf5e5bd" }],
       "packages/core/src/runtime.ts:4803-4819": [{ "text": "", "sha": "02920bc5a5dc" }],
-      "packages/core/src/runtime.ts:9093-9107": [{ "text": "result = jsonToolResult(result); if (runCall !== call) result = approvalEditedResult(result, call.arguments, approval); const editedForModel = runCall === call ? undefined : (await this.screenModelBoundToolResult(runCall.arguments, call, traceId, runId)) as JsonObject; if (editedForModel !== undefined) ranCalls[callIndex] = { ...call, arguments: editedForModel };", "sha": "ad489197d354" }],
+      "packages/core/src/runtime.ts:9093-9107": [{ "text": "result = withToolEffect(jsonToolResult(result), toolEffect); if (runCall !== call) result = approvalEditedResult(result, call.arguments, approval); const editedForModel = runCall === call ? undefined : (await this.screenModelBoundToolResult(runCall.arguments, call, traceId, runId)) as JsonObject; if (editedForModel !== undefined) ranCalls[callIndex] = { ...call, arguments: editedForModel };", "sha": "cff2453fcd2b" }],
       "packages/memory/src/event-log/translator.ts:141-147": [{ "text": "const tier = log.effectiveTier(event.id) ?? \"unverified\";", "sha": "19c53049e091" }],
       "packages/memory/src/graph/sources.ts:48-55": [{ "text": "/** One runtime memory record as a graph source. */", "sha": "10ab1d99289b" }],
       "packages/memory/src/ontology/ontology.ts:234-239": [{ "text": "if (subjectSide === \"refused\") {", "sha": "91748dc07e6c" }]

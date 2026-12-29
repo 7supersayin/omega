@@ -415,12 +415,25 @@ describe("PostgresWorkflowStore", () => {
     const filtered = await failure(() => store.search(["a"], { filter: { text: "a\0" } }));
     expect(filtered).toBeInstanceOf(TypeError);
     expect((filtered as Error).message).toMatch(/NUL/);
-    const lone = await failure(() => store.put(["a"], "k", { text: "a\ud800b" }));
+    // Two field names that differ only in half a character would become one.
+    const lone = await failure(() => store.put(["a"], "k", { "a\ud800b": 1 }));
     expect(lone).toBeInstanceOf(TypeError);
     expect((lone as Error).message).toMatch(/surrogate/);
     expect(client.calls).toEqual([]);
     await store.put(["a"], "k", { text: "literal \\u0000 text" });
     expect((await store.get(["a"], "k"))!.value).toEqual({ text: "literal \\u0000 text" });
+  });
+
+  it("stores and finds a value with half of an emoji, as U+FFFD", async () => {
+    const { client, store } = makeStore();
+    const cut = "cut \ud83d, spelled \\ud83d, whole \u{1F642}", whole = "cut \ufffd, spelled \\ud83d, whole \u{1F642}";
+    await store.put(["a"], "k", { text: cut, list: [{ deep: [cut] }] });
+    expect((await store.get(["a"], "k"))!.value).toEqual({ text: whole, list: [{ deep: [whole] }] });
+    for (const filter of [{ text: cut }, { text: { $eq: cut } }, { text: { $ne: cut } }]) await store.search(["a"], { filter });
+    const sent = client.calls.flatMap((call) => call.values ?? []).filter((value): value is string => typeof value === "string" && value.includes("cut "));
+    expect(sent).toHaveLength(4);
+    for (const text of sent) expect(JSON.stringify(JSON.parse(text))).toContain(JSON.stringify(whole).slice(1, -1));
+    for (const text of sent) expect(text).not.toMatch(/(?<!\\)(?:\\\\)*\\ud[89a-f]/);
   });
 
   it("wraps driver failures in a payload-free error with only the SQLSTATE", async () => {

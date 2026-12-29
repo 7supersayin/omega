@@ -21,6 +21,8 @@ export const BEFORE_REQUEST_MS = 1_000;
 
 /** Calls that come close together are saved once. */
 const FIRST_WAIT_MS = 500;
+/** A step that can change something waits so long at most until its beginning is saved. A store that hangs does not hold the work up. */
+const BEGIN_WAIT_MS = 1_000;
 /** A long chat takes long to write: it is then written less often, so that the writes take a twentieth of the time. */
 const REST_PER_WRITE = 20;
 
@@ -29,6 +31,12 @@ export interface UnfinishedTurn {
   asked(save: () => Promise<unknown>, afterMs?: number): void;
   /** Something ran or began to run: saves it in a moment. The calls are read then, not now. */
   note(read: () => EndedTurnSteps): void;
+  /**
+   * A step that can change something is about to run. Resolves when it stands on the disk, so that a chat whose process ends in its
+   * first moment knows that it may have run. The steps go into their own file at once; the whole chat is written only for the first one
+   * of a turn, because it has to name that file.
+   */
+  begins(read: () => EndedTurnSteps): Promise<void>;
   /** The turn has ended. Resolves when no write of it is on its way any more. */
   end(): Promise<void>;
   /** The chat is being deleted: nothing of this turn stays beside it. */
@@ -62,9 +70,11 @@ export function createUnfinishedTurn(
   let read: Parameters<UnfinishedTurn["note"]>[0] | undefined;
   /** Whether this turn has asked, and the timer until its question is saved. */
   let isAsked = false;
+  /** Whether the saved chat has a row of this turn: what begins later is found by it. */
+  let isKept = false;
   let question: ReturnType<typeof setTimeout> | undefined;
   const plan = (): void => {
-    timer = setTimeout(write, Math.max(FIRST_WAIT_MS, stepsMs * REST_PER_WRITE));
+    timer = setTimeout(() => write(), Math.max(FIRST_WAIT_MS, stepsMs * REST_PER_WRITE));
     timer.unref?.();
   };
   const stopWaiting = (): void => {
@@ -72,7 +82,7 @@ export function createUnfinishedTurn(
     timer = undefined;
     later = undefined;
   };
-  const write = (): void => {
+  const write = (isBeginning = false): void => {
     stopWaiting();
     const now = read?.();
     if (now === undefined) return;
@@ -85,10 +95,10 @@ export function createUnfinishedTurn(
     if (!own.isDue()) return;
     // Only the whole chat rests: the steps stand in their files already.
     const begun = Date.now();
-    const rest = savedAt + saveMs * REST_PER_WRITE - begun;
+    const rest = isBeginning && !isKept ? 0 : savedAt + saveMs * REST_PER_WRITE - begun;
     if (busy) again = true;
     else if (rest > 0) {
-      later = setTimeout(write, rest);
+      later = setTimeout(() => write(), rest);
       later.unref?.();
     }
     if (busy || rest > 0) return;
@@ -96,7 +106,10 @@ export function createUnfinishedTurn(
     follow(
       begun,
       save(kept).then((saved) => {
-        if (isWritten(saved)) own.isSaved();
+        if (isWritten(saved)) {
+          own.isSaved();
+          if (own === steps) isKept = true;
+        }
         if (isOfDeletedChat(saved)) own.wipe();
         if (own !== steps || !own.hasFailed() || isSaid) return;
         isSaid = true;
@@ -130,9 +143,18 @@ export function createUnfinishedTurn(
       read = next;
       if (timer === undefined) plan();
     },
+    async begins(next) {
+      read = next;
+      const own = steps;
+      if (!isKept) await within(writing, BEGIN_WAIT_MS); // the question can be on its way
+      if (own !== steps) return;
+      write(true);
+      if (!isKept) await within(writing, BEGIN_WAIT_MS);
+    },
     end() {
       read = undefined;
       isAsked = false;
+      isKept = false;
       clearTimeout(question);
       stopWaiting();
       steps = createRunningSteps(folder);
@@ -141,6 +163,13 @@ export function createUnfinishedTurn(
     },
     wipe: () => steps.wipe(),
   };
+}
+
+/** Ends with `work`, or after `ms`. */
+async function within(work: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+  clearTimeout(timer);
 }
 
 /** The store can be busy, or the disk full: a save does not throw then, it says so, and the next step tries again. */

@@ -15,7 +15,10 @@ export interface LocalWorkflowSlashCommandsInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
   readonly workspaceRoot: string;
-  readonly runShell: (command: string, json: boolean) => Promise<void>;
+  /** `agentRule` names the command whose line follows the rule of the agent's own commands ({@link asksWhereNotIsolated}). */
+  readonly runShell: (command: string, json: boolean, agentRule?: "/test" | "/lint") => Promise<void>;
+  /** `runShell` asks first about a line with an `agentRule` where this computer cannot isolate the shell. The help says so only then. */
+  readonly asksWhereNotIsolated?: true;
   readonly listFiles: (path: string, json: boolean) => Promise<void>;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
 }
@@ -23,6 +26,7 @@ export interface LocalWorkflowSlashCommandsInput {
 export function createLocalWorkflowSlashCommands<Ctx>(
   input: LocalWorkflowSlashCommandsInput
 ): readonly ChatSlashCommand<Ctx>[] {
+  const how = input.asksWhereNotIsolated === true ? "; asks first where the sandbox cannot isolate the shell" : " through the sandbox";
   return [
     {
       name: "/ls",
@@ -59,7 +63,7 @@ export function createLocalWorkflowSlashCommands<Ctx>(
     },
     {
       name: "/test",
-      summary: "run tests through the sandbox \u2014 /test [command]",
+      summary: `run tests${how} \u2014 /test [command]`,
       acceptsArgs: true,
       source: "builtin",
       run: async (line) => {
@@ -77,12 +81,12 @@ export function createLocalWorkflowSlashCommands<Ctx>(
           return;
         }
         emitLocalWorkflowPreflight(input, parsed, testJson, { kind: "shell", command: cmd });
-        await input.runShell(cmd, testJson);
+        await input.runShell(cmd, testJson, "/test");
       }
     },
     {
       name: "/lint",
-      summary: "run lint through the sandbox \u2014 /lint [command]",
+      summary: `run lint${how} \u2014 /lint [command]`,
       acceptsArgs: true,
       source: "builtin",
       run: async (line) => {
@@ -100,7 +104,7 @@ export function createLocalWorkflowSlashCommands<Ctx>(
           return;
         }
         emitLocalWorkflowPreflight(input, parsed, lintJson, { kind: "shell", command: cmd });
-        await input.runShell(cmd, lintJson);
+        await input.runShell(cmd, lintJson, "/lint");
       }
     },
     {

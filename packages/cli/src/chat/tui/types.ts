@@ -1,3 +1,4 @@
+import type { PersonsTerminal } from "../input-workflow.js";
 import type { UndoPlan } from "../undo-plan.js"; import type { RewindFiles, RewindPoint } from "../rewind-list.js"; import type { OtherFolderChat } from "../session-controls.js"; import type { StandingYes } from "../take-back-yes.js";
 import type { UnlistedService } from "../unlisted-service.js";
 import type { ChatSpeed } from "../model-effort-profile.js";
@@ -340,6 +341,11 @@ export interface TuiStatus {
    * unrelated turn settles. Kept apart from `settledTurn` because startup is not a turn.
    */
   readonly sessionReady?: boolean;
+  /**
+   * TRANSIENT, on the frame that ends the busy period of a `!` line, `/test`, `/lint` or `/run` that ran and did not end well: `exit 7`,
+   * `timed out`, `killed by SIGKILL`, `stopped`. The status line says that instead of "done".
+   */
+  readonly commandEnd?: string;
   /** The chat has no model yet, and this address of the person's own waits for the name of one. */
   readonly unlisted?: UnlistedService | undefined;
   /** A start that takes long says what it waits for; one that ended without a chat says so. Neither is known once the level is. */
@@ -633,6 +639,11 @@ export interface ChatTuiController {
   start(handlers: TuiEventHandlers): void | Promise<void>;
   /** User submitted a line (a task or a /slash command). */
   submit(text: string): void;
+  /**
+   * Names the message that stands on the screen as sent and whose `submit` comes a moment later, so that closing the chat in
+   * between keeps it. `undefined`: there is none any more.
+   */
+  willSubmit?(text: string | undefined): void;
   /** Before {@link submit}: the message begins with a pasted text, so its first words are no order to remember. */
   beginsWithPaste?(text: string): void;
   /** Before {@link submit}: these texts in the message were pasted, so they are not what the person typed (typed-rule.ts). */
@@ -963,6 +974,8 @@ export interface ChatTuiController {
   permissionMode?(): ChatPermissionMode;
   /** Set the named permission mode (Phase Y) — drives the approval-gate policy + HUD tag. */
   setPermissionMode?(mode: ChatPermissionMode): void;
+  /** Why the managed settings do not allow this mode, or undefined when it may be set. One that is not allowed is not taken over. */
+  permissionModeRefusal?(mode: ChatPermissionMode): string | undefined;
   /**
    * Operator-only `/mode full-access --task`: full access until the current (or next) task ends,
    * then the session mode returns. Refused from plan mode, by managed settings, or by an untrusted
@@ -1014,6 +1027,8 @@ export interface ChatTuiController {
   agreeToOther?(vendor: string): void;
   /** A higher cost limit chosen at {@link TuiEventHandlers.onAccessQuestion}: the work goes on, or the kept message is sent. */
   raiseLimit?(limitUsd: number): void;
+  /** The cost limit of this chat, for the page of a team; undefined without one. */
+  limitUsd?(): number | undefined;
   /** The replies are read aloud from now on although the voice is not in the limit: for this chat, not saved. */
   speakUncounted?(): void;
   /**
@@ -1074,6 +1089,8 @@ export interface ChatTuiController {
 }
 
 export interface TuiEventHandlers {
+  /** The terminal of this screen, for a `!` line that needs the keyboard. Absent where the screen has none to give. */
+  readonly terminal?: PersonsTerminal;
   onMessage(message: TuiMessage): void;
   onStreamDelta(text: string): void;
   onStreamEnd(): void;

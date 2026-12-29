@@ -445,7 +445,7 @@ The provider leaves `supportsHostWorkspaceFilesystem` unset, as it must when wor
 
 <details><summary>Source</summary>
 
-The provider contract (`packages/core/src/harness-os/sandbox/types.ts:390-417`) and the cases it must pass (`packages/core/src/harness-os/sandbox-conformance/cases.ts:83-230`).
+The provider contract (`packages/core/src/harness-os/sandbox/types.ts:424-451`) and the cases it must pass (`packages/core/src/harness-os/sandbox-conformance/cases.ts:83-230`).
 
 </details>
 
@@ -540,7 +540,7 @@ wrapped (forwarding-everything): 8 passed, 2 failed
 
 <details><summary>Source</summary>
 
-The provider contract (`packages/core/src/harness-os/sandbox/types.ts:389-417`) and the two environment cases (`packages/core/src/harness-os/sandbox-conformance/cases.ts:119-164`).
+The provider contract (`packages/core/src/harness-os/sandbox/types.ts:423-451`) and the two environment cases (`packages/core/src/harness-os/sandbox-conformance/cases.ts:119-164`).
 
 </details>
 
@@ -931,7 +931,7 @@ sleep 5: timedOut true, exit code 124
 
 <details><summary>Source</summary>
 
-The options and their defaults (`packages/core/src/harness-os/machine/machine-exec-provider.ts:83-110`); the checks on `machine` and how the options resolve (`packages/core/src/harness-os/machine/machine-exec-provider.ts:156-184`, `packages/core/src/harness-os/machine/machine-exec-command.ts:45-46`); workspaces under `/workspaces`, created through the CLI (`packages/core/src/harness-os/machine/machine-exec-provider.ts:185-201`); a command, its timeout, the in-machine kill, exit code 124 and a container that has gone away (`packages/core/src/harness-os/machine/machine-exec-provider.ts:259-315`); the artifact ceiling (`packages/core/src/harness-os/machine/machine-exec-provider.ts:581-617`); `destroyWorkspace` removes one directory (`packages/core/src/harness-os/machine/machine-exec-provider.ts:431-441`). The CLI's environment (`packages/core/src/harness-os/machine/machine-exec-command.ts:35-42`, `packages/core/src/harness-os/machine/machine-exec-command.ts:120-138`, `packages/core/src/harness-os/machine/machine-exec-command.ts:200-215`, `packages/core/src/harness-os/sandbox/exec.ts:18`, `packages/core/src/harness-os/sandbox/exec.ts:294-315`); what counts as a missing container (`packages/core/src/harness-os/machine/machine-exec-command.ts:180-187`); the cap on each stream (`packages/core/src/harness-os/sandbox/exec.ts:88-89`); a value that is not a positive number (`packages/core/src/harness-os/sandbox/exec.ts:317-319`).
+The options and their defaults (`packages/core/src/harness-os/machine/machine-exec-provider.ts:83-110`); the checks on `machine` and how the options resolve (`packages/core/src/harness-os/machine/machine-exec-provider.ts:156-184`, `packages/core/src/harness-os/machine/machine-exec-command.ts:45-46`); workspaces under `/workspaces`, created through the CLI (`packages/core/src/harness-os/machine/machine-exec-provider.ts:185-201`); a command, its timeout, the in-machine kill, exit code 124 and a container that has gone away (`packages/core/src/harness-os/machine/machine-exec-provider.ts:259-315`); the artifact ceiling (`packages/core/src/harness-os/machine/machine-exec-provider.ts:581-617`); `destroyWorkspace` removes one directory (`packages/core/src/harness-os/machine/machine-exec-provider.ts:431-441`). The CLI's environment (`packages/core/src/harness-os/machine/machine-exec-command.ts:35-42`, `packages/core/src/harness-os/machine/machine-exec-command.ts:120-138`, `packages/core/src/harness-os/machine/machine-exec-command.ts:200-215`, `packages/core/src/harness-os/sandbox/exec.ts:20`, `packages/core/src/harness-os/sandbox/exec.ts:323-344`); what counts as a missing container (`packages/core/src/harness-os/machine/machine-exec-command.ts:180-187`); the cap on each stream (`packages/core/src/harness-os/sandbox/exec.ts:94-95`); a value that is not a positive number (`packages/core/src/harness-os/sandbox/exec.ts:346-348`).
 
 </details>
 

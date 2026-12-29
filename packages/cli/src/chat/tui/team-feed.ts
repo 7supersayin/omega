@@ -136,6 +136,16 @@ export class TeamFeed {
     }
   }
 
+  /** The messages in memory without what the person asked for, which they wrote themselves. */
+  get said(): readonly TeamMessage[] {
+    return this.kept.filter(({ kind }) => kind !== "wish");
+  }
+
+  /** How many of the messages in memory have only their first line left. */
+  get shortened(): number {
+    return this.kept.filter((message) => message.shortened === true).length;
+  }
+
   /** Characters of texts in memory. */
   get size(): number {
     return this.chars;
@@ -190,7 +200,9 @@ function shorten(message: TeamMessage): void {
   const text = cut(message.text);
   if (text !== message.text) message.shortened = true;
   message.text = text;
-  message.tasks?.splice(0, message.tasks.length, ...message.tasks.map(cut));
+  const tasks = message.tasks?.map(cut) ?? [];
+  if (tasks.some((task, index) => task !== message.tasks?.[index])) message.shortened = true;
+  message.tasks?.splice(0, message.tasks.length, ...tasks);
 }
 
 export function involves(message: TeamMessage, party: TeamParty): boolean {

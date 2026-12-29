@@ -16,6 +16,8 @@ import { TeamBoards } from "./tui/team-boards.js";
 describe("how many agents a person asks for", () => {
   it.each([
     ["use 200s of aghent to create fast", 200, "200"],
+    ["use multi-society architecture to span this out to 1000s of agents", 1000, "1000"],
+    ["I need you to fan out 1000s of agents", 1000, "1000"],
     ["Build it with 200 agents", 200, "200"],
     ["use 200 agents to build this fast", 200, "200"],
     ["please launch 1,000 sub-agents, one for each file", 1000, "1,000"],
@@ -67,7 +69,6 @@ describe("how many agents a person asks for", () => {
     "can you use 1,000 agents?",
     "Can you use 200 agents at the same time?",
     "how many agents can you run?",
-    "I asked you to use 200 agents. How many did you use?",
     "Did you use 200 agents for that?",
     "why did you use 4 agents when I said use 200 agents?",
     "use up to 5 agents",

@@ -107,6 +107,38 @@ describe("ProcessPanel has the form of every list", () => {
   });
 });
 
+describe("ProcessPanel in a window with less room than work", () => {
+  const MANY = aggregateProcesses({
+    backgroundTasks: Array.from({ length: 40 }, (_, n) => ({ id: `bt-${String(n + 1).padStart(2, "0")}`, label: `job number ${String(n + 1).padStart(2, "0")}.`, state: "running" as const, output: "last line" })),
+  });
+  const drawn = (rows: number | undefined, selectedId?: string) => {
+    const frame = render(
+      <ProcessPanel theme={defaultTuiTheme} processes={MANY} rows={rows} resources={{ cpuPercent: 1, rssBytes: 1, diskUsedBytes: 1, diskTotalBytes: 2 }}
+        {...(selectedId === undefined ? {} : { selectedId })} onCancel={() => {}} />,
+    ).lastFrame() ?? "";
+    return { frame, jobs: [...frame.matchAll(/job number (\d+)\./gu)].map((found) => Number(found[1])) };
+  };
+
+  it.each([12, 16, 24, 30, 44])("%i rows: it fits, the marked one is always there, and it says which of how many are seen", (rows) => {
+    for (const at of [1, 2, 20, 39, 40]) {
+      const { frame, jobs } = drawn(rows, `bt-${String(at).padStart(2, "0")}`);
+      expect(frame.split("\n").length).toBeLessThanOrEqual(rows - 2);
+      expect(jobs).toContain(at);
+      expect(frame).toMatch(new RegExp(`❯ *⟳ .*job number ${String(at).padStart(2, "0")}\\.`, "u"));
+      expect(frame).toContain(`40 active · ${jobs[0]} to ${jobs.at(-1)} of 40`);
+      expect(jobs).toEqual(Array.from({ length: jobs.length }, (_, n) => jobs[0]! + n));
+    }
+  });
+
+  it("uses the room it has, draws all of them where they fit or the height is not known, and begins at the first without a mark", () => {
+    expect(drawn(44, "bt-20").jobs.length).toBeGreaterThan(28);
+    expect(drawn(80).jobs).toHaveLength(40);
+    expect(drawn(undefined).jobs).toHaveLength(40);
+    expect(drawn(undefined).frame).toContain("40 active · 40 total");
+    expect(drawn(24).jobs[0]).toBe(1);
+  });
+});
+
 describe("processPanelKeyAction — no letter does anything", () => {
   it("Ctrl-C closes (Ink reports it as `c` + ctrl) and never cancels", () => {
     expect(processPanelKeyAction("c", { ctrl: true })).toEqual({ kind: "close" });

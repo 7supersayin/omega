@@ -415,7 +415,7 @@ export async function main(newContext: NewContext) {
 
 <details><summary>Source</summary>
 
-The policy is declared in `packages/core/src/harness-os/managed/types.ts:190-206` and checked in `packages/core/src/harness-os/managed/spec.ts:310-336`. The executor picks the handler from `riskyActions` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2300-2303`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:3051-3056`), with the approval threshold at `high` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2382`); the bridge to `requestApproval` is `packages/core/src/harness-os/managed/agent-loop/approval-bridge.ts:51-94`, and its outcomes are declared at `packages/core/src/harness-os/managed/types.ts:1308-1323`. Which calls need approval is set out at `packages/core/src/runtime.ts:1786-1795`.
+The policy is declared in `packages/core/src/harness-os/managed/types.ts:190-206` and checked in `packages/core/src/harness-os/managed/spec.ts:310-336`. The executor picks the handler from `riskyActions` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2300-2303`, `packages/core/src/harness-os/managed/agent-loop/executor.ts:3051-3056`), with the approval threshold at `high` (`packages/core/src/harness-os/managed/agent-loop/executor.ts:2382`); the bridge to `requestApproval` is `packages/core/src/harness-os/managed/agent-loop/approval-bridge.ts:51-94`, and its outcomes are declared at `packages/core/src/harness-os/managed/types.ts:1309-1324`. Which calls need approval is set out at `packages/core/src/runtime.ts:1786-1795`.
 
 </details>
 

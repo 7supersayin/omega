@@ -54,7 +54,12 @@ export interface LiveActivityTracker {
    * ended (undefined when there is nothing worth reporting). A changed label counts as activity.
    */
   status(
-    patch: { readonly busy?: boolean; readonly statusLabel?: string },
+    patch: {
+      readonly busy?: boolean;
+      readonly statusLabel?: string;
+      /** How the shell line that this frame settles ended, when it did not end well (`TuiStatus.commandEnd`). */
+      readonly commandEnd?: string;
+    },
     now: number,
   ): TurnSettle | undefined;
   /** Streamed answer text. */
@@ -121,7 +126,7 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
     leftOpen = new LeftOpen();
   };
 
-  const end = (at: number, closingLabel: string): TurnSettle | undefined => {
+  const end = (at: number, closingLabel: string, commandEnd?: string): TurnSettle | undefined => {
     busy = false;
     const elapsedMs = Math.max(0, at - busySince);
     const tools = toolIds.size;
@@ -141,6 +146,12 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
         outputChars,
         ...(failureReason !== undefined ? { reason: failureReason } : {}),
       };
+    }
+    // It ran and did not end well, however quick it was.
+    if (commandEnd !== undefined && tools === 0 && outputChars === 0) {
+      return commandEnd === "stopped"
+        ? { outcome: "interrupted", elapsedMs, tools, outputChars }
+        : { outcome: "failed", elapsedMs, tools, outputChars, reason: commandEnd };
     }
     // Booting the session is not a turn, and a blink-fast command has nothing to report.
     if (/^(?:starting|compacting\b)/iu.test(firstLabel.trim())) return undefined;
@@ -179,10 +190,11 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
       // Another command goes on, so the one that failed beside it is not how this period ends.
       if (patch.busy === true && commandFailed) failureReason = undefined;
       if (patch.busy === false && busy) {
-        const ended = end(at, label);
+        const ended = end(at, label, patch.commandEnd);
         if (ended !== undefined)
           commandFailed =
-            ended.outcome === "failed" && (commandFailed || ended.noResult !== undefined);
+            ended.outcome === "failed" &&
+            (commandFailed || ended.noResult !== undefined || patch.commandEnd !== undefined);
         return ended;
       }
       return undefined;

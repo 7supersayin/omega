@@ -515,6 +515,8 @@ export function selectAutoModelForTurn(input: {
       for (const modelId of new Set([...candidateModels(candidate), ...(earlier !== undefined ? [earlier] : [])])) {
         if (isOut(candidate, modelId)) continue;
         const isDefault = modelId === candidate.defaultModel;
+        // Automatic selection stops offering OpenAI models after their published shutdown date.
+        if (candidate.ownServer !== true && isOpenAiRetiredModel(candidate.vendor, modelId)) continue;
         if (!isDefault && NOT_FOR_CHAT_RE.test(modelId)) continue;
         if (!isDefault && !amongProviders && PRO_EDITION_RE.test(modelId)) continue;
         // Inside its provider, today's default stands where the default of 1.9.2 stood, and as itself.
@@ -736,5 +738,6 @@ function namesIn192(candidate: AutoModelCandidate): readonly string[] {
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { defaultModelForVendor } from "../connect/backend.js";
+import { isOpenAiRetiredModel } from "./openai-small-model.js";
 import { defaultModelIn190, isOmegaDefaultModel, oldDefaultModel } from "./old-default-models.js";
 import { NEXT_CHATGPT_MODELS } from "./previous-default-model.js";

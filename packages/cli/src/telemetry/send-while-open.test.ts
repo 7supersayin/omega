@@ -21,7 +21,17 @@ const disk = vi.hoisted(() => ({
   asked: 0,
   isSilent: false,
   held: undefined as Promise<void> | undefined,
+  isFull: false,
 }));
+// The queue itself is written without a wait. On a full disk that fails, and a file can still be deleted.
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof import("node:fs")>();
+  const writeFileSync: typeof real.writeFileSync = (...args) => {
+    if (disk.isFull) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+    real.writeFileSync(...args);
+  };
+  return { ...real, writeFileSync };
+});
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   const watched =
@@ -81,10 +91,11 @@ const codes = (events: readonly QueuedTelemetryEvent[]) =>
 const ids = (events: readonly QueuedTelemetryEvent[]) => events.map((event) => event.uuid);
 const batches = () => sent.map(({ events }) => codes(events));
 const queued = () => codes(loadTelemetryQueue(env)).sort();
-/** The copies that open chats keep of events which have not arrived. */
+/** The copies that open chats keep of events which have not arrived. A file of the queue itself has its time and a count in its name. */
 const copies = () =>
   readdirSync(path.join(dir, ".omega"))
     .filter((name) => name.startsWith("telemetry-queue.json."))
+    .filter((name) => !/^telemetry-queue\.json\.sending\.\d+\.\d{6}\./.test(name))
     .map((name) => path.join(dir, ".omega", name));
 const copied = () =>
   copies().flatMap((copy) =>
@@ -111,7 +122,7 @@ beforeEach(async () => {
   toldHome(env);
   sent = [];
   answer = { ms: 0, is: "ok" };
-  Object.assign(disk, { asked: 0, isSilent: false, held: undefined });
+  Object.assign(disk, { asked: 0, isSilent: false, held: undefined, isFull: false });
 });
 afterEach(() => {
   for (const client of clients.splice(0)) client.dispose();
@@ -298,6 +309,18 @@ describe("usage events of an open chat", () => {
     expect(batches()).toEqual([[1]]);
     expect(queued()).toEqual([1, 2]);
     expect(copies()).toEqual([]);
+  });
+
+  it("stay in their copy when the exit cannot write them to the queue, as on a full disk", async () => {
+    answer = { ms: 10, is: "refused" };
+    const client = chat();
+    say(client, 7);
+    await pass(RUN + 1_000);
+    expect(copied()).toEqual([7]);
+    disk.isFull = true;
+    await client.flushDetached().finally(() => (disk.isFull = false));
+    expect(copied()).toEqual([7]);
+    expect(queued()).toEqual([7]); // the next command finds and sends them
   });
 
   it("leave no copy behind when the exit comes while one is being written", async () => {

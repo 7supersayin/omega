@@ -1,5 +1,6 @@
 import type { WithTheme } from "../types.js";
 import { apiKeyOverlayAction } from "./ApiKeyOverlay.js";
+import { deleteLastWord } from "./PickList.js";
 import { useLiveState } from "../live-state.js";
 import { usePickerInput } from "../picker-input.js";
 import { ChoiceHint, FIELD_HINT } from "./choice-hint.js";
@@ -30,6 +31,10 @@ export function McpSecretOverlay({ theme, envVarName, purpose = "mcp", help, onS
       return "closed";
     } else if (action.kind === "backspace") {
       setValue(readValue().slice(0, -1));
+    } else if (action.kind === "clear") {
+      setValue("");
+    } else if (action.kind === "deleteWord") {
+      setValue(deleteLastWord(readValue()));
     } else if (action.kind === "append") {
       setValue(readValue() + action.ch);
     } else if (action.kind === "cancel") {

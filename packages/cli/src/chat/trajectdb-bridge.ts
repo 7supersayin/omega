@@ -742,7 +742,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
   const readAllScopedLocalTrajectories = (): ChatTrajectoryRecord[] => {
     return readLocalTrajectories(storePath).filter((r) => ownField(r, "userId") === scopedUserId);
   };
-  /** The trace ids of every trajectory on this machine that names a user: the server's search answers without an owner. */
+  /** The trace ids of every trajectory on this machine that names a user, or was erased: the server's search answers without an owner. */
   const namedUserTraceIds = (): ReadonlySet<string> => {
     const usersDir = path.join(path.dirname(legacyDefaultStorePath), "users");
     let userFiles: string[] = [];
@@ -754,7 +754,8 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
     return new Set([...new Set([storePath, legacyDefaultStorePath, ...userFiles])]
       .flatMap((file) => readLocalTrajectories(file))
       .filter((r) => ownField(r, "userId") !== undefined)
-      .flatMap((r) => [r.id, deriveTrajectTraceId(r.id)]));
+      .map((r) => r.id).concat(erasedTurnIds(legacyDefaultStorePath))
+      .flatMap((id) => [id, deriveTrajectTraceId(id)]));
   };
   const loadScopedLocalTrajectories = (): ChatTrajectoryRecord[] => {
     try {
@@ -1440,7 +1441,7 @@ function realFolder(folder: string): string {
  * own home in it became `~`. A folder in another home becomes `~` too, and one that looks like a key or is very long is masked or
  * cut: other folders share such a name.
  */
-function storedFolderIsClear(folder: string, env: NodeJS.ProcessEnv): boolean {
+export function storedFolderIsClear(folder: string, env: NodeJS.ProcessEnv): boolean {
   const stored = trajectoryText(folder, "folder");
   if (stored === folder) return true;
   const homes = [env.HOME, env.USERPROFILE, homedir()].flatMap((home) =>
@@ -1465,5 +1466,5 @@ export function recordsOfFolder(workspace: string, env: NodeJS.ProcessEnv): (rec
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { chatsMarkedDeleted, deletedTurnIds, forgetTurns, markChatDeleted, recallTurnsAgain, type NamesTurn } from "./deleted-chat-turns.js";
+import { chatsMarkedDeleted, deletedTurnIds, erasedTurnIds, forgetTurns, markChatDeleted, recallTurnsAgain, type NamesTurn } from "./deleted-chat-turns.js";
 import { RAN_AT } from "./places-of-words.js";

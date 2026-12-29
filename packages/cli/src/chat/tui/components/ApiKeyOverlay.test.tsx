@@ -4,6 +4,8 @@ import {
   ApiKeyOverlay,
   apiKeyOverlayAction
 } from "./ApiKeyOverlay.js";
+import { McpSecretOverlay } from "./McpSecretOverlay.js";
+import { OwnServiceScreen } from "./OwnServiceScreen.js";
 import { CONNECT_VENDORS, VENDOR_PROFILES } from "../../../connect/backend.js";
 import { defaultTuiTheme } from "../theme.js";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
@@ -53,6 +55,63 @@ describe("apiKeyOverlayAction (pure reducer)", () => {
     expect(apiKeyOverlayAction("2", {}, true)).toEqual({ kind: "append", ch: "2" });
     expect(apiKeyOverlayAction("9", {}, true)).toEqual({ kind: "append", ch: "9" });
     expect(apiKeyOverlayAction("2", {}, false)).toEqual({ kind: "append", ch: "2" });
+  });
+});
+
+describe("Ctrl-U and Ctrl-W in the fields for a key", () => {
+  const CLEAR = "\u0015";
+  const WORD = "\u0017";
+  const bullets = (frame: string | undefined): number => (frame ?? "").split("•").length - 1;
+
+  it.each([
+    ["Ctrl-U", CLEAR],
+    ["Ctrl-W", WORD],
+  ])("%s empties the API key field, and only what is typed after it is saved", async (_name, press) => {
+    const onSubmit = vi.fn();
+    const { stdin, lastFrame } = render(<ApiKeyOverlay theme={defaultTuiTheme} onSubmit={onSubmit} />);
+    stdin.write("sk-ant-wrong");
+    await vi.waitFor(() => expect(bullets(lastFrame())).toBeGreaterThan(0));
+    stdin.write(press);
+    await vi.waitFor(() => expect(bullets(lastFrame())).toBe(0));
+    stdin.write("gsk_right");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Groq"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("groq", "gsk_right"));
+  });
+
+  it.each([
+    ["Ctrl-U", CLEAR],
+    ["Ctrl-W", WORD],
+  ])("%s empties the field for a tool server secret", async (_name, press) => {
+    const onSubmit = vi.fn();
+    const { stdin, lastFrame } = render(<McpSecretOverlay theme={defaultTuiTheme} envVarName="NOTION_TOKEN" onSubmit={onSubmit} />);
+    stdin.write("wrong");
+    await vi.waitFor(() => expect(bullets(lastFrame())).toBe(5));
+    stdin.write(press);
+    await vi.waitFor(() => expect(bullets(lastFrame())).toBe(0));
+    stdin.write("right-one");
+    await vi.waitFor(() => expect(bullets(lastFrame())).toBe(9));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("right-one"));
+  });
+
+  it.each([
+    ["Ctrl-U", CLEAR],
+    ["Ctrl-W", WORD],
+  ])("%s empties the address and the key of an own service", async (_name, press) => {
+    const { stdin, lastFrame } = render(
+      <OwnServiceScreen theme={defaultTuiTheme} columns={100} host={{ env: {}, cwd: "/" }} onConnected={vi.fn()} onBack={vi.fn()} />,
+    );
+    stdin.write("wrong.example");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("wrong.example▏"));
+    stdin.write(press);
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("wrong.example"));
+    stdin.write("127.0.0.1:9\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("The key for 127.0.0.1:9"));
+    stdin.write("wrong");
+    await vi.waitFor(() => expect(bullets(lastFrame())).toBe(5));
+    stdin.write(press);
+    await vi.waitFor(() => expect(bullets(lastFrame())).toBe(0));
   });
 });
 

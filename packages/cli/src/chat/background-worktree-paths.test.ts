@@ -3,8 +3,8 @@
  * area. A path read back from a session record, or a task id with path segments, never reaches a
  * removal or a git command outside it.
  */
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,6 +14,7 @@ import {
   summarizeBackgroundWorktree,
   sweepStaleBackgroundWorktrees,
 } from "./background-worktrees.js";
+import { createWorktreeSweepFsIo } from "./worktree-sweep.js";
 
 function git(cwd: string, args: readonly string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -91,6 +92,75 @@ describe("background worktree paths stay in the worktree area", () => {
     ).toBe(true);
     expect(existsSync(prepared.worktree.path)).toBe(false);
   });
+
+  it("counts a checkout that is already gone as removed, and frees its place", async () => {
+    const input = { workspaceRoot: repo, sessionId: "s-gone", taskId: "bg-1" };
+    const prepared = await prepareBackgroundWorktree(input);
+    if (!prepared.ok) throw new Error(prepared.reason);
+    rmSync(prepared.worktree.path, { recursive: true });
+    expect(
+      await removeBackgroundWorktree({ workspaceRoot: repo, worktree: prepared.worktree }),
+    ).toBe(true);
+    expect(git(repo, ["branch", "--list", "omega/*"])).toBe("");
+    expect((await prepareBackgroundWorktree(input)).ok).toBe(true);
+  });
+
+  it.runIf(process.platform !== "win32").each([
+    [
+      "the removal",
+      (checkout: string, branch: string) =>
+        removeBackgroundWorktree({
+          workspaceRoot: repo,
+          worktree: { path: checkout, branch, baseRef: "HEAD" },
+        }),
+    ],
+    [
+      "the sweep",
+      async (checkout: string) =>
+        createWorktreeSweepFsIo({ workspaceRoot: repo }).removeDirectory(checkout),
+    ],
+  ])(
+    "%s works in the folders it has opened",
+    async (_, remove) => {
+      const FILES = 20_000;
+      const fill = (folder: string): void => {
+        mkdirSync(folder, { recursive: true });
+        for (let at = 0; at < FILES; at += 1) writeFileSync(path.join(folder, `${at}`), "");
+      };
+      const other = path.join(victim, "other");
+      fill(other);
+      const program = `const fs = require("node:fs"); const [folder, other, aside] = process.argv.slice(1);
+        process.stdout.write("ready");
+        try { while (fs.readdirSync(folder).length === ${FILES}); fs.renameSync(folder, aside); fs.symlinkSync(other, folder); }
+        catch { process.exitCode = 1; }`;
+      let isMoved = false;
+      for (let round = 1; round <= 3 && !isMoved; round += 1) {
+        const prepared = await prepareBackgroundWorktree({
+          workspaceRoot: repo,
+          sessionId: "s-moves",
+          taskId: `bg-${round}`,
+        });
+        if (!prepared.ok) throw new Error(prepared.reason);
+        const { path: checkout, branch } = prepared.worktree;
+        const folder = path.join(checkout, "deep", "folder");
+        fill(folder);
+        const moving = spawn(process.execPath, [
+          "-e",
+          program,
+          folder,
+          other,
+          path.join(victim, `aside-${round}`),
+        ]);
+        const ended = new Promise((resolve) => moving.once("exit", resolve));
+        await new Promise((resolve) => moving.stdout.once("data", resolve));
+        await remove(checkout, branch).catch(() => undefined);
+        isMoved = (await ended) === 0;
+        expect(readdirSync(other)).toHaveLength(FILES);
+      }
+      expect(isMoved).toBe(true);
+    },
+    60_000,
+  );
 
   it("refuses a task id that is not a single path segment", async () => {
     for (const taskId of ["../escape", "a/b", "..", ""]) {

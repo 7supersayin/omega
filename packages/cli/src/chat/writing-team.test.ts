@@ -364,3 +364,38 @@ it("asks an agent no second time when the gateway may have run its request", asy
   expect(files()).toEqual(["good.js", "main.js"]);
   expect(answer).toMatchObject({ ok: false, parts: { asked: 2, done: 1 } });
 });
+
+it("lets a test role write its assigned test file", async () => {
+  const { call } = chat({ steps: () => [write("src/test-part.test.js")] });
+  const answer = await call([
+    writer("test-part", { role: "test", scope: ["src/test-part.test.js"] }),
+    writer("reviewer", { role: "review", scope: ["src"] }),
+  ]);
+
+  expect(answer).toMatchObject({
+    ok: true,
+    files: { inTheFolder: 1 },
+    parts: { asked: 2, done: 2 },
+  });
+  expect(readFileSync(path.join(folder, "src/test-part.test.js"), "utf8")).toBe(
+    "// src/test-part.test.js\n",
+  );
+});
+
+it("reports a test role that fails to write its assigned file", async () => {
+  const { call } = chat({ steps: () => [] });
+  const answer = await call([
+    writer("missing-test", { role: "test", scope: ["src/missing-test.test.js"] }),
+    writer("reviewer", { role: "review", scope: ["src"] }),
+  ]);
+  expect(answer).toMatchObject({
+    ok: false,
+    parts: {
+      asked: 2,
+      done: 1,
+      notDone: [
+        { part: "missing-test", why: "Not written: src/missing-test.test.js, tried twice" },
+      ],
+    },
+  });
+});

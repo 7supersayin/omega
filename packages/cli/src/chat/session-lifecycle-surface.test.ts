@@ -20,6 +20,7 @@ import { ChatSessionStoreV2 } from "./session-store-v2.js";
 import { persistToolOutputArtifact, restoreToolOutputArtifacts, writeToolOutputFile } from "./tui/tool-output-artifacts.js";
 import { drainPendingSessionHandoffs, memorySessionHandoffStore, type SessionHandoffStore } from "./session-handoff.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
+import { goalIterationPrompt } from "./goal-loop.js";
 import { frameTurnSteer } from "./steer-delivery.js";
 
 const AGENT: AgentSpec = {
@@ -340,6 +341,70 @@ describe("session lifecycle slash commands", () => {
     expect(h.output()).toContain("Next: /history <query> --json | /export --json | /handoff --json");
     expect(h.store.creates).toBe(0);
     expect(h.store.updates).toBe(0);
+  });
+
+  it("labels every kind of row that Omega wrote as its note, also in a session saved without tags", async () => {
+    const h = await createHarness();
+    const goal = (iteration: number): string => goalIterationPrompt({ objective: "fix the parser", iteration, maxIterations: 3 });
+    h.history.splice(0, h.history.length,
+      { role: "user", content: "read a.txt" },
+      { role: "user", content: "[tool convergence guard] The task is not done, but recent tool calls are not producing new evidence." },
+      { role: "user", content: "[implementation completion critic: progress guard]\nWrite the file." },
+      { role: "user", content: "[structured-row deadline audit]\nReturn the rows." },
+      { role: "user", content: "Stop reading.", metadata: { omegaSyntheticTurn: "steering" } },
+      { role: "user", content: "Carried over from the last chat", metadata: { omegaSyntheticTurn: "new-carry" } },
+      { role: "user", content: frameTurnSteer("use b.txt instead") },
+      { role: "assistant", content: "done" },
+      { role: "user", content: goal(1) },
+      { role: "user", content: goal(2) },
+      { role: "user", content: "[plan step 2] Run the tests" },
+      { role: "user", content: "check the mail", metadata: { omegaSyntheticTurn: "scheduled" } },
+      { role: "user", content: "[browser bug] the page is blank" },
+      // An earlier version took such a message for a note of its own and saved it with this tag.
+      { role: "user", content: "[browser bug] it is blank again", metadata: { omegaSyntheticTurn: "steering" } }
+    );
+
+    await h.run("/history");
+
+    const rows = h.output().split("\n").flatMap((line) => /^ {2}(\d+)\. (.*? \(turn \d+\)): (.*)$/u.exec(line)?.slice(1, 4).join("|") ?? []);
+    // The list shows the newest rows, so the first ones are looked for one by one.
+    const labels = new Map(rows.map((row) => row.split("|").slice(0, 2) as [string, string]));
+    for (const [index, message] of h.history.entries()) {
+      if (labels.has(String(index + 1))) continue;
+      const before = h.output().length;
+      await h.run(`/history ${String(message.content).split("\n").at(-1)!.slice(0, 40)}`);
+      const row = h.output().slice(before).split("\n").find((line) => line.startsWith(`  ${index + 1}. `))!;
+      labels.set(String(index + 1), row.slice(row.indexOf(". ") + 2, row.indexOf("):") + 1));
+    }
+    expect(h.history.map((_, index) => `${index + 1} ${labels.get(String(index + 1))}`)).toEqual([
+      "1 user (turn 1)",
+      "2 note from Omega (turn 1)",
+      "3 note from Omega (turn 1)",
+      "4 note from Omega (turn 1)",
+      "5 note from Omega (turn 1)",
+      "6 note from Omega (turn 1)",
+      "7 user (turn 2)",
+      "8 assistant (turn 2)",
+      "9 note from Omega (turn 3)",
+      "10 note from Omega (turn 4)",
+      "11 note from Omega (turn 5)",
+      "12 user (turn 6)",
+      "13 user (turn 7)",
+      "14 user (turn 8)"
+    ]);
+    expect(rows).toContain("13|user (turn 7)|[browser bug] the page is blank");
+  });
+
+  it("says in the JSON receipt and in a search which rows are notes from Omega", async () => {
+    const h = await createHarness();
+    h.history.push({ role: "user", content: "[tool convergence guard] first persistent evidence" });
+
+    await h.run("/history first persistent --json");
+    const results = (jsonLines(h.output())[0] as { history: { results: ReadonlyArray<Record<string, unknown>> } }).history.results;
+    expect(results.map((row) => [row.index, row.role, row.note])).toEqual([[1, "user", undefined], [3, "user", true]]);
+
+    await h.run("/history first persistent evidence");
+    expect(h.output()).toContain("3. note from Omega (turn 1): [tool convergence guard]");
   });
 
   it("accepts boundary JSON flags while preserving the freeform history query", async () => {
@@ -1408,6 +1473,32 @@ describe("/history --all (W2-09 cross-session search)", () => {
     });
     h.store.resetCounts();
   }
+
+  it("names a match in a note from Omega as one, in the list and in JSON", async () => {
+    const h = await createHarness();
+    await h.store.create({
+      agent: AGENT,
+      input: { input: "", sessionId: "noted", workspaceId: "project-a" },
+      metadata: {
+        [CHAT_SESSION_METADATA_KEY]: "noted",
+        [CHAT_TRANSCRIPT_METADATA_KEY]: [
+          { role: "user", content: "compare the zebra files" },
+          { role: "user", content: "[tool convergence guard] The zebra task is not done." },
+          { role: "user", content: "[browser bug] the zebra page is blank" }
+        ],
+        projectId: "project-a"
+      }
+    });
+
+    await h.run("/history --all zebra");
+    expect(h.output()).toContain("     turn 1 user: compare the zebra files");
+    expect(h.output()).toContain("     turn 1 note from Omega: [tool convergence guard] The zebra task is not done.");
+    expect(h.output()).toContain("user: [browser bug] the zebra page is blank");
+
+    await h.run("/history --all zebra --json");
+    const hit = (jsonLines(h.output())[0] as { history: { hits: ReadonlyArray<{ matches: ReadonlyArray<Record<string, unknown>> }> } }).history.hits[0]!;
+    expect(hit.matches.map((match) => [match.role, match.note])).toEqual([["user", undefined], ["user", true], ["user", undefined]]);
+  });
 
   it("searches EVERY saved session and returns hits with snippets and durable refs (JSON)", async () => {
     const h = await createHarness();

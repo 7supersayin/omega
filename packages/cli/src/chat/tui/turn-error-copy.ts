@@ -199,14 +199,16 @@ const TUI_CRASH_CODE = "TUI-CRASH-001";
  * The old entry answered that with `finally { exitProcess(0) }`: the UI vanished and the shell saw
  * success. This copy is what stderr (and the crash boundary's card) shows instead: what happened,
  * the redacted one-line cause, and one next step. The same text backs the boundary card and the
- * unhandledRejection log so the three surfaces can never drift apart.
+ * unhandledRejection log so the three surfaces can never drift apart. `wayBack` is the sentence that says how to go on with
+ * this chat; an empty one leaves it to a line that comes below.
  */
-export function formatTuiRenderCrash(error: unknown): string {
+export function formatTuiRenderCrash(error: unknown, wayBack?: string): string {
   return [
     "The chat had to close. This was a fault in Omega, not something you did.",
-    "omega -c goes on with this chat. If it happens again, type /bug in the chat to tell us.",
+    `${wayBack === undefined ? "omega -c goes on with this chat. " : ""}If it happens again, type /bug in the chat to tell us.`,
     `details: ${causeText(error)}`,
-    `[${TUI_CRASH_CODE}]`
+    `[${TUI_CRASH_CODE}]`,
+    ...(wayBack ? [wayBack] : []), // last, so that its command is easy to copy
   ].join("\n");
 }
 
@@ -364,6 +366,10 @@ const SKIPPED_RE = /^Tool call skipped:\s/u;
  */
 const SANDBOX_DENIED_RE = /^Sandbox (?:anti-leak policy\b|path escapes root\b|command is (?:denied by policy|refused)\b|command is not in commandAllowlist\b|command-approval\b)/u;
 
+/** A sandbox rule that kept a READ outside the folder: the only refusal a granted read directory can change. */
+const SANDBOX_READ_OUTSIDE_RE = /^Sandbox path escapes root\b/u;
+const WRITING_OR_COMMAND_TOOL_RE = /write|edit|patch|delete|move|copy|shell|exec|bash/iu;
+
 const TUI_TOOL_DECLINED_CODE = "TUI-TOOL-002";
 const TUI_TOOL_DECLINED_WRITE_CODE = "TUI-TOOL-005";
 const TUI_TOOL_SKIPPED_CODE = "TUI-TOOL-003";
@@ -498,10 +504,11 @@ export function formatTuiToolNotRun(toolName: string, error: string, content?: u
   // do, and the two commands that can change that rule are the ones worth naming.
   if (/^Sandbox anti-leak policy.* \(the command ran\b/u.test(error)) return [`Tool ${toolName} ran, and a protected path changed while it ran. [${TUI_TOOL_SANDBOX_CODE}]`, detail, "What it printed is not shown here. Look at what it did before you run it again."].join("\n"); if (SANDBOX_DENIED_RE.test(error)) { const refusedGit = refusedGitSentence(error); if (refusedGit !== undefined) return [`Tool ${toolName} did not run. [${TUI_TOOL_SANDBOX_CODE}]`, safeTuiDetailText(refusedGit, Number.POSITIVE_INFINITY)].join("\n");
     if (refusesOwnFolder(error)) return [`Tool ${toolName} did not run: it names Omega's own folder, which is protected. [${TUI_TOOL_SANDBOX_CODE}]`, detail].join("\n");
+    const readGrantHelps = SANDBOX_READ_OUTSIDE_RE.test(error) && !WRITING_OR_COMMAND_TOOL_RE.test(toolName);
     return [
       `Tool ${toolName} was blocked by the sandbox — a policy rule refused it before any approval prompt, so you were not asked and it did not run. [${TUI_TOOL_SANDBOX_CODE}]`,
       detail,
-      "Nothing failed and nothing was changed. Type /sandbox to see what this session may read, write and run, or /sandbox-add-read-dir <path> to grant a directory it may read."
+      `Nothing failed and nothing was changed. Type /sandbox to see what this session may read, write and run${readGrantHelps ? ", or /sandbox-add-read-dir <path> to grant a directory it may read" : ""}.`
     ].join("\n");
   }
   // the approval gate refused an orchestration script before or instead of its card (script_too_large,

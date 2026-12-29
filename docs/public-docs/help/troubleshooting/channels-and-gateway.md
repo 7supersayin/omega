@@ -190,7 +190,7 @@ The bot starts only when this answers `"ok":true`.
 
 <details><summary>Source</summary>
 
-`packages/cli/src/gateway/gateway-command.ts:184-189` and the token check (`packages/gateway/src/adapters/telegram.ts:457-485`).
+`packages/cli/src/gateway/gateway-command.ts:184-189` and the token check (`packages/gateway/src/adapters/telegram.ts:460-488`).
 
 </details>
 <a id="the-bot-is-live-but-never-answers"></a>
@@ -238,7 +238,7 @@ export function supportRunner(brain: GatewayBrain, log: (line: string) => void =
 
 <details><summary>Source</summary>
 
-The bot's log line (`packages/cli/src/gateway/gateway-command.ts:163`) and the default deny (`packages/gateway/src/runner.ts:151`).
+The bot's log line (`packages/cli/src/gateway/gateway-command.ts:163`) and the default deny (`packages/gateway/src/runner.ts:155`).
 
 </details>
 
@@ -288,7 +288,7 @@ export function webhookServer(webhooks: GatewayWebhookRegistry): Server {
 
 <details><summary>Source</summary>
 
-`packages/gateway/src/webhook-registry.ts:289-296` and `verifyHmacSignature` (`packages/gateway/src/signature.ts:46-65`).
+`packages/gateway/src/webhook-registry.ts:296-303` and `verifyHmacSignature` (`packages/gateway/src/signature.ts:46-65`).
 
 </details>
 
@@ -338,7 +338,7 @@ export function webhooksFor(runner: GatewayRunner) {
 
 <details><summary>Source</summary>
 
-`packages/gateway/src/webhook-registry.ts:280-288`.
+`packages/gateway/src/webhook-registry.ts:287-295`.
 
 </details>
 
@@ -359,7 +359,7 @@ export function webhooksFor(runner: GatewayRunner) {
 
 <details><summary>Source</summary>
 
-`packages/gateway/src/webhook-registry.ts:307-312` and the echo decoder (`packages/gateway/src/adapters/echo.ts:33-53`).
+`packages/gateway/src/webhook-registry.ts:314-319` and the echo decoder (`packages/gateway/src/adapters/echo.ts:33-53`).
 
 </details>
 
@@ -380,7 +380,7 @@ export function webhooksFor(runner: GatewayRunner) {
 
 <details><summary>Source</summary>
 
-The runner denies a sender `authorize` refuses (`packages/gateway/src/runner.ts:275-277`), and the registry answers `200`, or `202` for a platform with an adapter (`packages/gateway/src/webhook-registry.ts:243-261`).
+The runner denies a sender `authorize` refuses (`packages/gateway/src/runner.ts:293-295`), and the registry answers `200`, or `202` for a platform with an adapter (`packages/gateway/src/webhook-registry.ts:244-262`).
 
 </details>
 
@@ -401,7 +401,7 @@ The runner denies a sender `authorize` refuses (`packages/gateway/src/runner.ts:
 
 <details><summary>Source</summary>
 
-`packages/gateway/src/runner.ts:242-257`.
+`packages/gateway/src/runner.ts:260-275`.
 
 </details>
 
@@ -423,7 +423,7 @@ onEvent error: orders database is down
 
 <details><summary>Source</summary>
 
-`packages/gateway/src/runner.ts:18` and `packages/gateway/src/runner.ts:195-220`.
+`packages/gateway/src/runner.ts:18` and `packages/gateway/src/runner.ts:202-228`.
 
 </details>
 

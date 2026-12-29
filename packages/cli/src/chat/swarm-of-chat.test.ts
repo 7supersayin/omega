@@ -195,3 +195,20 @@ it("resets read/write allowances and refusal state when switching chats, while k
   expect(swarm.isAllowed(1, false)).toBe(false);
   expect(swarm.isAllowed(1, true)).toBe(false);
 });
+
+it("a call that only starts its agents does not put the number of its parts in the place of the numbers", async () => {
+  const swarm = new SwarmOfChat();
+  swarm.messageBegan("use 200 agents for this");
+  const started = { ok: true, started: true, id: "bg-1", agents: 12, note: "They work." };
+  const [tool] = swarm.tellsIn([
+    { name: "delegate_to_society", execute: async () => started } as unknown as ToolDefinition,
+  ]);
+  const result = (await tool!.execute!({}, {} as never)) as JsonObject;
+  expect(Object.keys(result)[0]).toBe("agents");
+  expect(result).toMatchObject({
+    agents: { askedFor: 200, worked: 0 },
+    parts: 12,
+    started: true,
+    id: "bg-1",
+  });
+});

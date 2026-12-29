@@ -13,11 +13,16 @@
  * turnEpoch + settledTurn), and calls `recordSettledIteration()` on each genuine settle.
  */
 
+import { createHash } from "node:crypto";
+import { canonicalJson } from "@omega/core";
+
 export const GOAL_LOOP_PROTOCOL = "omega-chat-goal-loop/v0";
 /** Consecutive no-tool iterations that prove a loop is not making operational progress. */
 export const GOAL_LOOP_STALL_ITERATIONS = 2;
 /** So many rounds in a row in which no step did or found anything new pause the goal. */
 export const GOAL_LOOP_ROUNDS_WITHOUT_NEWS = 5;
+/** The most finished calls that one loop remembers, 22 characters each. */
+const MAX_REMEMBERED_CALLS = 10_000;
 /** Sentinels the iteration prompt asks the model to end with; detection is tolerant (also plain phrases). */
 export const GOAL_LOOP_DONE_SENTINEL = "[[goal-met]]";
 export const GOAL_LOOP_BLOCKED_SENTINEL = "[[goal-blocked]]";
@@ -71,6 +76,8 @@ export interface GoalLoopSettleInput {
   readonly assistantText: string;
   /** Number of tool calls made by this turn; omitted means the caller cannot assess no-work stalls. */
   readonly toolCalls?: number;
+  /** The calls of this turn that succeeded. One that the loop has not made before is progress, also when the reply reads the same. */
+  readonly finishedCalls?: readonly { readonly name: string; readonly arguments: unknown }[];
   /** Session-cumulative token total now — delta from the baseline is the loop's spend. */
   readonly tokensNow: number;
   /** True when the iteration's turn errored — the loop stops rather than re-fail into the budget. */
@@ -333,6 +340,8 @@ interface MutableGoalState {
   tokensSpent: number;
   consecutiveZeroToolCalls: number;
   roundsWithoutNews: number;
+  /** Hashes of the calls that succeeded in this loop. */
+  readonly finishedCalls: Set<string>;
   previousReply?: string;
   stopReason?: GoalLoopStopReason;
 }
@@ -360,6 +369,18 @@ function nearIdenticalReplies(previous: string | undefined, current: string): bo
   const overlap = [...previousWords].filter((word) => currentWords.has(word)).length;
   const union = new Set([...previousWords, ...currentWords]).size;
   return union > 0 && overlap / union >= 0.92;
+}
+
+/** Notes the calls by name and arguments, whatever the order of the keys. True when one of them is new, or when no more can be noted. */
+function addNewCalls(seen: Set<string>, calls: NonNullable<GoalLoopSettleInput["finishedCalls"]>): boolean {
+  let isNew = false;
+  for (const call of calls) {
+    const key = createHash("sha256").update(canonicalJson([call.name, call.arguments ?? {}])).digest("base64").slice(0, 22);
+    if (seen.has(key)) continue;
+    isNew = true;
+    if (seen.size < MAX_REMEMBERED_CALLS) seen.add(key);
+  }
+  return isNew;
 }
 
 export function createGoalLoop(): GoalLoop {
@@ -400,7 +421,8 @@ export function createGoalLoop(): GoalLoop {
         tokensBaseline: input.tokensAtStart,
         tokensSpent: 0,
         consecutiveZeroToolCalls: 0,
-        roundsWithoutNews: 0
+        roundsWithoutNews: 0,
+        finishedCalls: new Set()
       };
       return { protocol: GOAL_LOOP_PROTOCOL, kind: "start", objective: input.objective, budget: input.budget };
     },
@@ -426,7 +448,8 @@ export function createGoalLoop(): GoalLoop {
       // Provider-reported delta since the loop started; never negative (a reset/echo backend ⇒ 0).
       s.tokensSpent = Math.max(previousSpent, input.tokensNow - s.tokensBaseline);
       const tokensThisIteration = Math.max(0, s.tokensSpent - previousSpent);
-      const repeatedReply = input.turnFailed !== true && input.toolCalls !== undefined
+      const madeNewCall = addNewCalls(s.finishedCalls, input.finishedCalls ?? []);
+      const repeatedReply = input.turnFailed !== true && input.toolCalls !== undefined && !madeNewCall
         && nearIdenticalReplies(s.previousReply, input.assistantText);
       const normalizedReply = normalizeStallReply(input.assistantText);
       if (normalizedReply.length > 0) s.previousReply = normalizedReply;
@@ -494,6 +517,7 @@ export function createGoalLoop(): GoalLoop {
         tokensSpent: Math.max(0, Math.floor(checkpoint.tokensSpent)),
         consecutiveZeroToolCalls: 0,
         roundsWithoutNews: 0,
+        finishedCalls: new Set(),
         stopReason: checkpoint.stopReason,
       };
     },

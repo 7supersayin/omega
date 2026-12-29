@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CONSENT_SHORTCUT_ARM_MS } from "../consent-gesture.js";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
-import { Text } from "ink";
+import { PassThrough } from "node:stream";
+import { render as renderInk, Text } from "ink";
 import { defaultTuiTheme, plainTuiTheme } from "../theme.js";
-import { PickList, searchRows, type PickListProps, type PickRow } from "./PickList.js";
+import type { MigrationPlan } from "../../../migrate/types.js";
+import { FUTURE_AGI_PLANS } from "../../../auth/plans.js";
+import { cellWidth } from "../../cell-width.js";
+import { MigrateWizardOverlay } from "./MigrateWizardOverlay.js";
+import { SessionPicker } from "./SessionPicker.js";
+import { SubscribeCardOverlay } from "./SubscribeCardOverlay.js";
+import { deleteLastWord, PickList, searchRows, type PickListProps, type PickRow } from "./PickList.js";
 import { rowsInFrame } from "./list-frame.test-helper.js";
 import { ListFrame, ListRow } from "./ListFrame.js";
 
@@ -48,6 +55,134 @@ const marked = (frame: string): string =>
     .find((line) => line.includes("❯"))
     ?.replace("❯", "")
     .trim() ?? "";
+
+describe("Ctrl-W and Ctrl-U in a search", () => {
+  it.each([
+    ["one two", "one "],
+    ["one two  ", "one "],
+    ["one", ""],
+    ["   ", ""],
+    ["", ""],
+    ["eins größe😀", "eins "],
+  ])("%j becomes %j", (before, after) => expect(deleteLastWord(before)).toBe(after));
+
+  it("take the last word, and all of it, in a list", async () => {
+    const { stdin, frame } = list();
+    stdin.write("ban ana");
+    await vi.waitFor(() => expect(frame()).toContain("ban ana"));
+    stdin.write("\u0017");
+    await vi.waitFor(() => expect(frame()).not.toContain("ana▏"));
+    expect(frame()).toContain("ban");
+    expect(frame()).toContain("Banana");
+    expect(frame()).not.toContain("Cherry");
+    stdin.write("\u0015");
+    await vi.waitFor(() => expect(frame()).toContain("Cherry"));
+  });
+
+  it("do the same in the list of saved chats", async () => {
+    const chat = (id: string, title: string) => ({ id, title, turns: 2, createdAt: "2026-06-22T09:00:00Z", current: false });
+    const view = render(
+      <SessionPicker
+        theme={defaultTuiTheme}
+        sessions={[chat("a1", "red apple"), chat("b2", "red cherry")]}
+        now={Date.parse("2026-06-23T12:00:00Z")}
+        onResume={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    const frame = () => view.lastFrame() ?? "";
+    view.stdin.write("red app");
+    await vi.waitFor(() => expect(frame()).not.toContain("red cherry"));
+    view.stdin.write("\u0017");
+    await vi.waitFor(() => expect(frame()).toContain("red cherry"));
+    view.stdin.write("app");
+    await vi.waitFor(() => expect(frame()).not.toContain("red cherry"));
+    view.stdin.write("\u0015");
+    await vi.waitFor(() => expect(frame()).toContain("red cherry"));
+  });
+});
+
+describe("the tables of /subscribe and /migrate use the width of the window", () => {
+  const open: { unmount(): void }[] = [];
+  afterEach(() => open.splice(0).forEach((view) => view.unmount()));
+  /** The testing library draws on 100 columns whatever the window has. */
+  const drawn = (screen: Parameters<typeof render>[0], columns: number): string => {
+    let frame = "";
+    const stdout = Object.assign(new PassThrough(), { columns, rows: 60, isTTY: true });
+    stdout.write = (text: unknown) => ((frame = String(text)), true);
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
+    open.push(renderInk(screen, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, patchConsole: false, exitOnCtrlC: false }));
+    return withoutLinks(frame);
+  };
+  const withoutLinks = (frame: string): string => frame.replace(/\u001b\]8;[^\u0007\u001b]*(?:\u0007|\u001b\\)/gu, "");
+  const fits = (frame: string, columns: number): void => {
+    const rows = frame.split("\n").filter((line) => line.includes("│"));
+    // Nothing is drawn over the right edge of the frame.
+    expect(new Set(rows.map((line) => cellWidth(line.trimEnd())))).toHaveProperty("size", 1);
+    for (const line of frame.split("\n")) expect(cellWidth(line), line).toBeLessThanOrEqual(columns);
+  };
+  /** All words of the frame, whatever row they stand in. */
+  const words = (frame: string): string => frame.replace(/[│\s]+/gu, " ");
+  const plans = (activePlan: string, columns: number): string =>
+    drawn(
+      <SubscribeCardOverlay
+        theme={plainTuiTheme}
+        columns={columns}
+        data={{ authenticated: true, activePlan, subscribeUrl: "https://a.example/plans", topUpUrl: "https://a.example/credit" }}
+      />,
+      columns,
+    );
+
+  it.each([110, 80, 60, 40].flatMap((columns) => FUTURE_AGI_PLANS.map((plan) => [columns, plan.id] as const)))(
+    "at %i columns /subscribe says whole what every plan includes, with %s in use",
+    (columns, active) => {
+      const frame = plans(active, columns);
+      fits(frame, columns);
+      for (const plan of FUTURE_AGI_PLANS)
+        expect(words(frame)).toContain(`${plan.id === active ? "your plan · " : ""}${plan.includedSummary}`);
+    },
+  );
+
+  it("a plan whose words fit beside its price stays one row", () => {
+    const row = plans("team", 160).split("\n").find((line) => line.includes("Enterprise"));
+    expect(row).toContain("dedicated SLA · VPC/BYOC");
+  });
+
+  const row = (fromDisplay: string, toTarget: string, detail: string) =>
+    ({ sourceId: "claude-code", sourceLabel: "Claude Code", category: "instructions", fromDisplay, toTarget, detail }) as const;
+  const migrate = (rows: MigrationPlan["rows"], columns: number): string =>
+    drawn(
+      <MigrateWizardOverlay
+        theme={plainTuiTheme}
+        columns={columns}
+        plan={{ workspaceRoot: "/w", selectedSources: ["claude-code"], rows, targetFiles: [], instructions: [], mcpServers: [], rulesAndHooks: [], frameworkConfigs: [] }}
+      />,
+      columns,
+    );
+
+  it("at 110 columns /migrate shows a path of more than 32 cells whole, where the others leave room", () => {
+    const from = ".claude/commands/release/check-the-packages.md"; // 46 cells
+    const frame = migrate([row(from, "AGENTS.md", "12 lines (340 chars)")], 110);
+    fits(frame, 110);
+    expect(frame).toContain(`${from} → AGENTS.md  12 lines (340 chars)`);
+    const other = migrate([row("CLAUDE.md", `.omega/${from}`, "12 lines (340 chars)")], 110);
+    expect(other).toContain(`CLAUDE.md → .omega/${from}  12 lines (340 chars)`);
+  });
+
+  it.each([110, 80, 40])("at %i columns two long names share the room, and the arrows stand below each other", (columns) => {
+    const frame = migrate([row("a".repeat(90), "b".repeat(90), "x".repeat(200)), row("short", "small", "y")], columns);
+    fits(frame, columns);
+    const arrows = frame.split("\n").filter((line) => line.includes("→"));
+    expect(arrows).toHaveLength(2);
+    expect(arrows[0]!.indexOf("→")).toBe(arrows[1]!.indexOf("→"));
+    const [a, b, x] = ["a", "b", "x"].map((sign) => arrows[0]!.split(sign).length - 1);
+    expect(Math.abs(a! - b!)).toBeLessThanOrEqual(1);
+    if (columns === 110) {
+      expect(a).toBeGreaterThan(31); // it was cut to 31 and an ellipsis in every window
+      expect(x).toBeGreaterThan(10);
+    }
+  });
+});
 
 describe("PickList", () => {
   it("has a title, its lines and one hint", () => {

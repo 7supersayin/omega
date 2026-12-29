@@ -1293,7 +1293,7 @@ export class ChatCompletionsCompatibleProvider implements ModelProvider {
     try {
     namedToolChoiceName(providerRequest, this.id);
     const postUrl = chatCompletionsPostUrl(this.options.baseUrl);
-    const body = JSON.stringify(this.chatBody(postUrl, providerRequest, false, toolNames));
+    const body = jsonbText(this.chatBody(postUrl, providerRequest, false, toolNames));
     const sessionKey = promptCacheKeyField(providerRequest).prompt_cache_key;
     const headers = mergeProviderDefaultHeaders({
       "content-type": "application/json",
@@ -1398,7 +1398,7 @@ export class ChatCompletionsCompatibleProvider implements ModelProvider {
     try {
     namedToolChoiceName(providerRequest, this.id);
     const postUrl = chatCompletionsPostUrl(this.options.baseUrl);
-    const body = JSON.stringify(this.chatBody(postUrl, providerRequest, true, toolNames));
+    const body = jsonbText(this.chatBody(postUrl, providerRequest, true, toolNames));
     const sessionKey = promptCacheKeyField(providerRequest).prompt_cache_key;
     const headers = mergeProviderDefaultHeaders({
       "content-type": "application/json",
@@ -2719,7 +2719,7 @@ export class StructuredResponsesProvider implements ModelProvider {
         const response = await call.fetch(`${this.options.baseUrl.replace(/\/$/, "")}/responses`, {
           method: "POST",
           headers,
-          body: JSON.stringify(resolved.body),
+          body: jsonbText(resolved.body),
           ...signalInit(call.signal)
         });
         if (response.ok) return { response, chain: body.chain, capture: body.capture };
@@ -4591,7 +4591,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
       Object.defineProperty(this, "options", { value: stored, enumerable: false });
     }
     this.clientTools = readAnthropicClientTools(options);
-    declareToolWireAliasRoute(this, "anthropic", this.toolAliasRules());
+    declareToolWireAliasRoute(this, "anthropic", this.toolAliasRules()); declareRequestServiceTier(this, (request) => readRequestSpeed(request) === "fast" ? "fast" : undefined);
     const toolSearch: unknown = ownField(options, "toolSearch");
     if (toolSearch !== undefined && toolSearch !== "regex" && toolSearch !== "bm25" && toolSearch !== false) {
       throw new TypeError(`Model provider ${options.id} toolSearch must be "regex", "bm25" or false when set.`);
@@ -5048,7 +5048,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
   /** One POST of `/v1/messages`, with the token resolved fresh. */
   private async sendOnce(request: ModelRequest, stream: boolean, call: ModelCall, count?: AnthropicCountSink): Promise<{ readonly response: Response; readonly tokens: readonly string[]; readonly token: string; readonly headers: Readonly<Record<string, string>>; readonly mask: (text: string) => string; readonly body: JsonObject }> {
     const { body: withTokens, tokens } = await this.withMcpTokens(count === undefined ? this.body(request, stream, false, true) : this.countBody(request, count));
-    const body = JSON.stringify(withTokens);
+    const body = jsonbText(withTokens);
     const { headers: builtHeaders, token } = await this.buildHeaders(stream);
     const baseHeaders = this.thinkingBinding.headers(builtHeaders, withTokens);
     const rawCacheKey = promptCacheKeyField(request).prompt_cache_key;
@@ -8308,7 +8308,7 @@ function messageToChatCompletionsMessage(
           type: "function",
           function: {
             name: toolNameForward?.get(call.name) ?? sanitizeChatToolName(call.name),
-            arguments: JSON.stringify(call.arguments ?? {})
+            arguments: jsonbText(call.arguments ?? {})
           },
           // Replay the captured provider passthrough (Gemini thought_signature lives in extra_content.google) so
           // thinking models can resume their chain-of-thought across tool turns. When a call has NO captured
@@ -8494,7 +8494,7 @@ function splitInstructionsAndInput(
             type: "custom_tool_call",
             call_id: call.id,
             name: call.name,
-            input: typeof raw === "string" ? raw : JSON.stringify(call.arguments ?? {})
+            input: typeof raw === "string" ? raw : jsonbText(call.arguments ?? {})
           });
           continue;
         }
@@ -8502,7 +8502,7 @@ function splitInstructionsAndInput(
           type: "function_call",
           call_id: call.id,
           name: call.name,
-          arguments: typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments ?? {})
+          arguments: typeof call.arguments === "string" ? call.arguments : jsonbText(call.arguments ?? {})
         });
       }
       continue;
@@ -9068,6 +9068,21 @@ function extractChatCompletionsReasoningText(
   return "";
 }
 
+/**
+ * The reasoning text one streamed delta adds, exactly as sent: a piece may be only a space or a line break. A server that
+ * sends one text under several names (OpenRouter: `reasoning` and `reasoning_details`) is read once, by the first that has any.
+ */
+function chatCompletionsReasoningDelta(delta: JsonObject | undefined): string {
+  for (const text of [delta?.reasoning_content, delta?.reasoning]) {
+    if (typeof text === "string" && text.length > 0) return text;
+  }
+  if (!Array.isArray(delta?.reasoning_details)) return "";
+  return delta.reasoning_details.map((detail) => {
+    const text = isObject(detail) ? ownField(detail, "text") ?? ownField(detail, "summary") : undefined;
+    return typeof text === "string" ? text : "";
+  }).join("");
+}
+
 function chatCompletionsHasReasoning(message: JsonObject | undefined): boolean {
   if (message === undefined) return false;
   return (typeof message.reasoning_content === "string" && message.reasoning_content.trim().length > 0)
@@ -9198,6 +9213,17 @@ class ChatCompletionStreamState {
       if (Array.isArray(delta?.reasoning_details)) {
         this.sawReasoningDetails = true;
         for (const detail of delta.reasoning_details) this.reasoningDetails.push(detail as JsonValue);
+      }
+      const reasoning = chatCompletionsReasoningDelta(delta);
+      if (reasoning.length > 0) {
+        events.push({
+          kind: "model.stream.reasoning",
+          content: reasoning,
+          metadata: {
+            source: "chat.completions.reasoning",
+            ...(typeof rawChoice.index === "number" ? { choiceIndex: rawChoice.index } : {})
+          }
+        });
       }
       if (Array.isArray(delta?.images)) {
         for (const generated of delta.images) this.images.push(generated as JsonValue);
@@ -10467,6 +10493,8 @@ function ownStatus(value: JsonObject | undefined): JsonValue | undefined {
 import { ownField } from "./own-fields.js";
 import { logprobEntries, responsesDeltaLogprobs, responsesIncludedMetadata, withResponsesIncludedResults, type ModelLogprobEntry } from "./openai-responses-included.js";
 import { isMemoryFilesTool } from "./memory-files-tool.js";
+import { jsonbText } from "./jsonb-text.js"; // a request holds no half of an emoji either: several model services refuse it
+export { modelResponseServiceTier } from "./model-request-reasoning.js";
 
 /**
  * The idle limit Omega's long-horizon surfaces pass as `timeoutMs` when they build a provider: Harbor's entry,

@@ -137,7 +137,7 @@ import {
   formatOutputSchemaPromptInstruction,
   loadOutputSchemaFlag,
   parseChatInputFormatFlag,
-  parseJsonlChatLine,
+  jsonlSpeakerLine, parseJsonlChatLine,
   validateJsonAgainstOutputSchema
 } from "./chat/structured-io.js";
 import { lineModeUpdates, maybeShowChatUpdateNotice } from "./chat-command/update-notice.js"; import { startIsGood } from "./chat/start-is-good.js";
@@ -195,7 +195,7 @@ import {
   type OmegaTuiSelfAwarenessMcpServer
 } from "./chat/tui-self-awareness.js";
 import { memberSafeTools } from "./society/tool-member-runner.js";
-import { addUnsettledTurn, chatModelPrice, countTurnRequest, createChatSessionSpend, estimateChatTurnCostUsd, modelCallChild, priceChatTurn, type ChatSessionCost, type ChatTurnRequests } from "./chat/turn-cost.js"; import { costFactsForQuestion } from "./chat/cost-question.js";
+import { addUnsettledTurn, chatPreviewPrice, countTurnRequest, createChatSessionSpend, estimateChatTurnCostUsd, modelCallChild, priceChatTurn, type ChatSessionCost, type ChatTurnRequests } from "./chat/turn-cost.js"; import { costFactsForQuestion } from "./chat/cost-question.js";
 import { previewInputCost as estimateInputPreview } from "./chat/input-cost-preview.js";
 import { createAtifTrajectoryRecorder, resolveAtifPath, resolveLaunchReasoningEffort, resolvePositiveIntLaunchOption, type AtifTrajectoryRecorder } from "./chat/atif-trajectory.js"; import { createChatOutputLimit, fitOutputLimit } from "./chat/left-out-output-limit.js";
 import { createRequire } from "node:module";
@@ -1112,7 +1112,7 @@ async function runChatCommand(
   let activeElasticSessionId: string | undefined;
   let elasticVerifyNode: ReturnType<typeof createExecutionVerifier> | undefined;
   const memberToolBridge = createChatCommandMemberToolBridge(); memberToolBridge.delegateSociety.attachMoneyLimit(() => hardBudget.budgetUsd !== undefined); memberToolBridge.delegateSociety.attachModelPlace(() => isPatientLocalProvider(lineInnerProvider));
-  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: activeProvider.route }), limitUsd: () => hardBudget.budgetUsd }); swarm.hasMoneyLimit = () => memberToolBridge.delegateSociety.hasMoneyLimit(); swarm.isOnThisComputer = () => memberToolBridge.delegateSociety.isOnThisComputer(); void import("./chat/team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(io.env ?? process.env)).catch(() => {});
+  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: activeProvider.route, endpoint: endpointInUse() }), limitUsd: () => hardBudget.budgetUsd }); swarm.hasMoneyLimit = () => memberToolBridge.delegateSociety.hasMoneyLimit(); swarm.isOnThisComputer = () => memberToolBridge.delegateSociety.isOnThisComputer(); void import("./chat/team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(io.env ?? process.env)).catch(() => {});
   memberToolBridge.delegateSociety.attachSocietyStreamSink((event) => swarm.event(event));
   memberToolBridge.delegateSociety.attachTeamWatchSink((event) => swarm.watch(event));
   const laneReports = new LaneReports((event) => swarm.watch(event), () => tasksBehind()); let tasksBehind = (): Parameters<typeof LaneReports.prototype.began>[0][] => [];
@@ -1270,7 +1270,7 @@ async function runChatCommand(
     }
   };
   // The legacy JSON turn whose record is not out: an error that escapes the loop writes its failure record.
-  let legacyTurnAwaitingRecord: { readonly turn: number; readonly line: string; readonly sessionId: string } | undefined;
+  let legacyTurnAwaitingRecord: { readonly turn: number; readonly line: string; readonly sessionId: string; readonly progress?: FailedTurnProgress } | undefined;
   const shutdownDeadline = (): Promise<void> => new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, signalShutdownDeadlineMs);
     // Event mode writes its terminal record in the signal handler. Legacy mode needs the loop
@@ -1919,7 +1919,18 @@ async function runChatCommand(
     }
   });
   let agent = composeChatAgent(initialChatAgent);
+  let composedMode = operatorState.permissionMode; // the approval mode this prompt names
   app.registerAgent(agent);
+  /** Take a prompt composed for this chat: the refreshes before a turn know it as its own. */
+  const adoptComposedAgent = (next: ReturnType<typeof chatAgent>): void => {
+    memberBaseAgentSpec = next.spec;
+    lastLineBaseInstructions = next.spec.instructions;
+    composedMode = operatorState.permissionMode;
+    agent = composeChatAgent(next);
+    app.registerAgent(agent);
+    refreshMemberToolBridge();
+  };
+  const composeAgentAgain = (): void => adoptComposedAgent(chatAgent(activeProviderId, tools, projectInstructionText, lineChatEnvironment()));
   const renderProjectPrompt = (text: string | undefined) => chatAgent(activeProviderId, tools, text, lineChatEnvironment()).spec.instructions; const instructionTrustChanged = () => instructionTrust !== directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env });
   const reloadProjectInstructions = (): typeof projectInstructionStatus => {
     projectInstructionStatus = readProjectInstructions(true);
@@ -1993,16 +2004,7 @@ async function runChatCommand(
     activeProvider = nextProv;
     model = nextModel ?? nextProv.id; sayLeftOutLimit();
     activeProviderId = nextProv.id;
-    const nextAgent = chatAgent(
-      activeProviderId,
-      tools,
-      projectInstructionText,
-      { ...(toolSurface !== undefined ? { toolSurface } : {}), ...(userId !== undefined ? { userId } : {}) },
-    );
-    memberBaseAgentSpec = nextAgent.spec;
-    agent = composeChatAgent(nextAgent);
-    app.registerAgent(agent);
-    refreshMemberToolBridge();
+    composeAgentAgain();
   };
   onPreviousDefault(startupProvider, (next) => {
     rulesInUse.admit(next.provider, backendRulesCheck(next, chatEnv, vendorInUse() ?? activeProviderId));
@@ -2171,7 +2173,7 @@ async function runChatCommand(
     maxRetries,
     sleep,
     getSubagents,
-    onLaneUsage: (usage, child) => sessionSpend.add(usage, "lanes", child), onTeamWatch: (event) => swarm.watch(event), onTaskStarted: (task) => laneReports.began(task, "omega"), onTaskSettled: (event) => { laneReports.settled(); const settledLine = settledLanes?.add(event, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, wordsOfChats.admitsHelper); if (settledLine !== undefined) beside.say(`\n  ${settledLine}\n`); notifyLine({ kind: "lane-settled", laneId: event.task.id, status: event.status, task: event.task.task }); if (event.status === "done" && event.task.worktree !== undefined) notifyLine({ kind: "merge-pending", taskId: event.task.id }); },
+    onLaneUsage: (usage, child) => sessionSpend.add(usage, "lanes", child), onTeamWatch: (event) => swarm.watch(event), onLaneNotice: (event) => { lineNotifyRouter(event); }, onTaskStarted: (task) => laneReports.began(task, "omega"), onTaskSettled: (event) => { laneReports.settled(); const settledLine = settledLanes?.add(event, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, wordsOfChats.admitsHelper); if (settledLine !== undefined) beside.say(`\n  ${settledLine}\n`); notifyLine({ kind: "lane-settled", laneId: event.task.id, status: event.status, task: event.task.task }); if (event.status === "done" && event.task.worktree !== undefined) notifyLine({ kind: "merge-pending", taskId: event.task.id }); },
     ...(preActionAuthorizer !== undefined ? { preActionAuthorizer } : {})
   });
   const backgroundTasks = backgroundRuntime.tasks; tasksBehind = () => [...backgroundRuntime.tasks];
@@ -2267,7 +2269,7 @@ async function runChatCommand(
     livingMemory: livingMemoryCoordinator,
     mentionSandbox,
     previewInputCost: (input) => {
-      const price = chatModelPrice(activeProviderId, activeProvider.route?.providerId);
+      const price = chatPreviewPrice({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() });
       return estimateInputPreview(input, mentionSandbox, price, price === undefined ? "price unknown for this model" : undefined, personTypesLines(io) && !json ? { forPerson: true } : {});
     },
     memory, placeOfModel: wordsOfChats.goesTo,
@@ -2316,12 +2318,8 @@ async function runChatCommand(
     getProvider: () => activeProvider,
     setProvider: (next) => { activeProvider = next; },
     getAgent: () => agent, getMemoryBlockSend: () => memoryBlockSend,
-    setAgent: (next) => {
-      memberBaseAgentSpec = next.spec;
-      agent = composeChatAgent(next);
-      app.registerAgent(agent);
-      refreshMemberToolBridge();
-    },
+    setAgent: adoptComposedAgent,
+    getEnvironment: lineChatEnvironment,
     getProjectInstructionText: () => projectInstructionText,
     getToolSurface: () => toolSurface,
     getProjectInstructionStatus: () => (instructionTrustChanged() ? reloadProjectInstructions() : projectInstructionStatus), // a decision saved by another chat
@@ -2360,12 +2358,7 @@ async function runChatCommand(
   });
   lineSlashCommandsFn = () => slashRegistry.palette().map((entry) => entry.name);
   if (!oneShot && io.oneShot !== true && toolSurface.mode !== "lean" && memberBaseAgentSpec.instructions === lastLineBaseInstructions) {
-    const refreshed = chatAgent(activeProviderId, tools, projectInstructionText, lineChatEnvironment());
-    memberBaseAgentSpec = refreshed.spec;
-    lastLineBaseInstructions = refreshed.spec.instructions;
-    agent = composeChatAgent(refreshed);
-    app.registerAgent(agent);
-    refreshMemberToolBridge();
+    composeAgentAgain();
   }
   const dispatchLineCommand = async (line: string, isBesideTurn = false): Promise<boolean> => {
     const command = new AbortController();
@@ -2552,14 +2545,16 @@ async function runChatCommand(
   // `/continue-task` steer was lost. Let running lanes settle first, bounded so a lane whose provider
   // ignores its abort cannot hold exit open (the case-2f hang); a signal stops the wait at once.
   const settleLanesAfterInputEnded = async (): Promise<void> => {
-    const running = backgroundTasks.filter((task) => task.status === "running").map((task) => task.id);
+    // A workflow that waits for a reply can wait for days, and goes on without this program.
+    const atWork = (task: (typeof backgroundTasks)[number]): boolean => task.status === "running" && !waitsForReply(task);
+    const running = backgroundTasks.filter(atWork).map((task) => task.id);
     if (running.length === 0) return;
     const waitSeconds = Math.round(CHAT_LANE_SETTLE_ON_INPUT_END_MS / 1000);
     const notice = `\n  input ended while ${running.join(", ")} ${running.length === 1 ? "is" : "are"} running — ` +
       `waiting up to ${waitSeconds} s for ${running.length === 1 ? "it" : "them"} to settle (Ctrl-C stops waiting)\n`;
     if (json) process.stderr.write(notice); else writeOut(io, notice);
     const deadline = Date.now() + CHAT_LANE_SETTLE_ON_INPUT_END_MS;
-    while (!stopping && Date.now() < deadline && backgroundTasks.some((task) => task.status === "running")) {
+    while (!stopping && Date.now() < deadline && backgroundTasks.some(atWork)) {
       await waitForRunningBackgroundTasks(Math.min(250, Math.max(1, deadline - Date.now())));
     }
     const settled = backgroundTasks.filter((task) => running.includes(task.id))
@@ -2657,16 +2652,20 @@ async function runChatCommand(
     if (again.ok) goOnWith(again.provider, again.model);
     return true;
   };
-  let jsonlLineNumber = 0;
+  let jsonlLineNumber = 0, isSpeakerNamed = false;
   const emitHardBudgetStop = (budgetErr: { readonly message: string; readonly budgetUsd: number; readonly spentUsd: number }): void => {
     if (!person) hardBudgetExitCode = CHAT_HARD_BUDGET_EXIT_CODE; // a person's chat stays open: /budget raises the limit
     if (json) {
+      const stopped = liveChatSessionRef(sessionStore) ?? { sessionId, recordId: sessionRecord.id };
+      const { resume } = turn > 0 ? oneShotFailureContext(cfgArgs, model, stopped.sessionId, stopped.recordId) : {}; // nothing to reopen before the first turn, nor when nothing could be saved
       writeOut(io, `${JSON.stringify({
         ok: false,
         code: "OMEGA_CHAT_BUDGET_EXCEEDED",
         error: budgetErr.message,
         budgetUsd: budgetErr.budgetUsd,
-        spentUsd: budgetErr.spentUsd
+        spentUsd: Number(budgetErr.spentUsd.toPrecision(12)), // sums of prices carry float noise (0.015490200000000003)
+        turn, stopReason: "budget_limit", sessionId: stopped.sessionId,
+        ...(resume !== undefined ? { resume } : {})
       })}\n`);
     } else {
       writeOut(io, `\n  ${budgetErr.message}\n`);
@@ -2703,6 +2702,7 @@ async function runChatCommand(
         break;
       }
       line = parsedJsonl.text;
+      if (parsedJsonl.speaker !== undefined && !isSpeakerNamed) { isSpeakerNamed = true; process.stderr.write(jsonlSpeakerLine(jsonlLineNumber, parsedJsonl.speaker)); }
       jsonlTypedMessage = true;
     }
     const sanitizedLine = operatorInput ? sanitizeUserMessageText(line) : undefined;
@@ -2932,6 +2932,8 @@ async function runChatCommand(
     turn += 1;
     // A trust decision recorded since the instructions were read (another process, `omega permissions
     // trust-directory`, or a trust log that stopped verifying) applies to this turn's prompt: read them again.
+    // The approval mode may have changed as well, by `/mode` or a permission profile.
+    if (operatorState.permissionMode !== composedMode && memberBaseAgentSpec.instructions === lastLineBaseInstructions) composeAgentAgain();
     if (toolRuntime.adoptLateMcpTools(tools)) { memberBaseAgentSpec = { ...memberBaseAgentSpec, tools: tools.map((tool) => tool.name) }; agent = composeChatAgent({ ...agent, tools, spec: memberBaseAgentSpec }); app.registerAgent(agent); refreshMemberToolBridge(); } // resources or prompts a server began to offer
     if (instructionTrustChanged()) reloadProjectInstructions(); await refreshLearnedSkills().catch(() => []); await refreshChatMemoryBlockSection(openingOf(history)); // this turn sends the blocks as stored at its start
 
@@ -3160,7 +3162,7 @@ async function runChatCommand(
       (call) => { countTurnRequest(turnRequests, "lead", call.usage); turnLedgerCalls.push({ call, source: "lead" }); },
       (call) => { turnLedgerCalls.push({ call }); },
     );
-    let turnRuntime!: Awaited<ReturnType<typeof runChatCommandTurnRuntime>>; let unfinishedTurn: UnfinishedTurn | undefined;
+    let turnRuntime!: Awaited<ReturnType<typeof runChatCommandTurnRuntime>>; let unfinishedTurn: UnfinishedTurn | undefined; let workOfTurn: Parameters<UnfinishedTurn["note"]>[0] | undefined;
     const turnWorkTrace = createCommittedToolTrace((message) => message), turnWorkResults: ToolResult[] = []; // the steps as the model saw them, for a turn that is stopped
     const verifyGateSetting = oneShot ? chatVerifyGateSetting(args, config) : "off";
     const ownOutputLimit = outputLimit.tokens(outputLimitInUse());
@@ -3263,6 +3265,7 @@ async function runChatCommand(
             lastCallContextTokens = contextTokensAfter(response);
           },
           onModelStreamEvent: hooks.onModelStreamEvent, ...(refusedAnswers !== undefined && !json && eventsOutput === undefined ? { ...SHOWN_BEFORE_CHECK, ...refusedAnswers.goOnAfterCut } : {}),
+          onToolExecutionStarted: async (call) => { if (workOfTurn !== undefined && !agent.tools.some((tool) => tool.name === call.name && countsAsReadOnlyTool(tool))) await unfinishedTurn?.begins(workOfTurn); }, // it stands on the disk before it runs
           onToolExecutionSettled: (result, { call }) => instructionFileEvents.record(liveSessionId, result, call),
           onTurnCommitted: ({ messages }) => { turnWorkTrace.update(messages, turnWorkResults); },
           onToolResult: (result, { call }) => {
@@ -3325,7 +3328,7 @@ async function runChatCommand(
         maxRetries, resends: turnResends,
         retryWindowMs,
         sleep,
-        onWork: (calls, results) => unfinishedTurn?.note(() => ({ calls: [...calls], results: [...results], committed: [...turnWorkTrace.messages], ranAt: wordsOfChats.goesTo() })),
+        onWork: (calls, results) => { workOfTurn = () => ({ calls: [...calls], results: [...results], committed: [...turnWorkTrace.messages], ranAt: wordsOfChats.goesTo() }); unfinishedTurn?.note(workOfTurn); },
       });
     } finally {
       await unfinishedTurn?.end(); await instructionFileEvents.endTurn(); // the save at the end of the turn comes after them
@@ -3344,7 +3347,7 @@ async function runChatCommand(
       signalTurnController = undefined;
       turnSignalOwned = false;
     }
-    let { output, attempt, events, toolCalls, toolResults, streamed, completedContent } = turnRuntime; let runError = reducedRunStop.stopped ?? turnRuntime.runError; // a stop a nested run caught still ends the turn
+    let { output, attempt, events, toolCalls, toolResults, streamed, completedContent } = turnRuntime; let runError = reducedRunStop.stopped ?? turnRuntime.runError; const progress: FailedTurnProgress = { toolCalls, toolResults: [...toolResults, ...memberToolTurn.additionalToolResults], partialContent: streamed.length > 0 ? streamed : completedContent, retries: turnRuntime.retries }; if (legacyTurnAwaitingRecord !== undefined) legacyTurnAwaitingRecord = { ...legacyTurnAwaitingRecord, progress }; // a stop a nested run caught still ends the turn
     const phase1ElapsedMs = Math.max(0, Date.now() - phase1StartedAtMs);
     let clthFusionTelemetry: ClthFusionTelemetry | undefined;
     if (
@@ -3521,14 +3524,21 @@ async function runChatCommand(
           toolCalls: toolCalls.length,
           headline: turnFailureHeadline(hardBudgetHit.message)
         });
+        atifRecorder?.endTurn({ status: "failed", error: hardBudgetHit.message }); // also for a script, which ends here
+        // The calls before the limit were paid for: the record of the turn holds what they brought.
         if (eventStream !== undefined) {
-          eventStream.finish("failed", undefined, hardBudgetHit.message);
+          eventStream.finish("failed", streamed || undefined, hardBudgetHit.message);
           eventStream = undefined;
+        } else if (json) {
+          writeOut(legacyRecordIo, `${JSON.stringify({
+            turn, input: line, sessionId: liveSessionId, ...(initiator !== undefined ? { initiator } : {}),
+            error: hardBudgetHit.message, stopReason: "budget_limit", ...failedTurnProgressRecord(progress), ...takeReducedRunRefusals(reducedRunStop)
+          })}\n`);
         }
         legacyTurnAwaitingRecord = undefined; await checkpointFailedTurn({ rowTag, shownBefore: refusedAnswers?.takeRows(), history, sessionStore, sessionRecordId: sessionRecord.id, userContent: prompt, reuseExistingUser: slashTurnReplacesLatestTurn, assistantContent: streamed.length > 0 ? streamed : completedContent, error: hardBudgetHit, cause: hardBudgetHit.message, toolCalls, toolResults, committed: [...turnWorkTrace.messages], ranAt: wordsOfChats.goesTo(), ...(userId !== undefined ? { userId } : {}) });
         emitHardBudgetStop(hardBudgetHit);
         if (!person) break;
-        lastTurnFailed = true; atifRecorder?.endTurn({ status: "failed", error: hardBudgetHit.message });
+        lastTurnFailed = true;
         await activeTurnCommands.drain();
         if (exitAfterActiveTurnCommand) break;
         continue;
@@ -3572,7 +3582,7 @@ async function runChatCommand(
           }
         } else if (unanswered !== undefined) writeOut(io, `\n  ${unanswered}\n\n`); else if (!json && !oneShot && isInteractiveChatIo(io) && runError instanceof HostRejectedAnswerError && runError.stopCard !== undefined) writeOut(io, `\n  ${runError.stopCard}\n\n`);
         else if (gone !== undefined) writeOut(io, plainTroubleText(gone.sentence, toolResults.length > 0, chatOutputColumns(io) ?? 80));
-        else renderFailedTurnOutput({ io: legacyRecordIo, json, verbose: operatorState.verboseMode, next: nextWithFewerSteps(history, toolResults.length > 0, message, 'write "go on"'), turn, line, sessionId: liveSessionId, error: runError, message: json || !isInteractiveChatIo(io) ? message : failedTurnMessage(runError), notRunning: localServerNotRunning(runError)?.what, untrustedCertificate: isTlsCertificateVerificationError(runError), askedWaitMs: namedWaitMs(runError), ...(streamed.trim().length > 0 && isAnswerCutError(runError) ? { answerCut: true } : {}), ...(initiator !== undefined ? { initiator } : {}), attempt, maxAttempts, asked, ...(oneShot ? { oneShot: oneShotFailureContext(cfgArgs, model, liveSessionId, sessionRecord.id) } : {}) });
+        else renderFailedTurnOutput({ io: legacyRecordIo, json, verbose: operatorState.verboseMode, next: nextWithFewerSteps(history, toolResults.length > 0, message, 'write "go on"'), turn, line, sessionId: liveSessionId, error: runError, message: json || !isInteractiveChatIo(io) ? message : failedTurnMessage(runError), notRunning: localServerNotRunning(runError)?.what, untrustedCertificate: isTlsCertificateVerificationError(runError), askedWaitMs: namedWaitMs(runError), ...(streamed.trim().length > 0 && isAnswerCutError(runError) ? { answerCut: true } : {}), ...(initiator !== undefined ? { initiator } : {}), attempt, maxAttempts, asked, progress, endpoint: ownEndpointInUse(vendorInUse() ?? askedBackend, lineInnerProvider, io.env ?? process.env), ...(oneShot ? { oneShot: oneShotFailureContext(cfgArgs, model, liveSessionId, sessionRecord.id) } : {}) });
         legacyTurnAwaitingRecord = undefined;
       }
       if (autoModelMode && rulesRefusedErrorIn(runError) === undefined && namesModelRefusal(message)) autoModelRefusals.add(askedBackend, model);
@@ -3968,6 +3978,10 @@ async function runChatCommand(
     }
 
     if (hardBudget.isExceeded()) {
+      if (!person && eventStream !== undefined) { // this answer came whole, and no other turn starts
+        eventStream.turn(settledTurn.usage, turnCostUsd); eventStream.finish("completed", content);
+        eventStream = undefined;
+      }
       emitHardBudgetStop(hardBudget.exceededError()!);
       if (!person) break;
     } else if (person) {
@@ -4153,7 +4167,7 @@ async function runChatCommand(
     if (pending !== undefined) {
       const message = error instanceof Error ? error.message : String(error);
       try {
-        renderFailedTurnOutput({ io: legacyRecordIo, json: true, turn: pending.turn, line: pending.line, sessionId: pending.sessionId, message, error, ...(initiator !== undefined ? { initiator } : {}), ...(oneShot ? { oneShot: oneShotFailureContext(cfgArgs, model, pending.sessionId, sessionRecord.id) } : {}) });
+        renderFailedTurnOutput({ io: legacyRecordIo, json: true, turn: pending.turn, line: pending.line, sessionId: pending.sessionId, message, error, progress: pending.progress, ...(initiator !== undefined ? { initiator } : {}), ...(oneShot ? { oneShot: oneShotFailureContext(cfgArgs, model, pending.sessionId, sessionRecord.id) } : {}) });
       } catch { /* keep the original error */ }
     }
     throw error;
@@ -4541,3 +4555,5 @@ import { SAVED_UNASKED } from "./chat/rule-tool.js"; // last, so that the cited 
 import { lastExchangeOn } from "./chat/compaction-fork.js";
 import { hasNoRecord, notSavedExitLine, notSavedLine, takeChatSaveNews } from "./chat/session-saves.js";
 import { noAnswerFrom, ownServerName } from "./chat/own-server.js"; import { plainTroubleText } from "./chat/turn-output.js";
+import { ownEndpointInUse } from "./chat/own-endpoint-failure.js"; import { failedTurnProgressRecord, type FailedTurnProgress } from "./chat/failed-turn-progress.js";
+import { waitsForReply } from "./chat/child-status.js";

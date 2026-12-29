@@ -1,8 +1,9 @@
-// What `omega memory erase` and `/delete` say about the words of an erased chat that stay in local files: the records of past
-// turns and the prompt history. Evidence class: deterministic fixtures through the public CLI entries (chatCommand,
+// What `omega memory erase` and `/delete` do with the words of an erased chat in local files, and say about those that stay: the
+// records of past turns go, the prompt history stays. Evidence class: deterministic fixtures through the public CLI entries (chatCommand,
 // memoryCommand) with a scripted model, in temp folders. No network. Synthetic data only.
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -38,20 +39,29 @@ const TYPED = "the blue pangolin sleeps in bay twelve";
 const BY_HAND =
   "To remove them, close every omega chat, then delete their lines from the file by hand: ";
 const OF_TURNS = 'a past turn has the "sessionId" and the "workspace" (folder) of its chat';
-const NOT_RECALLED =
-  "No chat recalls the past turns of these chats in these files any more. A chat with a --memory-store of its own has its past turns beside that file: erase again with --store for it.";
 const OF_PROMPTS = 'a typed prompt has its "text" and, mostly, its time ("at")';
 
-/** While `file` is set, a file whose name begins with it cannot be appended to, also not by root. */
-const readOnly = vi.hoisted(() => ({ file: "" }));
+/** While `file` is set, a file whose name begins with it cannot be replaced or, with `alsoLines`, appended to, also not by root. */
+const readOnly = vi.hoisted(() => ({ file: "", alsoLines: true }));
 vi.mock("node:fs", async (load) => {
   const real = await load<typeof import("node:fs")>();
+  const check = (file: unknown): void => {
+    if (readOnly.file !== "" && path.basename(String(file)).startsWith(readOnly.file))
+      throw Object.assign(new Error("read-only file system"), { code: "EROFS" });
+  };
   return {
     ...real,
     appendFileSync: (...args: Parameters<typeof real.appendFileSync>): void => {
-      if (readOnly.file !== "" && path.basename(String(args[0])).startsWith(readOnly.file))
-        throw Object.assign(new Error("read-only file system"), { code: "EROFS" });
+      if (readOnly.alsoLines) check(args[0]);
       real.appendFileSync(...args);
+    },
+    renameSync: (...args: Parameters<typeof real.renameSync>): void => {
+      check(args[1]);
+      real.renameSync(...args);
+    },
+    rmSync: (...args: Parameters<typeof real.rmSync>): void => {
+      check(args[0]);
+      real.rmSync(...args);
     },
   };
 });
@@ -83,7 +93,7 @@ beforeEach(() => {
     vi.stubEnv(name, value);
 });
 afterEach(() => {
-  readOnly.file = "";
+  Object.assign(readOnly, { file: "", alsoLines: true });
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
@@ -100,7 +110,8 @@ const model: ModelProvider = {
 /** A line chat in the project folder with its own files, and what it showed. */
 async function chat(lines: readonly string[], ...args: string[]): Promise<string> {
   let text = "";
-  await chatCommand(["--no-tui", "--model", model.id, "--project", "shop", ...args], {
+  const project = args.includes("--project") ? [] : ["--project", "shop"];
+  await chatCommand(["--no-tui", "--model", model.id, ...project, ...args], {
     stdout: { write: (chunk: string) => ((text += chunk), true) },
     stdin: (async function* () {
       yield* lines;
@@ -174,9 +185,9 @@ describe("the past turns of an erased chat", () => {
     await past("s2", "two");
     expect(await recalled()).toEqual(expect.arrayContaining(named("one", "two")));
     const { code, text } = await erase(...PROJECT, "--json");
-    const counts = { trajectoriesLeft: 2, pastTurnsMarked: 2 };
+    const counts = { trajectoriesMatched: 2, trajectoriesErased: 2 };
     expect([code, JSON.parse(text)]).toEqual([0, expect.objectContaining(counts)]);
-    expect(text).not.toContain("pastTurnsNotMarked");
+    expect(text).not.toMatch(/pastTurns|trajectoriesLeft/u);
     expect(await recalled()).toEqual(named("two"));
   }, 60_000);
 
@@ -194,27 +205,22 @@ describe("the past turns of an erased chat", () => {
     expect(await recalled("dana")).toEqual(named("later"));
   }, 60_000);
 
-  it("are found by the same --user again when nothing else is left, and a dry run marks none", async () => {
+  it("are found by --user also when nothing else is left, and a dry run takes none", async () => {
     await past("s1", "one", "dana");
     const dry = await erase("--user", "dana", "--dry-run", "--json");
-    expect([dry.code, dry.text]).toEqual([1, expect.not.stringContaining("Not erased here")]);
+    expect([dry.code, dry.text]).toEqual([0, expect.stringContaining('"trajectoriesMatched": 1')]);
     expect(await recalled("dana")).toEqual(named("one"));
     const { code, text } = await erase("--user", "dana", "--json");
-    const { cause } = (JSON.parse(text) as { refusal: { cause: string } }).refusal;
-    expect([code, cause]).toEqual([
-      1,
-      expect.stringMatching(
-        /^0 records erased: no record in .+ matches \(.*dana\)\. Not erased here: the records of past turns in .+dana-[0-9a-f]{8}\.jsonl\. To remove them, /u,
-      ),
+    expect([code, JSON.parse(text)]).toEqual([
+      0,
+      expect.objectContaining({ matched: 0, trajectoriesErased: 1 }),
     ]);
-    expect(cause).toContain(
-      "No chat recalls the past turns of this user in these files any more, in any project. A chat with a --memory-store of its own has",
-    );
     expect(await recalled("dana")).toEqual([]);
+    expect((await erase("--user", "dana")).code).toBe(1);
     expect((await erase("--user", "lee", "--json")).text).not.toContain("Not erased here");
   }, 60_000);
 
-  it("beside a memory file that was not erased stay, and the answer does not promise for them", async () => {
+  it("beside a memory file that was not erased stay, until --store names it", async () => {
     const own = path.join(root, "own", "memory.json");
     const args = ["--session", "s1", "--user", "dana"];
     await chat(["/remember the door is blue"], ...args);
@@ -226,9 +232,8 @@ describe("the past turns of an erased chat", () => {
     expect(await recalled("dana")).toEqual([]);
     expect(readFileSync(beside, "utf8")).toBe(before);
     expect(text).not.toContain(beside);
-    expect(text).toContain("in these files any more, in any project. A chat with a --memory-store");
     await erase("--user", "dana", "--store", own);
-    expect(readFileSync(beside, "utf8")).toContain("deletedChat");
+    expect(existsSync(beside)).toBe(false);
   }, 60_000);
 
   it("in a file that cannot be read are named, also when nothing else is left", async () => {
@@ -245,7 +250,7 @@ describe("the past turns of an erased chat", () => {
     const files = readdirSync(path.join(omega, "trajectories", "users"));
     expect(files).toHaveLength(2);
     const { text } = await erase("--user", anna!, "--json");
-    expect(text).toContain("Not erased here: the records of past turns in");
+    expect(JSON.parse(text)).toMatchObject({ trajectoriesErased: 1 });
     expect(await recalled(anna)).toEqual([]);
     expect(await recalled(bert)).toEqual(named("of bert"));
   }, 60_000);
@@ -273,12 +278,14 @@ describe("the past turns of an erased chat", () => {
     expect(await recalled("dana")).toEqual(named("one"));
   }, 60_000);
 
-  it("are marked once, however often they are erased", async () => {
+  it("are marked once, however often an erase cannot take them out", async () => {
     await past("s1", "one", "dana");
+    Object.assign(readOnly, { file: "dana-", alsoLines: false });
     for (const _ of [1, 2, 3]) await erase("--user", "dana");
     const folder = path.join(omega, "trajectories", "users");
     const text = readFileSync(path.join(folder, readdirSync(folder)[0]!), "utf8");
     expect(text.split("deletedChat")).toHaveLength(2);
+    expect(await recalled("dana")).toEqual([]);
   }, 60_000);
 
   it("are said to be recalled still when their file cannot be written", async () => {
@@ -289,8 +296,8 @@ describe("the past turns of an erased chat", () => {
     expect(JSON.parse(answer.text)).toEqual(
       expect.objectContaining({ pastTurnsNotMarked: "EROFS" }),
     );
-    expect((await erase("--user", "dana")).code).toBe(1); // the refusal goes to stderr
-    const { text } = await erase("--user", "dana", "--json");
+    expect([answer.code, (await erase("--user", "dana")).code]).toEqual([3, 3]);
+    const { text } = await erase("--user", "dana");
     expect(text).toContain(
       "The records of past turns could not be marked (EROFS), so a new chat can still recall them until you delete them.",
     );
@@ -299,23 +306,21 @@ describe("the past turns of an erased chat", () => {
 });
 
 describe("the words of an erased chat that stay in local files", () => {
-  it("a project erase names the past turns and the typed prompts, says how to remove them, and removes nothing from both files", async () => {
+  it("a project erase takes the past turns, names the typed prompts, says how to remove them, and removes nothing from their file", async () => {
     await chat([TYPED], "--session", "s1");
     const history = fileTuiInputHistoryStore(prompts);
     for (const text of ["!echo a shell line", TYPED]) history.append(text);
-    const before = [turns, prompts].map((file) => readFileSync(file, "utf8"));
+    const before = readFileSync(prompts, "utf8"),
+      ids = rows().map(({ id }) => id);
     const result = await erase(...PROJECT);
     expect(result.code).toBe(0);
     expect(result.lines.at(-1)).toBe(
-      `not erased here: the records of past turns in ${turns} and the typed prompts in ${prompts} (other lines there may be of these chats too: the file names no chat). ${BY_HAND}${OF_TURNS}; ${OF_PROMPTS}. ${NOT_RECALLED} ${DOCS}`,
+      `not erased here: the typed prompts in ${prompts} (other lines there may be of these chats too: the file names no chat). ${BY_HAND}${OF_PROMPTS}. ${DOCS}`,
     );
+    expect(result.text).toContain("  1 record of a past turn erased\n");
     expect(result.text).not.toContain("pangolin");
-    expect(readFileSync(prompts, "utf8")).toBe(before[1]);
-    const after = readFileSync(turns, "utf8");
-    expect(after.startsWith(before[0]!)).toBe(true);
-    expect(JSON.parse(after.slice(before[0]!.length))).toEqual({
-      deletedChat: { sessionId: "s1", workspace: shop, at: expect.any(String) },
-    });
+    expect(readFileSync(prompts, "utf8")).toBe(before);
+    expect(rows()).toEqual([{ erasedTurns: { ids, at: expect.any(String) } }]);
   }, 60_000);
 
   it("--json has them in added fields", async () => {
@@ -327,8 +332,8 @@ describe("the words of an erased chat that stay in local files", () => {
       expect.objectContaining({
         sessionsErased: 1,
         sessionsVerified: 1,
-        trajectoriesLeft: 2,
-        trajectoriesLeftIn: [turns],
+        trajectoriesMatched: 2,
+        trajectoriesErased: 2,
         promptsLeft: 1,
         promptsLeftIn: prompts,
       }),
@@ -361,7 +366,7 @@ describe("the words of an erased chat that stay in local files", () => {
     const { text } = await erase("--sessions", "s2", "--blocks", "--transcripts", "--json");
     expect(
       Object.keys(JSON.parse(text) as object).filter((key) => /traject|prompt/iu.test(key)),
-    ).toEqual(["trajectoriesLeft", "trajectoriesLeftIn"]);
+    ).toEqual(["trajectoriesMatched", "trajectoriesErased"]);
   }, 60_000);
 
   it("a turn of the same session name in another folder is named as one that may be of the chat", async () => {
@@ -370,7 +375,7 @@ describe("the words of an erased chat that stay in local files", () => {
     const { code, lines } = await erase(...PROJECT);
     expect([code, lines.at(-1)]).toEqual([
       0,
-      `not erased here: records of past turns in ${turns} that may be of these chats (they name another folder, no session or user, or a name that is masked or cut). ${BY_HAND}${OF_TURNS}. ${DOCS}`,
+      `not erased here: records of past turns in ${turns} that may be of these chats (they name another folder, no session or user, or a name that is masked or cut, or another project's chat has the same name). ${BY_HAND}${OF_TURNS}. ${DOCS}`,
     ]);
   }, 60_000);
 
@@ -389,14 +394,12 @@ describe("the words of an erased chat that stay in local files", () => {
     expect((await erase(...PROJECT)).lines.at(-1)).toBe("not erased here: nothing");
   }, 60_000);
 
-  it("--user names the user's own file with the other things that stay", async () => {
+  it("--user takes them out of the user's own file, and names the other things that stay", async () => {
     await chat([TYPED], "--session", "s1", "--user", "dana");
     const { code, lines } = await erase("--user", "dana");
     expect([code, lines.at(-1)]).toEqual([
       0,
-      expect.stringMatching(
-        /^not erased here: memory blocks, chat transcripts and the records of past turns in .+dana-[0-9a-f]{8}\.jsonl\. To remove them, .+ a past turn has the "userId" of its user, and the "sessionId" and .+ \(docs: /u,
-      ),
+      `not erased here: memory blocks and chat transcripts ${DOCS}`,
     ]);
   }, 60_000);
 
@@ -408,7 +411,7 @@ describe("the words of an erased chat that stay in local files", () => {
     writeFileSync(path.join(omega, "config.json"), "{");
     vi.stubEnv("OMEGA_TRAJECTDB_URL", "http://127.0.0.1:9/private/path");
     const { code, lines, text } = await erase(...PROJECT);
-    expect(code).toBe(0);
+    expect(code).toBe(3);
     expect(lines.at(-1)).toMatch(
       /^not erased here: any records of past turns in .+trajectories\.jsonl that cannot be read \(not a file\), any typed prompts in .+chat-input-history\.jsonl that cannot be read \(not a file\), any records of past turns in a file that .+config\.json names, which cannot be read and the TrajectDB server at http:\/\/127\.0\.0\.1:9 \(copies may be there\)\. Repair a file that cannot be read, and look into it yourself\. Only whoever runs such a server can remove copies from it\. \(docs: /u,
     );
@@ -425,7 +428,7 @@ describe("the words of an erased chat that stay in local files", () => {
       symlinkSync("/dev/null", path.join(omega, "config.json"));
       const { code, lines } = await erase(...PROJECT);
       expect([code, lines.at(-1)]).toEqual([
-        0,
+        3,
         `not erased here: any records of past turns in /dev/null that cannot be read (not a file) and any records of past turns in a file that ${path.join(omega, "config.json")} names, which cannot be read. Repair a file that cannot be read, and look into it yourself. ${DOCS}`,
       ]);
     },
@@ -451,8 +454,12 @@ describe("the words of an erased chat that stay in local files", () => {
         JSON.stringify({ trajectdb: { storePath: other, url: "http://127.0.0.1:8/b" } }),
       );
       expect((await erase(...PROJECT)).lines.at(-1)).toBe(
-        `not erased here: the records of past turns in ${own} and the TrajectDB server at http://127.0.0.1:9 (copies may be there). ${BY_HAND}${OF_TURNS}. Only whoever runs such a server can remove copies from it. ${NOT_RECALLED} ${DOCS}`,
+        `not erased here: the TrajectDB server at http://127.0.0.1:9 (copies may be there). Only whoever runs such a server can remove copies from it. ${DOCS}`,
       );
+      expect([existsSync(own), readFileSync(other, "utf8")]).toEqual([
+        false,
+        expect.stringContaining("pangolin"),
+      ]);
     },
     60_000,
   );
@@ -524,9 +531,11 @@ describe("the words of an erased chat that stay in local files", () => {
     fileTuiInputHistoryStore(prompts).append("something else");
     for (const file of [turns, prompts])
       writeFileSync(file, `${readFileSync(file, "utf8").slice(0, -12)}\n`);
-    expect((await erase(...PROJECT)).lines.at(-1)).toBe(
-      `not erased here: any records of past turns in ${turns} that cannot be read (damaged line) and any typed prompts in ${prompts} that cannot be read (damaged line). Repair a file that cannot be read, and look into it yourself. ${DOCS}`,
-    );
+    const { code, lines } = await erase(...PROJECT);
+    expect([code, lines.at(-1)]).toEqual([
+      3,
+      `not erased here: line 1 of ${turns}, which is damaged and still names what was erased and any typed prompts in ${prompts} that cannot be read (damaged line). Look at a damaged line, and delete it if it is of what you erased. Repair a file that cannot be read, and look into it yourself. ${DOCS}`,
+    ]);
   }, 60_000);
 
   it("finds a prompt that the saved chat goes on after, and leaves a short one that is only a part of it", async () => {
@@ -736,32 +745,58 @@ describe("the words of an erased chat that stay in local files", () => {
     expect((await erase(...PROJECT)).lines.at(-1)).toContain("that may be of these chats");
   }, 60_000);
 
-  it("/delete names them in one line and in --json, and stays ok", async () => {
+  it("/delete takes the past turns, counts them in --json, and names nothing when nothing stays", async () => {
     const text = await chat([TYPED, "/delete confirm"], "--session", "s1");
-    expect(text).toContain(
-      `  Not deleted: the records of past turns in ${turns}. ${BY_HAND}${OF_TURNS}.\n`,
-    );
+    expect(text).not.toContain("Not deleted:");
+    await past("s2", "with a tool");
     const json = await chat([TYPED, "/delete confirm --json"], "--session", "s2");
     expect(JSON.parse(json.split("\n").find((line) => line.startsWith('{"delete"'))!)).toEqual({
       delete: expect.objectContaining({
         ok: true,
         transcriptCleared: true,
-        trajectoriesLeft: 1,
-        trajectoriesLeftIn: [turns],
+        trajectoriesErased: 2,
       }),
     });
+    expect(json).not.toContain("trajectoriesLeft");
+    expect(readFileSync(turns, "utf8")).not.toContain("pangolin");
     fileComposerDraftStore(process.env).save("s3", { text: "/delete confirm", pastes: [] }); // as the full-screen chat has it while the command runs
     const none = await chat(["/delete confirm"], "--session", "s3");
     expect(none).not.toContain("Not deleted:");
   }, 60_000);
 
+  it("/delete leaves the past turns when another project of the folder has a chat of the same name, and no chat recalls them", async () => {
+    await chat([TYPED], "--session", "main", "--project", "bakery");
+    await past("main", "whose");
+    const text = await chat([TYPED, "/delete confirm"], "--session", "main");
+    expect(text).toContain("  Not deleted: records of past turns in");
+    expect(text).toContain("that may be of these chats");
+    expect(rows().filter(({ sessionId }) => sessionId === "main")).toHaveLength(3);
+    expect(await recalled()).toEqual([]);
+  }, 60_000);
+
+  it("/delete says when it cannot take them out, and is not ok", async () => {
+    Object.assign(readOnly, { file: "trajectories.jsonl", alsoLines: false });
+    const text = await chat([TYPED, "/delete confirm"], "--session", "s1");
+    expect(text).toContain(
+      `  Not deleted: the records of past turns in ${turns} (it could not be changed: EROFS). ${BY_HAND}${OF_TURNS}.\n`,
+    );
+    const json = await chat([TYPED, "/delete confirm --json"], "--session", "s2");
+    expect(JSON.parse(json.split("\n").find((line) => line.startsWith('{"delete"'))!)).toEqual({
+      delete: expect.objectContaining({
+        ...{ ok: false, transcriptCleared: true, pastTurnsNotErased: "EROFS" },
+        ...{ trajectoriesLeft: 1, trajectoriesLeftIn: [turns] },
+      }),
+    });
+  }, 60_000);
+
   it("/delete names them after the saved traces of the chat that it could not remove", async () => {
     const index = path.join(shop, ".omega", "chat-sessions.v2", "search-index.json");
     mkdirSync(path.join(index, "in-the-way"), { recursive: true });
+    Object.assign(readOnly, { file: "trajectories.jsonl", alsoLines: false });
     const text = await chat([TYPED, "/delete confirm"], "--session", "s1");
     const places = [
       "  The search index of the saved chats could not be removed (",
-      `  Not deleted: the records of past turns in ${turns}. ${BY_HAND}${OF_TURNS}.\n`,
+      `  Not deleted: the records of past turns in ${turns} (it could not be changed: EROFS). ${BY_HAND}${OF_TURNS}.\n`,
     ].map((line) => text.split(line).length - 1);
     expect(places).toEqual([1, 1]);
     expect(text.indexOf("The search index")).toBeLessThan(text.indexOf("Not deleted:"));

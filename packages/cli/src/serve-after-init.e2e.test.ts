@@ -9,7 +9,7 @@
 // Each path ends with a Ready block whose health line answers 200. Steps that need a terminal (`omega chat`, `omega dev`)
 // or Docker (`omega deploy --local-docker`, `pnpm start`) are not run; `--sandbox none` keeps Docker out of the steps, and
 // `--port 0` is added to each serve so parallel runs do not share a port. No model call: the projects use the echo model.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -45,18 +45,16 @@ function env(): NodeJS.ProcessEnv {
 
 interface Ran { readonly status: number | null; readonly stdout: string; readonly stderr: string }
 
-/** Not spawnSync: a pack or an install takes longer than vitest's 60-second limit on a worker's call to the runner, and a
- * worker that blocks that long fails the whole run with `Timeout calling "onTaskUpdate"` even when every test passed. */
-function run(command: string, args: readonly string[], cwd: string, timeout = 300_000, environment: NodeJS.ProcessEnv = env()): Promise<Ran> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, [...args], { cwd, env: environment, stdio: ["ignore", "pipe", "pipe"], timeout });
-    let stdout = "";
-    let stderr = "";
-    // Decoded as a stream: a character split between two chunks stays whole.
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
-    child.on("error", reject);
-    child.on("close", (status) => resolve({ status, stdout, stderr }));
+/**
+ * Runs `command` to its end while this process stays free. Packing and installing take over a minute on a busy machine, and
+ * a worker that is blocked for 60 s fails the whole run: vitest gives up on its call ("Timeout calling onTaskUpdate").
+ */
+function run(command: string, args: readonly string[], cwd: string, timeout = 300_000, more: NodeJS.ProcessEnv = {}): Promise<Ran> {
+  return new Promise((resolve) => {
+    execFile(command, [...args], { cwd, env: { ...env(), ...more }, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const status = error === null ? 0 : typeof error.code === "number" ? error.code : null;
+      resolve({ status, stdout, stderr: status === null ? `${stderr}\n${error?.message}` : stderr });
+    });
   });
 }
 
@@ -152,7 +150,7 @@ describe("omega serve after omega init's printed steps, on the packed and instal
       if (step.startsWith("cd ")) { cwd = unquote(step.slice(3)); continue; }
       if (step !== "pnpm install") continue;
       const [command, ...prefixArgs] = pnpmCommand();
-      ok(await run(command!, [...prefixArgs, "install", "--offline", "--store-dir", checkoutStore()], cwd, 300_000, { ...env(), CI: "1" }), "pnpm install");
+      ok(await run(command!, [...prefixArgs, "install", "--offline", "--store-dir", checkoutStore()], cwd, 300_000, { CI: "1" }), "pnpm install");
     }
     expect(existsSync(path.join(cwd, "node_modules", "@omega", "core", "package.json"))).toBe(true);
     const refused = await run("bash", ["-c", "omega serve --token-file .omega/serve/token --create-token-file --port 0"], cwd, 120_000);

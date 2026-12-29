@@ -1,5 +1,6 @@
 import { Box, Text, cellsAtMost, renderToString, useInput, useStdin, useStdout, type DOMElement, type Key } from "ink";
 import stringWidth from "string-width";
+import { absoluteLayoutOrigin } from "../hardware-cursor.js";
 import { useSignWidths } from "../ink-widths.js";
 import { asCounted, cellWidth, followWideSigns } from "../../cell-width.js"; import { insideMargins } from "../page.js";
 import { HardwareCursor } from "./HardwareCursor.js";
@@ -61,6 +62,7 @@ import {
   completeSkillMentions, mentionInMessage,
   searchedPath,
   splitMentionPath,
+  type ChatCompletionFolder,
   type ChatCompletionListPathEntries,
   type ChatCompletionPathEntry
 } from "../../input-completion.js"; import { QUESTION_NEW_MS } from "../question-times.js"; import { draftOnScreen, nameOnScreen } from "../../terminal-text-sanitizer.js"; import { keysHidden, LOOKS_LIKE_A_KEY, withHiddenKeys } from "../../hidden-keys.js"; import type { FoundPaths, ProjectFiles } from "../../project-files.js";
@@ -79,7 +81,7 @@ import {
   type PasteInsert
 } from "../paste-collapse.js";
 import { createKillRing, kill, yankLatest, type KillRing } from "../kill-ring.js";
-import { isWordDeleteChord, isWordLeftChord, isWordRightChord, wordLeft, wordRight } from "../composer-word-motion.js";
+import { isRowEndChord, isRowStartChord, isWordDeleteChord, isWordLeftChord, isWordRightChord, wordLeft, wordRight } from "../composer-word-motion.js";
 import { createComposerHistory, record, undo, redo, type ComposerHistory } from "../composer-history.js";
 import { bidiCursorLogicalOffset, bidiCursorVisualOffset, bidiLayout, moveBidiCursor, resolveTuiBidiMode } from "../bidi.js";
 import { regExpReplace, regExpTest } from "../../../own-fields.js";
@@ -306,6 +308,35 @@ export function composerVisualLines(value: string, cursor: number, width: number
   return out;
 }
 
+/**
+ * The place in `value` that stands in cell `col` of row `row` of {@link composerVisualLines}, both counted from 0. What stands left of the
+ * text is its begin, and what is right of it is the end of that row, not the begin of the next one. A folded paste is one thing: the
+ * cursor goes to the nearer side of it.
+ */
+export function composerOffsetAt(value: string, cursor: number, width: number, row: number, col: number): number {
+  const w = width > 0 ? width : Infinity;
+  let offset = 0;
+  let left = Math.max(0, row);
+  let at = value.length;
+  for (const line of value.split("\n")) {
+    const chunks = w === Infinity || line === "" ? [line] : wrapByDisplayWidth(line, w);
+    // The row that the cursor has for itself behind a full one.
+    if (line !== "" && cursor === offset + line.length && wrapCellWidth(chunks.at(-1) ?? "") >= w) chunks.push("");
+    if (left < chunks.length) {
+      const chunk = chunks[left]!;
+      const isLast = left === chunks.length - 1;
+      const inChunk = indexAtBidiDisplayCol(chunk, col);
+      const start = offset + chunks.slice(0, left).reduce((sum, { length }) => sum + length, 0);
+      at = start + (inChunk >= chunk.length && !isLast ? graphemeSpanAt(chunk, chunk.length - 1).start : inChunk);
+      break;
+    }
+    left -= chunks.length;
+    offset += line.length + 1;
+  }
+  const paste = pastePlaceholderSpans(value).find(({ start, end }) => start < at && at < end);
+  return paste === undefined ? at : at - paste.start < paste.end - at ? paste.start : paste.end;
+}
+
 /** Rows of the terminal that stay free for the frame, the hint and the status line below a long draft. */
 const ROWS_BESIDE_DRAFT = 10;
 
@@ -527,6 +558,11 @@ export interface ComposerProps extends WithTheme {
   readonly hardwareCursor?: boolean;
   /** True while the terminal's cursor stands in the input. */
   readonly cursorInInputRef?: RefObject<boolean>;
+  /**
+   * Set to a function while this box stands there: it puts the cursor to a cell of the window (counted from 1, as the mouse reports it),
+   * and says whether that cell is in the rows of the text.
+   */
+  readonly clickRef?: RefObject<((row: number, col: number) => boolean) | undefined>;
   /** Terminal width — sizes the bordered input box to fill the row. */
   readonly columns?: number;
   /** The height of the window: a low one has no empty rows in the box. */
@@ -1028,6 +1064,9 @@ function applyComposerKeyStep(
   // Readline cursor/edit keys (cursor-aware).
   if (key.ctrl && input === "a") { return { value, historyIndex, cursor: lineStart(value, cursor) }; }
   if (key.ctrl && input === "e") { return { value, historyIndex, cursor: lineEnd(value, cursor) }; }
+  // Cmd+← and Cmd+→ on a Mac: asked before the words, for one of their codes looks like Option as well.
+  if (isRowStartChord(key)) { return { value, historyIndex, cursor: lineStart(value, cursor) }; }
+  if (isRowEndChord(key)) { return { value, historyIndex, cursor: lineEnd(value, cursor) }; }
   // Word motion: ⌃←/⌃→, ⌥←/⌥→, and the ⌥B/⌥F macOS terminals send for Option+arrows. These used to
   // move ONE character (or nothing, for ⌥B/⌥F), unlike every shell and editor the operator knows.
   if (isWordLeftChord(input, key)) { return { value, historyIndex, cursor: wordLeft(value, cursor) }; }
@@ -1258,6 +1297,7 @@ export const Composer = memo(function Composer({
   previewInputCost,
   hardwareCursor = false,
   cursorInInputRef,
+  clickRef,
   slashArgChoiceOverrides
 }: ComposerProps) {
   useSignWidths();
@@ -1316,7 +1356,7 @@ export const Composer = memo(function Composer({
   const [mentionDismissed, setMentionDismissed, liveMentionDismissed] = useLiveState(false);
   // The entries of ONE directory. They answer for that directory only: the draft may already name another.
   // A directory that cannot be read, or not in time, has none. Another `dir`, or `undefined`: not read yet.
-  const [pathListing, setPathListing, livePathListing] = useLiveState<{ readonly dir: string; readonly entries: readonly ChatCompletionPathEntry[] } | undefined>(undefined);
+  const [pathListing, setPathListing, livePathListing] = useLiveState<{ readonly dir: string; readonly start: string; readonly entries: ChatCompletionFolder } | undefined>(undefined);
   /** What the search through the project has found, and for which letters. */
   const [foundPaths, setFoundPaths, liveFoundPaths] = useLiveState<(FoundPaths & { readonly asked: string }) | undefined>(undefined);
   const [inputCostPreview, setInputCostPreview] = useState<ChatInputCostPreview | undefined>(undefined);
@@ -1509,6 +1549,19 @@ export const Composer = memo(function Composer({
   const mentionDir = mention !== undefined && mention.completable
     ? splitMentionPath(mention.path).dir
     : undefined;
+  /**
+   * With which start of a name its folder is still to be asked for; undefined when what is there answers for `active`. A folder is read
+   * whole. Only one that was cut is asked for the typed letters, and for other ones when they do not begin so any more.
+   */
+  const startToAsk = (active: ReturnType<typeof activeMentionToken>, listing: typeof pathListing): string | undefined => {
+    if (active?.completable !== true) { return undefined; }
+    const { dir, base } = splitMentionPath(active.path);
+    if (listing?.dir !== dir) { return ""; }
+    return base.startsWith(listing.start) && (listing.entries.isCut !== true || base === listing.start) ? undefined : base;
+  };
+  const askStart = startToAsk(mention, pathListing);
+  /** The newest question for a folder: only its answer counts. */
+  const folderAsked = useRef<object | undefined>(undefined);
 
   // The rest of the project is searched beside the folder, and nothing waits for it: the rows come when they are there.
   const searched = findPaths === undefined ? undefined : searchedPath(mention);
@@ -1527,22 +1580,35 @@ export const Composer = memo(function Composer({
     return () => { cancelled = true; };
   }, [findPaths, searched]);
 
-  // Fetch the directory listing ONCE per directory (keyed on `mentionDir`); typing within the same dir keeps
-  // the key stable, so we filter the cached entries in-memory rather than re-listing on every keystroke.
+  // Fetch the directory listing ONCE per directory; typing within the same dir filters the cached entries in-memory
+  // rather than re-listing on every keystroke. Only a folder that was cut is asked again (`startToAsk`).
   useEffect(() => {
     if (listPathEntries === undefined || mentionDir === undefined) {
+      folderAsked.current = undefined;
       setPathListing(undefined);
       return;
     }
-    let cancelled = false;
-    const listed = (entries: readonly ChatCompletionPathEntry[]): void => {
-      if (!cancelled) { setPathListing({ dir: mentionDir, entries }); }
+    if (askStart === undefined) { return; }
+    const asked = {};
+    folderAsked.current = asked;
+    let answered = false;
+    const listed = (entries: ChatCompletionFolder): void => {
+      const { value, cursor } = draftRef.current;
+      const base = splitMentionPath(mentionAt(value, cursor)?.path ?? "").base;
+      if (folderAsked.current === asked && base.startsWith(askStart)) { setPathListing({ dir: mentionDir, start: askStart, entries }); }
+    };
+    /** No answer: the folder counts as empty, but of one that was cut the rows that are there stay. */
+    const nothing = (): void => {
+      const known = livePathListing();
+      listed(known?.dir === mentionDir ? known.entries : []);
     };
     // A late answer still fills the list; only the wait for it is over.
-    const giveUp = setTimeout(() => { if (livePathListing()?.dir !== mentionDir) { listed([]); } }, MENTION_READ_LIMIT_MS);
-    void listPathEntries(mentionDir).then(listed, () => { listed([]); });
-    return () => { cancelled = true; clearTimeout(giveUp); };
-  }, [listPathEntries, mentionDir]);
+    // A late answer still fills the list; only the wait for it is over.
+    const giveUp = setTimeout(() => { if (!answered) { nothing(); } }, MENTION_READ_LIMIT_MS);
+    const over = (): void => { answered = true; clearTimeout(giveUp); };
+    void listPathEntries(mentionDir, ...(askStart === "" ? [] : [askStart])).then((entries) => { over(); listed(entries); }, () => { over(); nothing(); });
+  }, [listPathEntries, mentionDir, askStart]);
+  useEffect(() => () => { folderAsked.current = undefined; }, []);
 
   useEffect(() => {
     if (previewInputCost === undefined || value.trim().length === 0 || (!value.includes("@") && !/^\/load(?:\s|$)/u.test(value.trim()))) {
@@ -1679,7 +1745,7 @@ export const Composer = memo(function Composer({
   };
   /** Is the folder of this `@path` still to be read? */
   const mentionUnreadIn = (active: typeof mention): boolean =>
-    listPathEntries !== undefined && active?.completable === true && splitMentionPath(active.path).dir !== livePathListing()?.dir;
+    listPathEntries !== undefined && startToAsk(active, livePathListing()) !== undefined;
   const mentionMatches = mentionMatchesFor(mention, mentionDismissed, value, curCursor, pathListing);
   const mentionIndex = markedMention(mention?.token, mentionMatches, mentionSel);
 
@@ -1819,16 +1885,19 @@ export const Composer = memo(function Composer({
     // A collapsed paste is inspectable in place: Ctrl-L expands the token under the cursor, and
     // Ctrl-Shift-L collapses an unchanged payload back to its token. The ledger remains intact, so
     // submit still carries the complete paste after either form.
+    const setPasteEdit = (edit: NonNullable<ReturnType<typeof expandPasteAtCursor>>): void => {
+      if (edit.paste !== undefined) { onPasteCollapsed?.(edit.paste); }
+      emitChange(edit.text);
+      setCursor(edit.cursor);
+      setFooterNotice(edit.paste === undefined ? "Enter sends all of it · Ctrl+L folds it again" : "It goes out in full · Ctrl+L opens it");
+    };
     if (key.ctrl && !key.meta && input.toLowerCase() === "l" && (pasteLedger !== undefined || onDrawAgain !== undefined)) {
       const pastes = pasteLedger?.() ?? [];
       const edit = key.shift
         ? collapsePasteAtCursor(value, curCursor, pastes)
         : expandPasteAtCursor(value, curCursor, pastes) ?? collapsePasteAtCursor(value, curCursor, pastes);
       if (edit !== undefined) {
-        if (edit.paste !== undefined) { onPasteCollapsed?.(edit.paste); }
-        emitChange(edit.text);
-        setCursor(edit.cursor);
-        setFooterNotice(edit.paste === undefined ? "Enter sends all of it · Ctrl+L folds it again" : "It goes out in full · Ctrl+L opens it");
+        setPasteEdit(edit);
       } else if (key.shift) {
         setFooterNotice("There is no pasted text here to fold");
       } else {
@@ -2276,9 +2345,11 @@ export const Composer = memo(function Composer({
       // "passthrough" (insert mode) → the standard composer path below.
     }
 
-    if (onBelow !== undefined && key.downArrow && !key.ctrl && !key.meta && !key.shift && historyIndex <= 0 && cursorOneRowDown(value, curCursor, rowWidthRef.current) === undefined) {
-      onBelow();
-      return;
+    if (key.downArrow && !key.ctrl && !key.meta && !key.shift && !key.super && historyIndex <= 0 && cursorOneRowDown(value, curCursor, rowWidthRef.current) === undefined) {
+      // On a folded paste Down goes into it. Enter does not: right behind a paste it sends the message.
+      const opened = pasteLedger === undefined ? undefined : expandPasteAtCursor(value, curCursor, pasteLedger());
+      if (opened !== undefined) { setPasteEdit(opened); return; }
+      if (onBelow !== undefined) { onBelow(); return; }
     }
     // W5-01 — the parked draft rides in the ref for the same reason the draft itself does: two keys
     // inside one commit window (↑ then ↓ from a fast hand) must see what the first one parked, not
@@ -2600,6 +2671,25 @@ export const Composer = memo(function Composer({
   const visualLines = useMemo(() => composerVisualLines(draftOnScreen(hidden?.text ?? value), hidden?.cursor ?? curCursor, textWidth), [value, hidden, curCursor, textWidth]);
   // Behind the key where there is room for it, else in the row below the box.
   const keyNoteFits = hidden?.isLast === true && textWidth > displayWidth(`${visualLines.at(-1)?.text ?? ""}   ${LOOKS_LIKE_A_KEY}`);
+  useLayoutEffect(() => {
+    if (clickRef === undefined) return undefined;
+    clickRef.current = (row, col) => {
+      const element = wordsRef.current;
+      const origin = absoluteLayoutOrigin(element);
+      if (origin === undefined || historySearch !== undefined) return false;
+      const line = row - 1 - origin.y;
+      if (line < 0 || line >= (element?.yogaNode?.getComputedHeight() ?? 0)) return false;
+      if (draftRef.current.value !== value) return true; // another text is on its way to the screen
+      const shown = Math.min(Math.max(shownRows.start, shownRows.start + line - (shownRows.start > 0 ? 1 : 0)), shownRows.end - 1);
+      const place = composerOffsetAt(draftOnScreen(hidden?.text ?? value), hidden?.cursor ?? curCursor, textWidth, shown, col - 1 - origin.x);
+      const at = hidden === undefined ? place : behindHidden(value, place);
+      setCursor(vimEnabled && liveVim().mode === "normal" ? Math.max(0, Math.min(at, value.length - 1)) : at);
+      return true;
+    };
+    return () => {
+      clickRef.current = undefined;
+    };
+  });
   // The hardware cursor sits on the row that holds the caret, behind the text before it.
   const cursorRow = visualLines.findIndex((vline) => vline.cursorCol !== undefined);
   const cursorRowLine = cursorRow >= 0 ? visualLines[cursorRow] : undefined;
@@ -2632,7 +2722,8 @@ export const Composer = memo(function Composer({
 
   const pasteHere = placeholderSpanBefore(value, curCursor) ?? placeholderSpanAfter(value, curCursor);
   const hasPaste = pasteLedger !== undefined && pastePlaceholderSpans(value).length > 0;
-  const pasteNote = !hasPaste ? undefined : pasteHere === undefined ? "The pasted text goes out in full" : "It goes out in full · Ctrl+L: look into it";
+  const pasteNote = !hasPaste ? undefined : pasteHere === undefined ? "The pasted text goes out in full"
+    : historyIndex <= 0 && cursorOneRowDown(value, curCursor, rowWidthRef.current) === undefined ? "It goes out in full · Down opens it" : "It goes out in full · Ctrl+L opens it";
   const hint = said !== undefined
     ? said
     : historySearch !== undefined
@@ -2763,3 +2854,15 @@ export const Composer = memo(function Composer({
 
 /** From when on an Enter in a message that came back is meant for it (ms). */
 const RETURNED_ENTER_MS = 1_200;
+
+/** The place in `value` whose place on the screen, where keys are hidden, is `shown`: the first one that is not before it. */
+function behindHidden(value: string, shown: number): number {
+  let from = 0;
+  let to = value.length;
+  while (from < to) {
+    const middle = (from + to) >> 1;
+    if ((keysHidden(value, middle)?.cursor ?? middle) < shown) from = middle + 1;
+    else to = middle;
+  }
+  return from;
+}

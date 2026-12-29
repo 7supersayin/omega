@@ -328,9 +328,7 @@ export function withDeclinedWriteEnforcement<TContext>(
         options.onRefused?.({ toolName, paths: blocked });
         return {
           approved: false,
-          reason: declinedWriteRefusalReason(blocked, root) + (unknownEffects
-            ? " This command has effects that cannot be resolved to specific paths, so it is refused for the rest of this turn while a declined path remains. Use file_write or edit_file for an explicit review, or run it after the operator's next message."
-            : ""),
+          reason: unknownEffects ? unprovenEffectsRefusalReason(blocked, root) : declinedWriteRefusalReason(blocked, root),
           reviewerId: DECLINED_WRITE_REVIEWER,
           metadata: { declinedWritePaths: [...blocked], ...(unknownEffects && namesNone(command, request, resolved) ? { mayChangeThem: true } : {}) }
         };
@@ -373,6 +371,21 @@ export function declinedWriteRefusalReason(paths: readonly string[], root: strin
     `${DECLINED_WRITE_REFUSAL_PREFIX} the operator declined a write to ${describePaths(paths, root)},`,
     "so this call will not write it either. Do not try another way in this turn — no redirect, tee,",
     "cp/mv, sed -i or heredoc reaches a path the operator has closed. Say what you would have written.",
+    DECLINED_WRITE_NEXT_STEP
+  ].join(" ");
+}
+
+/**
+ * The refusal of a command whose effects cannot be resolved to paths. It may write nothing at all (a test run, a
+ * script), so the reason leads with what Omega cannot prove and never says that the command writes the declined path.
+ * "declined a write to <paths>, so this" is what the card reads the paths from (turn-error-copy.ts `refusedChange`).
+ */
+function unprovenEffectsRefusalReason(paths: readonly string[], root: string): string {
+  const closed = describePaths(paths, root);
+  return [
+    `${DECLINED_WRITE_REFUSAL_PREFIX} Omega can't prove that this command leaves ${closed} alone.`,
+    `The operator declined a write to ${closed}, so this command is refused for the rest of this turn: it has effects that cannot be resolved to specific paths.`,
+    "Use file_write or edit_file for an explicit review, or run it after the operator's next message.",
     DECLINED_WRITE_NEXT_STEP
   ].join(" ");
 }

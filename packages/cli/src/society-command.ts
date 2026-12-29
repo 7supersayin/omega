@@ -150,7 +150,7 @@ const RUN_SECTION = [
   "                            tree: the society tree with omega chat's execution verifier, 180 s in all; a runnable",
   "                            code block runs only when confined (Docker sandbox via --sandbox auto/docker, or Node",
   "                            permission model for js/ts) or with OMEGA_SOCIETY_VERIFY_UNCONFINED=1 (bash locally;",
-  "                            python runs under the opt-in only on macOS); otherwise marked unverified.",
+  "                            python locally only on macOS and Linux 5.13+); otherwise marked unverified.",
   "  --model <vendor:model>    The model of every call, resolved as omega run --backend <vendor> --model <model> resolves it;",
   "                            echo runs with no model. Omitted: the model omega chat uses with no flags (a saved backend,",
   "                            else the environment), refused when that is the offline echo fallback.",
@@ -165,7 +165,7 @@ const RUN_SECTION = [
   "                            Another value of either flag exits 2 before any call.",
   "                            A spent budget stops the calls still running and starts no other; the call that spends it is counted.",
   "  --max-output-tokens <n>   Caps the output tokens of every model call.",
-  "  --sandbox <mode>          Verifier sandbox for --route tree: auto (default; uses Docker when running), local, or docker.",
+  "  --sandbox <mode>          Verifier sandbox for --route tree: auto (default; Docker when it runs, but local with OMEGA_SOCIETY_VERIFY_UNCONFINED=1 or no Docker), local, or docker.",
   "  --docker-image <image>    Container image used with --sandbox docker (default: python:3.12-slim for python/bash, node:22-slim for js/ts).",
   "  --member-copies           Opt-in, off by default, on fixed and tree: members change files and run commands, each in its own copy",
   "                            under .omega/society-copies/<run>; each write and command asks for approval as omega chat asks.",
@@ -555,7 +555,8 @@ export async function societyCommand(
     return await dispatchSociety(args, io, out, err);
   } catch (error) {
     if (!(error instanceof SocietyUsageError)) throw error;
-    err.write(`${maskCaughtErrorText(error, error.message)}\n`);
+    const message = maskCaughtErrorText(error, error.message); err.write(`${message}\n`);
+    if (args[0] === "run" && args.includes("--json")) out.write(`${JSON.stringify({ deliverable: false, error: message.replace(/^omega society run: /u, "") }, null, 2)}\n`); // so a script never gets an empty stdout
     return 2;
   }
 }

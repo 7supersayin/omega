@@ -38,7 +38,7 @@ describe("omega society run --route tree verification reporting", () => {
     expect(code).toBe(0);
     expect(io.out()).toContain("OMEGA_SOCIETY_VERIFY_UNCONFINED=1");
     expect(io.out()).toContain("unverified");
-    expect(io.out()).toContain("python runs under the opt-in only on macOS");
+    expect(io.out()).toContain("python locally only on macOS and Linux 5.13+");
     expect(io.out()).not.toContain("macOS seatbelt");
     expect(io.out()).not.toContain("Docker/remote sandbox");
   });
@@ -73,7 +73,7 @@ describe("omega society run --route tree verification reporting", () => {
     expect(report.verification?.reason).toMatch(/not run|cannot confine python|OMEGA_SOCIETY_VERIFY_UNCONFINED=1/i);
     expect(report.verification?.hint).toContain("--sandbox docker");
     expect(report.verification?.hint).toContain("OMEGA_SOCIETY_VERIFY_UNCONFINED=1");
-    expect(report.verification?.hint).toContain("macOS only");
+    expect(report.verification?.hint).toContain("macOS and Linux 5.13+ only");
   }, 30_000);
 
   it("fails non-zero and reports execution failure when a runnable block actually executes and fails", async () => {
@@ -112,7 +112,7 @@ describe("omega society run --route tree verification reporting", () => {
     const report = JSON.parse(jsonIo.out()) as SocietyRunReport;
     expect(report.verification?.executed).toBe(false);
     expect(report.verification?.hint).toContain("--sandbox docker");
-    expect(report.verification?.hint).toContain("macOS only");
+    expect(report.verification?.hint).toContain("macOS and Linux 5.13+ only");
   }, 30_000);
 
   it("default two-image docker verifier wrapper exposes inspectCommand and delegates to the target container", async () => {

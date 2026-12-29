@@ -613,3 +613,33 @@ export function applyLaunchBrowserAutonomy<T extends { browserAutonomy: ChatBrow
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
 import { cutBeforeKey, shortWithoutSecrets } from "./shown-secrets.js";
+
+/** For each list of typed prefixes, the folder in which a prefix was typed, with every link followed. In this process's memory only. */
+const typedIn = new WeakMap<readonly string[], Map<string, string>>();
+
+/** Notes where `prefix` of this list was typed. A folder that cannot be looked up is not noted. */
+export function notePrefixFolder(prefixes: readonly string[], prefix: string, folder: string): void {
+  let real: string;
+  try {
+    real = realpathSync(folder);
+  } catch {
+    return;
+  }
+  const folders = typedIn.get(prefixes) ?? new Map<string, string>();
+  typedIn.set(prefixes, folders.set(normalizeWhitespace(prefix), real));
+}
+
+/**
+ * Whether a typed prefix counts for a command that runs below `folder`: it holds for the folder it was typed in, also when a link
+ * that led there leads somewhere else now. A prefix without a noted folder counts as before.
+ */
+export function prefixCountsIn(prefixes: readonly string[], prefix: string, folder: string | undefined): boolean {
+  const noted = typedIn.get(prefixes)?.get(normalizeWhitespace(prefix));
+  if (noted === undefined || folder === undefined) return true;
+  try {
+    return realpathSync(folder) === noted;
+  } catch {
+    return false;
+  }
+}
+import { realpathSync } from "node:fs";

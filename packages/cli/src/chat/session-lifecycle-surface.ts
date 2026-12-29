@@ -62,6 +62,7 @@ import {
   countTranscriptTurns,
   failedTurnsFields,
   isCompactionSummaryMessage,
+  isNoteFromOmega,
   openAgainLine,
   opensTranscriptTurn,
   summarizedTurnsFields,
@@ -82,6 +83,7 @@ import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 import {
   chatWordsLeftFields,
   chatWordsLeftText,
+  eraseTurns,
   typedIn,
   type ChatWordsLeft,
 } from "../chat-words-left.js";
@@ -452,7 +454,7 @@ function createDeleteSlashCommand<Ctx>(
         taskTreeReceipts: [],
         workflowReceipt: null,
       }); // the plans of teams, and how the last turn was routed
-      const left = await removeSavedTraces(
+      const traces = await removeSavedTraces(
           input.sessionStore,
           targetRecordId,
           () => input.markTurnsDeleted?.(activeSessionId),
@@ -463,7 +465,9 @@ function createDeleteSlashCommand<Ctx>(
         went =
           rest === undefined
             ? []
-            : await removeItsTasks(input.sessionStore, rest, activeSessionId, deletedAt);
+            : await removeItsTasks(input.sessionStore, rest, activeSessionId, deletedAt),
+        turns = await eraseItsTurns(input, activeSessionId, targetRecordId, typed, rest?.createdAt),
+        left = withoutTurnTrouble(traces, turns);
       writeOut(
         input.io,
         formatDeleteReceipt({
@@ -477,7 +481,8 @@ function createDeleteSlashCommand<Ctx>(
           tasks: went,
           stopped,
           wentToo: input.goalAndNotes?.forget(),
-          wordsLeft: input.wordsLeft?.(activeSessionId, typed, rest?.createdAt),
+          wordsLeft: turns?.left,
+          turnsErased: turns?.erased,
           ...(workflow !== undefined ? { workflow, workflowCleared: true } : {}),
         }),
       );
@@ -1786,6 +1791,8 @@ function formatDeleteReceipt(input: {
   /** The durable record the deletion was applied to. */
   readonly sessionId: string;
   readonly wordsLeft?: ChatWordsLeft | undefined;
+  /** How many records of past turns went with the chat. */
+  readonly turnsErased?: number | undefined;
   readonly workflow?: ChatWorkflowCockpitSummary;
   readonly workflowCleared?: true /** The store says that the chat was deleted. */;
   readonly isNoted: boolean;
@@ -1812,6 +1819,7 @@ function formatDeleteReceipt(input: {
     ...(input.wentToo !== undefined ? { cleared: input.wentToo.cleared } : {}),
     ...(input.workflow !== undefined ? { workflow: input.workflow } : {}),
     ...(input.workflowCleared === true ? { workflowCleared: true } : {}),
+    ...((input.turnsErased ?? 0) > 0 ? { trajectoriesErased: input.turnsErased } : {}),
     ...(input.wordsLeft !== undefined ? chatWordsLeftFields(input.wordsLeft) : {}),
   };
   if (input.json) {
@@ -2046,6 +2054,8 @@ interface HistoryEntry {
   /** The turns a summary row stands in for, when its fold recorded the count. */
   readonly summarizes?: { readonly fromTurn: number; readonly toTurn: number };
   readonly role: Message["role"];
+  /** True on a row that Omega wrote to the model: its stored role is `user`, but they are not the person's words. */
+  readonly note?: true;
   readonly chars: number;
   readonly excerpt: string;
   readonly failedTurn?: ChatFailedTurnRecord;
@@ -2170,6 +2180,7 @@ function historyEntry(
       ? { summarizes: { fromTurn: rowTurn.fromTurn, toTurn: rowTurn.toTurn } }
       : {}),
     role: message.role,
+    ...(isNoteFromOmega(message) ? { note: true as const } : {}),
     chars: text.length,
     excerpt:
       query === undefined ? truncate(normalizeHistoryText(text), 160) : historySnippet(text, query),
@@ -2232,6 +2243,8 @@ function plainMarkdownText(text: string): string {
   return plain + withoutEmphasis(text.slice(last));
 }
 
+const NOTE_FROM_OMEGA = "note from Omega";
+
 function historyRowLabel(entry: HistoryEntry): string {
   if (entry.failedTurn !== undefined) return `failure (turn ${entry.turn ?? 1})`;
   if (entry.kind === "summary") {
@@ -2241,7 +2254,7 @@ function historyRowLabel(entry: HistoryEntry): string {
         ? `summary (turn ${entry.summarizes.fromTurn})`
         : `summary (turns ${entry.summarizes.fromTurn}–${entry.summarizes.toTurn})`;
   }
-  return `${entry.role} (turn ${entry.turn ?? 1})`;
+  return `${entry.note === true ? NOTE_FROM_OMEGA : entry.role} (turn ${entry.turn ?? 1})`;
 }
 
 function historyText(content: Message["content"] | undefined): string {
@@ -2340,7 +2353,7 @@ function formatAllSessionsHistoryReceipt(input: {
     for (const match of hit.matches) {
       const where =
         match.field === "content"
-          ? `turn ${match.turn ?? "?"} ${match.role ?? ""}`.trim()
+          ? `turn ${match.turn ?? "?"} ${match.note === true ? NOTE_FROM_OMEGA : (match.role ?? "")}`.trim()
           : match.field;
       lines.push(`     ${where}: ${truncate(match.snippet, 120)}`);
     }
@@ -2587,6 +2600,81 @@ interface SavedTracesLeft {
   readonly answersNotRemoved?: string;
   /** The past turns stay, and could not be marked as those of a deleted chat. */
   readonly pastTurnsNotMarked?: string;
+  /** The past turns could not be taken out of their file; no chat recalls them. */
+  readonly pastTurnsNotErased?: string;
+}
+
+/**
+ * Takes the past turns of a deleted chat out of the files that `wordsLeft` names; undefined when nobody can say where they are. They
+ * are marked by then, so no chat recalls one that has to stay: another project of the folder can have a chat of the same name.
+ */
+async function eraseItsTurns(
+  input: SessionLifecycleSlashCommandInput,
+  sessionId: string,
+  recordId: string,
+  typed: readonly string[],
+  since: string | undefined,
+): Promise<{ readonly erased: number; readonly left: ChatWordsLeft } | undefined> {
+  const before = input.wordsLeft?.(sessionId, typed, since);
+  if (before === undefined || before.turns === 0)
+    return before === undefined ? undefined : { erased: 0, left: before };
+  const { workspaceRoot } = input,
+    userId = ownField(input, "userId"),
+    isShared = await isNameShared(input, sessionId, recordId),
+    turnsErased = eraseTurns({
+      sessions: [{ sessionId, userId, isShared }],
+      ...{ typed: [], workspaceRoot, files: before.turnFiles },
+      env: input.io.env ?? process.env,
+    }),
+    after = input.wordsLeft!(sessionId, typed, since);
+  // The records themselves told which lines of the prompt history are of this chat.
+  const { prompts, unclearPrompts } = before;
+  const left = { ...after, prompts, unclearPrompts, unchanged: turnsErased.failed };
+  if (!isShared) return { erased: turnsErased.erased, left };
+  const unclear = {
+    unclearTurns: after.turns + after.unclearTurns,
+    unclearFiles: [...new Set([...after.turnFiles, ...after.unclearFiles])],
+  };
+  return { erased: turnsErased.erased, left: { ...left, turns: 0, turnFiles: [], ...unclear } };
+}
+
+/** Whether another project has a saved chat with this name and user; also when that cannot be read. */
+async function isNameShared(
+  { sessionStore, projectId, ...input }: SessionLifecycleSlashCommandInput,
+  sessionId: string,
+  recordId: string,
+): Promise<boolean> {
+  try {
+    const user = ownField(input, "userId");
+    return (await sessionStore.list()).some(({ id, metadata }) => {
+      const of = (key: string): unknown => ownField(metadata ?? {}, key),
+        other = of(CHAT_SESSION_USER_METADATA_KEY);
+      return (
+        id !== recordId &&
+        of(CHAT_SESSION_METADATA_KEY) === sessionId &&
+        of("projectId") !== projectId &&
+        (other === user || (typeof other === "string" && other.includes("[redacted")))
+      );
+    });
+  } catch {
+    return true;
+  }
+}
+
+/** Whether the past turns could be marked does not matter for those that are gone. */
+function withoutTurnTrouble(
+  { pastTurnsNotMarked, ...traces }: SavedTracesLeft,
+  turns: Awaited<ReturnType<typeof eraseItsTurns>>,
+): SavedTracesLeft {
+  const code = turns?.left.unchanged?.[0]?.code,
+    isStill = turns === undefined || turns.left.turns + turns.left.unclearTurns > 0;
+  return {
+    ...traces,
+    ...(pastTurnsNotMarked !== undefined && (isStill || code !== undefined)
+      ? { pastTurnsNotMarked }
+      : {}),
+    ...(code !== undefined ? { pastTurnsNotErased: code } : {}),
+  };
 }
 
 /** Removes what the session store keeps beside the transcript: the long tool outputs, then the search index with pieces of the text. */
@@ -2698,7 +2786,8 @@ import {
   withoutKeys,
 } from "./saved-chat-file.js"; // last, so that no line above moves
 import { chatSessionFirstMessage } from "./session-first-message.js";
-import { restOfDeletedChat } from "./session-controls.js";
+import { CHAT_SESSION_USER_METADATA_KEY } from "./chat-user-id.js";
+import { CHAT_SESSION_METADATA_KEY, restOfDeletedChat } from "./session-controls.js";
 import {
   removeItsTasks,
   workOfItsTasks,
@@ -2755,7 +2844,7 @@ async function deleteSavedChat(
     return json ? not({ transcriptNotRemoved: deletion.why }) : savedChatNotDeleted(name, deletion);
   input.chatMemory?.isDeleted(id);
   input.savedChatIsGone?.(id, deletedAt);
-  const left = await removeSavedTraces(
+  const traces = await removeSavedTraces(
     store,
     recordId,
     () => input.markTurnsDeleted?.(id),
@@ -2764,7 +2853,9 @@ async function deleteSavedChat(
   await updateSessionMetadata(store, recordId, { ...restOfDeletedChat(record), deletedAt }, true);
   const tasks = await removeItsTasks(store, record, id, deletedAt);
   const memory = await input.chatMemory?.forget(id, deletedAt, json),
-    wordsLeft = input.wordsLeft?.(id, typed, record.createdAt);
+    turns = await eraseItsTurns(input, id, recordId, typed, record.createdAt),
+    wordsLeft = turns?.left,
+    left = withoutTurnTrouble(traces, turns);
   if (json)
     return formatDeleteReceipt({
       json,
@@ -2778,6 +2869,7 @@ async function deleteSavedChat(
       stopped: [],
       wentToo: undefined,
       wordsLeft,
+      turnsErased: turns?.erased,
     });
   return savedChatGone({
     name,

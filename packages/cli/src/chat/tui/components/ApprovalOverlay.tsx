@@ -302,6 +302,11 @@ export interface ApprovalOverlayProps extends WithTheme {
    */
   readonly onInterrupt?: () => void;
   /**
+   * Ctrl+S while a turn runs: send what was written to that turn. The host answers the questions of the turn with no then, and no
+   * others. Without it the key does nothing here.
+   */
+  readonly onSteer?: () => void;
+  /**
    * Esc while a decision is SUBMITTING: stop waiting for the acknowledgement and hand the card back
    * (the host shows the failure copy, so Esc again denies and any option can be retried).
    */
@@ -352,6 +357,7 @@ export function ApprovalOverlay({
   timeoutMs,
   onAutoDeny,
   onInterrupt,
+  onSteer,
   onAbandonSubmit,
   preempted = false,
   coversPager = false,
@@ -741,6 +747,19 @@ export function ApprovalOverlay({
     }
   };
 
+  /** Ctrl+S: a key that has not counted yet does not count any more, and words that stand on the card go along with the message. */
+  const steerFromCard = (): void => {
+    const words = keys.standing() === undefined ? keys.line.trim() : "";
+    keys.dropWaiting();
+    enterWaits.drop();
+    saidNo.current?.stop();
+    awaitingRef.current = undefined;
+    keys.line = "";
+    setTyped({ line: "" });
+    if (words !== "") toMessage(/\S$/u.test(draftNow()) ? ` ${words}` : words);
+    onSteer?.();
+  };
+
   const closeReview = (): void => {
     hadRest.current = false; // the closed card had stood there before
     viewTopRef.current = undefined;
@@ -1071,6 +1090,11 @@ export function ApprovalOverlay({
     if (key.ctrl === true && ch === "c") {
       clock.tookKey();
       interruptCard();
+      return;
+    }
+    if (key.ctrl === true && ch === "s" && key.meta !== true && onSteer !== undefined) {
+      clock.tookKey();
+      steerFromCard();
       return;
     }
     // The script card's own letters also work in its full view: they close it and wait to be alone, like every key.

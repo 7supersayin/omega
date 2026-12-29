@@ -5,11 +5,11 @@
 
 Concrete room-style realtime provider adapter for Omega.
 
-Publication receipt: `@future-agi/omega-realtime-room-provider@1.15.2` at `https://registry.npmjs.org/` (2026-12-27T16:50:39.055Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
+Publication receipt: `@future-agi/omega-realtime-room-provider@1.16.0` at `https://registry.npmjs.org/` (2026-12-29T04:59:18.078Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
 
 ```sh
 npm config set @future-agi:registry https://registry.npmjs.org/
-npm install @future-agi/omega-realtime-room-provider@1.15.2
+npm install @future-agi/omega-realtime-room-provider@1.16.0
 ```
 
 ## Entry points

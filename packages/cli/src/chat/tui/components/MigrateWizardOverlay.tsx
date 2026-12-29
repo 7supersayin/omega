@@ -6,6 +6,7 @@ import { wasPressedAgain } from "../terminal-input-guard.js";
 import type { WithTheme } from "../types.js";
 import { notYet } from "./approval-keys.js";
 import { ChoiceScreen } from "./ChoiceScreen.js";
+import { insideFrame } from "./ListFrame.js";
 import { usePromptClock } from "./use-shown-ms.js";
 
 export interface MigrateWizardOverlayProps extends WithTheme {
@@ -21,6 +22,15 @@ export interface MigrateWizardOverlayProps extends WithTheme {
   readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
 }
 
+/** The widths of two columns in `room`: each as wide as its longest text, and where that is too much the longer one gives way first. */
+function shared(first: number, second: number, room: number): readonly [number, number] {
+  if (first + second <= room) return [first, second];
+  const half = Math.floor(room / 2);
+  if (first <= half) return [first, room - first];
+  if (second <= half) return [room - second, second];
+  return [room - half, half];
+}
+
 /** The most rows that are listed. */
 const LISTED = 10;
 
@@ -34,8 +44,11 @@ export function MigrateWizardOverlay({ theme, plan, statusMessage, lastBackupId,
   const labels = [...new Set(plan.rows.map(({ sourceLabel }) => sourceLabel))];
   const names = labels.length > 0 ? labels : plan.selectedSources;
   const rows = plan.rows.slice(0, LISTED);
-  const width = (texts: readonly string[], most: number): number => Math.min(most, Math.max(0, ...texts.map((text) => cellWidth(text))));
-  const [from, to] = [width(rows.map((row) => row.fromDisplay), 32), width(rows.map((row) => row.toTarget), 32)];
+  const widest = (texts: readonly string[]): number => Math.max(0, ...texts.map((text) => cellWidth(text)));
+  const room = insideFrame(columns ?? 80) - cellWidth(" → ");
+  // The two names come first; what a piece is gets what they leave, and at least a part where there is room for all three.
+  const details = Math.min(widest(rows.map((row) => row.detail)), Math.floor(room / 4)) + 2;
+  const [from, to] = shared(widest(rows.map((row) => row.fromDisplay)), widest(rows.map((row) => row.toTarget)), room - details);
   const cell = (text: string, cells: number): string => padToCells(cutToCells(text, cells), cells);
   return (
     <ChoiceScreen

@@ -12,7 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatTools } from "./agent-runtime.js";
 import { makeChatApproveTool, quickShellEscalation } from "./approval-gate.js";
-import { handleQuickShell, shellCommandTypedInChatNotice } from "./input-workflow.js";
+import { handleQuickShell, needsKeyboard, shellCommandTypedInChatNotice } from "./input-workflow.js";
 import { chatSandboxPolicy } from "./sandbox-policy.js";
 import type { ChatConfirmRequest } from "./types.js";
 import { sandboxPolicyRefusalReason } from "./approval-decline-copy.js";
@@ -541,5 +541,120 @@ describe("an Omega shell command typed into the chat", () => {
     for (const text of ["omega login fails, why?", "omega mcp is slow today", "omega run it", "omega", "what does omega mcp add do", "omega setup\nthen what?"]) {
       expect(shellCommandTypedInChatNotice(text), text).toBeUndefined();
     }
+  });
+});
+
+describe("how a `!` line that ran has ended", () => {
+  const ends = async (result: object | Error, command = "echo hi", json = false) => {
+    const said: string[] = [];
+    await handleQuickShell({
+      command,
+      sandbox: {
+        run: async () => {
+          if (result instanceof Error) throw result;
+          return { stdout: "", stderr: "", exitCode: 0, timedOut: false, ...result };
+        }
+      } as unknown as LocalSandbox,
+      io: { stdout: capture().stdout },
+      json,
+      escalation: () => undefined,
+      confirm: async () => true,
+      onNoResult: (how) => said.push(`no result: ${how}`),
+      onEnd: (how) => said.push(how)
+    });
+    return said;
+  };
+
+  it("is told only when it did not end well", async () => {
+    expect(await ends({})).toEqual([]);
+    expect(await ends({ exitCode: 7 })).toEqual(["exit 7"]);
+    expect(await ends({ exitCode: 7 }, "echo hi", true)).toEqual(["exit 7"]);
+    expect(await ends({ exitCode: 1, timedOut: true, signal: "SIGTERM" })).toEqual(["timed out"]);
+    expect(await ends({ exitCode: 1, signal: "SIGKILL" })).toEqual(["killed by SIGKILL"]);
+    expect(await ends({ exitCode: 1, cancelled: true })).toEqual(["stopped"]);
+    expect(await ends(Object.assign(new Error("over"), { name: "AbortError" }))).toEqual(["stopped"]);
+    expect(await ends({}, "help")).toEqual([]);
+  });
+
+  it("is not told of a line without an exit code: that has a word of its own", async () => {
+    expect(await ends(new Error("connection lost"))).toEqual(["no result: command failed"]);
+    expect(await ends(new Error("Sandbox command is denied by policy: rm"))).toEqual(["no result: refused"]);
+  });
+});
+
+describe("a `!` line that needs the keyboard", () => {
+  it.each([
+    "vim a.txt", "/usr/bin/vim a.txt", "cd src && nano 'my file.txt'", "EDITOR=vim git commit", "env A=1 less a.txt", "git log | less", "top",
+    "python3", "node", "bash", "psql -h localhost shop", "sqlite3 a.db", "ssh me@host", "ssh -p 22 -i key me@host", "ssh -t me@host top", "ssh-keygen -t ed25519",
+    "git commit", "git commit --amend", "git -C sub commit -a", "git rebase -i HEAD~3", "git add -p", "npm init", "npm create vite@latest", "npx create-next-app",
+    "gh auth login", "docker run --rm -it alpine sh", "kubectl exec -it pod -- sh", "read -p 'name? ' x; echo $x", "tmux", "tmux attach"
+  ])("%s gets the terminal", (line) => {
+    expect(needsKeyboard(line)).toBe(true);
+  });
+
+  it.each([
+    // What these print belongs into the chat.
+    "ls -la", "cat vim.txt", "echo 'a; vim b'", "echo vim", "grep -r less .", "ssh me@host ls -la", "ssh -p 22 me@host uptime", "top -b -n 1", "man --version", "vim --version",
+    "python3 a.py", "python3 -c 'print(1)'", "cat a.sql | psql shop", "echo 1 | python3", "python3 < a.py", "node -e 1", "bash a.sh", "psql -c 'select 1' shop", "psql shop < dump.sql",
+    "sqlite3 a.db 'select 1'", "less a.txt | head", "less a.txt > b.txt", "ssh-keygen -t ed25519 -N '' -f key", "ssh-add -l",
+    "git commit -m 'read me'", "git commit -am done", "git commit --message=done", "git commit --amend --no-edit", "git rebase main", "git add .", "git log", "git show commit",
+    "npm init -y", "npm install", "npm run login", "npx vitest", "docker run --rm alpine ls", "docker ps", "tmux ls", "tmux new -d -s a", "# vim", ""
+  ])("%s runs as before", (line) => {
+    expect(needsKeyboard(line)).toBe(false);
+  });
+
+  const typed = async (line: string, json = false) => {
+    const runs: string[][] = [];
+    const inspected: string[][] = [];
+    const seen: string[] = [];
+    const cards: ChatConfirmRequest[] = [];
+    let isGiven = false;
+    await handleQuickShell({
+      command: line,
+      sandbox: {
+        inspectCommand: async ({ command, args }: SandboxRunCommand) => {
+          inspected.push([command, ...(args ?? [])]);
+          return { unresolved: [] };
+        },
+        run: async ({ command, args }: SandboxRunCommand) => {
+          seen.push(isGiven ? "run in the terminal" : "run");
+          runs.push([command, ...(args ?? [])]);
+          return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+        }
+      } as unknown as LocalSandbox,
+      io: { stdout: capture().stdout },
+      json,
+      escalation: () => (line.includes("secret") ? "asks" : undefined),
+      confirm: async (request) => {
+        cards.push(request);
+        seen.push("asked");
+        return false;
+      },
+      terminal: {
+        device: () => "/dev/pts/7",
+        give: async (run) => {
+          isGiven = true;
+          return run().finally(() => (isGiven = false));
+        }
+      }
+    });
+    return { runs, inspected, seen, cards };
+  };
+
+  it.skipIf(process.platform === "win32")("is looked at as it was typed and runs in the sandbox with the terminal in the place of the pipes", async () => {
+    const { runs, inspected, seen } = await typed("vim a.txt");
+    expect(inspected).toEqual([["vim", "a.txt"]]);
+    expect(runs).toEqual([[expect.any(String), "-lc", "{ vim a.txt\n} </dev/pts/7 >/dev/pts/7 2>&1"]]);
+    expect(seen).toEqual(["run in the terminal"]);
+    expect((await typed("ls -la")).runs).toEqual([["ls", "-la"]]);
+    expect((await typed("vim a.txt", true)).runs).toEqual([["vim", "a.txt"]]);
+  });
+
+  it("is asked about before the terminal is given away, with the words that were typed", async () => {
+    const { runs, seen, cards } = await typed("vim secret.txt");
+    expect(seen).toEqual(["asked"]);
+    expect(runs).toEqual([]);
+    expect(cards[0]!.command).toBe("vim secret.txt");
+    expect(JSON.stringify(cards)).not.toContain("/dev/pts");
   });
 });

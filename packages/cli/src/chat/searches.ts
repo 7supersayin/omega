@@ -175,8 +175,12 @@ function plainly(line: string): string | undefined {
   );
 }
 
-/** `command` without what only stands in front of its program: `time`, `nice -n 5`, `timeout 9`, `env A=b`. */
-function programOf(words: readonly PlainWord[]): readonly PlainWord[] {
+/** Options of `sudo` that say nothing about the program, and those that take the next word. */
+const SUDO_ALONE = /^-[AbEHknPS]+$/u;
+const SUDO_TAKES = /^-[ugp]$/u;
+
+/** `command` without what only stands in front of its program: `time`, `nice -n 5`, `timeout 9`, `env A=b`, `sudo -u me`. */
+export function programOf(words: readonly PlainWord[]): readonly PlainWord[] {
   let at = 0;
   for (;;) {
     const name = words[at]?.text;
@@ -191,6 +195,10 @@ function programOf(words: readonly PlainWord[]): readonly PlainWord[] {
     } else if (name === "timeout") {
       if (!regExpTest(/^\d+(?:\.\d+)?[smh]?$/u, words[next]?.text ?? "")) return [];
       next += 1;
+    } else if (name === "sudo") {
+      for (; words[next]?.text.startsWith("-") === true; next += 1)
+        if (regExpTest(SUDO_TAKES, words[next]!.text)) next += 1;
+        else if (!regExpTest(SUDO_ALONE, words[next]!.text)) return [];
     } else if (name === "env") {
       while (regExpTest(/^[A-Za-z_]\w*=/u, words[next]?.text ?? "")) next += 1;
     } else return words.slice(at);

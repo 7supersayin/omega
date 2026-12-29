@@ -167,7 +167,7 @@ To run on a second vendor only when the first fails, route between them in one r
 
 <details><summary>Source</summary>
 
-The unknown-prefix error: `packages/core/src/models.ts:7237-7239`, `packages/core/src/models.ts:10166-10170`. The key is read when the provider is built, with no check that it is set: `packages/core/src/models.ts:7201-7202`, `packages/core/src/models.ts:7241-7242`. With no key, the Responses and Chat Completions providers send no `authorization` header: `packages/core/src/models.ts:3062-3066`, `packages/core/src/models.ts:1263-1265`. The providers' HTTP error, on the Chat Completions, Responses and Anthropic streams: `packages/core/src/models.ts:1430-1431`, `packages/core/src/models.ts:2685-2706`, `packages/core/src/models.ts:4959`.
+The unknown-prefix error: `packages/core/src/models.ts:7237-7239`, `packages/core/src/models.ts:10192-10196`. The key is read when the provider is built, with no check that it is set: `packages/core/src/models.ts:7201-7202`, `packages/core/src/models.ts:7241-7242`. With no key, the Responses and Chat Completions providers send no `authorization` header: `packages/core/src/models.ts:3062-3066`, `packages/core/src/models.ts:1263-1265`. The providers' HTTP error, on the Chat Completions, Responses and Anthropic streams: `packages/core/src/models.ts:1430-1431`, `packages/core/src/models.ts:2685-2706`, `packages/core/src/models.ts:4959`.
 
 </details>
 

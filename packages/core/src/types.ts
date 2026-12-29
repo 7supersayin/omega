@@ -212,7 +212,7 @@ export interface ToolResult {
   readonly ok: boolean;
   readonly content: JsonValue;
   readonly artifacts?: Artifact[];
-  readonly error?: string;
+  readonly error?: string; /** Set by the runtime on a failed result: whether the call may have changed something. A value a tool or a hook puts here does not count. */ readonly effect?: ToolEffectDisposition;
   readonly metadata?: JsonObject;
   /**
    * Images, audio, video or files the tool returns for the model to look at, such as a screenshot
@@ -3028,3 +3028,11 @@ export interface RunNoProgress {
     readonly answersChanged?: true;
   };
 }
+
+/**
+ * What a failed tool call may have changed:
+ * - `confirmed_no_effect`: the tool did not run (a refusal, bad arguments, a hook that answered in its place).
+ * - `effect_started`: the tool ran, also when only in part, before it paused.
+ * - `unknown`: nobody can tell, for example because a hook answered while the tool could still start.
+ */
+export type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";

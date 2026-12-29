@@ -264,4 +264,45 @@ describe("continueBackgroundTask", () => {
     expect(text).toContain("please finish");
     expect(fixture.runtime.tasks[0]).toMatchObject({ status: "done", result: "finished" });
   });
+
+  const cutOff = (over: Partial<ChatSessionBackgroundTaskRecord> = {}): ChatSessionBackgroundTaskRecord => ({
+    id: "bg-1", target: "researcher", task: "inspect the fixture", status: "running",
+    startedAt: "2026-11-26T00:00:00.000Z", carriedTurns: 0,
+    transcript: {
+      protocol: TRANSCRIPT_PROTOCOL, attempts: 1, capturedAt: "2026-11-26T00:00:30.000Z",
+      messages: [
+        { role: "user", content: "Run this as a background Researcher lane.\nTask: inspect the fixture" },
+        { role: "assistant", content: "", toolCalls: [{ id: "call-1", name: "read_fixture", arguments: {} }] },
+        { role: "tool", content: "partial synthetic finding", name: "read_fixture", toolCallId: "call-1" },
+      ],
+    },
+    ...over,
+  } as ChatSessionBackgroundTaskRecord);
+
+  it("/resume-task goes on from the lane's own transcript, and its own instruction is not kept in it", async () => {
+    const seed = await seeded([cutOff()]);
+    const provider = new ScriptedProvider([reply("resumed")]);
+    const fixture = await createLaneFixture({ provider, history: [{ role: "user", content: "synthetic parent history" }], ...seed });
+    await expect(fixture.runtime.resumeBackgroundTask("bg-1", false)).resolves.toContain("bg-1 resumed");
+    await settle(fixture.runtime);
+    const sent = JSON.stringify(provider.requests[0]);
+    expect(sent).toContain("partial synthetic finding");
+    expect(sent).toContain("Resume this background Researcher lane");
+    expect(sent).not.toContain("synthetic parent history");
+    const lane = fixture.runtime.tasks[0]!;
+    expect(lane).toMatchObject({ status: "done", result: "resumed", continued: true, transcript: { attempts: 2 } });
+    expect(lane.transcript?.messages.map(({ role }) => role)).toEqual(["user", "assistant", "tool", "assistant"]);
+    expect(JSON.stringify(lane.transcript)).not.toContain("Resume this background");
+  });
+
+  it("/resume-task keeps the chat's history for a lane that has no transcript of its own", async () => {
+    const { transcript: _none, ...record } = cutOff();
+    const seed = await seeded([record]);
+    const provider = new ScriptedProvider([reply("resumed")]);
+    const fixture = await createLaneFixture({ provider, history: [{ role: "user", content: "synthetic parent history" }], ...seed });
+    await fixture.runtime.resumeBackgroundTask("bg-1", false);
+    await settle(fixture.runtime);
+    expect(JSON.stringify(provider.requests[0])).toContain("synthetic parent history");
+    expect(JSON.stringify(fixture.runtime.tasks[0]?.transcript)).not.toContain("synthetic parent history");
+  });
 });

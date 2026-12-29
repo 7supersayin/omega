@@ -16,7 +16,7 @@
       "packages/core/src/tools.ts:631-665": [{ "text": "private validateSnapshot(name: ToolName, input: JsonObject, captured?: (snapshot: JsonObject) => void): ToolResult | undefined {", "sha": "a2aee228f8cd" }],
       "packages/core/src/tools.ts:943-973": [{ "text": "const failed: ToolResult = {", "sha": "0502b07dba34" }],
       "packages/core/src/types.ts:1601-1707": [{ "text": "export interface RunOutput {", "sha": "43da9083a92f" }],
-      "packages/core/src/types.ts:209-216": [{ "text": "export interface ToolResult {", "sha": "737af18e9740" }],
+      "packages/core/src/types.ts:209-216": [{ "text": "export interface ToolResult {", "sha": "e465a330f666" }],
       "packages/core/src/types.ts:881-888": [{ "text": "export interface ModelProvider {", "sha": "4937466d08fa" }],
       "packages/core/src/types.ts:954-960": [{ "text": "/** Makes one model call and resolves with the whole response: text, tool calls, usage. */", "sha": "a3d601348aee" }]
     }
