@@ -111,6 +111,36 @@ describe("members that join a swarm while it runs", () => {
     expect(told).toContain("more-99");
   });
 
+  it("are members for the host too: it lets each begin, and the person can stop one of them alone", async () => {
+    const begun: string[] = [];
+    const ended: string[] = [];
+    const control = createSocietyTreeControl();
+    let open = (): void => {};
+    const stopped = new Promise<void>((resolve) => (open = resolve));
+    await swarm({
+      children: [child("a"), child("b")],
+      options: {
+        control,
+        beforeMemberTask: ({ subtaskId, taskId }) => void begun.push(`${subtaskId} ${taskId}`),
+        afterMemberTask: ({ subtaskId, outcome }) => void ended.push(`${subtaskId} ${outcome}`),
+      },
+      at: async (part, _, { signal }) => {
+        if (part === "a") control.addMembers([added("c"), added("d")], { atOnce: 4 });
+        if (part === "c") {
+          const isStopped = control.stop(begun.find((one) => one.startsWith("c "))!.slice(2));
+          open();
+          expect([isStopped, signal?.aborted]).toEqual([true, true]);
+          throw signal!.reason;
+        }
+        await stopped;
+      },
+    });
+    expect(begun.map((one) => one.split(" ")[0])).toEqual(["a", "b", "c", "d"]);
+    expect(new Set(begun.map((one) => one.split(" ")[1])).size).toBe(4);
+    expect(ended.filter((one) => !one.startsWith("c "))).toHaveLength(3);
+    expect(ended.filter((one) => one.endsWith(" completed"))).toHaveLength(3);
+  });
+
   it("are told their scope as those that were there from the beginning", async () => {
     const { calls } = await swarm({
       children: [child("first"), child("second")],
@@ -166,7 +196,11 @@ describe("members that join a swarm while it runs", () => {
     });
     expect(started(log).at(-1)).toBe("whole");
     expect(started(log)).toContain("c");
-    expect(late).toEqual({ ok: false, reason: "the society is over, or puts its parts together" });
+    expect(late).toEqual({
+      ok: false,
+      reason: "the society is over, or puts its parts together",
+      isOver: true,
+    });
   });
 
   it("do not make members work side by side that work one after the other", async () => {
@@ -232,6 +266,7 @@ describe("members that join a swarm while it runs", () => {
     expect(control.addMembers([added("c")])).toEqual({
       ok: false,
       reason: "no society is running",
+      isOver: true,
     });
     expect(createSocietyTreeControl().addMembers([added("c")])).toEqual({
       ok: false,

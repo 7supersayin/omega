@@ -28,7 +28,12 @@ export interface SocietyAddedMember {
 /** What came of adding members: all of them joined, or none, with the reason. */
 export type SocietyAddMembersResult =
   | { readonly ok: true; readonly ids: readonly string[] }
-  | { readonly ok: false; readonly reason: string };
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      /** The society has ended, or puts its parts together: nobody can join it any more, so more work needs a society of its own. */
+      readonly isOver?: true;
+    };
 
 export interface SocietyAddMembersOptions {
   /**
@@ -87,13 +92,9 @@ export class SocietyJoining {
     options: SocietyAddMembersOptions = {},
   ): SocietyAddMembersResult {
     if (this.state !== "open") {
-      return {
-        ok: false,
-        reason:
-          this.state === "before"
-            ? "the society has not begun to work yet"
-            : "the society is over, or puts its parts together",
-      };
+      return this.state === "before"
+        ? { ok: false, reason: "the society has not begun to work yet" }
+        : { ok: false, reason: "the society is over, or puts its parts together", isOver: true };
     }
     const taken = new Set(this.known);
     const parts: OrderedSubtask[] = [];

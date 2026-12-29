@@ -314,7 +314,7 @@ function createSocietyTreeControlState(state: SocietyTreeControlState): SocietyT
     if (!state.held) return undefined;
     return `swarm held: ${state.holdReason ?? "held by user"}`;
   };
-  const addMembers: SocietyTreeControl["addMembers"] = (members, options) => state.active && state.joining !== undefined ? state.joining.add(members, options) : { ok: false, reason: "no society is running" }; return { pause, resume, hold, release, stop, stopAll, steer, getWorkBlockReason, addMembers };
+  const addMembers: SocietyTreeControl["addMembers"] = (members, options) => state.active && state.joining !== undefined ? state.joining.add(members, options) : { ok: false, reason: "no society is running", ...(state.joining === undefined ? {} : { isOver: true as const }) }; return { pause, resume, hold, release, stop, stopAll, steer, getWorkBlockReason, addMembers };
 }
 
 /** Create a control handle to pass as `RunSocietyTreeOptions.control`. */
