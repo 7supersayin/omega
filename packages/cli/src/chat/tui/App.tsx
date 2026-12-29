@@ -1951,8 +1951,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // Ink's raw mode is suspended while the editor owns the TTY; afterwards the screen is cleared and
   // the transcript <Static> remounted (the editor scribbled over the frame). Re-entry guarded;
   // `editLineInEditor` is fail-soft (missing editor / IO error returns the draft unchanged).
-  const { stdin, setRawMode, isRawModeSupported, internal_eventEmitter: emitter } = useStdin();
-  const editorOpenRef = useRef(false);
+  const { stdin, setRawMode, isRawModeSupported, internal_eventEmitter: emitter } = useStdin(); const keysHeld = useRef(false);
+  const editorOpenRef = useRef(false); /* One view closes before the next one opens: the chat asks for keys itself, or a Ctrl+D between the two ends a line that nobody reads. */ const holdKeys = (held: boolean): void => { if (isRawModeSupported && keysHeld.current !== held) { keysHeld.current = held; setRawMode(held); } }; useEffect(() => { holdKeys(true); return () => holdKeys(false); }, []);
   const mouseOverlayActiveRef = useRef(false);
   const chatHasMouseRef = useRef(false);
   const preAccessSnapshotRef = useRef<{
@@ -1967,7 +1967,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // Suspend terminal modes before handing the TTY to $VISUAL/$EDITOR so vi/nano does not
   // receive CSI-u/modifyOtherKeys or drop alt-screen, mouse tracking, or bracketed paste on return.
   const suspendTerminalForEditor = (): void => {
-    holdFrames(true); if (isRawModeSupported) setRawMode(false);
+    holdFrames(true); holdKeys(false); if (isRawModeSupported) setRawMode(false);
     if (stdout?.isTTY) {
       disableKeyboardEnhance(stdout, true);
       writeTtyControlSequence(stdout, `${BRACKETED_PASTE_DISABLE}${chatHasMouseRef.current ? MARKING_DISABLE : MOUSE_DISABLE}`);
@@ -1987,7 +1987,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         writeTtyControlSequence(stdout, chatHasMouseRef.current ? MARKING_ENABLE : MOUSE_ENABLE);
       }
     }
-    if (isRawModeSupported) setRawMode(true);
+    holdKeys(true); if (isRawModeSupported) setRawMode(true);
     holdFrames(false); clearScreen();
     setTranscriptKey((k) => k + 1);
   };
