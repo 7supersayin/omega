@@ -39,8 +39,10 @@
  * anti-leak (`web-command.ts` `webSandboxFactory`) remain the layer that governs at execution time.
  */
 import { randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { builtInToolCallName, classifyHardenedCommandRisk, classifyOmegaCommandRisk, terminalExecArgumentsNeedShell, type OmegaCommandRiskLevel, type SandboxCommandInspection, type ToolApprovalDecision, type ToolApprovalRequest } from "@omega/core";
 import { SHELL_LIKE_TOOL_NAMES, SHELL_LINE_ESCALATIONS, extractShellPathCandidates, notOmegasCommandRefusal, outsideAsTheShellReads, outsideWorkspacePathForWorkspace, refuseWithoutShell, terminalCommandEscalation } from "./chat/approval-gate.js";
+import { AsyncScope } from "./async-scope.js"; import { safeTuiCommandLine } from "./chat/tui/error-safety.js"; import { bodyObject } from "./web-request.js";
 import { askedFirstRefusal } from "./chat/asked-first.js"; import { hasHiddenApprovalText } from "./chat/terminal-text-sanitizer.js"; import { refuseTooManyWords } from "./chat/too-many-words.js";
 import { assessWebFetchEgress, webFetchEgressApprovalRequirement } from "./chat/web-fetch-egress-gate.js";
 import { REDUCED_TRUST_WAY_OUT, reducedNetworkApprovalRequirement, reducedTrustSessionNotice, unattendedReducedTrustDecision, unattendedReducedTrustRefusal } from "./chat/unattended-trust-gate.js";
@@ -72,44 +74,98 @@ export function webApprovalPosture(isTrusted: boolean): {
   };
 }
 
+/** A call that waits for the person at the page. */
 export interface WebApprovalQuestion {
   readonly id: string;
   readonly toolName: string;
+  /** What would run, whole, with secrets masked. */
+  readonly call: string;
+  /** Why the runtime asks. */
   readonly reason: string;
 }
 
 export interface WebApprovalQueue {
-  readonly wait: (request: ToolApprovalRequest, denied: ToolApprovalDecision) => Promise<ToolApprovalDecision>;
-  readonly list: () => readonly WebApprovalQuestion[];
-  readonly answer: (id: string, approved: boolean) => boolean;
-  readonly close: () => void;
+  /**
+   * Runs a turn of the page: what needs a yes in it waits for `owner`, the login that asked. A script's request
+   * (`POST /api/chat`) runs outside of one: nobody answers there, so it is refused at once, as it always was.
+   */
+  within<T>(turn: { readonly owner: object; readonly signal: AbortSignal }, run: () => T): T;
+  /** The person's answer. Undefined when nobody can be asked: no page runs this turn, or the page cannot show the call whole. */
+  ask(request: ToolApprovalRequest): Promise<ToolApprovalDecision> | undefined;
+  /** Answers `GET /api/web-asks` and `POST /api/web-yes` for a login. False: the request is for another route. */
+  answer(req: IncomingMessage, url: URL, res: ServerResponse, owner: () => object): boolean;
+  /** The server stops: nothing waits any longer. */
+  close(): void;
+}
+
+/** A longer call is not asked about: the page would have to cut it, and nobody can judge what they do not see. */
+const SHOWN_CALL_MAX = 4_000;
+const ANSWER_BODY_MAX = 20_000;
+
+/** The whole call in one line, or undefined when the page cannot show all of it. */
+function wholeCall(request: ToolApprovalRequest): string | undefined {
+  if (hasHiddenApprovalText(request.arguments)) return undefined;
+  const { command, args, ...others } = request.arguments;
+  const line = commandLineFromArgs(request.arguments, true);
+  const rest = line.length > 0 ? others : { command, args, ...others };
+  const more = JSON.stringify(rest);
+  const text = [line, more === "{}" ? "" : more].filter((part) => part.length > 0).join(" ");
+  return text.length > SHOWN_CALL_MAX ? undefined : safeTuiCommandLine(text, SHOWN_CALL_MAX * 2);
 }
 
 export function createWebApprovalQueue(): WebApprovalQueue {
-  const pending = new Map<string, { readonly question: WebApprovalQuestion; readonly resolve: (decision: ToolApprovalDecision) => void }>();
-  const wait = (request: ToolApprovalRequest, denied: ToolApprovalDecision): Promise<ToolApprovalDecision> =>
-    new Promise((resolve) => {
-      const id = randomUUID();
-      pending.set(id, {
-        question: { id, toolName: String(request.toolName), reason: denied.reason ?? "This action needs your approval." },
-        resolve,
-      });
-    });
+  const turns = new AsyncScope<{ readonly owner: object; readonly signal: AbortSignal }>();
+  const pending = new Map<string, { readonly owner: object; readonly question: WebApprovalQuestion; readonly settle: (approved: boolean, reason: string) => void }>();
+  const send = (res: ServerResponse, status: number, body: object): void => {
+    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(JSON.stringify(body));
+  };
+  const decide = (owner: object, body: string): boolean => {
+    const { id, approved } = bodyObject(body);
+    const waiting = typeof id === "string" ? pending.get(id) : undefined;
+    // Another login's question is as unknown as one that was never asked.
+    if (waiting === undefined || waiting.owner !== owner) return false;
+    if (approved === true) waiting.settle(true, "Approved on the omega web page.");
+    else waiting.settle(false, "The person said no to this on the omega web page.");
+    return true;
+  };
   return {
-    wait,
-    list: () => [...pending.values()].map(({ question }) => question),
-    answer(id, approved) {
-      const item = pending.get(id);
-      if (item === undefined) return false;
-      pending.delete(id);
-      item.resolve(approved ? { approved: true, reason: "Approved on the omega web page." } : { approved: false, reason: item.question.reason });
+    within: (turn, run) => turns.run(turn, run),
+    ask(request) {
+      const turn = turns.getStore();
+      const call = turn === undefined || turn.signal.aborted ? undefined : wholeCall(request);
+      if (turn === undefined || call === undefined) return undefined;
+      return new Promise((resolve) => {
+        const id = randomUUID();
+        const settle = (approved: boolean, reason: string): void => {
+          pending.delete(id);
+          turn.signal.removeEventListener("abort", onEnd);
+          resolve({ approved, reason });
+        };
+        const onEnd = (): void => settle(false, "The turn ended before the person answered.");
+        turn.signal.addEventListener("abort", onEnd, { once: true });
+        pending.set(id, { owner: turn.owner, question: { id, toolName: String(request.toolName), call, reason: request.reason }, settle });
+      });
+    },
+    answer(req, url, res, ownerOf) {
+      if (req.method === "GET" && url.pathname === "/api/web-asks") {
+        const owner = ownerOf();
+        send(res, 200, { asks: [...pending.values()].filter((one) => one.owner === owner).map(({ question }) => question) });
+        return true;
+      }
+      if (req.method !== "POST" || url.pathname !== "/api/web-yes") return false;
+      const owner = ownerOf();
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; if (body.length > ANSWER_BODY_MAX) req.destroy(); });
+      req.on("end", () => {
+        let isAnswered = false;
+        try { isAnswered = decide(owner, body); } catch { return send(res, 400, { error: "the body is not a JSON object" }); }
+        send(res, isAnswered ? 202 : 404, isAnswered ? { answered: true } : { error: "this question is no longer waiting" });
+      });
       return true;
     },
     close() {
-      for (const [id, item] of pending) {
-        pending.delete(id);
-        item.resolve({ approved: false, reason: `${item.question.reason} The web server stopped.` });
-      }
+      for (const { settle } of [...pending.values()]) settle(false, "omega web stopped before the person answered.");
     },
   };
 }
@@ -134,6 +190,7 @@ export interface WebApprovalGateOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Workspace root served by this web instance, for outside-workspace path/symlink escalation parity with chat. */
   readonly workspaceRoot?: string;
+  /** Asks the person at the page what would else be refused because nobody can be asked. */
   readonly approvalQueue?: WebApprovalQueue;
 }
 
@@ -255,8 +312,8 @@ export function createWebApprovalHandler(
   };
   return async (request) => {
     const denied = await webApproveTool(request);
-    if (denied.approved || options.approvalQueue === undefined || !/\bnon-interactive\b/u.test(denied.reason ?? "")) return denied;
-    return options.approvalQueue.wait(request, denied);
+    if (denied.approved || !/\bnon-interactive\b/u.test(denied.reason ?? "")) return denied; // a final refusal
+    return (await options.approvalQueue?.ask(request)) ?? denied;
   };
 }
 

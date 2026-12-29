@@ -421,8 +421,8 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     : resolvedProvider.provider;
   // The web runtime carries the governed tool set + a sandbox rooted at the selected workspace.
   // The default chat agent declares no tools, so this remains inert for plain chat.
-  const workspaceRoot = options.workspace ?? process.cwd(); letYesCoverWhatCameLater("asks as answered");
-  const approvalQueue = createWebApprovalQueue(); // the page has no question about hooks, and runs none
+  const workspaceRoot = options.workspace ?? process.cwd(); letYesCoverWhatCameLater("asks as answered"); // the page has no question about hooks, and runs none
+  const approvalQueue = createWebApprovalQueue();
   const webFetchAllowCidrs = options.webFetchAllowCidrs ?? loadChatConfig(workspaceRoot, options.env ?? process.env).webFetch?.allowCidrs;
   process.stderr.write(askedFirstNotice("omega web", { workspaceRoot, env: options.env ?? process.env }) ?? webReducedTrustNotice(directoryTrustAutoApprovalGate({ workspaceRoot, env: options.env ?? process.env }), workspaceRoot)); // ruling 92
   // A TOOLKIT IS NOT A TERMINAL FEATURE EITHER. Discovery used to attach `web_search` only when a Brave key was present,
@@ -516,7 +516,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
   const secure = options.tlsCert !== undefined && options.tlsKey !== undefined;
   const scheme = secure ? "https" : "http";
   let server!: Server | HttpsServer;
-  const turns = createWebTurns(); const conversations = createWebConversations({ work: turns.detached, failure: webFailureText, isSignedIn: (req) => gate.holds(req), loginOf: (req) => views.of(gate.ownerOf(req)), run: (request) => webPageTurn(app, agent, request.login.runs, workspaceRoot, request) });
+  const turns = createWebTurns(); const conversations = createWebConversations({ work: turns.detached, failure: webFailureText, isSignedIn: (req) => gate.holds(req), loginOf: (req) => views.of(gate.ownerOf(req)), run: (request) => approvalQueue.within({ owner: request.login, signal: request.signal }, () => webPageTurn(app, agent, request.login.runs, workspaceRoot, request)) });
 
   const gate = webSessionGate(() => (server.address() as AddressInfo).port, () => conversations.recheck());
   const requestHandler = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): void => {
@@ -537,26 +537,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
       res.end(JSON.stringify({ error: "forbidden", reason: forbidden }));
       return;
     }
-    if (gate.answer(req, url, res) || conversations.answer(req, url, res)) return;
-    if (req.method === "GET" && url.pathname === "/api/web-asks") {
-      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      res.end(JSON.stringify({ asks: approvalQueue.list() }));
-      return;
-    }
-    if (req.method === "POST" && url.pathname === "/api/web-yes") {
-      let body = "";
-      req.on("data", (chunk) => { body += chunk; if (body.length > 20_000) req.destroy(); });
-      req.on("end", () => {
-        let parsed: { id?: unknown; approved?: unknown } = {};
-        try { parsed = JSON.parse(body) as typeof parsed; } catch { /* invalid body below */ }
-        const id = typeof parsed.id === "string" ? parsed.id : "";
-        const approved = parsed.approved === true;
-        const answered = id.length > 0 && approvalQueue.answer(id, approved);
-        res.writeHead(answered ? 202 : 404, { "content-type": "application/json", "cache-control": "no-store" });
-        res.end(JSON.stringify(answered ? { answered: true, approved } : { error: "approval question is no longer pending" }));
-      });
-      return;
-    }
+    if (gate.answer(req, url, res) || conversations.answer(req, url, res) || approvalQueue.answer(req, url, res, () => views.of(gate.ownerOf(req)))) return;
     const view = views.of(gate.ownerOf(req));
     if (req.method === "GET" && url.pathname === "/") {
       const nonce = randomBytes(18).toString("base64"); res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'nonce-${nonce}'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` });
@@ -1287,7 +1268,7 @@ function renderWebChatPage(model: string, nonce: string, speechAvailable = false
   .copy:hover:not(:disabled) { color: var(--fg); border-color: var(--line-2); }
   @keyframes pulse { 50% { opacity: .45; } } @media (max-width: 900px) { header { height: auto; min-height: 56px; padding: 8px 12px; flex-wrap: wrap; row-gap: 6px; } .brand { flex: none; white-space: nowrap; } header small { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .tabs { flex: 1 0 100%; margin-left: 0; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; } .tabs::-webkit-scrollbar { display: none; } .tab { flex: none; white-space: nowrap; } }
   .web-approval { width: 100%; max-width: var(--max); margin: 0 auto 8px; padding: 12px 16px; border: 1px solid #6b5a1f; border-radius: var(--radius); background: #1f1a0b; color: #f3dc8a; }
-  .web-approval button { margin-left: 8px; }
+  .web-approval[hidden] { display: none; } .web-approval span { white-space: pre-wrap; overflow-wrap: anywhere; } .web-approval button { margin-left: 8px; }
   .echo-banner { flex: none; width: 100%; max-width: var(--max); margin: 14px auto 0; padding: 11px 15px; border-radius: var(--radius); border: 1px solid #6b5a1f; background: #1f1a0b; color: #f3dc8a; font-size: 13.5px; line-height: 1.55; } .echo-banner strong { color: #ffe9a3; } .echo-banner code { background: rgba(255,255,255,.07); padding: 1px 5px; border-radius: 5px; font-size: 12.5px; }${WEB_PAGE_CONVERSATION.style}</style>
 </head>
 <body>
@@ -1307,7 +1288,7 @@ function renderWebChatPage(model: string, nonce: string, speechAvailable = false
     </span>
   </header>${model === "echo" ? webEchoBannerHtml() : ""}${WEB_PAGE_CONVERSATION.locked}
   <div id="home"></div>
-  <div id="log"></div><div id="web-approval" class="web-approval" hidden></div>${WEB_PAGE_CONVERSATION.bar}
+  <div id="log"></div><div id="web-approval" class="web-approval" role="status" hidden></div>${WEB_PAGE_CONVERSATION.bar}
   <div id="tools"></div>
   <div id="memory"></div>
   <div id="learning"></div>
@@ -1327,25 +1308,36 @@ function renderWebChatPage(model: string, nonce: string, speechAvailable = false
 <script nonce="${escapeHtml(nonce)}">
 ${WEB_PAGE_CONVERSATION.keyScript}
   const approvalBox = document.getElementById("web-approval");
-  async function refreshWebApproval() {
+  let shownAsk = "";
+  function showAsk(ask) {
+    const id = ask ? ask.id : "";
+    if (id === shownAsk) return; // drawn once: a button must not go away under a click
+    shownAsk = id;
+    approvalBox.replaceChildren();
+    approvalBox.hidden = !ask;
+    if (!ask) return;
+    const text = document.createElement("span");
+    text.textContent = "Omega asks before it uses " + ask.toolName + ": " + ask.call;
+    text.title = ask.reason;
+    const button = (label, approved) => {
+      const one = document.createElement("button"); one.type = "button"; one.textContent = label;
+      one.addEventListener("click", () => {
+        for (const each of approvalBox.querySelectorAll("button")) each.disabled = true;
+        postJson("/api/web-yes", { id, approved }).catch(() => {}).finally(() => { shownAsk = ""; refreshAsk(); });
+      });
+      return one;
+    };
+    approvalBox.append(text, button("Allow", true), button("Deny", false));
+  }
+  async function refreshAsk() {
+    if (!isRunning()) return showAsk(undefined);
     try {
       const response = await apiFetch("/api/web-asks");
-      const data = await response.json().catch(() => ({ asks: [] }));
-      const ask = Array.isArray(data.asks) ? data.asks[0] : undefined;
-      approvalBox.replaceChildren();
-      if (!ask) { approvalBox.hidden = true; return; }
-      approvalBox.hidden = false;
-      const text = document.createElement("span");
-      text.textContent = "Omega needs your approval for " + ask.toolName + ". " + ask.reason;
-      const yes = document.createElement("button"); yes.type = "button"; yes.textContent = "Allow";
-      const no = document.createElement("button"); no.type = "button"; no.textContent = "Deny";
-      const answer = (approved) => { yes.disabled = true; no.disabled = true; postJson("/api/web-yes", { id: ask.id, approved }).finally(refreshWebApproval); };
-      yes.addEventListener("click", () => answer(true)); no.addEventListener("click", () => answer(false));
-      approvalBox.append(text, yes, no);
-    } catch { /* approval polling is best effort */ }
+      if (response.ok) showAsk((await response.json()).asks[0]);
+    } catch { /* the next look tries again */ }
   }
-  setInterval(refreshWebApproval, 500);
-  refreshWebApproval();
+  async function followAsks() { await refreshAsk(); setTimeout(followAsks, 500); }
+  setTimeout(followAsks, 500);
   const log = document.getElementById("log");
   const form = document.getElementById("f");
   const input = document.getElementById("m");
