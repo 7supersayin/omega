@@ -12,7 +12,9 @@
     "--gateway-url": "Future AGI AI Gateway base URL to sign in to instead of the default (also read from `OMEGA_GATEWAY_URL`).",
     "--accept-subscription-terms": "Acknowledge the selected vendor's subscription/OAuth terms non-interactively (`--yes` alone does not accept vendor terms).",
     "--pair": "Pair a machine without a browser, such as an SSH session or CI, by approving it from another Omega install that shares this `OMEGA_HOME`.",
-    "--reuse": "For Anthropic: check your local Claude Code CLI (`claude auth status --json`), launch `claude auth login --claudeai` interactively if needed, and configure `omega chat --backend claude-code` (no Claude token stored). For OpenAI / OpenCode: import the local CLI login read-only.",
+    "--reuse": "For Anthropic: check your local Claude Code CLI (`claude auth status --json`), launch `claude auth login --claudeai` interactively if needed, and configure `omega chat --backend claude-code` (no Claude token stored). For OpenAI / OpenCode: import the local CLI login read-only. Where Claude Code or Codex goes through a proxy, that proxy is connected instead.",
+    "--from-claude": "Connect the proxy that Claude Code goes through, with the address and the key that are set for Claude Code. Exits with code 1, and saves nothing, when it goes through none.",
+    "--from-codex": "Connect the proxy that Codex goes through, with the address and the key that are set for Codex. Exits with code 1, and saves nothing, when it goes through none.",
     "--yes": "Confirm non-interactive replacement or removal prompts (does not accept vendor subscription terms).",
     "--provider": "Sign in to one provider of the multi-provider keyring (`future-agi`, `openai`, `anthropic`, `google`, `github-copilot`, `openrouter` or `custom`), stored in `~/.omega/auth.json` and made the active provider. A standard vendor's API key is also written to `~/.omega/connect.json`.",
     "--base-url": "With `--provider`, a custom API or gateway base URL stored with that credential; `--gateway-url` is read the same way."

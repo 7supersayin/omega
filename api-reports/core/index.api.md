@@ -91114,7 +91114,7 @@ export interface SocietyAddedMember {
     readonly successCriterion?: string;
 }
 
-// @public (undocumented)
+// @public
 export interface SocietyAddMembersOptions {
     readonly atOnce?: number;
 }

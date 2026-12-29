@@ -35,6 +35,7 @@ export type SocietyAddMembersResult =
       readonly isOver?: true;
     };
 
+/** How a society goes on with the members that join it. */
 export interface SocietyAddMembersOptions {
   /**
    * How many members may work at once from now on, when that is more than before. A society that runs its members one after the

@@ -8481,7 +8481,7 @@ interface SocietyAddedMember {
     readonly successCriterion?: string;
 }
 
-// @public (undocumented)
+// @public
 interface SocietyAddMembersOptions {
     readonly atOnce?: number;
 }
