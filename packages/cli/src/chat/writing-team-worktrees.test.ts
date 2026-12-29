@@ -215,7 +215,8 @@ describe("agents that write in a git repository", () => {
     });
     const answer = await chat.call([writer("a"), writer("b")]);
     expect(await added).toMatchObject({ ok: true, agents: [expect.any(String)] });
-    expect(answer).toMatchObject({ ok: true, joinedLater: { agents: 1, done: 1 } });
+    // It is one of the team: its file comes in with those of the others.
+    expect(answer).toMatchObject({ ok: true, files: { inTheFolder: 3 }, parts: { asked: 3 } });
     expect([read("src/a.js"), read("src/b.js"), read("src/c.js")]).toEqual(["a\n", "b\n", "c\n"]);
     expect(chat.results.filter((one) => one.includes("c has read this"))).not.toEqual([]);
     expect(chat.results.filter((one) => one.includes("a exports a()"))).not.toEqual([]);
@@ -260,6 +261,25 @@ describe("agents that write in a git repository", () => {
       expect(reads).not.toHaveProperty("agentsStarted");
     },
   );
+
+  it("have worktrees but no commands where the computer cannot keep commands in them", async () => {
+    const asked: string[] = [];
+    const chat = chatIn(folder, {
+      keepsCommands: false,
+      steps: (part, request) => {
+        asked.push(JSON.stringify(request));
+        return [write(`src/${part}.js`)];
+      },
+    });
+    const answer = await chat.call([writer("a"), writer("b")]);
+    expect(answer).toMatchObject({ ok: true, files: { inTheFolder: 2 }, worktrees: { merged: 2 } });
+    expect(chat.offered).not.toContain("shell");
+    expect(chat.offered).not.toContain("terminal_exec");
+    expect(chat.offered).toContain("send_message");
+    const told = asked.join("\n");
+    expect(told).toContain("No commands run here");
+    expect(told).not.toContain("Commands start in it");
+  });
 
   it("share one copy, without commands, when worktrees are off", async () => {
     const chat = chatIn(folder, { worktrees: "off" });

@@ -95,7 +95,13 @@ const yes = async (): Promise<boolean> => true;
 const start = async (
   parts: readonly SocietyWorktreePart[],
   more: Partial<StartSocietyWorktreesInput> = {},
-): Promise<SocietyWorktrees> => startSocietyWorktrees({ workspaceRoot: repo, parts, ...more });
+): Promise<SocietyWorktrees> =>
+  startSocietyWorktrees({
+    workspaceRoot: repo,
+    parts,
+    keepsCommandsOutOf: () => true,
+    ...more,
+  });
 /** A door that opens when `count` have come to it: so many work at the same moment. */
 function together(count: number): () => Promise<void> {
   let open = (): void => {};

@@ -30,6 +30,7 @@ import type { ChatPermissionMode } from "./operator-state.js";
 import type { PermissionProfile } from "./permission-profiles.js";
 import { chatSandboxPolicy } from "./sandbox-policy.js";
 import { teamWriting } from "./society-member-copies.js";
+import type { TeamWriting } from "./writing-team.js";
 import { resolveSwarmWorktreePolicy } from "./swarm-worktree-policy.js";
 import type { TeamPlaces } from "./team-folder.js";
 import { holdToolCallsToRules, toolRuleRequirement } from "./tool-rules-in-force.js";
@@ -74,6 +75,8 @@ export interface Chat {
   readonly onEvent?: (event: SocietyTreeStreamEvent) => void;
   /** As in the full-screen chat, where agents can join a team that works. */
   readonly canGrow?: true;
+  /** Whether this computer keeps the commands of an agent in its worktree. */
+  readonly keepsCommands?: boolean;
 }
 
 /** One call of the tool as the chat makes it. */
@@ -102,6 +105,7 @@ export function chatIn(
     watch,
     onEvent,
     canGrow,
+    keepsCommands = true,
   }: Chat = {},
 ) {
   const files = (): string[] => readdirSync(path.join(folder, "src")).sort();
@@ -223,16 +227,19 @@ export function chatIn(
     workspaceId: "w",
     ...(canWrite
       ? {
-          writing: teamWriting({
-            workspaceRoot: folder,
-            tools,
-            level: levelNow,
-            history,
-            confirm,
-            say: (line) => said.push(line),
-            ...(places === undefined ? {} : { places }),
-            worktrees: () => resolveSwarmWorktreePolicy({ OMEGA_SWARM_WORKTREE: worktrees }),
-          }),
+          writing: withCommands(
+            keepsCommands,
+            teamWriting({
+              workspaceRoot: folder,
+              tools,
+              level: levelNow,
+              history,
+              confirm,
+              say: (line) => said.push(line),
+              ...(places === undefined ? {} : { places }),
+              worktrees: () => resolveSwarmWorktreePolicy({ OMEGA_SWARM_WORKTREE: worktrees }),
+            }),
+          ),
         }
       : {}),
   });
@@ -266,3 +273,9 @@ export function chatIn(
     before: () => before,
   };
 }
+
+/** What the chat gives a team, on a computer that keeps commands where they belong, or does not. */
+const withCommands = (areKept: boolean, writing: TeamWriting): TeamWriting => ({
+  ...writing,
+  copyTools: { ...writing.copyTools, keepsCommandsOutOf: () => areKept },
+});

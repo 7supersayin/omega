@@ -15,7 +15,7 @@
  * - A checkout is removed only when a commit on its branch has all that it held, and a branch only when its work has arrived.
  * - An agent that only reads gets none. Outside a git repository there are none at all, and the swarm works as before.
  */
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import {
   mkdir,
   readdir,
@@ -137,6 +137,8 @@ export interface SocietyWorktreeLane {
   /** The open folder in its checkout: where its tools and commands are rooted. */
   readonly root: string;
   readonly branch: string;
+  /** Whether it may run commands: only where a kernel keeps them out of the repository and of every other checkout. */
+  readonly runsCommands: boolean;
   /** For its instructions. */
   readonly note: string;
   readonly identity: SocietyMemberWorktree;
@@ -247,6 +249,11 @@ export interface StartSocietyWorktreesInput {
   /** How many agents work at once. */
   readonly atOnce?: number;
   readonly onChange?: (news: SocietyWorktreeNews) => void;
+  /**
+   * Whether commands that run in the checkout at `root` can change nothing in `places`: the repository's own `.git`, which all checkouts
+   * share, the folder of the person, and the other checkouts. Asked for each checkout. Without it no agent runs commands.
+   */
+  readonly keepsCommandsOutOf?: (root: string, places: readonly string[]) => boolean;
   /** Free space, for tests. */
   readonly space?: (folder: string) => Promise<FreeSpace>;
 }
@@ -398,6 +405,7 @@ interface Lane {
   ignored: string;
   fate?: SocietyMemberWorktree["state"];
   readonly links: string[];
+  runsCommands: boolean;
 }
 
 const WRITES = /^(?:implement|fix|package)$/u;
@@ -458,6 +466,8 @@ class Run implements SocietyWorktrees {
   private base: Promise<string> | undefined;
   private size: Promise<FreeSpace> | undefined;
   private modules: Promise<readonly string[]> | undefined;
+  /** The `.git` that all checkouts share. */
+  private shared: Promise<string> | undefined;
   private hasOwner: Promise<void> | undefined;
   private isSettled = false;
   private live = 0;
@@ -529,6 +539,7 @@ class Run implements SocietyWorktrees {
       diffStat: "",
       ignored: "",
       links: [],
+      runsCommands: false,
     };
     this.lanes.set(part.id, lane);
     return lane;
@@ -638,14 +649,19 @@ class Run implements SocietyWorktrees {
     }
   }
 
+  private rootOf(lane: Lane): string {
+    return path.join(lane.worktree!.path, ...this.target!.prefix.split("/"));
+  }
+
   private told(lane: Lane): SocietyWorktreeLane {
     const { path: worktreePath, branch } = lane.worktree!;
-    const root = path.join(worktreePath, ...this.target!.prefix.split("/"));
+    const root = this.rootOf(lane);
     return {
       partId: lane.part.id,
       worktreePath,
       root,
       branch,
+      runsCommands: lane.runsCommands,
       note: this.noteFor(lane, root),
       identity: identityOf(lane),
     };
@@ -662,11 +678,17 @@ class Run implements SocietyWorktrees {
     });
     return [
       `You work in your own git worktree (${root}), on your own branch (${branch}). Nobody else writes in it, and nothing you do in it changes the user's folder.`,
-      "Your file tools act only inside it: a path that leaves it is refused. Commands start in it, so build and test your part there.",
+      lane.runsCommands
+        ? "Your file tools act only inside it: a path that leaves it is refused. Commands start in it, so build and test your part there. Nothing outside of it can be written, installed packages (node_modules) and the repository's own .git included."
+        : "Your file tools act only inside it: a path that leaves it is refused. No commands run here, for this computer cannot keep them inside your worktree: say in your answer what has to be run to check your part.",
       "Leave your files as they are when you are done: Omega saves them, joins the work of all agents and brings it in. Do not switch branches, push, or change another worktree.",
       ...(apart.length > 0
         ? [
-            `These parts that yours builds on changed the same lines, so their work is not in your worktree: ${apart.join("; ")}. Bring them together: read a file with \`git show <branch>:<path>\`, or merge each branch with \`git merge\`, settle every conflict and commit the merge.`,
+            `These parts that yours builds on changed the same lines, so their work is not in your worktree: ${apart.join("; ")}. ${
+              lane.runsCommands
+                ? "Bring them together: read a file with \`git show <branch>:<path>\`, or merge each branch with \`git merge\`, settle every conflict and commit the merge."
+                : "Build on what you see, and name in your answer what does not fit."
+            }`,
           ]
         : []),
     ].join(" ");
@@ -764,7 +786,9 @@ class Run implements SocietyWorktrees {
         await this.dropBranch(old.branch, lane.saved);
       await (this.hasOwner ??= this.writeOwner());
       if (prefix !== "") await mkdir(this.told(lane).root, { recursive: true });
-      await this.linkModules(lane);
+      lane.runsCommands = await this.mayRunCommands(lane);
+      // Only commands need them.
+      if (lane.runsCommands) await this.linkModules(lane);
     } catch (error) {
       if (lane.isOnDisk && lane.worktree !== undefined) {
         lane.state = "over";
@@ -777,6 +801,23 @@ class Run implements SocietyWorktrees {
       throw error;
     } finally {
       if (isPromised) this.promised -= 1;
+    }
+  }
+
+  /** Asked anew for each checkout: whether what its agent runs stays in it. */
+  private async mayRunCommands(lane: Lane): Promise<boolean> {
+    const { keepsCommandsOutOf } = this.input;
+    if (keepsCommandsOutOf === undefined) return false;
+    const { top } = this.target!;
+    try {
+      this.shared ??= gitLine(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+      return keepsCommandsOutOf(this.rootOf(lane), [
+        await this.shared,
+        top,
+        backgroundWorktreesOf(top),
+      ]);
+    } catch {
+      return false;
     }
   }
 
@@ -819,7 +860,7 @@ class Run implements SocietyWorktrees {
 
   /**
    * Installed packages are not in git, and nothing can be built or tested without them: the checkout links the ones of the
-   * folder. A link is never part of the work.
+   * folder. A link is never part of the work, and it is made only where commands cannot write through it (`mayRunCommands`).
    */
   private async linkModules(lane: Lane): Promise<void> {
     const { top } = this.target!;
@@ -840,9 +881,13 @@ class Run implements SocietyWorktrees {
     );
     for (const name of await this.modules) {
       const link = path.join(lane.worktree!.path, ...name.split("/"));
-      if (existsSync(link) || !existsSync(path.dirname(link))) continue;
+      const from = path.join(top, ...name.split("/"));
+      // Another folder behind a link is not the one of this project, and no link is put outside of the checkout.
+      if (!isOwnFolder(from, top) || !isOwnFolder(path.dirname(link), lane.worktree!.path))
+        continue;
+      if (existsSync(link)) continue;
       const made = await symlink(
-        path.join(top, ...name.split("/")),
+        from,
         link,
         process.platform === "win32" ? "junction" : "dir",
       ).then(
@@ -1612,4 +1657,16 @@ async function saveOrphan(
     });
   }
   return isUnused && stays === undefined ? undefined : { branch, worktreePath: checkout };
+}
+
+/** A real folder at its own place in `top`: neither it nor a folder on the way to it is a link. */
+function isOwnFolder(folder: string, top: string): boolean {
+  try {
+    return (
+      lstatSync(folder).isDirectory() &&
+      path.relative(realpathSync(top), realpathSync(folder)) === path.relative(top, folder)
+    );
+  } catch {
+    return false;
+  }
 }

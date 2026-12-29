@@ -923,6 +923,8 @@ export interface SocietyMemberCopyTools {
   readonly worktreeOf?: (partId: string) => SocietyWorktreeLane | undefined;
   /** Lets the members send each other messages while they work, those that only read too. */
   readonly board?: SocietyBoard;
+  /** Whether a command in the sandbox of `root` can change nothing in these places. Without it nobody says so. */
+  readonly keepsCommandsOutOf?: (root: string, places: readonly string[]) => boolean;
 }
 
 /** Messages for members that have no files of their own, merged into the options declared above. */

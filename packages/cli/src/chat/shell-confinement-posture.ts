@@ -115,3 +115,29 @@ export function describedOnce(sandbox: LocalSandbox): LocalSandbox {
   const describeConfinement = (): ReturnType<LocalSandbox["describeConfinement"]> => (report ??= sandbox.describeConfinement());
   return new Proxy(sandbox, { get: (target, name) => (name === "describeConfinement" ? describeConfinement : Reflect.get(target, name)) });
 }
+
+/**
+ * Whether a kernel keeps the commands of `sandbox` out of all these places: nothing that a command does there can change them. A text guard is
+ * not enough: a program writes where it wants. On Linux it takes the mount namespace too, for Landlock alone leaves the `.git` of the
+ * sandbox's own folder open to writes. False without a report, or with one that cannot be read: whoever asks gives no commands then.
+ */
+export function commandsAreKeptOutOf(sandbox: LocalSandbox, places: readonly string[], platform: NodeJS.Platform = process.platform): boolean {
+  try {
+    const shell = heldShell(sandbox);
+    if (shell?.writeConfinement !== "enforced") return false;
+    if (platform === "linux" ? shell.mountNamespace?.enforced !== true : shell.mountNamespace?.enforced === false) return false;
+    const roots = shell.writableRoots.map((root) => realpathSync(root));
+    // A place that is not there cannot be judged.
+    return places.map((place) => realpathSync(place)).every((place) => roots.every((root) => !holds(root, place)));
+  } catch {
+    return false;
+  }
+}
+
+const holds = (root: string, place: string): boolean => {
+  const inside = path.relative(root, place);
+  return inside === "" || (inside !== ".." && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside));
+};
+
+import { realpathSync } from "node:fs"; // last, so the documented line numbers above stay
+import path from "node:path";

@@ -133,6 +133,7 @@ async function swarm(input: {
   const worktrees = await startSocietyWorktrees({
     workspaceRoot: repo,
     parts: input.parts,
+    keepsCommandsOutOf: () => true,
     onChange: (one) => news.push(one),
     ...(input.atOnce === undefined ? {} : { atOnce: input.atOnce }),
   });

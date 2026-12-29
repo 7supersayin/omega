@@ -34,6 +34,7 @@ export function chatSocietyMemberCopyTools(input: {
       const sandbox = guardCompileCacheFrom(leavingSecretsOut(createReadRootSandbox({ primaryRoot: root, getExtraReadDirs: () => [] }), root));
       return input.wrap !== undefined ? input.wrap(sandbox) : sandbox;
     },
+    keepsCommandsOutOf: (root, places) => commandsAreKeptOutOf(createReadRootSandbox({ primaryRoot: root, getExtraReadDirs: () => [] }), places),
   };
 }
 
@@ -67,3 +68,4 @@ export function teamWriting(input: {
 import { noteFilesThatCome } from "./edit-history-recorder.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 import type { TeamWriting } from "./writing-team.js";
+import { commandsAreKeptOutOf } from "./shell-confinement-posture.js";

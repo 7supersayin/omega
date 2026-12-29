@@ -42,6 +42,7 @@ import {
 } from "../society/member-copies.js";
 import type { SocietyBoard, SocietyBoardMessage } from "../society/society-board.js";
 import type {
+  SocietyWorktreeLane,
   SocietyWorktreeNews,
   SocietyWorktreePart,
   SocietyWorktrees,
@@ -638,6 +639,9 @@ export async function startWritingTeam(
     workspaceRoot: folder,
     parts: childrenOf(given).map((child, at) => laneOfPart(child, parts[at]!)),
     ...(worktrees === undefined ? {} : { policy: worktrees.policy }),
+    ...(copyTools.keepsCommandsOutOf === undefined
+      ? {}
+      : { keepsCommandsOutOf: copyTools.keepsCommandsOutOf }),
     ...(screen.atOnce === undefined ? {} : { atOnce: screen.atOnce }),
     ...(screen.onWorktree === undefined ? {} : { onChange: screen.onWorktree }),
   });
@@ -692,8 +696,8 @@ export async function startWritingTeam(
         ({ name }) =>
           ONLY_READS.has(name) ||
           (MAY_WRITE.test(part.role) && CHANGES.has(name)) ||
-          // In a worktree of its own a command is in nobody's way.
-          (COMMANDS.has(name) && swarm.laneOf(part.id) !== undefined),
+          // In a worktree of its own a command is in nobody's way, and a kernel keeps it there.
+          (COMMANDS.has(name) && swarm.laneOf(part.id)?.runsCommands === true),
       )
       .map(
         (tool): ToolDefinition => ({
@@ -770,61 +774,61 @@ export async function startWritingTeam(
   /** One group joins after the other: each is checked against all that came before it. */
   let lastJoin: Promise<unknown> = Promise.resolve();
   const join: WritingTeam["join"] = async (children, control, options) => {
-      const known = everyChild.length;
-      const asked = withPlainParts(
-        withNamedFiles({ children: [...everyChild, ...children] as JsonValue[] }),
-      );
-      const whole = childrenOf(place === undefined ? asked : namedFromItsTop(asked, place)).slice(
-        known,
-      );
-      const more = partsOf({ children: whole }, folder);
-      const why =
-        whyPartsCollide(more, folder, true) ??
-        // In one copy a file has one agent at a time: whoever comes after one that is done goes on in it.
-        (canBeApart
-          ? undefined
-          : whyPartsCollide([...parts.filter(({ id }) => !isDone(id)), ...more], folder)) ??
-        (await closedFiles(more, copies, copyTools)) ??
-        claim([...parts, ...more]);
-      if (why !== undefined) return { ok: false, reason: why };
-      const added = control.addMembers(
-        whole.map((child, at) => {
-          const part = more[at]!;
-          const proof = text(
-            ownField(withItsFileAsProof(child, folder) as JsonObject, "successCriterion"),
-          );
-          return {
-            id: part.id,
-            goal: part.goal,
-            role: part.role as SocietyAddedMember["role"],
-            scope: part.files.length > 0 ? part.files : [part.id],
-            successCriterion: proof,
-            dependsOn: list(ownField(child, "dependsOn")).map(text),
-          };
-        }),
-        options,
-      );
-      if (!added.ok) {
-        claim(parts);
-        return added;
-      }
-      // In the same moment: none of them has begun yet.
-      everyChild.push(...whole);
-      parts.push(...more);
-      for (const part of more) {
-        byId.set(part.id, part);
-        if (isWriter(part)) writers.push(part);
-        for (const file of isWriter(part) ? part.files : []) owners.take(file, part);
-      }
-      swarm.addParts(
-        whole.map((child, at) => laneOfPart(child, more[at]!)),
-        options?.atOnce,
-      );
-      board?.addParts(
-        more.map(({ id }) => id),
-        true,
-      );
+    const known = everyChild.length;
+    const asked = withPlainParts(
+      withNamedFiles({ children: [...everyChild, ...children] as JsonValue[] }),
+    );
+    const whole = childrenOf(place === undefined ? asked : namedFromItsTop(asked, place)).slice(
+      known,
+    );
+    const more = partsOf({ children: whole }, folder);
+    const why =
+      whyPartsCollide(more, folder, true) ??
+      // In one copy a file has one agent at a time: whoever comes after one that is done goes on in it.
+      (canBeApart
+        ? undefined
+        : whyPartsCollide([...parts.filter(({ id }) => !isDone(id)), ...more], folder)) ??
+      (await closedFiles(more, copies, copyTools)) ??
+      claim([...parts, ...more]);
+    if (why !== undefined) return { ok: false, reason: why };
+    const added = control.addMembers(
+      whole.map((child, at) => {
+        const part = more[at]!;
+        const proof = text(
+          ownField(withItsFileAsProof(child, folder) as JsonObject, "successCriterion"),
+        );
+        return {
+          id: part.id,
+          goal: part.goal,
+          role: part.role as SocietyAddedMember["role"],
+          scope: part.files.length > 0 ? part.files : [part.id],
+          successCriterion: proof,
+          dependsOn: list(ownField(child, "dependsOn")).map(text),
+        };
+      }),
+      options,
+    );
+    if (!added.ok) {
+      claim(parts);
       return added;
+    }
+    // In the same moment: none of them has begun yet.
+    everyChild.push(...whole);
+    parts.push(...more);
+    for (const part of more) {
+      byId.set(part.id, part);
+      if (isWriter(part)) writers.push(part);
+      for (const file of isWriter(part) ? part.files : []) owners.take(file, part);
+    }
+    swarm.addParts(
+      whole.map((child, at) => laneOfPart(child, more[at]!)),
+      options?.atOnce,
+    );
+    board?.addParts(
+      more.map(({ id }) => id),
+      true,
+    );
+    return added;
   };
 
   return {
@@ -851,7 +855,7 @@ export async function startWritingTeam(
           ? {
               tools: toolsOf(part),
               role: WRITER,
-              note: noteForWriter(part, swarm.laneOf(id) !== undefined),
+              note: noteForWriter(part, swarm.laneOf(id)),
             }
           : { tools: toolsOf(part), role: READER_BESIDE_WRITERS, note: PATHS_FROM_THE_TOP };
       },
@@ -1554,15 +1558,17 @@ const READER_BESIDE_WRITERS =
 const PATHS_FROM_THE_TOP =
   "You work in a copy of the person's folder. Give paths from its top, such as src/main.js.";
 
-const noteForWriter = (part: Part, isApart = false): string =>
+const noteForWriter = (part: Part, lane?: SocietyWorktreeLane): string =>
   [
-    isApart ? "Give paths from the top of your worktree, such as src/main.js." : PATHS_FROM_THE_TOP,
+    lane !== undefined
+      ? "Give paths from the top of your worktree, such as src/main.js."
+      : PATHS_FROM_THE_TOP,
     ...(part.files.length > 0
       ? [
-          `Your files are ${firstOf(part.files, 40)}. No other agent writes them, and you write none of theirs. ${isApart ? "The others work in worktrees of their own, so you do not see their files: agree with them by messages on what lies between you." : "Files of the others appear while you work: do not wait for them."}`,
+          `Your files are ${firstOf(part.files, 40)}. No other agent writes them, and you write none of theirs. ${lane !== undefined ? "The others work in worktrees of their own, so you do not see their files: agree with them by messages on what lies between you." : "Files of the others appear while you work: do not wait for them."}`,
         ]
       : []),
-    isApart
+    lane?.runsCommands === true
       ? "Write complete, self-contained, syntax-clean files with your file tools; text in your answer reaches nobody's folder. Match every exported symbol and relative import path to the shared task contract, with zero stubs or placeholders. Then run what can check your files, and repair what fails."
       : WRITER_QUALITY_NOTE,
   ].join(" ");
