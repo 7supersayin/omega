@@ -36,6 +36,13 @@ const NO_LANDLOCK = chatSandboxLineFor(
 const NO_KERNEL_SANDBOX = chatSandboxLineFor(undefined, undefined, undefined, undefined, true)!;
 
 describe("the one safety line of a start", () => {
+  it("says all that an untrusted folder brings in place of its files alone, and what changes it once", () => {
+    const held = "AGENTS.md and 9 skills are not used until you trust this folder: /trust";
+    const said = line({ trusted: false, place: "home", withheldFiles: ["AGENTS.md"], held });
+    expect(said).toBe(`You are in your home folder: Omega asks before it does more than read. ${held}`);
+    expect(said.match(/\/trust/gu)).toHaveLength(1);
+  });
+
   it("says that Omega asks before every change where every command asks", () => {
     expect(line({ trusted: false })).toBe(line());
     expect(line({ sandboxLine: EVERY_COMMAND_ASKS })).toBe(

@@ -535,7 +535,7 @@ import { createHistoryCharCount } from "./history-char-count.js";
 import { liveHistoryContext, OLDEST_STAY_BEHIND, roomForHistory, rowsLeftBehind } from "./history-window.js";
 import { refreshInstructionSpec, restoreInstructionSpec, trackMemberInstructionFiles } from "../instruction-prompt-refresh.js";
 import { InstructionFileEvents, instructionFileCwd } from "../instruction-file-events.js";
-import { collectProjectInstructionSnapshot, collectProjectInstructions, projectInstructionSystemText } from "../project-instructions.js";
+import { collectProjectInstructionSnapshot, collectProjectInstructions, memoryNoticeForPerson, projectInstructionSystemText } from "../project-instructions.js";
 import { runSocietyChatTurn } from "../../society/society-turn.js";
 import { runElasticSocietyChatTurn, type ElasticMemberRunnerInput } from "../../society/elastic-turn.js";
 import {
@@ -5535,7 +5535,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // `graph: true` turns on ASSOCIATIVE recall: the store projects its records into entities and
         // relations, so a question whose answer is split across two remembered facts can be answered by
         // connecting them. Additive — it can only re-rank records the scope filter already admitted.
-        if (options.io.memory === undefined) { upgradeLiveMemory = () => upgradeChatMemoryFile(resolveMemoryStorePath(options.args, options.workspaceRoot, options.io.env ?? process.env), options.io.env ?? process.env, (text) => handlers?.onMessage({ id: `memory-upgrade-${createIdentifierSuffix()}`, role: "system", text }), hasFlag(options.args, "--memory-store")); if (!shouldRunDirectoryTrustCeremony({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env })) await upgradeLiveMemory(); } /* undecided: the card asks first, and its answer runs this */ const rawMemory: MemoryStore = withKnownCredentialMemoryWrites(
+        if (options.io.memory === undefined) { upgradeLiveMemory = () => upgradeChatMemoryFile(resolveMemoryStorePath(options.args, options.workspaceRoot, options.io.env ?? process.env), options.io.env ?? process.env, (text) => handlers?.onMessage({ id: `memory-upgrade-${createIdentifierSuffix()}`, role: "system", text: memoryNoticeForPerson(text, "/trust") }), hasFlag(options.args, "--memory-store")); if (!shouldRunDirectoryTrustCeremony({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env })) await upgradeLiveMemory(); } /* undecided: the card asks first, and its answer runs this */ const rawMemory: MemoryStore = withKnownCredentialMemoryWrites(
           options.io.memory === undefined
             ? createChatMemoryStore(resolveMemoryStorePath(options.args, options.workspaceRoot, options.io.env ?? process.env), options.io.env ?? process.env, false, hasFlag(options.args, "--memory-store"))
             : withChatMemoryWritePolicy(options.io.memory),

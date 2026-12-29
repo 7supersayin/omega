@@ -25,6 +25,8 @@ export interface StartSafetyInput {
   readonly place?: "home" | "other" | "left" | undefined;
   /** Instruction files that wait for the person's trust, in discovery order, and what lets them in. */
   readonly withheldFiles?: readonly string[];
+  /** The one line about all that the folder brings (`heldFromFolderLine`), in place of the sentence about the files. */
+  readonly held?: string | undefined;
   readonly trustFix: string;
   /** The person chose this level in their last chat here, and nothing else asks for it. */
   readonly asLastTime?: boolean;
@@ -46,12 +48,12 @@ export function startSafetyLine(input: StartSafetyInput, who: "Omega" | "It" = "
       : !isUnasked ? `${who} ${sentence}`
       : who === "It" || input.place === "left" ? `${who} asks before it does more than read here.` : `${PLACE_IN_WORDS[input.place!]}: Omega asks before it does more than read.`,
     // Below, the sentence about the files says it.
-    ...(!input.trusted && withheld.length === 0 && (isUnasked || input.mode === "auto-edit") && !line.includes(CHAT_SHELL_UNCONFINED_CLAUSE) ? [`${input.trustFix} changes that.`] : []),
+    ...(!input.trusted && withheld.length === 0 && input.held === undefined && (isUnasked || input.mode === "auto-edit") && !line.includes(CHAT_SHELL_UNCONFINED_CLAUSE) ? [`${input.trustFix} changes that.`] : []),
     ...(input.mode !== "plan" && leavesFolder.some((clause) => line.includes(clause))
       ? ["Commands can also change files outside this folder."]
       : []),
     ...(input.wasFullAccess === true ? ["“Rarely asks” held for your last chat only."] : []),
-    ...withheldSentence(withheld, input.trustFix),
+    ...(input.held !== undefined ? [input.held] : withheldSentence(withheld, input.trustFix)),
   ];
   return sentences.join(" ");
 }
