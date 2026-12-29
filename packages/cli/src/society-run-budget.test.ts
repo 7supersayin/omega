@@ -30,7 +30,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -746,3 +746,25 @@ describe("SOC-S2-spend-d-b: the value rule, as the exit-codes reference and the 
     }
   });
 });
+
+it("a server that the person added: --cost-budget-usd counts at their own price for a model of a listed name, with --max-output-tokens too", async () => {
+  const standIn = await openRouterStandIn();
+  const home = await mkdtemp(path.join(root, "added-"));
+  vi.stubEnv("OMEGA_HOME", home);
+  vi.stubEnv("ACME_KEY", "test-key");
+  try {
+    await writeFile(path.join(home, "models.json"), JSON.stringify({
+      version: 1,
+      providers: { acme: { baseUrl: `http://127.0.0.1:${standIn.port}/v1`, auth: { env: "ACME_KEY" } } },
+      models: [{ id: "gpt-4o", provider: "acme", pricing: { input: 100, output: 100 } }]
+    }));
+    for (const cap of [[], ["--max-output-tokens", "2000"]]) {
+      // One call of 1,000 and 500 tokens is $0.15 at the person's price, and less than a cent at the list price of OpenAI's gpt-4o.
+      const result = await run(["--goal", GOAL, "--route", "tree", "--model", "acme:gpt-4o", "--cost-budget-usd", "0.10", ...cap, "--json"], {}, { OMEGA_HOME: home, ACME_KEY: "test-key" });
+      expect((JSON.parse(result.out) as RunReport).terminatedBy, cap.join(" ")).toBe("stopped at the cost budget: $0.15 of $0.10 used (--cost-budget-usd)");
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await standIn.close();
+  }
+}, 60_000);

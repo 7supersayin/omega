@@ -33,7 +33,7 @@ describe("OpenAI defaults", () => {
   it("has no retiring OpenAI model as a built-in endpoint default", () => {
     const retiring = new Set(["gpt-4o", "gpt-4o-mini", "openai/gpt-4o-mini"]);
     expect(
-      BUILTIN_ENDPOINTS.filter((endpoint) => retiring.has(endpoint.defaultModel)).map(
+      BUILTIN_ENDPOINTS.filter((endpoint) => retiring.has(endpoint.defaultModel ?? "")).map(
         (endpoint) => endpoint.id,
       ),
     ).toEqual([]);

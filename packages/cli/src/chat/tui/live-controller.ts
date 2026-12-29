@@ -95,7 +95,7 @@ import { createIdentifierSuffix } from "../../identifiers.js";
 import { isHostedBackendUnavailableToken, renderUnknownSlashCommand } from "../command-palette.js";
 import type { RewindCheckpointStore, RewindRestoreResult } from "../rewind-checkpoints.js";
 import type { ChatSessionCost, ChatTurnRequests, TurnUsageTokens } from "../turn-cost.js"; import { costFactsForQuestion } from "../cost-question.js";
-import { endEdits, endStandingYes, standingYeses } from "../take-back-yes.js"; import { CHAT_NO_LIST_PRICE_REASON, SPEECH_CHILD, addModelCallsCost, addUnsettledTurn, chatCacheStatus, chatModelPrice, countTurnRequest, modelCallChild, priceChatTurn, recordChatCacheUsage, type ModelCallsCost } from "../turn-cost.js";
+import { endEdits, endStandingYes, standingYeses } from "../take-back-yes.js"; import { CHAT_NO_LIST_PRICE_REASON, SPEECH_CHILD, addModelCallsCost, addUnsettledTurn, chatCacheStatus, chatPreviewPrice, countTurnRequest, modelCallChild, priceChatTurn, recordChatCacheUsage, type ModelCallsCost } from "../turn-cost.js";
 import { previewInputCost as estimateInputPreview } from "../input-cost-preview.js";
 import { createChatSessionSpend, formatSocietyBudgetStops, mergeTurnUsage, type ChatSessionSpend } from "../turn-cost.js";
 import { ModelCallAccount, type ModelCallRecord } from "../model-call-account.js";
@@ -4077,7 +4077,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // route (submit) and bound to that turn's epoch, so it dies with the turn: an interrupt, a newer turn
   // or an idle slash command (no model turn active) all read `false`. See turnAsksForOrchestration.
   let turnOrchestrationConsent = { epoch: -1, requested: false, text: "" };
-  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: liveProvider?.route }), limitUsd: () => tuiHardBudget?.budgetUsd }); void import("../team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(options.io.env ?? process.env)).catch(() => {});
+  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: liveProvider?.route, endpoint: overlayVendor() }), limitUsd: () => tuiHardBudget?.budgetUsd }); void import("../team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(options.io.env ?? process.env)).catch(() => {});
   const orchestrationRequestedThisTurn = (request: ToolApprovalRequest): boolean =>
     modelTurnActive && turnOrchestrationConsent.epoch === turnEpoch && turnAsksForOrchestration(turnOrchestrationConsent, request, taskTreeReceipts, taskTreesStartedHere);
   const history: Message[] = [];
@@ -6926,7 +6926,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // MA-N6-b: priced by how the route is billed (a subscription login unpriced, `--backend gateway` at the cost
           // the gateway reported), and an unpriced turn is counted with the reason it has none, so `/cost` prints
           // "(N turns unpriced)" beside the dollars and its record carries `unpricedTurns` and `reason`.
-          const turnCost: ModelCallsCost | undefined = cost ?? priceChatTurn({ providerId: activeProviderId, usage, model, route: liveProvider?.route });
+          const turnCost: ModelCallsCost | undefined = cost ?? priceChatTurn({ providerId: activeProviderId, usage, model, route: liveProvider?.route, endpoint: overlayVendor() });
           if (turnCost !== undefined) addModelCallsCost(sessionCost, turnCost);
           recordChatCacheUsage(sessionCost, usage, {
             model,
@@ -7198,7 +7198,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           //
           // GATE-CMP-018 residual — the pricing lives in ONE place (`chat/turn-cost.ts`); F-L03-04 made it read the
           // provider id (a regional Vertex AI rate) and its declared route (that vendor's own price, never another's).
-          const turnCost: ModelCallsCost | undefined = cost ?? priceChatTurn({ providerId: activeProviderId, usage: runUsage, model, route: liveProvider?.route });
+          const turnCost: ModelCallsCost | undefined = cost ?? priceChatTurn({ providerId: activeProviderId, usage: runUsage, model, route: liveProvider?.route, endpoint: overlayVendor() });
           const turnCostUsd = turnCost?.usd !== undefined || sidePrice.usd !== undefined ? (turnCost?.usd ?? 0) + (sidePrice.usd ?? 0) : undefined;
           const unpricedReason = turnCost?.unpricedReason ?? sidePrice.unpricedReason;
           const turnTokens = usageTokenCount(usage);
@@ -7655,7 +7655,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           livingMemory: liveLivingMemory,
           mentionSandbox: toolRuntime.mentionSandbox, ownLines: { sandbox: wrapGovernedSandbox(toolRuntime.mentionSandbox, "operator-terminal"), timeoutMs: UNTIL_IT_ENDS_MS, onStart: rowsChanged, endsOf: async (printed, line) => { const ends = await ownOutputEnds(printed, line); return ends?.outputPath === undefined ? ends : { ...ends, gap: `${moreOfIt(ends.lines, ends.chars)} · all of it is in ${ends.outputPath}` }; } },
           previewInputCost: async (input) => {
-            const price = chatModelPrice(activeProviderId, liveProvider?.route?.providerId);
+            const price = chatPreviewPrice({ providerId: activeProviderId, model, route: liveProvider?.route, endpoint: overlayVendor() });
             return estimateInputPreview(input, toolRuntime.mentionSandbox, price, price === undefined ? "price unknown for this model" : undefined, options.headless === true ? {} : { forPerson: true });
           },
           memory, operatorState, getEffortRoute: liveEffortRoute,
@@ -15517,8 +15517,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
 
     async previewInputCost(input: string) {
       if (mentionSandbox === undefined) return undefined;
-      const routeVendor = liveProvider?.route?.providerId;
-      const price = chatModelPrice(activeProviderId, routeVendor);
+      const price = chatPreviewPrice({ providerId: activeProviderId, model, route: liveProvider?.route, endpoint: overlayVendor() });
       return estimateInputPreview(input, mentionSandbox, price, price === undefined ? "price unknown for this model" : undefined, options.headless === true ? {} : { forPerson: true });
     },
 

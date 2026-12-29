@@ -195,7 +195,7 @@ import {
   type OmegaTuiSelfAwarenessMcpServer
 } from "./chat/tui-self-awareness.js";
 import { memberSafeTools } from "./society/tool-member-runner.js";
-import { addUnsettledTurn, chatModelPrice, countTurnRequest, createChatSessionSpend, estimateChatTurnCostUsd, modelCallChild, priceChatTurn, type ChatSessionCost, type ChatTurnRequests } from "./chat/turn-cost.js"; import { costFactsForQuestion } from "./chat/cost-question.js";
+import { addUnsettledTurn, chatPreviewPrice, countTurnRequest, createChatSessionSpend, estimateChatTurnCostUsd, modelCallChild, priceChatTurn, type ChatSessionCost, type ChatTurnRequests } from "./chat/turn-cost.js"; import { costFactsForQuestion } from "./chat/cost-question.js";
 import { previewInputCost as estimateInputPreview } from "./chat/input-cost-preview.js";
 import { createAtifTrajectoryRecorder, resolveAtifPath, resolveLaunchReasoningEffort, resolvePositiveIntLaunchOption, type AtifTrajectoryRecorder } from "./chat/atif-trajectory.js"; import { createChatOutputLimit, fitOutputLimit } from "./chat/left-out-output-limit.js";
 import { createRequire } from "node:module";
@@ -1112,7 +1112,7 @@ async function runChatCommand(
   let activeElasticSessionId: string | undefined;
   let elasticVerifyNode: ReturnType<typeof createExecutionVerifier> | undefined;
   const memberToolBridge = createChatCommandMemberToolBridge(); memberToolBridge.delegateSociety.attachMoneyLimit(() => hardBudget.budgetUsd !== undefined); memberToolBridge.delegateSociety.attachModelPlace(() => isPatientLocalProvider(lineInnerProvider));
-  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: activeProvider.route }), limitUsd: () => hardBudget.budgetUsd }); swarm.hasMoneyLimit = () => memberToolBridge.delegateSociety.hasMoneyLimit(); swarm.isOnThisComputer = () => memberToolBridge.delegateSociety.isOnThisComputer(); void import("./chat/team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(io.env ?? process.env)).catch(() => {});
+  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: activeProvider.route, endpoint: endpointInUse() }), limitUsd: () => hardBudget.budgetUsd }); swarm.hasMoneyLimit = () => memberToolBridge.delegateSociety.hasMoneyLimit(); swarm.isOnThisComputer = () => memberToolBridge.delegateSociety.isOnThisComputer(); void import("./chat/team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(io.env ?? process.env)).catch(() => {});
   memberToolBridge.delegateSociety.attachSocietyStreamSink((event) => swarm.event(event));
   memberToolBridge.delegateSociety.attachTeamWatchSink((event) => swarm.watch(event));
   const laneReports = new LaneReports((event) => swarm.watch(event), () => tasksBehind()); let tasksBehind = (): Parameters<typeof LaneReports.prototype.began>[0][] => [];
@@ -2269,7 +2269,7 @@ async function runChatCommand(
     livingMemory: livingMemoryCoordinator,
     mentionSandbox,
     previewInputCost: (input) => {
-      const price = chatModelPrice(activeProviderId, activeProvider.route?.providerId);
+      const price = chatPreviewPrice({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() });
       return estimateInputPreview(input, mentionSandbox, price, price === undefined ? "price unknown for this model" : undefined, personTypesLines(io) && !json ? { forPerson: true } : {});
     },
     memory, placeOfModel: wordsOfChats.goesTo,

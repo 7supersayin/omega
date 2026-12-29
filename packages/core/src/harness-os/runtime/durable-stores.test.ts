@@ -512,6 +512,27 @@ describe("postgres stores: the SQL they render", () => {
     ]);
   });
 
+  it("a decision with half of an emoji or a NUL is stored, and its hash chain still verifies", () => {
+    const rows: string[] = [];
+    const client: PromotionLedgerPostgresQueryClient = {
+      query(sql, params) {
+        if (/^\s*SELECT/iu.test(sql)) return rows.map((payload_json) => ({ payload_json }));
+        const payload = params?.at(-1);
+        if (typeof payload === "string") {
+          // What jsonb refuses.
+          if (/(?<!\\)(?:\\\\)*\\(?:ud[89a-f]|u0000)/u.test(payload)) throw new Error("invalid input syntax for type json");
+          rows.push(payload);
+        }
+        return [];
+      }
+    };
+    const open = () => createPromotionLedger(iso, { entryStore: createPromotionLedgerPostgresStore({ client }) });
+    open().record(refusal(1, "cut \ud83d, NUL \u0000, spelled \\ud83d"));
+    open().record(refusal(2));
+    expect(open().list()[0]!.decision.reason).toBe("cut \ufffd, NUL \ufffd, spelled \\ud83d");
+    expect(open().verifyChain()).toMatchObject({ valid: true, checkedEntries: 2 });
+  });
+
   it("a legacy (unchained) stored entry loads as-is while a half-chained one is refused", () => {
     const decision = refusal(1);
     const legacy = { decision, recordedAt: "2026-01-01T00:00:00.000Z" };

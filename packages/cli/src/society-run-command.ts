@@ -37,6 +37,7 @@ import {
   societyRunBudgetFromFlags,
   societyRunBudgetStopText,
   societyRunModelReportsNoUsage,
+  societyRunEndpoint,
   societyRunModelUnpricedReason,
   type SocietyRunBudget,
   type SocietyRunBudgetInFlight
@@ -300,7 +301,7 @@ export async function runSocietyRunSubcommand(args: readonly string[], io: Socie
     ...(tokenBudget !== undefined ? { tokenBudget } : {}),
     ...(costBudgetUsd !== undefined ? { costBudgetUsd } : {}),
   });
-  const budget = budgetLimits !== undefined ? createSocietyRunBudget(budgetLimits, modelId) : undefined;
+  const budget = budgetLimits !== undefined ? createSocietyRunBudget(budgetLimits, modelId, societyRunEndpoint(model.provider)) : undefined;
   const capped = cap.tokens !== undefined ? (await import("./chat/previous-default-model.js")).wrapEachDefault(model.provider, (each) => withMaxOutputTokens(each, cap.tokens!)) : model.provider;
   const provider = budget?.wrap(capped) ?? capped;
 
