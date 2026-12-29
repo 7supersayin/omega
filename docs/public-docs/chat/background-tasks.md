@@ -446,7 +446,7 @@ Teams recall prior verified solutions and save newly verified ones. Runnable cod
 
 ### Agents that write files
 
-In `delegate_to_society`, a part that names `files` writes them. Where two or more write in a git repository, each has a git worktree of its own, runs commands there and sends messages to the others. Elsewhere they share one copy of the folder, no file belongs to two parts, and they run no commands. Where edits ask when the agents are done, one question names every file before your folder changes. In plan mode nothing comes in.
+In `delegate_to_society`, a part that names `files` writes them. Where two or more write in a git repository, each has a git worktree of its own and sends messages to the others. It runs commands there where [the kernel keeps them inside](sandbox-and-safety-trust.md). Elsewhere they share one copy of the folder, no file belongs to two parts, and they run no commands. Where edits ask when the agents are done, one question names every file before your folder changes. In plan mode nothing comes in.
 
 In the full-screen chat such a team works beside the chat, as a team that only reads does. You go on writing, ask how it is going, or start another team; its results come in a later turn.
 
