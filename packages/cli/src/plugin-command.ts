@@ -12,6 +12,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { installedPluginRows } from "./installed-plugin-rows.js";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -341,13 +342,14 @@ async function listPlugins(args: readonly string[], io: PluginCommandIo, out: (t
   }
   const env = io.env ?? process.env;
   let problem: string | undefined; const registry = readPluginRegistry(env, (reason) => { problem ??= reason; });
+  const sharedRows = installedPluginRows(env, { plugins: registry.plugins, ...(io.integrityOf !== undefined ? { integrityOf: io.integrityOf } : {}) });
   const rows = await Promise.all(registry.plugins.map(async (plugin) => ({
     id: plugin.id,
     version: plugin.version,
     name: plugin.manifest.name,
     root: plugin.root,
     enabled: plugin.enabled,
-    availability: availabilityOf(plugin, io),
+    availability: sharedRows.find((row) => row.id === plugin.id)?.availability ?? availabilityOf(plugin, io),
     servers: contributedServerNames(plugin),
     commands: contributedCommandNames(plugin),
     unsupportedContributions: plugin.manifest.unsupportedContributions,

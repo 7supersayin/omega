@@ -48,7 +48,7 @@
       "packages/core/src/runtime.ts:6049-6054": [{ "text": "// dispatched or final, or that carries the remote-MCP mark (`errorForbidsModelResend`); that failure is rethrown as it is. An undispatched generic failure allows a repeat.", "sha": "473bf81963c5" }],
       "packages/core/src/runtime.ts:7351-7365": [{ "text": "};", "sha": "9a35d4298d0c" }],
       "packages/core/src/runtime.ts:7352": [{ "text": "if (", "sha": "933ffa4c2bb3" }],
-      "packages/core/src/runtime.ts:7467-7476": [{ "text": "role: \"tool\", name: call.name, toolCallId: call.id, content: JSON.stringify({ ok: !deferral, note: text }),", "sha": "7a94f222a07c" }],
+      "packages/core/src/runtime.ts:7467-7476": [{ "text": "role: \"tool\", name: call.name, toolCallId: call.id, content: JSON.stringify({ ok: !deferral, note: text }),", "sha": "9e9c69a96b67" }],
       "packages/core/src/runtime.ts:7595-7596": [{ "text": "};", "sha": "bf8ffe7dc5f9" }],
       "packages/core/src/runtime.ts:8374": [{ "text": "await journalResponse.store.save({ ...claim, status: \"succeeded\", result: content });", "sha": "b9aa0c03d00a" }],
       "packages/core/src/runtime.ts:8609-8669": [{ "text": "await settleAbortedPreExecutionStart(error);", "sha": "f592778cddb2" }],

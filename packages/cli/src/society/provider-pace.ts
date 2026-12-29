@@ -28,6 +28,9 @@ import { MOST_AT_ONCE } from "./how-many-at-once.js";
 import { standingStill } from "./person-wait.js";
 import { afterTheFirstCall } from "./team-first-call.js";
 
+/** So many ask at first. More follow with every round that the provider answers. */
+const DEFAULT_PACE_WIDTH = 32;
+
 /** The wait after a refusal that names none, and the longest one: it doubles while nobody is answered. */
 const FIRST_REST_MS = 1_000;
 const LONGEST_REST_MS = 20_000;
@@ -119,8 +122,8 @@ interface PaceWidth {
 }
 
 export function createProviderPace({
-  first = MOST_AT_ONCE,
-  most = MOST_AT_ONCE,
+  first = DEFAULT_PACE_WIDTH,
+  most = DEFAULT_PACE_WIDTH,
   ratePerMinute,
 }: PaceWidth = {}): ProviderPace {
   const now = Date.now;
@@ -638,7 +641,11 @@ export function withChatProviderPace(
     provider,
     inside,
     tell,
-    createProviderPace(configured ? { ratePerMinute } : {}),
+    createProviderPace({
+      first: DEFAULT_PACE_WIDTH,
+      most: MOST_AT_ONCE,
+      ...(configured ? { ratePerMinute } : {}),
+    }),
     retries,
   );
 }

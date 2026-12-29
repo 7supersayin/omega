@@ -22,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkDefaultModels, releaseRefusals } from "../../release/default-models.mjs";
 import { checkNewerDefaults } from "../../release/newer-default-models.mjs";
 import { planRelease } from "../../version-policy/release-plan.mjs";
 import { loadPublishPolicy, parseFlags } from "./lib.mjs";
@@ -141,6 +142,13 @@ function gitLines(cwd, args) {
   }
 }
 
+/** The UTC day of the commit named by a dispatched release tag. */
+function taggedDay(cwd, version) {
+  const commit = SEMVER.test(version) ? tagCommitIn(cwd)(`v${version}`) : null;
+  const [seconds] = commit === null ? [] : gitLines(cwd, ["log", "-1", "--format=%ct", commit]);
+  return seconds === undefined ? undefined : new Date(Number(seconds) * 1000).toISOString().slice(0, 10);
+}
+
 function writeOutputs(entries) {
   if (!process.env.GITHUB_OUTPUT) return;
   const body = Object.entries(entries).map(([k, v]) => `${k}=${v}\n`).join("");
@@ -222,6 +230,12 @@ function main() {
   }
 
   const reasons = refusals({ version, registries, env: process.env, policy, tagCommit: tagCommitIn(process.cwd()), notesLinks, planProblems });
+  const todayFindings = checkDefaultModels(process.cwd());
+  const releaseFindings = checkDefaultModels(process.cwd(), isPush ? undefined : taggedDay(process.cwd(), version));
+  reasons.push(...releaseRefusals(releaseFindings));
+  if (!isPush && releaseRefusals(releaseFindings).length === 0) {
+    for (const text of releaseRefusals(todayFindings)) console.log(`::warning::${text}`);
+  }
   if (reasons.length > 0) {
     for (const reason of reasons) console.error(`publish guard: refused: ${reason}`);
     process.exit(1);

@@ -959,9 +959,10 @@ describe.skipIf(process.platform === "win32")(
       set("model-waits", "");
       const before = modelRequests;
       expect(await followUp(runtime, "bg-1")).toMatchObject({ ok: true, mode: "continued" });
-      // The attempt that failed is at work again too. Each sends one request for its command and one after it.
+      // The attempt that failed is at work again too. The follow-up sends one request for its command and one after it. The
+      // resumed attempt still knows that its command ran, so it sends one.
       expect(await runtime.resumeBackgroundTask("bg-4", false)).not.toContain("Not resumed");
-      await vi.waitFor(() => expect(modelRequests).toBe(before + 4), { timeout: 10_000 });
+      await vi.waitFor(() => expect(modelRequests).toBe(before + 3), { timeout: 10_000 });
       const receipt = JSON.parse(await runtime.cancelBackgroundTask("bg-1", true)).cancelTask;
       expect(receipt).toMatchObject({
         abortedInFlight: true,
@@ -970,7 +971,7 @@ describe.skipIf(process.platform === "win32")(
       });
       rmSync(path.join(bin, "model-waits"));
       await settle(runtime);
-      expect(modelRequests).toBe(before + 4);
+      expect(modelRequests).toBe(before + 3);
       expect(resumed).toMatchObject({ status: "cancelled" });
       expect(resumed.worktree).toBeUndefined();
       expect(group).toMatchObject({ status: "cancelled", error: "cancelled by operator" });

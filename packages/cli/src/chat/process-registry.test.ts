@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { backgroundTaskAttention, type ChatBackgroundTask } from "./background-tasks.js";
 import {
   aggregateProcesses,
   mcpLifecycleStatus,
@@ -237,6 +238,38 @@ describe("aggregateProcesses (normalize a mixed snapshot)", () => {
       ]
     };
     expect(aggregateProcesses(snap).map((p) => p.id)).toEqual(["a", "z"]); // id tiebreak
+  });
+});
+
+describe("a background lane that waits, or is silent", () => {
+  const row = (over: Partial<ChatBackgroundTask>, state: string) => {
+    const lane: ChatBackgroundTask = {
+      id: "bg-1", target: "workflow", task: "/ask", status: state as ChatBackgroundTask["status"], startedAt: "2026-11-26T00:00:00.000Z",
+      carriedTurns: 0, promise: Promise.resolve(), ...over,
+    };
+    return aggregateProcesses({ backgroundTasks: [{ id: lane.id, label: lane.task, state, detail: lane.target, attention: backgroundTaskAttention(lane) }] })[0]!;
+  };
+  const workflowRun = {
+    protocol: "omega-chat-background-workflow-run/v1" as const, command: "/ask", workflowId: "ask", workflowPath: "/w", scope: "user" as const,
+    storePath: "/s", runId: "run-1", phase: "waiting" as const, resumeKeys: ["answer"],
+  };
+
+  it("is at work and needs your reply, whatever word it was saved with", () => {
+    for (const state of ["running", "stale", "done"]) {
+      expect.soft(row({ workflowRun }, state), state).toMatchObject({ status: "running", detail: "workflow · needs your reply" });
+    }
+    expect(row({ workflowRun }, "cancelled").status).toBe("failed");
+  });
+
+  it("says why it ended", () => {
+    expect(row({ endReason: "timed_out" }, "failed").detail).toBe("workflow · timed out");
+    expect(row({ endReason: "not_started" }, "failed").detail).toBe("workflow · failed before it began");
+    expect(row({}, "failed").detail).toBe("workflow");
+    expect(row({}, "stale").detail).toBe("workflow · resumable — /resume-task bg-1");
+  });
+
+  it("says that nothing was heard of it", () => {
+    expect(row({ silence: () => ({ is: "no word", ms: 90_000 }) }, "running").detail).toBe("workflow · stalled: no word from the model for 1m 30s");
   });
 });
 

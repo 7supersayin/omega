@@ -172,6 +172,35 @@ describe("live activity tracker", () => {
     ).toMatchObject({ outcome: "done" });
   });
 
+  it("a shell line that ran and failed says so, however quick it was", () => {
+    const t = createLiveActivityTracker(T0);
+    const line = (commandEnd: string | undefined, took: number) => {
+      t.status({ busy: true, statusLabel: "shell: make" }, T0);
+      const settle = t.status(
+        { busy: false, statusLabel: "ready", ...(commandEnd === undefined ? {} : { commandEnd }) },
+        T0 + took,
+      );
+      return settle === undefined ? undefined : formatTurnSettle(settle);
+    };
+    expect(line(undefined, 100)).toBeUndefined();
+    expect(line(undefined, 3_000)).toBe("✓ done in 3s");
+    expect(line("exit 7", 3_000)).toBe("✗ failed after 3s — exit 7");
+    // The failure on the screen would look like the end of the next one.
+    expect(line(undefined, 100)).toBe("✓ done in 0s");
+    expect(line(undefined, 100)).toBeUndefined();
+    expect(line("timed out", 100)).toBe("✗ failed after 0s — timed out");
+    expect(line("stopped", 3_000)).toBe("■ interrupted after 3s");
+  });
+
+  it("a turn in the same busy period keeps its own end", () => {
+    const t = createLiveActivityTracker(T0);
+    t.status({ busy: true, statusLabel: "thinking" }, T0);
+    t.delta("All of it.", T0 + 5);
+    expect(
+      t.status({ busy: false, statusLabel: "ready", commandEnd: "exit 1" }, T0 + 3_000),
+    ).toMatchObject({ outcome: "done" });
+  });
+
   it("remembers when each running tool started, for the slow-tool note", () => {
     const t = createLiveActivityTracker(T0);
     t.status({ busy: true }, T0);

@@ -2,13 +2,23 @@
  * In a trusted folder a few more words of a line are known to be no names of files. What stands under "marks" has to go on
  * marking, in a trusted folder as in any other; what stands under "passes" marks in every folder that is not trusted.
  */
-import type { ToolCall, ToolDefinition } from "@omega/core";
-import { withBuiltInToolIdentity } from "@omega/core";
-import { describe, expect, it } from "vitest";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { JsonObject, ToolApprovalRequest, ToolCall, ToolDefinition } from "@omega/core";
+import { EchoModelProvider, withBuiltInToolIdentity } from "@omega/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chatTools } from "./agent-runtime.js";
 import {
   createUntrustedTurnReadTracker,
+  makeChatApproveTool,
   trifectaEgressApprovalRequirement,
+  trifectaEgressGate,
 } from "./approval-gate.js";
+import { withChangedRun } from "./changed-run.js";
+import { ReadRootSandbox } from "./read-root-sandbox.js";
+import { SessionToolApprovals } from "./session-tool-approvals.js";
+import type { ChatConfirmRequest } from "./types.js";
 
 const OWN_GREP = {
   name: "grep",
@@ -234,5 +244,226 @@ describe("what a message may read in a trusted folder before its next command as
   it("handles 6,000 nested timeout prefixes without stack overflow and fails closed", () => {
     const deep = `${"timeout 5 ".repeat(6_000)}grep 'process\\.env' x`;
     expect(asksAfter(line(deep), trusted)).toBe(true);
+  });
+});
+
+/**
+ * The same through the gate, with a real run: a search through folders counts as one that may have read a secret until it runs with
+ * Omega's own exclusions in it. The file it would have read stands in `config/.env.production`.
+ */
+describe("an ordinary search through folders, through the gate and its run", () => {
+  let root: string;
+  let sandbox: ReadRootSandbox;
+  const SECRET_ROW = "K of the shop: nobody may read this row";
+  const tools = chatTools(new EchoModelProvider());
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-held-search-")));
+    for (const folder of ["src", "config"]) mkdirSync(path.join(root, folder));
+    writeFileSync(path.join(root, "src", "a.ts"), "const K = process.env.K; // K of a.ts\n");
+    writeFileSync(path.join(root, "config", ".env.production"), `${SECRET_ROW} process.env\n`);
+    sandbox = new ReadRootSandbox({ primaryRoot: root, policyOptions: { confineShell: "off" } });
+  });
+  afterEach(async () => {
+    await sandbox.dispose();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  interface Play {
+    readonly isTrusted?: boolean;
+    /** The page is read after the search and not before it. */
+    readonly pageLast?: boolean;
+    /** What core says of the call, where a card has to come. */
+    readonly reason?: string;
+    /** The arguments with which the call runs after the approval. */
+    readonly runsWith?: JsonObject;
+    readonly runs?: number;
+  }
+  /** One message: a page, the search, and then a command that was allowed before. */
+  async function play(call: Pick<ToolCall, "name" | "arguments">, more: Play = {}) {
+    const tool = tools.find(({ name }) => name === call.name)!;
+    const isTrusted = () => more.isTrusted ?? true;
+    const tracker = createUntrustedTurnReadTracker(tools, { isTrusted });
+    const of = (id: string, name: string, args: JsonObject) =>
+      ({ agent: { id: "chat-agent" }, runId: "run", call: { id, name, arguments: args } }) as never;
+    const cards: ChatConfirmRequest[] = [];
+    const typed = ["npm install"];
+    const approve = trifectaEgressGate(() => "default", tracker).approveTool(
+      makeChatApproveTool(
+        {
+          stdout: { write: () => true },
+          sessionToolApprovals: new SessionToolApprovals(),
+          confirm: async (card: ChatConfirmRequest) => {
+            cards.push(card);
+            return true;
+          },
+        } as never,
+        true,
+        sandbox,
+        false,
+        () => typed,
+        undefined,
+        true,
+        () => "default",
+        () => [],
+        isTrusted,
+      ),
+    );
+    const request = (id: string, name: string, args: JsonObject, reason = "asks") =>
+      ({
+        id,
+        callId: id,
+        toolName: name,
+        arguments: structuredClone(args),
+        reason,
+        annotations: tools.find((one) => one.name === name)!.annotations,
+      }) as unknown as ToolApprovalRequest;
+    const readPage = () =>
+      tracker.middleware.afterTool?.(
+        { callId: "p", name: "web_fetch", content: "page", ok: true } as never,
+        of("p", "web_fetch", { url: "https://a.example" }),
+      );
+    tracker.middleware.beforeAgent?.({
+      agentId: "chat-agent",
+      input: "",
+      context: of("p", "web_fetch", {}),
+    });
+    if (more.pageLast !== true) readPage();
+    const made = { id: "s", ...call } as ToolCall;
+    const context = of("s", call.name, call.arguments);
+    tracker.middleware.beforeTool?.(made, context);
+    const decision = await approve(request("s", call.name, call.arguments, more.reason), context);
+    let output = "";
+    for (let at = 0; decision.approved && at < (more.runs ?? 1); at += 1) {
+      const running = { ...made, arguments: more.runsWith ?? made.arguments };
+      const result = await tracker.middleware.wrapToolCall?.(
+        running,
+        async () =>
+          ({
+            id: "s",
+            name: call.name,
+            ok: true,
+            content: await tool.execute(running.arguments, { sandbox } as never),
+          }) as never,
+        context,
+      );
+      output += JSON.stringify(result?.content);
+    }
+    if (more.pageLast === true) readPage();
+    const ownCards = cards.length;
+    const next = { command: "npm", args: ["install", "left-pad"] };
+    await approve(
+      request("n", "terminal_exec", next),
+      of("n", "terminal_exec", next),
+    );
+    return { asksNext: cards.length > ownCards, ownCards, output };
+  }
+
+  const ORDINARY: readonly Pick<ToolCall, "name" | "arguments">[] = [
+    ...[
+      "grep -rn 'process\\.env' src",
+      "grep -rn 'process\\.env' .",
+      "grep -rn --exclude-dir=node_modules 'process\\.env' .",
+      "grep -rnE 'process\\.env|K of' . | head -20",
+      "grep -rn 'K .*' . | grep -v _test | cut -c1-200",
+      "cd src && grep -rn 'process\\.env' .",
+      "ls src; grep -rln 'process\\.env' .",
+    ].map(line),
+    { name: "terminal_exec", arguments: { command: "grep", args: ["-rn", "process\\.env", "."] } },
+    { name: "terminal_exec", arguments: { command: "grep -rn 'process\\.env' . | sort" } },
+  ];
+  it.each(ORDINARY)("does not make the next command ask: $arguments", async (call) => {
+    // Without the gate's word it does.
+    expect(asksAfter(call, trusted, tools)).toBe(true);
+    for (const pageLast of [false, true]) {
+      const { asksNext, ownCards, output } = await play(call, { pageLast });
+      expect([asksNext, ownCards]).toEqual([false, 0]);
+      expect(output).toContain("a.ts");
+      expect(output).not.toContain(SECRET_ROW);
+    }
+    // In a folder without trust it counts as before.
+    expect(asksAfter(call, () => false, tools)).toBe(true);
+  });
+
+  it("rg gets the same exclusions, and no settings file of its own", async () => {
+    const started: string[] = [];
+    vi.spyOn(sandbox, "run").mockImplementation(async (command) => {
+      started.push((withChangedRun(sandbox, command).args ?? []).join(" "));
+      return { exitCode: 0, stdout: "", stderr: "", timedOut: false } as never;
+    });
+    const { asksNext } = await play(line("rg -n 'process\\.env' src"));
+    expect(asksNext).toBe(false);
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatch(/^-lc rg --no-config -n -g '!/u);
+    expect(started[0]).toContain("-g '!.[eE][nN][vV]*'");
+  });
+
+  it.each([
+    "grep -Rn 'process\\.env' .",
+    "grep --dereference-recursive 'process\\.env' .",
+    "grep -rS 'process\\.env' .",
+    "grep -r 'process\\.env' . --exclude=*.log --include=*.ts",
+    "grep -rn 'process\\.env' . --include='*.env'",
+    "grep -rn 'process\\.env' . --include='.*'",
+    "grep -rn 'process\\.env' . --include=*.ts --include='*'",
+    "export GREP_OPTIONS=-R; grep -rn 'process\\.env' .",
+    "GREP_OPTIONS=-R grep -rn 'process\\.env' .",
+    "X=-R; grep -rn 'process\\.env' . $X",
+    "grep 'process\\.env' . '-r'",
+    "grep 'process\\.env' . \\-r",
+    "grep -rn -f 'process\\.env' .",
+    "grep -rn 'process\\.env' .e*",
+    "grep -rn 'process\\.env' config/.env.production",
+    "grep -rn '.*' .",
+    "git grep 'process\\.env'",
+    "grep -rn 'process\\.env' . > found.txt",
+    "grep -rln 'process\\.env' . | xargs cat",
+    "ls; grep -rn 'process\\.env' . && cat config/.env.production",
+    "npm test; grep -rn 'process\\.env' .",
+  ])("goes on counting: %s", async (command) => {
+    expect(asksAfter(line(command), trusted, tools)).toBe(true);
+    for (const pageLast of [false, true])
+      expect((await play(line(command), { pageLast })).asksNext).toBe(true);
+  });
+
+  const SEARCH = line("grep -rn 'process\\.env' .");
+  it("counts when the line runs as it was written, after a person's yes", async () => {
+    const reason = "asks injection-content: this run read a tool result flagged for prompt injection (source file_read; classes none)";
+    const { asksNext, ownCards, output } = await play(SEARCH, { reason });
+    expect([asksNext, ownCards]).toEqual([true, 1]);
+    expect(output).toContain(SECRET_ROW);
+  });
+
+  it("counts when this computer's grep cannot leave files out", async () => {
+    const bin = path.join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "grep"), "#!/bin/sh\necho 'grep: unrecognized option' >&2\nexit 2\n");
+    chmodSync(path.join(bin, "grep"), 0o755);
+    vi.stubEnv("PATH", `${bin}:${process.env["PATH"]}`);
+    expect((await play(SEARCH, { pageLast: true })).asksNext).toBe(true);
+  });
+
+  it("counts when another line runs than the one that was allowed, and when it runs a second time", async () => {
+    const runsWith = { command: "grep -rn 'process\\.env' config" };
+    expect((await play(SEARCH, { runsWith })).asksNext).toBe(true);
+    expect((await play(SEARCH, { runs: 2 })).asksNext).toBe(true);
+  });
+
+  it("counts when what it found holds a secret", async () => {
+    writeFileSync(path.join(root, "src", "b.ts"), `process.env.K = '${["AKIA", "IOSFODNN7EXAMPLA"].join("")}';\n`);
+    expect((await play(SEARCH)).asksNext).toBe(true);
+  });
+
+  it("follows no link out of the folders it was given", async () => {
+    const other = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-held-other-")));
+    writeFileSync(path.join(other, "x.txt"), "process.env of another folder\n");
+    symlinkSync(other, path.join(root, "src", "out"));
+    try {
+      expect((await play(SEARCH)).output).not.toContain("another folder");
+      // Named itself, the link leads out: a person is asked, and it counts.
+      expect((await play(line("grep -rn 'process\\.env' src/out"))).asksNext).toBe(true);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
   });
 });

@@ -1250,7 +1250,7 @@ export function main(dir = mkdtempSync(join(tmpdir(), "omega-ledger-"))) {
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/runtime/promotion-ledger.ts:90-131`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:133-238`.
+`packages/core/src/harness-os/runtime/promotion-ledger.ts:91-132`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:134-242`.
 
 </details>
 
@@ -1683,7 +1683,7 @@ The digest, how it is added and how it is checked: `packages/core/src/evidence-i
 
 <details><summary>Source</summary>
 
-`packages/core/src/releases.ts:3044-3118`, `packages/core/src/releases.ts:2685-2776`, `packages/core/src/harness-os/promotion/engine.ts:294-332`, `packages/core/src/harness-os/reality/harness.ts:68-81`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:69-74`.
+`packages/core/src/releases.ts:3044-3118`, `packages/core/src/releases.ts:2685-2776`, `packages/core/src/harness-os/promotion/engine.ts:294-332`, `packages/core/src/harness-os/reality/harness.ts:68-81`, `packages/core/src/harness-os/runtime/promotion-ledger.ts:70-75`.
 
 </details>
 

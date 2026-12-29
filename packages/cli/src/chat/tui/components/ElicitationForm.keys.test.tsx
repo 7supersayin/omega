@@ -92,6 +92,22 @@ describe("ElicitationForm keys", () => {
     });
   });
 
+  it.each([
+    ["Ctrl-W takes the last word", ["Ann Mary Lee", "\u0017", "Fox"], "Ann Mary Fox"],
+    ["Ctrl-W twice takes two, with the spaces between them", ["Ann Mary  Lee", "\u0017", "\u0017", "Fox"], "Ann Fox"],
+    ["Ctrl-U clears the field", ["Ann Mary", "\u0015", "Lee"], "Lee"],
+  ])("%s", async (_name, writes, left) => {
+    const { on, press } = await open();
+    await press(...writes, "\r");
+    expect(on.submit).toHaveBeenCalledWith(expect.objectContaining({ name: left }));
+  });
+
+  it("Ctrl-U and Ctrl-W work in a number field too, and change no choice", async () => {
+    const { on, press } = await open();
+    await press("Ann", DOWN, " ", "\u0015", "\u0017", DOWN, " ", "\u0015", "\u0017", DOWN, "41", "\u0015", "52", "\u0017", "63", "\r");
+    expect(on.submit).toHaveBeenCalledWith({ name: "Ann", subscribe: true, tone: "formal", age: 63 });
+  });
+
   it("Tab gives a form that is filled in already the keys; an Enter in the same read does not submit it", async () => {
     const filled = parseElicitationSchema({
       serverName: "greeter",

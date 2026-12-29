@@ -1,5 +1,6 @@
 import { parseJsonText, readTextFileSync } from "../json-file.js";
 import path from "node:path";
+import { cutForDisplay } from "../display-cut.js";
 
 export type ChatInputFormat = "text" | "jsonl";
 
@@ -51,10 +52,18 @@ export function parseChatInputFormatFlag(args: readonly string[]): {
   };
 }
 
-export function parseJsonlChatLine(
-  rawLine: string,
-  lineNumber: number,
-): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly error: string } {
+type ParsedJsonlLine =
+  | { readonly ok: true; readonly text: string; readonly speaker?: string }
+  | { readonly ok: false; readonly error: string };
+
+/** What stderr says once when a line has another speaker's role: its text still goes out as what the user says next. */
+export function jsonlSpeakerLine(lineNumber: number, speaker: string): string {
+  const role = JSON.stringify(cutForDisplay(speaker, 40));
+  return `omega chat: input line ${lineNumber} has the role ${role}, and its text was sent as the user's own, as every line is. Write {"role":"user","content":"..."}. To go on from an earlier conversation, use --session or --continue.\n`;
+}
+
+/** Reads one input line. `speaker` is there when the line has a role other than "user". */
+export function parseJsonlChatLine(rawLine: string, lineNumber: number): ParsedJsonlLine {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawLine);
@@ -84,6 +93,8 @@ export function parseJsonlChatLine(
       error: `Invalid JSONL input on line ${lineNumber}: role must be a string when present.`,
     };
   }
+  const speaker =
+    role === undefined || role.trim().toLowerCase() === "user" ? {} : { speaker: role };
   for (const key of ["content", "input", "prompt", "message", "text"] as const) {
     const value = own(parsed, key);
     if (typeof value === "string") {
@@ -93,7 +104,7 @@ export function parseJsonlChatLine(
           error: `Invalid JSONL input on line ${lineNumber}: ${key} must not be empty.`,
         };
       }
-      return { ok: true, text: value };
+      return { ok: true, text: value, ...speaker };
     }
     if (key === "content" && Array.isArray(value)) {
       const parts: string[] = [];
@@ -114,7 +125,7 @@ export function parseJsonlChatLine(
           error: `Invalid JSONL input on line ${lineNumber}: content blocks must not be empty.`,
         };
       }
-      return { ok: true, text: joined };
+      return { ok: true, text: joined, ...speaker };
     }
   }
   return {

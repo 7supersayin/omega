@@ -37,6 +37,7 @@ import {
   societyRunBudgetFromFlags,
   societyRunBudgetStopText,
   societyRunModelReportsNoUsage,
+  societyRunEndpoint,
   societyRunModelUnpricedReason,
   type SocietyRunBudget,
   type SocietyRunBudgetInFlight
@@ -212,9 +213,14 @@ function valueAfter(args: readonly string[], flag: string): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
-function usage(err: Pick<NodeJS.WriteStream, "write">, message: string): number {
-  err.write(`society run: ${maskEchoedSpan(message)}\n`);
-  return 2;
+/** A refusal of the run: its reason on stderr, and with --json one JSON object on `jsonOut` too, so a script never gets an empty stdout. */
+function usageErrors(jsonOut: Pick<NodeJS.WriteStream, "write"> | undefined): (err: Pick<NodeJS.WriteStream, "write">, message: string) => number {
+  return (err, message) => {
+    const error = maskEchoedSpan(message);
+    err.write(`society run: ${error}\n`);
+    jsonOut?.write(`${JSON.stringify({ deliverable: false, error }, null, 2)}\n`);
+    return 2;
+  };
 }
 
 /** The reason a chat runner wrote into a result it could not finish ("_Partial result: <why>._", "I stopped ...: <why>"). */
@@ -240,7 +246,7 @@ function membersOf(tree: SocietyTree): SocietyRunMember[] {
  * `omega society run`, on arguments society-command.ts has already checked against {@link SOCIETY_RUN_FLAGS}.
  */
 export async function runSocietyRunSubcommand(args: readonly string[], io: SocietyRunIo): Promise<number> {
-  const { stdout: out } = io; let { stderr: err } = io;
+  const { stdout: out } = io; let { stderr: err } = io; const json = args.includes("--json"), usage = usageErrors(json ? out : undefined);
   const goalRead = await societyRunGoal(args); if (!goalRead.ok) return usage(err, goalRead.message); const goal = goalRead.goal; // --goal <text>, or --goal-file <path> for a goal too long for one argument
   if (goal === undefined || goal.trim() === "") return usage(err, "--goal <text> (or --goal-file <path>) is required");
   const route = (valueAfter(args, "--route") ?? "fixed") as SocietyRunRoute;
@@ -269,7 +275,7 @@ export async function runSocietyRunSubcommand(args: readonly string[], io: Socie
   if (Number.isNaN(costBudgetUsd)) return usage(err, `--cost-budget-usd needs an amount in US dollars above 0, such as 0.50, not ${JSON.stringify(costArg)}.`);
   const cap = parseMaxOutputTokens(valueAfter(args, "--max-output-tokens"));
   if (!cap.ok) return usage(err, cap.message);
-  const json = args.includes("--json"); const copies = parseSocietyRunMemberCopies(args, route); if (!copies.ok) return usage(err, copies.message); const copiesDirectory = copies.memberCopies !== undefined ? await societyRunCopiesDirectory(path.resolve(io.workspaceRoot ?? process.cwd()), valueAfter(args, "--copies-dir"), io.env) : undefined; if (copiesDirectory?.ok === false) return usage(err, copiesDirectory.message);
+  const copies = parseSocietyRunMemberCopies(args, route); if (!copies.ok) return usage(err, copies.message); const copiesDirectory = copies.memberCopies !== undefined ? await societyRunCopiesDirectory(path.resolve(io.workspaceRoot ?? process.cwd()), valueAfter(args, "--copies-dir"), io.env) : undefined; if (copiesDirectory?.ok === false) return usage(err, copiesDirectory.message);
   const sandboxArg = (valueAfter(args, "--sandbox") ?? "auto") as SocietyRunSandboxMode;
   if (!SOCIETY_RUN_SANDBOX_MODES.includes(sandboxArg)) {
     return usage(err, `--sandbox must be auto, local or docker, not ${JSON.stringify(sandboxArg)}.`);
@@ -295,12 +301,18 @@ export async function runSocietyRunSubcommand(args: readonly string[], io: Socie
   if (tokenBudget !== undefined && societyRunModelReportsNoUsage(model.provider)) {
     return usage(err, `--token-budget needs a model that reports its token usage, and ${JSON.stringify(modelId)} reports none, so the budget could never be measured; drop --token-budget, or use --cost-budget-usd.`);
   }
+  const dockerRefusal = route === "tree" && sandboxArg === "docker" ? await dockerUnavailable(io.env) : undefined;
+  if (dockerRefusal !== undefined) return usage(err, dockerRefusal);
+  const imageRefusal = route === "tree" && explicitDockerImage !== undefined && checksInDocker(sandboxArg, verifierEnvironment(io.env))
+    ? await dockerImageUnavailable(explicitDockerImage, io.env, () => { err.write(`  [society] pulling the Docker image ${maskForDisplay(explicitDockerImage)}\n`); })
+    : undefined;
+  if (imageRefusal !== undefined) return usage(err, imageRefusal);
   // One budget over every call of the run, on every route: the model is wrapped before any route sees it.
   const budgetLimits = societyRunBudgetFromFlags({
     ...(tokenBudget !== undefined ? { tokenBudget } : {}),
     ...(costBudgetUsd !== undefined ? { costBudgetUsd } : {}),
   });
-  const budget = budgetLimits !== undefined ? createSocietyRunBudget(budgetLimits, modelId) : undefined;
+  const budget = budgetLimits !== undefined ? createSocietyRunBudget(budgetLimits, modelId, societyRunEndpoint(model.provider)) : undefined;
   const capped = cap.tokens !== undefined ? (await import("./chat/previous-default-model.js")).wrapEachDefault(model.provider, (each) => withMaxOutputTokens(each, cap.tokens!)) : model.provider;
   const provider = budget?.wrap(capped) ?? capped;
 
@@ -447,25 +459,26 @@ function createTreeVerifierSandbox(
   env: NodeJS.ProcessEnv,
   explicitDockerImage?: string
 ): Sandbox {
-  if (sandboxMode === "docker") {
-    return createDockerVerifierSandbox(scratch, dockerImage, explicitDockerImage);
-  }
-  if (
-    sandboxMode === "auto"
-    && env.OMEGA_SOCIETY_VERIFY_UNCONFINED !== "1"
-    && env.OMEGA_SOCIETY_SANDBOX !== "local"
-    && env.VITEST === undefined
-    && isDockerDaemonReachable()
-  ) {
-    return createDockerVerifierSandbox(scratch, dockerImage, explicitDockerImage);
-  }
-  return new LocalSandbox({ ...policy, unattended: true });
+  return checksInDocker(sandboxMode, env)
+    ? createDockerVerifierSandbox(scratch, dockerImage, explicitDockerImage)
+    : new LocalSandbox({ ...policy, unattended: true });
+}
+
+/** Whether `--route tree` checks an answer's code in Docker: when it is named, and in `auto` when it runs and nothing asks for this machine. */
+function checksInDocker(sandboxMode: SocietyRunSandboxMode, env: NodeJS.ProcessEnv): boolean {
+  if (sandboxMode !== "auto") return sandboxMode === "docker";
+  return env.OMEGA_SOCIETY_VERIFY_UNCONFINED !== "1" && env.OMEGA_SOCIETY_SANDBOX !== "local" && env.VITEST === undefined && isDockerDaemonReachable();
+}
+
+/** The environment the check reads its settings from: the run's, or this process's when the run's does not set the opt-in. */
+function verifierEnvironment(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv {
+  return env !== undefined && Object.hasOwn(env, "OMEGA_SOCIETY_VERIFY_UNCONFINED") ? env : process.env;
 }
 
 function summarizeTreeVerification(lang: RunnableLang, verdict: ExecutionVerdict): SocietyRunVerificationReport {
   if (verdict.verified === false) {
     const hint = lang === "python"
-      ? "Pass --sandbox docker (when Docker is running) to execute python code blocks; OMEGA_SOCIETY_VERIFY_UNCONFINED=1 runs python locally on macOS only."
+      ? "Pass --sandbox docker (when Docker is running) to execute python code blocks; OMEGA_SOCIETY_VERIFY_UNCONFINED=1 runs python locally on macOS and Linux 5.13+ only."
       : "Pass --sandbox docker (when Docker is running) or set OMEGA_SOCIETY_VERIFY_UNCONFINED=1 to execute bash/js code blocks.";
     return {
       status: "unverified",
@@ -528,9 +541,7 @@ async function runRoute(
   const counted = createUsageCountingProvider(provider, onUsage === undefined ? undefined : (usage) => { if (usage !== undefined) onUsage(usage); });
   const scratch = await mkdtemp(path.join(tmpdir(), "omega-society-verify-"));
   try {
-    const verifierEnv = env !== undefined && Object.hasOwn(env, "OMEGA_SOCIETY_VERIFY_UNCONFINED")
-      ? env
-      : process.env;
+    const verifierEnv = verifierEnvironment(env);
     const verifierSandbox = createTreeVerifierSandbox(
       scratch,
       sandboxMode,
@@ -1170,3 +1181,4 @@ async function formatSocietyRunBelowRows(report: SocietyRunReport, { columns = 8
 }
 
 import type { ScreenStream, SocietyRunScreen } from "./society-run-screen.js";
+import { dockerImageUnavailable, dockerUnavailable } from "./society/docker-preflight.js";

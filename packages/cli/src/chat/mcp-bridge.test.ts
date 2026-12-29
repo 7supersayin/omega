@@ -600,6 +600,46 @@ describe("chat MCP bridge", () => {
     ]);
   });
 
+  it("starts only the first of two servers whose names differ by case alone, and says why", async () => {
+    const calls: string[] = [];
+    const result = await loadChatMcpTools([
+      { name: "echo", command: "first-mcp" },
+      { name: "Echo", url: "http://127.0.0.1:9/mcp", trusted: true },
+      { name: "other", command: "other-mcp" }
+    ], {
+      mcpClientFactory: (server) => fakeMcpClient(server.name, calls)
+    });
+
+    const note = "  ⚠ MCP server 'Echo' not loaded — its name differs only by case from 'echo'. Rename one before starting chat.";
+    expect(calls).toEqual(["tools:echo", "tools:other"]);
+    expect(result.tools.map((tool) => tool.name)).toEqual(["echo_echo", "other_echo"]);
+    expect(result.notes.filter((one) => one.includes("differs only by case"))).toEqual([note]);
+    expect(result.diagnostics.find((one) => one.name === "Echo")).toEqual({
+      name: "Echo",
+      transport: "http",
+      trusted: true,
+      status: "unavailable",
+      toolCount: 0,
+      toolNames: [],
+      note,
+      error: "server name clashes with 'echo'"
+    });
+    expect(result.diagnostics.map((one) => [one.name, one.status])).toContainEqual(["echo", "imported"]);
+  });
+
+  it("lets a server run whose name another one that is switched off has in other letters", async () => {
+    const calls: string[] = [];
+    const result = await loadChatMcpTools([
+      { name: "echo", command: "off-mcp", enabled: false },
+      { name: "Echo", command: "on-mcp" }
+    ], {
+      mcpClientFactory: (server) => fakeMcpClient(server.name, calls)
+    });
+
+    expect(calls).toEqual(["tools:Echo"]);
+    expect(result.notes.join("\n")).not.toContain("differs only by case");
+  });
+
   it("line-mode bridging swaps the /mcp key dead end for the real shell fix", async () => {
     // Scenario: `omega chat --classic` startup bridges and fails on a missing key. The classic
     // parser has no `/mcp key`, so the printed hint must name export + restart instead.

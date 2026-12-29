@@ -27,8 +27,8 @@ The Studio page's browser suite (`packages/studio-ui/e2e`, Chromium, Firefox and
 
 One CodeQL job needed 103 minutes for a push to `main` (7a8d395b): reading the TypeScript 10, importing it
 4, the JavaScript queries 85, Python 1.3 and the database upload 2. So `security.yml` runs it as `codeql-part`,
-one job for Python and ten for JavaScript, and `codeql`, which joins them. `codeql-build-js` reads the JavaScript and
-TypeScript once, and the ten JavaScript parts use its database. Every part reads the same commit and
+one job for Python and twelve for JavaScript, and `codeql`, which joins them. `codeql-build-js` reads the JavaScript and
+TypeScript once, and the twelve JavaScript parts use its database. Every part reads the same commit and
 the same files with the pinned bundle; only the queries are divided.
 
 - `scripts/ci/security/codeql-parts.json` lists the query ids of every JavaScript part but `javascript-rest`,

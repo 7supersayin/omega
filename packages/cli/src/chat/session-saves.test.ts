@@ -637,6 +637,80 @@ describe("what a chat ends with", () => {
     }
   }, 60_000);
 
+  describe("a message that was sent in the moment the chat closes", () => {
+    async function closing(asked: readonly string[], announced: readonly (string | undefined)[]) {
+      const requests: unknown[] = [];
+      const provider = {
+        id: "fixture",
+        supports: ["text"],
+        generate: async () => ({ content: "done" }),
+        async *stream(request: unknown) {
+          requests.push(request);
+          yield { kind: "model.stream.delta", content: "done" };
+          yield { kind: "model.stream.completed", response: { content: "done" } };
+        },
+      } as unknown as ModelProvider;
+      const live = createLiveTuiController({
+        io: {
+          provider,
+          memory: new InMemoryMemoryStore(),
+          sessionStore: new ChatSessionStoreV2(file),
+          workspace: project,
+          stdout: new PassThrough(),
+          env: { ...process.env, HOME: top, OMEGA_HOME: path.join(top, "home") },
+        },
+        args: ["--model", "fixture", "--no-society-auto", "--lean", "--session", "s"],
+        workspaceRoot: project,
+      } as never);
+      let settled = 0;
+      const nothing = (): void => {};
+      await live.start({
+        onMessage: nothing,
+        onStreamDelta: nothing,
+        onStreamEnd: nothing,
+        onTool: nothing,
+        onThinking: nothing,
+        onStatus: (status: { settledTurn?: boolean }) => {
+          if (status.settledTurn === true) settled += 1;
+        },
+        onApproval: nothing,
+        onModelOptions: nothing,
+        onSocietyTree: nothing,
+        onExit: nothing,
+      } as never);
+      for (const [at, text] of asked.entries()) {
+        live.submit(text);
+        await vi.waitFor(() => expect(settled).toBe(at + 1), { timeout: 20_000 });
+      }
+      const before = requests.length;
+      for (const text of announced) live.willSubmit?.(text);
+      live.stop();
+      const isSaved = await live.savedOnExit?.()?.done;
+      // Its submit comes after that, and finds the chat closed.
+      live.submit(announced.at(-1) ?? "never");
+      await live.shutdown?.();
+      expect(requests).toHaveLength(before);
+      return isSaved;
+    }
+
+    it("is saved behind the ones before it", async () => {
+      expect(await closing(["one"], ["two"])).toBe(true);
+      expect(await onDisk()).toEqual(["one", "two"]);
+    });
+
+    it("is saved as the first one of a new chat", async () => {
+      expect(await closing([], ["only one"])).toBe(true);
+      expect(await onDisk()).toEqual(["only one"]);
+    });
+
+    it("is not saved a second time once its submit has come, and nothing is made of an empty one", async () => {
+      await closing(["one"], ["two", undefined]);
+      expect(await onDisk()).toEqual(["one"]);
+      await closing([], ["  "]);
+      expect(await onDisk()).toEqual(["one"]);
+    });
+  });
+
   it("the line that the screen wrote before its last save is replaced by what became of it", async () => {
     const controller = { savedOnExit: () => ({ now: false, done: Promise.resolve(false) }) };
     const unregister = registerTuiExitEpilogue(

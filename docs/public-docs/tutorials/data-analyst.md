@@ -318,13 +318,13 @@ stored sha256-e3d1856a4c3a…: "Monthly revenue by region"
 
 Compare South in March with `sales.csv`: the chart says 12500, and the data says 12150. The recorded reply for this step changes that one figure on purpose, to show what this step does not catch. The test checks that the engine was sent the right row, so the brief was not the problem.
 
-The engine's instructions ask the model for a finished dashboard: real numbers in every point, where it may "invent plausible, internally-consistent specifics", KPI tiles each with a change, and a plausible data-source caption. So the recorded reply also gives the chart a tile that compares with the second half of 2025, which the CSV does not cover, and a source caption nobody gave it, both of the kind the instructions ask for.
+The engine's instructions tell the model to use only given numbers, to show a change on a KPI tile only when both values were given, and to name a data source only when there is one. That is a rule for the model and not a proof. The recorded reply breaks it on purpose: it gives the chart a tile that compares with the second half of 2025, which the CSV does not cover, and a source caption nobody gave it.
 
 The chart's id is the hash of its spec, so anyone can check that the spec was not changed after it was stored. The id says nothing about whether the figures are right.
 
 <details><summary>Source</summary>
 
-The engine's instructions: the source caption (`packages/core/src/harness-os/deliverables/viz/prompt.ts:22`), plausible specifics (`packages/core/src/harness-os/deliverables/viz/prompt.ts:40`), KPI tiles with a change (`packages/core/src/harness-os/deliverables/viz/prompt.ts:46`), and the brief's last line, which asks for charts plus 3-4 KPIs (`packages/core/src/harness-os/deliverables/viz/prompt.ts:60`). The request has no tools and a temperature of 0 (`packages/core/src/harness-os/deliverables/viz/spec.ts:48-50`). The id is `sha256-` and the SHA-256 of the canonical `{ kind, spec }`: the store writes those bytes to its content-addressed artifact store (`packages/core/src/harness-os/deliverables/store.ts:205-206`, `packages/core/src/harness-os/deliverables/store.ts:466-468`), and `computeDeliverableId` derives the same id from them (`packages/core/src/harness-os/deliverables/share.ts:48-50`).
+The engine's instructions: the source caption (`packages/core/src/harness-os/deliverables/viz/prompt.ts:24`), only given numbers (`packages/core/src/harness-os/deliverables/viz/prompt.ts:42`), KPI tiles with a change only when both values were given (`packages/core/src/harness-os/deliverables/viz/prompt.ts:48`), and the brief's line that asks for charts and up to 4 KPIs (`packages/core/src/harness-os/deliverables/viz/prompt.ts:65`). The request has no tools and a temperature of 0 (`packages/core/src/harness-os/deliverables/viz/spec.ts:48-50`). The id is `sha256-` and the SHA-256 of the canonical `{ kind, spec }`: the store writes those bytes to its content-addressed artifact store (`packages/core/src/harness-os/deliverables/store.ts:209-210`, `packages/core/src/harness-os/deliverables/store.ts:470-472`), and `computeDeliverableId` derives the same id from them (`packages/core/src/harness-os/deliverables/share.ts:48-50`).
 
 </details>
 
@@ -405,7 +405,7 @@ In this version, `draw_chart` asks the engine for a spec without storing it, che
 2. The spec that is kept holds only what the check covers: the charts whose points all match, the title the analyst chose, and the real query as the source caption. The KPI tiles and the subtitle are left out, because no row backs them.
 3. After two refused attempts the call fails, and the analyst's model reads why.
 
-A chart that passes is kept even when another chart in the same spec fails. The engine's instructions ask for two to six charts, so a live model may add one, such as totals by region, that the rows cannot back. That chart is left out and named in the tool's result, and the test covers the case.
+A chart that passes is kept even when another chart in the same spec fails. The engine's instructions ask for as many charts as the data needs, at most six, so a live model may add one, such as totals by region, that the rows cannot back. That chart is left out and named in the tool's result, and the test covers the case.
 
 **Checkpoint.** The first chart was refused for the South figure. The retry was told why, and the chart that was stored matches `sales.csv` point for point:
 
@@ -429,7 +429,7 @@ The check is this tutorial's code, not a feature of the `viz` engine: `chartFind
 
 <details><summary>Source</summary>
 
-`generate` returns the spec without storing it (`packages/core/src/harness-os/deliverables/viz/generator.ts:43-46`). A request with a `spec` is stored as is, with no model call (`packages/core/src/harness-os/deliverables/store.ts:264-271`). The engine's instructions ask for two to six charts (`packages/core/src/harness-os/deliverables/viz/prompt.ts:25`, `packages/core/src/harness-os/deliverables/viz/prompt.ts:48`), and its chart cap is at least two (`packages/core/src/harness-os/deliverables/viz/prompt.ts:71`).
+`generate` returns the spec without storing it (`packages/core/src/harness-os/deliverables/viz/generator.ts:45-48`). A request with a `spec` is stored as is, with no model call (`packages/core/src/harness-os/deliverables/store.ts:268-275`). The engine's instructions ask for as many charts as the data needs, at most six (`packages/core/src/harness-os/deliverables/viz/prompt.ts:27`, `packages/core/src/harness-os/deliverables/viz/prompt.ts:50`), and its chart cap is at least one (`packages/core/src/harness-os/deliverables/viz/prompt.ts:77`).
 
 </details>
 
@@ -494,7 +494,7 @@ The test also recomputes the chart's id from its spec and gets the same id, and 
 
 <details><summary>Source</summary>
 
-The `viz` exports and the `png` refusal (`packages/core/src/harness-os/deliverables/viz/export.ts:43-56`). The store answers `html` itself, with the engine's `render` (`packages/core/src/harness-os/deliverables/store.ts:321-345`), which calls `renderVizHtml`, as the engine's `html` export does (`packages/core/src/harness-os/deliverables/viz/generator.ts:48-49`).
+The `viz` exports and the `png` refusal (`packages/core/src/harness-os/deliverables/viz/export.ts:43-56`). The store answers `html` itself, with the engine's `render` (`packages/core/src/harness-os/deliverables/store.ts:325-349`), which calls `renderVizHtml`, as the engine's `html` export does (`packages/core/src/harness-os/deliverables/viz/generator.ts:50-51`).
 
 </details>
 

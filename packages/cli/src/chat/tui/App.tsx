@@ -1,4 +1,5 @@
 import path from "node:path";
+import { deviceOfTerminal, giveKeysAway } from "./give-terminal.js";
 import { useComposerDraft, type ComposerDraft } from "./composer-draft.js"; import { MessageLine, hasNoRow } from "./components/MessageLine.js"; import { omegaBegins, omegaIsNext } from "./who-speaks.js"; import { usePlace } from "./components/surface/place.js";
 import { backgroundComposerDraftStore, memoryComposerDraftStore, type ComposerDraftStore } from "./composer-draft-store.js";
 import { getProviderCredential } from "../../auth/keyring.js";
@@ -176,7 +177,7 @@ import {
 import { slashCommandOpensArgumentComposer } from "./slash-command-preview.js";
 import { parseMcpAddArgs, shownMcpAdd } from "../mcp-add.js";
 import { formatMcpBridgeOfferToolList, mcpAddWords, mcpBridgeOfferAnswer } from "../mcp-probe.js";
-import { parseScheduleCommand, nextFireOf, scheduledLineRefusal, type ScheduledTask, type ScheduledWorkflowTarget } from "../scheduler.js";
+import { parseScheduleCommand, isListedScheduledTask, nextFireOf, scheduledLineRefusal, scheduledTaskNotRunText, type ScheduledTask, type ScheduledWorkflowTarget } from "../scheduler.js";
 import { isScheduleDaemonAlive, readScheduleDaemonHeartbeatLater, resolveScheduleDaemonHeartbeatPath } from "../../schedule-daemon.js";
 import { detectImportSources, describeImportSource } from "../import-config.js";
 import {
@@ -202,7 +203,7 @@ import {
 import {
   FOLDER_NOT_SAID, nextStartHere, NOT_TRUSTED_ANY_MORE, NOT_TRUSTED_FROM_NOW_ON, startAnswerIsKept, TRUSTED_FROM_NOW_ON, yesForGood
 } from "../trust-answer-kept.js";
-import { persistSwitchOutcome, startTuiModelSwitch, typedModelName, type TuiModelSwitchOutcome } from "./model-switch-action.js";
+import { persistSwitchOutcome, saveKeptModel, startTuiModelSwitch, typedModelName, type TuiModelSwitchOutcome } from "./model-switch-action.js";
 const loadModelListRefresh = () => import("../../connect/model-list-refresh.js");
 import {
   renderWorkflowModeInspect,
@@ -263,7 +264,7 @@ import { MARKING_DISABLE, MARKING_ENABLE, MOUSE_ENABLE, MOUSE_DISABLE, parseMous
 import { useTerminalInputGuard } from "./use-terminal-input-guard.js";
 
 import { YesNoQuestion } from "./components/YesNoQuestion.js";
-import { resolveTypedModelTarget } from "./model-query.js";
+import { askGatewayFor, GATEWAY_LIST_MS, isIdForGatewayInUse, notListedLine, resolveTypedModelTarget } from "./model-query.js";
 import { vendorForBackend } from "../../connect/vendor-metadata.js";
 import { focusMessages } from "./focus-view.js";
 import {
@@ -273,6 +274,8 @@ import {
   codeBlockReceiptLine,
   copyReceiptJson,
   copyReceiptLine,
+  quoteAnswerText,
+  quoteReceiptLine,
   parsePagerCommand,
   rawModeJson,
   rawModeReceipt,
@@ -427,6 +430,11 @@ interface AppBridgeTicket {
 
 /** A one-line human summary of a scheduled task (Phase V) — trigger + next-fire/condition + the prompt. */
 function describeScheduledTask(task: ScheduledTask): string {
+  const notRun = scheduledTaskNotRunText(task.notRun);
+  return notRun === undefined ? describeScheduledFire(task) : `${describeScheduledFire(task)} · not run: ${notRun}`;
+}
+
+function describeScheduledFire(task: ScheduledTask): string {
   const prompt = task.workflow === undefined
     ? (task.prompt.length > 60 ? task.prompt.slice(0, 57) + "…" : task.prompt)
     : `workflow ${task.workflow.command}${task.workflow.args.length > 0 ? ` ${task.workflow.args}` : ""}`;
@@ -444,6 +452,7 @@ function describeScheduledTask(task: ScheduledTask): string {
   }
   const next = nextFireOf(task);
   const when = next !== undefined ? new Date(next).toLocaleString() : task.status;
+  if (task.status === "fired" && task.lastFiredAt !== undefined) return `was due ${new Date(task.lastFiredAt).toLocaleString()} · "${prompt}"`;
   const cadence = task.trigger.kind === "every" ? "every " + Math.round(task.trigger.intervalMs / 1000) + "s · " : "";
   return `${cadence}next ${when} · "${prompt}"`;
 }
@@ -502,6 +511,10 @@ function withoutLocalWorkspace(status: TuiStatus): TuiStatus {
   return rest;
 }
 
+/** A card of the turn that runs, its team included, and not of a task beside it. */
+const isOfRunningTurn = ({ origin, askedBy }: TuiApprovalRequest): boolean =>
+  (origin === undefined || origin === "foreground") && askedBy?.lane === undefined;
+
 /** Resolved once the launch trust card is answered; the controller starts after it (the card blocks repo content). */
 function launchTrustAnswerSignal(): { readonly answered: Promise<void>; readonly answer: () => void } {
   let answer: () => void = () => {};
@@ -545,6 +558,8 @@ const ApprovalOverlayWithDraft = memo(function ApprovalOverlayWithDraft({
 }: Omit<Parameters<typeof ApprovalOverlay>[0], "rows"> & {
   readonly draftStore: { readonly subscribe: (listener: () => void) => () => void; readonly hasNonWhitespace: () => boolean; readonly read: () => string };
   readonly baseRows: number;
+  /** Ctrl+S at the card while a turn runs: {@link ApprovalOverlay} calls it. */
+  readonly onSteer?: () => void;
 }) {
   const hasDraft = useSyncExternalStore(draftStore.subscribe, draftStore.hasNonWhitespace);
   // The list of commands under a "/" has keys of its own, like every other window that a card can come up over.
@@ -971,7 +986,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     if (state.status.busy) return;
     sayEnds(endsToSay.current.splice(0));
   }, [liveActivity.tray, state.status.busy]);
-  const activeApproval = state.approvals[0];
+  /** The question that was opened on the page of an agent. It comes before the others that wait; once it is answered, the first of them is next. */
+  const [openedQuestion, setOpenedQuestion] = useState<string | undefined>(undefined);
+  const activeApproval = state.approvals.find(({ id }) => id === openedQuestion) ?? state.approvals[0];
   // P0 — the decision's round-trip to the controller is bounded and escapable (see the hook).
   const approvalSubmission = useApprovalSubmission({
     resolveApproval: (id, decision, cause, words) => words !== undefined
@@ -1458,6 +1475,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const [modelsOf, setModelsOf] = useState<{ readonly vendor: string; readonly listed?: readonly string[]; readonly refused?: readonly string[]; /** Somebody asked for the list of an account in use: nothing was connected just now. */ readonly isAsked?: boolean } | undefined>(undefined);
   /** How many lines were sent, and whether a screen stands over the message box: what somebody does while an answer is awaited. */
   const sentCountRef = useRef(0);
+  /** Set by the message box while it stands there: puts its cursor to a cell of the window (counted from 1), and says whether that cell is in its text. */
+  const boxClickRef = useRef<((row: number, col: number) => boolean) | undefined>(undefined);
+  const boxClicks = { clickRef: boxClickRef };
   const overlayActiveRef = useRef(false);
   const modelRefusedRef = useRef<(refused: { readonly vendor: string; readonly model: string }) => void>(() => undefined);
   /** The models that a provider refused in this window, the last one first: no list of its models offers them again by itself. */
@@ -1476,6 +1496,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const wayRef = useRef<AuthMethod | undefined>(undefined);
   /** Omega took the model of now at a first start. The one that the person then chooses is their first, so their other folders use it too. */
   const isModelTakenRef = useRef(false);
+  /** Counts what was asked for with `/model` and in its list: an answer that comes late never takes the place of a newer wish. */
+  const modelAskedRef = useRef(0);
   // A key that was pasted while the chat started, before anything asked for one: it leaves the message box before that is drawn, and the
   // field for a key has it already when it opens.
   const earlyKeyRef = useRef("");
@@ -1795,15 +1817,18 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const teamMessagesRef = useRef(state.messages);
   teamMessagesRef.current = state.messages;
   const rowsNow = useRef<TeamBoardSeams["jobs"]>(undefined);
+  /** An answer that is on its way stays on the screen until it has arrived: nothing takes its place. */
+  const questionSeam = { openQuestion: (card: string | undefined): void => { if (activeApproval === undefined || !approvalSubmission.inFlight(activeApproval.id)) setOpenedQuestion(card); } };
   const team = useTeamBoard({
     get jobs() { return rowsNow.current; }, openTask: (id) => { openJob({ task: id }); },
-    chat: () => draftSessionId,
+    chat: () => draftSessionId, limitUsd: () => controller.limitUsd?.(), folder: workspaceRoot,
     place: teamLogPlaceOf(controller),
     messages: () => teamMessagesRef.current,
     control: societyControl,
     say: (text) => dispatch({ type: "system", text }),
     copy: (text) => { deliverCopy(text); }, wait: state.status.societyWait,
     stopAll: () => stopTurnAndFlushHeldWork(), stopLane: (id) => controller.cancelBackgroundTask?.(id, true),
+    ...questionSeam,
   });
   // W3-02 — the open MCP elicitation, if any. Mounted like every overlay (local state, not the
   // reducer). The controller both durably queues the request and surfaces it here; answering in the
@@ -1996,6 +2021,24 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       resumeTerminalAfterEditor();
       editorOpenRef.current = false;
     }
+  };
+
+  // `!vim a.txt`: the same hand-over, but the chat runs on, so it must not read the keys meanwhile.
+  const terminal = {
+    device: () => (editorOpenRef.current ? undefined : deviceOfTerminal()),
+    give: async <T,>(run: () => Promise<T>): Promise<T> => {
+      editorOpenRef.current = true;
+      let takeBack = (): void => {};
+      try {
+        await new Promise<void>(whenAnswered); holdFrames(true); await new Promise<void>((go) => (stdout === undefined ? go() : whenWritten(stdout, go))); suspendTerminalForEditor();
+        takeBack = await giveKeysAway(stdin, stdout);
+        return await run();
+      } finally {
+        takeBack();
+        resumeTerminalAfterEditor();
+        editorOpenRef.current = false;
+      }
+    },
   };
 
   /** What was just done, for the message box: the longest form that has room. Where the terminal scrolls the chat it is said in the chat. */
@@ -2249,7 +2292,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
 
   const openResourceManager = (): void => {
     const schedules = schedulesForPanel(controller)
-      .filter((task) => task.status === "pending" || task.status === "recurring" || task.status === "monitoring" || task.status === "waiting")
+      .filter(isListedScheduledTask)
       .map((task) => ({ id: task.id, label: task.id, detail: describeScheduledTask(task), status: task.status }));
     const forged = controller.listForgedSkills?.() ?? [];
     const learned = controller.listLearnedSkills?.() ?? [];
@@ -2618,6 +2661,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       if (rows.length > 0) for (const row of tally.reopened(rows)) dispatch({ type: "message", message: shortOnScreen(row) });
     };
     const startController = (): void => { void controller.start(safeTuiHandlers({
+      ...(isRawModeSupported && stdout?.isTTY === true && process.platform !== "win32" ? { terminal } : {}),
       onServersChanged: () => liveActivity.handle.serversChanged(),
       onKeyWanted: (wanted) => { aroundAQuestion(); keyWanted.current?.answer(undefined); keyWanted.current = wanted; setChatSecretOverlay(false); setMcpSecretEnvVar(wanted.name); },
       onMessage: (message) => {
@@ -3302,6 +3346,84 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     }
   };
 
+  /**
+   * Ctrl+S: the words in the box go into the running turn, which reads them at its next step. At a card (`isAtCard`) that step is the one
+   * that waits, so once the turn has the words, its cards are answered with no. A yes never comes from here, and the card of a background
+   * task stays: the words are not for that task.
+   */
+  const steerNow = (steering: TuiSteerController, isAtCard = false): void => {
+    // OMEGA-QA-003 — EVERY path out of this handler now writes something to the transcript. It used
+    // to dispatch only `if (ack.registered)`, so a Ctrl-S pressed while a shell or slash command
+    // held the HUD (busy, but no model turn to steer) silently dropped the user's text while the
+    // footer was promising `⌃S steer now`. The disposition is the shared policy the footer reads.
+    const draft = liveInput();
+    const poppedRecord = draft.trim().length === 0
+      ? (turnQueue.popLastRecord !== undefined
+          ? turnQueue.popLastRecord({ messagesOnly: true })
+          : (() => {
+              const text = turnQueue.popLast({ messagesOnly: true });
+              return text === undefined ? undefined : { id: -1, input: text, display: text, echoId: undefined as string | undefined };
+            })())
+      : undefined;
+    const promotedEchoId = poppedRecord === undefined
+      ? undefined
+      : poppedRecord.echoId ?? queueEchoIdsRef.current.get(poppedRecord.id)?.echoId;
+    if (poppedRecord !== undefined && poppedRecord.id >= 0) queueEchoIdsRef.current.delete(poppedRecord.id);
+    const display = draft.trim().length > 0 ? draft : poppedRecord?.display;
+    if (display === undefined || display.trim().length === 0) {
+      dispatch({ type: "system", text: formatSteerEmptyNotice() });
+      return;
+    }
+    const payload = draft.trim().length > 0
+      ? expandPastePlaceholders(draft, composerDraft.pastes()).text
+      : poppedRecord!.input;
+    if (draft.trim().length > 0 && keyQuestion.asks(draft, () => { if (isAtCard) steerNowRef.current(steering, true); else submitRef.current(`/steer ${draft}`); })) return;
+    fsTranscript.toLatest();
+    const echoId = promotedEchoId ?? nextEchoId();
+    const disposition = resolveSteerDisposition({
+      busy: state.status.busy,
+      modelTurnSteerable: steering.canSteerNow?.() ?? true,
+    });
+    if (disposition === "steer") {
+      const ack = steering.steer(payload, display, echoId);
+      if (ack.registered) {
+        pendingSteerEchoIdsRef.current.push({ echoId, text: payload.trim() });
+        if (promotedEchoId !== undefined) {
+          dispatch({ type: "updateLocalEcho", echoId, delivery: "steering", steered: true });
+        } else {
+          dispatch({ type: "localEcho", text: display, echoId, delivery: "steering", steered: true });
+        }
+        dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId });
+        const denied = !isAtCard ? [] : state.approvals.filter((card) =>
+          isOfRunningTurn(card) && !approvalSubmission.inFlight(card.id) && (card.allowedDecisions === undefined || card.allowedDecisions.includes("deny")));
+        for (const card of denied) decideApproval(card, "deny");
+        if (denied.length > 0) dispatch({ type: "system", text: `⏹ approval denied (ctrl-s)${denied.length > 1 ? `, ${denied.length} questions` : ""} — Omega reads your message next.` });
+        composerDraft.setPastes([]);
+        queueMicrotask(composerDraft.clear);
+        return;
+      }
+      // The controller declined after all (the turn settled between the read and the call). Fall
+      // through to the queue path rather than exiting silently, which is the defect itself.
+    }
+    // Not steerable: keep the text as the next turn instead of dropping it, and say so.
+    const added = turnQueue.add(payload, display, { echoOnDrain: false, echoId });
+    if (added.accepted) {
+      queueEchoIdsRef.current.set(added.item.id, { echoId, input: added.item.input });
+    }
+    if (promotedEchoId !== undefined) {
+      dispatch({ type: "updateLocalEcho", echoId, delivery: added.accepted ? "waiting" : "refused" });
+    } else {
+      dispatch({ type: "localEcho", text: display, echoId, delivery: added.accepted ? "waiting" : "refused" });
+    }
+    dispatch({ type: "system", text: added.accepted
+      ? formatSteerQueuedInsteadReceipt(liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel)
+      : formatTuiTurnQueueAddRefusal(added), ...(added.accepted ? { steerEchoId: echoId } : {}) });
+    composerDraft.setPastes([]);
+    queueMicrotask(composerDraft.clear);
+  };
+  const steerNowRef = useRef(steerNow);
+  steerNowRef.current = steerNow;
+
   // Every overlay that owns the keyboard, other than an approval card. A card that takes over from any
   // of them opens behind the arrival barrier below, so this one list keeps the two in step.
   const coversChat = editorAsked || keyQuestion.question !== undefined || asksToDelete || memoryShown !== undefined || things !== undefined || forgetAsked !== undefined || oldRulesShown || rewindPoints !== undefined || diffShown !== undefined || (guideShown && slashQuestion === undefined) || state.showModelPicker || state.showCommandPalette || sessionPickerOpen || permissionsOpen || speedOpen || scrollSpeedOpen || effortOpen || resourceManagerOpen || processPanelOpen || authOverlayOpen || signInCard.view !== undefined || ownService !== undefined || pendingLogoutConfirm !== undefined || undoQuestion !== undefined || termsCard !== undefined || accessCardOpen || apiKeyOverlayOpen || providerKeyPrompt !== undefined || mcpSecretEnvVar !== undefined || mcpToolsChecklist !== undefined || elicitation !== undefined || pagerOpen || stepsRequested !== undefined || quickHelpOpen || team.open || (trustCeremonyOpen && trustCeremony !== undefined) || configurator !== undefined || creditsOverlay !== undefined || gatewayModelPicker !== undefined || toolsExplorer !== undefined || insufficientCredits !== undefined || migrateOverlay !== undefined || subscribeOverlay !== undefined || accountsOpen;
@@ -3484,7 +3606,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       }
       const button = parseMouseButton(event);
       if (button !== undefined && fsTranscript.clicked(button)) return true;
-      if (button !== undefined && fsTranscript.selection.mouse(button) === "click" && button.button === "left" && !scrollSpeedOpen && !verboseRef.current && isClosingRow(textInRow(liveBudget.rootRef.current, button.row), state.messages)) {
+      const did = button === undefined ? undefined : fsTranscript.selection.mouse(button);
+      // The message box stands beside the chat, where nothing is marked: a press there puts its cursor to that place.
+      if (did === "beside" && button?.kind === "press" && button.button === "left" && boxClickRef.current?.(button.row, button.col) === true) return true;
+      if (button !== undefined && did === "click" && button.button === "left" && !scrollSpeedOpen && !verboseRef.current && isClosingRow(textInRow(liveBudget.rootRef.current, button.row), state.messages)) {
         if (team.ownsKey && textInRow(liveBudget.rootRef.current, button.row)?.includes("Ctrl+O team") === true) team.openBoard(); else setStepsRequested({ kind: "all" });
       }
       return true; // nothing reaches the composer as text
@@ -3566,6 +3691,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // once when it (re)appears, then on a slow tick; a plain interval because this is data, not
   // motion — it must refresh with animations off too.
   const processPanelVisible = processPanelOpen && !approvalShown;
+  /** For a page that draws as many of its lines as the window has room for. */
+  const windowSize = { rows };
   useEffect(() => {
     if (!processPanelVisible || (controller.listProcesses === undefined && controller.listProcessesAsync === undefined)) { return; }
     // The selection is an id, so a refresh never moves it (see processSelId). Process-table reads use
@@ -3773,6 +3900,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     return true;
   };
   /** The list of the models that the gateway names. `otherwise`: it does not answer. */
+  /** The gateway that this chat asks: the address in the environment goes before the sign-in, as when the chat starts. */
+  const gatewayNow = (): Pick<StoredGatewayAuth, "gatewayUrl" | "accessToken"> | undefined => {
+    const named = env ?? process.env, gatewayUrl = named["OMEGA_MODEL_BASE_URL"]?.trim();
+    return gatewayUrl ? { gatewayUrl, accessToken: named["OMEGA_MODEL_API_KEY"]?.trim() ?? "" } : loadGatewayAuth(env) ?? gatewayAuth;
+  };
   const openGatewayModels = (gateway: StoredGatewayAuth, otherwise: () => void, isAsked = false): void => {
     setGatewayModelPicker({ models: [], loading: true, isAsked });
     void loadGatewayClient().then((gw) => gw.fetchGatewayModels({ gatewayUrl: gateway.gatewayUrl, accessToken: gateway.accessToken, env: env ?? process.env }))
@@ -3966,6 +4098,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   };
   const switchModelFromPicker = (vendor: string, modelId?: string, requestedName?: string, saves = true, everywhere = state.status.keylessFallback === true || isModelTakenRef.current ? "person" as const : undefined as "person" | "same-provider" | undefined, says?: (model: string) => string, chosen?: (model: string) => string): void => {
     modelListBehindRef.current = false;
+    modelAskedRef.current += 1;
     // W1-06 — a successful live switch persists to the project chat config (next launch starts on it);
     // the receipt only claims "(saved …)" when the write actually landed.
     const action = startTuiModelSwitch(controller, vendor, modelId, saves && workspaceRoot !== undefined ? { workspaceRoot, ...(everywhere !== undefined ? { savesFor: everywhere, env: env ?? process.env, works: providerWorks, isTakenByOmega: says !== undefined } : {}) } : {}, requestedName);
@@ -4585,70 +4718,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // Kimi/Codex-style explicit immediate injection. Normal Enter while busy queues; Ctrl+S is the
     // unambiguous "steer now" action. With an empty composer it promotes the newest pinned queue item.
     if (key.ctrl && _input === "s" && state.status.busy && steerController !== undefined) {
-      // OMEGA-QA-003 — EVERY path out of this handler now writes something to the transcript. It used
-      // to dispatch only `if (ack.registered)`, so a Ctrl-S pressed while a shell or slash command
-      // held the HUD (busy, but no model turn to steer) silently dropped the user's text while the
-      // footer was promising `⌃S steer now`. The disposition is the shared policy the footer reads.
-      const draft = liveInput();
-      const poppedRecord = draft.trim().length === 0
-        ? (turnQueue.popLastRecord !== undefined
-            ? turnQueue.popLastRecord({ messagesOnly: true })
-            : (() => {
-                const text = turnQueue.popLast({ messagesOnly: true });
-                return text === undefined ? undefined : { id: -1, input: text, display: text, echoId: undefined as string | undefined };
-              })())
-        : undefined;
-      const promotedEchoId = poppedRecord === undefined
-        ? undefined
-        : poppedRecord.echoId ?? queueEchoIdsRef.current.get(poppedRecord.id)?.echoId;
-      if (poppedRecord !== undefined && poppedRecord.id >= 0) queueEchoIdsRef.current.delete(poppedRecord.id);
-      const display = draft.trim().length > 0 ? draft : poppedRecord?.display;
-      if (display === undefined || display.trim().length === 0) {
-        dispatch({ type: "system", text: formatSteerEmptyNotice() });
-        return;
-      }
-      const payload = draft.trim().length > 0
-        ? expandPastePlaceholders(draft, composerDraft.pastes()).text
-        : poppedRecord!.input;
-      if (draft.trim().length > 0 && keyQuestion.asks(draft, () => submitRef.current(`/steer ${draft}`))) return;
-      fsTranscript.toLatest();
-      const echoId = promotedEchoId ?? nextEchoId();
-      const disposition = resolveSteerDisposition({
-        busy: state.status.busy,
-        modelTurnSteerable: steerController.canSteerNow?.() ?? true,
-      });
-      if (disposition === "steer") {
-        const ack = steerController.steer(payload, display, echoId);
-        if (ack.registered) {
-          pendingSteerEchoIdsRef.current.push({ echoId, text: payload.trim() });
-          if (promotedEchoId !== undefined) {
-            dispatch({ type: "updateLocalEcho", echoId, delivery: "steering", steered: true });
-          } else {
-            dispatch({ type: "localEcho", text: display, echoId, delivery: "steering", steered: true });
-          }
-          dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId });
-          composerDraft.setPastes([]);
-          queueMicrotask(composerDraft.clear);
-          return;
-        }
-        // The controller declined after all (the turn settled between the read and the call). Fall
-        // through to the queue path rather than exiting silently, which is the defect itself.
-      }
-      // Not steerable: keep the text as the next turn instead of dropping it, and say so.
-      const added = turnQueue.add(payload, display, { echoOnDrain: false, echoId });
-      if (added.accepted) {
-        queueEchoIdsRef.current.set(added.item.id, { echoId, input: added.item.input });
-      }
-      if (promotedEchoId !== undefined) {
-        dispatch({ type: "updateLocalEcho", echoId, delivery: added.accepted ? "waiting" : "refused" });
-      } else {
-        dispatch({ type: "localEcho", text: display, echoId, delivery: added.accepted ? "waiting" : "refused" });
-      }
-      dispatch({ type: "system", text: added.accepted
-        ? formatSteerQueuedInsteadReceipt(liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel)
-        : formatTuiTurnQueueAddRefusal(added), ...(added.accepted ? { steerEchoId: echoId } : {}) });
-      composerDraft.setPastes([]);
-      queueMicrotask(composerDraft.clear);
+      steerNow(steerController);
       return;
     }
     // Phase W — Shift+Tab cycles the permission posture (default→auto-edit→plan) in-place; the HUD tag updates
@@ -5365,13 +5435,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       pendingTurnSubmitRef.current = true;
       setPendingTurnSubmit(true);
       const submitEchoId = nextEchoId();
-      dispatch({ type: "localEcho", text: echo, echoId: submitEchoId });
+      dispatch({ type: "localEcho", text: echo, echoId: submitEchoId }); controller.willSubmit?.(payload); // closing the chat before its submit keeps it
       // Ink holds a trailing ESC for one turn of the event loop so it can join an Alt chord. A
       // synchronous provider submit can keep that flush from running, causing the next letter to
       // arrive as Alt+letter and disappear. Let Ink flush its pending escape before starting work;
       // the pending ref keeps Esc in this submit-to-busy window an interrupt rather than an idle edit.
       deferControllerSubmitUntilInkFlush(() => {
-        try {
+        try { controller.willSubmit?.(undefined);
           if (controllerBusyRef.current) queueMessage(echo, payload, { echoOnDrain: false, echoId: submitEchoId }); else controller.submit(payload); // a second submit would stop the first turn
           if ((state.status.keylessFallback === true || controller.waitsForService?.() === true) && controller.signInRefusal === undefined) askForModel(); // the message is kept, and sent once a model is connected and chosen
         } catch (error) {
@@ -5575,6 +5645,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           controller.setAutoModel(nextOn);
           return;
         }
+        modelAskedRef.current += 1;
         const activeGw = loadGatewayAuth(env) ?? gatewayAuth;
         const wantsGatewayPicker =
           activeGw !== undefined &&
@@ -5609,6 +5680,21 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           dispatch({ type: "localEcho", text: line });
           const optionOf = (vendor: string): TuiModelOption | undefined => optionsNow().find((option) => option.vendor === vendor);
           const take = (to: typeof target): void => { pickModelOrAskForKey(to.vendor, to.modelId, typedModelName(query, to.modelId)); };
+          const gateway = isIdForGatewayInUse(query, target, state.status.vendor) && target.modelId !== state.status.model ? gatewayNow() : undefined;
+          if (gateway !== undefined && target.modelId !== undefined) {
+            const id = target.modelId, asked = modelAskedRef.current, chat = controller.currentSessionId?.();
+            const askingNote = setTimeout(() => dispatch({ type: "system", text: `Asking the gateway for ${id}…` }), MODEL_SWITCH_PENDING_NOTE_MS);
+            let lateTimer: ReturnType<typeof setTimeout> | undefined;
+            const late = new Promise<undefined>((done) => { lateTimer = setTimeout(done, GATEWAY_LIST_MS, undefined); });
+            void askGatewayFor(id, async () => (await loadGatewayClient()).fetchGatewayModels({ ...gateway, env: env ?? process.env }), late).then((has) => {
+              clearTimeout(askingNote);
+              clearTimeout(lateTimer);
+              if (modelAskedRef.current !== asked || controller.currentSessionId?.() !== chat) return; // another model was asked for meanwhile, or another chat is open
+              if (has.kind === "unlisted") dispatch({ type: "system", text: notListedLine(id, modelSaid(state.status.model), has.instead) });
+              else take({ ...target, modelId: has.kind === "listed" ? has.id : id });
+            });
+            return;
+          }
           // `/model openai`, `/model openai gpt-5.5` and `/model openai/gpt-5.5` name the company; a model's name alone is asked for where the
           // person has access.
           const isNameAlone = query !== undefined && target.modelId !== undefined && !/\s/u.test(query.trim()) && !new RegExp(`^${target.vendor}[/:]`, "iu").test(query.trim());
@@ -6792,6 +6878,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           if (!result.ok) dispatch({ type: "system", text: result.reason });
           return;
         }
+        const refusal = controller.permissionModeRefusal?.(resolved.mode);
+        if (refusal !== undefined) {
+          dispatch({ type: "system", text: `Not applied: ${refusal}` });
+          return;
+        }
         controller.setPermissionMode?.(resolved.mode); // while the session starts, the controller says what happens to the choice
         if (controller.permissionModePending?.() !== true) dispatch({ type: "system", text: levelChanged(resolved.mode) });
       },
@@ -6949,7 +7040,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           return;
         }
         if (cmd.kind === "list") {
-          const tasks = controller.listScheduledTasks().filter((t) => t.status === "pending" || t.status === "recurring" || t.status === "monitoring" || t.status === "waiting");
+          const tasks = controller.listScheduledTasks().filter(isListedScheduledTask);
           dispatch({ type: "system", text: tasks.length === 0 ? "no scheduled tasks." : tasks.map((t) => `${t.id} · ${describeScheduledTask(t)}`).join("\n") });
           return;
         }
@@ -7263,12 +7354,17 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     setBottomPage(undefined);
     team.openBoard(opens);
   };
+  /** The question that has waited the longest in what a row opens. */
+  const questionIn = (opens: JobPage | "all"): string | undefined => {
+    const now = rowsNow.current?.current(), job = opens === "all" || now === undefined ? undefined : jobAt(now, opens);
+    return [...(job?.agents() ?? [])].flatMap(({ needs, end }) => (needs === undefined || end !== undefined ? [] : [needs])).sort((a, b) => a.at - b.at)[0]?.id;
+  };
   agentRows.does.current = {
     below: openBottomList,
     open: ({ opens, needsYou }) => {
       if (approvalShown) return;
       // The question waits behind what is open now. It comes up as after any other screen: with the first keys held back.
-      if (needsYou && activeApproval !== undefined) { if (team.open) team.onEffect({ kind: "question" }); else setBottomPage(undefined); return; }
+      if (needsYou && activeApproval !== undefined) { questionSeam.openQuestion(questionIn(opens)); if (team.open) team.onEffect({ kind: "question" }); else setBottomPage(undefined); return; }
       if (opens !== "all") { openJob(opens); return; }
       if (team.open) team.closeBoard();
       setBottomPage({ kind: "jobs" });
@@ -7853,6 +7949,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           {...(approvalTimeoutMs !== undefined ? { timeoutMs: approvalTimeoutMs } : {})}
           onDecide={(decision, cause, words) => decideApproval(activeApproval, decision, cause, words)}
           onInterrupt={() => interruptFromApproval(activeApproval)}
+          {...(state.status.busy && steerController !== undefined ? { onSteer: () => steerNow(steerController, true) } : {})}
           onAbandonSubmit={() => {
             const decision = activeApprovalSubmission?.decision ?? "deny";
             approvalSubmission.release(activeApproval.id, approvalReleaseReason(decision, "user", 0));
@@ -8246,8 +8343,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             setAuthOverlayOpen(true);
           }}
           onRefresh={() => runModelListRefresh(dispatch, () => controller.refreshModelOptions?.(), env)}
-          // F31 / F26 — Enter on the model in use, or Esc, changes nothing: no rebind, no "saved for this project"
-          // write. Enter says so in one line, Esc leaves nothing behind. The list of a new account takes the model also when it is in use already, and Esc
+          // F31 / F26 — Enter on the model in use rebinds nothing. It is a choice all the same, so it is saved like every other one, and one line says
+          // so. Esc saves nothing and leaves nothing behind. The list of a new account takes the model also when it is in use already, and Esc
           // goes one step back there: to the ways to connect, or to the whole list where the company was picked in it.
           onKeep={(vendor, modelId) => {
             if (modelsOf !== undefined) { takeModelOf(vendor, modelId); return; }
@@ -8255,7 +8352,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             // After a sign-out it is the choice of the key or account that is left, so it does bind.
             // A chat that could not start has kept nothing yet either.
             if (controller.awaitsModelChoice?.() === true || controller.hasStartupFailure?.() === true) { pickModelOrAskForKey(vendor, modelId); return; }
-            dispatch({ type: "system", text: modelKeptLine(state.status, modelId) });
+            const isSaved = saveKeptModel(controller, state.status, vendor, modelId, {
+              ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+              // Omega had taken it by itself, and now the person has chosen it: it counts for their other folders too, as with a switch.
+              ...(isModelTakenRef.current ? { savesFor: "person" as const, env: env ?? process.env, works: providerWorks } : {}),
+            });
+            if (isSaved) isModelTakenRef.current = false;
+            dispatch({ type: "system", text: `${modelKeptLine(state.status, modelId)}${isSaved ? " (saved for this project)" : ""}` });
           }}
           onCancel={() => {
             const words = modelWish.current;
@@ -8392,6 +8495,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       ) : processPanelOpen ? (
         <Box flexDirection="column">
           <ProcessPanel
+            {...windowSize}
             theme={theme}
             processes={processes}
             {...(processResources !== undefined ? { resources: processResources } : {})}
@@ -8836,6 +8940,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onClose={() => { setPagerSource(undefined); if (cameFrom.current === "whole") backToBottomList(); }} {...(pagerFinds ? { finds: () => findDoor.opened() } : {})}
           onToggleRaw={() => setRawSourceMode((v) => !v)}
           onEdit={editTranscriptEntry}
+          onCopyQuote={(entry) => quoteReceiptLine(entry, deliverCopy(quoteAnswerText(entry.rawText)))}
         />
       ) : stepsRequested !== undefined ? (
         <StepsView
@@ -9066,6 +9171,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           attachmentsEnabled={slashQuestion === undefined && remoteIdentity === undefined}
           hardwareCursor={hardwareCursor}
           cursorInInputRef={cursorInInputRef}
+          {...boxClicks}
           busy={composerBusy}
           columns={cols} rows={rows}
           kept={keptMessages(waitingLines, rows)}
@@ -9179,7 +9285,7 @@ import { useFolderBrings, useTrustReach } from "./use-directory-trust-inventory.
 import { useFirstRunLoginMenu, usePendingLogin } from "./use-pending-login.js";
 import { useSignInCard } from "./use-sign-in-card.js";
 // The rows of the agents below the message box.
-import { FROM_ROWS } from "./page.js"; import type { JobPage } from "./agent-groups.js"; import { useAgentRows } from "./use-agent-rows.js"; import { AgentRows } from "./components/AgentRows.js"; import { RestingBox, RESTING_ROWS } from "./components/RestingBox.js"; import { stopRow } from "./team-now.js"; import type { BottomSources } from "./use-bottom-running.js";
+import { FROM_ROWS } from "./page.js"; import { jobAt, type JobPage } from "./agent-groups.js"; import { useAgentRows } from "./use-agent-rows.js"; import { AgentRows } from "./components/AgentRows.js"; import { RestingBox, RESTING_ROWS } from "./components/RestingBox.js"; import { stopRow } from "./team-now.js"; import type { BottomSources } from "./use-bottom-running.js";
 import { keyPageInstead } from "./key-page-instead.js";
 import { GATEWAY_NAME } from "./gateway-sign-in.js";
 import { defaultOpenBrowser } from "../../open-browser.js";

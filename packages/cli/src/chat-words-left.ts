@@ -1,20 +1,30 @@
 /**
- * What stays of the words typed in a chat after `omega memory erase` and `/delete`: the local records of its past turns
- * (`trajectories.jsonl`), and the prompt history and the unsent message of the full-screen chat. Neither command removes
- * anything from these files, so the answer names them when they hold something of what was erased. In the file of past turns
- * the erased chats are marked ({@link markErasedTurns}): no chat recalls these turns any more.
+ * The words typed in a chat that are outside of the saved chat, after `omega memory erase` and `/delete`: the local records of its
+ * past turns (`trajectories.jsonl`), and the prompt history and the unsent message of the full-screen chat. The records are taken
+ * out ({@link eraseTurns}). One that may be of another chat too stays, and so does one in a file that cannot be changed: these are
+ * marked ({@link markErasedTurns}), so that no chat recalls them. Nothing is removed from the other files. The answer names each
+ * file that still holds something of what was erased.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { pickChatConfig, userChatConfigPath } from "./chat/config.js";
-import { markTurnsErased, ONE_CHAT } from "./chat/deleted-chat-turns.js";
+import { damagedLineWords } from "./chat/damaged-lines.js";
+import { markTurnsErased, noteErasedTurns, ONE_CHAT } from "./chat/deleted-chat-turns.js";
 import { redactSensitiveText } from "./chat/local-diagnostics.js";
 import {
   defaultTrajectDbStorePath,
+  storedFolderIsClear,
   trajectoryServerAddress,
   trajectoryText,
   trajectoryUserId,
 } from "./chat/trajectdb-bridge.js";
+import {
+  type ErasedRows,
+  eraseTurnRows,
+  type FailedFile,
+  leftovers,
+  mayBeErased,
+} from "./chat/trajectory-erasure.js";
 import {
   fileComposerDraftStore,
   tuiComposerDraftFilePath,
@@ -33,6 +43,8 @@ export interface ErasedChatWords {
     readonly sessionId: string;
     readonly userId?: string | undefined;
     readonly since?: string | undefined;
+    /** Another saved chat of this name and user stays: a record names no project, so its records can be of either. */
+    readonly isShared?: boolean | undefined;
   }[];
   /** Everything of this user was to go. */
   readonly userId?: string | undefined;
@@ -47,6 +59,17 @@ export interface ErasedChatWords {
   readonly files: readonly string[];
   /** The TrajectDB servers the chat uses: it can find one by itself, besides the one that is set. */
   readonly servers?: () => readonly string[];
+  /** What {@link eraseTurns} did for the same erase. */
+  readonly turnsErased?: TurnsErased;
+}
+
+/** What went from the files of past turns. */
+export interface TurnsErased {
+  readonly erased: number;
+  /** The requests that the erased records had: a prompt of the history can be one of them. */
+  readonly goals: readonly string[];
+  /** The files that could not be changed. */
+  readonly failed: readonly FailedFile[];
 }
 
 /** What the person typed, of the messages of a chat. */
@@ -57,12 +80,17 @@ export function typedIn(messages: readonly Message[]): string[] {
 interface UnreadFile {
   readonly file: string;
   readonly code: string;
+  /** Of a file with damaged lines: their numbers, and those of them that name what was erased. */
+  readonly lines?: readonly number[];
+  readonly mayBeErased?: readonly number[];
 }
 
 export interface ChatWordsLeft {
   /** Records of past turns of the sessions or the user, and their files. */
   readonly turns: number;
   readonly turnFiles: readonly string[];
+  /** Those of them that could not be changed. */
+  readonly unchanged?: readonly FailedFile[];
   /** Whether the records of a user were to go, or of a chat with one. */
   readonly ofUser: boolean;
   /** Records that may be of them: they name another folder, no session or user, or a name that is masked or cut. */
@@ -84,8 +112,12 @@ export interface ChatWordsLeft {
 
 type Row = Record<string, unknown>;
 
-/** The rows of a file with one JSON object per line. No file has none. A line that is damaged can hold anything. */
-function* rowsOf(file: string, unread: (code: string) => void): Generator<Row, void> {
+/** The rows of a file with one JSON object per line. No file has none. A line that is damaged can hold anything: `isNamed` looks at it. */
+function* rowsOf(
+  file: string,
+  unread: (code: string, lines?: Pick<UnreadFile, "lines" | "mayBeErased">) => void,
+  isNamed: (line: string) => boolean = () => false,
+): Generator<Row, void> {
   let text: string;
   try {
     requireFile(file);
@@ -95,19 +127,25 @@ function* rowsOf(file: string, unread: (code: string) => void): Generator<Row, v
     if (code !== "ENOENT") unread(code);
     return;
   }
-  let isDamaged = false;
-  for (const line of text.split("\n")) {
+  const damaged: number[] = [],
+    named: number[] = [];
+  for (const [index, line] of text.split("\n").entries()) {
     if (line.trim() === "") continue;
     let row: unknown;
     try {
       row = JSON.parse(line);
     } catch {
-      isDamaged = true;
+      damaged.push(index + 1);
+      if (isNamed(line)) named.push(index + 1);
       continue;
     }
     if (row !== null && typeof row === "object") yield row as Row;
   }
-  if (isDamaged) unread("damaged line");
+  if (damaged.length > 0)
+    unread("damaged line", {
+      lines: damaged,
+      ...(named.length > 0 ? { mayBeErased: named } : {}),
+    });
 }
 
 /** A path can be a link to a device or a pipe, and reading one of these may never end. */
@@ -170,6 +208,7 @@ function sameName(name: StoredName | undefined, stored: unknown): "sure" | "uncl
 interface StoredSession {
   readonly name: StoredName;
   readonly user: StoredName | undefined;
+  readonly isShared: boolean;
 }
 
 /** The sessions a record can be of by its session name alone, without going through all of them. */
@@ -218,6 +257,8 @@ interface TurnPlaces {
   readonly files: ReadonlySet<string>;
   /** The folder of the erased chats, by the names that records can have for it. */
   readonly folders: ReadonlySet<string>;
+  /** Those of the names that no other folder has. */
+  readonly clearFolders: ReadonlySet<string>;
 }
 
 function turnPlaces(erased: ErasedChatWords, unread: UnreadFile[]): TurnPlaces {
@@ -238,13 +279,122 @@ function turnPlaces(erased: ErasedChatWords, unread: UnreadFile[]): TurnPlaces {
     ...(users.some(isMasked) ? userFiles(env, unread) : []),
   ];
   const folders =
-    workspaceRoot === undefined ? [] : [path.resolve(workspaceRoot), realPath(workspaceRoot)];
+      workspaceRoot === undefined ? [] : [path.resolve(workspaceRoot), realPath(workspaceRoot)],
+    stored = (names: readonly string[]): ReadonlySet<string> =>
+      new Set(names.map((folder) => trajectoryText(folder, "folder")));
   return {
     setup,
     users,
     files: new Set(files.map(realPath)),
-    folders: new Set(folders.map((folder) => trajectoryText(folder, "folder"))),
+    folders: stored(folders),
+    clearFolders: stored(folders.filter((folder) => storedFolderIsClear(folder, env))),
   };
+}
+
+type Whose = "sure" | "unclear" | undefined;
+
+/** Whether a record is of what was erased: "sure", or "unclear" when it can be of another chat or user too. */
+function whoseRow(erased: ErasedChatWords, places: TurnPlaces): (row: Row) => Whose {
+  const { sessions } = erased,
+    { folders, clearFolders } = places,
+    erasedUser = ownField(erased, "userId"),
+    erasedUserName = erasedUser === undefined ? undefined : storedUser(erasedUser);
+  const stored = sessions.map((of): StoredSession => {
+    const user = ownField(of, "userId");
+    return {
+      name: storedName(of.sessionId),
+      user: user === undefined ? undefined : storedUser(user),
+      isShared: ownField(of, "isShared") === true,
+    };
+  });
+  const named = sessionsByName(stored),
+    ofEachUser = [...new Map(stored.map((session) => [session.user?.text, session])).values()];
+  return (row) => {
+    const user = ownField(row, "userId"),
+      session = ownField(row, "sessionId"),
+      folder = String(ownField(row, "workspace")),
+      isHere = folders.has(folder);
+    const ofUser = erasedUserName === undefined ? undefined : sameName(erasedUserName, user);
+    if (ofUser === "sure") return ofUser;
+    const isNameless = session === undefined && isHere;
+    let kind: Whose = ofUser;
+    for (const one of isNameless ? ofEachUser : named(session)) {
+      const name = isNameless ? "unclear" : sameName(one.name, session),
+        by = sameName(one.user, user) ?? (user === undefined ? "unclear" : undefined);
+      if (name === undefined || by === undefined) continue;
+      const isIts =
+        !one.isShared &&
+        (clearFolders.has(folder) || (folders.size === 0 && ONE_CHAT.test(one.name.text)));
+      if (name === "sure" && by === "sure" && isIts) return "sure";
+      kind = "unclear";
+    }
+    return kind;
+  };
+}
+
+/** What goes from the files of past turns. */
+function erasedRows(erased: ErasedChatWords, places: TurnPlaces): ErasedRows {
+  const whose = whoseRow(erased, places),
+    user = ownField(erased, "userId"),
+    theUser = new Set(user === undefined ? [] : [storedUser(user).text]),
+    names = new Set(erased.sessions.map(({ sessionId }) => storedName(sessionId).text)),
+    users = new Set(places.users.map((name) => storedUser(name).text));
+  return {
+    goes: (row) => whose(row) === "sure",
+    mayGo: (said) =>
+      said("userId", theUser) === true ||
+      (said("sessionId", names) === true &&
+        said("workspace", places.folders) !== false &&
+        said("userId", users) !== false),
+  };
+}
+
+/** How many records of past turns are those of the erased chats or user for certain: so many {@link eraseTurns} would take out. */
+export function countTurns(erased: ErasedChatWords): number {
+  if (erased.sessions.length === 0 && ownField(erased, "userId") === undefined) return 0;
+  const places = turnPlaces(erased, []),
+    { goes } = erasedRows(erased, places);
+  let count = 0;
+  for (const file of places.files) {
+    const rows = new Set<string>(); // what a stopped erase left has most of them twice
+    for (const name of [file, ...leftoversOf(file)])
+      for (const row of rowsOf(name, () => undefined)) if (goes(row)) rows.add(JSON.stringify(row));
+    count += rows.size;
+  }
+  return count;
+}
+
+function leftoversOf(file: string): readonly string[] {
+  try {
+    return leftovers(file);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Takes the past turns of the erased chats, and all of the erased user, out of their files. Those that may be of others stay. Never
+ * throws: what could not be changed is in `failed`.
+ */
+export function eraseTurns(erased: ErasedChatWords): TurnsErased {
+  if (erased.sessions.length === 0 && ownField(erased, "userId") === undefined)
+    return { erased: 0, goals: [], failed: [] };
+  const standard = defaultTrajectDbStorePath(erased.env);
+  try {
+    const places = turnPlaces(erased, []),
+      { ids, goals, erased: count, failed } = eraseTurnRows(
+        [...places.files],
+        erasedRows(erased, places),
+      );
+    try {
+      noteErasedTurns(standard, ids);
+    } catch (error) {
+      return { erased: count, goals, failed: [...failed, { file: standard, code: codeOf(error) }] };
+    }
+    return { erased: count, goals, failed };
+  } catch (error) {
+    return { erased: 0, goals: [], failed: [{ file: standard, code: codeOf(error) }] };
+  }
 }
 
 /**
@@ -292,55 +442,36 @@ function lookForWords(erased: ErasedChatWords): ChatWordsLeft {
       drafts: [],
       ...promptsLeft(erased.typed, new Set(), erased.remembered ?? [], undefined, env),
     };
-  const { setup, users, files, folders } = turnPlaces(erased, unread),
+  const places = turnPlaces(erased, unread),
+    { setup, users, files } = places,
     servers = new Set([setup.server, ...(erased.servers?.() ?? []).map(trajectoryServerAddress)]);
-  const erasedUserName = erasedUser === undefined ? undefined : storedUser(erasedUser);
-  const stored = sessions.map((of): StoredSession => {
-    const user = ownField(of, "userId");
-    return {
-      name: storedName(of.sessionId),
-      user: user === undefined ? undefined : storedUser(user),
-    };
-  });
-  const named = sessionsByName(stored),
-    ofEachUser = [...new Map(stored.map((session) => [session.user?.text, session])).values()];
-  const whose = (row: Row): "sure" | "unclear" | undefined => {
-    const user = ownField(row, "userId"),
-      session = ownField(row, "sessionId"),
-      isHere = folders.has(String(ownField(row, "workspace")));
-    const ofUser = erasedUserName === undefined ? undefined : sameName(erasedUserName, user);
-    if (ofUser === "sure") return ofUser;
-    const isNameless = session === undefined && isHere;
-    let kind = ofUser;
-    for (const one of isNameless ? ofEachUser : named(session)) {
-      const name = isNameless ? "unclear" : sameName(one.name, session),
-        by = sameName(one.user, user) ?? (user === undefined ? "unclear" : undefined);
-      if (name === undefined || by === undefined) continue;
-      const isIts = isHere || (folders.size === 0 && ONE_CHAT.test(one.name.text));
-      if (name === "sure" && by === "sure" && isIts) return "sure";
-      kind = "unclear";
-    }
-    return kind;
-  };
+  const whose = whoseRow(erased, places),
+    rules = erasedRows(erased, places),
+    before = erased.turnsErased;
   const found = { sure: 0, unclear: 0 },
-    places = { sure: new Set<string>(), unclear: new Set<string>() },
-    goals = new Set<string>();
-  for (const file of files) {
-    for (const row of rowsOf(file, (code) => unread.push({ file, code }))) {
+    filesOf = { sure: new Set<string>(), unclear: new Set<string>() },
+    goals = new Set<string>(before?.goals);
+  for (const file of [...files].flatMap((name) => [name, ...leftoversOf(name)])) {
+    const cannotRead: Parameters<typeof rowsOf>[1] = (code, lines) =>
+      unread.push({ file, code, ...lines });
+    for (const row of rowsOf(file, cannotRead, (line) => mayBeErased(line, rules))) {
       const kind = whose(row);
       if (kind === undefined) continue;
       found[kind] += 1;
-      places[kind].add(file);
+      filesOf[kind].add(file);
       const goal = ownField(row, "goal");
       if (kind === "sure" && typeof goal === "string") goals.add(goal);
     }
   }
   return {
     turns: found.sure,
-    turnFiles: [...places.sure],
+    turnFiles: [...filesOf.sure],
+    unchanged: (before?.failed ?? []).filter(
+      ({ file }) => !unread.some((other) => other.file === file),
+    ),
     ofUser: users.length > 0,
     unclearTurns: found.unclear,
-    unclearFiles: [...places.unclear],
+    unclearFiles: [...filesOf.unclear],
     unread,
     drafts: [
       ...[...new Set(sessions.map(({ sessionId }) => sessionId))]
@@ -513,7 +644,7 @@ function promptsLeft(
 ): Pick<ChatWordsLeft, "prompts" | "unclearPrompts" | "promptFile" | "unreadPrompts"> {
   const promptFile = tuiInputHistoryFilePath(env),
     erased = [...typed, ...remembered].filter((text) => text.trim() !== "");
-  if (erased.length === 0 && since === undefined)
+  if (erased.length === 0 && goals.size === 0 && since === undefined)
     return { prompts: 0, unclearPrompts: 0, promptFile };
   let unreadPrompts: string | undefined;
   const rows = [...rowsOf(promptFile, (code) => (unreadPrompts = code))];
@@ -584,11 +715,20 @@ export function chatWordsLeftText(
 ): string | undefined {
   const all = (files: readonly string[]): string => list(files.map(shown)),
     turns = left.turns + left.unclearTurns > 0;
+  const isDamaged = ({ lines }: UnreadFile): boolean => lines !== undefined,
+    unchanged = left.unchanged ?? [],
+    why = [...new Set(unchanged.map(({ code }) => code))].join(", ");
   const places = [
-    ...(left.turns > 0 ? [`the records of past turns in ${all(left.turnFiles)}`] : []),
+    ...(left.turns > 0
+      ? [
+          `the records of past turns in ${all(left.turnFiles)}${why === "" ? "" : ` (${left.turnFiles.length === 1 ? "it" : "they"} could not be changed: ${why})`}`,
+        ]
+      : unchanged.map(
+          ({ file, code }) => `what ${shown(file)} may still have (it could not be changed: ${code})`,
+        )),
     ...(left.unclearTurns > 0
       ? [
-          `records of past turns in ${all(left.unclearFiles)} that may be of these chats (they name another folder, no session or user, or a name that is masked or cut)`,
+          `records of past turns in ${all(left.unclearFiles)} that may be of these chats (they name another folder, no session or user, or a name that is masked or cut, or another project's chat has the same name)`,
         ]
       : []),
     ...(left.prompts > 0
@@ -602,10 +742,13 @@ export function chatWordsLeftText(
         ]
       : []),
     ...(left.drafts.length > 0 ? [`what was typed and not sent, in ${all(left.drafts)}`] : []),
-    ...left.unread.map(
-      ({ file, code }) =>
-        `any records of past turns in ${shown(file)} that cannot be read (${code})`,
-    ),
+    ...left.unread
+      .filter((file) => !isDamaged(file))
+      .map(
+        ({ file, code }) =>
+          `any records of past turns in ${shown(file)} that cannot be read (${code})`,
+      ),
+    ...left.unread.filter(isDamaged).flatMap((file) => damagedLineWords(file, shown)),
     ...(left.unreadPrompts !== undefined
       ? [
           `any typed prompts in ${shown(left.promptFile)} that cannot be read (${left.unreadPrompts})`,
@@ -644,7 +787,10 @@ export function chatWordsLeftText(
           "What was not sent is in a file of its own, one for all chats of the same name: delete that file.",
         ]
       : []),
-    ...(left.unread.length > 0 ||
+    ...(left.unread.some(isDamaged)
+      ? ["Look at a damaged line, and delete it if it is of what you erased."]
+      : []),
+    ...(left.unread.some((file) => !isDamaged(file)) ||
     left.unreadPrompts !== undefined ||
     left.unreadConfig !== undefined
       ? ["Repair a file that cannot be read, and look into it yourself."]
@@ -656,11 +802,27 @@ export function chatWordsLeftText(
   return `${list([...others, ...places])}. ${steps.join(" ")}`;
 }
 
+/**
+ * Whether an erase did not reach all of its records: one is still in its file, or a file or a line that can hold one cannot be read. A
+ * damaged line that names nothing of what was erased does not count: every erase would fail for it.
+ */
+export function mayHoldErased({ turns, unchanged = [], unread }: ChatWordsLeft): boolean {
+  return (
+    turns > 0 ||
+    unchanged.length > 0 ||
+    unread.some(({ lines, mayBeErased: named }) => lines === undefined || named !== undefined)
+  );
+}
+
 /** The added `--json` fields; none when nothing is left. */
 export function chatWordsLeftFields(left: ChatWordsLeft): {
   readonly trajectoriesLeft?: number;
   readonly trajectoriesLeftIn?: string[];
-  readonly trajectoryFilesFailed?: { readonly file: string; readonly code: string }[];
+  readonly trajectoryFilesFailed?: {
+    readonly file: string;
+    readonly code: string;
+    readonly lines?: number[];
+  }[];
   readonly trajectoryServers?: string[];
   readonly promptsLeft?: number;
   readonly promptsUnclear?: number;
@@ -669,7 +831,8 @@ export function chatWordsLeftFields(left: ChatWordsLeft): {
   readonly draftsLeftIn?: string[];
 } {
   const turns = left.turns + left.unclearTurns,
-    failed = [
+    failed: readonly UnreadFile[] = [
+      ...(left.unchanged ?? []),
       ...left.unread,
       ...(left.unreadConfig !== undefined
         ? [{ file: left.unreadConfig, code: "invalid-config" }]
@@ -683,7 +846,12 @@ export function chatWordsLeftFields(left: ChatWordsLeft): {
         }
       : {}),
     ...(failed.length > 0
-      ? { trajectoryFilesFailed: failed.map(({ file, code }) => ({ file, code })) }
+      ? {
+          trajectoryFilesFailed: failed.map(({ file, code, lines }) => ({
+            ...{ file, code },
+            ...(lines !== undefined ? { lines: [...lines] } : {}),
+          })),
+        }
       : {}),
     ...(left.servers.length > 0 ? { trajectoryServers: [...left.servers] } : {}),
     ...(left.prompts > 0 ? { promptsLeft: left.prompts } : {}),

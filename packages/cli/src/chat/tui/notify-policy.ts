@@ -23,6 +23,7 @@
  */
 import { APPROVAL_HIDDEN_TEXT_WARNING, hasHiddenApprovalText, replaceControlCharsWithSpaces, sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";
 import { knownTurnFailureHeadline } from "../turn-failure-headlines.js";
+import { LANE_STALL_NOTICE_MS } from "../lane-attention.js";
 import { fileOfAddress } from "./answer-files.js";
 import { visibleInlineText } from "./markdown-format.js";
 
@@ -81,7 +82,8 @@ export type TuiNotifyEvent =
       /** W2-15 — a background lane settled (done/failed; a cancelled lane never notifies). */
       readonly kind: "lane-settled";
       readonly laneId: string;
-      readonly status: "done" | "failed" | "cancelled";
+      /** `waiting`: its workflow waits for a reply of yours. `stalled`: nothing was heard of it for some minutes. Both once. */
+      readonly status: "done" | "failed" | "cancelled" | "waiting" | "stalled";
       /** The lane's task text — clipped to a preview. */
       readonly task: string;
     }
@@ -131,6 +133,14 @@ export function decideTurnNotification(
       return undefined; // the operator cancelled it — they're at the keyboard
     }
     const preview = oneLinePreview(event.task);
+    if (event.status === "waiting" || event.status === "stalled") {
+      const what = event.status === "waiting" ? "needs your reply" : `is stalled, nothing heard for ${LANE_STALL_NOTICE_MS / 60_000} minutes`;
+      return {
+        message: `Omega — background ${oneLinePreview(event.laneId)} ${what}${preview.length > 0 ? `: ${preview}` : ""}`,
+        // It goes no further without you, as with an approval.
+        ...(event.status === "waiting" ? { title: "● Omega — action required", bell: true } : { bell: false })
+      };
+    }
     return {
       message: `Omega — background ${oneLinePreview(event.laneId)} ${event.status}${preview.length > 0 ? `: ${preview}` : ""}`,
       bell: false

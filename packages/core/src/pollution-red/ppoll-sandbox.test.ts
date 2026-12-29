@@ -375,6 +375,9 @@ const CASES: { readonly [A in AdapterName]: { readonly [G in keyof (typeof ADAPT
       baseDir: { poison: () => fixture.other },
       files: { poison: () => ({ "INHERITED.txt": "inherited" }) },
       fileModes: { poison: () => ({ "INHERITED.txt": 0o777 }) },
+      directoryModes: { poison: () => ({ "inherited": 0o777 }) },
+      modifiedTimes: { poison: () => ({ "INHERITED.txt": 0 }) },
+      links: { poison: () => ({ "inherited-link": "INHERITED.txt" }) },
       label: { poison: () => "inherited-label" },
       ownershipScope: { poison: () => "inherited-scope" },
       prefix: { poison: () => "inherited-prefix-" }
@@ -421,6 +424,9 @@ const CASES: { readonly [A in AdapterName]: { readonly [G in keyof (typeof ADAPT
       baseDir: { poison: () => fixture.other },
       files: { poison: () => ({ "INHERITED.txt": "inherited" }) },
       fileModes: { poison: () => ({ "INHERITED.txt": 0o777 }) },
+      directoryModes: { poison: () => ({ "inherited": 0o777 }) },
+      modifiedTimes: { poison: () => ({ "INHERITED.txt": 0 }) },
+      links: { poison: () => ({ "inherited-link": "INHERITED.txt" }) },
       label: { poison: () => "inherited-label" },
       ownershipScope: { poison: () => "inherited-scope" },
       prefix: { poison: () => "inherited-prefix-" }
@@ -448,6 +454,9 @@ const CASES: { readonly [A in AdapterName]: { readonly [G in keyof (typeof ADAPT
       baseDir: { poison: () => fixture.other },
       files: { poison: () => ({ "INHERITED.txt": "inherited" }) },
       fileModes: { poison: () => ({ "INHERITED.txt": 0o777 }) },
+      directoryModes: { poison: () => ({ "inherited": 0o777 }) },
+      modifiedTimes: { poison: () => ({ "INHERITED.txt": 0 }) },
+      links: { poison: () => ({ "inherited-link": "INHERITED.txt" }) },
       label: { poison: () => "inherited-label" },
       ownershipScope: { poison: () => "inherited-scope" },
       prefix: { poison: () => "inherited-prefix-" }

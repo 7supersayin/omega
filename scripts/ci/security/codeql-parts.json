@@ -1,5 +1,5 @@
 {
-  "$comment": "How security.yml divides CodeQL over parallel jobs; scripts/ci/security/codeql.mjs reads it and docs/maintainers/CI-SECURITY.md explains it. queries: the ids each JavaScript part runs, balanced by the measured cost of each query (CodeQL 2.27.1, main 7a8d395b); every query of the default suite that is not listed runs in the part javascript-rest. extraction: the directories read at the same time, balanced by measured time; one more process reads everything else. pathsIgnore: the only files CodeQL does not read, the scanner seeds.",
+  "$comment": "How security.yml divides CodeQL over parallel jobs; scripts/ci/security/codeql.mjs reads it and docs/maintainers/CI-SECURITY.md explains it. queries: the ids each JavaScript part runs, balanced by the measured cost of each query (CodeQL 2.27.1, main 7a8d395b); javascript-10 and javascript-11 hold one query each, the two that take longest by far; every query of the default suite that is not listed runs in the part javascript-rest. extraction: the directories read at the same time, balanced by measured time; one more process reads everything else. pathsIgnore: the only files CodeQL does not read, the scanner seeds.",
   "pathsIgnore": [
     "scripts/ci/security/selftest/fixtures"
   ],
@@ -40,7 +40,6 @@
       "js/incomplete-sanitization",
       "js/incomplete-url-substring-sanitization",
       "js/insufficient-key-size",
-      "js/shell-command-injection-from-environment",
       "js/stored-xss",
       "js/system-prompt-injection"
     ],
@@ -79,8 +78,7 @@
       "js/client-side-unvalidated-url-redirection",
       "js/cross-window-information-leak",
       "js/incomplete-url-scheme-check",
-      "js/sensitive-get-query",
-      "js/weak-cryptographic-algorithm"
+      "js/sensitive-get-query"
     ],
     "javascript-7": [
       "js/host-header-forgery-in-email-generation",
@@ -120,6 +118,12 @@
       "js/stack-trace-exposure",
       "js/unsafe-deserialization",
       "js/unsafe-jquery-plugin"
+    ],
+    "javascript-10": [
+      "js/shell-command-injection-from-environment"
+    ],
+    "javascript-11": [
+      "js/weak-cryptographic-algorithm"
     ]
   }
 }

@@ -10776,7 +10776,7 @@ describe("chatCommand (X7 /init + command palette)", () => {
         token: "/task",
         reason: "missing-arguments",
         detail: "missing background task id",
-        valid: ["/task <id>", "/task <id> --json", "/task <id> --follow", "/task <id> shell", "/task <id> open"]
+        valid: ["/task <id>", "/task <id> --json", "/task <id> --follow", "/task <id> --transcript", "/task <id> shell", "/task <id> open"]
       }),
       expect.objectContaining({
         protocol: "omega-chat-command-error/v0",
@@ -17152,10 +17152,9 @@ describe("chatCommand (Phase 3C protection — risk-tier confirmation)", () => {
     expect(run.error).toMatch(/denied/i);
   });
 
-  it("(e) SAFETY NET: a destructive shape the CLASSIFIER under-rates (truncate -s 0) is still gated → declined → not executed", async () => {
-    // `truncate -s 0 canary.txt` classifies as LOW by the core classifier, so without the chat safety
-    // net it would auto-run and wipe the file. The safety net escalates it to the gate; with
-    // confirm→false it is blocked, and the canary survives — the falsifiable proof harm was prevented.
+  it("(e) SAFETY NET: a destructive shape (truncate -s 0) is gated → declined → not executed", async () => {
+    // The core classifier rates `truncate -s 0 canary.txt` high, and the chat's safety net knows its shape
+    // too. The gate asks; with confirm→false it is blocked, and the canary survives.
     // (`find . -delete`, this test's old subject, is now refused by the sandbox denylist before any
     // gate — it is the `rm` it runs; see (e2).)
     const canary = path.join(workspace, "canary.txt");

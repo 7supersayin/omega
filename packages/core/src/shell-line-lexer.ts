@@ -350,6 +350,7 @@ class Lexer {
     let command = true; // a command, or a word of the shell such as `case`, may stand here
     let named = false; // the next word is the name of a loop or a function
     let behind = -1; // where a word may go on with an assignment
+    let list = false; // there the list of an array ends
     const joined = new Set<ShellToken>(); // the words that may belong to what stands before them
     const near = new Set<ShellToken>(); // all words that start there
     let from = 0; // where this command starts
@@ -376,7 +377,12 @@ class Lexer {
       const ch = src[this.i]!;
       if (ch === " " || ch === "\t") { this.i += 1; continue; }
       if (ch === "\\" && src[this.i + 1] === "\n") { if (behind === this.i) behind += 2; this.i += 2; continue; }
-      if (ch === "#") {
+      const goesOn = list && this.i === behind;
+      // Bash reads a `#` right behind a list, and one inside a pattern of a `[[ … ]]`, as a part of the word. The simpler reading takes it for a comment.
+      const isText = ch === "#" && this.seen.simple !== true && (goesOn || (test && /[^\s;&]/.test(src[this.i - 1] ?? " ")));
+      if (isText) this.seen.differs = true;
+      if (isText && goesOn) this.notRead("a `#` behind the list of an array"); // it is a comment in zsh
+      if (ch === "#" && !isText) {
         const start = this.i;
         while (this.i < src.length && src[this.i] !== "\n") this.i += 1;
         this.comments.push([start, this.i]);
@@ -388,6 +394,7 @@ class Lexer {
         this.i += 1;
         if (closeParen && parens === 0 && (cases === 0) !== (simpleCases === 0) && this.seen.partly !== true) this.seen.differs = true;
         if (closeParen && parens === 0 && (this.seen.simple === true ? simpleCases : cases) === 0) return nextCommand(true), this.bothWays(tokens, joined, near);
+        list = parens > 0 && parens === array;
         if (parens > 0) parens -= 1;
         if (parens < array) array = -1;
         if (parens < level) {
@@ -412,6 +419,7 @@ class Lexer {
           }
           this.i = arith + 2;
           behind = this.i;
+          list = false;
           tokens.push({ kind: "arith-command", body, nested: this.nestedIn(body) });
           continue;
         }
@@ -454,7 +462,7 @@ class Lexer {
         continue;
       }
       if (start === behind) near.add(word);
-      if ((start === behind || (evaluated >= from && behind > evaluated)) && this.mayBelong(word, start)) {
+      if ((start === behind || (evaluated >= from && behind > evaluated)) && (this.mayBelong(word, start) || goesOn)) {
         joined.add(word);
         again ??= { words: [], read: this.work.read };
         again.words.push(word);
@@ -475,7 +483,8 @@ class Lexer {
       if (first && text === "esac" && simpleCases > 0) simpleCases -= 1;
       if ((first || command) && text === "case") cases += 1;
       if ((first || command) && text === "esac" && cases > 0) cases -= 1;
-      test = test ? text !== "]]" : (first || command) && text === "[[";
+      const isBehindList = list && previous?.kind === "op" && previous.op === ")"; // no keyword stands behind an assignment
+      test = test ? text !== "]]" : (first || command) && !isBehindList && text === "[[";
       command = named || ((first || command) && BEFORE_A_COMMAND.has(text));
       named = (first || command) && BEFORE_A_NAME.has(text);
       inIndex ||= OPENS_AN_INDEX.test(src.slice(start, this.i)) && openBrackets(src.slice(start, this.i)) > 0;

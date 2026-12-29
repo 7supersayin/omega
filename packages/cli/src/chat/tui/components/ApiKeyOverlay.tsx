@@ -7,7 +7,7 @@ import { useLiveState } from "../live-state.js"; import { inOneLine, pastedApiKe
 import { FIELD_HINT } from "./choice-hint.js";
 import { mayBeKey } from "../open-field.js";
 import { insideFrame } from "./ListFrame.js";
-import { PickList } from "./PickList.js";
+import { deleteLastWord, PickList } from "./PickList.js";
 import { FieldRow, KeyCard, Said, useIsLow } from "./surface/index.js";
 import { usePickerInput } from "../picker-input.js";
 import { terminalQuietBefore } from "../terminal-input-guard.js";
@@ -36,6 +36,8 @@ export type ApiKeyOverlayAction =
   | { readonly kind: "moveVendor"; readonly delta: -1 | 1 }
   | { readonly kind: "pickVendor"; readonly index: number }
   | { readonly kind: "backspace" }
+  | { readonly kind: "clear" }
+  | { readonly kind: "deleteWord" }
   | { readonly kind: "append"; readonly ch: string }
   | { readonly kind: "cancel" }
   | { readonly kind: "noop" };
@@ -69,6 +71,8 @@ export function apiKeyOverlayAction(ch: string, key: ApiKeyKey, _keyEmpty = fals
   if (key.upArrow) { return { kind: "moveVendor", delta: -1 }; }
   if (key.downArrow || key.tab) { return { kind: "moveVendor", delta: 1 }; }
   if (key.backspace || key.delete) { return { kind: "backspace" }; }
+  if (key.ctrl === true && ch.toLowerCase() === "u") { return { kind: "clear" }; }
+  if (key.ctrl === true && ch.toLowerCase() === "w") { return { kind: "deleteWord" }; }
   if (!key.ctrl && !key.meta && ch.length > 0) {
     const text = secretInputText(ch);
     if (text !== undefined) { return { kind: "append", ch: text }; }
@@ -178,6 +182,9 @@ export function ApiKeyOverlay({ theme, onSubmit, onCancel, vendor, startVendor, 
     if (action.kind === "backspace") {
       setKey(liveKey().slice(0, -1));
       typedRef.current.back(liveKey() === "");
+    } else if (action.kind === "clear" || action.kind === "deleteWord") {
+      setKey(action.kind === "clear" ? "" : deleteLastWord(liveKey()));
+      if (liveKey() === "") typedRef.current.begin();
     } else if (action.kind === "append") {
       // The second half of one paste goes behind the first; a key from its beginning, or one that comes later, is the whole once more.
       const early = earlyAtRef.current;

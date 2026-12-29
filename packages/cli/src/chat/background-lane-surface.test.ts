@@ -440,6 +440,7 @@ describe("background lane slash surface", () => {
           "/task <id>",
           "/task <id> --json",
           "/task <id> --follow",
+          "/task <id> --transcript",
           "/task <id> shell",
           "/task <id> open",
         ],
@@ -956,5 +957,50 @@ describe("/task --follow", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  const talked = (): ChatBackgroundTask => ({
+    ...doneTask(),
+    transcript: {
+      protocol: "omega-chat-background-lane-transcript/v1", attempts: 2, capturedAt: "2026-06-19T00:00:00.000Z",
+      messages: [
+        { role: "user", content: "fix parser\nand its test" },
+        { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "read\u001b[2J", arguments: { path: "a\u001b]0;own\u0007.ts" } }] },
+        { role: "tool", name: "read", toolCallId: "c1", content: "body\u001b[31m red" },
+        { role: "assistant", content: "patched parser" },
+      ],
+      truncated: { droppedMessages: 3, clippedMessages: 1 },
+    },
+  });
+  async function task(line: string, one: ChatBackgroundTask = talked()): Promise<string> {
+    const out = capture();
+    const commands = createBackgroundLaneSlashCommands({
+      io: { stdout: out.stdout }, json: false, getBackgroundTasks: () => [one], waitForRunningBackgroundTasks: async () => {},
+      startBackgroundTask: async () => {}, resumeBackgroundTask: async () => "", cancelBackgroundTask: async () => "", routeMergeTask: (id) => ({ id }),
+    });
+    await commands.find(({ name }) => name === "/task")!.run(line, { pendingTurnInput: undefined });
+    return out.text();
+  }
+
+  it("--transcript shows the lane's conversation on real lines, safe for the terminal", async () => {
+    const text = await task("/task bg-1 --transcript");
+    expect(text).toContain("transcript of bg-1 · done · attempt 2");
+    expect(text).toMatch(/\n\s+1\. user\n\s+fix parser\n\s+and its test\n/u);
+    expect(text).toContain("patched parser");
+    expect(text).toContain("3 earlier messages left out, 1 shortened");
+    expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f]/u);
+  });
+
+  it("--transcript --json gives it whole", async () => {
+    const [line] = jsonLines(await task("/task bg-1 --json --transcript"));
+    expect(line?.task).toMatchObject({ ok: true, id: "bg-1", status: "done", transcript: { attempts: 2, messages: [{ role: "user" }, {}, {}, { content: "patched parser" }] } });
+    expect(await task("/task bg-1 --transcript --json")).not.toContain("\u001b");
+  });
+
+  it("--transcript says when there is none, and goes with no other action", async () => {
+    expect(await task("/task bg-1 --transcript", { ...doneTask(), status: "running" })).toContain("has no saved conversation yet");
+    expect(jsonLines(await task("/task bg-1 --transcript --json", doneTask()))[0]?.task).toMatchObject({ ok: false, reason: "no_transcript" });
+    expect(await task("/task bg-9 --transcript")).toContain("No background task or artifact found");
+    for (const line of ["/task bg-1 --transcript --follow", "/task bg-1 --transcript shell"]) expect(await task(line)).toContain("received unexpected arguments");
   });
 });

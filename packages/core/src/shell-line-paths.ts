@@ -24,6 +24,8 @@
  * - A path or glob through a process's `/proc/P/root` or `/proc/P/cwd` link is also checked as the
  *   path it names from `/` or from the cwd (`/proc/self/root/w/.env` as `/w/.env`), which a container
  *   path does not reach through the host's own `/proc`.
+ * - A loop runs its body again, and a function runs where it is called: {@link LaterRounds} reads those parts once more, from each
+ *   directory that a later round or a call can start in. Where these are too many to follow, the line is asked about.
  * - The guard looks at a bounded number of paths and directories per line. Past that, the rest of the
  *   line was never checked, so with protected paths set it counts as naming one: the line is refused.
  */
@@ -34,6 +36,7 @@ import type { ShellField } from "./shell-line-expand.js";
 import type { PatternUse, ShellMention } from "./shell-line-mentions.js";
 import { expandGlobOnDisk, fieldGlobSegments, literalSegments, matchGlobSegment, normalizeGlobSegments, patternCouldReference, procLinkPaths, patternStarts, procLinkPatterns, segmentHasWildcard, startsAtDrive, textOfSegment, withParents, type FieldGlob, type GlobBudget, type GlobSegment, type PatternStart } from "./shell-line-glob.js";
 import { LONGEST_PATH, type PathLookup, type PathReads } from "./path-lookups.js";
+import type { ShellScope, ShellStep } from "./shell-line-commands.js";
 import type { SandboxCommandUnresolved } from "./types.js";
 
 export interface ShellFieldInfo {
@@ -48,6 +51,9 @@ export function shellFieldInfo(field: ShellField): ShellFieldInfo {
   if (unknown || fieldGlobSegments(field.pieces) !== undefined) return { field, unknown };
   return { field, literal: field.pieces.map((piece) => (piece.kind === "lit" ? piece.text : "")).join(""), unknown: false };
 }
+
+/** The text of a field as far as the line tells it. */
+const textOfField = (field: ShellField): string => field.pieces.map((piece) => (piece.kind === "lit" ? piece.text : "")).join("");
 
 /** A word that reaches the program exactly as given (a direct argv entry: no shell, no globbing). */
 export function literalShellField(text: string): ShellFieldInfo {
@@ -77,6 +83,9 @@ export interface ShellPathPolicy {
   /** See {@link GlobBudget.nameTowardsWorkspace}. */
   readonly nameTowardsWorkspace?: (directory: string) => Promise<string | undefined>;
 }
+
+/** How {@link ShellPathTracker.check} is to read a word. */
+type CheckOptions = { readonly opened?: boolean; readonly excluded?: boolean; readonly git?: boolean; readonly mention?: ShellMention | undefined; readonly patterns?: PatternUse; readonly inText?: boolean; readonly reopens?: boolean; readonly reads?: boolean; readonly changes?: boolean; readonly readableOnly?: boolean; readonly inside?: QuotedPaths; readonly starts?: boolean; readonly signsIn?: boolean; readonly passedOver?: boolean; readonly asWritten?: "all" | "folder" };
 
 type Report = (factor: SandboxCommandUnresolved["factor"], detail: string, path?: string) => void;
 
@@ -141,10 +150,16 @@ export class ShellPathTracker {
   private temp: readonly string[] = [];
   /** What {@link windowsNames} found: a line often names the same few paths, and each is read from every folder the shell may be in. */
   private readonly windowsRead = new Map<string, WindowsSpellings>();
+  /** What {@link readRounds} reads again. */
+  readonly parts: LineParts | undefined;
+  /** It only looks from the directories of a later round: past a limit the line is asked about, not refused. */
+  private readonly isLater: boolean;
 
   /** `starts`: how many spellings of one folder the line starts in. Each limit counts for one, so that two reach none sooner. */
-  constructor(given: ShellPathPolicy, private readonly report: Report, reads: PathReads, private readonly starts = 1) {
+  constructor(given: ShellPathPolicy, private readonly report: Report, private readonly reads: PathReads, private readonly starts = 1, isLater = false) {
     this.realPath = reads.realPath;
+    this.isLater = isLater;
+    this.parts = isLater || given.protectedPathOf === undefined ? undefined : new LineParts(() => [this.cwds.size, this.cwdUnknown]);
     const { protectedPathOf, directoryOnHost, nameTowardsWorkspace } = given;
     // no prototype, like the policy it is given: a field nobody set stays unset
     const policy = this.policy = ownCopy<ShellPathPolicy>({
@@ -160,7 +175,55 @@ export class ShellPathTracker {
   /** The rest of the line goes unchecked: report it, and refuse it when there are paths to protect (fail closed). */
   private giveUp(detail: string): void {
     this.report("unresolvable_path_shape", detail);
-    if (this.policy.protectedPathOf !== undefined) this.hit ??= { matched: UNCHECKED };
+    if (this.policy.protectedPathOf !== undefined && !this.isLater) this.hit ??= { matched: UNCHECKED };
+    this.gaveUp = true;
+  }
+
+  private gaveUp = false;
+
+  /**
+   * Reads the loops and functions of the line again ({@link LaterRounds}), once all of it was read. `stops`: something was found that
+   * refuses the line.
+   */
+  async readRounds(stops: () => boolean): Promise<void> {
+    if (this.parts?.isReadAgain !== true || this.hit !== undefined || this.policy.protectedPathOf === undefined) return;
+    const later = new ShellPathTracker(this.policy, this.report, this.reads, this.starts, true);
+    [later.temp, later.globRelaxed] = [this.temp, this.globRelaxed];
+    const rounds = new LaterRounds(this.parts, later, [...this.cwds], { startsIn: this.startsIn, root: this.policy.root, before: this.policy.env?.["OLDPWD"], stops: () => stops() || later.hit !== undefined || later.gaveUp });
+    if (!(await rounds.read()) && !later.gaveUp) this.report("unresolvable_path_shape", "more directories than the guard follows in the rounds of a loop or the calls of a function");
+    this.hit ??= later.hit;
+    for (const directory of rounds.found) this.cwds.add(directory); // a program of the line may start there, too
+  }
+
+  /** Look from `directories` alone, for {@link LaterRounds}. `isUnknown`: the shell may stand somewhere else, too. */
+  standIn(directories: readonly string[], isUnknown: boolean): void {
+    this.cwds.clear();
+    for (const directory of directories) this.cwds.add(directory);
+    this.cwdUnknown = isUnknown;
+    this.checked.clear();
+    this.commandCwds = [];
+  }
+
+  /** Every directory a `cd TEXT` in `base` may lead to, as bash reads it first. */
+  async leadsTo(base: string, text: string): Promise<string[]> {
+    const out = new Set<string>();
+    for (const spelling of this.throughProc(fromDirectory(base, text))) for (const directory of [...await this.physical(spelling), ...this.windowsNames(spelling).outside]) out.add(directory);
+    for (const directory of [...out]) for (const real of await this.realDirectories(directory)) out.add(real);
+    return [...out];
+  }
+
+  /** Whether `cd` into `directory` succeeds, as far as the disk tells; of a container's one, whether the host has it. */
+  async isDirectory(directory: string): Promise<boolean> {
+    if (this.policy.directoryOnHost === undefined) return enters(directory);
+    const onHost = await this.policy.directoryOnHost(directory);
+    return onHost !== undefined && enters(onHost);
+  }
+
+  /** Whether `text` names something from `directory` that is there and no directory. In a container that is not known. */
+  async isPlainFile(directory: string, text: string): Promise<boolean> {
+    if (this.policy.directoryOnHost !== undefined) return false;
+    const place = path.resolve(fromDirectory(directory, text));
+    return (await this.realPath(place)) !== undefined && !(await askDisk(place, (each) => stat(each)).then((info) => info.isDirectory(), () => true));
   }
 
   /** What the words of a direct argv may cost beside {@link MAX_PATHS}. */
@@ -220,23 +283,36 @@ export class ShellPathTracker {
    * that is there. One that is protected, or may have something protected below it, always counts by itself.
    */
   private async isAnother(directory: string, from: string): Promise<boolean> {
-    const { protectedPathOf, protectedTargets, protectedNames, root } = this.policy;
-    if (protectedPathOf === undefined || protectedTargets === undefined || root === undefined || this.policy.directoryOnHost !== undefined || directory.length > LONGEST_NOT_THERE) return false;
-    if ((await this.realPath(from)) !== undefined || (await this.realPath(directory)) !== undefined) return false;
-    let top = directory;
-    let depth = 1;
-    for (; (await this.realPath(path.dirname(top))) === undefined; depth += 1) {
-      if (path.dirname(top) === top) return false;
-      top = path.dirname(top);
-    }
-    const listed = [...protectedTargets.map((entry) => entry.path), ...(protectedNames ?? []).map((name) => path.resolve(root, name))];
-    const kept = await (this.kept ??= Promise.all(listed.map(async (entry) => [entry, await this.throughLinks(entry)])));
-    for (const each of [top, await this.throughLinks(top)]) if (kept.flat().some((entry) => entry === each || entry.startsWith(each + path.sep))) return false;
-    for (const each of [directory, path.join(directory, "x")]) if ((await protectedPathOf(each)) !== undefined) return false;
-    const place = `${depth}:${path.dirname(top)}`;
+    if ((await this.realPath(from)) !== undefined) return false;
+    if (this.policy.directoryOnHost !== undefined) return false;
+    const found = await this.placeNotThere(directory);
+    if (found === undefined) return false;
+    const place = `${found.depth}:${found.above}`;
     if (this.notThere.has(place)) return true;
     this.notThere.add(place);
     return false;
+  }
+
+  /** How deep below which directory on disk `directory` is, when it is not there and nothing protected may lie below it. */
+  async placeNotThere(directory: string): Promise<{ readonly depth: number; readonly above: string } | undefined> {
+    const { protectedPathOf, protectedTargets, protectedNames, root, directoryOnHost } = this.policy;
+    if (protectedPathOf === undefined || protectedTargets === undefined || root === undefined || directory.length > LONGEST_NOT_THERE) return undefined;
+    // Of a container's directories outside the workspace the host tells nothing, but those above the workspace are there.
+    const isThere = async (place: string): Promise<boolean> => directoryOnHost === undefined ? (await this.realPath(place)) !== undefined
+      : !isOutside(place, root) || (await this.realPath((await directoryOnHost(place)) ?? "")) !== undefined;
+    if (await isThere(directory)) return undefined;
+    let top = directory;
+    let depth = 1;
+    for (; !(await isThere(path.dirname(top))); depth += 1) {
+      if (path.dirname(top) === top) return undefined;
+      top = path.dirname(top);
+    }
+    const listed = [...protectedTargets.map((entry) => entry.path), ...(protectedNames ?? []).map((name) => path.resolve(root, name))];
+    const real = async (place: string): Promise<string> => this.throughLinks((await directoryOnHost?.(place)) ?? place);
+    const kept = await (this.kept ??= Promise.all(listed.map(async (entry) => [entry, await real(entry)])));
+    for (const each of [top, await real(top)]) if (kept.flat().some((entry) => entry === each || entry.startsWith(each + path.sep))) return undefined;
+    for (const each of [directory, path.join(directory, "x")]) if ((await protectedPathOf(each)) !== undefined) return undefined;
+    return { depth, above: path.dirname(top) };
   }
 
   /** Where a path is once the links on its way are followed; the part that is not on disk stays as it is. */
@@ -272,9 +348,10 @@ export class ShellPathTracker {
    * whose names are listed (`all`) or printed (`folder`: the shell only looks into the folder of a pattern). Then a link that a `*` happens
    * to meet is no place that the line names.
    */
-  async check(field: ShellFieldInfo, options: { readonly opened?: boolean; readonly excluded?: boolean; readonly git?: boolean; readonly mention?: ShellMention | undefined; readonly patterns?: PatternUse; readonly inText?: boolean; readonly reopens?: boolean; readonly reads?: boolean; readonly changes?: boolean; readonly readableOnly?: boolean; readonly inside?: QuotedPaths; readonly starts?: boolean; readonly signsIn?: boolean; readonly passedOver?: boolean; readonly asWritten?: "all" | "folder" } = {}): Promise<void> {
+  async check(field: ShellFieldInfo, options: CheckOptions = {}): Promise<void> {
     const protectedPathOf = this.policy.protectedPathOf;
     if (protectedPathOf === undefined || this.hit !== undefined) return;
+    this.parts?.check(field, options);
     if (field.unknown) { this.report("unresolvable_path_shape", "a word whose value is known only when the line runs"); return; }
     if (options.passedOver === true || (options.asWritten === "folder" && field.literal !== undefined)) return;
     if (field.literal !== undefined) {
@@ -464,9 +541,16 @@ export class ShellPathTracker {
   /** The values `for x in WORD` gives `x`: the literal, or what bash's glob expands to. */
   async loopValues(field: ShellFieldInfo): Promise<string[] | undefined> {
     if (field.literal !== undefined) return [field.literal];
+    const values = await this.globValues(field);
+    this.parts?.list(field, values);
+    return values;
+  }
+
+  private async globValues(field: ShellFieldInfo): Promise<string[] | undefined> {
     const glob = field.unknown ? undefined : fieldGlobSegments(field.field.pieces);
     if (glob === undefined || field.field.pieces.some((piece) => piece.kind === "digits")) return undefined;
     const found = new Set<string>();
+    const slash = /\/*$/.exec(textOfField(field.field))![0]; // `*/` gives `app/`, so `${d}.env` is `app/.env`
     const full = glob.absolute || (this.onWindows && startsAtDrive(glob.segments));
     for (const base of full ? this.tops() : [...this.cwds]) {
       const starts = [{ folder: base, written: glob.absolute ? "/" : "", segments: glob.segments }, ...(full ? this.startsOf(glob.segments, glob.slashes === 2) : [])];
@@ -477,13 +561,13 @@ export class ShellPathTracker {
         isThere ||= matches.length > 0;
         for (const match of matches) {
           const below = match.slice(folder.length + (folder.endsWith(path.sep) ? 0 : 1));
-          found.add(this.onWindows ? written + withSlashes(below) : full ? match : below);
+          found.add((this.onWindows ? written + withSlashes(below) : full ? match : below) + slash);
         }
       }
-      if (!isThere) found.add(field.field.pieces.map((piece) => (piece.kind === "lit" ? piece.text : "")).join(""));
+      if (!isThere) found.add(textOfField(field.field));
     }
     const above = this.policy.namesOnly === true ? withParents(glob.segments) : undefined;
-    if (above !== undefined) found.add(`${glob.absolute ? "/" : ""}${above.map(textOfSegment).join("/")}`);
+    if (above !== undefined) found.add(`${glob.absolute ? "/" : ""}${above.map(textOfSegment).join("/")}${slash}`);
     return [...found];
   }
 
@@ -505,6 +589,7 @@ export class ShellPathTracker {
    * the line. True when the command has one.
    */
   async enterCommand(fields: readonly ShellFieldInfo[]): Promise<boolean> {
+    this.parts?.command(fields);
     this.commandCwds = [];
     if (this.policy.protectedPathOf === undefined || this.hit !== undefined) return false;
     const at = fields.findIndex((field) => field.literal !== undefined && CHDIR_PROGRAMS.has(path.basename(field.literal)));
@@ -543,6 +628,7 @@ export class ShellPathTracker {
 
   /** After one command's words were checked. */
   leaveCommand(): void {
+    this.parts?.endCommand();
     this.commandCwds = [];
   }
 
@@ -551,7 +637,8 @@ export class ShellPathTracker {
    * `plain`: the command certainly runs, once, in this shell, with no assignment or redirect of its own; when it is the
    * line's first command and reads `cd DIR` into a directory that exists, the shell is in DIR afterwards.
    */
-  async trackCd(fields: readonly ShellFieldInfo[], home: string | undefined, cdPathSet: boolean, plain = false): Promise<void> {
+  async trackCd(fields: readonly ShellFieldInfo[], home: string | undefined, cdPathSet: boolean, plain = false, sure = false): Promise<void> {
+    this.parts?.runs({ kind: "run", fields, home, cdPathSet, sure });
     const first = !this.walked;
     this.walked = true;
     const program = fields[0]?.literal;
@@ -560,8 +647,7 @@ export class ShellPathTracker {
     const name = fields[i]?.literal;
     if ((name !== "cd" && name !== "pushd") || this.policy.protectedPathOf === undefined || this.hit !== undefined) return;
     this.checked.clear(); // a word may name another file from the new directory
-    i += 1;
-    while (fields[i]?.literal?.startsWith("-") === true && fields[i]!.literal !== "-") i += 1;
+    i = operandOfCd(fields, i);
     const target = fields[i];
     if (target?.literal === "-") return; // a directory the set already holds
     const text = target === undefined ? home : target.literal;
@@ -900,3 +986,541 @@ async function kernelPath(spelling: string, realPath: PathLookup<string>): Promi
   }
   return current;
 }
+
+/** The index of what a `cd` or `pushd` at `at` is given: the word behind its options. */
+function operandOfCd(fields: readonly ShellFieldInfo[], at: number): number {
+  let i = at + 1;
+  while (fields[i]?.literal?.startsWith("-") === true && fields[i]!.literal !== "-") i += 1;
+  return i;
+}
+
+/** The checks of one command, or of the words of a list or a test, and from where they were made. */
+interface Look {
+  readonly kind: "look";
+  /** The words of the command, for a program that moves by itself ({@link ShellPathTracker.enterCommand}). */
+  readonly fields?: readonly ShellFieldInfo[];
+  readonly checks: (readonly [field: ShellFieldInfo, options: CheckOptions])[];
+  /** The patterns in the list of a `for`, with the names they gave. */
+  readonly lists: (readonly [field: ShellFieldInfo, values: ReadonlySet<string>])[];
+  /** What else depends on where the shell stands, such as the repository that `git` finds. */
+  readonly others: ((tracker: ShellPathTracker) => void | Promise<void>)[];
+  /** They were made from the first so many directories of the line; `isUnknown`: and the shell might stand somewhere else. */
+  readonly made: number;
+  readonly isUnknown: boolean;
+  /** Where they were made from since. */
+  readonly from: Set<string>;
+}
+
+/** A command, as far as it may move the shell. `sure`: see `ShellStep`. */
+interface Run {
+  readonly kind: "run";
+  readonly fields: readonly ShellFieldInfo[];
+  readonly home: string | undefined;
+  readonly cdPathSet: boolean;
+  readonly sure: boolean;
+}
+
+interface Part {
+  readonly kind: "part";
+  readonly scope: ShellScope;
+  /** Of a loop: its list, which is read once. */
+  head: LinePart[];
+  parts: LinePart[];
+  readonly step: { readonly sure: boolean; readonly name?: string };
+  /** How often a loop runs at most. */
+  rounds: number;
+}
+
+type LinePart = Look | Run | Part | Extract<ShellStep, { kind: "branch" }> | { readonly kind: "ways"; readonly ways: LinePart[][] };
+
+/** So many checks and commands of a line are kept; a longer line that has to be read again is asked about. */
+const MAX_KEPT = 200_000;
+const MOVES = new Set(["cd", "pushd", "popd"]);
+
+/** What a line does, in order and in the parts it has, kept while the line is read. */
+export class LineParts {
+  readonly parts: LinePart[] = [];
+  private readonly open: Part[] = [];
+  /** Where the next one goes: to the line, to the part that is open, or to one of the ways a command is read in. */
+  private readonly into: LinePart[][] = [this.parts];
+  private look: Look | undefined;
+  private kept = 0;
+  private repeats = false;
+  private moves = false;
+
+  constructor(private readonly now: () => readonly [directories: number, isUnknown: boolean]) {}
+
+  /** Whether the line has a loop or a function, and something that moves the shell. */
+  get isReadAgain(): boolean {
+    return this.repeats && this.moves;
+  }
+
+  get isWhole(): boolean {
+    return this.kept <= MAX_KEPT;
+  }
+
+  private keep(part: LinePart): void {
+    this.kept += 1;
+    if (this.isWhole) this.into.at(-1)!.push(part);
+  }
+
+  private current(fields?: readonly ShellFieldInfo[]): Look {
+    if (this.look !== undefined && fields === undefined) return this.look;
+    const [made, isUnknown] = this.now();
+    this.look = { kind: "look", ...(fields === undefined ? {} : { fields }), checks: [], lists: [], others: [], made, isUnknown, from: new Set() };
+    this.keep(this.look);
+    return this.look;
+  }
+
+  command(fields: readonly ShellFieldInfo[]): void {
+    this.current(fields);
+  }
+
+  endCommand(): void {
+    this.look = undefined;
+  }
+
+  check(field: ShellFieldInfo, options: CheckOptions): void {
+    if (field.unknown || options.passedOver === true) return;
+    if (field.literal !== undefined && path.isAbsolute(field.literal) && /^[\w./+~-]+$/.test(field.literal) && !field.literal.includes("/proc/")) return; // the same file from everywhere
+    this.kept += 1;
+    if (this.isWhole) this.current().checks.push([field, options]);
+  }
+
+  list(field: ShellFieldInfo, values: readonly string[] | undefined): void {
+    if (values !== undefined) this.current().lists.push([field, new Set(values)]);
+  }
+
+  also(other: (tracker: ShellPathTracker) => void | Promise<void>): void {
+    this.current().others.push(other);
+  }
+
+  runs(run: Run): void {
+    this.look = undefined;
+    this.moves ||= MOVES.has(programOf(run.fields).name ?? "");
+    if (run.fields.length > 0) this.keep(run);
+  }
+
+  /** How many parts are open: {@link leaveTo} closes those that the line itself does not. */
+  get depth(): number {
+    return this.open.length;
+  }
+
+  enter(scope: ShellScope, step: { readonly sure: boolean; readonly name?: string }): void {
+    this.look = undefined;
+    this.repeats ||= scope === "loop" || scope === "function";
+    const part: Part = { kind: "part", scope, step, head: [], parts: [], rounds: Infinity };
+    this.keep(part);
+    this.open.push(part);
+    this.into.push(part.parts);
+  }
+
+  leaveTo(depth: number): void {
+    this.look = undefined;
+    for (; this.open.length > depth; this.open.pop()) this.into.pop();
+  }
+
+  branch(step: Extract<ShellStep, { kind: "branch" }>): void {
+    this.look = undefined;
+    this.keep(step);
+  }
+
+  /** The list of the loop that is open was read: it gives so many words. */
+  listWasRead(count: number): void {
+    const part = this.open.at(-1);
+    this.look = undefined;
+    if (part?.scope !== "loop") return;
+    [part.head, part.parts, part.rounds] = [part.parts, [], count];
+    this.into[this.into.length - 1] = part.parts;
+  }
+
+  /** The next command is read once for each value of the variables in it: `read` for one of them. */
+  async ways(count: number, read: () => Promise<void>): Promise<void> {
+    if (count <= 1) return read();
+    const ways: LinePart[][] = [];
+    this.keep({ kind: "ways", ways });
+    this.into.push([]);
+    this.nextWay = () => {
+      this.look = undefined;
+      ways.push(this.into[this.into.length - 1] = []);
+    };
+    try {
+      await read();
+    } finally {
+      this.look = undefined;
+      this.into.pop();
+    }
+  }
+  nextWay: () => void = () => undefined;
+}
+
+/** What a command runs, past `builtin` and `command`, and where that stands. */
+function programOf(fields: readonly ShellFieldInfo[]): { readonly name: string | undefined; readonly at: number } {
+  const at = fields[0]?.literal === "builtin" || fields[0]?.literal === "command" ? 1 : 0;
+  return { name: fields[at]?.literal, at };
+}
+
+/** Where the shell came from last (`cd -`), and what `popd` goes back to, for one directory it may stand in. */
+interface Way {
+  readonly before: Set<string>;
+  readonly stacks: Map<string, readonly string[]>;
+}
+type Places = Map<string, Way>;
+
+/** Where the shell may stand. `stayed`: only if a `cd` failed although its directory is there. */
+interface Standing {
+  readonly at: Places;
+  readonly stayed: Places;
+  isUnknown: boolean;
+}
+
+/** Commands times directories that are read again, rounds of one loop, and calls in one another. Past these the line is asked about. */
+const MAX_STEPS = 60_000;
+const MAX_ROUNDS = 64;
+const MAX_CALLS = 48;
+/** More `..` in one word than this are not followed. */
+const MAX_UPS = 40;
+/** Stands for a directory that a program may make, whatever its name is. */
+const NEW_FOLDER = "-new-folder-";
+/** Directories a `pushd` puts aside. */
+const MAX_STACK = 16;
+/** Programs after which a directory they are given may be gone. */
+const TAKES_AWAY = /^g?(?:chmod|chown|ln|mv|rename|rm|rmdir|trash|umount|unlink)$/;
+const ONLY_UP = /^\.\.?(?:\/+\.\.?)*\/*$/;
+
+/**
+ * Reads the loops and the functions of a line again. The first reading takes each command once, in the order of the text, from every
+ * directory the shell may be in by then; but the second round of a loop starts where the first one ended (`for i in 1 2; do cat k; cd
+ * keys; done`), and a function runs where it is called. This one follows the shell through the rounds and the calls until they lead to
+ * no other directory, and has the checks of a command made from those it was not checked from before. What it finds only ever adds to
+ * what the first reading found.
+ */
+class LaterRounds {
+  private readonly order: ReadonlyMap<string, number>;
+  private readonly functions = new Map<string, Part[]>();
+  /** The names of directories that the line may take away, and whether it may be any. */
+  private readonly gone = new Set<string>();
+  private anyGone = false;
+  /** Directories the line makes. */
+  private readonly made = new Set<string>();
+  private readonly there = new Map<string, Promise<boolean>>();
+  /** The most `..` in one word of the line. */
+  private ups = 0;
+  private readonly leads = new Map<string, Promise<{ readonly isThere: boolean; readonly to: readonly string[] }>>();
+  private readonly calls = new Map<string, { isOpen: boolean; isAsked: boolean; readonly ends: Standing }>();
+  /** Where a `break`, a `continue` or a `return` leaves the loops and the function that are read now. */
+  private exits: { readonly scope: "loop" | "function"; readonly ends: Standing; readonly goesOn: Standing }[] = [];
+  private steps = 0;
+  private callsOpen = 0;
+  private isLost = false;
+  /** The directories the first reading did not know. */
+  readonly found = new Set<string>();
+
+  constructor(private readonly line: LineParts, private readonly tracker: ShellPathTracker, known: readonly string[], private readonly given: { readonly startsIn: number; readonly root: string | undefined; readonly before: string | undefined; readonly stops: () => boolean }) {
+    this.order = new Map(known.map((directory, index) => [directory, index]));
+  }
+
+  /** False when there was more to read than is followed. */
+  async read(): Promise<boolean> {
+    if (!this.line.isWhole) return false;
+    this.lookThrough(this.line.parts);
+    const start = nowhere();
+    const { before } = this.given;
+    for (const [directory, index] of this.order) if (index < this.given.startsIn) put(start.at, directory, before !== undefined && path.isAbsolute(before) ? [before] : [], [[]]);
+    await this.run(this.line.parts, start);
+    return !this.isLost;
+  }
+
+  /** Finds the functions, and what the line takes away. */
+  private lookThrough(parts: readonly LinePart[]): void {
+    const count = ({ field }: ShellFieldInfo): void => {
+      const text = textOfField(field);
+      if (text.includes("..")) for (const word of text.split(/[\s"'`=,:;(){}<>|&@]+/)) this.ups = Math.max(this.ups, word.split("..").length - 1);
+      this.isLost ||= this.ups > MAX_UPS;
+    };
+    for (const part of parts) {
+      if (part.kind === "look") for (const [field] of part.checks) count(field);
+      if (part.kind === "run") part.fields.forEach(count);
+      if (part.kind === "ways") part.ways.forEach((way) => this.lookThrough(way));
+      if (part.kind === "part") {
+        const { name } = part.step;
+        if (part.scope === "function" && name !== undefined) this.functions.set(name, [...(this.functions.get(name) ?? []), part]);
+        this.lookThrough(part.head);
+        this.lookThrough(part.parts);
+      }
+      if (part.kind !== "run") continue;
+      const at = part.fields.findIndex(({ literal }) => literal !== undefined && TAKES_AWAY.test(path.basename(literal)));
+      if (at < 0) continue;
+      this.anyGone ||= part.fields.some(({ literal }) => literal !== undefined && path.basename(literal) === "xargs");
+      for (const field of part.fields.slice(at + 1)) {
+        this.anyGone ||= field.unknown;
+        for (const name of textOfField(field.field).split(/[\\/]/).slice(field.literal === undefined ? 0 : -1)) this.gone.add(name);
+      }
+    }
+  }
+
+  private spend(count: number): boolean {
+    this.steps += count;
+    this.isLost ||= this.steps > MAX_STEPS;
+    return !this.isLost && !this.given.stops();
+  }
+
+  private async run(parts: readonly LinePart[], from: Standing): Promise<Standing> {
+    let now = from;
+    for (const part of parts) {
+      if (isNowhere(now) || !this.spend(1)) return now;
+      if (part.kind === "look") await this.lookAgain(part, now);
+      else if (part.kind === "run") now = await this.command(part, now);
+      else if (part.kind === "ways") {
+        const ends = nowhere();
+        for (const way of part.ways) add(ends, await this.run(way, now));
+        now = ends;
+      } else if (part.kind === "part" && part.scope !== "function") now = await this.part(part, now);
+    }
+    return now;
+  }
+
+  private async part(part: Part, from: Standing): Promise<Standing> {
+    if (part.scope === "subshell") {
+      const outer = this.exits;
+      this.exits = [];
+      await this.run(part.parts, from);
+      this.exits = outer;
+      return from;
+    }
+    const ends = part.scope === "loop" ? await this.loop(part, from) : part.scope === "choice" ? await this.choice(part, from) : await this.run(part.parts, from);
+    return part.step.sure ? ends : both(ends, from);
+  }
+
+  /** An `if` or a `case`: each branch starts where its condition ended. */
+  private async choice(part: Part, from: Standing): Promise<Standing> {
+    let [start, now] = [from, from];
+    const ends = nowhere();
+    let first = 0;
+    for (const [index, each] of [...part.parts, { kind: "branch", starts: "end" } as const].entries()) {
+      if (each.kind !== "branch") continue;
+      now = await this.run(part.parts.slice(first, index), now);
+      first = index + 1;
+      if (each.starts === "then") { start = now; continue; }
+      add(ends, now);
+      now = each.starts === "case" ? both(start, now) : start; // `;&` goes on in the next one
+    }
+    return both(ends, start);
+  }
+
+  private async loop(part: Part, from: Standing): Promise<Standing> {
+    let now = await this.run(part.head, from);
+    const starts = both(now, nowhere());
+    const ends = both(now, nowhere());
+    for (let round = 1; round <= part.rounds; round += 1) {
+      const exit = { scope: "loop", ends: nowhere(), goesOn: nowhere() } as const;
+      this.exits.push(exit);
+      const end = both(await this.run(part.parts, now), exit.goesOn);
+      this.exits.pop();
+      add(ends, end);
+      add(ends, exit.ends);
+      now = without(end, starts);
+      if (this.isLost || this.given.stops() || (now.at.size + now.stayed.size === 0 && now.isUnknown === starts.isUnknown)) break;
+      now.isUnknown &&= !starts.isUnknown;
+      add(starts, now);
+      this.isLost ||= round >= MAX_ROUNDS;
+    }
+    return ends;
+  }
+
+  private async call(name: string, from: Standing): Promise<Standing> {
+    const key = `${name} ${keyOf(from)}`;
+    const known = this.calls.get(key);
+    if (known !== undefined) {
+      known.isAsked ||= known.isOpen;
+      return known.ends;
+    }
+    const call = { isOpen: true, isAsked: false, ends: nowhere() };
+    this.calls.set(key, call);
+    this.isLost ||= (this.callsOpen += 1) > MAX_CALLS;
+    const outer = this.exits;
+    for (let round = 1; !this.isLost && !this.given.stops(); round += 1) {
+      call.isAsked = false;
+      const ends = nowhere();
+      for (const body of this.functions.get(name)!) {
+        const exit = { scope: "function", ends: nowhere(), goesOn: nowhere() } as const;
+        this.exits = [exit];
+        add(ends, await this.run(body.parts, from));
+        add(ends, exit.ends);
+      }
+      const more = without(ends, call.ends);
+      if (!call.isAsked || more.at.size + more.stayed.size === 0) { add(call.ends, more); break; }
+      add(call.ends, more); // it calls itself: from there it goes on where that call ends
+      for (const [each, { isOpen }] of this.calls) if (!isOpen) this.calls.delete(each);
+      this.isLost ||= round >= MAX_ROUNDS;
+    }
+    this.exits = outer;
+    this.callsOpen -= 1;
+    call.isOpen = false;
+    return call.ends;
+  }
+
+  private async command(run: Run, now: Standing): Promise<Standing> {
+    const { name, at } = programOf(run.fields);
+    if (name === undefined) return now;
+    let next: Standing;
+    if (at === 0 && this.functions.has(name)) next = await this.call(name, now);
+    else if (MOVES.has(name)) next = await this.move(run, name, at, now);
+    else if (name === "break" || name === "continue" || name === "return" || name === "exit") {
+      const inner = this.exits.filter(({ scope }) => (scope === "function") === (name === "return"));
+      for (const exit of name === "exit" ? [] : run.fields.length > at + 1 ? inner : inner.slice(-1)) add(name === "continue" ? exit.goesOn : exit.ends, now);
+      next = nowhere();
+    } else {
+      if (name === "mkdir") this.noteMade(run.fields.slice(at + 1), now);
+      return now;
+    }
+    return run.sure ? next : both(next, now);
+  }
+
+  private noteMade(words: readonly ShellFieldInfo[], now: Standing): void {
+    for (const { literal } of words) {
+      if (literal === undefined || literal.startsWith("-") || !this.spend(now.at.size)) continue;
+      for (const base of now.at.keys()) for (let each = path.resolve(base, literal); each.length > base.length && !this.made.has(each); each = path.dirname(each)) this.made.add(each);
+    }
+  }
+
+  private async move(run: Run, name: string, at: number, now: Standing): Promise<Standing> {
+    const next = nowhere(now.isUnknown);
+    const i = operandOfCd(run.fields, at);
+    const target = run.fields[i];
+    const places = [[now.at, next.at], [now.stayed, next.stayed]] as const;
+    if (name === "popd" || (name === "pushd" && (target === undefined || target.literal?.startsWith("+") === true))) {
+      const goesOneBack = name === "popd" && run.fields.length === at + 1;
+      for (const [from, to] of places) for (const [directory, { before, stacks }] of from) for (const stack of stacks.values()) {
+        if (stack.length === 0 || !goesOneBack) put(to, directory, before, [stack]);
+        for (const [index, back] of stack.entries()) if (index === 0 || !goesOneBack) put(to, back, [directory], [stack.slice(1), ...(name === "pushd" ? [[directory, ...stack.slice(1)]] : [])]);
+      }
+      return next;
+    }
+    if (target?.literal === "-") {
+      for (const [from, to] of places) for (const [directory, { before, stacks }] of from) {
+        if (before.size === 0) put(to, directory, before, stacks.values());
+        for (const back of before) put(to, back, [directory], stacks.values());
+      }
+      return next;
+    }
+    const text = target === undefined ? run.home : target.literal;
+    next.isUnknown ||= text === undefined || run.cdPathSet;
+    if (text === undefined) return both(next, now);
+    if (now.isUnknown && path.isAbsolute(text)) for (const each of (await this.leadsTo(path.parse(text).root, text)).to) put(next.at, each, [], [[]]);
+    const mayBeGone = this.anyGone || text.split(/[\\/]/).some((part) => this.gone.has(part));
+    for (const [from, to] of places) for (const [directory, { before, stacks }] of from) {
+      if (!this.spend(1)) return next;
+      const isStayed = to === next.stayed;
+      const { isThere, to: leads } = await this.leadsTo(directory, text);
+      const put_ = name === "pushd" ? [...stacks.values()].map((stack) => [directory, ...stack].slice(0, MAX_STACK)) : [...stacks.values()];
+      if (isThere || !isStayed) for (const each of leads) put(to, each, [directory], put_);
+      if (!isThere || mayBeGone) put(to, directory, before, stacks.values());
+      else if (!ONLY_UP.test(text)) put(next.stayed, directory, before, stacks.values());
+    }
+    const { root } = this.given;
+    if (root !== undefined) for (const directory of next.stayed.keys()) if (isOutside(root, directory) || next.at.has(directory)) next.stayed.delete(directory);
+    return next;
+  }
+
+  /**
+   * Where a `cd TEXT` in `directory` leads. One that is not there may be made by a program. From there a path leads to something that is there
+   * now only by its `..`, so for each directory on disk a few stand for all the new ones below it: as many, one in the other, as a word has `..`.
+   */
+  private leadsTo(directory: string, text: string): Promise<{ readonly isThere: boolean; readonly to: readonly string[] }> {
+    const key = `${directory}\0${text}`;
+    let known = this.leads.get(key);
+    if (known === undefined) this.leads.set(key, known = this.findOut(directory, text));
+    return known;
+  }
+
+  private async findOut(directory: string, text: string): Promise<{ readonly isThere: boolean; readonly to: readonly string[] }> {
+    const to = await this.tracker.leadsTo(directory, text);
+    if (this.made.has(to[0]!) || (await this.isThere(to[0]!))) return { isThere: true, to };
+    const mayBeAnother = this.anyGone || this.gone.has(path.basename(to[0]!));
+    if (!mayBeAnother && (await this.tracker.isPlainFile(directory, text))) return { isThere: false, to: [] };
+    const others = new Set<string>();
+    for (const each of to) {
+      const place = await this.tracker.placeNotThere(each);
+      if (place === undefined) others.add(each);
+      else for (let deep = 0, folder = place.above; deep <= this.ups; deep += 1) others.add(folder = path.join(folder, NEW_FOLDER));
+    }
+    return { isThere: false, to: [...others] };
+  }
+
+  private isThere(directory: string): Promise<boolean> {
+    let known = this.there.get(directory);
+    if (known === undefined) this.there.set(directory, known = this.tracker.isDirectory(directory));
+    return known;
+  }
+
+  /** The checks of a command, made from the directories they were not made from before. */
+  private async lookAgain(look: Look, now: Standing): Promise<void> {
+    const places = [...now.at.keys(), ...now.stayed.keys()].filter((directory) => !look.from.has(directory) && !((this.order.get(directory) ?? Infinity) < look.made));
+    const isUnknown = now.isUnknown && !look.isUnknown;
+    if ((places.length === 0 && !isUnknown) || !this.spend(places.length)) return;
+    for (const directory of places) {
+      look.from.add(directory);
+      if (!this.order.has(directory) && path.basename(directory) !== NEW_FOLDER) this.found.add(directory);
+    }
+    const { tracker } = this;
+    tracker.standIn(places, isUnknown);
+    if (look.fields !== undefined) await tracker.enterCommand(look.fields);
+    const program = look.fields === undefined ? undefined : programOf(look.fields);
+    const entered = program?.name === "cd" || program?.name === "pushd" ? look.fields![operandOfCd(look.fields!, program.at)] : undefined;
+    for (const [field, options] of look.checks) {
+      if (this.given.stops()) break;
+      if (field !== entered || field.literal === undefined) { await tracker.check(field, options); continue; }
+      const enterable: string[] = [];
+      for (const directory of places) if (!(await tracker.isPlainFile(directory, field.literal))) enterable.push(directory);
+      tracker.standIn(enterable, isUnknown); // a `cd` into a file opens nothing, and the shell stays
+      if (enterable.length > 0) await tracker.check(field, options);
+      tracker.standIn(places, isUnknown);
+    }
+    for (const [field, values] of look.lists) {
+      const found = this.given.stops() ? [] : await tracker.loopValues(field);
+      this.isLost ||= found?.every((value) => values.has(value)) !== true; // the loop has other names there than those that were read
+    }
+    for (const other of look.others) if (!this.given.stops()) await other(tracker);
+    tracker.leaveCommand();
+  }
+}
+
+const isNowhere = ({ at, stayed, isUnknown }: Standing): boolean => at.size + stayed.size === 0 && !isUnknown;
+const nowhere = (isUnknown = false): Standing => ({ at: new Map(), stayed: new Map(), isUnknown });
+
+function put(to: Places, directory: string, before: Iterable<string>, stacks: Iterable<readonly string[]>): void {
+  let way = to.get(directory);
+  if (way === undefined) to.set(directory, way = { before: new Set(), stacks: new Map() });
+  for (const each of before) way.before.add(each);
+  for (const stack of stacks) way.stacks.set(stack.join("\0"), stack);
+}
+
+function add(to: Standing, more: Standing): void {
+  for (const [into, from] of [[to.at, more.at], [to.stayed, more.stayed]] as const) for (const [directory, { before, stacks }] of from) put(into, directory, before, stacks.values());
+  to.isUnknown ||= more.isUnknown;
+}
+
+function both(first: Standing, second: Standing): Standing {
+  const out = nowhere();
+  add(out, first);
+  add(out, second);
+  return out;
+}
+
+/** What `now` has and `known` does not. */
+function without(now: Standing, known: Standing): Standing {
+  const out = nowhere(now.isUnknown);
+  for (const [to, from, had] of [[out.at, now.at, known.at], [out.stayed, now.stayed, known.stayed]] as const) for (const [directory, { before, stacks }] of from) {
+    const way = had.get(directory);
+    const isNew = way === undefined || [...before].some((each) => !way.before.has(each)) || [...stacks.keys()].some((each) => !way.stacks.has(each));
+    if (isNew) put(to, directory, before, stacks.values());
+  }
+  return out;
+}
+
+/** Each text in quotes, so that no text can look like two of them. */
+const quoted = (texts: Iterable<string>): string => [...texts].map((text) => JSON.stringify(text)).sort().join(",");
+const keyOfPlaces = (places: Places): string =>
+  [...places].map(([directory, { before, stacks }]) => `${JSON.stringify(directory)}:${quoted(before)}|${quoted(stacks.keys())}`).sort().join(";");
+const keyOf = ({ at, stayed, isUnknown }: Standing): string => `${isUnknown} ${keyOfPlaces(at)} / ${keyOfPlaces(stayed)}`;

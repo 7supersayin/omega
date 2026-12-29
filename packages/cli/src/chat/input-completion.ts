@@ -170,7 +170,10 @@ export interface ChatCompletionPathEntry {
 }
 
 export type ChatCompletionListFiles = (path: string) => Promise<readonly string[]>;
-export type ChatCompletionListPathEntries = (path: string) => Promise<readonly ChatCompletionPathEntry[]>;
+/** The rows of one folder. `isCut`: it has more of them, and those behind the cut are found by the start of their names. */
+export type ChatCompletionFolder = readonly ChatCompletionPathEntry[] & { readonly isCut?: true };
+/** `start`: only names that begin so, taken before the list is cut. */
+export type ChatCompletionListPathEntries = (path: string, start?: string) => Promise<ChatCompletionFolder>;
 
 export interface ChatCompletionSourceInput {
   readonly commandNames: readonly string[];
@@ -370,7 +373,7 @@ async function completeSlashPathArgumentFromEntries(
   const target = splitMentionPath(arg.path);
   let entries: readonly ChatCompletionPathEntry[];
   try {
-    entries = await listPathEntries(target.dir);
+    entries = await listPathEntries(target.dir, target.base);
   } catch {
     return [[], input];
   }
@@ -485,7 +488,7 @@ export async function completeMentionPathFromEntries(
   const target = splitMentionPath(mention.path);
   let entries: readonly ChatCompletionPathEntry[];
   try {
-    entries = await listPathEntries(target.dir);
+    entries = await listPathEntries(target.dir, target.base);
   } catch {
     return [[], mention.token];
   }

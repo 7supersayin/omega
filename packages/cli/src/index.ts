@@ -19,7 +19,7 @@
  */
 import "./programs-from-path.js"; import "./quiet-sqlite-warning.js";
 import "./startup-progress.js";
-import { installBrokenPipeHandlers, isReaderGone } from "./broken-pipe.js";
+import { installBrokenPipeHandlers, installDiagnosticsPipeHandler } from "./broken-pipe.js";
 import { paintStartupProgress, shouldShowStartupProgress, stopStartupProgress } from "./startup-progress.js"; import { asChat } from "./typed-command.js"; import { markSession } from "./session-marker.js";
 import { readFileSync, realpathSync } from "node:fs";
 import { isBuiltin } from "node:module";
@@ -252,11 +252,8 @@ if (IS_MAIN) {
   // stderr carries diagnostics, not the command's result. When its reader is gone (a parent that closed the pipe),
   // the command still finishes and exits with its own code; Node crashed on the unhandled `write EPIPE` instead and
   // exited 1. Later writes to the closed stream report nothing. Any other stream error still throws.
-  process.stderr.on("error", (error: NodeJS.ErrnoException) => {
-    if (!isReaderGone(error)) {
-      throw error;
-    }
-  });
+  // The terminal of a full-screen chat is the exception: it ends the chat, as on stdout.
+  installDiagnosticsPipeHandler(process.stderr);
 }
 
 /**

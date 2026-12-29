@@ -124,7 +124,7 @@ The lead is an ordinary agent on a `createOmega` app. Whether it delegates is it
 
 <details><summary>Source</summary>
 
-The tool, its defaults and its bounds (`packages/core/src/delegate-society-tool.ts:490-566`): the default depth of 2 (`packages/core/src/delegate-society-tool.ts:196`), the depth bound of 3 (`packages/core/src/delegate-society-tool.ts:124`) and the concurrency bound of 32 (`packages/core/src/fan-out-limits.ts:48`). Its description (`packages/core/src/delegate-society-tool.ts:591-594`), and the society it builds from the options (`packages/core/src/delegate-society-tool.ts:796-860`). Without a `decompositionProvider` the worker model plans (`packages/core/src/society-runtime.ts:3140-3144`); without a usable plan, the fallback lanes (`packages/core/src/society-runtime.ts:3439-3492`). `executionSucceeded` (`packages/core/src/delegate-society-tool.ts:996-1003`).
+The tool, its defaults and its bounds (`packages/core/src/delegate-society-tool.ts:494-570`): the default depth of 2 (`packages/core/src/delegate-society-tool.ts:198`), the depth bound of 3 (`packages/core/src/delegate-society-tool.ts:126`) and the concurrency bound of 32 (`packages/core/src/fan-out-limits.ts:48`). Its description (`packages/core/src/delegate-society-tool.ts:597-600`), and the society it builds from the options (`packages/core/src/delegate-society-tool.ts:819-886`). Without a `decompositionProvider` the worker model plans (`packages/core/src/society-runtime.ts:3156-3160`); without a usable plan, the fallback lanes (`packages/core/src/society-runtime.ts:3455-3508`). `executionSucceeded` (`packages/core/src/delegate-society-tool.ts:1026-1047`).
 
 </details>
 
@@ -154,7 +154,7 @@ When a lane's model call fails, the tool still returns: `executionSucceeded` is 
 
 <details><summary>Source</summary>
 
-The `answerConstraint` (`packages/core/src/delegate-society-tool.ts:1018-1059`). The notice (`packages/core/src/society-answer-qualification.ts:389-391`), prepended to the final answer (`packages/core/src/runtime.ts:9923-9925`).
+The `answerConstraint` (`packages/core/src/delegate-society-tool.ts:1062-1108`). The notice (`packages/core/src/society-answer-qualification.ts:468-470`), prepended to the final answer (`packages/core/src/runtime.ts:9923-9925`).
 
 </details>
 
@@ -184,7 +184,7 @@ The test sends four proposals through a lead: a `single` lane and an uncheckable
 
 <details><summary>Source</summary>
 
-The fan-out input (`packages/core/src/delegate-society-tool.ts:1204-1275`). Admission: a single lane (`packages/core/src/delegate-society-tool.ts:1410-1420`), an uncheckable criterion (`packages/core/src/delegate-society-tool.ts:1445-1452`), and the one-delegation limit (`packages/core/src/delegate-society-tool.ts:665-672`). `memberWorkspaceIsolation` (`packages/core/src/delegate-society-tool.ts:304-317`).
+The fan-out input (`packages/core/src/delegate-society-tool.ts:1275-1348`). Admission: a single lane (`packages/core/src/delegate-society-tool.ts:1510-1520`), an uncheckable criterion (`packages/core/src/delegate-society-tool.ts:1545-1552`), and the one-delegation limit (`packages/core/src/delegate-society-tool.ts:681-688`). `memberWorkspaceIsolation` (`packages/core/src/delegate-society-tool.ts:306-321`).
 
 </details>
 

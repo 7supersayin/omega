@@ -42,7 +42,7 @@ import { formatVerificationCaveat, looksWhenAsked } from "./chat/interactive-ver
 import { chatCompletionFileCheck } from "./chat/completion-contract-surface.js";
 import { attestWebChatSurface } from "./web-surface-attestation.js";
 import { directoryTrustAutoApprovalGate, letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { omegaToolCallEnv } from "./chat/tool-call-ancestry.js";
-import { createWebApprovalHandler, webReducedTrustApprovalRequirement, webReducedTrustNotice } from "./web-approval-gate.js";
+import { createWebApprovalHandler, webApprovalPosture, webReducedTrustApprovalRequirement, webReducedTrustNotice } from "./web-approval-gate.js";
 import { inspectBeforeApproval } from "./chat/approval-gate.js"; import { companysChecksLine, companysRules } from "./chat/company-rules.js";
 import { loadWebAgentSpec, resolveWebVertexProvider, selectWebToolNames, webAgentFromSpec } from "./web-agent-spec.js";
 import { unrecognisedOptionRefusal } from "./unrecognised-option.js";
@@ -217,6 +217,8 @@ interface RunLogEntry {
   readonly sessionId: string;
   readonly input: string;
   readonly reply: string;
+  /** Why the turn failed, as its caller was told; absent when it did not. */
+  readonly error?: string;
   readonly tools: Array<{ name: string; ok: boolean }>;
   readonly totalTokens?: number;
   /**
@@ -255,6 +257,12 @@ function pushRunLog(log: RunLogEntry[], entry: RunLogEntry): void {
   if (log.length > RUN_LOG_CAP) {
     log.splice(0, log.length - RUN_LOG_CAP);
   }
+}
+
+/** Logs a turn that failed and returns what to tell its caller. The run gave no record of itself, so the entry gets an id of its own. */
+function failedTurn(log: RunLogEntry[], turn: Pick<RunLogEntry, "sessionId" | "input">, reason: string): string {
+  pushRunLog(log, { runId: createId("run"), ...turn, reply: "", error: reason, tools: [], at: Date.now() });
+  return reason;
 }
 
 export interface WebChatServerHandle {
@@ -402,7 +410,7 @@ export function webRequestForbiddenReason(input: {
  * Every request passes {@link webRequestForbiddenReason} first (cross-site / DNS-rebinding → 403).
  */
 export async function createWebChatServer(options: CreateWebChatServerOptions = {}): Promise<WebChatServerHandle> {
-  const host = options.host ?? "127.0.0.1";
+  const host = webBindHost(options.host ?? "127.0.0.1");
   const resolvedProvider = options.provider !== undefined
     ? { provider: options.provider, model: options.provider.id }
     : await resolveWebProvider(options.backend, options.env ?? process.env, options.model);
@@ -499,7 +507,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     workspaceRoot
   });
   // The runs, the sessions and the memory that a request reaches are those of its login (web-views.ts).
-  const views = createWebViews<RunLogEntry, WebSession>(memory);
+  const views = createWebViews<RunLogEntry, WebSession>(memory); const sessionLimits = createWebSessionLimits<WebSession>(() => ({ history: [] }));
   if ((options.tlsCert === undefined) !== (options.tlsKey === undefined)) {
     throw new Error("--tls-cert and --tls-key must be provided together");
   }
@@ -550,7 +558,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
         }
       });
       req.on("end", () => {
-        endsAlone(res, handleChat(body, app, agent, view, view.runs, turns, res, workspaceRoot));
+        endsAlone(res, handleChat(body, app, agent, view, sessionLimits, view.runs, turns, res, workspaceRoot));
       });
       return;
     }
@@ -598,7 +606,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/posture") {
-      handlePosture(model, res);
+      handlePosture(model, webApprovalPosture(directoryTrustAutoApprovalGate({ workspaceRoot, env: options.env ?? process.env })()), res);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/surface-parity") {
@@ -623,7 +631,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
         }
       });
       req.on("end", () => {
-        endsAlone(res, handleChatStream(body, app, agent, view, view.runs, turns, res, workspaceRoot));
+        endsAlone(res, handleChatStream(body, app, agent, view, sessionLimits, view.runs, turns, res, workspaceRoot));
       });
       return;
     }
@@ -651,16 +659,16 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     server.on("error", reject);
     server.listen(options.port ?? 0, host, () => resolve());
   });
-  const address = server.address() as AddressInfo;
-  const port = address.port;
+  const address = server.address() as AddressInfo; server.once("close", () => sessionLimits.end());
+  const port = address.port, origin = `${scheme}://${isIPv6(host) ? `[${host}]` : host}:${port}`;
   return {
     server,
     model,
     port,
-    url: `${scheme}://${host}:${port}`,
+    url: origin,
     surfaceParity: attestedWebSurface.attestation,
-    launchUrl: `${scheme}://${host}:${port}/?token=${gate.launchToken}`,
-    cookie: gate.cookie(), newLaunchUrl: () => `${scheme}://${host}:${port}/?token=${gate.renew()}`,
+    launchUrl: `${origin}/?token=${gate.launchToken}`,
+    cookie: gate.cookie(), newLaunchUrl: () => `${origin}/?token=${gate.renew()}`,
     runningRequests: () => turns.running(),
     close: (graceMs, now) => turns.stop(server, graceMs, now, conversations.end)
   };
@@ -670,7 +678,7 @@ async function handleChat(
   body: string,
   app: ReturnType<typeof createOmega>,
   agent: OmegaAgent,
-  { sessions, nameOf }: WebView<RunLogEntry, WebSession>,
+  { sessions, nameOf }: WebView<RunLogEntry, WebSession>, limits: WebSessionLimits<WebSession>,
   runLog: RunLogEntry[],
   turns: WebTurns,
   res: import("node:http").ServerResponse,
@@ -691,8 +699,8 @@ async function handleChat(
     res.end(JSON.stringify({ error: "empty message" }));
     return;
   }
-  const session = sessions.get(sessionId) ?? { history: [] };
-  sessions.set(sessionId, session);
+  // It stays while this request uses it (web-session-limits.ts).
+  const { session, release } = limits.use(sessions, sessionId);
   const signal = turns.signalFor(res);
   try {
     const output = await app.runtime.run(agent.spec, {
@@ -733,10 +741,11 @@ async function handleChat(
       })
     );
   } catch (error) {
+    const reason = failedTurn(runLog, { sessionId, input: message }, whyTurnFailed(error, signal, turns));
     if (turns.cancelled(signal)) return refuseWhileStopping(res);
     res.writeHead(500, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: cutForDisplay(maskCaughtErrorText(error, error instanceof Error ? error.message : String(error)), 300) }));
-  }
+    res.end(JSON.stringify({ error: reason }));
+  } finally { release(); }
 }
 
 /**
@@ -749,7 +758,7 @@ async function handleChatStream(
   body: string,
   app: ReturnType<typeof createOmega>,
   agent: OmegaAgent,
-  { sessions, nameOf }: WebView<RunLogEntry, WebSession>,
+  { sessions, nameOf }: WebView<RunLogEntry, WebSession>, limits: WebSessionLimits<WebSession>,
   runLog: RunLogEntry[],
   turns: WebTurns,
   res: import("node:http").ServerResponse,
@@ -778,8 +787,8 @@ async function handleChatStream(
   const sse = (data: Record<string, unknown>): void => {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
-  const session = sessions.get(sessionId) ?? { history: [] };
-  sessions.set(sessionId, session);
+  // It stays while this request uses it (web-session-limits.ts).
+  const { session, release } = limits.use(sessions, sessionId);
   let streamed = "";
   const signal = turns.signalFor(res);
   try {
@@ -837,9 +846,9 @@ async function handleChatStream(
       ...(output.memoriesRecalled !== undefined ? { recalled: output.memoriesRecalled.length } : {})
     });
   } catch (error) {
-    sse({ error: turns.cancelled(signal) ? WEB_STOPPING : cutForDisplay(maskCaughtErrorText(error, error instanceof Error ? error.message : String(error)), 300) });
+    sse({ error: failedTurn(runLog, { sessionId, input: message }, whyTurnFailed(error, signal, turns)) });
   } finally {
-    res.end();
+    release(); res.end();
   }
 }
 
@@ -931,7 +940,7 @@ function handleTools(tools: readonly ToolDefinition[], res: import("node:http").
  * anti-leak + command denylist, the fail-closed approval policy, and governed memory — so the GUI
  * shows how much an agent is allowed to do and where it is stopped, not a decorative badge.
  */
-function handlePosture(model: string, res: import("node:http").ServerResponse): void {
+function handlePosture(model: string, approval: ReturnType<typeof webApprovalPosture>, res: import("node:http").ServerResponse): void {
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({
     posture: {
@@ -942,12 +951,7 @@ function handlePosture(model: string, res: import("node:http").ServerResponse): 
         forbiddenPaths: WEB_FORBIDDEN_PATHS,
         deniedCommands: WEB_DENIED_COMMANDS
       },
-      approval: {
-        policy: "fail-closed",
-        autoApprove: ["low", "moderate"],
-        denied: ["high", "critical"],
-        note: "High/critical commands need interactive approval; this non-interactive web session denies them."
-      },
+      approval,
       memory: { scope: "session", governed: true }
     }
   }));
@@ -1563,7 +1567,7 @@ ${WEB_PAGE_CONVERSATION.script}
         safety.appendChild(row);
       }
       card("Sandbox", ["root-confined: " + p.sandbox.rootConfined, "inherits host env: " + p.sandbox.inheritEnv, "anti-leak paths: " + p.sandbox.forbiddenPaths.join(", "), "denied commands: " + p.sandbox.deniedCommands.join(", ")]);
-      card("Approval (fail-closed)", ["auto-approve: " + p.approval.autoApprove.join(", "), "denied: " + p.approval.denied.join(", "), p.approval.note]);
+      card("Approval (fail-closed)", ["auto-approve: " + (p.approval.autoApprove.join(", ") || "none"), "denied: " + p.approval.denied.join(", "), p.approval.note]);
       card("Memory", ["scope: " + p.memory.scope, "governed: " + p.memory.governed]);
     } catch (err) { safety.replaceChildren(textElement("div", "meta", "error: " + err)); }
   }
@@ -1631,8 +1635,8 @@ ${WEB_PAGE_CONVERSATION.script}
       rows.forEach(function(r) {
         const row = document.createElement("div"); row.className = "trace-row";
         const q = document.createElement("div"); q.className = "q"; q.textContent = webDisplayText("▸ " + r.input);
-        const a = document.createElement("div"); a.className = "a"; a.textContent = webDisplayText(r.reply || "");
-        const bits = [r.runId];
+        const a = document.createElement("div"); a.className = "a"; if (r.error) appendIconText(a, "✗", "fail", " " + r.error); else a.textContent = webDisplayText(r.reply || "");
+        const bits = r.error ? ["failed", r.runId] : [r.runId];
         if (r.tools && r.tools.length) bits.push(r.tools.map(function(t){return t.name + (t.ok?"":"✗");}).join(","));
         if (r.totalTokens) bits.push(r.totalTokens + " tok");
         const m = document.createElement("div"); m.className = "meta"; m.textContent = webDisplayText("· " + bits.join(" · "));
@@ -1654,11 +1658,27 @@ ${WEB_PAGE_CONVERSATION.script}
 </html>`;
 }
 
+/** Why a turn failed: the server that stops, the caller that left before the answer was ready, or the failure in plain words. */
+function whyTurnFailed(error: unknown, signal: AbortSignal, turns: WebTurns): string {
+  if (turns.cancelled(signal)) return WEB_STOPPING;
+  return signal.aborted ? "cancelled: the page or program that asked left before the answer was ready" : webFailureText(error);
+}
+
 /** What a failed turn says, in the words of the terminal where it knows the cause: masked, and short enough to show. */
 function webFailureText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const known = knownChatTurnCause({ message: text, asked: undefined, untrustedCertificate: false })?.what;
   return cutForDisplay(maskCaughtErrorText(error, known ?? providerFailureWords({ error: text }) ?? text), 300);
+}
+
+/** Runs a turn of the chat page, and puts one that fails in the traces. The page itself says why, in the same words. */
+async function inTraces<T>(log: RunLogEntry[], { message, signal }: Pick<WebTurnRequest, "message" | "signal">, turn: () => Promise<T>): Promise<T> {
+  try {
+    return await turn();
+  } catch (error) {
+    failedTurn(log, { sessionId: "page", input: message }, signal.aborted ? "stopped before the answer was ready" : webFailureText(error));
+    throw error;
+  }
 }
 
 /**
@@ -1679,7 +1699,7 @@ async function webPageTurn(
     request.onRefused({ answer: text.settle(answer), note: refusedAnswerLine(flaw) });
     text.beginAgain();
   };
-  const output = withPlainTeamWords(await inPageTurn({ onNote: request.onNote, onShown: request.onShown, onChecking: request.onChecking, onRefused }, (goOnAfterCut) => app.runtime.run(
+  const output = withPlainTeamWords(await inTraces(runLog, request, () => inPageTurn({ onNote: request.onNote, onShown: request.onShown, onChecking: request.onChecking, onRefused }, (goOnAfterCut) => app.runtime.run(
     agent.spec,
     {
       input: buildTurnInput(request.message, request.image),
@@ -1691,7 +1711,7 @@ async function webPageTurn(
       completionContract: { checkClaimedFiles: true, maxContinuations: 0 }, ...SHOWN_BEFORE_CHECK, ...goOnAfterCut,
       onModelStreamEvent: (event, context) => text.onEvent(event, context)
     }
-  )));
+  ))));
   const answer = text.settle(webTextOf(output.content));
   const totalTokens = output.usage?.totalTokens;
   pushRunLog(runLog, {
@@ -1721,7 +1741,7 @@ async function webPageTurn(
 import { createWebConversations, type WebTurnRequest, type WebTurnResult } from "./web-conversations.js";
 import { ignoreNewAddressSignal, offerNewAddress, writeLaunchToken } from "./web-launch-address.js";
 import { WEB_PAGE_CONVERSATION } from "./web-page-conversation.js"; import { SHOWN_BEFORE_CHECK } from "./chat/answer-check-wait.js"; import { createWebRunSignal } from "./web-run-signal.js"; import { providerFailureWords } from "./chat/auth-error-hint.js"; import { knownChatTurnCause } from "./chat/known-turn-cause.js";
-import { createWebPageText, inPageTurn, listenForRefused, pageSaysCheck, pageNeedsAYes, pageShowsRefused, rememberWhatNeededAYes, webTextOf } from "./web-page-turn.js"; import { refusedAnswerLine, type RefusedAnswer } from "./chat/refused-answer.js"; import { withPlainTeamWords } from "./chat/team-notice.js"; import { createWebTurnMemory, DEFAULT_WEB_SESSION } from "./web-turn-memory.js"; import { endWithAnAnswer, notFinished } from "./chat/last-answer.js"; import { createWebViews, type WebView } from "./web-views.js";
+import { createWebPageText, inPageTurn, listenForRefused, pageSaysCheck, pageNeedsAYes, pageShowsRefused, rememberWhatNeededAYes, webTextOf } from "./web-page-turn.js"; import { refusedAnswerLine, type RefusedAnswer } from "./chat/refused-answer.js"; import { withPlainTeamWords } from "./chat/team-notice.js"; import { createWebTurnMemory, DEFAULT_WEB_SESSION } from "./web-turn-memory.js"; import { endWithAnAnswer, notFinished } from "./chat/last-answer.js"; import { createWebViews, type WebView } from "./web-views.js"; import { createWebSessionLimits, type WebSessionLimits } from "./web-session-limits.js";
 
 export interface WebChatServerHandle {
   /** A new address to open, with a new one-time token. It replaces the last one, and opening it ends the login before it. */
@@ -1945,7 +1965,7 @@ export async function webCommand(args: readonly string[]): Promise<number> {
       if (running > 0) process.stderr.write(`  · stopping: ${running === 1 ? "the request being answered has" : `the ${String(running)} requests being answered have`} up to ${String(WEB_STOP_TURN_MS / 1000)} s to finish. Signal again to stop without waiting.\n`);
       void handle.close(WEB_STOP_TURN_MS, second.now).then((cutOff) => {
         if (cutOff > 0) process.stderr.write(`  ✗ requests left without a full answer: ${String(cutOff)} cut off\n`);
-        if (running > 0) process.stderr.write("\nomega web — stopped.\n");
+        process.stderr.write("\nomega web — stopped.\n");
         second.stopped(); heedAgain();
         resolve();
       });
@@ -2181,3 +2201,10 @@ function permittedWebModel(env: NodeJS.ProcessEnv, resolved: { provider: ModelPr
 import { ModelPolicyRefusedError, requirePermittedModel } from "./model-policy.js";
 import { withRankedRecall } from "./chat/ranked-recall.js"; import { tellChatOfWaits } from "./chat/inner-waits.js"; import { modelRetryOption } from "./chat/retry-policy.js";
 import { askedFirstNotice, askedFirstRequirement } from "./chat/asked-first.js"; import { bodyObject, eachAlone, endsAlone, refuseAddress } from "./web-request.js";
+
+/** The `--host` value as an address to bind: an IPv6 address without the brackets that a URL puts around it. */
+function webBindHost(host: string): string {
+  const inner = /^\[(.*)\]$/u.exec(host.trim())?.[1];
+  return inner !== undefined && isIPv6(inner) ? inner : host.trim();
+}
+import { isIPv6 } from "node:net";

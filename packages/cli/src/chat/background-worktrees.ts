@@ -17,7 +17,7 @@ import { formatWorktreeSetupFailure, setupCreatedWorktree } from "./worktree-set
  */
 const GIT_METADATA_TIMEOUT_MS = 15_000;
 const GIT_WORKTREE_ADD_TIMEOUT_MS = 120_000;
-const GIT_WORKTREE_REMOVE_TIMEOUT_MS = 60_000;
+const MAX_STATUS_CHARS = 16_000; // a longer list of changed files is recorded by folder
 const GIT_DIFF_TIMEOUT_MS = 30_000;
 const GIT_DIFF_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 
@@ -261,8 +261,8 @@ export async function prepareBackgroundWorktree(input: {
 
 /**
  * Removes a background worktree checkout + its `omega/chat/*` branch. Best-effort and fail-soft:
- * `git worktree remove --force` first (unregisters it), then a plain `rm -rf` fallback so a broken
- * registration can't strand 136MB on disk, then `git worktree prune` to drop stale metadata.
+ * the folder goes first (`removeCheckout`), then `git worktree prune` drops the registration of the missing
+ * folder.
  * Every checkout this module creates MUST eventually pass through here (merge, cancel, or the
  * age sweep below) — the missing removal path is exactly what filled a 926GB disk with leaked
  * checkouts before this existed.
@@ -282,27 +282,10 @@ export async function removeBackgroundWorktree(input: {
   if (!(await isInsideBucket(path.join(worktreeBucket(), hashPath(topLevel)), input.worktree.path))) {
     return false;
   }
-  let removed = false;
   const readings = new Map<string, Promise<unknown>>();
   const git = (args: readonly string[]) => gitOutput(topLevel, args, GIT_METADATA_TIMEOUT_MS, [], true, undefined, readings);
-  try {
-    await execGit(["-C", topLevel, "worktree", "remove", "--force", input.worktree.path], {
-      cwd: topLevel,
-      timeoutMs: GIT_WORKTREE_REMOVE_TIMEOUT_MS,
-      readings
-    });
-    removed = true;
-  } catch {
-    // Unregistered or half-deleted → fall through to the filesystem removal.
-  }
-  if (existsSync(input.worktree.path)) {
-    try {
-      await rm(input.worktree.path, { recursive: true, force: true });
-      removed = true;
-    } catch {
-      // Still in use (e.g. a live process cwd) — the sweep gets another chance later.
-    }
-  }
+  // Still in use (e.g. a live process cwd) — the sweep gets another chance later.
+  const removed = await removeCheckout(input.worktree.path).then(() => true, () => false);
   await git(["worktree", "prune"]);
   if (input.worktree.branch.startsWith("omega/chat/")) {
     // A lane can commit its work, and then only its branch holds it. So can a person, up to the moment the checkout goes.
@@ -349,15 +332,7 @@ export async function sweepStaleBackgroundWorktrees(input: {
       continue;
     }
     try {
-      await execGit(["-C", topLevel, "worktree", "remove", "--force", candidate], {
-        cwd: topLevel,
-        timeoutMs: GIT_WORKTREE_REMOVE_TIMEOUT_MS
-      });
-    } catch {
-      // Session buckets nest task dirs (not worktree roots themselves) — plain removal handles both.
-    }
-    try {
-      await rm(candidate, { recursive: true, force: true });
+      await removeCheckout(candidate);
       removedCount += 1;
     } catch {
       // Busy — next sweep.
@@ -433,14 +408,18 @@ export async function summarizeBackgroundWorktree(worktree: ChatBackgroundWorktr
   if (!isBackgroundWorktreePath(worktree.path)) {
     return worktree;
   }
-  const [status, diffStat, diff, commit, changed, untracked] = await Promise.all([
-    gitOutput(worktree.path, ["status", "--short", "--untracked-files=normal", "--ignore-submodules=none"]),
+  const [everyFile, trackedStat, diff, commit, changed, untracked] = await Promise.all([
+    gitOutput(worktree.path, ["status", "--short", "--untracked-files=all", "--ignore-submodules=none"]),
     gitOutput(worktree.path, ["diff", "--stat", "HEAD"], GIT_DIFF_TIMEOUT_MS),
     gitOutput(worktree.path, ["diff", "--color=never", "HEAD", "--", ".", ...await chatDiffPathspecs(worktree.path, (matching) => gitOutput(worktree.path, ["diff", "HEAD", ...CHANGED_NAMES_OPTIONS, ...matching], GIT_DIFF_TIMEOUT_MS, [], false))], GIT_DIFF_TIMEOUT_MS),
     gitOutput(worktree.path, ["rev-parse", "HEAD"]),
     gitOutput(worktree.path, ["diff", "--name-only", "HEAD"], GIT_DIFF_TIMEOUT_MS),
     gitOutput(worktree.path, ["ls-files", "--others", "--exclude-standard"])
   ]);
+  // Each new file by its name: git gives only the name of a new folder, and leaves new files out of the stat.
+  const isListed = everyFile !== undefined && everyFile.length <= MAX_STATUS_CHARS;
+  const status = isListed ? everyFile : await gitOutput(worktree.path, ["status", "--short", "--untracked-files=normal", "--ignore-submodules=none"]);
+  const diffStat = (isListed && /^\?\? /mu.test(everyFile) ? await statWithNewFiles(worktree.path) : undefined) ?? trackedStat;
   const committed = await gitOutput(worktree.path, ["rev-list", "--oneline", "--max-count=20", "--end-of-options", `${worktree.baseCommit ?? worktree.baseRef}..HEAD`]);
   const changes = status === undefined || committed === undefined
     ? "git could not say what this lane changed, so its checkout is kept"
@@ -455,6 +434,33 @@ export async function summarizeBackgroundWorktree(worktree: ChatBackgroundWorktr
     ...(commit !== undefined ? { commit } : {}),
     changedPaths: uniquePaths([changed, untracked])
   };
+}
+
+/**
+ * The stat of a checkout with its new files. They are marked as intended to be added in a copy of its index, so the lane's own
+ * index stays as it is. Undefined when git cannot do it.
+ */
+async function statWithNewFiles(checkout: string): Promise<string | undefined> {
+  let scratch: string | undefined;
+  try {
+    const index = await gitOutput(checkout, ["rev-parse", "--git-path", "index"]);
+    const objects = await gitOutput(checkout, ["rev-parse", "--git-path", "objects"]);
+    if (index === undefined || objects === undefined) return undefined;
+    scratch = await mkdtemp(path.join(tmpdir(), "omega-lane-stat-"));
+    await mkdir(path.join(scratch, "objects"));
+    const env = {
+      GIT_INDEX_FILE: path.join(scratch, "index"),
+      GIT_OBJECT_DIRECTORY: path.join(scratch, "objects"),
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: path.resolve(checkout, objects)
+    };
+    await copyFile(path.resolve(checkout, index), env.GIT_INDEX_FILE);
+    if (await gitOutput(checkout, ["add", "--intent-to-add", "--", "."], GIT_DIFF_TIMEOUT_MS, [], true, env) === undefined) return undefined;
+    return await gitOutput(checkout, ["diff", "--stat", "HEAD"], GIT_DIFF_TIMEOUT_MS, [], true, env);
+  } catch {
+    return undefined;
+  } finally {
+    if (scratch !== undefined) await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 function uniquePaths(values: readonly (string | undefined)[]): readonly string[] {
@@ -540,6 +546,7 @@ function errorSummary(error: unknown): string {
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
 import { GitProgramRefusal } from "./git-programs.js";
+import { removeCheckout } from "./worktree-sweep.js";
 
 /** Whether an agent can get a copy of this folder: git keeps it, and it has a commit to begin from. */
 export async function canCopyFolder(workspaceRoot: string): Promise<boolean> {

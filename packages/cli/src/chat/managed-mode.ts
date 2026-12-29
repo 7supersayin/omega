@@ -1,6 +1,11 @@
-/** What a chat says of a permission mode that the managed settings of this computer choose for it. */
-import type { LoadedManagedSettings } from "./managed-settings.js";
-import type { ChatPermissionMode } from "./operator-state.js";
+/** Which permission mode is in force under the managed settings of this computer, and what a chat says of the one they choose. */
+import {
+  checkManagedModePolicy,
+  loadManagedSettings,
+  type LoadedManagedSettings,
+  type ManagedSettings,
+} from "./managed-settings.js";
+import { CHAT_PERMISSION_CYCLE, type ChatPermissionMode } from "./operator-state.js";
 import { printableLine } from "./terminal-text-sanitizer.js";
 
 /** Modes in which more happens without a question than in the usual one, and what that is. */
@@ -34,4 +39,32 @@ export function looserDefaultModeLine(
   return effect === undefined
     ? undefined
     : `this chat starts in ${mode} mode, so ${effect}. modes.defaultMode in the managed settings file ${file} says so.`;
+}
+
+/** The mode a chat works in when `asked` was chosen: a mode that the managed settings do not allow is never in force. */
+export function modeInForce(
+  settings: ManagedSettings,
+  asked: ChatPermissionMode,
+): ChatPermissionMode {
+  if (checkManagedModePolicy(settings, asked).allowed) return asked;
+  return checkManagedModePolicy(settings, "default").allowed ? "default" : "plan";
+}
+
+/** The next mode for Shift+Tab. One that is not allowed is stepped over; with nothing else to step to, the mode stays. */
+export function nextPermittedMode(
+  settings: ManagedSettings,
+  current: ChatPermissionMode,
+): ChatPermissionMode {
+  const at = CHAT_PERMISSION_CYCLE.indexOf(current); // -1 for full access: it is not in the cycle, so the first mode comes next
+  const order = [...CHAT_PERMISSION_CYCLE.slice(at + 1), ...CHAT_PERMISSION_CYCLE.slice(0, at + 1)];
+  return (
+    order.find((mode) => checkManagedModePolicy(settings, mode).allowed) ??
+    modeInForce(settings, current)
+  );
+}
+
+/** Why the managed settings do not allow `mode` now, or undefined when it may be chosen. */
+export function modeRefusal(env: NodeJS.ProcessEnv, mode: ChatPermissionMode): string | undefined {
+  const check = checkManagedModePolicy(loadManagedSettings(env).settings, mode);
+  return check.allowed ? undefined : check.reason;
 }

@@ -26,7 +26,9 @@ import {
   type LiveTeamSnapshot,
   type LiveTeamSnapshotOptions,
 } from "./live-team-snapshot.js";
+import { agentsOf, agentStateOf, doesAgain } from "./tui/agent-tries.js";
 import { TeamBoards } from "./tui/team-boards.js";
+import { lastOf, type TeamHelper } from "./tui/team-rows.js";
 import { couldNotDo, firstSentence } from "./tui/team-words.js";
 import type { TuiEventHandlers } from "./tui/types.js";
 
@@ -463,14 +465,58 @@ export class SwarmOfChat {
 
   private withNumbers(result: JsonValue, some?: string): JsonValue {
     if (result === null || typeof result !== "object" || Array.isArray(result)) return result;
+    // A call that only started its agents answers with the number of its parts under the same name: how many work is in the numbers.
+    const { agents: parts, ...rest } = result;
     // First: a long result is cut at its end. A call that started nobody says that too.
     return {
       agents: {
         ...swarmForModel(this.numbers ?? this.nobody),
         ...(some === undefined ? {} : { theirAnswer: some }),
       },
-      ...result,
+      ...(typeof parts === "number" ? { parts, ...rest } : result),
     };
+  }
+
+  /**
+   * What ran of the swarm beside the chat whose background task is `id`, once it has ended, counted with the rows of the screen.
+   * Several swarms of one message share a board. Each has its own numbers then, and the last one to end those of all of them too:
+   * what the person asked for was said of the message. Undefined for a swarm of an earlier window.
+   */
+  numbersOfSwarm(id: string, chat?: string): JsonObject | undefined {
+    const boards = this.boardsByChat.get(chat ?? this.chatKey()) ?? this.boards;
+    const isOfIt = (helper: TeamHelper | undefined): boolean =>
+      helper !== undefined && (helper.beside === id || isOfIt(helper.team.of));
+    const board = lastOf(boards.boards, (one) => [...one.helpers.values()].some(isOfIt));
+    if (board === undefined) return undefined;
+    const helpers = [...board.helpers.values()].filter(isOfIt);
+    const isAlone = helpers.length === board.helpers.size;
+    const whole = numbersOf(board);
+    const agents = [...agentsOf(board)].filter(isOfIt);
+    const counts = board.counts(agents);
+    const begun = helpers.filter(({ end, queued }) => queued !== true && end !== "not begun");
+    let left = agents.filter(({ queued }) => queued === true).length;
+    let toBegin = 0;
+    for (const run of new Set(helpers.map(({ team }) => team.runId)))
+      toBegin += board.toBeginOf(run);
+    left += counts.notBegun + toBegin;
+    const own = swarmForModel({
+      ...(isAlone ? whole : NOBODY),
+      agents: new Set(begun.map(({ team, memberId }) => `${team.id} ${memberId}`)).size,
+      atWork: agents.filter((one) => agentStateOf(one) === "working").length,
+      mostAtOnce: isAlone ? whole.mostAtOnce : mostTogether(begun),
+      tasks: counts.all + toBegin,
+      done: counts.done + agents.filter(doesAgain).length,
+      couldNot: counts.couldNot,
+      noResult: counts.failed + counts.stopped,
+      waitingForYou: counts.needsYou,
+      toCome: 0,
+      notBegun: left,
+      goesOn: false,
+    });
+    const isLast = !isAlone && whole.atWork + whole.waitingForYou + whole.toCome === 0;
+    return isLast
+      ? { ...own, allSwarmsOfThatMessage: swarmForModel({ ...whole, goesOn: false }) }
+      : own;
   }
 
   private get nobody(): SwarmNumbers {
@@ -495,6 +541,22 @@ export class SwarmOfChat {
     // Nobody worked because the person said no: then no agents did what the answer tells of them.
     return this.saidNo && tellsOfAgents(answer) ? swarmSentence(NOBODY) : undefined;
   }
+}
+
+/** The most of them that worked at the same time. */
+function mostTogether(helpers: readonly TeamHelper[]): number {
+  const changes = helpers.flatMap(({ begunAt, handedAt, endedAt }) => [
+    { at: begunAt ?? handedAt, by: 1 },
+    { at: endedAt ?? Number.POSITIVE_INFINITY, by: -1 },
+  ]);
+  let now = 0;
+  let most = 0;
+  // Who ends in the same moment in which another one begins has made room for it.
+  for (const { by } of changes.sort((a, b) => a.at - b.at || a.by - b.by)) {
+    now += by;
+    most = Math.max(most, now);
+  }
+  return most;
 }
 
 function watchOwnerIds(event: TeamWatchEvent): {

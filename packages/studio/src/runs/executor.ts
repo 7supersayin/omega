@@ -35,8 +35,16 @@ import type { StudioAskedRunRecorder } from "./asked-run-store.js";
 import type { StudioLateEvents, StudioLateEventsOption } from "./late-attempt.js";
 import { studioWorkflowJournal } from "../worker/tool-journal.js";
 import type { StudioAskHandleBinding } from "./ask-handle-scope.js";
-import { withTracePayloadRedaction } from "@omega/core";
+import { withTracePayloadRedaction, type ToolDefinition } from "@omega/core";
 import { StudioReviewerNotes } from "../content-lane/reviewer-notes.js";
+
+/**
+ * The schema by which an approval page checks edited arguments. An MCP server checks the patterns in its own schema, so a
+ * tool of one is marked, and core's `validateAgainstSchema` leaves them out of a marked schema, also in a stored copy.
+ */
+function reviewedSchemaOf(tool: ToolDefinition | undefined): ToolDefinition["inputSchema"] | undefined {
+  return tool !== undefined && ownField(ownField(ownField(tool, "annotations") ?? {}, "provenance") ?? {}, "kind") === "mcp" ? { ...tool.inputSchema, "x-omega-patterns": "server" } : tool?.inputSchema;
+}
 
 /** What Studio passes a run beyond core's options: how the attempt asks a person about tool calls. */
 export interface StudioAttemptCallsOption {
@@ -210,7 +218,7 @@ function runUntapped(
   const toolOf = entryToolLookup(fixture.definition, fixture.app);
   const fence = options.calls !== undefined && Object.hasOwn(options.calls, "fence") ? options.calls.fence : undefined;
   const stepHooks = studioCallStepHooks({ emit: options.onEvent, toolOf, ...(options.outputTruncationBytes === undefined ? {} : { outputTruncationBytes: options.outputTruncationBytes }), providerOf: studioProviderLookup(fixture), ...(fence === undefined ? {} : { fence }) });
-  const schemaOf = (name: string) => toolOf(name)?.inputSchema;
+  const schemaOf = (name: string) => reviewedSchemaOf(toolOf(name));
   return runInStudioAttempt(options.calls ?? NOBODY, schemaOf, () => stepHooks.runWithAgentToolCalls(() => {
     if (fixture.app !== undefined) return runWithApp(fixture, fixture.app, options, stepHooks, from, presetAgents, stepLimit, resolveScope);
     const runStoreJournal = studioWorkflowJournal(fixture.workflow.id);
@@ -275,3 +283,6 @@ function runWithApp(
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { withHelperOwner, type StudioHelperOwner } from "../subagents/running-helpers.js";
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { ownField } from "../own-fields.js";

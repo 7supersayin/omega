@@ -315,4 +315,20 @@ describe("createBackgroundActivity", () => {
     );
     expect(seen.entries).toEqual([]);
   });
+
+  it("a lane says beside its name that it needs a reply, is silent, or why it ended", () => {
+    const state = (attention: NonNullable<RunningProcess["attention"]>, status: RunningProcess["status"] = "running") => {
+      const seen = advanceTray(EMPTY_TRAY, trayEntriesFromProcesses([lane("running")], T0), T0);
+      return trayView(advanceTray(seen, trayEntriesFromProcesses([lane(status, { attention })], T0 + 1_000), T0 + 1_000), T0 + 1_000, 100);
+    };
+    const attention = { state: "needs-you", needsYou: true, readyToReview: false, priority: 0 } as const;
+    const reply = state({ ...attention, child: { state: "needs you", reason: "reply" } });
+    expect(reply.rows[0]?.text).toBe("research the auth flow — needs your reply");
+    expect(reply.attention).toBe("1 needs you");
+    const work = { state: "working", needsYou: false, readyToReview: false, priority: 4 } as const;
+    expect(state({ ...work, child: { state: "working" }, stalled: { for: 90_000, words: "waits for the model, 1m 30s" } }).rows[0])
+      .toMatchObject({ text: "research the auth flow — stalled: waits for the model, 1m 30s", tone: "stale" });
+    const failed = { state: "failed", needsYou: false, readyToReview: false, priority: 2 } as const;
+    expect(state({ ...failed, child: { state: "failed", reason: "timed_out" } }, "failed").rows[0]?.text).toBe("research the auth flow — timed out");
+  });
 });

@@ -283,6 +283,21 @@ describe("other tool rules", () => {
     }
   });
 
+  it("an allow rule lets the line run whose commands it names, one by one", async () => {
+    for (const [line, runs] of [
+      ["npm install a", true],
+      ["npm install a && npm install b", true],
+      ["npm install a && npm test", false],
+    ] as const) {
+      const managed = { allow: ["shell:npm install*"] };
+      const found = await gate({ managed }, shell(line), { yes: false });
+      expect([found.approved, found.cards.length], line).toEqual([runs, runs ? 0 : 1]);
+      // The same rule in a permission profile skips no card.
+      const own = await gate({ profile: managed }, shell(line), { yes: false });
+      expect([own.approved, own.cards.length], line).toEqual([false, 1]);
+    }
+  });
+
   it("a chat without a rule answers as before", async () => {
     for (const line of [...LINES.slice(0, 3), ...OTHER_LINES]) {
       expect((await gate({}, shell(line), { mode: "full-access" })).approved, line).toBe(true);

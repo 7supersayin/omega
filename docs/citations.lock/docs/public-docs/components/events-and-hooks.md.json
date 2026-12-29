@@ -37,7 +37,7 @@
       "packages/core/src/harness-os/managed/agent-loop/observations.ts:58-73": [{ "text": "export const MANAGED_OBSERVATION_DEFAULT_MAX_EVENTS = 2_000;", "sha": "ecc88c3e13fc" }],
       "packages/core/src/harness-os/managed/agent-loop/observations.ts:82-106": [{ "text": "/**", "sha": "737565d2ddb7" }],
       "packages/core/src/harness-os/managed/agent-loop/observations.ts:83-168": [{ "text": "* One attributed, classified, redacted, bounded runtime event.", "sha": "8092faf0b569" }],
-      "packages/core/src/harness-os/managed/types.ts:987-1041": [{ "text": "/**", "sha": "abbb15167f26" }],
+      "packages/core/src/harness-os/managed/types.ts:988-1042": [{ "text": "/**", "sha": "abbb15167f26" }],
       "packages/core/src/model-retry.ts:334-352": [{ "text": "export function isTransientModelError(err: unknown): boolean {", "sha": "91d374a361ec" }],
       "packages/core/src/otel-egress.ts:373": [{ "text": "export function traceIsSampled(traceId: string, ratio: number): boolean {", "sha": "2abe45b614da" }],
       "packages/core/src/runtime-selected-tool-plan.ts:4-76": [{ "text": "/** The allocator's actual pre-turn state, shared by identity with an approval checkpoint. */", "sha": "2742e16fd608" }],
@@ -59,8 +59,8 @@
       "packages/core/src/runtime.ts:6145-6148": [{ "text": "let retryMessages: Message[];", "sha": "1dc66f248917" }, { "text": "let retryMessages: Message[];", "sha": "1dc66f248917" }],
       "packages/core/src/runtime.ts:6170-6202": [{ "text": "await inputTrace.record(traceEvent(traceId, runId, \"model.tool_result_media.degraded\", {", "sha": "9652caedf9eb" }],
       "packages/core/src/runtime.ts:7006-7037": [{ "text": "metadata: { runtimeContinuation: \"pid_final_verify\" },", "sha": "02d54c89cbb7" }],
-      "packages/core/src/runtime.ts:7460-7472": [{ "text": "auditCounters.oneActionDeferrals += 1;", "sha": "4a394c148cf1" }],
-      "packages/core/src/runtime.ts:7842-7936": [{ "text": "name: call.name,", "sha": "fe6a3aad2dfa" }],
+      "packages/core/src/runtime.ts:7460-7472": [{ "text": "auditCounters.oneActionDeferrals += 1;", "sha": "6c13bce245ed" }],
+      "packages/core/src/runtime.ts:7842-7936": [{ "text": "name: call.name,", "sha": "f7d7ed1ebaf6" }],
       "packages/core/src/runtime.ts:7903-7905": [{ "text": "if (existing?.status === \"succeeded\" && toolAnnotation(toolDefinition, \"readOnly\") === true &&", "sha": "0a09e4cb9847" }],
       "packages/core/src/runtime.ts:7903-7920": [{ "text": "if (existing?.status === \"succeeded\" && toolAnnotation(toolDefinition, \"readOnly\") === true &&", "sha": "64711d94089b" }],
       "packages/core/src/runtime.ts:7950-7953": [{ "text": "`Durable tool step ${journalIdentity.stepId} previously succeeded with tool-result ` +", "sha": "fcc389c50b5b" }, { "text": "`Durable tool step ${journalIdentity.stepId} previously succeeded with tool-result ` +", "sha": "fcc389c50b5b" }],
@@ -78,8 +78,8 @@
       "packages/core/src/workflow.ts:2029-2067": [{ "text": "} catch (error) {", "sha": "f826b39d8a15" }],
       "packages/core/src/workflow.ts:3332-3341": [{ "text": "private async emit(input: Omit<AgentWorkflowStreamEvent, \"timestamp\">): Promise<void> {", "sha": "cd1a73f695eb" }],
       "packages/core/src/workflow.ts:598": [{ "text": "readonly onEvent?: AgentWorkflowStreamEventHandler;", "sha": "09f813c9d6a5" }],
-      "packages/gateway/src/runner.ts:150-154": [{ "text": "export function createGatewayRunner(options: GatewayRunnerOptions): GatewayRunner {", "sha": "cf5b58c8a67a" }],
-      "packages/gateway/src/types.ts:230-236": [{ "text": "/** Gateway lifecycle/telemetry events (for logging — never throws into the loop). */", "sha": "134084e80b1a" }]
+      "packages/gateway/src/runner.ts:154-158": [{ "text": "export function createGatewayRunner(options: GatewayRunnerOptions): GatewayRunner {", "sha": "cf5b58c8a67a" }],
+      "packages/gateway/src/types.ts:230-237": [{ "text": "/** Gateway lifecycle/telemetry events (for logging — never throws into the loop). */", "sha": "39bb3bbbf2e0" }]
     }
   }
 }

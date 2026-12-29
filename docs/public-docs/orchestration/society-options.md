@@ -89,7 +89,7 @@ export function members(result: SocietyRunResult): string[] {
 | `getWorkBlockReason` | `() => string \| undefined` | No | — | Host-owned dispatch admission. The host retains ownership of its shared work ledger. |
 | `successCriteria` | `string[]` | No | — | This society's existing charter requirements, distinct from its parent context and each worker's criterion. |
 | `childHandoffs` | `SocietyChildHandoff[]` | No | — | Host-supplied observations from children joined before this flat society starts. |
-| `roles` | `SocietyRole[]` | No | — | The roles required to solve this goal. Unset, and with a model (`workerProvider`, else a `decompositionProvider` that is not a `createMockDecompositionProvider` plan), one model call proposes 2 to 5 roles from the goal, and the best bid fills each, one member per role. No role gets a second member: that needs a plan with parallel subtasks for the role, and the society forms before it plans. Without a model, when that call fails, when the proposed roles cannot be formed from the candidates (a required role gets no bid that reaches `roleMinimumFitScore`, or every bid for it fails), with `roleSource: "fixed"`, or when the plan is fixed (`decompositionAuthority: "fixed"`) or scripted (a `createMockDecompositionProvider`, whose lanes name their own kinds) and `roleSource` is unset, the fixed researcher / implementer / critic set is used. `SocietyRunResult.formation` says which happened and why. |
+| `roles` | `SocietyRole[]` | No | — | The roles required to solve this goal. Unset, and with a model (`workerProvider`, else a `decompositionProvider` that is not a `createMockDecompositionProvider` plan), one model call proposes the roles the goal needs, and the best bid fills each, one member per role. No role gets a second member: that needs a plan with parallel subtasks for the role, and the society forms before it plans. Without a model, when that call fails, when the proposed roles cannot be formed from the candidates (a required role gets no bid that reaches `roleMinimumFitScore`, or every bid for it fails), with `roleSource: "fixed"`, or when the plan is fixed (`decompositionAuthority: "fixed"`) or scripted (a `createMockDecompositionProvider`, whose lanes name their own kinds) and `roleSource` is unset, the fixed researcher / implementer / critic set is used. `SocietyRunResult.formation` says which happened and why. |
 | `roleSource` | `"goal"` \| `"fixed"` | No | — | Where roles come from when `roles` is unset: `"goal"` (default; proposed by the model, see `roles`) or `"fixed"` (the researcher / implementer / critic set, with no model call). Ignored when `roles` is set. |
 | `specialistRoles` | `SocietyRole[]` | No | — | Standing specialist roles added after the formed roles, each optional and filled only when a bid fills it: `runSocietyTree` passes the specialists admitted to `specialistAdmission.registry`. |
 | `checkExecutionClaims` | `boolean` | No | `true` | Degrade a subtask whose member, a model with no tool call that succeeded, reports results it says came from running something ("I ran the benchmark", "I measured 12,400 writes per second", "based on synthetic benchmarking"; an `ask_member` or `delegate_to_member` call backs nothing). The check is a phrase heuristic (`society-execution-claims.ts`), not a judgement: it misses a claim worded otherwise, and it also flags a sentence that puts a run object next to a verb of running, such as "I tested the hypothesis against the benchmark data". Default `true`; `false` turns it off. Never applied to a `workerExecutor`, which owns its own tools and evidence. |
@@ -123,13 +123,13 @@ export function members(result: SocietyRunResult): string[] {
 | `debateFanOut` | `number` | No | `3` | With `assignmentPolicy: "debate"`, how many members answer each subtask: its owner, then the other members in society order. Default 3, capped at the society's size. Read only under `"debate"`. |
 | `debateRounds` | `number` | No | `2` | With `assignmentPolicy: "debate"`, how many rounds each debating member answers in. Round 1 is the opening answer; in each later round a member sees the others' previous answers and its own and revises. Default 2. A subtask makes up to `debateFanOut × debateRounds` member calls, one after another unless `debateParallel` is on, inside its `termination.perSubtaskMs`. Read only under `"debate"`. |
 | `debateJudge` | `SocietyDebateJudge` | No | — | With `assignmentPolicy: "debate"`, picks each debate's winner: it receives the final round's answers and the subtask's abort signal (`signal`), and returns the `memberId` whose answer becomes the subtask's artifact. Unset, a vote over clusters of equivalent answers picks it: the `workerProvider`, when set, is asked once per debate to group the final answers, else answers with the same `normalizedSocietyDebateAnswer` are one cluster. A cluster with a majority wins (`decidedBy: "vote"`); without one the owner's answer is kept (`"owner-fallback"`) with a `dissent`. When the judge throws or names no member with a final answer, the vote picks and `SocietyDebateRecord.judgeError` says why. |
-| `dissent` | `SocietyDissentRuntimeOptions` | No | — | Keep the disagreement. Each debater whose final answer was not kept (`assignmentPolicy: "debate"`) and each member artifact the `workerCriterionVerifier` did not confirm is raised as a dissent on a register, the integrator signs a receipt that disposes every one, and the minority report is appended to `mergedArtifact` and returned as `dissent`. Off, a losing answer is only visible in `debates` and a rejected artifact in the criterion receipts. |
+| `dissent` | `SocietyDissentRuntimeOptions` | No | — | Keep the disagreement. Each debater whose final answer was not kept (`assignmentPolicy: "debate"`) and each member artifact the `workerCriterionVerifier` rejected is raised as a dissent on a register, the integrator signs a receipt that disposes every one, and the minority report is appended to `mergedArtifact` and returned as `dissent`. Off, a losing answer is only visible in `debates` and a rejected artifact in the criterion receipts. |
 | `societyLearning` | [`SocietyLearningRuntimeOptions`](#societylearningruntimeoptions) | No | — | Society evolution across waves. On by default; `{ enabled: false }` turns it off. |
 | `capabilityPlane` | [`SocietyCapabilityPlaneRuntimeOptions`](#societycapabilityplaneruntimeoptions) | No | — | Society-scoped private→published→adopted tool sharing. On by default; `{ enabled: false }` turns it off. Without a `runner` or `sandbox` nothing is published. |
 | `meshBus` | `SocietyMeshBus` | No | — | OPEN-MESH cross-node bus (injected by runSocietyTree). When present, this node seats its lanes still to run on the bus, each worker's input is prepended with the messages addressed to it in this node (which the bus then counts as read), and after each subtask its member posts its result to one member seated in another node whose lane has not started; with no such member nothing is sent. A bus without `seat`, `recipients` and `read` gets each member's whole inbox in its input and no posts. Default off. |
 | `meshRoster` | `string[]` | No | — | The agent ids this node may message over the mesh (runSocietyTree passes its whole candidate pool). Recipients come from the bus's seats: a member seated in another node with a lane still to run. Unset, any such member. |
 | `workerExecutor` | `(input) => …` | No | — | Pluggable MEMBER EXECUTOR. When provided, a subtask is executed by THIS instead of the generic text-only `runAgent` worker — e.g. the Terminal-Bench bridge plugs in "run a real code-worker with terminal tools on the shared task container for this subtask", so society members actually ACT (read files, run commands) rather than just generate text. Returns the artifact text. The mesh inbox (cross-branch messages addressed to this member) is passed through so the executor can use it. Falls back to the runAgent worker when absent (byte-identical default). For a managed fixed or allowed-list subagent policy, use `createManagedSocietyWorker` with that task's nested runtime. |
-| `workerCriterionVerifier` | `(input) => …` | No | — | Trusted host boundary for criterion satisfaction. When present, non-empty worker output is advisory until this verifier binds the exact declared success criterion to canonical tool evidence. Missing, malformed, thrown, or negative decisions produce an `unverified` receipt and a failed member terminal outcome while retaining the artifact for root consolidation. Unset, no receipt is issued, and `checkQuotedCriteria` checks quoted criteria against the member's own artifact. |
+| `workerCriterionVerifier` | `(input) => …` | No | — | Trusted host boundary for criterion satisfaction. When present, non-empty worker output is advisory until this verifier binds the exact declared success criterion to canonical tool evidence. Missing, malformed, thrown, or negative decisions produce an `unverified` receipt and a failed member terminal outcome while retaining the artifact for root consolidation. A negative decision with `checked: false` (the host had nothing to check against) produces an `unverified` receipt that says so, and the member is done. Unset, no receipt is issued, and `checkQuotedCriteria` checks quoted criteria against the member's own artifact. |
 | `checkQuotedCriteria` | `boolean` | No | `true` | Check each member artifact against its subtask's quoted success criterion when no `workerCriterionVerifier` is set. Default `true`. A criterion that says `exact`, `exactly` or `verbatim` and quotes text (`names the city, exactly "Canberra"`) is met only when the artifact contains every quoted string as written; otherwise the subtask is `degraded` and the run is not `completed`. Each check is on the result as `criterionChecks`. A criterion with no quoted claim is not checked. `false` turns the check off. Ignored when `workerCriterionVerifier` is set: the verifier decides. |
 | `workerExecutorSpendLedgerId` | `string` | No | — | Ledger id proving a custom workerExecutor routes its paid calls through the shared task ledger. |
 | `memberApproval` | `SocietyMemberApproval` | No | — | The lead run's tool-approval settings for members. Each `workerExecutor` call receives them as `context.approval`, so a member that runs tools can apply the lead's `approveTool` and threshold. Members built from `workerProvider` run their `memberTools`, `ask_member` and `delegate_to_member` calls under them, as do a `workerExecutor` member's `context.askMember` calls (the ask calls are `risk: "low"`, below the default threshold). Unset, members get none. |
@@ -152,7 +152,7 @@ export function members(result: SocietyRunResult): string[] {
 
 <details><summary>Source</summary>
 
-Declaration: `packages/core/src/society-runtime.ts:1881-1910`; validation: `packages/core/src/society-runtime.ts:3090-3096`; executor context: `packages/core/src/society-runtime.ts:4434-4455`; copy, fallback and merge readers: `packages/core/src/society-runtime.ts:5920-6030`; conflict resolution: `packages/core/src/society-runtime.ts:7302-7333`.
+Declaration: `packages/core/src/society-runtime.ts:1890-1919`; validation: `packages/core/src/society-runtime.ts:3106-3112`; executor context: `packages/core/src/society-runtime.ts:4450-4471`; copy, fallback and merge readers: `packages/core/src/society-runtime.ts:5941-6051`; conflict resolution: `packages/core/src/society-runtime.ts:7324-7355`.
 
 </details>
 
@@ -160,7 +160,7 @@ Declaration: `packages/core/src/society-runtime.ts:1881-1910`; validation: `pack
 
 <details><summary>Source</summary>
 
-Declaration: `packages/core/src/society-runtime.ts:1912-1928`; conditional resolver: `packages/core/src/society-runtime.ts:3094-3096`; defaults and validation: `packages/core/src/society-work-directory.ts:302-355`; copy-failure fallback: `packages/core/src/society-runtime.ts:5938-5963`.
+Declaration: `packages/core/src/society-runtime.ts:1921-1937`; conditional resolver: `packages/core/src/society-runtime.ts:3110-3112`; defaults and validation: `packages/core/src/society-work-directory.ts:302-355`; copy-failure fallback: `packages/core/src/society-runtime.ts:5959-5984`.
 
 </details>
 
@@ -168,7 +168,7 @@ Declaration: `packages/core/src/society-runtime.ts:1912-1928`; conditional resol
 
 <details><summary>Source</summary>
 
-Declaration: `packages/core/src/society-runtime.ts:1930-1946`; validation: `packages/core/src/society-runtime.ts:3101-3109`; bounded invocation and result checks: `packages/core/src/society-runtime.ts:7055-7095`; dispatch and answer fallback: `packages/core/src/society-runtime.ts:7266-7269`.
+Declaration: `packages/core/src/society-runtime.ts:1939-1955`; validation: `packages/core/src/society-runtime.ts:3117-3125`; bounded invocation and result checks: `packages/core/src/society-runtime.ts:7077-7117`; dispatch and answer fallback: `packages/core/src/society-runtime.ts:7288-7291`.
 
 </details>
 
@@ -176,7 +176,7 @@ Declaration: `packages/core/src/society-runtime.ts:1930-1946`; validation: `pack
 
 <details><summary>Source</summary>
 
-Declaration: `packages/core/src/society-runtime.ts:1948-1963`; validation: `packages/core/src/society-runtime.ts:3111-3113`; check invocation and decision parsing: `packages/core/src/society-runtime.ts:7097-7123`, `packages/core/src/society-runtime.ts:7124-7143`; fix eligibility and single recheck: `packages/core/src/society-runtime.ts:7202-7226`, `packages/core/src/society-runtime.ts:7274-7286`.
+Declaration: `packages/core/src/society-runtime.ts:1957-1972`; validation: `packages/core/src/society-runtime.ts:3127-3129`; check invocation and decision parsing: `packages/core/src/society-runtime.ts:7119-7145`, `packages/core/src/society-runtime.ts:7146-7165`; fix eligibility and single recheck: `packages/core/src/society-runtime.ts:7224-7248`, `packages/core/src/society-runtime.ts:7296-7308`.
 
 </details>
 
@@ -184,7 +184,7 @@ Declaration: `packages/core/src/society-runtime.ts:1948-1963`; validation: `pack
 
 <details><summary>Source</summary>
 
-Declaration: `packages/core/src/society-runtime.ts:8130-8137`; literal-true forwarding: `packages/core/src/society-runtime.ts:3387-3388`; chain validation and diagnostic: `packages/core/src/society-goal-planner.ts:434-454`.
+Declaration: `packages/core/src/society-runtime.ts:8152-8159`; literal-true forwarding: `packages/core/src/society-runtime.ts:3403-3404`; chain validation and diagnostic: `packages/core/src/society-goal-planner.ts:434-454`.
 
 </details>
 
@@ -196,7 +196,7 @@ Declaration: `packages/core/src/society-runtime.ts:8130-8137`; literal-true forw
 
 <details><summary>Source</summary>
 
-`recordTo` is unset by default. To copy a society's interaction trace into a workflow trace, pass the workflow trace sink and its `traceId`. `runSociety` awaits the unrecorded run, then copies its trace to that sink. If the inner run rejects, this copy is skipped; if copying throws, `runSociety` rejects after the society has run (`packages/core/src/society-runtime.ts:3005-3014`).
+`recordTo` is unset by default. To copy a society's interaction trace into a workflow trace, pass the workflow trace sink and its `traceId`. `runSociety` awaits the unrecorded run, then copies its trace to that sink. If the inner run rejects, this copy is skipped; if copying throws, `runSociety` rejects after the society has run (`packages/core/src/society-runtime.ts:3021-3030`).
 
 </details>
 
@@ -216,7 +216,7 @@ The [identity example](#identity-and-time-clock-nowiso-and-idgen) below runs onc
 
 <details><summary>Source</summary>
 
-The policy defaults and the tenant rules (`packages/core/src/society-runtime.ts:3245-3254`) and the recorded quorum (`packages/core/src/society-runtime.ts:3322-3323`).
+The policy defaults and the tenant rules (`packages/core/src/society-runtime.ts:3261-3270`) and the recorded quorum (`packages/core/src/society-runtime.ts:3338-3339`).
 
 </details>
 
@@ -224,7 +224,7 @@ The policy defaults and the tenant rules (`packages/core/src/society-runtime.ts:
 
 `roles` is the list of roles the society fills. Every candidate bids for every role, and the best bid fills it, so one candidate can hold several roles. A required role that gets no usable bid makes the run throw before any work.
 
-Without `roles`, the roles come from the goal. One call on the society's model (`workerProvider`, else a `decompositionProvider` that is a model) proposes 2 to 5 roles, each a name, a one-sentence description and whether it is required. With no `workerExecutor`, the call is told the members are models with no tools. It may take `roleBiddingTimeoutMs`, and a reply with more than five roles keeps the first five.
+Without `roles`, the roles come from the goal. One call on the society's model (`workerProvider`, else a `decompositionProvider` that is a model) proposes the roles the goal needs, usually 2 to 5, each a name, a one-sentence description and whether it is required. With no `workerExecutor`, the call is told the members are models with no tools. It may take `roleBiddingTimeoutMs`, and every role of the reply is used.
 
 The candidates bid for those roles, and the best bid fills each, one member per role. No role gets a second member, even when another candidate fits it. A second member is worth its seat only when the plan has subtasks for that role that run at the same time, and the society forms before it plans. A candidate that fills no role sits out. For a plan you already have, `formSociety`'s `seatEveryFitCandidate.parallelSubtasks` seats second members (see [Society formation](society-formation-and-evolution.md)).
 
@@ -326,7 +326,7 @@ Describe roles in the words your candidates use, or pass a bidder that reads mea
 
 <details><summary>Source</summary>
 
-The roles from the goal and the fixed set (`packages/core/src/society-runtime.ts:3213-3236`, `packages/core/src/society-goal-roles.ts:29-33`), formation, the fixed set when the goal's roles cannot be formed, and the blocked-formation error (`packages/core/src/society-runtime.ts:3256-3309`). Bidding, the concurrency of 8, the 60-second bid timeout and the tie rule (`packages/core/src/society-emergence.ts:267-472`); the default bidders (`packages/core/src/society-default-bidder.ts:68-81`, `:134-184`). The bidding function adapter (`packages/core/src/society-llm-emergence.ts:200-229`) and the budget refusal (`packages/core/src/society-runtime.ts:2886-2916`).
+The roles from the goal and the fixed set (`packages/core/src/society-runtime.ts:3229-3252`, `packages/core/src/society-goal-roles.ts:29-33`), formation, the fixed set when the goal's roles cannot be formed, and the blocked-formation error (`packages/core/src/society-runtime.ts:3272-3325`). Bidding, the concurrency of 8, the 60-second bid timeout and the tie rule (`packages/core/src/society-emergence.ts:267-472`); the default bidders (`packages/core/src/society-default-bidder.ts:68-81`, `:134-184`). The bidding function adapter (`packages/core/src/society-llm-emergence.ts:200-229`) and the budget refusal (`packages/core/src/society-runtime.ts:2902-2932`).
 
 </details>
 
@@ -455,7 +455,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The planner's prompt (`packages/core/src/society-runtime.ts:3340-3350`), the fixed-plan refusal (`packages/core/src/society-runtime.ts:3415-3437`), the planner's default (`packages/core/src/society-runtime.ts:3140-3144`), the fallback lanes and their count (`packages/core/src/society-runtime.ts:3439-3492`), and `planSubstituted` and the status it caps (`packages/core/src/society-runtime.ts:3591-3593`, `packages/core/src/society-runtime.ts:7370-7374`). `minimumSubtasks` and its `plan-too-small` diagnostic (`packages/core/src/society-runtime.ts:3367-3371`, `packages/core/src/tb-task-decomposition.ts:718-735`), asserted by `packages/core/src/society-one-subtask-plan.test.ts:1-99` and `packages/core/src/society-planning-defaults.test.ts`. The child handoff rendering (`packages/core/src/society-child-handoff.ts:27-54`).
+The planner's prompt (`packages/core/src/society-runtime.ts:3356-3366`), the fixed-plan refusal (`packages/core/src/society-runtime.ts:3431-3453`), the planner's default (`packages/core/src/society-runtime.ts:3156-3160`), the fallback lanes and their count (`packages/core/src/society-runtime.ts:3455-3508`), and `planSubstituted` and the status it caps (`packages/core/src/society-runtime.ts:3607-3609`, `packages/core/src/society-runtime.ts:7392-7396`). `minimumSubtasks` and its `plan-too-small` diagnostic (`packages/core/src/society-runtime.ts:3383-3387`, `packages/core/src/tb-task-decomposition.ts:718-735`), asserted by `packages/core/src/society-one-subtask-plan.test.ts:1-99` and `packages/core/src/society-planning-defaults.test.ts`. The child handoff rendering (`packages/core/src/society-child-handoff.ts:27-54`).
 
 </details>
 
@@ -634,7 +634,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The placeholder artifact (`packages/core/src/society-runtime.ts:4518`), the executor and model branches (`packages/core/src/society-runtime.ts:4461-4519`, `packages/core/src/society-runtime.ts:4479-4517`), and the criterion receipts (`packages/core/src/society-criterion-receipt.ts:31-57`), which name the kept debater under `"debate"` (`packages/core/src/society-runtime.ts:4539`). The ledger checks (`packages/core/src/society-runtime.ts:2886-2916`).
+The placeholder artifact (`packages/core/src/society-runtime.ts:4534`), the executor and model branches (`packages/core/src/society-runtime.ts:4477-4535`, `packages/core/src/society-runtime.ts:4495-4533`), and the criterion receipts (`packages/core/src/society-criterion-receipt.ts:32-63`), which name the kept debater under `"debate"` (`packages/core/src/society-runtime.ts:4555`). The ledger checks (`packages/core/src/society-runtime.ts:2902-2932`).
 
 </details>
 
@@ -816,7 +816,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The defaults and their checks (`packages/core/src/society-runtime.ts:3035-3052`), direct ownership (`packages/core/src/society-runtime.ts:3639-3754`), contract-net bids (`packages/core/src/society-runtime.ts:3756-3793`), the debate run for a subtask (`packages/core/src/society-runtime.ts:4522-4541`, `packages/core/src/society-debate.ts:416-506`), debate round pacing (`packages/core/src/society-debate.ts:512-604`, `packages/core/src/society-runtime.ts:8670-8688`), the clusters, from the model (`packages/core/src/society-debate.ts:337-375`) or from normalized answers (`packages/core/src/society-debate.ts:221-281`), and the vote over them (`packages/core/src/society-debate.ts:302-324`), and the peer review rounds (`packages/core/src/society-peer-review.ts:62-119`).
+The defaults and their checks (`packages/core/src/society-runtime.ts:3051-3068`), direct ownership (`packages/core/src/society-runtime.ts:3655-3770`), contract-net bids (`packages/core/src/society-runtime.ts:3772-3809`), the debate run for a subtask (`packages/core/src/society-runtime.ts:4538-4557`, `packages/core/src/society-debate.ts:416-506`), debate round pacing (`packages/core/src/society-debate.ts:512-604`, `packages/core/src/society-runtime.ts:8692-8710`), the clusters, from the model (`packages/core/src/society-debate.ts:337-375`) or from normalized answers (`packages/core/src/society-debate.ts:221-281`), and the vote over them (`packages/core/src/society-debate.ts:302-324`), and the peer review rounds (`packages/core/src/society-peer-review.ts:62-119`).
 
 </details>
 
@@ -945,7 +945,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The tools, their channel and the addressee's turn (`packages/core/src/society-member-ask.ts:159-259`, `:272-330`), where a member gets them (`packages/core/src/society-runtime.ts:4339-4365`), and the peer review rounds (`packages/core/src/society-peer-review.ts:62-119`, `packages/core/src/society-runtime.ts:4889-4952`). The executor's ask, its tools and the one-line note (`packages/core/src/society-member-ask.ts:367-501`), its call site (`packages/core/src/society-runtime.ts:4445-4448`) and the reasons (`packages/core/src/society-runtime.ts:4828-4831`). The in-lane wait (`packages/core/src/society-peer-review.ts:121-135`, `:92-98`). The asker's approval of an executor's ask, and the refusals the channel records (`packages/core/src/society-member-ask.ts:173-179`, `:503-607`, `packages/core/src/society-runtime.ts:4840-4844`); the peer rounds' message-budget notice (`packages/core/src/society-peer-review.ts:86-91`, `packages/core/src/society-runtime.ts:4905-4909`) and the revision notice (`packages/core/src/society-peer-review.ts:209-211`, `packages/core/src/society-runtime.ts:3912-3919`). omega chat's routes (`packages/cli/src/chat/delegate-society-wiring.ts:389-394`, `packages/cli/src/society/run-society.ts:358-359`) and its member runner (`packages/cli/src/society/tool-member-runner.ts:510-519`, `:490`); the harness's members (`packages/agent-harness/src/agent/society.ts:267-293`).
+The tools, their channel and the addressee's turn (`packages/core/src/society-member-ask.ts:159-259`, `:272-330`), where a member gets them (`packages/core/src/society-runtime.ts:4355-4381`), and the peer review rounds (`packages/core/src/society-peer-review.ts:62-119`, `packages/core/src/society-runtime.ts:4910-4973`). The executor's ask, its tools and the one-line note (`packages/core/src/society-member-ask.ts:367-501`), its call site (`packages/core/src/society-runtime.ts:4461-4464`) and the reasons (`packages/core/src/society-runtime.ts:4849-4852`). The in-lane wait (`packages/core/src/society-peer-review.ts:121-135`, `:92-98`). The asker's approval of an executor's ask, and the refusals the channel records (`packages/core/src/society-member-ask.ts:173-179`, `:503-607`, `packages/core/src/society-runtime.ts:4861-4865`); the peer rounds' message-budget notice (`packages/core/src/society-peer-review.ts:86-91`, `packages/core/src/society-runtime.ts:4926-4930`) and the revision notice (`packages/core/src/society-peer-review.ts:209-211`, `packages/core/src/society-runtime.ts:3928-3935`). omega chat's routes (`packages/cli/src/chat/delegate-society-wiring.ts:389-394`, `packages/cli/src/society/run-society.ts:358-359`) and its member runner (`packages/cli/src/society/tool-member-runner.ts:510-519`, `:490`); the harness's members (`packages/agent-harness/src/agent/society.ts:267-293`).
 
 </details>
 
@@ -1090,7 +1090,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The checks made before each dispatch (`packages/core/src/society-runtime.ts:6372-6384`), stall detection (`packages/core/src/society-runtime.ts:6854-6863`), and the abort snapshot (`packages/core/src/society-runtime.ts:2585-2587`).
+The checks made before each dispatch (`packages/core/src/society-runtime.ts:6393-6405`), stall detection (`packages/core/src/society-runtime.ts:6876-6885`), and the abort snapshot (`packages/core/src/society-runtime.ts:2601-2603`).
 
 </details>
 
@@ -1124,7 +1124,7 @@ The run checks dispatch limits before starting a subtask (`maxRounds` before sta
 
 <details><summary>Source</summary>
 
-The defaults (`packages/core/src/society-runtime.ts:490-539`, `:3022-3036`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6466-6467`).
+The defaults (`packages/core/src/society-runtime.ts:490-539`, `:3038-3052`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6487-6488`).
 
 </details>
 
@@ -1196,7 +1196,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`packages/core/src/society-runtime.ts:3020-3025` and the society id (`packages/core/src/society-runtime.ts:3159`).
+`packages/core/src/society-runtime.ts:3036-3041` and the society id (`packages/core/src/society-runtime.ts:3175`).
 
 </details>
 
@@ -1276,7 +1276,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The event hook and its error handling (`packages/core/src/society-runtime.ts:3201-3207`), streamed deltas (`packages/core/src/society-runtime.ts:4494-4510`), and the lifecycle calls (`packages/core/src/society-runtime.ts:4091-4130`, `:6358-6361`).
+The event hook and its error handling (`packages/core/src/society-runtime.ts:3217-3223`), streamed deltas (`packages/core/src/society-runtime.ts:4510-4526`), and the lifecycle calls (`packages/core/src/society-runtime.ts:4107-4146`, `:6379-6382`).
 
 </details>
 
@@ -1284,7 +1284,7 @@ The event hook and its error handling (`packages/core/src/society-runtime.ts:320
 
 Unless `sharedMemory` is `false`, the members share a memory plane. After each subtask the member writes its artifact to the plane, unless completion processing has already timed out or the run has been aborted. A member recalls up to three entries before it works, as `context.recalledMemory`. [Society learning](#society-learning-societylearning), on by default, writes its specialization flags to the plane's `society` scope, so members recall those flags beside the artifacts. With `sharedMemory` unset, the plane is in memory, lives for one run, and a failure in it does not fail the run.
 
-`sharedMemory: { tenantId, persistence, required }` binds the plane to your store. Its tenant must be non-empty and match any policy tenant. `required` defaults to `true`: recorded memory failures make a non-aborted run fail, and set `terminatedBy` to `shared-memory-degraded:<code>` only when no earlier termination reason exists. With `required: false`, memory failures are recorded without forcing failure. `sharedMemory: false` disables the plane (`packages/core/src/society-runtime.ts:3245-3254`; `packages/core/src/society-runtime.ts:3926-3974`; `packages/core/src/society-runtime.ts:7356-7369`).
+`sharedMemory: { tenantId, persistence, required }` binds the plane to your store. Its tenant must be non-empty and match any policy tenant. `required` defaults to `true`: recorded memory failures make a non-aborted run fail, and set `terminatedBy` to `shared-memory-degraded:<code>` only when no earlier termination reason exists. With `required: false`, memory failures are recorded without forcing failure. `sharedMemory: false` disables the plane (`packages/core/src/society-runtime.ts:3261-3270`; `packages/core/src/society-runtime.ts:3942-3990`; `packages/core/src/society-runtime.ts:7378-7391`).
 
 `memoryPolicy` sets which memory scopes members may read and write, as a `LayeredMemoryPolicy`. The result's `sharedMemory` receipt is `active`, `degraded` or `disabled`, and is present only when you set `sharedMemory`.
 
@@ -1416,7 +1416,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The plane and its policy (`packages/core/src/society-runtime.ts:3945-3974`), recall and write per subtask (`packages/core/src/society-runtime.ts:4366-4376`, `:4623-4637`), and the failure rules and receipt (`packages/core/src/society-runtime.ts:7356-7369`, `:7416-7427`).
+The plane and its policy (`packages/core/src/society-runtime.ts:3961-3990`), recall and write per subtask (`packages/core/src/society-runtime.ts:4382-4392`, `:4639-4653`), and the failure rules and receipt (`packages/core/src/society-runtime.ts:7378-7391`, `:7438-7449`).
 
 </details>
 
@@ -1437,7 +1437,7 @@ The plane and its policy (`packages/core/src/society-runtime.ts:3945-3974`), rec
 
 <details><summary>Source</summary>
 
-`LayeredMemoryPolicy` (`packages/core/src/memory-layers.ts:102-118`); the run overrides both ids (`packages/core/src/society-runtime.ts:3947-3957`).
+`LayeredMemoryPolicy` (`packages/core/src/memory-layers.ts:102-118`); the run overrides both ids (`packages/core/src/society-runtime.ts:3963-3973`).
 
 </details>
 
@@ -1530,7 +1530,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The evolution after each wave (`packages/core/src/society-runtime.ts:5527-5720`) and its defaults (`packages/core/src/society-evolution.ts:154-176`, `:353-472`); the reassignment rule (`packages/core/src/society-optimization.ts:92-143`); survival selection and the reassignment of a culled member's subtasks (`packages/core/src/society-runtime.ts:5042-5285`, `:5260-5276`).
+The evolution after each wave (`packages/core/src/society-runtime.ts:5548-5741`) and its defaults (`packages/core/src/society-evolution.ts:154-176`, `:353-472`); the reassignment rule (`packages/core/src/society-optimization.ts:92-143`); survival selection and the reassignment of a culled member's subtasks (`packages/core/src/society-runtime.ts:5063-5306`, `:5281-5297`).
 
 </details>
 
@@ -1986,7 +1986,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The plane's setup (`packages/core/src/society-runtime.ts:3976-4005`), the adopted tools mounted on a member (`packages/core/src/society-runtime.ts:4335-4338`), the register, publish and adopt steps (`packages/core/src/society-runtime.ts:5738-5895`), the tests' time bound and the line cap (`packages/core/src/society-runtime.ts:551-554`, `:5653-5677`), the marker parser (`packages/core/src/society-capability-code.ts:251-282`), and the member's tools and instructions (`packages/core/src/society-capability-sharing.ts:36-79`).
+The plane's setup (`packages/core/src/society-runtime.ts:3992-4021`), the adopted tools mounted on a member (`packages/core/src/society-runtime.ts:4351-4354`), the register, publish and adopt steps (`packages/core/src/society-runtime.ts:5759-5916`), the tests' time bound and the line cap (`packages/core/src/society-runtime.ts:551-554`, `:5674-5698`), the marker parser (`packages/core/src/society-capability-code.ts:252-283`), and the member's tools and instructions (`packages/core/src/society-capability-sharing.ts:36-79`).
 
 </details>
 
@@ -2210,7 +2210,7 @@ A re-run of a completed society on the same `queueFilePath` without `resume` the
 
 <details><summary>Source</summary>
 
-`SocietyDurableDispatchRuntimeOptions` and the receipt (`packages/core/src/society-runtime.ts:1517-1620`), and the defaults (`packages/core/src/society-runtime.ts:6041-6057`).
+`SocietyDurableDispatchRuntimeOptions` and the receipt (`packages/core/src/society-runtime.ts:1526-1629`), and the defaults (`packages/core/src/society-runtime.ts:6062-6078`).
 
 </details>
 
@@ -2289,7 +2289,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The inbox in the member's input (`packages/core/src/society-runtime.ts:4417-4422`), the cross-team post (`packages/core/src/society-runtime.ts:6688-6713`) and the bus's seats (`packages/core/src/society-mesh-bus.ts:154-242`).
+The inbox in the member's input (`packages/core/src/society-runtime.ts:4433-4438`), the cross-team post (`packages/core/src/society-runtime.ts:6709-6734`) and the bus's seats (`packages/core/src/society-mesh-bus.ts:154-242`).
 
 </details>
 
@@ -2400,10 +2400,10 @@ export function lanes(result: DelegationResult): string[] {
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `workerProvider` | [`ModelProvider`](../components/models-and-providers-options.md#modelprovider) | Yes | — | The model provider that RUNS members (subtask execution via runAgent). REQUIRED. |
-| `emergenceProvider` | [`ModelProvider`](../components/models-and-providers-options.md#modelprovider) | No | — | Optional provider for role-bidding during society formation. |
+| `emergenceProvider` | [`ModelProvider`](../components/models-and-providers-options.md#modelprovider) | No | — | Scores every member for every role at formation (one call each). Unset, each role takes the member made for it, with no call. |
 | `decompositionProvider` | [`ModelProvider`](../components/models-and-providers-options.md#modelprovider) | No | — | The model that plans each delegated society. Unset, `workerProvider` plans, as in `runSociety`; without a usable plan the society runs fallback lanes, and the answer says `planSubstituted: true`. |
 | `defaultDepth` | `number` | No | `2` | Default recursion depth (Charter.budget.depthRemaining) when the caller does not specify. Default 2. |
-| `defaultRoles` | `string[]` | No | — | Roles for the society when the model passes no `roles`. Unset, one model call (on `workerProvider`) proposes 2 to 5 roles from the task, and the standard manager / researcher / implementer / critic roster is used only when that call fails or when `decompositionProvider` is a scripted `createMockDecompositionProvider` plan (whose lanes name their own kinds); the answer's `roleFormation` says which, and why. |
+| `defaultRoles` | `string[]` | No | — | Roles for the society when the model passes no `roles`. Unset, one model call (on `workerProvider`) proposes the roles the task needs, and the standard manager / researcher / implementer / critic roster is used only when that call fails or when `decompositionProvider` is a scripted `createMockDecompositionProvider` plan (whose lanes name their own kinds); the answer's `roleFormation` says which, and why. |
 | `maxPeerRounds` | `number` | No | `1` | Peer review rounds inside each subtask, as `runSociety`'s `maxPeerRounds`: the member's draft goes to one other member, whose reply is a model call. A `workerProvider` member revises once with it (a second model call) before the subtask settles; a `workerExecutor` member keeps its draft (unless `peerReviewExecutorRevision`). Default 1 here (`runSociety`'s is 0); 0 turns them off; an admitted fan-out (a call that carries `children`, unless `fanOutAdmission: false`) always runs with 0. The tool throws `RangeError` when built with a value that is not a non-negative integer. |
 | `peerReviewExecutorRevision` | `SocietyRuntimeOptions["peerReviewExecutorRevision"]` | No | — | As `runSociety`'s `peerReviewExecutorRevision`, but default off here: a second executor run repeats its side effects (file edits, commands). `true` revises with the review. |
 | `requireChainReason` | `SocietyRuntimeOptions["requireChainReason"]` | No | — | As `runSociety`'s `requireChainReason`: default on above `maxConcurrentSubtasks` 1; `false` lets a chain without its reason run. |
@@ -2414,7 +2414,7 @@ export function lanes(result: DelegationResult): string[] {
 | `debateJudge` | `SocietyRuntimeOptions["debateJudge"]` | No | — | With `assignmentPolicy: 'debate'`, picks each debate's winner, as `runSociety`'s `debateJudge`. Unset, the `workerProvider` groups equivalent final answers and a cluster with a majority wins; without one the owner's answer is kept (`decidedBy: "owner-fallback"`) with a dissent. |
 | `termination` | `SocietyRuntimeOptions["termination"]` | No | — | Optional live-run termination policy. `maxSubtaskRuns` also sets the root charter's `budget.steps`, so it is the most subtask runs the delegation makes: 20 when unset (the runtime's default), and a helper team the tree grows gets half. Must be a non-negative safe integer; the tool throws `RangeError` when it is built otherwise. |
 | `sharedMemory` | `SocietyRuntimeOptions["sharedMemory"]` | No | — | Host-owned managed shared-memory binding; never exposed in the tool input schema. |
-| `minimumMemberResults` | `number` | No | `2` | The fewest lanes a plan needs, passed to each society as its `minimumSubtasks` and never below 2. Defaults to 2. A plan with fewer lanes is replaced by fallback lanes, and the answer says `planSubstituted: true`. |
+| `minimumMemberResults` | `number` | No | `2` | The fewest lanes a first plan needs, passed to each society as its `minimumSubtasks`, never below 2. Defaults to 2. A plan with fewer lanes is replaced by fallback lanes, and the answer says `planSubstituted: true`. |
 | `fanOutAdmission` | `boolean` | No | — | Fan-out admission, on when unset: a call that carries `children` (lanes the model names itself, each with an id, goal, specialist role, independence, scope and success criterion) is admitted or refused before any member runs. The tool admits at most one such delegation, at depth 1, of at most `DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN` (8) children; a single or rejected proposal returns control to the root without invoking the society engine. A call with only `task` runs the society as it does without admission. `true` makes `children` required (a task-only call returns to the root, and the input schema drops `depth`, `roles` and `maxAgents`); `false` turns admission off and the input schema no longer lists `children`. |
 | `fanOutAdmissionGate` | `(delegationId: string) => Promise<boolean>` | No | — | Optional host-supplied one-delegation gate. Managed callers bind this to the persisted task tree so rebuilding the tool on resume cannot reset admission. The stable delegation id is derived from the runtime tool-call id; true also permits an idempotent replay of that same invocation. |
 | `memberWorkspaceIsolation` | `"shared-workspace"` \| `"read-only-lanes"` | No | `"shared-workspace"` | How the HOST confines an admitted member's workspace access. This is a claim about the executor, so only the surface that builds `workerExecutor` may set it; admission cannot discover it. |
@@ -2438,7 +2438,7 @@ export function lanes(result: DelegationResult): string[] {
 | `idGen` | `() => string` | No | — | Id generator, for tests. |
 | `maxDepth` | `number` | No | `3` | The deepest recursion a call may ask for (`depth`) or the host may default to: any whole number, or Infinity (default `DELEGATE_SOCIETY_MAX_DEPTH`, 3). |
 | `admissionMaxDepth` | `number` | No | `1` | How many levels an admitted fan-out's children may nest below the caller: any whole number of at least 1 (default `DELEGATE_SOCIETY_ADMISSION_MAX_DEPTH`, 1). |
-| `admissionMaxChildren` | `number` | No | `DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN` | The most children one admitted fan-out accepts: any whole number of at least 2 (default `DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN`, 8). |
+| `admissionMaxChildren` | `number` | No | `DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN` | The most children one admitted fan-out accepts: any whole number of at least 2, or Infinity (default `DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN`, 8). |
 | `maxAgents` | `number` | No | `12` | The largest `maxAgents` a call may ask for: any whole number of at least 2, or Infinity (default `DELEGATE_SOCIETY_MAX_AGENTS`, 12). Set, it is also how many members a team may seat and how many child teams it may run (never fewer than 5), so a call's `maxAgents` seats that many members, with no limit for Infinity; how many work at once and the run's budgets bound it. Unset, a team seats at most 5 members (or as many as it has roles) and runs at most 5 child teams, as before. |
 | `control` | `RunSocietyTreeOptions["control"]` | No | — | The host's controls of each delegated run, as `RunSocietyTreeOptions.control`: pause, resume, stop or write to one member, hold the run, stop all of it. A handle controls one run at a time; member events then carry the `taskId` that its verbs take. The model cannot reach it. |
 | `maxRoles` | `number` | No | `8` | The most roles a society may be given, through `defaultRoles` or a call's `roles`: any whole number of at least 1, or Infinity (default `DELEGATE_SOCIETY_MAX_ROLES`, 8). |
@@ -2448,7 +2448,7 @@ export function lanes(result: DelegationResult): string[] {
 ### Members and plan: workerProvider, emergenceProvider, decompositionProvider, defaultRoles, assignmentPolicy, debateFanOut, debateRounds, debateJudge, maxPeerRounds, askMember and minimumMemberResults
 
 - `workerProvider` runs the members and writes their peer replies. `emergenceProvider` and `decompositionProvider` are passed on as in `runSociety`, so without a `decompositionProvider` the worker model plans.
-- `defaultRoles` names the roles when the model names none. Unset, one call on `workerProvider` proposes 2 to 5 roles from the task. The standard `manager`, `researcher`, `implementer` and `critic` roles are used when that call fails or `decompositionProvider` is a scripted `createMockDecompositionProvider` plan. Each role gets a candidate of its own, so the roles are also the member names, and the answer's `roleFormation` says where they came from.
+- `defaultRoles` names the roles when the model names none. Unset, one call on `workerProvider` proposes the roles the task needs. The standard `manager`, `researcher`, `implementer` and `critic` roles are used when that call fails or `decompositionProvider` is a scripted `createMockDecompositionProvider` plan. Each role gets a candidate of its own, so the roles are also the member names, and the answer's `roleFormation` says where they came from.
 - Below, every run but `vaguePlan` and `vaguePlanThreeLanes` has a scripted plan. Those two spend one call on `members` proposing roles, which `"Noted."` does not answer, so they keep the standard roles.
 - `assignmentPolicy` is `"contract-net"` unless set, not `"direct"` as in `runSociety`, so lanes spread across members.
 - With `assignmentPolicy: "debate"`, `debateFanOut`, `debateRounds` and `debateJudge` are passed on as in `runSociety`. Without `debateJudge`, the `workerProvider` groups equivalent final answers and a cluster with a majority wins; when no cluster has a majority, the owner's answer is kept (`decidedBy: "owner-fallback"`) with a dissent. Under `"debate"`, a `debateFanOut` or `debateRounds` that is not a positive integer throws `RangeError` when the tool is built. An admitted fan-out runs `"direct"` and passes none of them on.
@@ -2629,7 +2629,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The destructured defaults and how each field is passed on (`packages/core/src/delegate-society-tool.ts:490-531`, `:778-867`); the default roles (`packages/core/src/delegate-society-tool.ts:188-193`).
+The destructured defaults and how each field is passed on (`packages/core/src/delegate-society-tool.ts:494-535`, `:801-893`); the default roles (`packages/core/src/delegate-society-tool.ts:190-195`).
 
 </details>
 
@@ -2637,7 +2637,7 @@ The destructured defaults and how each field is passed on (`packages/core/src/de
 
 - `defaultDepth` is how deep the tree may grow when the model gives no `depth`: 2 unless set, from 0 to `maxDepth` (3 unless set; any whole number, or `Infinity`).
 - `maxConcurrentSubtasks`, any whole number of at least 1, is passed to each society of the delegated run: how many of its members work at once. A delegation started inside a member's work on a run-wide limiter (`runLimiter`) shares that run's limit instead. The tool's metadata tells the model the value, 1 unless set.
-- `admissionMaxDepth` (1 unless set) is how many levels an admitted fan-out's children may nest below the caller, and `admissionMaxChildren` (8 unless set) the most children one admitted fan-out accepts: any whole number of at least 1 and 2.
+- `admissionMaxDepth` (1 unless set) is how many levels an admitted fan-out's children may nest below the caller, and `admissionMaxChildren` (8 unless set) the most children one admitted fan-out accepts: any whole number of at least 1 and 2. `admissionMaxChildren` also takes Infinity, for no limit.
 - `maxAgents` (12 unless set) is the largest `maxAgents` a call may ask for, and `maxRoles` (8 unless set) the most role names `defaultRoles` or a call's `roles` may hold: any whole number of at least 2 and 1, or `Infinity` for no limit, which drops the bound from the input schema. Raise them for wide rosters; the members working at once stay bounded by `maxConcurrentSubtasks`. A call past `maxRoles` returns `ok: false` naming the limit.
 - `termination` is passed to every society. A delegation it stops returns `executionSucceeded: false`, with the guard in `terminationReason`.
 
@@ -2729,7 +2729,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The bounds (`packages/core/src/delegate-society-tool.ts:533-566`), the metadata (`packages/core/src/delegate-society-tool.ts:602-615`) and the termination reason on the result (`packages/core/src/delegate-society-tool.ts:1106`).
+The bounds (`packages/core/src/delegate-society-tool.ts:537-570`), the metadata (`packages/core/src/delegate-society-tool.ts:608-621`) and the termination reason on the result (`packages/core/src/delegate-society-tool.ts:1177`).
 
 </details>
 
@@ -2897,13 +2897,13 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-What `executionSucceeded` requires and the answer constraint (`packages/core/src/delegate-society-tool.ts:996-1084`).
+What `executionSucceeded` requires and the answer constraint (`packages/core/src/delegate-society-tool.ts:1026-1133`).
 
 </details>
 
 ### Fan-out admission: fanOutAdmission, memberWorkspaceIsolation and fanOutAdmissionGate
 
-Fan-out admission is on by default. When the model's call carries `children`, the model names the lanes itself: 2 to 8 of them (`admissionMaxChildren`, any whole number of at least 2). Each child has an `id`, a `goal`, a specialist `role`, `independent: true` and a `scope`. Its `successCriterion` uses the word "exactly" and quotes text the member's tool output must contain. The tool admits or refuses the plan before any member runs, and one tool admits one delegation. An admitted plan runs at depth 0, with `"direct"` assignment and no peer round, and each child has a member of its own: the second and third `explore` are `explore-2` and `explore-3`. A call with only `task` skips admission and runs the society as before, and a call that carries `children` cannot also set `depth`, `roles` or `maxAgents`. `fanOutAdmission: true`, as below, makes `children` required, so a task-only call returns to the root; `fanOutAdmission: false` turns admission off and drops `children` from the input schema.
+Fan-out admission is on by default. When the model's call carries `children`, the model names the lanes itself: 2 to 8 of them (`admissionMaxChildren`, any whole number of at least 2, or Infinity). Each child has an `id`, a `goal`, a specialist `role`, `independent: true` and a `scope`. Its `successCriterion` uses the word "exactly" and quotes text the member's tool output must contain. The tool admits or refuses the plan before any member runs, and one tool admits one delegation. An admitted plan runs at depth 0, with `"direct"` assignment and no peer round, and each child has a member of its own: the second and third `explore` are `explore-2` and `explore-3`. A call with only `task` skips admission and runs the society as before, and a call that carries `children` cannot also set `depth`, `roles` or `maxAgents`. `fanOutAdmission: true`, as below, makes `children` required, so a task-only call returns to the root; `fanOutAdmission: false` turns admission off and drops `children` from the input schema.
 
 `memberWorkspaceIsolation` is your claim about the executor. With `"shared-workspace"`, the default, members share one workspace: a lane that may change files, such as a `fix` role, makes the whole plan run one lane at a time, and so do lanes whose scopes overlap. With `"read-only-lanes"`, you promise no member can write, and the plan keeps its width.
 
@@ -2997,7 +2997,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The gate and the one-delegation rule (`packages/core/src/delegate-society-tool.ts:663-725`), admission and isolation (`packages/core/src/delegate-society-tool.ts:1365-1561`), and the mutating-lane check (`packages/core/src/delegate-society-tool.ts:1896-1899`).
+The gate and the one-delegation rule (`packages/core/src/delegate-society-tool.ts:669-748`), admission and isolation (`packages/core/src/delegate-society-tool.ts:1453-1667`), and the mutating-lane check (`packages/core/src/delegate-society-tool.ts:2002-2005`).
 
 </details>
 
@@ -3121,7 +3121,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-How these fields reach the tree (`packages/core/src/delegate-society-tool.ts:862-885`), the identity taken from the call id (`packages/core/src/delegate-society-tool.ts:2051-2064`), the replay events and counts (`packages/core/src/delegate-society-tool.ts:1101`, `:1120`), and the failure result (`packages/core/src/delegate-society-tool.ts:1145-1157`).
+How these fields reach the tree (`packages/core/src/delegate-society-tool.ts:888-911`), the identity taken from the call id (`packages/core/src/delegate-society-tool.ts:2250-2263`), the replay events and counts (`packages/core/src/delegate-society-tool.ts:1172`, `:1191`), and the failure result (`packages/core/src/delegate-society-tool.ts:1216-1228`).
 
 </details>
 

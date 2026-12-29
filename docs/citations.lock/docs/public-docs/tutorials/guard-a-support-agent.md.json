@@ -20,7 +20,7 @@
       "packages/core/src/runtime.ts:3066-3091": [{ "text": "};", "sha": "bac334279918" }],
       "packages/core/src/runtime.ts:4659-4666": [{ "text": "}", "sha": "cf63f1ce43e3" }],
       "packages/core/src/runtime.ts:7351-7365": [{ "text": "};", "sha": "9a35d4298d0c" }],
-      "packages/core/src/runtime.ts:7366-7369": [{ "text": "name: call.name,", "sha": "e2f33317eb85" }],
+      "packages/core/src/runtime.ts:7366-7369": [{ "text": "name: call.name,", "sha": "6b9825877ef4" }],
       "packages/core/src/runtime.ts:9790-9826": [{ "text": "lastAction: (responseToolCalls(response, capturedResponseHandoffs) ?? []).map((call) => call.name).join(\", \") || \"model response\",", "sha": "27b4f1b44963" }]
     }
   }

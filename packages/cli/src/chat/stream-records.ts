@@ -420,7 +420,10 @@ function screenAndBoundToolError(text: string): string {
     : screened;
 }
 
-export function toToolResultRecord(result: ToolResult): ChatToolResultRecord {
+/** `exitCode` of a finished shell command: `ok` says that the command ran, not that it exited 0. */
+export type ToolResultRecord = ChatToolResultRecord & { readonly exitCode?: number };
+
+export function toToolResultRecord(result: ToolResult): ToolResultRecord {
   const reported = reportedFailure(result);
   const rawError = result.error !== undefined ? withoutScriptLines(result.error).refusal : reported;
   const error = rawError !== undefined ? screenAndBoundToolError(rawError) : undefined;
@@ -429,11 +432,13 @@ export function toToolResultRecord(result: ToolResult): ChatToolResultRecord {
     error
   );
   const summary = withoutSecrets(rawSummary);
+  const exitCode = shellExitCode(result);
   return {
     id: result.id,
     name: result.name,
     ok: result.ok && reported === undefined,
     summary,
+    ...(exitCode !== undefined ? { exitCode } : {}),
     ...(error !== undefined ? { error } : {}),
     ...withTrustRefusal(result.name, rawError)
   };
@@ -567,6 +572,8 @@ function toolResultSummary(result: ToolResult, screenedError?: string): string {
     const objective = stringField(content, "objective") ?? stringField(content, "subtaskId");
     return `society ${tool}${objective !== undefined ? ` · ${truncateText(oneLine(withoutKeys(objective)), 120)}` : ""}`;
   }
+  const exitCode = shellExitCode(result);
+  if (exitCode !== undefined && exitCode !== 0) return `exit ${exitCode}`; // 0 keeps the summary it had
   const statusSummary = statusToolSummary(result.name, content);
   if (statusSummary !== undefined) {
     return statusSummary;
@@ -796,6 +803,13 @@ function isDelegateName(name: string): boolean {
 
 function isShellCommandName(name: string): boolean {
   return name === "terminal_exec" || name === "shell";
+}
+
+/** The exit code of a finished shell command; a background job that still runs has none. */
+function shellExitCode(result: ToolResult): number | undefined {
+  return isShellCommandName(result.name) && isJsonObject(result.content)
+    ? numberField(result.content, "exitCode")
+    : undefined;
 }
 
 function commandTextFromArgs(call: ToolCall): string {

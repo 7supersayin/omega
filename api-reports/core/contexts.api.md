@@ -2672,6 +2672,9 @@ interface ToolCallDelta {
 }
 
 // @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
+// @public
 interface ToolExecutionContext extends RuntimeInvocationContext {
     readonly artifacts?: ScopedArtifactService;
     readonly commandTimeoutReserveMs?: number;
@@ -2723,6 +2726,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)

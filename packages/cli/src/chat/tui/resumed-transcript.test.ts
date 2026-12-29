@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Message } from "@omega/core";
 import { COMPACT_SUMMARY_HEADER } from "../auto-compaction.js";
@@ -69,8 +71,18 @@ describe("resumed transcript repaint", () => {
     for (const notice of written) expect(isRuntimeSteeringText(notice.modelInstruction), notice.level).toBe(true);
   });
 
+  it("knows every header that the notes to the model begin with", () => {
+    const here = import.meta.dirname;
+    const sources = [path.join(here, ".."), here, path.join(here, "../../../../core/src")].flatMap((folder) =>
+      readdirSync(folder).filter((name) => /\.tsx?$/u.test(name) && !/\.test\.|test-helper|resumed-transcript/u.test(name)).map((name) => path.join(folder, name)));
+    const written = sources.flatMap((file) =>
+      [...readFileSync(file, "utf8").matchAll(/["`](\[(?:implementation|browser|structured-row|answer contract|candidate resolution) [^\]\n]*\])/gu)].map(([, header]) => header!));
+    expect(written.length).toBeGreaterThan(25);
+    expect([...new Set(written)].filter((header) => !isRuntimeSteeringText(`${header} more`))).toEqual([]);
+  });
+
   it("keeps user messages that merely start with a bracket", () => {
-    for (const text of ["[1] fix the parser", "[draft] notes for later", "[browser]", "[x] done\n[ ] todo", "[implementation] plan"]) {
+    for (const text of ["[1] fix the parser", "[draft] notes for later", "[browser]", "[browser bug] the page is blank", "[implementation notes] see below", "[candidate resolution ideas] one", "[x] done\n[ ] todo", "[implementation] plan"]) {
       expect(isRuntimeSteeringText(text), text).toBe(false);
     }
   });

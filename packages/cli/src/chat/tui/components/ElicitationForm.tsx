@@ -18,6 +18,7 @@ import { wrapWords } from "./approval-card-text.js";
 import { cardWordsWidth } from "./surface/card-words.js";
 import { ChoiceRow } from "./surface/ChoiceRow.js";
 import { QuestionCard } from "./surface/QuestionCard.js";
+import { deleteLastWord } from "./PickList.js";
 import { HintRow, Row } from "./surface/index.js";
 import { consentShortcutsArmed } from "../consent-gesture.js";
 import { usePromptClock } from "./use-shown-ms.js"; import { nextPressCounts, wasPressedAgain } from "../terminal-input-guard.js";
@@ -62,6 +63,8 @@ export type ElicitationFormAction =
   | { readonly kind: "moveField"; readonly delta: -1 | 1 }
   | { readonly kind: "append"; readonly ch: string }
   | { readonly kind: "backspace" }
+  | { readonly kind: "clear" }
+  | { readonly kind: "deleteWord" }
   | { readonly kind: "toggleBool" }
   | { readonly kind: "cycleEnum"; readonly delta: -1 | 1 }
   | { readonly kind: "submit" }
@@ -119,6 +122,8 @@ export function elicitationFormAction(
   }
   if (activeKind === undefined) return { kind: "noop" }; // zero-field confirm: nothing to type
   if (key.backspace || key.delete) return { kind: "backspace" };
+  if (key.ctrl && ch.toLowerCase() === "u") return { kind: "clear" };
+  if (key.ctrl && ch.toLowerCase() === "w") return { kind: "deleteWord" };
   if (!key.ctrl && !key.meta && ch.length > 0) {
     // A paste arrives with its bracketed-paste markers as separate printable chunks and may carry
     // line breaks; neither belongs in a one-line field.
@@ -257,6 +262,12 @@ export function ElicitationForm({ theme, request, onSubmit, onDecline, onCancel,
         return;
       case "backspace":
         if (field !== undefined) edit((v) => ({ ...v, [field.name]: String(v[field.name] ?? "").slice(0, -1) }));
+        return;
+      case "clear":
+        if (field !== undefined) edit((v) => ({ ...v, [field.name]: "" }));
+        return;
+      case "deleteWord":
+        if (field !== undefined) edit((v) => ({ ...v, [field.name]: deleteLastWord(String(v[field.name] ?? "")) }));
         return;
       default:
         return;

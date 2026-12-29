@@ -6,6 +6,7 @@
 import { redactFindings, scanSecretsAndPii } from "@omega/memory";
 import type { OutputListener, PrintedOutput } from "../printed-output.js";
 import { lastReasonIn, reasonIn } from "./failure-reason.js";
+import { commandPrinted } from "./keys-at-once.js";
 import { apart } from "./less-memory.js";
 import { failureLines, lastLines, linesOf, plural } from "./step-words.js";
 
@@ -509,6 +510,7 @@ export function liveLines(
   return {
     hear: (name, chunk) => {
       if (ended || chunk === "") return;
+      commandPrinted();
       const stream = streams[name];
       let text = stream.open + chunk;
       if (stream.skips) {

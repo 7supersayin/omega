@@ -144,7 +144,7 @@ export type DeckErrorCode = "generation_failed" | "invalid_spec" | "invalid_deck
 export type DeckGeminiPort = GeminiPort;
 
 // @public
-export interface DeckGenerationInput {
+export interface DeckGenerationInput extends DeliverableFactsInput {
     readonly audience?: string;
     readonly mode?: DeckThemeMode;
     readonly preset?: DeckPalettePreset;
@@ -219,7 +219,7 @@ export interface DeckSlide {
 export type DeckSlideLayout = "title" | "section" | "statement" | "bullets" | "two-column" | "metrics" | "roadmap" | "closing";
 
 // @public
-export interface DeckSpec {
+export interface DeckSpec extends DeliverableFacts {
     // (undocumented)
     readonly metadata?: DeckSpecMetadata;
     // (undocumented)
@@ -267,6 +267,19 @@ export function deckUserPrompt(input: DeckGenerationInput): string;
 
 // @public
 export const DEFAULT_DECK_PRESET: DeckPalettePreset;
+
+// @public
+interface DeliverableFacts {
+    readonly example?: boolean;
+    readonly leftOut?: readonly string[];
+    readonly missing?: readonly string[];
+}
+
+// @public
+interface DeliverableFactsInput {
+    readonly example?: boolean;
+    readonly source?: string;
+}
 
 // @public
 interface DeliverableGenerator<Spec = unknown> {
@@ -951,6 +964,9 @@ interface ToolCallDelta {
 }
 
 // @public
+type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
+// @public
 type ToolFormat = {
     readonly type: "text";
 } | {
@@ -968,6 +984,8 @@ interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)

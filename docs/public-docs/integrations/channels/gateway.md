@@ -190,7 +190,7 @@ flowchart LR
 
 <details><summary>Source</summary>
 
-`createGatewayRunner` is `packages/gateway/src/runner.ts:150-301`: the dedupe key and check (`packages/gateway/src/runner.ts:246-257`), the gate and `authorize` branches (`packages/gateway/src/runner.ts:263-280`), the per-session queue (`packages/gateway/src/runner.ts:291-298`) and the caught brain error (`packages/gateway/src/runner.ts:176-221`). `ERROR_REPLY` is `packages/gateway/src/runner.ts:18`.
+`createGatewayRunner` is `packages/gateway/src/runner.ts:154-319`: the dedupe key and check (`packages/gateway/src/runner.ts:264-275`), the gate and `authorize` branches (`packages/gateway/src/runner.ts:281-298`), the per-session queue (`packages/gateway/src/runner.ts:309-316`) and the caught brain error (`packages/gateway/src/runner.ts:183-229`). `ERROR_REPLY` is `packages/gateway/src/runner.ts:18`.
 
 </details>
 
@@ -605,7 +605,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The defaults are `packages/gateway/src/runner.ts:151-154` (deny everyone, `buildSessionKey`, at least 1, a swallowed `onEvent`) and `packages/gateway/src/runner.ts:24`. The brain's input is `packages/gateway/src/types.ts:158-188`, and the events are `packages/gateway/src/types.ts:231-236`. A challenge returns before any event after `received` (`packages/gateway/src/runner.ts:269-272`). The ring drops its oldest id at `packages/gateway/src/runner.ts:158-165`.
+The defaults are `packages/gateway/src/runner.ts:155-158` (deny everyone, `buildSessionKey`, at least 1, a swallowed `onEvent`) and `packages/gateway/src/runner.ts:24`. The brain's input is `packages/gateway/src/types.ts:158-188`, and the events are `packages/gateway/src/types.ts:231-237`. A challenge returns before any event after `received` (`packages/gateway/src/runner.ts:287-290`). The ring drops its oldest id at `packages/gateway/src/runner.ts:162-169`.
 
 </details>
 
@@ -690,7 +690,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The fields are `packages/gateway/src/types.ts:10-40`. The runner builds the brain's input without `replyToMessageId` at `packages/gateway/src/runner.ts:195-203`, and `deliverStreaming` replies to `messageId` at `packages/gateway/src/delivery.ts:71-73`. A pairing code keeps the name at `packages/gateway/src/pairing.ts:122`, and `approve` prints it at `packages/cli/src/gateway/gateway-manage.ts:174-175`.
+The fields are `packages/gateway/src/types.ts:10-40`. The runner builds the brain's input without `replyToMessageId` at `packages/gateway/src/runner.ts:202-210`, and `deliverStreaming` replies to `messageId` at `packages/gateway/src/delivery.ts:71-73`. A pairing code keeps the name at `packages/gateway/src/pairing.ts:122`, and `approve` prints it at `packages/cli/src/gateway/gateway-manage.ts:174-175`.
 
 </details>
 
@@ -988,7 +988,7 @@ export async function main(home = mkdtempSync(join(tmpdir(), "omega-gateway-")))
 | `runner` | `GatewayRunner` | Yes | — | The runner that handles the message. |
 | `event` | [`MessageEvent`](#messageevent-and-messagesource) | Yes | — | The inbound message. |
 | `progress` | `{ start: number; onSent: (count: number) => void }` | No | — | Resume and report the chunks of the final reply. Chunks before `start` are skipped (recorded as accepted by a caller that stored `onSent`'s count), and `onSent(count)` runs after each chunk the platform accepted, `count` being how many are now accepted; a throwing `onSent` never stops the reply (the caller reports it). The send stops at the first refused chunk. Chunks accepted after the last recorded count (a crash, or failed records) can go again when resumed. |
-| `retry` | `SendRetryOptions` | No | — | Retry a final send that fails with `retryable: true` (see `sendWithRetry`). Off when absent, so a caller opts in; only the failed chunk is sent again, so a chunk the platform took before the failure (a lost answer) can arrive twice. |
+| `retry` | `SendRetryOptions` | No | — | How a final send that fails with `retryable: true` is tried again (see `sendWithRetry`). Default: three attempts in all. Only the failed chunk is sent again, so a chunk the platform took before the failure (a lost answer) can arrive twice. |
 
 <!-- /fields -->
 
@@ -1054,7 +1054,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`packages/gateway/src/delivery.ts:62-153`: typing once the runner admits the sender (`packages/gateway/src/delivery.ts:76`, `packages/gateway/src/delivery.ts:112`), the coalescing pump (`packages/gateway/src/delivery.ts:85-106`), the final edit and its fallback (`packages/gateway/src/delivery.ts:137-151`), and the checked sends (`packages/gateway/src/delivery.ts:122-136`). The final reply is cut by `formatChunks` at `packages/gateway/src/delivery.ts:121`; `formatChunks` is `packages/gateway/src/format/markdown.ts:473-488` and calls `chunkMessage`, which is `packages/gateway/src/chunk.ts:7-33`. `PlatformAdapter` is `packages/gateway/src/types.ts:102-150`. `runner.handle` takes `onProgress` as a field of its second argument, the `GatewayHandleOptions` object, and hands it to the brain (`packages/gateway/src/runner.ts:238`, `packages/gateway/src/runner.ts:177`, `packages/gateway/src/runner.ts:195-203`).
+`packages/gateway/src/delivery.ts:62-153`: typing once the runner admits the sender (`packages/gateway/src/delivery.ts:76`, `packages/gateway/src/delivery.ts:112`), the coalescing pump (`packages/gateway/src/delivery.ts:85-106`), the final edit and its fallback (`packages/gateway/src/delivery.ts:137-151`), and the checked sends (`packages/gateway/src/delivery.ts:122-136`). The final reply is cut by `formatChunks` at `packages/gateway/src/delivery.ts:121`; `formatChunks` is `packages/gateway/src/format/markdown.ts:473-488` and calls `chunkMessage`, which is `packages/gateway/src/chunk.ts:7-33`. `PlatformAdapter` is `packages/gateway/src/types.ts:102-150`. `runner.handle` takes `onProgress` as a field of its second argument, the `GatewayHandleOptions` object, and hands it to the brain (`packages/gateway/src/runner.ts:256`, `packages/gateway/src/runner.ts:184`, `packages/gateway/src/runner.ts:202-210`).
 
 </details>
 
@@ -1140,7 +1140,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`PlatformAdapter` is `packages/gateway/src/types.ts:102-150`. `deliverStreaming` cuts and formats streamed text, reading only `messageId` from a send, at `packages/gateway/src/delivery.ts:85-101`, offers `onProgress` only with `edit` at `packages/gateway/src/delivery.ts:108-110`, and cuts the final reply with `formatChunks` at `packages/gateway/src/delivery.ts:121`. `formatChunks` (`packages/gateway/src/format/markdown.ts:473-488`) cuts with `chunkMessage` and, when the adapter has `formatMessage`, formats each chunk. Typing failures are dropped at `packages/gateway/src/delivery.ts:76`. `chunkMessage` is `packages/gateway/src/chunk.ts:7-33`. A send's missing `messageId` keeps the pump sending (`packages/gateway/src/delivery.ts:91-93`), and the final reply then takes the no-streamed-message branch (`packages/gateway/src/delivery.ts:148-150`). The Slack, Telegram, WhatsApp and Teams channels of `omega serve` send a reply's files with `sendReplyChunks` (`packages/agent-server/src/serve/mounts/channel-send.ts:377`), which gives a missing `sendFile` or a refusal that is not `retryable` a not-sent notice (`packages/agent-server/src/serve/mounts/channel-send.ts:429-482`). The Slack one is `createSlackChannelHandler`, which passes the Slack adapter's `sendFile` at `packages/agent-server/src/channels/slack-handler.ts:870` and `packages/agent-server/src/channels/slack-handler.ts:929-931`, and `@omega/agent-server` exports it at `packages/agent-server/src/index.ts:46-57`; the `omega serve` Slack channel is built on it (`packages/agent-server/src/serve/mounts/channels-slack.ts:203-205`). The Teams adapter's `sendFile` calls `fileRefusal` at `packages/gateway/src/adapters/teams.ts:288-291`, and the Teams channel applies `teamsFileRefusal` at `packages/agent-server/src/serve/mounts/channels-teams.ts:199`.
+`PlatformAdapter` is `packages/gateway/src/types.ts:102-150`. `deliverStreaming` cuts and formats streamed text, reading only `messageId` from a send, at `packages/gateway/src/delivery.ts:85-101`, offers `onProgress` only with `edit` at `packages/gateway/src/delivery.ts:108-110`, and cuts the final reply with `formatChunks` at `packages/gateway/src/delivery.ts:121`. `formatChunks` (`packages/gateway/src/format/markdown.ts:473-488`) cuts with `chunkMessage` and, when the adapter has `formatMessage`, formats each chunk. Typing failures are dropped at `packages/gateway/src/delivery.ts:76`. `chunkMessage` is `packages/gateway/src/chunk.ts:7-33`. A send's missing `messageId` keeps the pump sending (`packages/gateway/src/delivery.ts:91-93`), and the final reply then takes the no-streamed-message branch (`packages/gateway/src/delivery.ts:148-150`). The Slack, Telegram, WhatsApp and Teams channels of `omega serve` send a reply's files with `sendReplyChunks` (`packages/agent-server/src/serve/mounts/channel-send.ts:377`), which gives a missing `sendFile` or a refusal that is not `retryable` a not-sent notice (`packages/agent-server/src/serve/mounts/channel-send.ts:429-482`). The Slack one is `createSlackChannelHandler`, which passes the Slack adapter's `sendFile` at `packages/agent-server/src/channels/slack-handler.ts:870` and `packages/agent-server/src/channels/slack-handler.ts:929-931`, and `@omega/agent-server` exports it at `packages/agent-server/src/index.ts:46-57`; the `omega serve` Slack channel is built on it (`packages/agent-server/src/serve/mounts/channels-slack.ts:203-205`). The Teams adapter's `sendFile` calls `fileRefusal` at `packages/gateway/src/adapters/teams.ts:290-293`, and the Teams channel applies `teamsFileRefusal` at `packages/agent-server/src/serve/mounts/channels-teams.ts:199`.
 
 </details>
 
@@ -1170,7 +1170,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The dedupe ring and the per-session queue are in-memory, per runner (`packages/gateway/src/runner.ts:158-171`). A `dedupeStore` is claimed as the turn starts (`packages/gateway/src/runner.ts:182-193`); the record of a message being answered, and when another process may take it over, are `packages/gateway/src/fs-stores.ts:140-200`; `omega gateway` passes the file store (`packages/cli/src/gateway/gateway-command.ts:157`).
+The dedupe ring and the per-session queue are in-memory, per runner (`packages/gateway/src/runner.ts:162-178`). A `dedupeStore` is claimed as the turn starts (`packages/gateway/src/runner.ts:189-200`); the record of a message being answered, and when another process may take it over, are `packages/gateway/src/fs-stores.ts:140-200`; `omega gateway` passes the file store (`packages/cli/src/gateway/gateway-command.ts:157`).
 
 </details>
 

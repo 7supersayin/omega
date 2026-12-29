@@ -16,7 +16,12 @@ import {
 } from "@omega/core";
 import { spawn } from "../own-programs.js";
 import { NO_GIT_FETCH, NO_GIT_PROGRAMS } from "./git-programs.js";
-import { classifyCompletionEntry, type ChatCompletionPathEntry } from "./input-completion.js";
+import {
+  type ChatCompletionFolder,
+  type ChatCompletionListPathEntries,
+  type ChatCompletionPathEntry,
+  classifyCompletionEntry,
+} from "./input-completion.js";
 import { type Asked, askedFor, bestHits, type FoundHits, type Hit, order, rankOf } from "./match-paths.js";
 import { CHAT_FORBIDDEN_NAMES, chatForbiddenPaths } from "./sandbox-policy.js";
 import {
@@ -734,11 +739,13 @@ interface LooksIntoFolders {
 export interface ChatProjectFiles {
   readonly findPaths: ProjectFiles["find"];
   /** One folder, with the kinds. What git leaves out stands last. Throws where the chat may not look. */
-  readonly listPathEntries: (folder: string) => Promise<readonly ChatCompletionPathEntry[]>;
+  readonly listPathEntries: ChatCompletionListPathEntries;
 }
 
 /** Names of one folder that are listed. */
 const MOST_IN_A_FOLDER = 10_000;
+/** No file has a longer path. Each folder on the way to one is looked at, and tens of thousands of them are more than fit on the stack. */
+const LONGEST_PATH = 4_096;
 /** What was seen of the folders on the way to a file holds so long. */
 const FOLDERS_FRESH_MS = 5_000;
 /** A chat that is not ready after this time does not get ready for one list. */
@@ -803,7 +810,9 @@ export function chatProjectFiles(
     });
     return state;
   };
-  const lookAt = async (where: string): Promise<LookedAt | undefined> => {
+  const lookAt = async (asked: string): Promise<LookedAt | undefined> => {
+    const where = asked.replace(/\/{2,}/gu, "/"); // for the disk a run of slashes is one
+    if (where.length > LONGEST_PATH) return undefined;
     if (where.split(path.sep === "/" ? "/" : /[\\/]/u).includes("..") || path.isAbsolute(where))
       return undefined;
     if (performance.now() > foldersUntil) {
@@ -890,15 +899,40 @@ export function chatProjectFiles(
     chat,
   );
 
+  /** The names of the last folder that was cut: each further letter asks for them again, and reading them can take a second. */
+  let large:
+    | {
+        readonly from: LooksIntoFolders;
+        readonly folder: string;
+        readonly names: readonly SandboxDirectoryEntry[];
+      }
+    | undefined;
+  let forgetLarge: ReturnType<typeof setTimeout> | undefined;
+  const namesIn = async (
+    from: LooksIntoFolders,
+    folder: string,
+    start: string,
+  ): Promise<readonly SandboxDirectoryEntry[]> => {
+    if (start !== "" && large?.from === from && large.folder === folder) return large.names;
+    const names = await from.listEntries(folder, { maxFileMetadataEntries: 0 });
+    if (names.length > MOST_IN_A_FOLDER) {
+      large = { from, folder, names };
+      clearTimeout(forgetLarge);
+      forgetLarge = setTimeout(() => (large = undefined), FOLDERS_FRESH_MS).unref();
+    }
+    return names;
+  };
   const listed = async (
     from: LooksIntoFolders,
     folder: string,
-  ): Promise<readonly ChatCompletionPathEntry[]> => {
-    const all = [...(await from.listEntries(folder, { maxFileMetadataEntries: 0 }))]
-      .filter(({ name }) => name !== "")
-      .sort((a, b) => (a.name < b.name ? -1 : 1))
-      .slice(0, MOST_IN_A_FOLDER);
-    const below = folder.replace(/^(?:\.\/+)+/u, "").replace(/\/+$/u, "");
+    start: string,
+  ): Promise<ChatCompletionFolder> => {
+    const fits = (await namesIn(from, folder, start))
+      .filter(({ name }) => name !== "" && name.startsWith(start))
+      .sort((a, b) => (a.name < b.name ? -1 : 1));
+    const all = fits.slice(0, MOST_IN_A_FOLDER);
+    // The look-behind lets a long run of slashes be read once, not again from each slash.
+    const below = folder.replace(/^(?:\.\/+)+/u, "").replace(/(?<!\/)\/+$/u, "");
     const pathOf = (name: string): string =>
       below === "" || below === "." ? name : `${below}/${name}`;
     const kinds = await Promise.all(
@@ -909,26 +943,27 @@ export function chatProjectFiles(
       ),
     );
     const out = await leftOut(root, [".", ...all.map(({ name }) => pathOf(name))]);
-    return all.flatMap(({ name }, index): ChatCompletionPathEntry[] => {
+    const rows = all.flatMap(({ name }, index): ChatCompletionPathEntry[] => {
       const kind = kinds[index]!;
       if (kind === "denied") return [];
       // Where a repository around it leaves out the whole project, that says nothing about a file.
       const isLast = !out.has(".") && out.has(pathOf(name));
       return [{ name, kind, ...(isLast ? { isLast, why: LEFT_OUT } : {}) }];
     });
+    return fits.length > all.length ? Object.assign(rows, { isCut: true as const }) : rows;
   };
 
   return {
-    async listPathEntries(folder) {
+    async listPathEntries(folder, start = "") {
       const isStarting = looks() === undefined;
       if (!holdsHome) files.begin();
       try {
-        return await listed(look(), folder);
+        return await listed(look(), folder, start);
       } catch (error) {
         // Folders outside the project can be open to the chat, and it says so once it has started.
         for (let waited = 0; isStarting && waited < STARTING_MS; waited += WAIT_MS) {
           const ready = looks();
-          if (ready !== undefined) return listed(ready, folder);
+          if (ready !== undefined) return listed(ready, folder, start);
           await new Promise((resolve) => setTimeout(resolve, WAIT_MS).unref());
         }
         throw error;

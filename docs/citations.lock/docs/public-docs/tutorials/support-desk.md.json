@@ -14,17 +14,17 @@
       "packages/core/src/runtime.ts:11355-11359": [{ "text": "initial.messages = [", "sha": "d0c5a6832206" }],
       "packages/core/src/runtime.ts:11386-11427": [{ "text": "/** Synthetic schema for the reserved handoff tool, scoped to an agent's `handoffs` allowlist. */", "sha": "a13bb679c9ef" }],
       "packages/core/src/runtime.ts:11919-11952": [{ "text": "function toolApprovalReason(", "sha": "53f68fd40739" }],
-      "packages/core/src/runtime.ts:12036-12060": [{ "text": "function rejectedToolResult(call: ToolCall, decision: ToolApprovalDecision): ToolResult {", "sha": "5e0a17e0b7b0" }],
+      "packages/core/src/runtime.ts:12036-12060": [{ "text": "function rejectedToolResult(call: ToolCall, decision: ToolApprovalDecision, effect: ToolEffectDisposition): ToolResult {", "sha": "c62738b60d1b" }],
       "packages/core/src/runtime.ts:4891-4900": [{ "text": "...[...adoptedForgedToolNames].filter((n) => this.tools.get(n) !== undefined)", "sha": "805046305e75" }],
       "packages/core/src/runtime.ts:7370-7413": [{ "text": "metadata: {", "sha": "46b146b7b84a" }],
-      "packages/core/src/runtime.ts:9299-9313": [{ "text": "const error = \"not run: a sibling tool failed under the fail_fast reliability policy\";", "sha": "ecb110003cc5" }],
+      "packages/core/src/runtime.ts:9299-9313": [{ "text": "const error = \"not run: a sibling tool failed under the fail_fast reliability policy\";", "sha": "27d766e1762d" }],
       "packages/core/src/tools.ts:567-583": [{ "text": "/**", "sha": "3e69ad423e95" }],
       "packages/gateway/src/adapters/slack.ts:24": [{ "text": "export const SLACK_REPLAY_WINDOW_SEC = 300;", "sha": "f37fe5c61bf9" }],
       "packages/gateway/src/adapters/slack.ts:31-46": [{ "text": "export function verifySlackSignature(secret: string, rawBody: string, header: HeaderAccessor, now: number = Date.now()): boolean {", "sha": "ffc58dc7548b" }],
-      "packages/gateway/src/runner.ts:151": [{ "text": "const authorize = options.authorize ?? (() => false);", "sha": "5d0b717f13b3" }],
-      "packages/gateway/src/runner.ts:246-298": [{ "text": "if (event.messageId !== undefined && opts?.again !== true) {", "sha": "7adb35545ef0" }],
-      "packages/gateway/src/webhook-registry.ts:233-236": [{ "text": "platform: entry.platform,", "sha": "f8837c3353b8" }],
-      "packages/gateway/src/webhook-registry.ts:279-336": [{ "text": "if (result.delivered === false) {", "sha": "ff837aaf64bd" }]
+      "packages/gateway/src/runner.ts:155": [{ "text": "const authorize = options.authorize ?? (() => false);", "sha": "5d0b717f13b3" }],
+      "packages/gateway/src/runner.ts:264-316": [{ "text": "if (event.messageId !== undefined && opts?.again !== true) {", "sha": "7adb35545ef0" }],
+      "packages/gateway/src/webhook-registry.ts:234-237": [{ "text": "platform: entry.platform,", "sha": "fd89df5fe4f5" }],
+      "packages/gateway/src/webhook-registry.ts:286-343": [{ "text": "if (result.delivered === false) {", "sha": "ff837aaf64bd" }]
     }
   }
 }

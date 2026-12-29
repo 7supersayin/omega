@@ -5,7 +5,31 @@
  * boundary is what keeps UI ⇄ agent provably separated.
  */
 
-export type SocietyStatus = "running" | "ok" | "failed";
+/** Canonical lifecycle state shared by society trees, lanes and workflow rows.
+ * `not_begun` is distinct from `stopped`: the former was never dispatched, while the
+ * latter was interrupted after dispatch (or stopped during shutdown). `timed_out` is
+ * distinct from a generic failure so the board can explain a deadline.
+ */
+export type SocietyWorkState =
+  | "not_begun"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "timed_out"
+  | "stopped";
+
+/** Legacy tree status kept for callers that consume the original `ok` spelling. */
+export type SocietyStatus = "running" | "ok" | "failed" | "timed_out" | "stopped" | "not_begun";
+
+/** Convert the canonical state to the short label used by board/status surfaces. */
+export function societyWorkStateLabel(state: SocietyWorkState): string {
+  switch (state) {
+    case "not_begun": return "not begun";
+    case "timed_out": return "timed out";
+    case "succeeded": return "done";
+    default: return state;
+  }
+}
 
 export type SocietyControlAction =
   | "paused"
@@ -30,7 +54,7 @@ export type SocietyEvent =
   | { readonly kind: "agent.control"; readonly nodeId: string; readonly action: SocietyControlAction; readonly actor: string; readonly scope: string; readonly taskId?: string; readonly reason: string; readonly at?: number }
   | { readonly kind: "tool"; readonly nodeId: string; readonly agentId: string; readonly name: string; readonly state: SocietyStatus; readonly detail?: string }
   | { readonly kind: "agent.tool"; readonly nodeId: string; readonly agentId: string; readonly toolName: string; readonly ok: boolean; readonly executed?: boolean; readonly at?: number }
-  | { readonly kind: "agent.end"; readonly nodeId: string; readonly agentId: string; readonly ok: boolean; readonly summary?: string; readonly at?: number; readonly attempts?: number }
+  | { readonly kind: "agent.end"; readonly nodeId: string; readonly agentId: string; readonly ok: boolean; readonly summary?: string; readonly at?: number; readonly attempts?: number; /** Why it failed, when that was its time limit or that it never began. */ readonly reason?: ChildEndReason }
   // A member DMs a peer over the open mesh — the cooperation the glass-box view exists to show. Delivered
   // only (a blocked send never becomes an event). `crossNode` flags a message that crossed team boundaries.
   | { readonly kind: "mesh"; readonly from: string; readonly to: string; readonly content: string; readonly crossNode?: boolean; readonly at?: number }
@@ -64,6 +88,8 @@ export interface SocietyTreeAgent {
   readonly id: string;
   readonly label: string;
   readonly status: SocietyStatus;
+  /** Canonical lifecycle state for cross-surface rendering. */
+  readonly state?: SocietyWorkState;
   /** Latest activity line (newest delta / tool detail), for the live row. */
   readonly activity?: string;
   readonly toolCount: number;
@@ -81,6 +107,8 @@ export interface SocietyTreeNode {
   readonly parentId?: string;
   readonly title: string;
   readonly status: SocietyStatus;
+  /** Canonical lifecycle state for cross-surface rendering. */
+  readonly state?: SocietyWorkState;
   readonly agents: readonly SocietyTreeAgent[];
   readonly childIds: readonly string[];
 }
@@ -107,6 +135,9 @@ export const EMPTY_SOCIETY_TREE: SocietyTree = { nodes: new Map(), totalAgents: 
 
 /** A member's attempts, merged into the `SocietyTreeAgent` declared above (declared here so the cited lines keep their numbers). */
 export interface SocietyTreeAgent {
+  /** Why it failed, when that was its time limit or that it never began; not there once it works again. */
+  readonly endReason?: ChildEndReason;
   /** How many times the member started, when more than once: a failed member whose part was run again. */
   readonly attempts?: number;
 }
+import type { ChildEndReason } from "../chat/child-status.js";

@@ -246,6 +246,29 @@ export function priceInModelsFile(model: string, vendor: string | undefined): Om
   return price;
 }
 
+/** What the person's own price for a model on a server that they added is found by. */
+interface AddedServerCall {
+  readonly providerId: string;
+  readonly model?: string;
+  readonly route?: ModelProvider["route"];
+  readonly endpoint?: string | undefined;
+}
+
+/** The price that the person named for a model on a server that they added: it comes before Omega's list price of that name. */
+function addedServerPrice(input: AddedServerCall): OmegaModelPrice | undefined {
+  const added = ownField(input, "endpoint");
+  if (input.route !== undefined || added === undefined) return undefined;
+  return priceInModelsFile(input.model ?? input.providerId, added);
+}
+
+/** The price that the cost of a message is shown with before it is sent: the one its turn will be counted at, for one plain call. */
+export function chatPreviewPrice(input: AddedServerCall): OmegaModelPrice | undefined {
+  const own = addedServerPrice(input);
+  if (own !== undefined) return own;
+  const found = chatTurnPrice(input.providerId, undefined, input.route?.providerId);
+  return isNamedZero(found) ? undefined : found;
+}
+
 /** The command that names a price: `add`, or `edit` for a model that the person's own models.json has already. */
 export function nameModelCommand(model: string, vendor: string): "add" | "edit" {
   const own = loadModelRegistry().files.find(({ layer }) => layer === "global");
@@ -360,7 +383,7 @@ export function priceChatTurn(input: {
     const named = priceInModelsFile(input.route?.modelId ?? input.model ?? input.providerId, input.route?.providerId);
     return named === undefined ? { unpricedReason: CHAT_LOCAL_REASON } : { usd: usageCostUsd(input.providerId, input.usage, named) };
   }
-  const added = ownField(input, "endpoint"); const own = input.route !== undefined || added === undefined ? undefined : priceInModelsFile(input.model ?? input.providerId, added);
+  const own = addedServerPrice(input);
   const found = own ?? chatTurnPrice(input.providerId, input.model, input.route?.providerId) ?? givenPrice(input);
   // A price of 0 counts for a model on this computer and for a server that the person added. For a provider that Omega knows it is no price to count with.
   const price = own === undefined && isNamedZero(found) ? "free" : found;

@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { agentStep, aroundAQuestion, boxHasKeys, mayHandOnNow } from "./keys-at-once.js";
+import { agentStep, aroundAQuestion, boxHasKeys, commandPrinted, mayHandOnNow } from "./keys-at-once.js";
 import { questionOnScreen } from "./terminal-input-guard.js";
 
 let leaves: (() => void)[] = [];
 let tests = 0;
-const wait = (ms: number): void => {
+const wait = (ms: number, works: () => void = agentStep): void => {
   for (let at = 0; at < ms; at += 100) {
     vi.advanceTimersByTime(100);
-    agentStep();
+    works();
   }
 };
 beforeEach(() => {
@@ -92,11 +92,71 @@ describe("a key is handed on in its own turn", () => {
     expect(mayHandOnNow("b")).toBe(true); // that was a turn
   });
 
-  it("not when no agents work", () => {
-    for (let at = 0; at < 5_200; at += 200) {
-      vi.advanceTimersByTime(200);
-      mayHandOnNow("");
-    }
+  it("not when nothing works", () => {
+    wait(5_200, () => mayHandOnNow(""));
     expect(mayHandOnNow("a")).toBe(false);
+  });
+});
+
+describe("while a command prints without pause and no agent works", () => {
+  beforeEach(() => {
+    wait(5_200, () => mayHandOnNow("")); // the agents of above are done
+    expect(mayHandOnNow("a")).toBe(false);
+    wait(1_200, commandPrinted);
+  });
+
+  it.each(["a", "word and more", "é", "字", "\x7f", "\x1b[A", "\x1b[<64;10;5M"])("%j is handed on in its own turn", (read) => {
+    expect(mayHandOnNow(read)).toBe(true);
+  });
+
+  it.each(["\r", "\x1b", "\t", "\x03", "\x13", "\x1bb", "\x1b[200~text\x1b[201~", "yes\r", ""])("%j never is", (read) => {
+    expect(mayHandOnNow(read)).toBe(false);
+  });
+
+  it("not while a question stands on the screen, for a second after it, or when one is about to come up", () => {
+    const off = questionOnScreen();
+    wait(1_200, commandPrinted);
+    expect(mayHandOnNow("1")).toBe(false);
+    off();
+    wait(900, commandPrinted);
+    expect(mayHandOnNow("1")).toBe(false);
+    wait(200, commandPrinted);
+    expect(mayHandOnNow("1")).toBe(true);
+    aroundAQuestion();
+    expect(mayHandOnNow("1")).toBe(false);
+  });
+
+  it("not where something else than the message box has the keys", () => {
+    leaves.pop()!();
+    wait(1_200, commandPrinted);
+    expect(mayHandOnNow("k")).toBe(false);
+  });
+
+  it("not after the program stood still, also when output comes before the key that was typed meanwhile", () => {
+    vi.advanceTimersByTime(300);
+    expect(mayHandOnNow("a")).toBe(false);
+    commandPrinted();
+    expect(mayHandOnNow("b")).toBe(false);
+    for (let n = 0; n < 10; n += 1) commandPrinted(); // what had gathered comes at once
+    expect(mayHandOnNow("c")).toBe(false);
+    wait(300, commandPrinted);
+    expect(mayHandOnNow("d")).toBe(true);
+  });
+
+  it("the step of an agent right after a stop does not hide it either", () => {
+    vi.advanceTimersByTime(300);
+    agentStep();
+    commandPrinted();
+    expect(mayHandOnNow("a")).toBe(false);
+  });
+
+  it("not once the command is done, and not for one that prints a line now and then", () => {
+    wait(1_200, () => {});
+    expect(mayHandOnNow("a")).toBe(false);
+    for (let n = 0; n < 20; n += 1) {
+      vi.advanceTimersByTime(300);
+      commandPrinted();
+      expect(mayHandOnNow("a")).toBe(false);
+    }
   });
 });

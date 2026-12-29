@@ -207,6 +207,22 @@ function chat(
   };
 }
 
+it("the card of a rule shows the fields of a call that has neither a command nor a path", async () => {
+  company({ ask: ["mcp__shop__*", "file_write"] });
+  const { call, cards } = chat("default");
+  const orders = tools.find(({ name }) => name === "mcp__shop__list_orders")!;
+  const fields = { customer: "42", note: "x".repeat(300) };
+  expect(await call(orders, fields)).toBe("asks");
+  expect(cards[0]).toMatchObject({ command: "mcp__shop__list_orders", yes: { title: "use mcp__shop__list_orders" } });
+  expect(JSON.parse(cards[0]!.detail!)).toEqual(fields);
+  expect(cards[0]!.hasHiddenControlCharacters).toBeUndefined();
+  await call(orders, { customer: "4\u202e2" });
+  expect(cards[1]!.hasHiddenControlCharacters).toBe(true);
+  // A call without any field has nothing to show.
+  await call(orders, {});
+  expect(cards[2]!.detail).toBeUndefined();
+});
+
 it("the list holds the tools that ask nobody by themselves", () => {
   const names = tools.map(({ name }) => name);
   expect(names).toEqual(

@@ -3,7 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { recordDirectoryTrustDecision } from "./directory-trust.js";
-import { runLineModeSchedule, saySchedulesNotSaved } from "./schedule-surface.js";
+import {
+  createScheduledContinuations,
+  runLineModeSchedule,
+  saySchedulesNotSaved,
+  scheduledContinuationsStorePath,
+  type ScheduledContinuationScope
+} from "./schedule-surface.js";
+import type { ScheduledTask } from "./scheduler.js";
+import { taskTreeBackgroundContinuationPrompt } from "./task-tree-continuation-hint.js";
 import { InMemoryDurableRunStore, InMemoryMemoryStore } from "@omega/core";
 import { chatCommand } from "../chat-command.js";
 
@@ -50,6 +58,31 @@ describe("runLineModeSchedule (on-disk)", () => {
     const env = trustedEnv(dir);
     expect(runLineModeSchedule(dir, "/schedule in 5m workflow /nightly", false, NOW, env)).toContain("not found or is invalid");
     expect(runLineModeSchedule(dir, "/schedule list", false, NOW, env)).toBe("no scheduled tasks\n");
+  });
+
+  it("a duration past the last date is refused and writes nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "el-l03-surf-"));
+    const env = trustedEnv(dir);
+    for (const line of ["/schedule in 99999999d x", "/schedule every 99999999d x", "/schedule in 100000000d x"]) {
+      expect(runLineModeSchedule(dir, line, false, NOW, env)).toContain("bad duration");
+    }
+    expect(runLineModeSchedule(dir, "/schedule list", false, NOW, env)).toBe("no scheduled tasks\n");
+  });
+
+  it("a stored task whose time is not a date is skipped, kept in the file, and does not hide the others", () => {
+    const dir = mkdtempSync(join(tmpdir(), "el-l03-surf-"));
+    const env = trustedEnv(dir);
+    runLineModeSchedule(dir, "/schedule in 5m review", false, NOW, env);
+    const file = join(dir, ".omega", "scheduled-tasks.json");
+    const unusable = { ...tasks(dir)[0]!, id: "sch_far", trigger: { kind: "once", at: 8_641_797_813_678_379 } };
+    writeFileSync(file, JSON.stringify([unusable, ...tasks(dir)]));
+    const listed = runLineModeSchedule(dir, "/schedule list", false, NOW, env, undefined, undefined, "dana");
+    expect(listed).toContain("review");
+    expect(listed).toContain("1 stored task was skipped: it has no usable time or trigger. Fix or remove it in .omega/scheduled-tasks.json.");
+    expect(JSON.parse(runLineModeSchedule(dir, "/schedule list", true, NOW, env)).schedule).toMatchObject({ skipped: 1 });
+    runLineModeSchedule(dir, "/schedule in 6m second", false, NOW, env);
+    expect(tasks(dir)).toHaveLength(3);
+    expect(tasks(dir)).toContainEqual(unusable);
   });
 
   it("json mode, bad duration, past time and monitors do not write", () => {
@@ -135,4 +168,135 @@ describe("/schedule in line mode on a scheduled-task file that cannot be read", 
     expect(out).toMatch(reason);
     expect(out).not.toContain("\u001b]0;title");
   }, 60_000);
+});
+
+describe("the yes to a scheduled continuation of a task tree", () => {
+  const PROMPT = taskTreeBackgroundContinuationPrompt({ route: "direct", waitMs: 100, maxSteps: 1 });
+  type Tree = NonNullable<ScheduledContinuationScope["tree"]>;
+  const tree = (id: string, step = "read") => ({ id, receipt: { steps: [step] } }) as unknown as Tree;
+  const task = (over: Partial<ScheduledTask> = {}): ScheduledTask => ({
+    ...{ id: "sch_1", prompt: PROMPT, trigger: { kind: "event", event: "later" } },
+    ...{ status: "waiting", createdAt: 1, fireCount: 0 },
+    ...over
+  });
+  const HERE: ReadonlySet<string> = new Set(["first", "second"]);
+
+  function chat(dir = mkdtempSync(join(tmpdir(), "omega-continuation-")), home = join(dir, "home")) {
+    const env = { OMEGA_HOME: home } as NodeJS.ProcessEnv;
+    let scope: ScheduledContinuationScope = { tree: tree("first"), permissions: "default", unasked: false };
+    const yes = createScheduledContinuations({ workspaceRoot: dir, env, now: () => scope });
+    const change = (over: Partial<ScheduledContinuationScope>): void => { scope = { ...scope, ...over }; };
+    /** The turn of a task that has fired. */
+    const start = (one: ScheduledTask) => { yes.handOver(one); return yes.startTurn([one.id]); };
+    return { dir, home, env, yes, change, start };
+  }
+
+  it("drives the tree it was given for with no card, once, and that tree only", () => {
+    const { yes, start, change } = chat();
+    yes.allow(task());
+    expect(yes.refusal(task())).toBeUndefined();
+    expect(start(task())).toEqual([]);
+    expect(yes.drivableTrees(new Set())).toEqual(new Set(["first"]));
+    change({ tree: tree("second") }); // started in this turn
+    expect(yes.drivableTrees(HERE)).toBeUndefined();
+    change({ tree: tree("first") });
+    expect(yes.startTurn([])).toEqual([]); // a turn of the person
+    expect(yes.drivableTrees(HERE)).toBe(HERE);
+    expect(start(task())).toEqual([]); // the yes was for that one run: this one gets the card
+    expect(yes.drivableTrees(HERE)).toBeUndefined();
+  });
+
+  it("holds for each run of a repeating schedule, whatever its next time is", () => {
+    const { yes, start } = chat();
+    const every = (nextAt: number) => task({ trigger: { kind: "every", intervalMs: 1_000, nextAt } });
+    yes.allow(every(1_000));
+    for (const at of [1_000, 2_000]) {
+      expect(start(every(at))).toEqual([]);
+      expect(yes.drivableTrees(new Set())).toEqual(new Set(["first"]));
+    }
+  });
+
+  it.each([
+    ["another tree", { tree: tree("second") }, "other-tree"],
+    ["the same tree with other steps", { tree: tree("first", "write") }, "other-tree"],
+    ["no tree any more", { tree: undefined }, "other-tree"],
+    ["other permission settings", { permissions: "auto-edit" }, "permissions"]
+  ] as const)("does not run with %s", (_, now, reason) => {
+    const { yes, change } = chat();
+    yes.allow(task());
+    change(now);
+    expect(yes.refusal(task())).toBe(reason);
+    change({ unasked: true }); // in full access nothing is asked about
+    expect(yes.refusal(task())).toBeUndefined();
+  });
+
+  it("is looked at again when the turn starts: another tree can have started while the prompt waited", () => {
+    const { yes, change } = chat();
+    yes.allow(task());
+    yes.handOver(task());
+    change({ tree: tree("second") });
+    expect(yes.startTurn(["sch_1"])).toEqual([{ id: "sch_1", reason: "other-tree" }]);
+    expect(yes.drivableTrees(HERE)).toBeUndefined();
+  });
+
+  it("asks when no yes fits: an edited schedule, one of an older version, one that was cancelled", () => {
+    const { yes, start } = chat();
+    yes.allow(task());
+    const edited = task({ prompt: taskTreeBackgroundContinuationPrompt({ route: "society", waitMs: 100, maxSteps: 9 }) });
+    for (const one of [edited, task({ id: "sch_old" }), task({ trigger: { kind: "event", event: "background:done" } })]) {
+      expect(yes.refusal(one)).toBeUndefined();
+      yes.startTurn([]);
+      expect(start(one)).toEqual([]);
+      expect(yes.drivableTrees(HERE)).toBeUndefined();
+    }
+    yes.allow(task({ id: "sch_2" }));
+    yes.forget("sch_2");
+    start(task({ id: "sch_2" }));
+    expect(yes.drivableTrees(HERE)).toBeUndefined();
+  });
+
+  it("goes on when the chat is opened again in the folder, and not in a copy of the folder", () => {
+    const first = chat();
+    first.yes.allow(task());
+    const text = readFileSync(scheduledContinuationsStorePath(first.env), "utf8");
+    expect(text).not.toMatch(/drive_task_tree|"default"|"first"/u); // digests only
+    const copy = chat(undefined, first.home);
+    copy.start(task());
+    expect(copy.yes.drivableTrees(HERE)).toBeUndefined();
+    const again = chat(first.dir, first.home);
+    again.start(task());
+    expect(again.yes.drivableTrees(new Set())).toEqual(new Set(["first"]));
+    const third = chat(first.dir, first.home); // a task file that is set back
+    third.start(task());
+    expect(third.yes.drivableTrees(HERE)).toBeUndefined();
+  });
+
+  it("holds for this chat when it cannot be saved, and a broken file allows nothing", () => {
+    const { yes, start, env, dir, home } = chat();
+    mkdirSync(scheduledContinuationsStorePath(env), { recursive: true });
+    yes.allow(task());
+    start(task());
+    expect(yes.drivableTrees(new Set())).toEqual(new Set(["first"]));
+    const later = chat(dir, home);
+    later.start(task());
+    expect(later.yes.drivableTrees(HERE)).toBeUndefined();
+  });
+
+  it("has nothing to say about any other prompt", () => {
+    const { yes, start, change } = chat();
+    const other = task({ prompt: "check the mail" });
+    yes.allow(other);
+    change({ tree: tree("second") });
+    expect(yes.refusal(other)).toBeUndefined();
+    expect(start(other)).toEqual([]);
+    expect(yes.drivableTrees(HERE)).toBe(HERE);
+  });
+
+  it("the list says why a schedule did not run", () => {
+    const dir = mkdtempSync(join(tmpdir(), "el-l03-surf-"));
+    const env = trustedEnv(dir);
+    mkdirSync(join(dir, ".omega"), { recursive: true });
+    writeFileSync(join(dir, ".omega", "scheduled-tasks.json"), JSON.stringify([task({ status: "fired", notRun: "permissions" })]));
+    expect(runLineModeSchedule(dir, "/schedule list", false, NOW, env)).toContain("not run: the permission settings changed after it was scheduled");
+  });
 });

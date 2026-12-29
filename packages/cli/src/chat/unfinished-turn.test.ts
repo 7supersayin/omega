@@ -1,8 +1,8 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Message } from "@omega/core";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createUnfinishedTurn } from "./unfinished-turn.js";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -124,4 +124,83 @@ it("saves the question a moment after the first request, unless its steps or its
   ask("three");
   await vi.advanceTimersByTimeAsync(30_000);
   expect(saved).toEqual(["one", "steps"]);
+});
+
+describe("a step that can change something", () => {
+  const home = (): string => mkdtempSync(path.join(tmpdir(), "omega-step-begins-"));
+  const begun = (folder: string): string =>
+    existsSync(folder)
+      ? readdirSync(folder)
+          .map((name) => readFileSync(path.join(folder, name), "utf8"))
+          .join("")
+      : "";
+
+  it("stands on the disk, and the chat names it, before it runs", async () => {
+    const root = home();
+    try {
+      const saved: Message[] = [];
+      const turn = createUnfinishedTurn(
+        async (row) => void saved.push(row),
+        () => path.join(root, "chat"),
+      );
+      const running = work(1);
+      await turn.begins(() => ({ ...running(), results: [] }));
+      expect(saved).toHaveLength(1);
+      expect(JSON.stringify(saved[0])).toContain("steps-");
+      expect(begun(path.join(root, "chat"))).toContain('"0.txt"');
+      // The next one of the turn is found by the same name: only its own file is written.
+      await turn.begins(() => ({ ...work(2)(), results: [] }));
+      expect(begun(path.join(root, "chat"))).toContain('"1.txt"');
+      expect(saved.length).toBeLessThanOrEqual(2);
+      await turn.end();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("waits for the question that is being saved, and is saved behind it", async () => {
+    const saved: string[] = [];
+    let isWritten = (): void => {};
+    const turn = createUnfinishedTurn(async () => void saved.push("step"));
+    turn.asked(
+      () =>
+        new Promise<void>((resolve) => {
+          isWritten = () => {
+            saved.push("question");
+            resolve();
+          };
+        }),
+    );
+    await vi.advanceTimersByTimeAsync(300);
+    const begins = turn.begins(work(1));
+    await vi.advanceTimersByTimeAsync(10);
+    isWritten();
+    await begins;
+    expect(saved).toEqual(["question", "step"]);
+  });
+
+  it("does not wait for ever for a store that hangs, nor fail with one that is busy", async () => {
+    const hangs = createUnfinishedTurn(() => new Promise(() => {}));
+    let hasBegun = false;
+    void hangs.begins(work(1)).then(() => (hasBegun = true));
+    await vi.advanceTimersByTimeAsync(900);
+    expect(hasBegun).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(hasBegun).toBe(true);
+    const busy = createUnfinishedTurn(() => Promise.reject(new Error("the store is busy")));
+    await expect(busy.begins(work(1))).resolves.toBeUndefined();
+  });
+
+  it("writes nothing for a turn that ended meanwhile", async () => {
+    let saves = 0;
+    let isWritten = (): void => {};
+    const turn = createUnfinishedTurn(async () => void (saves += 1));
+    turn.asked(() => new Promise<void>((resolve) => (isWritten = resolve)));
+    await vi.advanceTimersByTimeAsync(300);
+    const begins = turn.begins(work(1));
+    void turn.end();
+    isWritten();
+    await begins;
+    expect(saves).toBe(0);
+  });
 });

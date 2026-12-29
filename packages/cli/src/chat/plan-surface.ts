@@ -1,4 +1,4 @@
-import type { Message, RunOutput } from "@omega/core";
+import type { Message, OmegaRuntimeRunOptions, RunOutput } from "@omega/core";
 import {
   ChatPlanParseError,
   chatPlanPrompt,
@@ -33,7 +33,8 @@ export interface PlanSlashCommandInput {
   readonly json: boolean;
   readonly getHistory: () => Message[];
   readonly appendHistory?: (...messages: Message[]) => void;
-  readonly runModel: (input: string, history: readonly Message[]) => Promise<RunOutput>;
+  /** `notes` says what the automatic note of this run may hold: the goal as it was typed, once, and no prompt made from it. */
+  readonly runModel: (input: string, history: readonly Message[], notes?: Pick<OmegaRuntimeRunOptions, "typedInput">) => Promise<RunOutput>;
   readonly confirmStep: (request: ChatPlanStepConfirm, json: boolean) => Promise<ChatPlanStepDecision>;
   readonly persistTranscript: (history: Message[]) => Promise<void>;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
@@ -108,7 +109,7 @@ export async function runPlanCommand(
 
   let planText: string;
   try {
-    const planRun = await input.runModel(workflowAwarePlanPrompt(goal, workflow), input.getHistory());
+    const planRun = await input.runModel(workflowAwarePlanPrompt(goal, workflow), input.getHistory(), { typedInput: goal });
     const circle = notFinished(planRun); if (circle !== undefined) throw new Error(`${circle} Nothing was run.`); planText = contentToText(planRun.content);
   } catch (error) {
     const detail = (error instanceof Error ? error.message : String(error)).slice(0, 160);
@@ -190,7 +191,7 @@ async function executeReviewedPlan(
       ...(step.preview !== undefined ? [`Suggested action: ${step.preview}`] : []),
       "Do exactly this step and report what you did in one line. Do not start later steps."
     ].join("\n");
-    const stepRun = await input.runModel(stepInput, input.getHistory());
+    const stepRun = await input.runModel(stepInput, input.getHistory(), { typedInput: "" });
     const text = answerOf(stepRun).trim(), circle = notFinished(stepRun), said = [circle, text.split("\n")[0]].filter((part, at, all) => part && all.indexOf(part) === at).join(" ").slice(0, circle === undefined ? 200 : 400);
     const history = input.getHistory();
     (input.appendHistory ?? ((...messages: Message[]) => history.push(...messages)))(

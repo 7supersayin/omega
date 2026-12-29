@@ -5,11 +5,11 @@
 
 Local-first headless Omega Studio workflow graph and run server.
 
-Publication receipt: `@future-agi/omega-studio@1.15.2` at `https://registry.npmjs.org/` (2026-12-27T16:51:53.132Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
+Publication receipt: `@future-agi/omega-studio@1.16.0` at `https://registry.npmjs.org/` (2026-12-29T04:59:42.554Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
 
 ```sh
 npm config set @future-agi:registry https://registry.npmjs.org/
-npm install @future-agi/omega-studio@1.15.2
+npm install @future-agi/omega-studio@1.16.0
 ```
 
 ## Entry points
@@ -18,7 +18,7 @@ npm install @future-agi/omega-studio@1.15.2
 | --- | --- | --- | --- | --- |
 | `@omega/studio` | No module comment. | `packages/studio/src/index.ts` | `packages/studio/dist/index.js` | 132 |
 | `@omega/studio/testing` | Internal Studio building blocks for workspace integration tests (agent-server's serve tests), imported as `@omega/studio/testing` instead of reaching into packages/studio/src by relative path. | `packages/studio/src/testing.ts` | `packages/studio/dist/testing.js` | 12 |
-| `@omega/studio/module-scope` | Where the code omega runs may come from: one concern, and the one place in the published CLI that loads a module, or starts JavaScript in another thread or process, by a name or path computed at run time. scripts/release/load-sites.mjs reads the built release and refuses any such site outside this module, so a new caller cannot bypass it; the bundle's guard (packages/cli/scripts/held-name-guard.cjs) refuses, at run time, any bare name a file of omega's package would resolve outside that package. | `packages/studio/src/module-scope.ts` | `packages/studio/dist/module-scope.js` | 39 |
+| `@omega/studio/module-scope` | Where the code omega runs may come from: one concern, and the one place in the published CLI that loads a module, or starts JavaScript in another thread or process, by a name or path computed at run time. scripts/release/load-sites.mjs reads the built release and refuses any such site outside this module, so a new caller cannot bypass it; the bundle's guard (packages/cli/scripts/held-name-guard.cjs) refuses, at run time, any bare name a file of omega's package would resolve outside that package. | `packages/studio/src/module-scope.ts` | `packages/studio/dist/module-scope.js` | 41 |
 
 ## `@omega/studio` value exports
 
@@ -185,6 +185,8 @@ npm install @future-agi/omega-studio@1.15.2
 | `PUBLISHED_CORE` | const | — | `packages/studio/src/module-scope.ts` |
 | `checkoutCommand` | function | One of `CHECKOUT_COMMANDS`, to run with the Omega checkout the caller is built in as its working directory (`root`); refused anywhere else, so no package manager ever runs in a directory a user (or a stranger's files above it) supplies. | `packages/studio/src/module-scope.ts` |
 | `checkoutNodeCommand` | function | The command that runs `args` with this Node in the Omega checkout the caller is built in; refused anywhere else. | `packages/studio/src/module-scope.ts` |
+| `confinedScriptNodeCommand` | function | The command that runs one script with this Node, for a sandbox to run in the folder that holds the script. | `packages/studio/src/module-scope.ts` |
+| `confinedSourceNodeCommand` | function | The command that runs source held in a string (`-e`) with this Node, for a sandbox to run. | `packages/studio/src/module-scope.ts` |
 | `currentProcessCommand` | function | The command that runs again the program this process was started as (`process.argv[1]`, which omega's launcher points at its own entry): a detached refresh, or the command a service file it writes runs. | `packages/studio/src/module-scope.ts` |
 | `execOwnShellScript` | function | Run a POSIX shell script of the caller's own package with `sh` (omega update's swap helper); any other file is refused. | `packages/studio/src/module-scope.ts` |
 | `firstOwnFile` | function | The first of `candidates` (relative to the calling module) that exists in the caller's own package. | `packages/studio/src/module-scope.ts` |

@@ -9,7 +9,7 @@ import { renderRecallStrip } from "../chat-recall-strip.js";
 import { learnedConventionRecord, renderLearnedCard } from "./learning-workflow.js";
 import { formatMemoryMaskedNotice, withMaskedMemoryWrites } from "./memory-masked-notice.js"; import { formatRememberSecretsNotice, toolSecretNoticeLines, type ToolSecretTraceEvent } from "./tool-secret-notice.js"; import { takeHelperNotice } from "./helper-notice.js";
 import { isAuthError, isReplyFormatError } from "./auth-error-hint.js";
-import { buildOneShotTurnFailure, formatOneShotTurnFailure, type OneShotTurnFailureInput } from "./one-shot-turn-failure.js";
+import { formatOneShotTurnFailure, type OneShotTurnFailureInput } from "./one-shot-turn-failure.js";
 export { oneShotFailureContext } from "./one-shot-turn-failure.js";
 import { CHAT_FAILURE_RECOVERY_COMMANDS } from "./retry-surface.js";
 import {
@@ -91,7 +91,7 @@ export interface RenderFailedTurnOutputInput {
    */
   readonly oneShot?: Omit<OneShotTurnFailureInput, "message">;
   /** True when the connection dropped after part of the answer arrived; that part is kept in the session. */
-  readonly answerCut?: boolean; /** The wait the provider asked for, in milliseconds; 0 when it named none. */ readonly askedWaitMs?: number; /** True when the address's TLS certificate is not trusted here; the message alone says only "fetch failed". */ readonly untrustedCertificate?: boolean; /** The model the turn was for: a provider that refuses it is answered with its name and the way out. */ readonly asked?: AskedModel;
+  readonly answerCut?: boolean; /** The wait the provider asked for, in milliseconds; 0 when it named none. */ readonly askedWaitMs?: number; /** True when the address's TLS certificate is not trusted here; the message alone says only "fetch failed". */ readonly untrustedCertificate?: boolean; /** The model the turn was for: a provider that refuses it is answered with its name and the way out. */ readonly asked?: AskedModel; /** The server of the person's own that was asked, if one was. */ readonly endpoint?: OwnEndpoint | undefined; /** What the turn had done when it failed, for the `--json` record. */ readonly progress?: FailedTurnProgress | undefined;
 }
 
 export interface ChatTurnFailureRecovery {
@@ -104,7 +104,7 @@ export interface ChatTurnFailureRecovery {
     readonly maxAttempts: number;
     readonly retried: boolean;
     readonly retryBudgetExhausted: boolean;
-    readonly disposition: "failed" | "failed-fast" | "failed-after-retries" | "retry-budget-exhausted";
+    readonly disposition: "failed" | "failed-fast" | "failed-after-retries" | "retry-budget-exhausted"; /** Set when a server of the person's own did not answer. */ readonly fix?: string;
   };
   readonly commands: {
     readonly retry: "/retry";
@@ -184,8 +184,8 @@ export function buildTurnFailureRecovery(input: {
   readonly message: string;
   readonly attempt?: number;
   readonly maxAttempts?: number;
-  readonly answerCut?: boolean;
-}): ChatTurnFailureRecovery {
+  readonly answerCut?: boolean; readonly error?: unknown; readonly endpoint?: OwnEndpoint | undefined;
+}): ChatTurnFailureRecovery { const trouble = endpointTrouble(input.message, input.error, ownField(input, "endpoint"));
   const attempts = normalizeAttempt(input.attempt);
   const maxAttempts = normalizeMaxAttempts(input.maxAttempts, attempts);
   const retried = attempts > 1;
@@ -195,7 +195,7 @@ export function buildTurnFailureRecovery(input: {
     status: "failed",
     summary: input.answerCut === true ? `${cutAnswerHeadline(input.message)} The part that arrived is kept in the session. ${CUT_ANSWER_NEXT} Nothing reruns automatically.` : "The session is still alive. Use /retry --json to preview the latest user request, or /retry to start a fresh model turn. Nothing reruns automatically.",
     failure: {
-      detail: boundedFailureDetail(input.message),
+      detail: withWhat(boundedFailureDetail(input.message), trouble), ...(trouble !== undefined ? { fix: `${trouble.look}, then send the message again.` } : {}),
       attempts,
       maxAttempts,
       retried,
@@ -233,9 +233,9 @@ const TURN_REPLY_FORMAT = "Claude's reply did not match the required format, so 
 export function renderFailedTurnOutput(input: RenderFailedTurnOutputInput): void {
   const refusedModel = input.answerCut !== true ? rulesRefusedErrorIn(input.error)?.advice ?? refusedModelAdvice(input.message, input.asked) ?? (input.oneShot !== undefined ? knownTurnCause : knownChatTurnCause)({ message: input.message, asked: input.asked ?? (input.oneShot !== undefined ? { model: input.oneShot.model, provider: input.oneShot.backend, env: {} } : undefined), untrustedCertificate: input.untrustedCertificate === true }) : undefined;
   if (input.oneShot !== undefined) {
-    const failed: OneShotTurnFailureInput = { ...input.oneShot, ...reopenedOnNext(ownField(input.oneShot, "sessionId"), refusedModel), message: input.message, ...(input.askedWaitMs ? { askedWaitMs: input.askedWaitMs } : {}), ...(input.answerCut === true ? { answerCut: true } : {}) };
-    if (input.json) writeOut(input.io, `${JSON.stringify({ turn: input.turn, input: input.line, sessionId: ownField(input, "sessionId"), ...(input.initiator !== undefined ? { initiator: input.initiator } : {}), error: copilotRefusalIn190(input.message), stopReason: "failed", recovery: oneShotFailureRecord(failed, refusedModel) })}\n`), writeBesideRecord(input.io, failed, refusedModel);
-    else if (isInteractiveChatIo(input.io)) writeOut(input.io, formatOneShotTurnFailure(withRefusedModel(buildOneShotTurnFailure(failed), refusedModel)));
+    const failed: OneShotTurnFailureInput = { ...input.oneShot, ...reopenedOnNext(ownField(input.oneShot, "sessionId"), refusedModel), message: input.message, error: input.error, endpoint: ownField(input, "endpoint"), ...(input.askedWaitMs ? { askedWaitMs: input.askedWaitMs } : {}), ...(input.answerCut === true ? { answerCut: true } : {}) };
+    if (input.json) writeOut(input.io, `${JSON.stringify({ turn: input.turn, input: input.line, sessionId: ownField(input, "sessionId"), ...(input.initiator !== undefined ? { initiator: input.initiator } : {}), error: copilotRefusalIn190(input.message), stopReason: "failed", ...failedTurnProgressRecord(input.progress), recovery: oneShotFailureRecord(failed, refusedModel) })}\n`), writeBesideRecord(input.io, failed, refusedModel);
+    else if (isInteractiveChatIo(input.io)) writeOut(input.io, formatOneShotTurnFailure(withRefusedModel(buildEndpointTurnFailure(failed), refusedModel)));
     else writeOneShotFailureForScript(input.io, failed, input.notRunning, refusedModel);
     return;
   }
@@ -245,7 +245,7 @@ export function renderFailedTurnOutput(input: RenderFailedTurnOutputInput): void
       turn: input.turn,
       input: input.line, sessionId: ownField(input, "sessionId"),
       ...(input.initiator !== undefined ? { initiator: input.initiator } : {}),
-      error: copilotRefusalIn190(input.message), stopReason: "failed",
+      error: copilotRefusalIn190(input.message), stopReason: "failed", ...failedTurnProgressRecord(input.progress),
       recovery
     })}\n`);
     return;
@@ -652,3 +652,5 @@ import { failedTestLine } from "./interactive-verification.js";
 import { GO_ON, notFinished } from "./last-answer.js";
 import { isSameAnswer, refusedAnswerLine, type RefusedAnswer } from "./refused-answer.js";
 import { failedTestOfTurn } from "./tui/turn-progress-guard.js";
+import { buildEndpointTurnFailure, endpointTrouble, withWhat, type OwnEndpoint } from "./own-endpoint-failure.js";
+import { failedTurnProgressRecord, type FailedTurnProgress } from "./failed-turn-progress.js";

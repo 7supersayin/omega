@@ -142,7 +142,7 @@ function tokenizeSegmentWords(segment: string): string[] {
     }
     if (quote === '"') {
       if (ch === '"') quote = undefined;
-      else if (ch === "\\") escape = true;
+      else if (ch === "\\" && !keepsBackslash(segment, i)) escape = true;
       else current += ch;
       continue;
     }
@@ -1490,10 +1490,11 @@ function endsInSedCommand(args: readonly string[]): boolean {
 /** `whole`: the command that `segment` is a part of, where that is known. */
 function classifySingleSegment(segment: string, depth = 0, whole?: string): SegmentRiskHit[] {
   const hits: SegmentRiskHit[] = [];
-  if (OMEGA_VAULT_COMMAND_PATTERN.test(segment)) {
+  const paths = process.platform === "win32" ? withUnixPaths(segment) : segment;
+  if (OMEGA_VAULT_COMMAND_PATTERN.test(segment) || OMEGA_VAULT_COMMAND_PATTERN.test(paths)) {
     hits.push({ level: "high", factor: "omega_credential_vault" });
   }
-  if (PEER_CREDENTIAL_VAULT_PATTERN.test(segment)) {
+  if (PEER_CREDENTIAL_VAULT_PATTERN.test(segment) || PEER_CREDENTIAL_VAULT_PATTERN.test(paths)) {
     hits.push({ level: "high", factor: "sensitive_credential_path" });
   }
   if (INTERPRETER_HEREDOC_LINE_RE.test(segment)) {
@@ -1887,3 +1888,25 @@ function commandsOfAllReadings(line: string): readonly string[] {
 }
 // At the end so that no line above moves (the docs cite this file by line number).
 import { commandsWrittenOut, eventsWrittenOut, firstCommandWrittenOut, omegaShellCommandWordDetails, readShellLineAtAnyDepth, scriptsForEval, startsOfCommands, withPartsRated } from "./worker-command-segments.js";
+
+/** On Windows a `\` in double quotes is a folder separator (`"C:\tools\npx.cmd"`), unless it escapes as a shell reads it. */
+function keepsBackslash(segment: string, at: number): boolean {
+  return process.platform === "win32" && !/[$`"\\\n]/u.test(segment[at + 1] ?? "");
+}
+
+const windowsVariable = (name: string): RegExp => new RegExp(`%${name}%|\\$env:${name}\\b|\\$\\{(?:env:)?${name}\\}|\\$${name}\\b`, "gi");
+const [OMEGA_HOME_THERE, APPDATA_THERE, USERPROFILE_THERE] = [windowsVariable("OMEGA_HOME"), windowsVariable("APPDATA"), windowsVariable("USERPROFILE")];
+
+/**
+ * A Windows line with its paths as the patterns above spell them: `\` as `/`, the home folder in any spelling as `~`, and
+ * the stores under `AppData\Roaming` as the folder the same programs use on Unix.
+ */
+function withUnixPaths(segment: string): string {
+  return segment
+    .replace(/\\+/g, "/")
+    .replace(OMEGA_HOME_THERE, "$$OMEGA_HOME")
+    .replace(APPDATA_THERE, "~/AppData/Roaming")
+    .replace(USERPROFILE_THERE, "~")
+    .replace(/(?:[a-z]:|\/[a-z])?\/Users\/[^/"'`\n]+(?=\/)/gi, "~")
+    .replace(/~\/AppData\/Roaming\/(?:gcloud|gnupg|terraform\.d|GitHub CLI|postgresql\/pgpass\.conf)(?=[/\s"'`]|$)/gi, "~/.config/gcloud");
+}

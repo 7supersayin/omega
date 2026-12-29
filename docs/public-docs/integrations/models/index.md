@@ -139,7 +139,7 @@ Three more prefixes speak the vendor's own API, not Chat Completions. watsonx.ai
 
 <details><summary>Source</summary>
 
-`MODEL_VENDOR_ROUTES` and `createProviderFromModel`: `packages/core/src/models.ts:6972-7155`. The `azure:` route: `packages/core/src/azure-openai-provider.ts:205-230`. The native-protocol prefixes, their variables and default roots (`NATIVE_PROTOCOL_VENDOR_INFO`): `packages/core/src/native-protocol-routes.ts:81-113`. The fallthrough to the models.dev catalog: `packages/core/src/models.ts:10145-10191`.
+`MODEL_VENDOR_ROUTES` and `createProviderFromModel`: `packages/core/src/models.ts:6972-7155`. The `azure:` route: `packages/core/src/azure-openai-provider.ts:205-230`. The native-protocol prefixes, their variables and default roots (`NATIVE_PROTOCOL_VENDOR_INFO`): `packages/core/src/native-protocol-routes.ts:81-113`. The fallthrough to the models.dev catalog: `packages/core/src/models.ts:10171-10217`.
 
 </details>
 
@@ -303,7 +303,7 @@ The last column says whether `@omega/core` has a `vendor:` prefix under the same
 
 <details><summary>Source</summary>
 
-`BUILTIN_PROVIDERS` and `BUILTIN_ENDPOINTS`: `packages/core/src/model-registry/builtin-providers.ts:36-572`. The Azure and Snowflake addresses: `packages/cli/src/connect/configured-endpoint.ts:59-110`. A `--model` route is sent to the configured address or refused: `packages/cli/src/providers/resolve-selection.ts:691-699`. The Azure sign-in and Vertex AI refusals: `packages/cli/src/providers/resolve-selection.ts:355-370`. The `azure:` prefix: `packages/core/src/azure-openai-provider.ts:205-230`.
+`BUILTIN_PROVIDERS` and `BUILTIN_ENDPOINTS`: `packages/core/src/model-registry/builtin-providers.ts:37-573`. The Azure and Snowflake addresses: `packages/cli/src/connect/configured-endpoint.ts:59-110`. A `--model` route is sent to the configured address or refused: `packages/cli/src/providers/resolve-selection.ts:691-699`. The Azure sign-in and Vertex AI refusals: `packages/cli/src/providers/resolve-selection.ts:355-370`. The `azure:` prefix: `packages/core/src/azure-openai-provider.ts:205-230`.
 
 </details>
 
@@ -322,6 +322,10 @@ In its default `block` mode, a spend budget refuses a call to a paid model that 
 | `vertex-maas:zai-org/glm-5-maas` | $1.00 | $3.20 |
 | `vertex-maas:zai-org/glm-5-maas@global` | $1.00 | $3.20 |
 | `openrouter:google/gemini-3.5-flash` | $1.50 | $9.00 |
+| `anthropic:claude-fable-5-2` | $8.00 | $40.00 |
+| `claude:claude-fable-5-2` | $8.00 | $40.00 |
+| `anthropic:claude-mythos-5-2` | $8.00 | $40.00 |
+| `claude:claude-mythos-5-2` | $8.00 | $40.00 |
 | `anthropic:claude-fable-5-1` | $10.00 | $50.00 |
 | `claude:claude-fable-5-1` | $10.00 | $50.00 |
 | `anthropic:claude-fable-5` | $10.00 | $50.00 |
@@ -488,6 +492,8 @@ The rates in Omega's snapshot of the [models.dev](models-dev.md) catalog are not
 | `vertex:gemini-3.5-flash@<region>` | $1.65 | $0.165 | — | $9.90 | [Google Cloud](https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing), read 2026-10-24 | yes |
 | `vertex-maas:zai-org/glm-5-maas`, `vertex-maas:zai-org/glm-5-maas@global` | $1.00 | $0.10 | — | $3.20 | [Google Cloud](https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing), read 2026-10-24 | yes |
 | `openrouter:google/gemini-3.5-flash` | $1.50 | $0.15 | $1.58333 | $9.00 | [OpenRouter](https://openrouter.ai/google/gemini-3.5-flash), read 2026-10-24 | yes |
+| `anthropic:claude-fable-5-2`, `claude:claude-fable-5-2` | $8.00 | $0.20 | $10.00 | $40.00 | [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing.md), read 2026-12-23 | yes |
+| `anthropic:claude-mythos-5-2`, `claude:claude-mythos-5-2` | $8.00 | $0.20 | $10.00 | $40.00 | [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing.md), read 2026-12-23 | yes |
 | `anthropic:claude-fable-5-1`, `claude:claude-fable-5-1` | $10.00 | $0.25 | $12.50 | $50.00 | [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), read 2026-10-24 | yes |
 | `anthropic:claude-fable-5`, `claude:claude-fable-5` | $10.00 | $1.00 | $12.50 | $50.00 | [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), read 2026-10-24 | yes |
 | `anthropic:claude-opus-5-6`, `claude:claude-opus-5-6` | $4.00 | $0.20 | $5.00 | $20.00 | [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing.md), read 2026-12-23 | yes |
@@ -581,7 +587,7 @@ The list leaves out some models whose price changes with the prompt's length (Ge
 
 <details><summary>Source</summary>
 
-`OMEGA_MODEL_LIST_PRICES`, with each row's page and date, and `modelListPrice`: `packages/core/src/model-list-prices.ts:112-291`, `packages/core/src/model-list-prices.ts:295-314`. The derived `openrouter:anthropic/` write rate: `packages/core/src/model-list-prices.ts:326-329`. The built-in prices derived from it: `packages/core/src/spend-budget.ts:108-128`. The saved copy of the pages and the test: `packages/core/src/model-list-prices.fixture.ts:1-21`, `packages/core/src/model-list-prices.test.ts:52-210`. How the chat prices a turn by its route's billing, and looks a provider up: `packages/cli/src/chat/turn-cost.ts:310-381`, `packages/cli/src/chat/turn-cost.ts:154-298`. The models.dev rates of the picker and of `omega os serve`: `packages/cli/src/chat/tui/model-catalog.ts:130-146`, `packages/cli/src/os-serve-provider.ts:196-209`.
+`OMEGA_MODEL_LIST_PRICES`, with each row's page and date, and `modelListPrice`: `packages/core/src/model-list-prices.ts:113-294`, `packages/core/src/model-list-prices.ts:298-317`. The derived `openrouter:anthropic/` write rate: `packages/core/src/model-list-prices.ts:329-332`. The built-in prices derived from it: `packages/core/src/spend-budget.ts:108-128`. The saved copy of the pages and the test: `packages/core/src/model-list-prices.fixture.ts:1-21`, `packages/core/src/model-list-prices.test.ts:52-210`. How the chat prices a turn by its route's billing, and looks a provider up: `packages/cli/src/chat/turn-cost.ts:333-404`, `packages/cli/src/chat/turn-cost.ts:154-321`. The models.dev rates of the picker and of `omega os serve`: `packages/cli/src/chat/tui/model-catalog.ts:130-146`, `packages/cli/src/os-serve-provider.ts:196-209`.
 
 </details>
 
@@ -596,7 +602,7 @@ OpenAI charges by the call's service tier and prompt length, so the chat prices 
 
 <details><summary>Source</summary>
 
-The rate of one OpenAI call, by its tier and prompt length: `packages/core/src/model-list-prices.ts:344-419`. The chat applies it to each call of a turn: `packages/cli/src/chat/turn-cost.ts:310-381`.
+The rate of one OpenAI call, by its tier and prompt length: `packages/core/src/model-list-prices.ts:347-435`. The chat applies it to each call of a turn: `packages/cli/src/chat/turn-cost.ts:333-404`.
 
 </details>
 
@@ -615,7 +621,7 @@ These have no route in Omega today:
 
 <details><summary>Source</summary>
 
-The routes: `packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7201-7239`. The Chat Completions endpoint is `<baseUrl>/chat/completions` with no query: `packages/core/src/models.ts:1086-1088`. What each provider accepts: `packages/core/src/models.ts:1140-1141`, `packages/core/src/models.ts:1179`, `packages/core/src/models.ts:2390`, `packages/core/src/models.ts:4414`, `packages/core/src/vertex-gemini-stream.ts:209-210`. Cache markers: `packages/core/src/models.ts:5307-5316`, `packages/core/src/bedrock-converse.ts:145-157`, `packages/core/src/prompt-cache.ts:60-79`. The OpenRouter Anthropic default: `packages/core/src/models.ts:10675-10698`, `packages/core/src/prompt-cache.ts:107-110`.
+The routes: `packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7201-7239`. The Chat Completions endpoint is `<baseUrl>/chat/completions` with no query: `packages/core/src/models.ts:1086-1088`. What each provider accepts: `packages/core/src/models.ts:1140-1141`, `packages/core/src/models.ts:1179`, `packages/core/src/models.ts:2390`, `packages/core/src/models.ts:4414`, `packages/core/src/vertex-gemini-stream.ts:209-210`. Cache markers: `packages/core/src/models.ts:5307-5316`, `packages/core/src/bedrock-converse.ts:145-157`, `packages/core/src/prompt-cache.ts:60-79`. The OpenRouter Anthropic default: `packages/core/src/models.ts:10703-10726`, `packages/core/src/prompt-cache.ts:107-110`.
 
 </details>
 

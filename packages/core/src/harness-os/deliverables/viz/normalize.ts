@@ -4,9 +4,10 @@
  * Repair any loose object (a model's JSON, an edited spec) into a valid, deterministic {@link VizSpec}. The
  * generator optimizes for depth over schema compliance, so this is the safety net: it coerces numeric strings,
  * assigns stable ids, caps series to the palette's 8 slots (folding the rest into "Other" for a pie), clamps the
- * chart count, and drops empty charts. Deterministic + timestamp-free so identical input => identical spec bytes.
+ * chart count, and names a chart that it drops. Deterministic + timestamp-free so identical input => identical spec bytes.
  */
 
+import { capped, factsTitle, normalizeFacts } from "../facts.js";
 import { VizError } from "./errors.js";
 import { VIZ_MAX_SERIES } from "./palette.js";
 import {
@@ -26,6 +27,7 @@ import {
 /** Hard bounds. */
 export const MAX_CHARTS = 6;
 export const MAX_POINTS = 500;
+const MAX_KPIS = 4;
 
 const CHART_TYPES: ReadonlySet<string> = new Set(["bar", "line", "area", "pie", "scatter"]);
 const VALUE_FORMATS: ReadonlySet<string> = new Set(["number", "compact", "currency", "percent"]);
@@ -37,22 +39,28 @@ export interface NormalizeContext {
   readonly generator?: string;
 }
 
-/** Normalize an arbitrary object into a valid {@link VizSpec}. Throws {@link VizError} `invalid_spec` if no chart survives. */
+/**
+ * Normalize an arbitrary object into a valid {@link VizSpec}. A chart without numbers is dropped and named in `leftOut`.
+ * Throws {@link VizError} `invalid_spec` when no chart is left, unless the object itself names what is `missing`: a
+ * dashboard without charts then shows that. An example is never empty.
+ */
 export function normalizeVizSpec(raw: unknown, ctx: NormalizeContext = {}): VizSpec {
   const obj = isRecord(raw) ? raw : {};
-  const charts = asArray(obj.charts)
-    .map((c, i) => normalizeChart(c, i))
-    .filter((c): c is VizChart => c !== undefined)
-    .slice(0, MAX_CHARTS);
-  if (charts.length === 0) {
+  const cut: string[] = [];
+  const rawCharts = asArray(obj.charts);
+  const normalized = rawCharts.map((c, i) => normalizeChart(c, i, cut));
+  const charts = capped(normalized.filter((c): c is VizChart => c !== undefined), MAX_CHARTS, "charts", cut);
+  rawCharts.forEach((c, i) => {
+    const chartTitle = normalized[i] === undefined && isRecord(c) ? cleanString(c.title) : undefined;
+    if (chartTitle !== undefined) cut.push(`the chart "${chartTitle}" (it came without a number that can be read)`);
+  });
+  const kpis = capped(asArray(obj.kpis).map(normalizeKpi).filter((k): k is VizKpi => k !== undefined), MAX_KPIS, "key figures", cut);
+  const facts = normalizeFacts(obj, ctx.input, cut);
+  if (charts.length === 0 && (facts.missing === undefined || facts.example === true)) {
     throw new VizError("invalid_spec", "The dashboard has no renderable chart (every chart lacked numeric data).");
   }
   const title = cleanString(obj.title) ?? deriveTitle(ctx.input?.prompt) ?? "Dashboard";
   const columns = obj.layout !== undefined && isRecord(obj.layout) && obj.layout.columns === 1 ? 1 : charts.length > 1 ? 2 : 1;
-  const kpis = asArray(obj.kpis)
-    .map(normalizeKpi)
-    .filter((k): k is VizKpi => k !== undefined)
-    .slice(0, 4);
 
   const subtitle = cleanString(obj.subtitle);
   const source = cleanString(obj.source);
@@ -64,25 +72,29 @@ export function normalizeVizSpec(raw: unknown, ctx: NormalizeContext = {}): VizS
 
   return {
     version: VIZ_SPEC_VERSION,
-    title,
+    title: factsTitle(title, facts),
     ...(subtitle !== undefined ? { subtitle } : {}),
     ...(kpis.length > 0 ? { kpis } : {}),
     charts,
     layout: { columns },
-    ...(Object.keys(metadata).length > 0 ? { metadata } : {})
+    ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+    ...facts
   };
 }
 
 /** Normalize one chart; returns undefined if it carries no numeric data (dropped by the caller). */
-function normalizeChart(raw: unknown, index: number): VizChart | undefined {
+function normalizeChart(raw: unknown, index: number, cut: string[]): VizChart | undefined {
   if (!isRecord(raw)) return undefined;
   const type: VizChartType = CHART_TYPES.has(String(raw.type)) ? (raw.type as VizChartType) : "bar";
+  const title = cleanString(raw.title) ?? `Chart ${index + 1}`;
+  const own: string[] = [];
   const decimalComma = hasDecimalComma(asArray(raw.series));
   let series = asArray(raw.series)
-    .map((s) => normalizeSeries(s, decimalComma))
+    .map((entry) => normalizeSeries(entry, title, own, decimalComma))
     .filter((s): s is VizSeries => s !== undefined);
-  if (series.length === 0) return undefined;
-  series = type === "pie" ? [foldPieSlices(series[0]!)] : series.slice(0, VIZ_MAX_SERIES);
+  if (series.length === 0) return undefined; // the caller names the chart, so its own entries are not needed
+  cut.push(...own);
+  series = type === "pie" ? capped(series, 1, `series of the pie "${title}"`, cut).map((s) => foldPieSlices(s, title, cut)) : capped(series, VIZ_MAX_SERIES, `series of "${title}"`, cut);
   if (series.every((s) => s.points.length === 0)) return undefined;
 
   const axes = normalizeAxes(raw.axes);
@@ -90,7 +102,7 @@ function normalizeChart(raw: unknown, index: number): VizChart | undefined {
   return {
     id: `c${index + 1}`,
     type,
-    title: cleanString(raw.title) ?? `Chart ${index + 1}`,
+    title,
     ...(subtitle !== undefined ? { subtitle } : {}),
     series,
     ...(axes !== undefined ? { axes } : {}),
@@ -100,12 +112,14 @@ function normalizeChart(raw: unknown, index: number): VizChart | undefined {
 }
 
 /** Normalize one series: a clean name + up to {@link MAX_POINTS} coerced points. */
-function normalizeSeries(raw: unknown, decimalComma: boolean): VizSeries | undefined {
+function normalizeSeries(raw: unknown, title: string, cut: string[], decimalComma: boolean): VizSeries | undefined {
   if (!isRecord(raw)) return undefined;
-  const points = asArray(raw.points)
-    .map((p) => normalizePoint(p, decimalComma))
-    .filter((p): p is VizPoint => p !== undefined)
-    .slice(0, MAX_POINTS);
+  const rawPoints = asArray(raw.points);
+  const given = rawPoints.map((point) => normalizePoint(point, decimalComma)).filter((p): p is VizPoint => p !== undefined);
+  if (given.length < rawPoints.length) {
+    cut.push(`${rawPoints.length - given.length} of ${rawPoints.length} points of "${title}" without a number that can be read`);
+  }
+  const points = capped(given, MAX_POINTS, `points of "${title}"`, cut);
   if (points.length === 0) return undefined;
   return { name: cleanString(raw.name) ?? "Series", points };
 }
@@ -120,8 +134,9 @@ function normalizePoint(raw: unknown, decimalComma: boolean): VizPoint | undefin
 }
 
 /** Fold a pie's slices beyond the 8-slot cap into a single "Other" slice (never cycle a 9th hue). */
-function foldPieSlices(series: VizSeries): VizSeries {
+function foldPieSlices(series: VizSeries, title: string, cut: string[]): VizSeries {
   if (series.points.length <= VIZ_MAX_SERIES) return series;
+  cut.push(`${series.points.length - VIZ_MAX_SERIES + 1} slices of "${title}", added up as Other`);
   const kept = series.points.slice(0, VIZ_MAX_SERIES - 1);
   const rest = series.points.slice(VIZ_MAX_SERIES - 1).reduce((a, p) => a + p.y, 0);
   return { name: series.name, points: [...kept, { x: "Other", y: rest }] };

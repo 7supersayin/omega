@@ -470,7 +470,7 @@ export async function main(audio: Uint8Array) {
       language: "pt",
       prompt: "Branch names: Mission, Soma."
     },
-    synthesize: { voice: "nova", format: "opus", speed: 1.1 }, // (2)
+    synthesize: { voice: "coral", format: "wav", speed: 1.1 }, // (2)
     run: async (transcript) => `Recebido: ${transcript}`
   });
 }
@@ -478,7 +478,7 @@ export async function main(audio: Uint8Array) {
 
 <!-- annotations -->
 1. Sent with the transcription request: the file name and type, the language and a prompt.
-2. Sent with the speech request. The result's `audioFormat` is `opus`.
+2. Sent with the speech request. The result's `audioFormat` is `wav`. OpenAI's Realtime API has this voice, format and speed too, so the call needs no change [after 2027-01-06](../../components/runtime-and-context-options.md#speech-from-openai-after-2027-01-06).
 
 #### `signal`
 

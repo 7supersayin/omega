@@ -53,6 +53,6 @@ A plain read does not extend an item's expiry. To keep an active item alive, pas
 
 <details><summary>Source</summary>
 
-The store, its table, expiry and validation: `packages/core/src/postgres-workflow-store.ts:142-174`. A write and its expiry: `packages/core/src/postgres-workflow-store.ts:211-231`. Search, namespace listing and sweep: `packages/core/src/postgres-workflow-store.ts:271-349`. The tenant partition: `packages/core/src/workflow-store.ts:269-284`.
+The store, its table, expiry and validation: `packages/core/src/postgres-workflow-store.ts:146-178`. A write and its expiry: `packages/core/src/postgres-workflow-store.ts:215-235`. Search, namespace listing and sweep: `packages/core/src/postgres-workflow-store.ts:275-353`. The tenant partition: `packages/core/src/workflow-store.ts:269-284`.
 
 </details>

@@ -299,7 +299,7 @@ describe("a folder whose .git is a file", () => {
   });
 
   it("asks nothing where commands cannot write to the repository, and git may read there", async () => {
-    const root = project("a linked worktree", "k");
+    const root = project("a submodule", "k");
     const closed = (line: string, extraWritablePaths: string[] = []) => {
       const box = sandbox(root);
       const report = box.describeConfinement();
@@ -312,7 +312,7 @@ describe("a folder whose .git is a file", () => {
       expect((await closed(line)).refusal, line).toContain("git can only read here");
     for (const line of ["git clean -f", "git status", "git log -1"])
       expect((await closed(line)).refusal, line).toBeUndefined();
-    expect((await closed("git add a.txt", [path.join(base, "k", "first")])).refusal).toBe(
+    expect((await closed("git add a.txt", [path.join(base, "k", "whole")])).refusal).toBe(
       undefined,
     );
   });

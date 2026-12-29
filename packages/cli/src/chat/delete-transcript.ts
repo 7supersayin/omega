@@ -9,6 +9,7 @@ import {
   noteEmptiedHere,
   persistTranscriptToRecord,
 } from "./session-controls.js";
+import { hasNoRecord } from "./session-saves.js";
 import { resolveLiveChatSessionRecordId } from "./session-switch.js";
 
 /** A store of files, which can delete without room for a new one (session-store-v2.ts). */
@@ -37,6 +38,7 @@ export async function deleteTranscript(
   const recordId = isAnother ? startRecordId : resolveLiveChatSessionRecordId(store, startRecordId);
   // Before the write: a save that is already on its way does not bring them back.
   noteDeletedMessages(history);
+  if (hasNoRecord(recordId)) return { isGone: true, isNoted: true };
   const write = () =>
     persistTranscriptToRecord(store, recordId, [], usage, { replace: true, deletedAt });
   const first = await write();

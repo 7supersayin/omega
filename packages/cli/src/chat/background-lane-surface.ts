@@ -6,7 +6,7 @@ import {
   findBackgroundTask,
   formatBackgroundArtifact,
   formatBackgroundMergeUnavailable,
-  formatBackgroundTasks,
+  formatBackgroundTasks, formatBackgroundTranscript,
   type ChatBackgroundTask,
 } from "./background-tasks.js";
 import type {
@@ -202,7 +202,7 @@ export function createBackgroundLaneSlashCommands<Ctx extends BackgroundLaneSlas
     {
       name: "/task",
       summary:
-        "show or follow one background lane, or open its worktree — /task <id> [--follow|shell|open]",
+        "show or follow one background lane, read its conversation, or open its worktree — /task <id> [--follow|--transcript|shell|open]",
       acceptsArgs: true,
       source: "builtin",
       run: async (line) => {
@@ -245,6 +245,10 @@ export function createBackgroundLaneSlashCommands<Ctx extends BackgroundLaneSlas
         await input.waitForRunningBackgroundTasks(1000);
         const tasks = input.getBackgroundTasks();
         const task = findBackgroundTask(tasks, parsed.id);
+        if (parsed.transcript) {
+          writeOut(input.io, formatBackgroundTranscript(task, parsed.json));
+          return;
+        }
         if (parsed.action === undefined) {
           writeOut(input.io, formatBackgroundArtifact(task, parsed.json, bestOfAttempts(task, tasks)));
           return;
@@ -583,6 +587,7 @@ type ParsedTaskArgs =
       readonly json: boolean;
       readonly id: string;
       readonly follow: boolean;
+      readonly transcript: boolean;
       readonly action?: BackgroundWorktreeAction;
     }
   | Extract<ParsedBackgroundCommandArgs, { readonly ok: false }>;
@@ -596,7 +601,7 @@ function parseBackgroundStartArgs(
   const control = parseJsonControlArgs(args);
   const json = input.json || control.json;
   const first = control.bodyArgs[0] ?? "";
-  const firstIsAgent = (input.subagents ?? CHAT_SUBAGENTS).some((agent) => agent.id === first);
+  const firstIsAgent = (input.subagents ?? CHAT_SUBAGENTS).some((agent) => agent.id === first || `@${agent.id}` === first);
   if (control.bodyArgs.length === 0 || (firstIsAgent && control.bodyArgs.length === 1)) {
     return {
       ok: false,
@@ -639,11 +644,13 @@ function parseTaskArgs(
   const args = commandArgs(line, command);
   const json = input.json || args.includes("--json");
   const follow = args.includes("--follow");
-  const bodyArgs = args.filter((arg) => arg !== "--json" && arg !== "--follow");
-  if (bodyArgs.length === 1) return { ok: true, json, id: bodyArgs[0]!, follow };
+  const transcript = args.includes("--transcript");
+  const bodyArgs = args.filter((arg) => arg !== "--json" && arg !== "--follow" && arg !== "--transcript");
+  if (bodyArgs.length === 1 && !(follow && transcript))
+    return { ok: true, json, id: bodyArgs[0]!, follow, transcript };
   const action = bodyArgs[1];
-  if (bodyArgs.length === 2 && !follow && (action === "shell" || action === "open"))
-    return { ok: true, json, id: bodyArgs[0]!, follow, action };
+  if (bodyArgs.length === 2 && !follow && !transcript && (action === "shell" || action === "open"))
+    return { ok: true, json, id: bodyArgs[0]!, follow, transcript, action };
   return {
     ok: false,
     json,
@@ -653,7 +660,7 @@ function parseTaskArgs(
     detail:
       bodyArgs.length === 0
         ? "missing background task id"
-        : "expected one background task id, with optional --follow, shell or open",
+        : "expected one background task id, with optional --follow, --transcript, shell or open",
   };
 }
 
@@ -774,11 +781,12 @@ function commandUsage(
     case "/task":
       return {
         token,
-        usage: "/task <id> [--follow|shell|open] [--json]",
+        usage: "/task <id> [--follow|--transcript|shell|open] [--json]",
         valid: [
           "/task <id>",
           "/task <id> --json",
           "/task <id> --follow",
+          "/task <id> --transcript",
           "/task <id> shell",
           "/task <id> open",
         ],

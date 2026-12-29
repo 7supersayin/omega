@@ -57,7 +57,7 @@ export function validateEntry(repoRoot, entryDir, options = {}) {
   findings.push(...own.findings);
   const imports = new Set(own.imports);
   const warnings = [...unnamedCode(walked, where), ...agentTexts(manifest, walked, where)];
-  findings.push(...checkKeys(manifest, walked, where));
+  findings.push(...checkKeys(manifest, walked, where, { published: options.published === true }));
 
   const readmePath = path.join(entryDir, README_FILE);
   const readme = existsSync(readmePath) ? readFileSync(readmePath, "utf8") : null;

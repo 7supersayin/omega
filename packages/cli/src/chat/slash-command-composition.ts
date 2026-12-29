@@ -110,7 +110,8 @@ import {
   chatAgent,
   latestAssistantMessageText,
   nthLatestAssistantMessageText,
-  resolveMemoryStorePath
+  resolveMemoryStorePath,
+  type ChatOperatingEnvironment
 } from "./agent-runtime.js";
 import { countTurns, listChatSessionSummaries, resolveSessionStorePath, persistTaskTreeReceipts, persistTranscript, persistSessionTitle, followDeletion } from "./session-controls.js";
 import { resolveChatStateDirectory } from "./state-directory.js";
@@ -142,7 +143,7 @@ import { CHAT_DENIED_COMMANDS, CHAT_FORBIDDEN_PATHS } from "./sandbox-policy.js"
 import type { ChatConfig, ChatMcpServerConfig } from "./config.js";
 import type { ChatPinnedContext } from "./context-files.js";
 import { handleListCommand } from "./context-files.js";
-import { handleQuickShell, type QuickShellInput } from "./input-workflow.js";
+import { handleQuickShell, type QuickShellInput } from "./input-workflow.js"; import { modeInForce, modeRefusal } from "./managed-mode.js"; import { loadManagedSettings } from "./managed-settings.js";
 import type { ChatInputCostPreview } from "./input-cost-preview.js";
 import type { ChatOperatorState, ChatPermissionMode } from "./operator-state.js";
 import {
@@ -168,7 +169,8 @@ import { createChatSlashRuntime, savedWorkflowTokenReserved, type ChatSlashRunti
 import type { ChatBuiltinSlashCommandRegistrationInput } from "./slash-command-registration.js";
 import type { ChatCommandIo, ChatEditDelta, ChatEditReply, ChatOutputStream } from "./types.js";
 import { contentToText, valueAfter, writeOut } from "./utils.js";
-import { hasInteractiveApprovalInput, quickShellEscalation, requestChatConfirmation } from "./approval-gate.js";
+import { hasInteractiveApprovalInput, quickShellEscalation, reachesAPerson, requestChatConfirmation, UNCONFINED_SHELL_COMMAND_FACTOR } from "./approval-gate.js";
+import { chatShellRefusesCommands, chatShellUnconfined } from "./shell-confinement-posture.js";
 import { createDirectoryTrustLineCommand } from "./directory-trust-line-command.js"; import { levelIsOfPerson } from "./folder-level.js";
 import { hardBudgetSpentUsd, type ChatHardBudgetController } from "./hard-budget.js"; import { CHAT_VERIFY_TREE_ENV } from "./verify-tree.js"; import { createCdSlashCommand, type CdSlashCommandInput } from "./cd-surface.js"; import { createRestartSlashCommand } from "./restart-surface.js";
 import { createShareSlashCommand } from "./share-surface.js";
@@ -361,6 +363,8 @@ export interface ChatSlashCompositionInput {
   readonly activeVendor?: { readonly get: () => string | undefined; readonly set: (vendor: string) => void }; readonly insteadOfDefault?: () => LineModelTarget | undefined; // the model that takes the place of a refused default: it is not saved for the project
   readonly getAgent: () => OmegaAgent; readonly getMemoryBlockSend?: () => ChatMemoryBlockSendSetting; // whether each turn sends the project blocks, and the cap
   readonly setAgent: (agent: OmegaAgent) => void;
+  /** What the prompt says of the session (folder, approval mode, tools), for the prompt a `/model` composes. */
+  readonly getEnvironment?: () => ChatOperatingEnvironment;
   readonly getProjectInstructionText: () => string | undefined;
   /** The tool surface the runtime sends, so a `/model` rebuild keeps the prompt in agreement with it. */
   readonly getToolSurface?: () => ChatToolSurface | undefined;
@@ -400,6 +404,8 @@ export interface ChatSlashCompositionInput {
    * /run family) forward it so the stop actually stops them. Absent (line mode) ⇒ not cancellable.
    */
   readonly getSignal?: () => AbortSignal | undefined;
+  /** Told how the shell line of `/test`, `/lint` or `/run` ended when it did not end well: see `handleQuickShell`. */
+  readonly onShellEnd?: (how: string) => void;
   /** Live output sink used by `/task <id> --follow` on the interactive TUI. */
   readonly onBackgroundTaskFollowOutput?: (text: string) => void;
   /**
@@ -633,7 +639,9 @@ export function createChatSlashComposition(
         input.getActiveProviderId(),
         input.tools,
         input.getProjectInstructionText(),
-        toolSurface !== undefined || input.userId !== undefined
+        input.getEnvironment !== undefined
+          ? input.getEnvironment()
+          : toolSurface !== undefined || input.userId !== undefined
           ? { ...(toolSurface !== undefined ? { toolSurface } : {}), ...(input.userId !== undefined ? { userId: input.userId } : {}) }
           : undefined,
       );
@@ -795,16 +803,17 @@ export function createChatSlashComposition(
       live: liveChatSessionRef(input.sessionStore) ?? startup,
       ...(carryBrief !== undefined ? { carryBrief } : {})
     });
-    if (target.kind !== "carried") outsideTextOf(input.app)?.chatIsNew(); if (target.kind === "in-memory-only") {
-      return target;
-    }
+    const brief = target.kind === "carried" || target.kind === "in-memory-only" ? target.brief : undefined;
+    if (brief === undefined) outsideTextOf(input.app)?.chatIsNew();
     // Switch BEFORE persisting so the alias redirect cannot land the emptied history anywhere else.
     if (liveSessionId() !== target.sessionId) input.operatorState.title = undefined; /* the name belongs to the chat that is left */ switchLiveChatSession(input.sessionStore, { sessionId: target.sessionId, recordId: target.recordId });
-    if (target.kind === "carried") {
-      input.history.push({ role: "user", content: target.brief, metadata: { omegaSyntheticTurn: "new-carry" } });
+    if (brief !== undefined) {
+      input.history.push({ role: "user", content: brief, metadata: { omegaSyntheticTurn: "new-carry" } });
       historyCharCount.appendMany(input.history.slice(-1));
     }
-    await persistTranscript(input.sessionStore, target.recordId, input.history, input.getChatUsageAccounting?.()); otherChatIsOpen();
+    // A chat whose record could not be made just now is saved with its next turn, and stays out of the record before it.
+    if (target.kind !== "in-memory-only") await persistTranscript(input.sessionStore, target.recordId, input.history, input.getChatUsageAccounting?.());
+    otherChatIsOpen();
     return target;
   };
   const clearSlashCommand = createClearSlashCommand<ChatSlashContext>({
@@ -875,7 +884,15 @@ export function createChatSlashComposition(
     io: io,
     json: input.json,
     workspaceRoot: input.workspaceRoot,
-    runShell: async (command, shellJson) => {
+    asksWhereNotIsolated: true,
+    runShell: async (command, shellJson, agentRule) => {
+      // The text of the line is the project's. A sandbox that starts no command needs no question: running the line says why.
+      const place = input.ownLines?.sandbox ?? input.mentionSandbox;
+      const asks = agentRule !== undefined && input.operatorState.permissionMode !== "full-access" && chatShellUnconfined(place) && !chatShellRefusesCommands(place);
+      const canAnswer = asks && reachesAPerson(input.promptIo, input.isTty && !input.json);
+      if (asks && !canAnswer) {
+        (io.stderr ?? process.stderr).write(`omega chat: ${agentRule} runs without a question, because nobody here can answer one. This host does not isolate shell commands fully; see omega doctor sandbox.\n`);
+      }
       // Esc reaches the spawned process group through this signal, exactly as it does for `!cmd`.
       const signal = input.getSignal?.();
       await handleQuickShell({
@@ -890,6 +907,8 @@ export function createChatSlashComposition(
         isTty: input.isTty && input.activityIndicatorEnabled !== false,
         escalation: quickShellEscalation,
         confirm: (request) => requestChatConfirmation(input.promptIo, input.isTty && !input.json, request),
+        ...(canAnswer ? { askFactor: UNCONFINED_SHELL_COMMAND_FACTOR } : {}),
+        ...(input.onShellEnd !== undefined ? { onEnd: input.onShellEnd, onNoResult: input.onShellEnd } : {}),
         ...(signal !== undefined ? { signal } : {})
       });
     },
@@ -1514,7 +1533,7 @@ export function createChatSlashComposition(
       historyCharCount.appendMany(messages);
     },
     ...(input.getSignal !== undefined ? { getSignal: input.getSignal } : {}),
-    runModel: async (modelInput, carriedHistory) => {
+    runModel: async (modelInput, carriedHistory, notes) => {
       const signal = input.getSignal?.();
       return runAsSessionSpend(input.getSessionSpend?.(), "side", { id: "plan", model: input.getModel() }, () => input.app.runtime.run(input.getAgent().spec, {
         input: modelInput,
@@ -1523,7 +1542,7 @@ export function createChatSlashComposition(
         ...(compositionUserId !== undefined ? { userId: compositionUserId } : {}), ...turnOriginRunFields(withTurnOrigin({ role: "user", content: modelInput }), modelInput),
         ...(carriedHistory.length > 0 ? { history: [...carriedHistory] } : {}),
         ...(signal !== undefined ? { signal } : {})
-      }), (run) => run.usage);
+      }, notes), (run) => run.usage);
     },
     confirmStep: async (request, planJson) => {
       const signal = input.getSignal?.();
@@ -2885,11 +2904,12 @@ export function createPermissionModeSlashCommand<Ctx>(
       if (values.length === 0) {
         // Show the current mode and how to change it.
         preview?.("read");
+        const now = modeInForce(loadManagedSettings(io.env ?? process.env).settings, state.permissionMode); // as before each step: the rules can change while the chat runs
         writeOut(io, json
-          ? receipt({ mode: state.permissionMode, description: describePermissionMode(state.permissionMode), valid: CHAT_PERMISSION_MODES, changed: false })
+          ? receipt({ mode: now, description: describePermissionMode(now), valid: CHAT_PERMISSION_MODES, changed: false })
           : [
               "",
-              ...(person ? levelsForPerson(state.permissionMode).map((row) => `  ${row}`) : [`  mode: ${describePermissionMode(state.permissionMode)}`]),
+              ...(person ? levelsForPerson(now).map((row) => `  ${row}`) : [`  mode: ${describePermissionMode(now)}`]),
               `  Change it: /mode ${validModes}`,
               ""
             ].join("\n"));
@@ -2916,6 +2936,15 @@ export function createPermissionModeSlashCommand<Ctx>(
               `  Try: /mode ${validModes}`,
               ""
             ].join("\n"));
+        return;
+      }
+      const refusal = preview === undefined ? modeRefusal(io.env ?? process.env, normalized) : undefined;
+      if (refusal !== undefined) { // Whoever only reads a line (`preview`) asks the managed settings itself: a message sent before it still goes out.
+        // The mode that stays is the one in force.
+        const mode = modeInForce(loadManagedSettings(io.env ?? process.env).settings, state.permissionMode);
+        writeOut(io, json
+          ? receipt({ ok: false, reason: "managed-mode-policy", requested: normalized, mode, message: refusal, valid: CHAT_PERMISSION_MODES, changed: false })
+          : `\n  Mode not changed: ${refusal}\n`);
         return;
       }
       state.permissionMode = normalized; levelIsOfPerson(state);

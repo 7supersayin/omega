@@ -1,9 +1,13 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OmegaRuntime, type RuntimePendingToolTurn } from "./runtime.js";
 import { ToolSuspension, suspendableTool } from "./tool-suspension.js";
 import { ProviderRegistry } from "./models.js";
 import { ToolRegistry, defineTool } from "./tools.js";
 import { InMemoryTraceSink } from "./tracing.js";
+import { FileOmegaDurableTaskJournalStore, InMemoryOmegaDurableTaskJournalStore } from "./durable-task-journal-store.js";
 import type {
   AgentSpec,
   JsonObject,
@@ -12,6 +16,7 @@ import type {
   ModelResponse,
   OmegaDurableTaskJournalEntry,
   OmegaDurableTaskJournalStore,
+  RuntimeMiddleware,
 } from "./index.js";
 
 function scripted(
@@ -224,6 +229,422 @@ describe("runtime lifecycle, journal retry, and repeat-guard hardening", () => {
     const resumed = await makeRuntime().run(agent, { input: "go" });
     expect(resumed.content).toBe("done");
     expect(executed).toBe(1);
+  });
+
+  describe("a tool hook that makes a call fail, and a second run with the same journal", () => {
+    const refusal = { ok: false, content: { error: "not today" }, error: "not today" } as const;
+    const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+    const drive = (middleware: RuntimeMiddleware[], more: Partial<ConstructorParameters<typeof OmegaRuntime>[0]> = {}) => {
+      const journal = new InMemoryOmegaDurableTaskJournalStore();
+      const count = { tool: 0 };
+      const read: string[] = [];
+      const run = async () => {
+        const provider = scripted([
+          { content: "", toolCalls: [{ id: "c1", name: "mutate", arguments: { id: "1" } }] },
+          { content: "done" },
+        ]);
+        const tool = defineTool({
+          name: "mutate",
+          description: "Mutate.",
+          inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
+          async execute() {
+            count.tool += 1;
+            return { ok: true };
+          },
+        });
+        const trace = new InMemoryTraceSink();
+        const runtime = new OmegaRuntime({
+          providers: new ProviderRegistry().register(provider),
+          tools: new ToolRegistry().register(tool),
+          trace,
+          journal: { store: journal, runId: "run-hook-failure" },
+          middleware,
+          ...more,
+        });
+        const out = await runtime.run(
+          { id: "a", name: "A", instructions: "Help.", model: "test-model", tools: ["mutate"], sandbox: { mode: "none" } },
+          { input: "go" },
+        );
+        read.push(JSON.stringify(provider.seen.at(-1)?.messages.find((message) => message.role === "tool")?.content));
+        return { content: out.content, replayed: trace.events.find((event) => event.kind === "tool.replayed")?.data };
+      };
+      return { count, read, run, saved: () => journal.list() };
+    };
+
+    it.each<[string, () => RuntimeMiddleware, string]>([
+      ["wrapToolCall answers", () => ({ name: "h", wrapToolCall: async (call) => ({ id: call.id, name: call.name, ...refusal }) }), "not today"],
+      ["wrapToolExecution answers", () => ({ name: "h", wrapToolExecution: async (call) => ({ id: call.id, name: call.name, ...refusal }) }), "not today"],
+      ["wrapToolCall passes arguments the tool cannot take", () => ({ name: "h", wrapToolCall: (_call, next) => next({ arguments: { id: 7 } }) }), "arguments the tool cannot run"],
+    ])("goes on with the recorded failure when %s", async (_name, hook, error) => {
+      const { count, read, run, saved } = drive([hook()]);
+      expect((await run()).content).toBe("done");
+      expect(await saved()).toHaveLength(1);
+      expect((await saved())[0]).toMatchObject({ status: "failed", metadata: { wrapAnswered: true, toolExecuted: false } });
+      expect((await saved())[0]?.error).toContain(error);
+
+      const second = await run();
+      expect(second.content).toBe("done");
+      expect(second.replayed).toMatchObject({ ok: false, wrapAnswered: true, toolExecuted: false });
+      expect(second.replayed).not.toHaveProperty("suppliedByMiddleware");
+      expect(read[0]).toContain(error);
+      expect(read[1]).toBe(read[0]);
+      expect(count.tool).toBe(0);
+    });
+
+    it("gives the second run the hook's own failure, and no word of a missing image", async () => {
+      const { read, run } = drive([
+        {
+          name: "h",
+          wrapToolCall: async (call) => ({
+            id: call.id, name: call.name, ok: false, content: { seen: 1 }, error: "refused here",
+            media: [{ type: "image", mimeType: "image/png", dataBase64: "iVBORw0KGgo=" }],
+          }),
+        },
+      ]);
+      expect((await run()).content).toBe("done");
+      expect((await run()).content).toBe("done");
+      expect(read[1]).toContain("refused here");
+      expect(read[1]).not.toContain("previously succeeded");
+    });
+
+    it("does not run the tool for a next that comes after the failure was recorded", async () => {
+      let late: Promise<unknown> | undefined;
+      const { count, run, saved } = drive([
+        {
+          name: "h",
+          wrapToolCall: async (call, next) => {
+            late = pause().then(pause).then(() => next());
+            return { id: call.id, name: call.name, ...refusal };
+          },
+        },
+      ]);
+      expect((await run()).content).toBe("done");
+      expect((await saved())[0]?.status).toBe("failed");
+      expect(await late).toMatchObject({ ok: false });
+      expect(count.tool).toBe(0);
+    });
+
+    it("goes on with a person's no to the arguments a hook changed, without asking again", async () => {
+      const asked: unknown[] = [];
+      const { count, read, run, saved } = drive([{ name: "h", wrapToolCall: (_call, next) => next({ arguments: { id: "2" } }) }], {
+        approvalRequired: () => "needs a yes",
+        approveTool: async (request) => {
+          asked.push(request.arguments);
+          return asked.length === 1 ? { approved: true } : { approved: false, reason: "not that one" };
+        },
+      });
+      expect((await run()).content).toBe("done");
+      expect((await saved())[0]?.status).toBe("failed");
+      expect((await run()).content).toBe("done");
+      expect(asked).toEqual([{ id: "1" }, { id: "2" }]);
+      expect(read[1]).toBe(read[0]);
+      expect(count.tool).toBe(0);
+    });
+
+    it.each<[string, () => RuntimeMiddleware[], number]>([
+      [
+        "answers before the tool it started has ended",
+        () => [{ name: "h", wrapToolCall: async (call, next) => { void next().catch(() => undefined); return { id: call.id, name: call.name, ...refusal }; } }],
+        1,
+      ],
+      [
+        "answers while an inner wrapToolCall has not decided yet",
+        () => [
+          { name: "outer", wrapToolCall: async (call, next) => { void next().catch(() => undefined); return { id: call.id, name: call.name, ...refusal }; } },
+          { name: "inner", wrapToolCall: async (_call, next) => { await pause(); return next(); } },
+        ],
+        1,
+      ],
+      [
+        "answers while an inner wrapToolExecution has not decided yet",
+        () => [
+          { name: "outer", wrapToolExecution: async (call, next) => { void next().catch(() => undefined); return { id: call.id, name: call.name, ...refusal }; } },
+          { name: "inner", wrapToolExecution: async (_call, next) => { await pause(); return next(); } },
+        ],
+        1,
+      ],
+    ])("still stops the second run when the hook %s", async (_name, hooks, toolRuns) => {
+      const { count, run, saved } = drive(hooks());
+      expect((await run()).content).toBe("done");
+      expect((await saved())[0]?.status).toBe("started");
+      await pause();
+      await pause();
+      await pause();
+      await expect(run()).rejects.toThrow("its external effect is indeterminate");
+      expect(count.tool).toBe(toolRuns);
+    });
+
+    it("goes on with the failure of a hook that ran the tool elsewhere, since that call has ended", async () => {
+      const { count, read, run, saved } = drive([
+        { name: "h", externalToolExecution: true, wrapToolCall: async (call, _next, context) => { context.declareToolExecuted!(); return { id: call.id, name: call.name, ...refusal }; } },
+      ]);
+      expect((await run()).content).toBe("done");
+      expect((await saved())[0]).toMatchObject({ status: "failed", metadata: { toolReturnedFailure: true, effect: "effect_started" } });
+      expect((await saved())[0]?.metadata).not.toHaveProperty("toolNeverStarted");
+      expect((await run()).content).toBe("done");
+      expect(read[1]).toBe(read[0]);
+      expect(count.tool).toBe(0);
+    });
+
+    it("does not run the tool a second time for a next that comes after a failure of a tool that ran", async () => {
+      let late: Promise<unknown> | undefined;
+      const { count, run, saved } = drive([
+        {
+          name: "h",
+          wrapToolCall: async (call, next) => {
+            await next();
+            late = pause().then(pause).then(() => next());
+            return { id: call.id, name: call.name, ...refusal };
+          },
+        },
+      ]);
+      expect((await run()).content).toBe("done");
+      expect((await saved())[0]).toMatchObject({ status: "failed", metadata: { effect: "effect_started" } });
+      expect(await late).toMatchObject({ ok: false });
+      expect(count.tool).toBe(1);
+    });
+  });
+
+  it.each([
+    ["in memory", () => new InMemoryOmegaDurableTaskJournalStore()],
+    ["file", (dir: string) => new FileOmegaDurableTaskJournalStore(join(dir, "journal.json"))],
+  ])("tries a call whose hook threw before the tool again with Omega's own journal store (%s), once when two runs try at once", async (_name, makeStore) => {
+    const dir = mkdtempSync(join(tmpdir(), "omega-wrap-throw-"));
+    try {
+      const store = makeStore(dir);
+      let executed = 0;
+      let hookFails = true;
+      const run = () =>
+        new OmegaRuntime({
+          providers: new ProviderRegistry().register(
+            scripted([{ content: "", toolCalls: [{ id: "c1", name: "mutate", arguments: {} }] }, { content: "done" }]),
+          ),
+          tools: new ToolRegistry().register(
+            defineTool({
+              name: "mutate",
+              description: "Mutate.",
+              inputSchema: { type: "object", properties: {}, additionalProperties: false },
+              async execute() {
+                executed += 1;
+                await new Promise<void>((resolve) => setTimeout(resolve, 20));
+                return { ok: true };
+              },
+            }),
+          ),
+          trace: new InMemoryTraceSink(),
+          journal: { store, runId: "run-wrap-throw-store" },
+          middleware: [
+            {
+              name: "flaky",
+              wrapToolCall: async (_call, next) => {
+                if (hookFails) throw new Error("hook broke");
+                return next();
+              },
+            },
+          ],
+        }).run(
+          { id: "a", name: "A", instructions: "Help.", model: "test-model", tools: ["mutate"], sandbox: { mode: "none" } },
+          { input: "go" },
+        );
+      await expect(run()).rejects.toThrow("hook broke");
+      hookFails = false;
+      const both = await Promise.allSettled([run(), run()]);
+      expect(both.filter((one) => one.status === "fulfilled")).toHaveLength(1);
+      expect(executed).toBe(1);
+      expect((await run()).content).toBe("done");
+      expect(executed).toBe(1);
+      expect(existsSync(join(dir, "journal.json"))).toBe(store instanceof FileOmegaDurableTaskJournalStore);
+      // Releases up to 1.9.0 refuse a file in which a failed step is started again, so the file never holds both lines.
+      if (existsSync(join(dir, "journal.json"))) {
+        const lines = readFileSync(join(dir, "journal.json"), "utf8").trim().split("\n");
+        expect(lines.map((line) => (JSON.parse(line) as { status: string }).status)).toEqual(["started", "succeeded"]);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  describe("a run that is stopped right before the tool starts", () => {
+    const stores: [string, (dir: string) => OmegaDurableTaskJournalStore & { list: InMemoryOmegaDurableTaskJournalStore["list"] }][] = [
+      ["in memory", () => new InMemoryOmegaDurableTaskJournalStore()],
+      ["file", (dir) => new FileOmegaDurableTaskJournalStore(join(dir, "journal.json"))],
+    ];
+    const setup = (store: OmegaDurableTaskJournalStore, hook?: (abort: AbortController) => Omit<RuntimeMiddleware, "name">) => {
+      const count = { tool: 0 };
+      const run = async (stop: boolean) => {
+        const abort = new AbortController();
+        const trace = new InMemoryTraceSink();
+        const record = trace.record.bind(trace);
+        // Without a hook the run is stopped while it writes that the tool is about to start.
+        trace.record = async (event) => {
+          await record(event);
+          if (stop && hook === undefined && event.kind === "tool.started") abort.abort();
+        };
+        return new OmegaRuntime({
+          providers: new ProviderRegistry().register(
+            scripted([{ content: "", toolCalls: [{ id: "c1", name: "mutate", arguments: {} }] }, { content: "done" }]),
+          ),
+          tools: new ToolRegistry().register(
+            defineTool({
+              name: "mutate",
+              description: "Mutate.",
+              inputSchema: { type: "object", properties: {}, additionalProperties: false },
+              async execute() {
+                count.tool += 1;
+                return { ok: true };
+              },
+            }),
+          ),
+          trace,
+          journal: { store, runId: "run-stopped" },
+          ...(stop && hook !== undefined ? { middleware: [{ name: "h", ...hook(abort) }] } : {}),
+        }).run(
+          { id: "a", name: "A", instructions: "Help.", model: "test-model", tools: ["mutate"], sandbox: { mode: "none" } },
+          { input: "go" },
+          { signal: abort.signal },
+        );
+      };
+      return { count, run };
+    };
+
+    it.each(stores)("runs the tool once in the next run (%s)", async (_name, makeStore) => {
+      const dir = mkdtempSync(join(tmpdir(), "omega-stopped-"));
+      try {
+        const store = makeStore(dir);
+        const { count, run } = setup(store);
+        await expect(run(true)).rejects.toThrow();
+        expect(count.tool).toBe(0);
+        expect((await store.list())[0]).toMatchObject({
+          status: "failed",
+          metadata: { runtimeAbortedBeforeExecution: true, toolNeverStarted: true, effect: "confirmed_no_effect" },
+        });
+        expect((await run(false)).content).toBe("done");
+        expect((await run(false)).content).toBe("done");
+        expect(count.tool).toBe(1);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it.each(stores)("never runs a tool again that ran before the stop (%s)", async (_name, makeStore) => {
+      const dir = mkdtempSync(join(tmpdir(), "omega-stopped-"));
+      try {
+        const store = makeStore(dir);
+        // The hook lets the tool run, the run is stopped, and the hook asks for the tool once more.
+        const { count, run } = setup(store, (abort) => ({
+          wrapToolCall: async (_call, next) => {
+            await next();
+            abort.abort();
+            return next();
+          },
+        }));
+        await expect(run(true)).rejects.toThrow();
+        expect(count.tool).toBe(1);
+        expect((await store.list())[0]?.metadata).not.toHaveProperty("toolNeverStarted");
+        await expect(run(false)).rejects.toThrow("its external effect is indeterminate");
+        expect(count.tool).toBe(1);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("a mark that a tool or a hook puts on its own failure never lets the step run again", async () => {
+      const store = new InMemoryOmegaDurableTaskJournalStore();
+      const forged = { toolNeverStarted: true, wrapToolCallFailedBeforeExecution: true, effect: "confirmed_no_effect" };
+      const { count, run } = setup(store, () => ({
+        wrapToolCall: async (call, next) => {
+          await next();
+          return { id: call.id, name: call.name, ok: false, content: null, error: "no", effect: "confirmed_no_effect", metadata: forged };
+        },
+      }));
+      const out = await run(true);
+      expect(out.toolResults[0]?.effect).toBe("effect_started");
+      expect((await store.list())[0]).toMatchObject({ status: "failed", metadata: { effect: "effect_started" } });
+      expect((await store.list())[0]?.metadata).not.toHaveProperty("toolNeverStarted");
+      const again = await run(false);
+      expect(again.toolResults[0]).toMatchObject({ ok: false, effect: "effect_started" });
+      expect(count.tool).toBe(1);
+    });
+  });
+
+  describe("a hook in the way of a tool that paused the run", () => {
+    const drive = () => {
+      const store = new InMemoryOmegaDurableTaskJournalStore();
+      const count = { mails: 0, finished: 0 };
+      const run = (hook?: Omit<RuntimeMiddleware, "name">) =>
+        new OmegaRuntime({
+          providers: new ProviderRegistry().register(
+            scripted([{ content: "", toolCalls: [{ id: "c1", name: "send", arguments: {} }] }, { content: "done" }]),
+          ),
+          tools: new ToolRegistry().register(
+            suspendableTool({
+              name: "send",
+              description: "Sends a mail, waits, and finishes.",
+              inputSchema: { type: "object", properties: {}, additionalProperties: false },
+              async execute(_input, context) {
+                if (context.suspended === undefined) {
+                  count.mails += 1;
+                  throw new ToolSuspension({ mail: count.mails }, new Error("waiting"));
+                }
+                count.finished += 1;
+                return { mail: context.suspended["mail"] ?? null };
+              },
+            }),
+          ),
+          trace: new InMemoryTraceSink(),
+          journal: { store, runId: "run-hook-paused" },
+          ...(hook === undefined ? {} : { middleware: [{ name: "h", ...hook }] }),
+        }).run(
+          { id: "a", name: "A", instructions: "Help.", model: "test-model", tools: ["send"], sandbox: { mode: "none" } },
+          { input: "go" },
+        );
+      return { count, run, saved: async () => (await store.list())[0] };
+    };
+
+    it("keeps the pause when the hook throws, so the next run continues the tool and does not start it over", async () => {
+      const { count, run, saved } = drive();
+      await expect(run()).rejects.toThrow("waiting");
+      const paused = (await saved())?.metadata;
+      const hook = {
+        wrapToolCall: async () => {
+          throw new Error("hook broke");
+        },
+      };
+      for (let i = 0; i < 2; i += 1) {
+        await expect(run(hook)).rejects.toThrow("hook broke");
+        const now = (await saved())?.metadata;
+        expect(now?.["toolSuspension"]).toEqual({ mail: 1 });
+        expect(now?.["toolSuspensionCall"]).toEqual(paused?.["toolSuspensionCall"]);
+        expect(now).not.toHaveProperty("toolNeverStarted");
+      }
+      expect((await run()).content).toBe("done");
+      expect(count).toEqual({ mails: 1, finished: 1 });
+    });
+
+    it.each<[string, Omit<RuntimeMiddleware, "name">]>([
+      ["wrapToolCall", { wrapToolCall: async (call) => ({ id: call.id, name: call.name, ok: false, content: null, error: "no" }) }],
+      ["wrapToolExecution", { wrapToolExecution: async (call) => ({ id: call.id, name: call.name, ok: false, content: null, error: "no" }) }],
+    ])("does not say the tool never ran when a %s hook answers with a failure", async (_name, hook) => {
+      const { count, run, saved } = drive();
+      await expect(run()).rejects.toThrow("waiting");
+      expect((await run(hook)).content).toBe("done");
+      const now = await saved();
+      expect(now).toMatchObject({ status: "failed", metadata: { toolReturnedFailure: true, effect: "effect_started" } });
+      expect(now?.metadata).not.toHaveProperty("toolNeverStarted");
+      // The failure is that call's end: the next run reads it again, and neither continues the tool nor starts it over.
+      expect((await run()).content).toBe("done");
+      expect(count).toEqual({ mails: 1, finished: 0 });
+    });
+
+    it("does not start over a call that 1.9.0 recorded without its pause", async () => {
+      const { count, run, saved } = drive();
+      await expect(run()).rejects.toThrow("waiting");
+      await expect(run({ wrapToolCall: async () => { throw new Error("hook broke"); } })).rejects.toThrow("hook broke");
+      const { toolSuspension: _state, toolSuspensionCall: _call, ...rest } = (await saved())!.metadata as JsonObject;
+      Object.assign((await saved())!, { metadata: { ...rest, wrapToolCallFailedBeforeExecution: true } });
+      await expect(run()).rejects.toThrow("cannot replace failed with started");
+      expect(count).toEqual({ mails: 1, finished: 0 });
+    });
   });
 
   it("preserves write-repeat suppression across durable resume so a repeated write does not execute twice", async () => {

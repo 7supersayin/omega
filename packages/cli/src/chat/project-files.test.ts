@@ -715,6 +715,61 @@ describe("the files of a chat", () => {
     expect(await listed).toEqual([other]);
   });
 
+  it("a name behind the first 10,000 of a folder is found by its start, where no search helps", async () => {
+    const at = project(["src/cart.js"]);
+    const other = project(["node_modules/zz-last.js"]);
+    const store = path.join(at, "node_modules");
+    mkdirSync(store);
+    for (const folder of [store, other])
+      for (let one = 0; one < 10_050; one += 1)
+        writeFileSync(path.join(folder, `file-${String(one).padStart(5, "0")}.js`), "");
+    for (const folder of [store, other]) writeFileSync(path.join(folder, "zebra.js"), "");
+    // The chat has started, and this folder outside the project is open to it.
+    const looks = {
+      listEntries: async (folder: string) =>
+        readdirSync(path.resolve(at, folder)).map((name) => ({ name, kind: "file" as const })),
+      listFiles: async (): Promise<readonly string[]> => [],
+    };
+    for (const [files, folder] of [
+      [inChat(at), "node_modules"],
+      [chatProjectFiles(at, () => looks), path.relative(at, other)],
+    ] as const) {
+      const first = await files.listPathEntries(folder);
+      expect([first.length, first.isCut]).toEqual([10_000, true]);
+      expect(names({ entries: first })).not.toContain("zebra.js");
+      const typed = await files.listPathEntries(folder, "zeb");
+      expect([names({ entries: typed }), typed.isCut]).toEqual([["zebra.js"], undefined]);
+      expect((await files.listPathEntries(folder, "file-")).isCut).toBe(true);
+    }
+    expect((await inChat(at).listPathEntries("src")).isCut).toBeUndefined();
+  }, 60_000);
+
+  it("a path with a very long run of slashes takes a moment", async () => {
+    const at = project(["src/lib/cart.js"]);
+    const slashes = "/".repeat(72_000);
+    const asked: string[] = [];
+    const looks = {
+      listEntries: async (folder: string) => {
+        asked.push(folder);
+        return [{ name: "cart.js", kind: "file" as const }];
+      },
+      listFiles: async (): Promise<readonly string[]> => [],
+    };
+    const files = chatProjectFiles(at, () => looks);
+    await whole(files.findPaths, "cart");
+    const took = async (run: () => Promise<unknown>): Promise<number> => {
+      const from = performance.now();
+      await run();
+      return performance.now() - from;
+    };
+    expect(await took(() => files.listPathEntries(`src${slashes}lib`))).toBeLessThan(1_000);
+    expect(asked).toEqual([`src${slashes}lib`]);
+    for (const query of [`none${slashes}cart.js`, `src${slashes}`, `${"a/".repeat(36_000)}b`])
+      expect(await took(() => whole(files.findPaths, query)), query.slice(0, 5)).toBeLessThan(1_000);
+    const there = `src${slashes}lib/cart.js`;
+    expect(names(await whole(files.findPaths, there))).toEqual([there]);
+  }, 60_000);
+
   it("what Omega has just made stands first, also in a folder that git leaves out", async () => {
     const at = project([".kit/sales.png", "docs/sales-plan.md"], "out/\n");
     const chat = namesOfChat(at, () => [

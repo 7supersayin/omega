@@ -499,7 +499,7 @@ export function refusedModelAddress(error: unknown): string | undefined {
  */
 export function localServerNotRunning(error: unknown): { readonly what: string; readonly start: string } | undefined {
   const address = refusedModelAddress(error);
-  if (address === undefined || !/^(?:127\.|\[::1\]|localhost\b)/u.test(address)) return undefined;
+  if (address === undefined || !isAddressHere(address)) return undefined;
   return {
     what: `nothing is listening at ${address} (connection refused)`,
     start: `Start your model server there (for Ollama: \`ollama serve\`)`
@@ -560,4 +560,17 @@ export function proxyUse(env: NodeJS.ProcessEnv, version = process.versions.node
   if (setProxyNames(env).length === 0 || env.NODE_USE_ENV_PROXY === "0") return "none";
   if (!nodeReadsProxyVariables(version)) return "old Node";
   return proxyInUse(env, version) ? "used" : "not asked";
+}
+
+/** Whether `address` (`127.0.0.1:11434`, `localhost`) is this computer. */
+export function isAddressHere(address: string): boolean {
+  return /^(?:127\.|\[::1\]|localhost\b)/u.test(address);
+}
+
+/** The code of a connection that failed under a fetch, and the address when the error names it. Undefined for any other error. */
+export function connectionFailure(error: unknown): { readonly code: string; readonly address?: string } | undefined {
+  const failure = networkFailure(error);
+  if (failure === undefined) return undefined;
+  const { code, host } = failure;
+  return host === "the model provider" ? { code } : { code, address: host };
 }

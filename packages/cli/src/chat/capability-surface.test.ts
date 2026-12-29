@@ -459,6 +459,20 @@ describe("capability chat surface", () => {
     }
   });
 
+  it("takes /plugins list for /plugins, and refuses any other word", async () => {
+    const shown = async (line: string): Promise<string> => {
+      const { commands, out } = capabilityCommands();
+      await expect(dispatchCapabilityCommand(commands, line)).resolves.toBe(true);
+      return out.text();
+    };
+    expect(await shown("/plugins list")).toBe(await shown("/plugins"));
+    expect(await shown("  /plugins LIST  --json")).toBe(await shown("/plugins --json"));
+    expect(parseOnlyJsonLine(await shown("/plugins list --json"))).toHaveProperty("plugins");
+    for (const line of ["/plugins list all --json", "/plugins listed --json"]) {
+      expect(parseOnlyJsonLine(await shown(line))).toHaveProperty("commandError.reason", "invalid-arguments");
+    }
+  });
+
   it("annotates each /mcp list server with read-only auth-state (names + presence, never a value)", async () => {
     const { commands, out } = capabilityCommands();
     await expect(dispatchCapabilityCommand(commands, "/mcp list --json")).resolves.toBe(true);

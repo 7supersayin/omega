@@ -100,7 +100,8 @@ export function noteProof(
     if (onlyLooks(name)) return;
     if (!STOPS_A_JOB.test(name)) proof.since ??= "step";
     proof.others = true;
-    noteOpen(proof, [done.about.split(" · ")[0]!], done);
+    const about = done.about.split(" · ")[0];
+    if (about !== undefined) noteOpen(proof, [about], done);
     return;
   }
   noteOpen(proof, checksIn(done), done);
@@ -134,7 +135,8 @@ export function noteProof(
 }
 
 /** The names of the builds and checks in a command. */
-export const checksIn = ({ command }: DoneStep): readonly string[] => command?.name.match(CHECKS) ?? [];
+export const checksIn = ({ command }: DoneStep): readonly string[] =>
+  command?.name.match(CHECKS) ?? [];
 
 function noteOpen(proof: Proof, names: readonly string[], step: DoneStep): void {
   for (const name of names) {
@@ -145,7 +147,8 @@ function noteOpen(proof: Proof, names: readonly string[], step: DoneStep): void 
 }
 
 /** The package manager says itself that it could not run them; the code of the line can be that of the next command. */
-const NOT_STARTED = /^\s*(?:npm (?:error|ERR!)|ERR_PNPM_\w+|error Command "\w+" not found)/mu;
+export const NOT_STARTED =
+  /^[\x20\t]*(?:npm (?:error|ERR!)|ERR_PNPM_\w+|error Command "\w+" not found)/mu;
 
 function resultOf(
   { end, command }: DoneStep,

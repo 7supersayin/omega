@@ -92,12 +92,17 @@ test("after approval, the runbook entry is recorded and the memory promotion is 
   assert.equal(runbooks[0].metadata.appliedBy, "support-lead");
 
   const reviews = readJson(".omega/learning-reviews.json").reviews;
-  assert.deepEqual(reviews.map((review) => [review.artifactKind, review.status, review.reviewerId]), [
-    ["memory_promotion", "applied", "support-lead"],
-    ["eval_suite", "applied", "support-lead"],
-    ["regression_pack", "applied", "support-lead"],
-    ["runbook_entry", "applied", "support-lead"]
-  ]);
+  assert.deepEqual(
+    reviews
+      .map((review) => [review.artifactKind, review.status, review.reviewerId])
+      .sort(([a], [b]) => a.localeCompare(b)),
+    [
+      ["eval_suite", "applied", "support-lead"],
+      ["memory_promotion", "applied", "support-lead"],
+      ["regression_pack", "applied", "support-lead"],
+      ["runbook_entry", "applied", "support-lead"]
+    ]
+  );
 });
 
 test("a review cannot be applied before a person approves it", () => {

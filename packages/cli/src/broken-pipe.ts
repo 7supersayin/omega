@@ -8,6 +8,11 @@ export function isReaderGone(error: NodeJS.ErrnoException): boolean {
   return error.code === "EPIPE" || error.code === "EIO";
 }
 
+/** The same for a terminal that a chat runs in: once its descriptor is closed, a read or a write fails with EBADF. */
+export function isTerminalGone(error: NodeJS.ErrnoException): boolean {
+  return isReaderGone(error) || error.code === "EBADF";
+}
+
 let shutdownExits = false;
 
 /** The chat's shutdown has a time limit and exits by itself: a gone reader must not cut it short. */
@@ -29,6 +34,9 @@ export function onReaderGoneShutDown(shutDown: () => void): () => void {
   };
 }
 
+/** Whether a full-screen chat runs or is just shutting down. Only then is EBADF its terminal going away; any other command crashes on it. */
+const chatHasTerminal = (): boolean => shutdownExits || endThroughShutdown !== undefined;
+
 /**
  * Avoid turning a closed terminal or pipe into an uncaught exception. Other stream errors are
  * deliberately re-thrown so they keep their normal crash and telemetry path.
@@ -38,7 +46,7 @@ export function installBrokenPipeHandlers(
   exit: (code: number) => void = (code) => process.exit(code),
 ): void {
   const handleError = (error: NodeJS.ErrnoException): void => {
-    if (!isReaderGone(error)) {
+    if (!isReaderGone(error) && !(isTerminalGone(error) && chatHasTerminal())) {
       throw error;
     }
     if (shutdownExits) return;
@@ -49,6 +57,25 @@ export function installBrokenPipeHandlers(
   for (const stream of streams) {
     stream.on("error", handleError);
   }
+}
+
+/**
+ * stderr carries diagnostics, not the command's result: when its reader is gone, the command still finishes and exits with
+ * its own code. Only the terminal of a full-screen chat ends that chat, as on stdout; a stderr that goes to a file or a pipe
+ * does not. Any other error still throws.
+ */
+export function installDiagnosticsPipeHandler(
+  stream: ErrorEventStream & { readonly isTTY?: boolean },
+): void {
+  stream.on("error", (error) => {
+    if (stream.isTTY === true && error.code !== "EPIPE" && isTerminalGone(error) && chatHasTerminal()) {
+      if (!shutdownExits) endThroughShutdown?.();
+      return;
+    }
+    if (!isReaderGone(error)) {
+      throw error;
+    }
+  });
 }
 
 /**

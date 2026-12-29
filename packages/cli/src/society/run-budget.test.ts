@@ -3,7 +3,12 @@
  * what a spent budget does to a call still running and to a later call, for `generate` and `stream`. Every model is
  * scripted; `omega society run`'s rows on each route are in society-run-budget.test.ts.
  */
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EchoModelProvider, estimateRequestTokens, modelListPrice, type ModelProvider, type ModelRequest, type ModelResponse, type ModelStreamEvent, type ModelUsage } from "@omega/core";
 import { formatSessionUsd } from "../chat/turn-cost.js";
 import { declareRouteBilling } from "../providers/resolve-selection.js";
@@ -11,11 +16,19 @@ import {
   createSocietyRunBudget,
   societyRunBudgetFromFlags,
   societyRunBudgetStopText,
+  societyRunEndpoint,
   societyRunModelPriced,
   societyRunModelReportsNoUsage,
   SocietyRunBudgetSpentError
 } from "./run-budget.js";
 import { createUsageCountingProvider } from "./usage-counter.js";
+import { withMaxOutputTokens } from "../cli-model-providers.js";
+import { resolveSocietyModel } from "../society-run-command.js";
+// What resolveSocietyModel loads when it is called: loaded here, so that a test does not wait for it.
+import "../backend-provider.js";
+import "../chat/backend-resolution.js";
+import "../chat/config.js";
+import "../chat/unnamed-model.js";
 
 const AGENT = { id: "member", name: "Member", instructions: "", model: "scripted-model", tools: [] } as unknown as ModelRequest["agent"];
 const request = (text: string): ModelRequest => ({ agent: AGENT, messages: [{ role: "user", content: text }], tools: [], modalities: ["text"] });
@@ -377,4 +390,57 @@ describe("the stop text", () => {
     expect(societyRunBudgetStopText({ flag: "--cost-budget-usd", used: 0.000045, limit: 0.0000001 }))
       .toBe("stopped at the cost budget: $0.000045 of $0.0000001 used (--cost-budget-usd)");
   });
+});
+
+describe("a server that the person added", () => {
+  let home: string;
+  let server: ReturnType<typeof createServer>;
+  beforeEach(async () => {
+    home = mkdtempSync(path.join(tmpdir(), "omega-added-server-"));
+    vi.stubEnv("OMEGA_HOME", home);
+    vi.stubEnv("ACME_KEY", "test-key");
+    // 1,000 input and 1,000 output tokens a call.
+    server = createServer((req, res) => {
+      req.resume().on("end", () => {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ id: "c", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 1000, completion_tokens: 1000, total_tokens: 2000 } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    writeFileSync(path.join(home, "models.json"), JSON.stringify({
+      version: 1,
+      providers: { acme: { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, auth: { env: "ACME_KEY" } } },
+      models: [{ id: "gpt-4o", provider: "acme", pricing: { input: 50, output: 100 } }, { id: "mine-9", provider: "acme", pricing: { input: 1, output: 4 } }]
+    }));
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(home, { recursive: true, force: true });
+  });
+  const resolve = async (model: string) => {
+    const resolved = await resolveSocietyModel(`acme:${model}`, { ...process.env, HOME: home }, home);
+    if (!resolved.ok) throw new Error(resolved.message);
+    return resolved.provider;
+  };
+
+  it("counts at the person's own price, not at the list price of a model of that name", async () => {
+    const provider = await resolve("gpt-4o");
+    expect(societyRunEndpoint(provider)).toBe("acme");
+    const budget = createSocietyRunBudget({ costUsd: 0.1 }, "gpt-4o");
+    await budget.wrap(provider).generate(request("a"));
+    expect(budget.stopped()?.used).toBeCloseTo(0.15, 9);
+  }, 30_000);
+
+  it("does so behind --max-output-tokens too, when the run hands the server's name in", async () => {
+    const provider = await resolve("gpt-4o");
+    const budget = createSocietyRunBudget({ costUsd: 0.1 }, "gpt-4o", societyRunEndpoint(provider));
+    await budget.wrap(withMaxOutputTokens(provider, 100)).generate(request("a"));
+    expect(budget.stopped()?.used).toBeCloseTo(0.15, 9);
+  }, 30_000);
+
+  it("takes a cost budget for a model that only the person has a price for", async () => {
+    expect(societyRunModelPriced(await resolve("mine-9"), "mine-9")).toBe(true);
+    expect(societyRunModelPriced(await resolve("no-price"), "no-price")).toBe(false);
+  }, 30_000);
 });

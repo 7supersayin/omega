@@ -209,7 +209,6 @@ export function withPlainParts(input: JsonObject): JsonObject {
   };
 }
 
-const WRITING_ROLE = /^(?:implement|fix|package)$/u;
 /** In a team that writes, an agent that tests may write its test files too. */
 const MAY_WRITE = /^(?:implement|fix|package|test)$/u;
 const ONLY_READS: ReadonlySet<string> = new Set([
@@ -298,7 +297,7 @@ function partsOf(input: unknown, folder: string): readonly Part[] {
   }));
 }
 
-const isWriter = ({ role }: Part): boolean => WRITING_ROLE.test(role);
+const isWriter = ({ role }: Part): boolean => MAY_WRITE.test(role);
 
 /**
  * Whether a call asks for agents that write. A model also calls it `implement` when a part shall research a laptop and write
@@ -320,7 +319,7 @@ export function classifyBesideTeam(
     const files = ownField(part as JsonObject, "files");
     return (
       (Array.isArray(files) && files.length > 0) ||
-      WRITING_ROLE.test(text(ownField(part as JsonObject, "role")))
+      MAY_WRITE.test(text(ownField(part as JsonObject, "role")))
     );
   });
   let normalized = withNamedFiles(input);
@@ -361,7 +360,7 @@ export function writingFilesOfCall(
 /** What is said beside the answer of agents who were called writers and named no file: they could only read. */
 export function withoutFiles(input: unknown, answer: JsonValue): JsonValue {
   const isCalledWriter = childrenOf(input).some((child) =>
-    WRITING_ROLE.test(text(ownField(child, "role"))),
+    MAY_WRITE.test(text(ownField(child, "role"))),
   );
   if (!isCalledWriter || answer === null || typeof answer !== "object" || Array.isArray(answer))
     return answer;
@@ -1106,7 +1105,7 @@ function whatNext(at: {
  * nothing about it, so it becomes a part of the work, and the agent names its file in its answer.
  */
 function withItsFileAsProof(child: object, folder: string): object {
-  if (!WRITING_ROLE.test(text(ownField(child, "role")))) return child;
+  if (!MAY_WRITE.test(text(ownField(child, "role")))) return child;
   const [file = ""] = list(ownField(child, "scope")).flatMap((entry) =>
     typeof entry === "string" ? (fileOfScope(entry, folder) ?? []) : [],
   );

@@ -86,6 +86,7 @@ const play = (line: string) => {
 /** The `grep` itself walks through the folders. */
 const regExpGrep = /^(?!git)(?!find).*grep -\S*r/u;
 const hasRg = spawnSync("rg", ["--version"]).status === 0;
+const hasSudo = spawnSync("sudo", ["-n", "grep", "--version"]).status === 0;
 
 const GREP = `'--exclude-dir=.tool-output' '--exclude-dir=chat-sessions.v2' '--exclude=run-${"[0-9]".repeat(15)}-*.jsonl*'`;
 
@@ -118,6 +119,24 @@ describe("lines that pass over the stores", () => {
     "git grep --no-index -n MARK",
     "git grep --no-index -n -e MARK -- .",
     ...(hasRg ? ["rg -uu MARK .", "rg --hidden --no-ignore MARK", "rg -uuu -g '*' MARK ."] : []),
+    // A loop over the files.
+    "for f in $(find . -type f); do grep -H MARK $f; done",
+    "for f in $(find . -type f -name '*.md' -o -type f); do grep -H MARK $f; done | sort",
+    'find . -type f | while read -r f; do grep -H MARK "$f"; done',
+    "find . -type f -print0 | while IFS= read -r -d '' f; do grep -H MARK \"$f\"; done; echo end",
+    'for f in $(find . -type f); do\n  if [ -f "$f" ]; then\n    grep -H MARK "$f"\n  else\n    echo no\n  fi\ndone',
+    "for i in 1 2; do grep -rnI MARK .; done",
+    "for i in 1; do echo $i; done; grep -rnI MARK .",
+    // A line of its own for another shell.
+    "bash -c 'grep -rnI MARK .'",
+    'sh -c "grep -rnI MARK ."',
+    "bash -lc 'find . -type f | xargs grep MARK'",
+    "bash -c 'for f in $(find . -type f); do grep -H MARK $f; done'",
+    // `-o` outside brackets.
+    "find . -type f -name '*' -o -name b | xargs grep MARK",
+    "find . -path ./nowhere -prune -o -type f -print | xargs grep MARK",
+    "find . -type f -name zz -o -type f -exec grep -H MARK {} \\;",
+    ...(hasSudo ? ["sudo -n grep -rnI MARK .", "sudo -n find . -type f | xargs grep MARK"] : []),
   ])("%s", (line) => {
     const [before, after] = [play(line), play(changed(line))];
     expect(before.names.some((name) => STORED.includes(name))).toBe(true);
@@ -138,6 +157,13 @@ describe("lines that pass over the stores", () => {
     // What is searched for can have such a name.
     expect(changed('grep -rnI "chat-sessions.v2" .')).toBe(
       `grep -rnI ${GREP} "chat-sessions.v2" .`,
+    );
+    expect(changed("sudo -u me grep -rnI MARK .")).toBe(`sudo -u me grep -rnI ${GREP} MARK .`);
+    expect(changed("bash -c 'grep -rnI a .' x")).toBe(
+      `bash -c '${`grep -rnI ${GREP} a .`.replaceAll("'", "'\\''")}' x`,
+    );
+    expect(changed("find . -name a -o -name b | xargs grep c")).toMatch(
+      /^find \. ! -path .* '\(' -name a -o -name b '\)' \| xargs grep c$/u,
     );
     expect(changed("grep -rnI MARK . | head -5")).toBe(`grep -rnI ${GREP} MARK . | head -5`);
     expect(changed("grep -rnI a . ; grep -rnI 'b c' src")).toBe(
@@ -187,20 +213,35 @@ it.each([
   "find . -type f -exec rm {} + ; grep a b",
   "find . -type f | xargs rm; grep a b",
   "find . -type f -exec cp {} /tmp \\; -exec grep a {} +",
-  "find . -name a -o -name b | xargs grep c",
+  "find . -name a -o -name b -delete; grep a b",
+  "for f in $(find . -type f); do rm -f $f; done; grep a b",
+  "for f in $(find . -type f); do grep a $f && rm -f $f; done",
+  "for f in $(find . -type f); do grep a b > $f; done",
+  "for f in $(find . -type f); do grep -q a $f; echo $f | xargs rm -f; done",
+  'find . -type f | while read -r f; do grep -q a "$f" && printf \'%s\\n\' "$f" | xargs gzip; done',
+  "for f in $(find . -type f); do grep -q a $f && echo $f; done | sort | xargs rm -f",
   // Read to its end by the shell only.
-  "for f in $(find . -type f); do grep x $f; done",
-  "bash -c 'grep -rnI x .'",
+  "for f in $(find . -type f); do for g in 1; do grep x $f; done; done",
+  "(echo a); for f in $(find . -type f); do grep x $f; done",
+  "for d in a b; do cd $d; grep -rnI x .; done; grep -rnI x .",
+  'bash -c "grep -rnI $X ."',
   "grep -rnI `echo x` .",
   "grep() { echo no; }; grep -rnI x .",
   "echo 'grep -rnI x .'",
   "./grep -rnI x .",
-  "sudo grep -rnI x .",
+  "sudo -i grep -rnI x .",
+  // Text that only looks like a loop.
+  "cat > a.sh <<'E'\nfor f in $(find . -type f); do grep x $f; done\nE",
+  "cat > a.sh <<E\necho a\nfor f in $(find . -type f); do grep x $f; done\nE\ngrep -rnI x src",
+  "echo \"it's\" 'a; for f in $(find . -type f); do grep x $f; done'",
+  "echo it\\'s 'a; for f in $(find . -type f); do grep x $f; done'",
+  "echo a # it's\necho 'b; for f in $(find . -type f); do grep x $f; done'",
   // It names such a place itself.
   "grep -rnI x .tool-output",
   "grep -rnI x .omega/chat-sessions.v2/records",
   "find .omega/chat-sessions.v2 -type f | xargs grep x",
   "git grep --no-index x -- .tool-output",
+  "bash -c 'grep -rnI x .tool-output'",
   "cat > a.sh <<'E'\ngrep -rnI x .\nE",
 ])("%s starts as it was written", (line) => expect(changed(line)).toBe(line));
 
@@ -226,6 +267,13 @@ it.each([
   ["grep -rnI MARK --include='chat-memory.json' .", STORED[4]],
   ["grep -rnI MARK $PWD/.tool-output", STORED[0]],
   ["find . -path './.omega/chat-sessions.v2/*' -type f | xargs grep MARK", STORED[1]],
+  ["for d in .tool-output src; do grep -rnI MARK $d; done", STORED[0]],
+  ["for d in .tool*; do grep -rnI MARK $d; done", STORED[0]],
+  ["D=.tool-output; for d in $D; do grep -rnI MARK $d; done", STORED[0]],
+  ["for f in $(find .omega/chat-sessions.v2 -type f); do grep MARK $f; done", STORED[1]],
+  ["for f in $(find . -name 'chat-mem*'); do grep MARK $f; done", STORED[4]],
+  ["cd .tool-output && for f in $(find . -type f); do grep '<.tool' $f; done", STORED[0]],
+  ["bash -c 'grep -rnI MARK .omega/societies/crew'", STORED[6]],
   ...(hasRg
     ? [
         ["rg -uu MARK .omega/chat-sessions.v2/records", STORED[1]],
@@ -236,6 +284,88 @@ it.each([
 ] as [string, string][])("%s reads the place it names", (line, name) =>
   expect(play(changed(line)).names).toContain(name),
 );
+
+describe("a search with grep through a whole project", () => {
+  /** A project with every store of Omega, and with `theirs`. */
+  const projectWith = (theirs: readonly string[]): string => {
+    const project = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-whole-")));
+    for (const name of [...STORED, ...theirs]) {
+      mkdirSync(path.dirname(path.join(project, name)), { recursive: true });
+      writeFileSync(path.join(project, name), `MARK <${name}>\n`);
+    }
+    return project;
+  };
+  const found = (line: string, project: string, cwd = project): readonly string[] => {
+    const run = withReplacedParts(line, withoutOwnStores(line, project, true, cwd));
+    const { stdout } = spawnSync("bash", ["-c", run], { cwd, encoding: "utf8" });
+    return [...stdout.matchAll(/<([^>]+)>/gu)].map(([, name]) => name!).sort();
+  };
+
+  it("passes over every store where the project has no such names itself", () => {
+    const theirs = [".omega/agents/e.md", "docs/chat.md", "src/a.ts"];
+    const project = projectWith(theirs);
+    try {
+      for (const line of ["grep -rnI MARK .", "grep -rnI MARK", "bash -c 'grep -rnI MARK .'"])
+        expect(found(line, project), line).toEqual(theirs);
+      expect(found("grep -rnI MARK ..", project, path.join(project, "src"))).toEqual(theirs);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  it("still reads each name that the project has too, and only that one of the stores", () => {
+    const theirs = ["src/a.ts", "test/background-recovery/y.txt", "test/chat-memory.json"];
+    const project = projectWith(theirs);
+    try {
+      const names = found("grep -rnI MARK .", project);
+      expect(names).toEqual(expect.arrayContaining(theirs));
+      expect(names).not.toContain(".omega/society-copies/r1/root/src/a.ts");
+      expect(names).not.toContain(".omega/chat-sessions.json");
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves out no such name in a folder outside the project", () => {
+    const project = projectWith(["src/a.ts"]);
+    const other = projectWith(["society-copies/z.txt"]);
+    try {
+      expect(found(`grep -rnI MARK . ${other}`, project)).toContain("society-copies/z.txt");
+      expect(found(`cd ${other} && grep -rnI MARK .`, project)).toContain("society-copies/z.txt");
+    } finally {
+      for (const one of [project, other]) rmSync(one, { recursive: true, force: true });
+    }
+  });
+});
+
+it("reads a very long line at the pace of its length", () => {
+  const best = (line: string): number => {
+    let fastest = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 3; run += 1) {
+      const start = performance.now();
+      withoutOwnStores(line, root);
+      fastest = Math.min(fastest, performance.now() - start);
+    }
+    return fastest;
+  };
+  for (const [front, unit, end] of [
+    ["grep x; ", "for a in ", " done"],
+    ["", "for a in b; do grep x $a; done; ", ""],
+    ["for a in b; do grep x $a", "\n", "\ndone"],
+    ["for a in b; do grep x $a; ", "if a; then b; fi; ", "done"],
+    ["for a in ", "$(b) ", "; do grep x $a; done"],
+  ] as const) {
+    const of = (length: number): string => front + unit.repeat(length / unit.length) + end;
+    let seen = "";
+    // In step with the text, four times the text takes 4 times as long; with its square, 16 times.
+    const isInStep = [1, 2, 3, 4].some(() => {
+      const [short, long] = [best(of(20_000)), best(of(80_000))];
+      seen += ` ${short.toFixed(1)} -> ${long.toFixed(1)} ms;`;
+      return long <= Math.max(8 * short, 25);
+    });
+    expect(isInStep, `${JSON.stringify(unit)}:${seen}`).toBe(true);
+  }
+}, 60_000);
 
 describe("Mac and Linux find options stay valid", () => {
   it("keeps Mac `find . -depth 1 ...` intact by inserting after the depth number", () => {
@@ -369,7 +499,7 @@ it.each(sandboxes)(
         ({ name }) => name === "shell",
       )!;
       const sizes: number[] = [];
-      for (let i = 0; i < 6; i += 1) {
+      for (let i = 0; i < 10; i += 1) {
         const result = (await shell.execute({ command: "grep -rnI MARK ." }, {
           sandbox,
         } as never)) as { stdout: string };
@@ -378,6 +508,55 @@ it.each(sandboxes)(
         sizes.push(Number(/of (\d+)\)/u.exec(result.stdout)?.[1]));
       }
       expect(sizes).toEqual(sizes.map(() => 3_000));
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+it.each(sandboxes)(
+  "ten different searches in a project of a few hundred files find only the project: %s",
+  async (_who, sandboxAt) => {
+    const project = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-ten-")));
+    try {
+      const words = Array.from({ length: 10 }, (_, i) => `word${"abcdefghij"[i]}`);
+      for (let i = 0; i < 300; i += 1) {
+        const file = path.join(project, `src/part${i % 20}/file${i}.ts`);
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, words.map((word) => `const ${word} = "${"x".repeat(40)}";\n`).join(""));
+      }
+      const steps = path.join(project, ".omega/chat-sessions.v2/tool-output/chat-1");
+      mkdirSync(steps, { recursive: true });
+      const copies = path.join(project, ".omega/society-copies/r1/root/src");
+      mkdirSync(copies, { recursive: true });
+      writeFileSync(path.join(copies, "file0.ts"), words.join("\n"));
+      const sandbox = sandboxAt(project);
+      const shell = createBaselineBashTools({ loginShell: false }).find(
+        ({ name }) => name === "shell",
+      )!;
+      const forms = [
+        (word: string) => `grep -rnI ${word} .`,
+        (word: string) => `find . -type f | xargs grep -n ${word}`,
+        (word: string) => `for f in $(find . -type f); do grep -Hn ${word} $f; done`,
+        (word: string) => `bash -c 'grep -rnI ${word} .'`,
+        (word: string) =>
+          `find . -name '*.ts' -o -name '*.jsonl' -o -name '*.txt' | xargs grep -n ${word}`,
+      ];
+      const kept: number[] = [];
+      for (const [at, word] of words.entries()) {
+        const command = `${forms[at % forms.length]!(word)} | sort`;
+        const { stdout } = (await shell.execute({ command }, { sandbox } as never)) as {
+          stdout: string;
+        };
+        expect(stdout, command).not.toMatch(/^\S*(?:\.omega|\.tool-output)\/\S*:\d+:/mu);
+        // Longer than what is shown: the note under it gives the lines of the whole.
+        expect(Number(/of (\d+)\)/u.exec(stdout)?.[1]), command).toBe(300);
+        appendFileSync(path.join(steps, "steps-0-a.jsonl"), `${JSON.stringify({ stdout })}\n`);
+        kept.push(stdout.length);
+      }
+      // What is kept grows by the same for each search, not by what was kept before.
+      expect(Math.max(...kept) - Math.min(...kept)).toBeLessThan(200);
     } finally {
       rmSync(project, { recursive: true, force: true });
     }

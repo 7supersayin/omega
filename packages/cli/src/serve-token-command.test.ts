@@ -2,12 +2,14 @@
 // process. The digest is what a container or deployment is given; the bearer token stays in the owner-only file and
 // is not printed, with or without --json.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { mintServeToken, serveTokenDigest } from "@omega/agent-server";
+import { mintServeToken, resolveServeToken, serveTokenDigest } from "@omega/agent-server";
 import { afterEach, describe, expect, it } from "vitest";
+import { serveCommand } from "./serve-command.js";
+import { sharedTokenFileWarning } from "./serve-token-command.js";
 
 const CLI = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const DIGEST_LINE = /^sha256:[0-9a-f]{64}\n$/;
@@ -246,5 +248,66 @@ describe("omega serve token on its pages and help sources", () => {
     expect(sources).toHaveLength(1);
     expect(sources[0]?.output).toBeUndefined();
     expect(sources[0]?.writtenBy).toStrictEqual(["serve token"]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("omega serve and the mode of its token file", () => {
+  function tokenFile(dir: string, mode: number, text = mintServeToken()): string {
+    const file = path.join(dir, `token-${mode.toString(8)}`);
+    writeFileSync(file, `${text}\n`);
+    chmodSync(file, mode);
+    return file;
+  }
+  /** Starts `omega serve` with this token file and stops it; what it wrote about the file on standard error. */
+  async function served(project: string, file: string, ...more: readonly string[]): Promise<string[]> {
+    const errors: string[] = [];
+    const stop = new AbortController();
+    let started = false;
+    const code = await serveCommand(
+      ["--project", project, "--port", "0", "--store", path.join(project, "runs.sqlite"), "--token-file", file, "--grace-ms", "0", ...more],
+      {
+        print: (line) => {
+          if (!line.startsWith("  Token ")) return;
+          started = true;
+          stop.abort();
+        },
+        printError: (line) => errors.push(line),
+        stop: stop.signal
+      }
+    );
+    expect({ code, started }, errors.join("\n")).toEqual({ code: 0, started: true });
+    return errors.filter((line) => line.includes("token file"));
+  }
+
+  it("warns once with the file, its mode and the cure, serves, and leaves the mode as it is", async () => {
+    // Under the package, so that the project's own imports resolve.
+    const parent = fileURLToPath(new URL("../.omega", import.meta.url));
+    mkdirSync(parent, { recursive: true });
+    const project = mkdtempSync(path.join(parent, "omega-serve-token-mode-"));
+    scratch.push(project);
+    cpSync(fileURLToPath(new URL("../../agent-server/fixtures/serve-fixture", import.meta.url)), project, { recursive: true });
+    const others = tokenFile(project, 0o644);
+    expect(await served(project, others)).toEqual([`omega serve: warning: token file ${others} is mode 0644; run chmod 600 ${others}`]);
+    expect(statSync(others).mode & 0o777).toBe(0o644);
+    const group = tokenFile(project, 0o640);
+    expect(await served(project, group, "--create-token-file")).toEqual([`omega serve: warning: token file ${group} is mode 0640; run chmod 600 ${group}`]);
+    expect(await served(project, tokenFile(project, 0o600))).toEqual([]);
+  }, 120_000);
+
+  it("says nothing about a file it created, one that holds only a digest, or a token from the environment", () => {
+    const dir = tempDir();
+    const digest = tokenFile(dir, 0o644, serveTokenDigest(mintServeToken()));
+    for (const options of [
+      { tokenFile: digest, env: {} },
+      { tokenFile: path.join(dir, "new", "token"), createTokenFile: true, env: {} },
+      { env: { OMEGA_SERVE_TOKEN: mintServeToken() } }
+    ]) expect(sharedTokenFileWarning(resolveServeToken(options))).toBeUndefined();
+  });
+
+  it("quotes a path that a shell would split", () => {
+    const dir = path.join(tempDir(), "my project");
+    mkdirSync(dir);
+    const file = tokenFile(dir, 0o644);
+    expect(sharedTokenFileWarning(resolveServeToken({ tokenFile: file, env: {} }))).toBe(`warning: token file ${file} is mode 0644; run chmod 600 "${file}"`);
   });
 });

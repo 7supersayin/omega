@@ -26,12 +26,14 @@ interface Command {
 /**
  * The line with an `x` for each such pattern. `canName`: whether a text can stand for the name of a secret file.
  * `inTrusted`: the open folder is trusted. Only there the programs of {@link startsBeside} may stand beside a search, and the
- * words of {@link readsNoFile} are left out as well.
+ * words of {@link readsNoFile} are left out as well. `isKeptOut`: Omega keeps the files with secrets out of an ordinary search through
+ * folders ({@link isOrdinarySearch}), so its pattern is read like that of any other search. Whoever asks so has to see to it that it does.
  */
 export function withoutSearchPatterns(
   line: string,
   canName: (text: string) => boolean,
   inTrusted = false,
+  isKeptOut = false,
 ): string {
   // A `$` that a row's end parts from its name is put together again by the shell only.
   const commands =
@@ -40,7 +42,7 @@ export function withoutSearchPatterns(
   const changes: { readonly word: Word; readonly text: string }[] = [];
   const onlyWrites = commands.every(isWriting);
   const isStrict = commands.every(isKnown);
-  const isWider = inTrusted && commands.every(isKnownInTrusted);
+  const isWider = inTrusted && commands.every((command) => isKnownInTrusted(command, isKeptOut));
   if (!onlyWrites && !isStrict && !isWider) return line;
   const isAlone = commands.length === 1;
   const onlyShown = onlyShownOf(commands, isWider);
@@ -80,10 +82,11 @@ export const withoutEnvOfPrograms = (pattern: string): string =>
   regExpReplace(pattern, ENV_OF_A_PROGRAM, "x");
 
 /** The line with an `x` for `process\.env` where it is what a search looks for, and the search is only shown. */
-export function withoutEnvInSearches(line: string): string {
+export function withoutEnvInSearches(line: string, isKeptOut = false): string {
   if (line.length > LONGEST_LINE || !line.includes("\\.env") || line.includes("$\\\n")) return line;
   const commands = commandsOf(line);
-  if (commands === undefined || !commands.every(isKnownInTrusted)) return line;
+  if (commands === undefined || !commands.every((command) => isKnownInTrusted(command, isKeptOut)))
+    return line;
   const onlyShown = onlyShownOf(commands, true);
   const parts: string[] = [];
   let from = 0;
@@ -331,8 +334,28 @@ function searchesEverywhere({ words }: Command): boolean {
   return isDeep && (only.length === 0 || !only.every(({ raw }) => regExpTest(ONLY_CODE, raw)));
 }
 
-function isKnownInTrusted(command: Command): boolean {
-  if (searchesEverywhere(command)) return false;
+/** The options of such a search, as they are written: with a quote or a backslash in one the shell can make another of it. */
+const OF_AN_ORDINARY_SEARCH: Readonly<Record<string, RegExp>> = {
+  grep: /^(?:-[niEFGclvwoqHhsr]+|--color(?:=\w+)?|--exclude-dir=[\w.*-]+)$/u,
+  rg: /^-[nilcwFSvosH]+$/u,
+};
+/**
+ * `grep -rn 'a.*b' src`, `rg -n 'process\.env' src`: a search through folders in the plain form into which Omega puts its own exclusions.
+ * Not among them: one that follows links (`-R`), one with exclusions of its own (`--exclude`), which count beside an `--include` in an
+ * order of their own, one that takes its patterns from a file, and one with a word that only the shell knows.
+ */
+function isOrdinarySearch({ words, here }: Command): boolean {
+  const options = OF_AN_ORDINARY_SEARCH[words[0]!.raw];
+  if (options === undefined || here !== undefined) return false;
+  return words.slice(1).every(({ raw }) => {
+    const plain = regExpReplace(raw, /["'\\]/gu, "");
+    if (plain.startsWith("$")) return false;
+    return !plain.startsWith("-") || regExpTest(options, raw) || (words[0]!.raw === "grep" && regExpTest(ONLY_CODE, raw));
+  });
+}
+
+function isKnownInTrusted(command: Command, isKeptOut = false): boolean {
+  if (searchesEverywhere(command) && !(isKeptOut && isOrdinarySearch(command))) return false;
   if (isKnown(command)) return true;
   const { words, here } = command;
   if (here !== undefined || words.some(({ raw }) => raw.includes("$_") || raw.includes("${_"))) return false;

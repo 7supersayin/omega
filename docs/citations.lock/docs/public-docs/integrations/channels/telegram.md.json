@@ -18,22 +18,22 @@
       "packages/cli/src/gateway/gateway-turn-policy.ts:59-82": [{ "text": "/**", "sha": "4d020864befa" }],
       "packages/cli/src/gateway/gateway-turn-policy.ts:91-107": [{ "text": "/** The memory project of one sender when the bot admits more than one user: `<project>-<platform>-user-<id>`. */", "sha": "e336e66589d3" }],
       "packages/gateway/src/adapters/telegram.ts:127-266": [{ "text": "export function createTelegramAdapter(options: TelegramAdapterOptions): PlatformAdapter {", "sha": "e91af3d727fb" }, { "text": "export function createTelegramAdapter(options: TelegramAdapterOptions): PlatformAdapter {", "sha": "e91af3d727fb" }],
-      "packages/gateway/src/adapters/telegram.ts:20-609": [{ "text": "export const TELEGRAM_PLATFORM = \"telegram\";", "sha": "80339fccc6b2" }],
+      "packages/gateway/src/adapters/telegram.ts:20-615": [{ "text": "export const TELEGRAM_PLATFORM = \"telegram\";", "sha": "ef1db990388b" }],
       "packages/gateway/src/adapters/telegram.ts:206-209": [{ "text": "// \"message is not modified\" is a benign no-op (identical text) — treat as success.", "sha": "9fd37c522064" }],
       "packages/gateway/src/adapters/telegram.ts:23": [{ "text": "const TELEGRAM_MAX_MESSAGE_LENGTH = 4096;", "sha": "998aab70105c" }],
       "packages/gateway/src/adapters/telegram.ts:269-280": [{ "text": "export interface TelegramPollOnceDeps {", "sha": "2a269a5c3746" }],
       "packages/gateway/src/adapters/telegram.ts:306-329": [{ "text": "export async function pollTelegramOnce(deps: TelegramPollOnceDeps, dispatch: (e: MessageEvent) => Promise<void>): Promise<number> {", "sha": "5785f84903a0" }, { "text": "export async function pollTelegramOnce(deps: TelegramPollOnceDeps, dispatch: (e: MessageEvent) => Promise<void>): Promise<number> {", "sha": "5785f84903a0" }, { "text": "export async function pollTelegramOnce(deps: TelegramPollOnceDeps, dispatch: (e: MessageEvent) => Promise<void>): Promise<number> {", "sha": "5785f84903a0" }],
       "packages/gateway/src/adapters/telegram.ts:307": [{ "text": "const url = `https://api.telegram.org/bot${deps.botToken}/getUpdates?offset=${deps.offset}&timeout=${deps.timeoutSec}&allowed_updates=${JSON.stringify(TELEGRAM_ALLOWED_UPDATES)}`;", "sha": "fa5237b7a695" }],
-      "packages/gateway/src/adapters/telegram.ts:384-488": [{ "text": "export function createTelegramPoller(options: TelegramPollerOptions): TelegramPoller {", "sha": "f44083cf3818" }],
+      "packages/gateway/src/adapters/telegram.ts:384-491": [{ "text": "export function createTelegramPoller(options: TelegramPollerOptions): TelegramPoller {", "sha": "d23bdad7754b" }],
       "packages/gateway/src/adapters/telegram.ts:385-390": [{ "text": "const doFetch = options.fetch ?? fetch, calls = createPollerCalls(doFetch);", "sha": "fed2feafff77" }],
       "packages/gateway/src/adapters/telegram.ts:42-57": [{ "text": "export function parseTelegramUpdate(update: TelegramUpdate): MessageEvent | undefined {", "sha": "fb5412cfc3ac" }],
-      "packages/gateway/src/adapters/telegram.ts:427-454": [{ "text": "const dispatch = (event: MessageEvent): Promise<DeliveryResult> => calls.delivery((fetch) => deliver(event, fetch));", "sha": "f491df1ed3bd" }],
-      "packages/gateway/src/adapters/telegram.ts:433-454": [{ "text": "const loop = async (): Promise<void> => {", "sha": "308cec47b106" }, { "text": "const loop = async (): Promise<void> => {", "sha": "308cec47b106" }],
-      "packages/gateway/src/adapters/telegram.ts:457-485": [{ "text": "async start(): Promise<boolean> {", "sha": "48c19d4de439" }],
+      "packages/gateway/src/adapters/telegram.ts:427-457": [{ "text": "const dispatch = (event: MessageEvent): Promise<DeliveryResult> => calls.delivery((fetch, signal) => deliver(event, fetch, signal));", "sha": "02849be604ea" }],
+      "packages/gateway/src/adapters/telegram.ts:433-457": [{ "text": "const loop = async (): Promise<void> => {", "sha": "2b90543f693e" }, { "text": "const loop = async (): Promise<void> => {", "sha": "2b90543f693e" }],
+      "packages/gateway/src/adapters/telegram.ts:460-488": [{ "text": "async start(): Promise<boolean> {", "sha": "48c19d4de439" }],
       "packages/gateway/src/adapters/telegram.ts:68-71": [{ "text": "/** Verify Telegram's webhook secret-token header (its auth model — a shared token, not an HMAC). */", "sha": "3765f31eced3" }],
       "packages/gateway/src/adapters/telegram.ts:74-90": [{ "text": "export function buildSendMessageRequest(", "sha": "b29bc73de68c" }],
-      "packages/gateway/src/runner.ts:239-285": [{ "text": "emit({ kind: \"received\", source: event.source });", "sha": "a64d313e01d5" }, { "text": "emit({ kind: \"received\", source: event.source });", "sha": "a64d313e01d5" }],
-      "packages/gateway/src/webhook-registry.ts:279-336": [{ "text": "if (result.delivered === false) {", "sha": "ff837aaf64bd" }]
+      "packages/gateway/src/runner.ts:257-303": [{ "text": "emit({ kind: \"received\", source: event.source });", "sha": "a64d313e01d5" }, { "text": "emit({ kind: \"received\", source: event.source });", "sha": "a64d313e01d5" }],
+      "packages/gateway/src/webhook-registry.ts:286-343": [{ "text": "if (result.delivered === false) {", "sha": "ff837aaf64bd" }]
     }
   }
 }

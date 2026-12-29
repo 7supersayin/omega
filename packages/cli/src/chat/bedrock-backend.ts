@@ -2,6 +2,7 @@ import type { ModelProvider } from "@omega/core";
 import { overlayBackendUnavailable } from "../connect/model-registry-providers.js";
 import { coreRouteModelId, coreRouteProvider } from "../run-spec-file.js";
 import { isSentAgainByChat } from "./chat-model-retry.js";
+import { tellChatOfWaits } from "./inner-waits.js";
 import type { TuiModelOption } from "./tui/types.js";
 export interface BuiltInBedrockOptions {
   readonly backend: string;
@@ -54,7 +55,10 @@ export function builtInBedrock(
  * answer that already showed text is never sent, or charged, a second time.
  */
 export const bedrockTurnRetry = {
+  // The upper half of each step: a wait is never over in a moment.
+  random: () => 0.5 + Math.random() / 2,
   isAdditionalReplaySafe: (error: unknown) => isSentAgainByChat(error),
+  ...tellChatOfWaits,
 } as const;
 /** True for the built-in Bedrock route's provider (`bedrock:<model id>`). */
 export function isBuiltInBedrockProvider(provider: Pick<ModelProvider, "id">): boolean {

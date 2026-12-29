@@ -1,8 +1,9 @@
+import stringWidth from "string-width";
 import { messageBoxRow, messageBoxText } from "../message-box.test-helper.js";
 import { useRef, useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
-import { Composer, applyComposerKey, composerLineRuns, composerVisualLines, draftWindow, pasteChunkText, type ComposerKey } from "./Composer.js";
+import { Composer, applyComposerKey, composerLineRuns, composerOffsetAt, composerVisualLines, draftWindow, pasteChunkText, type ComposerKey } from "./Composer.js";
 import type { SlashMenuEntry } from "./SlashMenu.js";
 import { defaultTuiTheme, plainTuiTheme, type TuiTheme } from "../theme.js";
 import type { ChatCompletionListPathEntries, ChatCompletionPathEntry } from "../../input-completion.js";
@@ -27,6 +28,39 @@ function k(partial: Partial<ComposerKey> = {}): ComposerKey {
 }
 
 const noKeys = k();
+
+describe("composerOffsetAt: the place behind a cell", () => {
+  it("is where the cursor would be drawn, for every place of a message of several rows", () => {
+    for (const [value, width] of [
+      ["it has to be broken somewhere\n\nand a second line", 12],
+      ["abcdefghij", 4],
+      ["看 这里的文字 end\ngrößer als über", 8],
+      ["short", 0],
+    ] as const)
+      for (let at = 0; at <= value.length; at += 1) {
+        const lines = composerVisualLines(value, at, width);
+        const row = lines.findIndex(({ cursorCol }) => cursorCol !== undefined);
+        const col = stringWidth(lines[row]!.text.slice(0, lines[row]!.cursorCol));
+        expect([value, at, composerOffsetAt(value, at, width, row, col)]).toEqual([value, at, at]);
+      }
+  });
+
+  it("is the begin of a wide letter in both of its cells, and stays in the row right of its end and left of its begin", () => {
+    expect([0, 1, 2, 3].map((col) => composerOffsetAt("字a", 0, 10, 0, col))).toEqual([0, 0, 1, 2]);
+    expect(composerOffsetAt("abcd efgh", 0, 5, 0, 99)).toBe(4); // before the space that ends the row
+    expect(composerOffsetAt("abcd efgh", 0, 5, 1, -3)).toBe(5);
+    expect(composerOffsetAt("ab\ncd", 0, 10, 0, 99)).toBe(2);
+    expect(composerOffsetAt("ab\ncd", 0, 10, 9, 0)).toBe(5);
+  });
+
+  it("is never inside of a folded paste, but at its nearer side", () => {
+    const token = "[300 pasted lines]";
+    const value = `see ${token} please`, end = 4 + token.length;
+    expect(composerOffsetAt(value, 0, 200, 0, 6)).toBe(4);
+    expect(composerOffsetAt(value, 0, 200, 0, end - 2)).toBe(end);
+    expect(composerOffsetAt(value, 0, 200, 0, end + 3)).toBe(end + 3);
+  });
+});
 
 describe("composerVisualLines (S10 — width-aware wrap + hanging indent)", () => {
   it("no wrap when width <= 0 (one visual line per logical line)", () => {
@@ -497,6 +531,54 @@ describe("Composer Home / End (rendered, every common terminal encoding)", () =>
     await new Promise((r) => setTimeout(r, 60));
     stdin.write("\r");
     await vi.waitFor(() => expect(submitted).toEqual(["XabcY"]));
+  });
+});
+
+describe("Composer Cmd+Left / Cmd+Right (rendered, as the terminal sends them)", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  const keysIn = async (keys: readonly string[]): Promise<string> => {
+    const submitted: string[] = [];
+    const { stdin, lastFrame } = render(<Harness onSubmit={(v) => submitted.push(v)} />);
+    stdin.write("one two three");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("one two three"));
+    for (const chunk of keys) {
+      stdin.write(chunk);
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    stdin.write("\r");
+    await vi.waitFor(() => expect(submitted).toHaveLength(1));
+    return submitted[0]!;
+  };
+  const inTerminal = (program: string, lc = ""): void => {
+    vi.stubEnv("TERM_PROGRAM", program);
+    vi.stubEnv("LC_TERMINAL", lc);
+  };
+
+  it.each([
+    ["1;9", "\u001b[1;9D", "\u001b[1;9C"],
+    ["1;9 with the kind of event", "\u001b[1;9:1D", "\u001b[1;9:1C"],
+  ])("%s goes to the start and to the end of the row", async (_name, left, right) => {
+    inTerminal("ghostty");
+    expect(await keysIn([left, "X", right, "Y"])).toBe("Xone two threeY");
+  });
+
+  it("stays in its row in a message of several rows", async () => {
+    inTerminal("ghostty");
+    expect(await keysIn(["\n", "four five", "\u001b[1;9D", "X"])).toBe("one two three\nXfour five");
+  });
+
+  it.each([
+    ["Option as 1;3", "\u001b[1;3D", "\u001b[1;3C"],
+    ["Option as ESC b", "\u001bb", "\u001bf"],
+    ["Ctrl as 1;5", "\u001b[1;5D", "\u001b[1;5C"],
+  ])("%s still goes one word", async (_name, left, right) => {
+    inTerminal("ghostty");
+    expect(await keysIn([left, left, "X", right, "Y"])).toBe("one XtwoY three");
+  });
+
+  it.each([["iTerm.app", ""], ["tmux", "iTerm2"]])("in iTerm2 1;9 is Option, and goes one word (%s %s)", async (program, lc) => {
+    inTerminal(program, lc);
+    expect(await keysIn(["\u001b[1;9D", "\u001b[1;9D", "X", "\u001b[1;9C", "Y"])).toBe("one XtwoY three");
   });
 });
 
@@ -1338,6 +1420,54 @@ describe("Composer — keys that arrive in one read, before the list for them is
     expect(view.onSubmit).not.toHaveBeenCalled();
   });
 
+  it("the file list: of a folder that was cut the typed start is asked for, and Enter takes the file behind the cut", async () => {
+    const asked: string[] = [];
+    const file = (name: string) => ({ name, kind: "file" as const });
+    const listPathEntries = async (dir: string, start = "") => {
+      asked.push(`${dir} ${start}`);
+      return start === ""
+        ? Object.assign([file("alpha.ts"), file("zero.ts")], { isCut: true as const })
+        : [file("zebra.ts"), file("zero.ts")].filter(({ name }) => name.startsWith(start));
+    };
+    const view = mount({ listPathEntries });
+    view.stdin.write("see @big/");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("alpha.ts"));
+    view.stdin.write("z");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("zebra.ts"));
+    view.stdin.write("e");
+    await pause(30);
+    view.stdin.write("b");
+    await pause(30);
+    // What came for "z" was whole: it is not asked again for "ze" and "zeb".
+    expect(asked).toEqual(["big ", "big z"]);
+    view.stdin.write("\t");
+    await vi.waitFor(() => expect(view.draft()).toBe("see @big/zebra.ts "));
+  });
+
+  it("the file list: letters taken back in a folder that was cut ask for the shorter start", async () => {
+    const asked: string[] = [];
+    const listPathEntries = async (dir: string, start = "") => {
+      asked.push(start);
+      return start === ""
+        ? Object.assign([{ name: "alpha.ts", kind: "file" as const }], { isCut: true as const })
+        : [{ name: `${start}-found.ts`, kind: "file" as const }];
+    };
+    const view = mount({ listPathEntries });
+    view.stdin.write("see @big/z");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("z-found.ts"));
+    view.stdin.write("\x7f");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("alpha.ts"));
+    expect(asked).toEqual(["", "z", ""]);
+  });
+
+  it("the file list: a folder that fits is asked for once", async () => {
+    const listPathEntries = vi.fn(async () => [{ name: "main.ts", kind: "file" as const }]);
+    const view = mount({ listPathEntries });
+    for (const key of ["see @src/", "m", "a", "\x7f", "a"]) { view.stdin.write(key); await pause(30); }
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("main.ts"));
+    expect(listPathEntries).toHaveBeenCalledTimes(1);
+  });
+
   it("the file list: Tab for a folder that is not read yet says so", async () => {
     const { listPathEntries } = heldFolder();
     const view = mount({ listPathEntries });
@@ -1844,7 +1974,7 @@ describe("applyComposerKey — W4-06 kill reporting (feeds the kill ring)", () =
 });
 
 /** Controlled wrapper; `initial` seeds the buffer (cursor parks at end). Optional paste ledger for W1-13. */
-function EditHarness(props: { initial?: string; onSubmit?: (v: string) => void; withPasteLedger?: boolean; theme?: TuiTheme }) {
+function EditHarness(props: { initial?: string; onSubmit?: (v: string) => void; onBelow?: () => void; withPasteLedger?: boolean; theme?: TuiTheme }) {
   const [value, setValue] = useState(props.initial ?? "");
   const ledger = useRef<import("../paste-collapse.js").CollapsedPaste[]>([]);
   return (
@@ -1854,6 +1984,7 @@ function EditHarness(props: { initial?: string; onSubmit?: (v: string) => void; 
       onChange={setValue}
       onSubmit={props.onSubmit ?? (() => {})}
       placeholder="type here"
+      {...(props.onBelow === undefined ? {} : { onBelow: props.onBelow })}
       {...(props.withPasteLedger ? {
         onPasteCollapsed: (p: import("../paste-collapse.js").CollapsedPaste) => { ledger.current.push(p); },
         pasteLedger: () => ledger.current
@@ -1965,6 +2096,36 @@ describe("Composer — W4-06 paste-collapse token stays atomic under undo/redo/y
     stdin.write("\x0c"); // Ctrl-L
     await vi.waitFor(() => expect(promptLine(lastFrame() ?? "")).toContain("l1"));
     expect(promptLine(lastFrame() ?? "")).not.toContain("8 pasted lines");
+  });
+
+  it("Down on a folded paste opens it, says so before, and only the next Down leaves the box", async () => {
+    const onBelow = vi.fn();
+    const { stdin, lastFrame } = render(<EditHarness withPasteLedger onBelow={onBelow} />);
+    stdin.write(bigPaste);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("It goes out in full · Down opens it"));
+    stdin.write("\x1b[B");
+    await vi.waitFor(() => expect(promptLine(lastFrame() ?? "")).toContain("l1"));
+    expect(lastFrame() ?? "").toContain("Ctrl+L folds it again");
+    expect(onBelow).not.toHaveBeenCalled();
+    stdin.write("\x1b[B");
+    await vi.waitFor(() => expect(onBelow).toHaveBeenCalledTimes(1));
+  });
+
+  it("Enter on a folded paste sends it, and Down beside one leaves the box", async () => {
+    const onBelow = vi.fn();
+    const submitted: string[] = [];
+    const { stdin, lastFrame } = render(<EditHarness withPasteLedger onBelow={onBelow} onSubmit={(v) => submitted.push(v)} />);
+    stdin.write(bigPaste);
+    await vi.waitFor(() => expect(promptLine(lastFrame() ?? "")).toContain("8 pasted lines"));
+    stdin.write(" and more");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("The pasted text goes out in full"));
+    stdin.write("\x1b[B");
+    await vi.waitFor(() => expect(onBelow).toHaveBeenCalledTimes(1));
+    expect(promptLine(lastFrame() ?? "")).toContain("8 pasted lines");
+    for (let at = 0; at < " and more".length; at += 1) stdin.write("\x7f");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Down opens it"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(submitted).toEqual([expect.stringMatching(/^\[8 pasted lines[^\]]*\]$/u)]));
   });
 });
 

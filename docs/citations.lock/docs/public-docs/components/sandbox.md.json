@@ -8,10 +8,10 @@
       "packages/core/src/framework.ts:7668": [{ "text": "hash = BigInt.asUintN(64, hash * 0x100000001b3n);", "sha": "9bb9b6dcf1e2" }],
       "packages/core/src/harness-os/sandbox-docker/provider.ts:295-358": [{ "text": "/**", "sha": "67db49dfa206" }],
       "packages/core/src/harness-os/sandbox/local-provider.ts:1-8": [{ "text": "/**", "sha": "b0f0372539d0" }],
-      "packages/core/src/harness-os/sandbox/local-provider.ts:145-176": [{ "text": "", "sha": "ee00f736b056" }],
-      "packages/core/src/harness-os/sandbox/types.ts:17-30": [{ "text": "export interface SandboxWorkspaceSpec {", "sha": "8e1f87dca6fd" }],
-      "packages/core/src/harness-os/sandbox/types.ts:338-352": [{ "text": "/** One decoded slice of a command's live output, observed WHILE the process runs. */", "sha": "9c80c19bcfe3" }],
-      "packages/core/src/harness-os/sandbox/types.ts:394-417": [{ "text": "export interface SandboxProvider {", "sha": "37bc0f110708" }],
+      "packages/core/src/harness-os/sandbox/local-provider.ts:147-178": [{ "text": "", "sha": "ee00f736b056" }],
+      "packages/core/src/harness-os/sandbox/types.ts:17-39": [{ "text": "export interface SandboxWorkspaceSpec {", "sha": "4bb092b9b236" }],
+      "packages/core/src/harness-os/sandbox/types.ts:372-386": [{ "text": "/** One decoded slice of a command's live output, observed WHILE the process runs. */", "sha": "9c80c19bcfe3" }],
+      "packages/core/src/harness-os/sandbox/types.ts:428-451": [{ "text": "export interface SandboxProvider {", "sha": "37bc0f110708" }],
       "packages/core/src/harness-os/sdk/types.ts:139-160": [{ "text": "/**", "sha": "c9273f843a9e" }],
       "packages/core/src/runtime.ts:10084-10110": [{ "text": "// A `{ jumpTo: \"end\" }` answer settles like a final answer: its claims pass the completion contract and the verifier.", "sha": "bd6b16bce951" }],
       "packages/core/src/runtime.ts:1744-1748": [{ "text": "* `run.checkpointed` event for it.", "sha": "bba863ad4028" }],
@@ -30,9 +30,9 @@
       "packages/core/src/sandbox-seatbelt-profile.test.ts:332-366": [{ "text": "it(\"sudo cannot exec, however a launcher reaches it\", () => {", "sha": "74904fd1d57b" }],
       "packages/core/src/sandbox-seatbelt-profile.test.ts:377-405": [{ "text": "it(\"ordinary work still runs: git status/diff/log, ls, cat, node -v, python3, workspace writes and deletes\", async () => {", "sha": "3002a34dbfc8" }],
       "packages/core/src/sandbox-seatbelt-profile.ts:35-42": [{ "text": "* Secret paths deny `file-read-data`, not all of `file-read*`: contents, directory listings and", "sha": "0ef300a2e572" }],
-      "packages/core/src/sandbox-shell-confinement.ts:347-394": [{ "text": "export interface SandboxConfinementReport {", "sha": "9be5a9c12d81" }],
-      "packages/core/src/sandbox-shell-confinement.ts:447-498": [{ "text": "const platform = input.platform ?? process.platform;", "sha": "8de8461b31f4" }],
-      "packages/core/src/sandbox-shell-confinement.ts:823-830": [{ "text": "export function sandboxShellConfinementUnavailableError(", "sha": "e3c9fbe27bfa" }],
+      "packages/core/src/sandbox-shell-confinement.ts:351-398": [{ "text": "export interface SandboxConfinementReport {", "sha": "9be5a9c12d81" }],
+      "packages/core/src/sandbox-shell-confinement.ts:451-502": [{ "text": "const platform = input.platform ?? process.platform;", "sha": "8de8461b31f4" }],
+      "packages/core/src/sandbox-shell-confinement.ts:827-834": [{ "text": "export function sandboxShellConfinementUnavailableError(", "sha": "e3c9fbe27bfa" }],
       "packages/core/src/sandbox.ts:1-58": [{ "text": "/**", "sha": "8465197a3920" }],
       "packages/core/src/sandbox.ts:1122": [{ "text": "* disagree with the sandbox. Violations found here are not reported to `onViolation`: nothing ran.", "sha": "2e06157fa984" }],
       "packages/core/src/sandbox.ts:1133-1207": [{ "text": "/**", "sha": "adfaa8c3ad3a" }],
@@ -64,8 +64,8 @@
       "packages/core/src/types.ts:1356-1363": [{ "text": "export interface SandboxPolicy {", "sha": "df2a9c8860dc" }],
       "packages/core/src/types.ts:2150-2154": [{ "text": "/**", "sha": "0120ab11b568" }],
       "packages/core/src/types.ts:2458-2537": [{ "text": "export interface Sandbox {", "sha": "0554e7f29ba8" }],
-      "packages/core/src/worker-command-approval.ts:498": [{ "text": "* Strip literal quoted heredoc bodies fed strictly into plain file writers (`cat` / `tee` without", "sha": "3228a3e3a45b" }],
-      "packages/core/src/worker-command-approval.ts:903-911": [{ "text": "*/", "sha": "6bf020a76e4d" }]
+      "packages/core/src/worker-command-approval.ts:508": [{ "text": "* Strip literal quoted heredoc bodies fed strictly into plain file writers (`cat` / `tee` without", "sha": "3228a3e3a45b" }],
+      "packages/core/src/worker-command-approval.ts:917-925": [{ "text": "*/", "sha": "6bf020a76e4d" }]
     }
   }
 }

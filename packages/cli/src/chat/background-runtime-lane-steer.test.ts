@@ -108,4 +108,41 @@ describe("steering a running background lane", () => {
     expect(out).not.toContain("steer delivered to background lane bg-1");
     expect(out).not.toContain("not delivered");
   });
+
+  it("a message that waited when the process ended is given once, after the lane is resumed", async () => {
+    const gate = deferred();
+    let inTool = false;
+    const cut = await createLaneFixture({
+      provider: new ScriptedProvider([callTool("call-1", "read_fixture"), reply("never read")]),
+      tools: [gatedTool(() => { inTool = true; }, gate.promise)],
+    });
+    await cut.runtime.startBackgroundTaskFromTool({ agentId: "researcher", task: "inspect the fixture" });
+    await until(() => inTool);
+    await cut.runtime.continueBackgroundTask({ id: "bg-1", message: STEER, source: "chat-agent" });
+    const [saved] = await cut.durableTasks();
+    expect(saved?.pendingSteers).toEqual([{ text: STEER, source: "chat-agent" }]);
+
+    const provider = new ScriptedProvider([callTool("call-2", "read_fixture"), callTool("call-3", "read_fixture"), reply("artifact with footer")]);
+    const again = await createLaneFixture({
+      provider, tools: [gatedTool(() => {}, Promise.resolve())], sessionStore: cut.sessionStore, sessionRecord: await cut.durable(),
+    });
+    await again.runtime.resumeBackgroundTask("bg-1", false);
+    await settle(again.runtime);
+    const given = (provider.requests.at(-1) ?? []).filter((message) => String(message.content).includes(STEER));
+    expect(given).toHaveLength(1);
+    expect(String(given[0]?.content)).toContain("the main chat agent");
+    expect(again.runtime.tasks[0]).toMatchObject({ status: "done" });
+    expect((await again.durableTasks())[0]).not.toHaveProperty("pendingSteers");
+    gate.resolve();
+    await settle(cut.runtime);
+  });
+
+  it("a message without a known sender is not taken for the person's", async () => {
+    const cut = await createLaneFixture({ provider: new ScriptedProvider([]) });
+    await cut.sessionStore.update(cut.sessionRecord.id, { metadata: { backgroundTasks: [{
+      id: "bg-1", target: "researcher", task: "inspect", status: "running", startedAt: "2026-11-26T00:00:00.000Z", carriedTurns: 0,
+      pendingSteers: [{ text: "no sender" }, { text: "bad sender", source: "root" }, { text: "good", source: "operator" }],
+    }] } });
+    expect((await cut.durableTasks())[0]?.pendingSteers).toEqual([{ text: "good", source: "operator" }]);
+  });
 });

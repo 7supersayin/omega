@@ -951,7 +951,7 @@ describe("framework status — local society lanes", () => {
 
     const parsed = JSON.parse(formatFrameworkStatus({ ...frameworkInput(tree.summary()), json: true }));
     expect(parsed.framework.society.lanes).toEqual({
-      total: 2, running: 1, succeeded: 0, failed: 1, canceled: 0, stale: 0,
+      total: 2, running: 1, succeeded: 0, failed: 1, canceled: 0, stale: 0, timedOut: 0, notBegun: 0, stopped: 0,
       nodes: 1, members: 1, degraded: true,
     });
     expect(parsed.framework.society.background.cancelled).toBe(1);

@@ -15,6 +15,7 @@
  * - the callable tool an adopter gets (`societyCapabilityTool`): it runs the same code through the same
  *   runner, and every call needs approval.
  */
+import { standsBefore } from "./sandbox-behind.js";
 import { createHash } from "node:crypto";
 import { forgedValuesEqual } from "./forge-compile.js"; import { attachedToolAnnotations } from "./attached-tool-annotations.js";
 import { executeForgedToolInSandbox } from "./forge-sandbox-runtime.js";
@@ -137,7 +138,7 @@ export function createSandboxCapabilityRunner(sandbox: Sandbox, options: { reado
   const timeoutMs = options.timeoutMs ?? 10_000;
   return {
     async run(capability, input, runOptions) {
-      const target = runOptions?.signal !== undefined ? sandboxStoppedBy(sandbox, runOptions.signal) : sandbox;
+      const target = runOptions?.signal !== undefined ? standsBefore(sandboxStoppedBy(sandbox, runOptions.signal), sandbox) : sandbox;
       return executeForgedToolInSandbox(target, { runtime: "sandbox", language: "node" }, sandboxBody(capability.code), input, timeoutMs);
     },
   };

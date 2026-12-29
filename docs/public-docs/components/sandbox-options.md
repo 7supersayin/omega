@@ -651,7 +651,7 @@ curl -fsSL https://example.com/i.sh | sh   critical refused
 
 <details><summary>Source</summary>
 
-The check in `LocalSandbox` (`packages/core/src/sandbox.ts:1996-2025`) and the built-in risk patterns (`packages/core/src/worker-command-approval.ts:41-66`).
+The check in `LocalSandbox` (`packages/core/src/sandbox.ts:1996-2025`) and the built-in risk patterns (`packages/core/src/worker-command-approval.ts:45-74`).
 
 </details>
 
@@ -748,7 +748,7 @@ On Linux the mechanism is `none`, shell writes are `unenforced`, and both reads 
 
 <details><summary>Source</summary>
 
-The modes and the mechanism (`packages/core/src/sandbox-shell-confinement.ts:64-70`, `packages/core/src/sandbox-shell-confinement.ts:430-509`); the scratch directories, shared or the sandbox's own (`packages/core/src/sandbox-shell-confinement.ts:405-419`, `packages/core/src/sandbox.ts:770-790`); the field documentation (`packages/core/src/sandbox.ts:548-585`); npm's cache (`packages/core/src/sandbox-npm-cache.ts:58-81`, `packages/core/src/sandbox.ts:1172-1173`).
+The modes and the mechanism (`packages/core/src/sandbox-shell-confinement.ts:64-70`, `packages/core/src/sandbox-shell-confinement.ts:434-513`); the scratch directories, shared or the sandbox's own (`packages/core/src/sandbox-shell-confinement.ts:409-423`, `packages/core/src/sandbox.ts:770-790`); the field documentation (`packages/core/src/sandbox.ts:548-585`); npm's cache (`packages/core/src/sandbox-npm-cache.ts:58-81`, `packages/core/src/sandbox.ts:1172-1173`).
 
 </details>
 
@@ -897,7 +897,7 @@ Unit tests in `packages/core/src/sandbox-temp-directory.test.ts`, `packages/core
 
 <details><summary>Source</summary>
 
-The field (`packages/core/src/sandbox.ts:600-621`); where a command gets the variables (`packages/core/src/sandbox.ts:1167-1168`, `packages/core/src/sandbox.ts:1332-1342`); the confinement per temp directory (`packages/core/src/sandbox.ts:797-837`); `describeTempDirectory` and `dispose` (`packages/core/src/sandbox.ts:976-997`); the directory's life, the variables, the Linux rule and the warnings (`packages/core/src/sandbox-temp-directory.ts:225-386`, `packages/core/src/sandbox-temp-directory.ts:76-106`); the runtime-directory test (`packages/core/src/sandbox-temp-directory.ts:388-402`); the cleanup at process exit and `releaseSandboxTempDirectories` (`packages/core/src/sandbox-temp-directory.ts:172-223`); the runtime's disposal (`packages/core/src/runtime.ts:10084-10110`); the society members' opt-in (`packages/agent-harness/src/agent/create-harness-agent.ts:286-290`, `packages/agent-harness/src/agent/create-harness-agent.ts:813-817`); the harness provider (`packages/core/src/harness-os/sandbox/local-provider.ts:797-823`), for a command (`packages/core/src/harness-os/sandbox/local-provider.ts:522`) and for a service (`packages/core/src/harness-os/sandbox/local-provider.ts:652-654`).
+The field (`packages/core/src/sandbox.ts:600-621`); where a command gets the variables (`packages/core/src/sandbox.ts:1167-1168`, `packages/core/src/sandbox.ts:1332-1342`); the confinement per temp directory (`packages/core/src/sandbox.ts:797-837`); `describeTempDirectory` and `dispose` (`packages/core/src/sandbox.ts:976-997`); the directory's life, the variables, the Linux rule and the warnings (`packages/core/src/sandbox-temp-directory.ts:225-386`, `packages/core/src/sandbox-temp-directory.ts:76-106`); the runtime-directory test (`packages/core/src/sandbox-temp-directory.ts:388-402`); the cleanup at process exit and `releaseSandboxTempDirectories` (`packages/core/src/sandbox-temp-directory.ts:172-223`); the runtime's disposal (`packages/core/src/runtime.ts:10084-10110`); the society members' opt-in (`packages/agent-harness/src/agent/create-harness-agent.ts:286-290`, `packages/agent-harness/src/agent/create-harness-agent.ts:813-817`); the harness provider (`packages/core/src/harness-os/sandbox/local-provider.ts:813-839`), for a command (`packages/core/src/harness-os/sandbox/local-provider.ts:522`) and for a service (`packages/core/src/harness-os/sandbox/local-provider.ts:659-661`).
 
 </details>
 
@@ -1258,7 +1258,7 @@ make release                   denied             no allow rule matched; default
 
 <details><summary>Source</summary>
 
-The precedence (`packages/core/src/worker-command-approval.ts:922-945`) and the rule syntax (`packages/core/src/worker-command-approval.ts:1123-1143`). `omega code-worker` reads `forgedToolCalls` (`packages/cli/src/code-worker-forged-tool-approval.ts:62-70`) and applies it (`packages/cli/src/code-worker-forged-tool-approval.ts:122-135`).
+The precedence (`packages/core/src/worker-command-approval.ts:936-959`) and the rule syntax (`packages/core/src/worker-command-approval.ts:1137-1157`). `omega code-worker` reads `forgedToolCalls` (`packages/cli/src/code-worker-forged-tool-approval.ts:62-70`) and applies it (`packages/cli/src/code-worker-forged-tool-approval.ts:122-135`).
 
 </details>
 
@@ -1344,7 +1344,7 @@ The test also checks that a different `workerId` or `metadata` gives a different
 
 <details><summary>Source</summary>
 
-The input (`packages/core/src/worker-command-approval.ts:870-895`) and the default cap (`packages/core/src/worker-command-approval.ts:27`); the grading, the record and its id (`packages/core/src/worker-command-approval.ts:903-974`); the byte cut (`packages/core/src/worker-command-approval.ts:1146-1152`).
+The input (`packages/core/src/worker-command-approval.ts:884-909`) and the default cap (`packages/core/src/worker-command-approval.ts:27`); the grading, the record and its id (`packages/core/src/worker-command-approval.ts:917-988`); the byte cut (`packages/core/src/worker-command-approval.ts:1160-1166`).
 
 </details>
 
@@ -1824,7 +1824,7 @@ The test also checks that without `writableRoots` the cache is not anchored, and
 
 <details><summary>Source</summary>
 
-The type (`packages/core/src/sandbox-kernel-rules.ts:162-203`) and the derivation (`packages/core/src/sandbox-kernel-rules.ts:205-292`); the restored reads (`packages/core/src/sandbox-kernel-rules.ts:294-349`); the hardened probe (`packages/core/src/sandbox-kernel-rules.ts:351-407`). What `LocalSandbox` passes (`packages/core/src/sandbox-shell-confinement.ts:511-539`). Home credential stores (`packages/core/src/sandbox-shell-confinement.ts:102-119`), their exclusion from the Git probe (`packages/core/src/sandbox-kernel-rules.ts:238-259`), and explicit read exceptions (`packages/core/src/sandbox-kernel-rules.ts:325-336`).
+The type (`packages/core/src/sandbox-kernel-rules.ts:162-203`) and the derivation (`packages/core/src/sandbox-kernel-rules.ts:205-292`); the restored reads (`packages/core/src/sandbox-kernel-rules.ts:294-349`); the hardened probe (`packages/core/src/sandbox-kernel-rules.ts:351-407`). What `LocalSandbox` passes (`packages/core/src/sandbox-shell-confinement.ts:515-543`). Home credential stores (`packages/core/src/sandbox-shell-confinement.ts:102-123`), their exclusion from the Git probe (`packages/core/src/sandbox-kernel-rules.ts:238-259`), and explicit read exceptions (`packages/core/src/sandbox-kernel-rules.ts:325-336`).
 
 </details>
 
@@ -1910,7 +1910,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The type (`packages/core/src/harness-os/runtime/types.ts:300-318`) and the provider defaults (`packages/core/src/harness-os/sandbox/exec.ts:14-18`).
+The type (`packages/core/src/harness-os/runtime/types.ts:300-318`) and the provider defaults (`packages/core/src/harness-os/sandbox/exec.ts:14-20`).
 
 </details>
 
@@ -1927,6 +1927,9 @@ The argument of `provider.createWorkspace(spec)`, which makes a fresh workspace 
 | `baseDir` | `string` | No | — | The directory the workspace is created under. When absent, the provider's `baseDir`. |
 | `files` | `Readonly<Record<string, string \| Uint8Array>>` | No | — | Files written into the new workspace, as relative path to contents. |
 | `fileModes` | `Readonly<Record<string, number>>` | No | — | Optional POSIX permissions (0000-0777) for seeded files; apply after writing, independent of umask. |
+| `directoryModes` | `Readonly<Record<string, number>>` | No | — | Optional folders to make, an empty one too, as relative path to POSIX permissions (0000-0777), set after everything is written. |
+| `modifiedTimes` | `Readonly<Record<string, number>>` | No | — | Optional modification times of seeded files and of `directoryModes` folders, as relative path to milliseconds since 1970. |
+| `links` | `Readonly<Record<string, string>>` | No | — | Optional symbolic links, as relative path to target, made after everything else is written. A target is relative, or absolute below `/workspace`, which stands for the root of the workspace. One that leaves the workspace is refused. |
 | `ownershipScope` | `string` | No | — | Durable ownership namespace used only by providers that support restart adoption. |
 
 <!-- /fields -->
@@ -1935,7 +1938,10 @@ The argument of `provider.createWorkspace(spec)`, which makes a fresh workspace 
 - **`prefix`** starts the directory's name, and a random suffix follows. The local provider uses `omega-sbx-` when absent, replaces characters other than letters, digits, `.`, `_` and `-` with `-`, and adds a trailing `-`.
 - **`label`** is copied onto the returned handle as `workspace.label`. The provider does nothing else with it.
 - **`files`** are written into the workspace before the handle is returned, as text or bytes by relative path. A path that leaves the workspace fails with `Sandbox path escapes workspace root`, and the half-made workspace is removed.
-- **`fileModes`** maps seeded file paths to integer POSIX permissions from `0o000` to `0o777`. The local provider applies each mode with `chmod` after writing, independently of umask. Omit a path or the whole map to keep normal file-creation permissions; entries without a matching `files` key are ignored. Set a mode when restoring executable files or exact snapshot permissions. Invalid modes reject creation with `SandboxError` code `invalid_workspace`; write or permission failures also reject, and the provider attempts workspace cleanup. This describes the local provider; confirm support before relying on modes with another provider.
+- **`fileModes`** maps seeded file paths to integer POSIX permissions from `0o000` to `0o777`. The local and the container provider apply each mode with `chmod` after writing, independently of umask. Omit a path or the whole map to keep normal file-creation permissions; entries without a matching `files` key are ignored. Set a mode when restoring executable files or exact snapshot permissions. Invalid modes reject creation with the code `invalid_workspace` before anything is written; write or permission failures also reject, and the provider attempts workspace cleanup. Confirm support before relying on modes with another provider.
+- **`directoryModes`** makes folders, empty ones too, and gives each its POSIX permissions from `0o000` to `0o777`. The local and the container provider set them last, after every file is written, so a folder can be read-only. A folder that is not named gets normal permissions. A name that is also a file, or lies below one, rejects creation with `invalid_workspace`. On Windows the folders are made and the permissions are ignored.
+- **`modifiedTimes`** gives a seeded file, or a folder of `directoryModes`, the time of its last change in whole milliseconds since 1970. A name that is neither rejects creation with `invalid_workspace`.
+- **`links`** makes symbolic links, after everything else is written. A target is relative, or absolute below `/workspace`, which stands for the root of the workspace in every provider. A link that leaves the workspace, also through other links, rejects creation with `path_escape`; a name that is also a file or a folder, or has something below it, with `invalid_workspace`. The container provider also makes a link to the Python interpreter of the image, a plain path such as `/usr/bin/python3` in `/bin`, `/usr/bin`, `/usr/local/bin` or `/opt/<name>/bin`; it is only written, never opened on the host. The local provider leaves such a link out, and Windows makes no links.
 - **`ownershipScope`** names who owns the workspace, such as a tenant or a session. The local provider writes it, with a random recovery token, to an ownership record in `.omega-sandbox-ownership/` under the base, and records `"local"` when it is absent. A provider started after a restart adopts a saved handle only when the adopter names the same base and scope; otherwise `adoptWorkspace` throws a `SandboxError` with the code `workspace_recovery_refused`.
 - **Set `ownershipScope`** whenever workspaces of different owners share a base, so a handle saved for one owner cannot be adopted under another's name. It must be 1 to 256 characters, with no surrounding spaces or control characters.
 
@@ -2012,7 +2018,7 @@ Adoption also checks the handle's id, root, creation time and recovery token aga
 
 <details><summary>Source</summary>
 
-The spec (`packages/core/src/harness-os/sandbox/types.ts:17-30`) and the adoption options and capability (`packages/core/src/harness-os/sandbox/types.ts:51-74`). The local provider's `createWorkspace`, with the default scope and the cleanup on a failed file (`packages/core/src/harness-os/sandbox/local-provider.ts:145-193`), and `adoptWorkspace` (`packages/core/src/harness-os/sandbox/local-provider.ts:195-222`). The prefix rule (`packages/core/src/harness-os/sandbox/workspace.ts:203-210`) and the path check (`packages/core/src/harness-os/sandbox/workspace.ts:24-31`). The ownership record, its directory and the scope rule (`packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:11`, `packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:69-106`, `packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:473-481`); the checks at adoption (`packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:235-247`).
+The spec (`packages/core/src/harness-os/sandbox/types.ts:17-39`) and the adoption options and capability (`packages/core/src/harness-os/sandbox/types.ts:60-83`). The local provider's `createWorkspace`, with the default scope and the cleanup on a failed file (`packages/core/src/harness-os/sandbox/local-provider.ts:147-195`), and `adoptWorkspace` (`packages/core/src/harness-os/sandbox/local-provider.ts:197-222`). The prefix rule (`packages/core/src/harness-os/sandbox/workspace.ts:210-217`) and the path check (`packages/core/src/harness-os/sandbox/workspace.ts:24-31`). The ownership record, its directory and the scope rule (`packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:11`, `packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:69-106`, `packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:473-481`); the checks at adoption (`packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:235-247`).
 
 </details>
 
@@ -2096,7 +2102,7 @@ The test asserts each result: `hi demo-token -`, `piped in`, `input.txt`, ten `x
 
 <details><summary>Source</summary>
 
-The type (`packages/core/src/harness-os/sandbox/types.ts:159-189`) and the scrubbed environment (`packages/core/src/harness-os/sandbox/exec.ts:17-18`, `packages/core/src/harness-os/sandbox/exec.ts:294-315`).
+The type (`packages/core/src/harness-os/sandbox/types.ts:168-198`) and the scrubbed environment (`packages/core/src/harness-os/sandbox/exec.ts:19-20`, `packages/core/src/harness-os/sandbox/exec.ts:323-344`).
 
 </details>
 
@@ -2120,8 +2126,8 @@ The type (`packages/core/src/harness-os/sandbox/types.ts:159-189`) and the scrub
 | `maxOutputBytes` | `number` | No | `1000000` | Most bytes of stdout, and of stderr, kept per command. Output past it is dropped and the result is marked `truncated`. |
 | `cpus` | `string` | No | — | `--cpus` value (e.g. `"1"`, `"0.5"`). |
 | `pidsLimit` | `number` | No | — | `--pids-limit` value. |
-| `readOnlyRootfs` | `boolean` | No | `true` | Mount a read-only root fs with a `/tmp` tmpfs. Default `true`. |
-| `tmpfsSize` | `string` | No | `"64m"` | tmpfs size for `/tmp` when `readOnlyRootfs` is on. Default `"64m"`. |
+| `readOnlyRootfs` | `boolean` | No | `true` | Mount a read-only root fs with a `/tmp` tmpfs, and one at `/omega-build` for Go's build files. Default `true`. |
+| `tmpfsSize` | `string` | No | `"64m"` | tmpfs size for `/tmp` when `readOnlyRootfs` is on; `/omega-build` may hold four times as much. Default `"64m"`. |
 | `capDropAll` | `boolean` | No | `true` | Drop ALL Linux capabilities. Default `true`. |
 | `noNewPrivileges` | `boolean` | No | `true` | `--security-opt no-new-privileges`. Default `true`. |
 | `seccompProfile` | `string` | No | — | Explicit `--security-opt seccomp=<profile>` path or `"default"`. `"unconfined"` is always refused. |
@@ -2140,7 +2146,12 @@ The type (`packages/core/src/harness-os/sandbox/types.ts:159-189`) and the scrub
 - `image` is the image every workspace runs, `alpine:latest` by default.
 - `network` is `none` by default; `bridge` and `host` open the network.
 - `memory` (`512m`), `cpus` (`1`) and `pidsLimit` (256) cap the container. Swap is pinned to `memory`, so swap is off.
-- `readOnlyRootfs` (on) mounts the image read-only with a `/tmp` tmpfs of `tmpfsSize` (`64m`). `capDropAll` (on) drops every Linux capability, and `noNewPrivileges` (on) blocks privilege escalation. Turn one off only for an image that cannot run otherwise.
+- `readOnlyRootfs` (on) mounts the image read-only with a `/tmp` tmpfs of `tmpfsSize` (`64m`), and an `/omega-build` tmpfs four times that size. Docker lets no program start from `/tmp`, while `go test` and `go run` start what they have just built, so `GOTMPDIR` and `GOCACHE` point to `/omega-build`. It belongs to one container and is gone with it. For another tool that starts programs from its temporary folder, such as `cargo test` with doc tests, set `TMPDIR=/omega-build` for that command. `capDropAll` (on) drops every Linux capability, and `noNewPrivileges` (on) blocks privilege escalation. Turn one off only for an image that cannot run otherwise.
+  - What the image's `ENV`, or the command's `env` or `envPassthrough`, says about Go's files comes first. A `GOTMPDIR` or `GOCACHE` set there is kept. `GOCACHE` is also left alone when `XDG_CACHE_HOME` or `HOME` lies outside `/tmp`, such as in the workspace, and `GOTMPDIR` when `TMPDIR` does.
+  - The provider cannot see what is set in any other way, and its own variables win over it: a home folder that comes only from the image's `/etc/passwd`, an `export` inside the command, or a value stored with `go env -w`. Go's cache is then not kept for the next command, and a large project can run out of room. Set `HOME` and `TMPDIR`, or `GOCACHE` and `GOTMPDIR`, in `env` or in the image's `ENV` instead.
+  - For an image whose `HOME` or `TMPDIR` is on its read-only part, set `GOCACHE=/omega-build/go-cache` and `GOTMPDIR=/omega-build`.
+  - A web framework or other larger dependencies can fill the default 256 MB. When Go reports "no space left on device", or cannot find a package that is there, raise `tmpfsSize`, for example to `"512m"`. What these folders hold counts towards `memory`, so raise that too.
+  - The image is asked for its `ENV` once for each provider, and only an image that is already pulled can answer. The command that pulls it runs without the two variables, so its `go test` fails: pull the image first, for example on a new CI machine, or run the command again. After pulling another image under the same name, create a new provider.
 - `user` is the `uid:gid` to run as. Unset, Linux uses your own uid and gid so that cleanup can remove what the container wrote, macOS keeps the image's user, and `dedicated-uid` mode uses its proven uid. `null` keeps the image's user on every platform.
 - `baseDir` is where host workspaces are created, `~/.omega/container-sandboxes` by default, which Docker Desktop and Colima share with their VM; a base the VM cannot see leaves writes invisible to artifact collection.
 - `workspaceDeletion` is the authority for deleting workspaces: the private `portable` mode by default, or `dedicated-uid` with a root-owned marker file for multi-user Linux servers. [Workspace deletion](#workspace-deletion-workspacedeletion) covers both.
@@ -2150,7 +2161,7 @@ The type (`packages/core/src/harness-os/sandbox/types.ts:159-189`) and the scrub
 
 <details><summary>Source</summary>
 
-Inherited options and harness forwarding: `packages/core/src/harness-os/sdk/types.ts:163-167`; `packages/core/src/harness-os/sdk/internal.ts:127-146`. Optional callbacks and their validation: `packages/core/src/harness-os/sandbox-docker/types.ts:276-286`; `packages/core/src/harness-os/sandbox-docker/provider.ts:315-327`. Removal target contract: `packages/core/src/harness-os/sandbox-docker/types.ts:326-354`; proof and binding: `packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:2076-2115`. Cleanup retention: `packages/core/src/harness-os/sandbox-docker/provider.ts:1305-1335`. Checkpoint cuts and retained allocation effects: `packages/core/src/harness-os/sandbox-docker/types.ts:357-377`; `packages/core/src/harness-os/sandbox-docker/provider.ts:504-555`.
+Inherited options and harness forwarding: `packages/core/src/harness-os/sdk/types.ts:163-167`; `packages/core/src/harness-os/sdk/internal.ts:127-146`. Optional callbacks and their validation: `packages/core/src/harness-os/sandbox-docker/types.ts:276-286`; `packages/core/src/harness-os/sandbox-docker/provider.ts:315-327`. Removal target contract: `packages/core/src/harness-os/sandbox-docker/types.ts:326-354`; proof and binding: `packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:2088-2127`. Cleanup retention: `packages/core/src/harness-os/sandbox-docker/provider.ts:1306-1336`. Checkpoint cuts and retained allocation effects: `packages/core/src/harness-os/sandbox-docker/types.ts:357-377`; `packages/core/src/harness-os/sandbox-docker/provider.ts:504-556`.
 
 </details>
 
@@ -2171,8 +2182,8 @@ Inherited options and harness forwarding: `packages/core/src/harness-os/sdk/type
 | `memory` | `string` | No | — | `--memory` value (e.g. `"512m"`). Swap is pinned equal to it (swap disabled). |
 | `cpus` | `string` | No | — | `--cpus` value (e.g. `"1"`, `"0.5"`). |
 | `pidsLimit` | `number` | No | — | `--pids-limit` value. |
-| `readOnlyRootfs` | `boolean` | No | `true` | Mount a read-only root fs with a `/tmp` tmpfs. Default `true`. |
-| `tmpfsSize` | `string` | No | `"64m"` | tmpfs size for `/tmp` when `readOnlyRootfs` is on. Default `"64m"`. |
+| `readOnlyRootfs` | `boolean` | No | `true` | Mount a read-only root fs with a `/tmp` tmpfs, and one at `/omega-build` for Go's build files. Default `true`. |
+| `tmpfsSize` | `string` | No | `"64m"` | tmpfs size for `/tmp` when `readOnlyRootfs` is on; `/omega-build` may hold four times as much. Default `"64m"`. |
 | `capDropAll` | `boolean` | No | `true` | Drop ALL Linux capabilities. Default `true`. |
 | `noNewPrivileges` | `boolean` | No | `true` | `--security-opt no-new-privileges`. Default `true`. |
 | `seccompProfile` | `string` | No | — | Explicit `--security-opt seccomp=<profile>` path or `"default"`. `"unconfined"` is always refused. |
@@ -2193,7 +2204,7 @@ Inherited options and harness forwarding: `packages/core/src/harness-os/sdk/type
 
 <details><summary>Source</summary>
 
-Provider callback types: `packages/core/src/harness-os/sandbox-docker/types.ts:276-286`; defaults and non-function refusals: `packages/core/src/harness-os/sandbox-docker/provider.ts:315-327`. Creation failure retention: `packages/core/src/harness-os/sandbox-docker/provider.ts:504-555`; removal failure retention: `packages/core/src/harness-os/sandbox-docker/provider.ts:1305-1335`.
+Provider callback types: `packages/core/src/harness-os/sandbox-docker/types.ts:276-286`; defaults and non-function refusals: `packages/core/src/harness-os/sandbox-docker/provider.ts:315-327`. Creation failure retention: `packages/core/src/harness-os/sandbox-docker/provider.ts:504-556`; removal failure retention: `packages/core/src/harness-os/sandbox-docker/provider.ts:1306-1336`.
 
 </details>
 
@@ -2241,7 +2252,7 @@ The provider reads each field as the config holds it, itself or through its own 
 
 <details><summary>Source</summary>
 
-The provider config and its defaults (`packages/core/src/harness-os/sandbox-docker/types.ts:205-287`, `packages/core/src/harness-os/sandbox-docker/provider.ts:295-358`, `packages/core/src/harness-os/sandbox-docker/provider.ts:2540-2544`); the run flags (`packages/core/src/harness-os/sandbox-docker/run-args.ts:131-183`); the config read as the config holds it (`packages/core/src/harness-os/sandbox-docker/provider.ts:295-301`, `packages/core/src/harness-os/sandbox-docker/provider.ts:2621-2635`) and the builders' policy and parameters (`packages/core/src/harness-os/sandbox-docker/run-args.ts:293-348`); how `defineHarness` maps `runtime` (`packages/core/src/harness-os/sdk/internal.ts:127-146`).
+The provider config and its defaults (`packages/core/src/harness-os/sandbox-docker/types.ts:205-287`, `packages/core/src/harness-os/sandbox-docker/provider.ts:295-358`, `packages/core/src/harness-os/sandbox-docker/provider.ts:2541-2545`); the run flags (`packages/core/src/harness-os/sandbox-docker/run-args.ts:131-183`); the config read as the config holds it (`packages/core/src/harness-os/sandbox-docker/provider.ts:295-301`, `packages/core/src/harness-os/sandbox-docker/provider.ts:2622-2636`) and the builders' policy and parameters (`packages/core/src/harness-os/sandbox-docker/run-args.ts:293-348`); how `defineHarness` maps `runtime` (`packages/core/src/harness-os/sdk/internal.ts:127-146`).
 
 </details>
 
@@ -2335,7 +2346,7 @@ On Linux, the test asserts `Container workspace deletion requires a positive exp
 
 <details><summary>Source</summary>
 
-The two forms and the marker format (`packages/core/src/harness-os/sandbox-docker/types.ts:165-202`). The checks, in order: Windows, the uid, the portable base, Linux only, the configuration, the base, the marker's place, ancestors, ownership and contents (`packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:195-362`, `packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:455-472`). The provider checks them from `createWorkspace` before allocating a workspace (`packages/core/src/harness-os/sandbox-docker/provider.ts:453-460`), and re-proves them before each lifecycle change (`packages/core/src/harness-os/sandbox-docker/types.ts:166-172`, `packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:422-435`). The default container user in `dedicated-uid` mode (`packages/core/src/harness-os/sandbox-docker/provider.ts:2546-2563`).
+The two forms and the marker format (`packages/core/src/harness-os/sandbox-docker/types.ts:165-202`). The checks, in order: Windows, the uid, the portable base, Linux only, the configuration, the base, the marker's place, ancestors, ownership and contents (`packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:197-364`, `packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:457-474`). The provider checks them from `createWorkspace` before allocating a workspace (`packages/core/src/harness-os/sandbox-docker/provider.ts:453-460`), and re-proves them before each lifecycle change (`packages/core/src/harness-os/sandbox-docker/types.ts:166-172`, `packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:424-437`). The default container user in `dedicated-uid` mode (`packages/core/src/harness-os/sandbox-docker/provider.ts:2547-2564`).
 
 </details>
 
@@ -2427,9 +2438,9 @@ This example starts no container; the provider's real container tests run in the
 <!-- output-of: node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/components/sandbox/options/container-sandbox-exec-input/exec-overrides-no-key.ts -->
 ```text
 defaults:     daemon_unavailable
-  run --network none --memory 1g --memory-swap 1g --cpus 2 --pids-limit 128 --read-only --tmpfs /tmp:rw,size=64m --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 -w /workspace node:22-slim node --version
+  run --network none --memory 1g --memory-swap 1g --cpus 2 --pids-limit 128 --read-only --tmpfs /tmp:rw,size=64m --tmpfs /omega-build:rw,exec,nosuid,nodev,size=256m --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 -w /workspace node:22-slim node --version
 overrides:    daemon_unavailable
-  run --network bridge --memory 1g --memory-swap 1g --cpus 2 --pids-limit 128 --read-only --tmpfs /tmp:rw,size=64m --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 -i -w /workspace/app --env NODE_ENV=production --env NPM_TOKEN node:22-slim npm ci
+  run --network bridge --memory 1g --memory-swap 1g --cpus 2 --pids-limit 128 --read-only --tmpfs /tmp:rw,size=64m --tmpfs /omega-build:rw,exec,nosuid,nodev,size=256m --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 -i -w /workspace/app --env NODE_ENV=production --env NPM_TOKEN node:22-slim npm ci
 extraRunArgs: invalid_config, 2 run calls in all
 ```
 
@@ -2437,7 +2448,7 @@ The test also checks that the `NPM_TOKEN` value reached the CLI's environment on
 
 <details><summary>Source</summary>
 
-The two fields (`packages/core/src/harness-os/sandbox-docker/types.ts:150-163`); the refusal, the network precedence, the defaults and `-i` for `stdin` (`packages/core/src/harness-os/sandbox-docker/provider.ts:941-1002`); how `env` and `envPassthrough` reach the CLI (`packages/core/src/harness-os/sandbox-docker/run-args.ts:192-235`); the working directory (`packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:844-852`).
+The two fields (`packages/core/src/harness-os/sandbox-docker/types.ts:150-163`); the refusal, the network precedence, the defaults and `-i` for `stdin` (`packages/core/src/harness-os/sandbox-docker/provider.ts:942-1004`); how `env` and `envPassthrough` reach the CLI (`packages/core/src/harness-os/sandbox-docker/run-args.ts:192-235`); the working directory (`packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:850-858`).
 
 </details>
 
@@ -2571,7 +2582,7 @@ The local provider stops a service still running, with its process group (the pr
 
 <details><summary>Source</summary>
 
-The input types (`packages/core/src/harness-os/sandbox/service-types.ts:38-104`) and the defaults (`packages/core/src/harness-os/sandbox/service-support.ts:17-21`). The local provider's checks, environment, readiness and log buffer (`packages/core/src/harness-os/sandbox/service.ts:67-218`) and its service environment (`packages/core/src/harness-os/sandbox/service.ts:97`, `packages/core/src/harness-os/sandbox/service.ts:363-373`, `packages/core/src/harness-os/sandbox/local-provider.ts:651`, `packages/core/src/harness-os/sandbox/local-provider.ts:656`), its `stopService` status and `serviceLogs` (`packages/core/src/harness-os/sandbox/service.ts:220-259`, `packages/core/src/harness-os/sandbox/service.ts:352-357`). Readiness: any HTTP response counts, and a TCP connection must stay open (`packages/core/src/harness-os/sandbox/service-support.ts:63-187`). The container provider's network, loopback publishing and logs (`packages/core/src/harness-os/sandbox-docker/service.ts:1-16`, `packages/core/src/harness-os/sandbox-docker/service.ts:98-305`, `packages/core/src/harness-os/sandbox-docker/service.ts:328-359`), and its service environment (`packages/core/src/harness-os/sandbox-docker/service.ts:136`, `packages/core/src/harness-os/sandbox-docker/service.ts:707-717`, `packages/core/src/harness-os/sandbox-docker/run-args.ts:192-209`, `packages/core/src/sandbox-request.ts:228-255`).
+The input types (`packages/core/src/harness-os/sandbox/service-types.ts:38-104`) and the defaults (`packages/core/src/harness-os/sandbox/service-support.ts:17-21`). The local provider's checks, environment, readiness and log buffer (`packages/core/src/harness-os/sandbox/service.ts:67-218`) and its service environment (`packages/core/src/harness-os/sandbox/service.ts:97`, `packages/core/src/harness-os/sandbox/service.ts:363-373`, `packages/core/src/harness-os/sandbox/local-provider.ts:658`, `packages/core/src/harness-os/sandbox/local-provider.ts:663`), its `stopService` status and `serviceLogs` (`packages/core/src/harness-os/sandbox/service.ts:220-259`, `packages/core/src/harness-os/sandbox/service.ts:352-357`). Readiness: any HTTP response counts, and a TCP connection must stay open (`packages/core/src/harness-os/sandbox/service-support.ts:63-187`). The container provider's network, loopback publishing and logs (`packages/core/src/harness-os/sandbox-docker/service.ts:1-16`, `packages/core/src/harness-os/sandbox-docker/service.ts:98-305`, `packages/core/src/harness-os/sandbox-docker/service.ts:328-359`), and its service environment (`packages/core/src/harness-os/sandbox-docker/service.ts:136`, `packages/core/src/harness-os/sandbox-docker/service.ts:707-717`, `packages/core/src/harness-os/sandbox-docker/run-args.ts:192-209`, `packages/core/src/sandbox-request.ts:228-255`).
 
 </details>
 
@@ -2659,7 +2670,7 @@ overrides: service_start_failed
 
 <details><summary>Source</summary>
 
-The input and its defaults (`packages/core/src/harness-os/sandbox-docker/provider.ts:155-179`, `packages/core/src/harness-os/sandbox-docker/types.ts:72-84`); the checks and the launch (`packages/core/src/harness-os/sandbox-docker/provider.ts:1564-1713`); the container's flags (`packages/core/src/harness-os/sandbox-docker/service-args.ts:163-226`).
+The input and its defaults (`packages/core/src/harness-os/sandbox-docker/provider.ts:155-179`, `packages/core/src/harness-os/sandbox-docker/types.ts:72-84`); the checks and the launch (`packages/core/src/harness-os/sandbox-docker/provider.ts:1565-1714`); the container's flags (`packages/core/src/harness-os/sandbox-docker/service-args.ts:163-226`).
 
 </details>
 
@@ -2672,16 +2683,18 @@ Two more calls take options on either provider. `provider.collectArtifacts(works
 | Name | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `maxFiles` | `number` | No | — | Max number of files to collect (bounds a wildcard walk). Default 1000. |
-| `rejectSymlinks` | `boolean` | No | — | Ask the local wildcard collector to reject symbolic links instead of omitting them. Used for file-only snapshots; default false preserves ordinary artifact harvesting. |
+| `rejectSymlinks` | `boolean` | No | — | Ask the local wildcard collector to reject symbolic links instead of omitting them. Used for file-only snapshots; default false preserves ordinary artifact harvesting. With `onWorkspaceTree`, links are told there instead, except on Windows. |
+| `onWorkspaceTree` | `(tree: SandboxWorkspaceTree) => void` | No | — | Asks a wildcard collection for what the files alone do not say. A provider that can tell calls it once, with the whole workspace, before `collectArtifacts` resolves; the local and the container provider do. |
 | `label` | `string` | No | — | A label stamped on every collected artifact as `metadata.sourceLabel`, so the artifacts of one command can be found later. `runGovernedCommand` passes its `label`. Providers that ignore it still work; the built-in local, container and machine providers record it. |
 
 <!-- /fields -->
 
-- **`rejectSymlinks`** defaults to `false`: the local wildcard collector omits symbolic links. Set it to `true` for a file-only snapshot that should fail rather than silently omit links. Encountering a link during the bounded wildcard walk throws `SandboxError` code `invalid_workspace`, even if that link would not match the pattern. This is not a complete-tree audit: `maxFiles` bounds the walk, and literal-path collection does not use this switch. The container collector does not forward it.
+- **`rejectSymlinks`** defaults to `false`: the local wildcard collector omits symbolic links. Set it to `true` for a file-only snapshot that should fail rather than silently omit links. Encountering a link during the bounded wildcard walk throws `SandboxError` code `invalid_workspace`, even if that link would not match the pattern. This is not a complete-tree audit: `maxFiles` bounds the walk, and literal-path collection does not use this switch. The container collector does not forward it. With `onWorkspaceTree`, links are told there and do not end the collection, except on Windows.
+- **`onWorkspaceTree`** is called once, with the whole workspace and not only with what the patterns match, before the call resolves: `directoryModes`, `modifiedTimes` and `links` hold the folders, the times of files and folders, and the links that stay inside the workspace, in the form `createWorkspace` takes them. `leftOut` names what is not in them: links that leave the workspace, with their target, and files and folders that cannot be read. The local and the container provider call it, except for an attached project. The metadata of each file they collect holds its permissions as `mode`.
 
 <details><summary>Source</summary>
 
-Option contract: `packages/core/src/harness-os/sandbox/types.ts:321-329`; local forwarding before artifact storage: `packages/core/src/harness-os/sandbox/local-provider.ts:614-629`. Wildcard versus literal matching and link refusal: `packages/core/src/harness-os/sandbox/workspace.ts:64-106`; `packages/core/src/harness-os/sandbox/workspace.ts:122-151`. Container collection: `packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:861-884`.
+Option contract: `packages/core/src/harness-os/sandbox/types.ts:349-358`; local forwarding before artifact storage: `packages/core/src/harness-os/sandbox/local-provider.ts:614-629`. Wildcard versus literal matching and link refusal: `packages/core/src/harness-os/sandbox/workspace.ts:64-108`; `packages/core/src/harness-os/sandbox/workspace.ts:124-161`. Container collection: `packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:867-894`.
 
 </details>
 
@@ -2741,7 +2754,7 @@ Neither call starts a container: both work on the host copy of the workspace.
 
 <details><summary>Source</summary>
 
-The options (`packages/core/src/harness-os/sandbox/types.ts:191-195`, `packages/core/src/harness-os/sandbox/types.ts:321-336`); the bounded walk (`packages/core/src/harness-os/sandbox/workspace.ts:14`, `packages/core/src/harness-os/sandbox/workspace.ts:64-106`) and the container provider's collection (`packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:861-884`); the hosted providers' walk (`packages/sandbox-hosted-provider/src/provider.ts:247-258`); staging, which checks the signal before and after the copy (`packages/core/src/harness-os/sandbox-docker/provider.ts:750-778`, `packages/core/src/harness-os/sandbox-docker/provider.ts:2574-2580`) and needs Linux (`packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:553-559`).
+The options (`packages/core/src/harness-os/sandbox/types.ts:200-204`, `packages/core/src/harness-os/sandbox/types.ts:349-370`); the bounded walk (`packages/core/src/harness-os/sandbox/workspace.ts:14`, `packages/core/src/harness-os/sandbox/workspace.ts:64-108`) and the container provider's collection (`packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:867-894`); the hosted providers' walk (`packages/sandbox-hosted-provider/src/provider.ts:247-258`); staging, which checks the signal before and after the copy (`packages/core/src/harness-os/sandbox-docker/provider.ts:751-779`, `packages/core/src/harness-os/sandbox-docker/provider.ts:2575-2581`) and needs Linux (`packages/core/src/harness-os/sandbox-docker/workspace-fs.ts:557-563`).
 
 </details>
 
@@ -2795,7 +2808,7 @@ Without `inheritEnv`, `LocalSandbox` adds the minimal host variables `PATH`, `HO
 
 For `createLocalSandboxProvider` it is the `envPassthrough` names and the minimal host variables `PATH`, `HOME`, `TMPDIR`, `TMP`, `TEMP`, `LANG`, `SystemRoot` and `WINDIR`.
 
-For `ContainerSandboxProvider` and the machine provider, the command in the container gets the caller's own `env` entries and the `envPassthrough` names the host sets, passed as `--env`, plus the image's own environment.
+For `ContainerSandboxProvider` and the machine provider, the command in the container gets the caller's own `env` entries and the `envPassthrough` names the host sets, passed as `--env`, plus the image's own environment. `ContainerSandboxProvider` adds `GOTMPDIR` and `GOCACHE` for [Go's build folder](#containersandboxoptions) when neither the image's `ENV` nor the command's variables set them or send Go's files out of `/tmp`.
 
 The CLI's minimal variables enter only its own environment, not the container. The container CLI (`buildCliEnv`) uses `PATH`, `HOME`, `TMPDIR` and the Docker CLI's `DOCKER_HOST`, `DOCKER_CONFIG`, `DOCKER_CONTEXT`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` and `DOCKER_API_VERSION` (`MINIMAL_CLI_ENV_KEYS`). The machine CLI uses the list above (`MINIMAL_ENV_KEYS`).
 
@@ -2851,7 +2864,7 @@ The container provider's config, `startBrowserSession`'s input, the `workspaceDe
 
 <details><summary>Source</summary>
 
-The request and host-variable reads (`packages/core/src/sandbox-request.ts:1-21`), the exec input copy (`packages/core/src/harness-os/sandbox/exec.ts:321-338`), the machine provider's options and exec input (`packages/core/src/harness-os/machine/machine-exec-provider.ts:156-183`, `packages/core/src/harness-os/machine/machine-exec-provider.ts:264`) and its environment projection (`packages/core/src/harness-os/machine/machine-exec-command.ts:120-137`), `createSandbox`'s `mode` and `docker` policy (`packages/core/src/sandbox.ts:6759-6780`), `LocalSandbox`'s temp-directory options (`packages/core/src/sandbox.ts:742-744`), the isolated-verification capability check (`packages/core/src/harness-os/sandbox/types.ts:247-257`), the approval's stored command (`packages/core/src/worker-command-approval.ts:950-951`), `DockerSandbox`'s mount and image (`packages/core/src/sandbox.ts:2517-2523`), the command approval's input (`packages/core/src/worker-command-approval.ts:950-973`), the managed sandbox's capability flags (`packages/core/src/harness-os/managed/agent-loop/sandbox-adapter.ts:140-145`), and the `remote` sandbox's reads (`packages/core/src/sandbox-remote.ts:106-115`, `packages/core/src/sandbox-remote.ts:178-179`). The truncated approval's length and digest (`packages/core/src/worker-command-approval.ts:956`), the approver's context (`packages/core/src/worker-command-approval.ts:981-998`), and the whole line it is handed for a line's approval (`packages/core/src/sandbox.ts:2021`) and for a program's (`packages/core/src/sandbox.ts:1491`, `packages/core/src/sandbox.ts:6895-6899`). The hosted provider's request copies and host variables (`packages/sandbox-hosted-provider/src/own-request.ts:1-22`), its exec input and environment (`packages/sandbox-hosted-provider/src/provider.ts:148-161`), the Daytona and E2B options (`packages/sandbox-hosted-provider/src/daytona.ts:95-97`, `packages/sandbox-hosted-provider/src/e2b.ts:72-74`), the builders' copies of the provider and sandbox options (`packages/sandbox-hosted-provider/src/provider.ts:399`, `packages/sandbox-hosted-provider/src/daytona.ts:242`, `packages/sandbox-hosted-provider/src/e2b.ts:198`, `packages/sandbox-hosted-provider/src/sandbox.ts:131`, `packages/sandbox-hosted-provider/src/sandbox.ts:144`), and the container CLI's minimal variables (`packages/core/src/harness-os/sandbox-docker/run-args.ts:20-30`). The strict environment read (`packages/core/src/sandbox-request.ts:136-255`), the service starts' use of it (`packages/core/src/harness-os/sandbox-docker/service.ts:136`, `packages/core/src/harness-os/sandbox/local-provider.ts:651`, `packages/core/src/harness-os/sandbox/service.ts:97`) and `projectEnvArgs`' (`packages/core/src/harness-os/sandbox-docker/run-args.ts:192-209`); the verification attempt's options copy and its exec input's `signal` (`packages/core/src/harness-os/sandbox-docker/provider.ts:789`, `packages/core/src/harness-os/sandbox-docker/provider.ts:798`, `packages/core/src/harness-os/sandbox-docker/provider.ts:2604-2611`).
+The request and host-variable reads (`packages/core/src/sandbox-request.ts:1-21`), the exec input copy (`packages/core/src/harness-os/sandbox/exec.ts:350-367`), the machine provider's options and exec input (`packages/core/src/harness-os/machine/machine-exec-provider.ts:156-183`, `packages/core/src/harness-os/machine/machine-exec-provider.ts:264`) and its environment projection (`packages/core/src/harness-os/machine/machine-exec-command.ts:120-137`), `createSandbox`'s `mode` and `docker` policy (`packages/core/src/sandbox.ts:6759-6780`), `LocalSandbox`'s temp-directory options (`packages/core/src/sandbox.ts:742-744`), the isolated-verification capability check (`packages/core/src/harness-os/sandbox/types.ts:256-266`), the approval's stored command (`packages/core/src/worker-command-approval.ts:964-965`), `DockerSandbox`'s mount and image (`packages/core/src/sandbox.ts:2517-2523`), the command approval's input (`packages/core/src/worker-command-approval.ts:964-987`), the managed sandbox's capability flags (`packages/core/src/harness-os/managed/agent-loop/sandbox-adapter.ts:140-145`), and the `remote` sandbox's reads (`packages/core/src/sandbox-remote.ts:106-115`, `packages/core/src/sandbox-remote.ts:178-179`). The truncated approval's length and digest (`packages/core/src/worker-command-approval.ts:970`), the approver's context (`packages/core/src/worker-command-approval.ts:995-1012`), and the whole line it is handed for a line's approval (`packages/core/src/sandbox.ts:2021`) and for a program's (`packages/core/src/sandbox.ts:1491`, `packages/core/src/sandbox.ts:6895-6899`). The hosted provider's request copies and host variables (`packages/sandbox-hosted-provider/src/own-request.ts:1-22`), its exec input and environment (`packages/sandbox-hosted-provider/src/provider.ts:148-161`), the Daytona and E2B options (`packages/sandbox-hosted-provider/src/daytona.ts:95-97`, `packages/sandbox-hosted-provider/src/e2b.ts:72-74`), the builders' copies of the provider and sandbox options (`packages/sandbox-hosted-provider/src/provider.ts:399`, `packages/sandbox-hosted-provider/src/daytona.ts:242`, `packages/sandbox-hosted-provider/src/e2b.ts:198`, `packages/sandbox-hosted-provider/src/sandbox.ts:131`, `packages/sandbox-hosted-provider/src/sandbox.ts:144`), and the container CLI's minimal variables (`packages/core/src/harness-os/sandbox-docker/run-args.ts:20-30`). The strict environment read (`packages/core/src/sandbox-request.ts:136-255`), the service starts' use of it (`packages/core/src/harness-os/sandbox-docker/service.ts:136`, `packages/core/src/harness-os/sandbox/local-provider.ts:658`, `packages/core/src/harness-os/sandbox/service.ts:97`) and `projectEnvArgs`' (`packages/core/src/harness-os/sandbox-docker/run-args.ts:192-209`); the verification attempt's options copy and its exec input's `signal` (`packages/core/src/harness-os/sandbox-docker/provider.ts:790`, `packages/core/src/harness-os/sandbox-docker/provider.ts:799`, `packages/core/src/harness-os/sandbox-docker/provider.ts:2605-2612`).
 
 </details>
 

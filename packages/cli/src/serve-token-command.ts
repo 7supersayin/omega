@@ -5,10 +5,12 @@
 
 import { statSync } from "node:fs";
 import path from "node:path";
-import { resolveServeToken, ServeTokenError } from "@omega/agent-server";
+import { resolveServeToken, ServeTokenError, type ServeToken } from "@omega/agent-server";
 import { environmentSecretValues } from "./connect/known-secret-values.js";
 import { readStoredSecretValues } from "./connect/stored-secret-values.js";
 import { outputSpellingsOf } from "./environment-variable-name.js";
+import { ownField } from "./own-fields.js";
+import { quotedToCopy } from "./copy-line.js";
 
 /** Where `omega serve token` keeps the bearer token, relative to the current directory, unless --file names another. */
 export const DEFAULT_SERVE_TOKEN_FILE = path.join(".omega", "serve", "token");
@@ -107,6 +109,21 @@ function maskedLineReason(line: string, env: NodeJS.ProcessEnv): string | undefi
   return undefined;
 }
 
+/**
+ * What to say about a reused token file that group or others can open. Undefined when only its owner can, and when the
+ * file holds no bearer token: a digest is no secret. resolveServeToken leaves the mode as it is.
+ */
+export function sharedTokenFileWarning(token: ServeToken): string | undefined {
+  // Windows has no such mode bits.
+  if (process.platform === "win32" || token.source !== "file") return undefined;
+  const file = ownField(token, "file");
+  if (file === undefined || ownField(token, "token") === undefined) return undefined;
+  const mode = (statSync(file, { throwIfNoEntry: false })?.mode ?? 0) & 0o777;
+  if ((mode & 0o077) === 0) return undefined;
+  const word = quotedToCopy(file) ?? "FILE"; // The sentence names the file already.
+  return `warning: token file ${file} is mode ${mode.toString(8).padStart(4, "0")}; run chmod 600 ${word}`;
+}
+
 /** Prints the token file's digest (0), or why it could not (1, on standard error); the token itself is not printed. */
 export function serveTokenCommand(args: readonly string[], io: ServeTokenIo = DEFAULT_IO, cwd = process.cwd()): number {
   if (args.includes("--help") || args.includes("-h")) {
@@ -128,13 +145,8 @@ export function serveTokenCommand(args: readonly string[], io: ServeTokenIo = DE
     // cannot use.
     const masked = maskedLineReason(line, process.env);
     if (masked !== undefined) throw new Error(masked);
-    // resolveServeToken leaves a reused file's mode as it is; say when group or others can read the bearer token.
-    if (resolved.source === "file" && resolved.file !== undefined && process.platform !== "win32") {
-      const mode = statSync(resolved.file).mode & 0o777;
-      if ((mode & 0o077) !== 0) {
-        io.printError(`omega serve token: warning: token file ${resolved.file} is mode ${mode.toString(8).padStart(4, "0")}; run chmod 600 ${resolved.file}`);
-      }
-    }
+    const warning = sharedTokenFileWarning(resolved);
+    if (warning !== undefined) io.printError(`omega serve token: ${warning}`);
     io.print(line);
     return 0;
   } catch (error) {

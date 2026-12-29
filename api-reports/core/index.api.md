@@ -11034,7 +11034,7 @@ export function approvalWriteTargets(request: ToolApprovalRequest): readonly str
 export const approximateTokenizer: Readonly<TokenTokenizer<string>>;
 
 // @public (undocumented)
-export interface AppSpec {
+export interface AppSpec extends DeliverableFacts {
     // (undocumented)
     readonly entity: AppEntity;
     // (undocumented)
@@ -12578,7 +12578,7 @@ export interface AudioPort {
 }
 
 // @public (undocumented)
-interface AudioSpec {
+interface AudioSpec extends DeliverableFacts {
     // (undocumented)
     readonly brief: string;
     readonly clip?: {
@@ -17658,6 +17658,7 @@ export function collapseTerminalProgressAndRepeats(text: string, options?: Salie
 export interface CollectArtifactsOptions {
     readonly label?: string;
     readonly maxFiles?: number;
+    readonly onWorkspaceTree?: (tree: SandboxWorkspaceTree) => void;
     readonly rejectSymlinks?: boolean;
 }
 
@@ -18055,7 +18056,13 @@ export interface CommitSnapshotManifestInput {
     // (undocumented)
     readonly createdAt: string;
     // (undocumented)
+    readonly directories?: readonly SnapshotDirectory[];
+    // (undocumented)
     readonly entries: readonly SnapshotEntry[];
+    // (undocumented)
+    readonly leftOut?: readonly SandboxWorkspaceLeftOut[];
+    // (undocumented)
+    readonly links?: readonly SnapshotLink[];
     // (undocumented)
     readonly sandboxId: string;
     // (undocumented)
@@ -27659,7 +27666,7 @@ export type DeckErrorCode = "generation_failed" | "invalid_spec" | "invalid_deck
 export type DeckGeminiPort = GeminiPort;
 
 // @public
-export interface DeckGenerationInput {
+export interface DeckGenerationInput extends DeliverableFactsInput {
     readonly audience?: string;
     readonly mode?: DeckThemeMode;
     readonly preset?: DeckPalettePreset;
@@ -27734,7 +27741,7 @@ export interface DeckSlide {
 export type DeckSlideLayout = "title" | "section" | "statement" | "bullets" | "two-column" | "metrics" | "roadmap" | "closing";
 
 // @public
-export interface DeckSpec {
+export interface DeckSpec extends DeliverableFacts {
     // (undocumented)
     readonly metadata?: DeckSpecMetadata;
     // (undocumented)
@@ -28911,7 +28918,6 @@ export interface DeliverableContractLike {
 export interface DeliverableCreateRequest {
     // (undocumented)
     readonly kind: DeliverableKind;
-    // (undocumented)
     readonly options?: Record<string, unknown>;
     readonly parentId?: string;
     readonly prompt?: string;
@@ -28990,6 +28996,19 @@ export interface DeliverableExport {
     readonly filename: string;
     // (undocumented)
     readonly mime: string;
+}
+
+// @public
+export interface DeliverableFacts {
+    readonly example?: boolean;
+    readonly leftOut?: readonly string[];
+    readonly missing?: readonly string[];
+}
+
+// @public
+export interface DeliverableFactsInput {
+    readonly example?: boolean;
+    readonly source?: string;
 }
 
 // @public
@@ -29095,6 +29114,9 @@ export interface DeliverableMeta {
     readonly sourcePrompt: string;
     readonly taskId?: string;
 }
+
+// @public
+export function deliverableNotes(spec: unknown): string[];
 
 // @public
 export interface DeliverableRegisterOptions {
@@ -29443,7 +29465,7 @@ interface DesignImage {
 }
 
 // @public (undocumented)
-interface DesignSpec {
+interface DesignSpec extends DeliverableFacts {
     readonly assetPrompts: readonly {
         readonly prompt: string;
         readonly caption?: string;
@@ -30491,7 +30513,7 @@ interface DocQuoteBlock {
 }
 
 // @public
-interface DocSpec {
+interface DocSpec extends DeliverableFacts {
     // (undocumented)
     readonly blocks: readonly DocBlock[];
     // (undocumented)
@@ -40557,7 +40579,7 @@ export interface ImageProvider {
 }
 
 // @public (undocumented)
-interface ImageSpec {
+interface ImageSpec extends DeliverableFacts {
     readonly alt: string;
     // (undocumented)
     readonly aspectRatio?: string;
@@ -49978,6 +50000,13 @@ export interface MemberSpec {
 }
 
 // @public
+export class MemberWriteRefusedError extends Error {
+    constructor();
+    // (undocumented)
+    readonly code = "mutation_requires_root";
+}
+
+// @public
 export const MEMORY_ALLOWED_ORACLE_KINDS: readonly GroundTruthOracleKind[];
 
 // @public
@@ -52514,6 +52543,11 @@ export interface ModelResponseFormat {
 
 // @public
 export function modelResponseRejectedToolCall(response: ModelResponse): boolean;
+
+// @public
+export function modelResponseServiceTier(response: {
+    readonly raw?: unknown;
+}): string | undefined;
 
 // @public
 export function modelRetryDelayMs(attempt: number, baseDelayMs: number, maxDelayMs: number): number;
@@ -67129,6 +67163,12 @@ export interface OmegaRuntimeRunOptions {
 }
 
 // @public (undocumented)
+export interface OmegaRuntimeRunOptions {
+    readonly saveTurnNotes?: () => boolean;
+    readonly typedInput?: string;
+}
+
+// @public (undocumented)
 export type OmegaRunValue = RunInput["input"] | RunInput;
 
 // @public (undocumented)
@@ -71415,6 +71455,12 @@ export class OnTaskFocusGuard {
 export const OPENAI_API_MODE_ENV = "OMEGA_OPENAI_API_MODE";
 
 // @public
+export const OPENAI_DEFAULT_MODELS: Readonly<{
+    standard: string;
+    small: string;
+}>;
+
+// @public
 export const OPENAI_EMBEDDING_DEFAULT_BASE_URL: "https://api.openai.com/v1";
 
 // @public
@@ -75305,6 +75351,9 @@ export function previousPolicyVersion<T extends VersionedPolicyRecordLike>(exist
     readonly policyId: string;
     readonly sameScope?: (candidate: T) => boolean;
 }): T | undefined;
+
+// @public
+export function previousSmallOpenAiModel(now?: Date): string | undefined;
 
 // @public
 export interface PreWriteVerifyOptions {
@@ -81932,7 +81981,7 @@ interface ResearchSource {
 }
 
 // @public
-interface ResearchSpec {
+interface ResearchSpec extends DeliverableFacts {
     // (undocumented)
     readonly metadata?: ResearchSpecMetadata;
     readonly question: string;
@@ -82771,6 +82820,9 @@ export interface RestoreSnapshotIdentity {
     // (undocumented)
     readonly tenantId: string;
 }
+
+// @public
+export function restoreSnapshotWorkspace(artifacts: ArtifactFS, snapshotRef: ArtifactRef, expected?: RestoreSnapshotIdentity): Promise<SnapshotWorkspaceContents>;
 
 // @public
 export function resumeNamedTeam(approvalId: string, decision: ToolApprovalDecision): Promise<NamedTeamRunResult>;
@@ -84391,6 +84443,7 @@ export interface RunInjectionFinding {
     readonly classes: readonly string[];
     readonly complete: boolean;
     readonly detectors: readonly string[];
+    readonly paths?: readonly string[];
     readonly source: string;
 }
 
@@ -84400,6 +84453,7 @@ export interface RunInjectionTaint {
     readonly complete: boolean;
     readonly detectors: readonly string[];
     readonly findings: number;
+    readonly paths?: readonly string[];
     readonly sources: readonly string[];
 }
 
@@ -84411,6 +84465,7 @@ export interface RunInjectionTaintRecord {
     readonly classes: readonly string[];
     readonly complete: boolean;
     readonly findings: number;
+    readonly paths?: readonly string[];
     readonly protocol: "omega-run-injection-taint/v1";
     readonly sources: readonly string[];
 }
@@ -87177,6 +87232,13 @@ export interface SandboxWorkspaceFreezer {
 }
 
 // @public
+export interface SandboxWorkspaceLeftOut {
+    // (undocumented)
+    readonly path: string;
+    readonly target?: string;
+}
+
+// @public
 export interface SandboxWorkspacePauser {
     // (undocumented)
     pause(workspace: SandboxWorkspace): Promise<void>;
@@ -87189,11 +87251,22 @@ export interface SandboxWorkspacePauser {
 // @public
 export interface SandboxWorkspaceSpec {
     readonly baseDir?: string;
+    readonly directoryModes?: Readonly<Record<string, number>>;
     readonly fileModes?: Readonly<Record<string, number>>;
     readonly files?: Readonly<Record<string, string | Uint8Array>>;
     readonly label?: string;
+    readonly links?: Readonly<Record<string, string>>;
+    readonly modifiedTimes?: Readonly<Record<string, number>>;
     readonly ownershipScope?: string;
     readonly prefix?: string;
+}
+
+// @public
+export interface SandboxWorkspaceTree {
+    readonly directoryModes: Readonly<Record<string, number>>;
+    readonly leftOut?: readonly SandboxWorkspaceLeftOut[];
+    readonly links?: Readonly<Record<string, string>>;
+    readonly modifiedTimes?: Readonly<Record<string, number>>;
 }
 
 // @public
@@ -89389,7 +89462,7 @@ type SheetColumnType = "text" | "number" | "currency" | "percent" | "date" | "fo
 export const sheetGenerator: DeliverableGenerator<SheetSpec>;
 
 // @public
-interface SheetSpec {
+interface SheetSpec extends DeliverableFacts {
     // (undocumented)
     readonly metadata?: SheetSpecMetadata;
     // (undocumented)
@@ -90320,7 +90393,7 @@ type SitePalettePreset = "aurora" | "sunset" | "forest" | "mono" | "grape" | "sl
 type SiteSection = SiteHeroSection | SiteFeaturesSection | SiteCtaSection | SiteGallerySection | SiteTextSection | SiteFooterSection;
 
 // @public
-interface SiteSpec {
+interface SiteSpec extends DeliverableFacts {
     // (undocumented)
     readonly metadata?: SiteSpecMetadata;
     readonly name: string;
@@ -90834,8 +90907,17 @@ export interface SmartsheetToolsOptions {
 export const SNAPSHOT_MAX_FILES = 100000;
 
 // @public
+export interface SnapshotDirectory {
+    readonly mode: number;
+    readonly mtimeMs?: number;
+    // (undocumented)
+    readonly path: string;
+}
+
+// @public
 export interface SnapshotEntry {
     readonly mode?: number;
+    readonly mtimeMs?: number;
     // (undocumented)
     readonly path: string;
     // (undocumented)
@@ -90843,11 +90925,21 @@ export interface SnapshotEntry {
 }
 
 // @public
+export interface SnapshotLink {
+    // (undocumented)
+    readonly path: string;
+    readonly target: string;
+}
+
+// @public
 export interface SnapshotManifest {
     // (undocumented)
     readonly createdAt: string;
+    readonly directories?: readonly SnapshotDirectory[];
     // (undocumented)
     readonly entries: readonly SnapshotEntry[];
+    readonly leftOut?: readonly SandboxWorkspaceLeftOut[];
+    readonly links?: readonly SnapshotLink[];
     // (undocumented)
     readonly protocol: typeof OMEGA_MANAGED_SANDBOX_SNAPSHOT_PROTOCOL;
     // (undocumented)
@@ -90865,6 +90957,12 @@ export function snapshotProtectedPaths(run: ShellCommandPort, paths: readonly st
 
 // @public
 export function snapshotSocietyWorkDirectory(root: string, options: ResolvedSocietyMemberWorkDirectoryOptions): Promise<SocietyWorkDirectorySnapshot>;
+
+// @public
+export interface SnapshotWorkspaceContents extends Pick<SandboxWorkspaceSpec, "fileModes" | "directoryModes" | "modifiedTimes" | "links"> {
+    // (undocumented)
+    readonly files: Record<string, Uint8Array>;
+}
 
 // @public
 export function snapshotWorkspaceFingerprints(workspaceRoot: string, options?: {
@@ -91023,6 +91121,7 @@ export interface SocietyAnswerQualification {
     readonly protocol: typeof OMEGA_SOCIETY_ANSWER_QUALIFICATION_PROTOCOL;
     // (undocumented)
     readonly totalCriteria: number;
+    readonly uncheckedCriteria?: number;
     readonly unverifiedCriteria: number;
     readonly verifiedCriteria: number;
 }
@@ -91554,6 +91653,7 @@ interface SocietyCriterionReceiptFields {
     readonly assignee: string;
     // (undocumented)
     readonly attempt: number;
+    readonly checked?: false;
     // (undocumented)
     readonly evidence: readonly SocietyCriterionToolEvidence[];
     // (undocumented)
@@ -91585,6 +91685,7 @@ export interface SocietyCriterionVerificationReceipt {
     readonly assignee: string;
     // (undocumented)
     readonly attempt: number;
+    readonly checked?: false;
     // (undocumented)
     readonly criterionSha256: string;
     // (undocumented)
@@ -92379,6 +92480,7 @@ export type SocietyMemberEvent = {
     readonly subtaskId: string;
     readonly ok: boolean;
     readonly summary: string;
+    readonly checked?: false;
     readonly spend?: SocietySpend;
 };
 
@@ -93747,6 +93849,7 @@ type SocietyWorker = NonNullable<SocietyRuntimeOptions["workerExecutor"]>;
 
 // @public
 export interface SocietyWorkerCriterionDecision {
+    readonly checked?: boolean;
     readonly evidence: readonly SocietyCriterionToolEvidence[];
     readonly reason: string;
     readonly satisfied: boolean;
@@ -99852,6 +99955,9 @@ interface ToolDefinition_2<I = unknown, O = unknown> {
 export function toolDidNotRun(result: ToolResult): boolean;
 
 // @public
+export type ToolEffectDisposition = "confirmed_no_effect" | "effect_started" | "unknown";
+
+// @public
 export interface ToolEmulationRequest {
     // (undocumented)
     readonly input: JsonObject;
@@ -100434,6 +100540,8 @@ export interface ToolResult {
     readonly artifacts?: Artifact[];
     // (undocumented)
     readonly content: JsonValue;
+    // (undocumented)
+    readonly effect?: ToolEffectDisposition;
     // (undocumented)
     readonly error?: string;
     // (undocumented)
@@ -102913,6 +103021,7 @@ export interface UntrustedContentEnvelope {
     readonly flagOnly: readonly string[];
     readonly neutralised: number;
     readonly note: typeof UNTRUSTED_TOOL_RESULT_NOTE;
+    readonly paths?: readonly string[];
     readonly screen: typeof UNTRUSTED_TOOL_RESULT_SCREEN_VERSION;
     readonly source: UntrustedResultSource;
     readonly taint: boolean;
@@ -104139,7 +104248,7 @@ interface VideoShot {
 }
 
 // @public (undocumented)
-interface VideoSpec {
+interface VideoSpec extends DeliverableFacts {
     // (undocumented)
     readonly brief: string;
     readonly clip?: {
@@ -104284,7 +104393,7 @@ interface VizSeries {
 }
 
 // @public
-interface VizSpec {
+interface VizSpec extends DeliverableFacts {
     // (undocumented)
     readonly charts: readonly VizChart[];
     // (undocumented)

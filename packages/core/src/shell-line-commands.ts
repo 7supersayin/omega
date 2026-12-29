@@ -33,6 +33,8 @@ export type ShellEvent =
       readonly reached: boolean;
       /** It is joined to the command before it by `&&` or `|`, so it runs only when that one ran. */
       readonly joined: boolean;
+      /** It runs in the shell of the part around it ({@link ShellStep} `enter`) whenever that shell comes to it: not after `&&` or `||`, in a pipeline or a `coproc`. */
+      readonly sure: boolean;
       /** Inside a loop: its assignments can reach a read that comes earlier in the text. */
       readonly inLoop: boolean;
       /** `NAME=(…)`: an array assignment, whose elements the guard does not track. */
@@ -57,9 +59,15 @@ export type ShellEvent =
  * - `done`: the end of a `for` or `select` over `name`. `certain`: the loop itself certainly ran, if its list has a word.
  * - `mark` and `join`: bash leaves the rest of an input line after an error in an expansion. What stands between the two
  *   ran, or it did not.
+ * - `enter` and `leave`: the start and the end of a loop, a function, a subshell, a `{ … }` or an `if` or `case`. `name`: of a function.
+ *   `sure`: see the command's. `branch`: the condition of an `if` was read, or another branch starts.
  */
+export type ShellScope = "loop" | "function" | "subshell" | "group" | "choice";
 export type ShellStep =
   | ShellEvent
+  | { readonly kind: "enter"; readonly scope: ShellScope; sure: boolean; readonly name?: string }
+  | { readonly kind: "leave" }
+  | { readonly kind: "branch"; readonly starts: "then" | "else" | "case" }
   | { readonly kind: "done"; readonly name: string; certain: boolean; background?: true }
   | { readonly kind: "mark" }
   | { readonly kind: "join" };
@@ -148,20 +156,31 @@ function parse(tokens: readonly ShellToken[], steps: boolean, plainSh = false, o
   let loopName = "";
   let loopSelects = false;
   // Structure, for `certain`/`inLoop`: open compound commands, and what the current command follows.
-  const blocks: { readonly kind: "loop" | "other"; readonly certain: boolean; readonly list: { background?: true }[]; name?: string }[] = [];
+  const blocks: { readonly kind: "loop" | "other"; readonly certain: boolean; readonly list: { background?: true }[]; readonly entered: { sure: boolean }[]; readonly isList: boolean; name?: string }[] = [];
+  let left: readonly { sure: boolean }[] = []; // the part that ended right here
+  let behindList = false; // the list of an array ended before this word
+  let defined: string | undefined; // the function whose body comes next
+  let beforeBody: string | undefined; // the same, while its `()` is read
   let loops = 0; // the `loop` entries of `blocks`
   let list: { background?: true }[] = []; // what ran so far in the list being read (`a && b`)
   let loopEnd: { certain: boolean } | undefined; // the loop that ended in this command
   let failing: number | undefined; // the first event of this input line that may end it
-  const openBlock = (kind: "loop" | "other"): void => {
-    blocks.push({ kind, certain: blocks.length === 0 && !afterAndOr && !pipedIn && !coprocNext, list });
+  const openBlock = (kind: "loop" | "other", scope: ShellScope, isList = false): void => {
+    const entered: Extract<ShellStep, { kind: "enter" }>[] = [];
+    if (defined !== undefined) entered.push({ kind: "enter", scope: "function", sure: true, name: defined });
+    entered.push({ kind: "enter", scope, sure: !afterAndOr && !pipedIn && !coprocNext });
+    if (steps) events.push(...entered);
+    blocks.push({ kind, certain: blocks.length === 0 && !afterAndOr && !pipedIn && !coprocNext, list, entered, isList });
+    defined = undefined;
     list = [];
     if (kind === "loop") loops += 1;
   };
-  const openLoop = (): void => openBlock("loop");
+  const openLoop = (): void => openBlock("loop", "loop");
   const closeBlock = (): void => {
     const closed = blocks.pop();
     if (closed === undefined) return;
+    if (steps) for (const _part of closed.entered) events.push({ kind: "leave" });
+    left = closed.entered;
     if (closed.kind === "loop") loops -= 1;
     list = closed.list;
     if (!steps || closed.name === undefined) return;
@@ -193,12 +212,14 @@ function parse(tokens: readonly ShellToken[], steps: boolean, plainSh = false, o
         certain: blocks.length === 0 && !afterAndOr && !pipedIn && !coprocNext,
         reached: blocks.length === 0 && !afterAndOr && !coprocNext,
         joined,
+        sure: !afterAndOr && !pipedIn && !coprocNext,
         inLoop: loops > 0,
         array: false,
         ...(timed ? { timed: true as const } : {})
       };
       events.push(ended);
       list.push(ended);
+      defined = undefined;
       pipedIn = false;
       coprocNext = false;
     }
@@ -263,11 +284,14 @@ function parse(tokens: readonly ShellToken[], steps: boolean, plainSh = false, o
         const next = tokens[index + 1];
         if (next?.kind !== "op" || next.op !== ")") return events.slice(0, linesBefore);
       }
+      behindList = false;
       if (mode === "for-list") flushLoop();
       else if (mode === "for-in") openFor();
       else if (mode === "case-subject" || mode === "case-in") flushData("data");
       const ended = finish();
-      if (ended !== undefined && (token.op === "|" || token.op === "|&" || token.op === "&")) ended.certain = false;
+      if (ended !== undefined && (token.op === "|" || token.op === "|&" || token.op === "&")) ended.certain = ended.sure = false;
+      if (token.op === "|" || token.op === "|&" || token.op === "&") for (const part of left) part.sure = false;
+      left = [];
       if (loopEnd !== undefined && (token.op === "|" || token.op === "|&")) loopEnd.certain = false;
       loopEnd = undefined;
       if (token.op === "&") for (const each of list) each.background = true;
@@ -276,9 +300,20 @@ function parse(tokens: readonly ShellToken[], steps: boolean, plainSh = false, o
       joined = token.op === "&&" || token.op === "|" || token.op === "|&";
       if (token.op === "|" || token.op === "|&") pipedIn = true;
       else if (token.op === "&&" || token.op === "||") afterAndOr = true;
-      else if (token.op === "(") openBlock("other");
-      else if (token.op === ")") closeBlock();
+      else if (token.op === "(") {
+        const next = tokens[index + 1];
+        const isDefinition = next?.kind === "op" && next.op === ")"; // `name ()`
+        const name = !isDefinition ? undefined : ended?.words.length === 1 ? plainText(ended.words[0]!) : defined;
+        if (isDefinition) defined = undefined; // else `name () ( … )`: this is its body
+        openBlock("other", "subshell", ended?.array === true);
+        beforeBody = name;
+      } else if (token.op === ")") {
+        behindList = blocks.at(-1)?.isList === true;
+        closeBlock();
+        [defined, beforeBody] = [beforeBody, undefined];
+      }
       else afterAndOr = false; // `;` `&` newline and the case terminators end the list
+      if (steps && CASE_BODY_END.has(token.op)) events.push({ kind: "branch", starts: "case" });
       if (token.op === "\n" && blocks.length === 0) {
         if (failing !== undefined && failing < events.length) {
           events.splice(failing, 0, { kind: "mark" });
@@ -324,6 +359,7 @@ function parse(tokens: readonly ShellToken[], steps: boolean, plainSh = false, o
         data.push(token);
         continue;
       case "function-name":
+        defined = text;
         mode = "command";
         continue;
       default:
@@ -340,15 +376,16 @@ function parse(tokens: readonly ShellToken[], steps: boolean, plainSh = false, o
         timed = text === "time";
         if (timed) timeOptions = ["-p", "--"];
         if (text === "while" || text === "until") openLoop();
-        else if (text === "if" || text === "{") openBlock("other");
+        else if (text === "if" || text === "{") openBlock("other", text === "if" ? "choice" : "group");
         else if (text === "fi" || text === "done" || text === "}") closeBlock();
         else if (text === "coproc") coprocNext = true;
+        else if (steps && (text === "then" || text === "else" || text === "elif")) events.push({ kind: "branch", starts: text === "then" ? "then" : "else" });
         continue;
       }
       if (text === "for" || text === "select") { openLoop(); loopSelects = text === "select"; mode = "for-name"; continue; }
-      if (text === "case") { openBlock("other"); mode = "case-subject"; continue; }
+      if (text === "case") { openBlock("other", "choice"); mode = "case-subject"; continue; }
       if (text === "function" && !plainSh) { mode = "function-name"; continue; }
-      if (text === "[[" && !plainSh) { mode = "cond"; test = index + 1; continue; }
+      if (text === "[[" && !plainSh && !behindList && blocks.at(-1)?.isList !== true) { mode = "cond"; test = index + 1; continue; } // a word in the list of an array, and a program behind one
       if (text === "esac" && caseDepth > 0) { caseDepth -= 1; closeBlock(); continue; }
     }
     words.push(token);

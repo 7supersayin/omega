@@ -82,7 +82,7 @@
       "packages/core/src/runtime.ts:6047-6048": [{ "text": "// A repeat or replacement is refused, with nothing admitted, recorded or sent, while an earlier send of", "sha": "1d75df072703" }],
       "packages/core/src/runtime.ts:6174-6176": [{ "text": "const refitWire = await prepareRefitCall(retryMessages, refit?.trim !== undefined ? \"context_overflow\" : \"tool_result_media\");", "sha": "4a61b0644a2e" }],
       "packages/core/src/runtime.ts:7699-7714": [{ "text": "// reading a schema error about fields it did send.", "sha": "26c8e38338ff" }],
-      "packages/core/src/runtime.ts:8477-8522": [{ "text": "callId: call.id,", "sha": "cdfbf24d71dd" }],
+      "packages/core/src/runtime.ts:8477-8522": [{ "text": "callId: call.id,", "sha": "38ec07691aff" }],
       "packages/core/src/runtime.ts:9900-9914": [{ "text": "}", "sha": "8fcdd31cddb1" }],
       "packages/core/src/runtime.ts:9935-9950": [{ "text": "curiosityNextTurnHint = observed.hint;", "sha": "5328506f10b5" }],
       "packages/core/src/society-receipt-carry.ts:181-210": [{ "text": "export function normalizeSocietyReceiptCarry(value: unknown): SocietyReceiptCarry | undefined {", "sha": "345b5d68c010" }],

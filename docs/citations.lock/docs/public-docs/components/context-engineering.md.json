@@ -50,7 +50,7 @@
       "packages/core/src/runtime.ts:4788-4794": [{ "text": "// the bounded transcript keeps an index back to long-term memory (Atkinson–Shiffrin: the", "sha": "99cadbab96ed" }],
       "packages/core/src/runtime.ts:7937-7939": [{ "text": "\"required_result_media\"", "sha": "00743c87d322" }],
       "packages/core/src/runtime.ts:8297-8303": [{ "text": "// A reviewer's response answers the call as it would a fresh one (handled below); nothing runs.", "sha": "9aee26fae253" }],
-      "packages/core/src/runtime.ts:8390-8488": [{ "text": "const modelContent = await this.screenModelBoundToolResult(content, call, traceId, runId);", "sha": "9d982d088f43" }],
+      "packages/core/src/runtime.ts:8390-8488": [{ "text": "const modelContent = await this.screenModelBoundToolResult(content, call, traceId, runId);", "sha": "ff50b3bd10aa" }],
       "packages/core/src/runtime.ts:8569-8576": [{ "text": "if (!abortedPreExecutionStartSettled) {", "sha": "10e1d40edd7f" }],
       "packages/core/src/runtime.ts:875-876": [{ "text": "const name = isError ? readableRuntimeFailureToken(error, \"name\") : undefined;", "sha": "cd0e90395881" }],
       "packages/core/src/runtime.ts:9970-10003": [{ "text": "}));", "sha": "16317274c7d0" }],

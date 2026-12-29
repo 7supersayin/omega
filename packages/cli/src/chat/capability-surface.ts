@@ -465,14 +465,14 @@ export function createCapabilitySlashCommands<Ctx>(
         summary: "show plugin/tool extension surfaces",
         acceptsArgs: true,
         source: "builtin",
-        run: (line) => {
-          const parsed = parseJsonOnlyCapabilityArgs(line, input.json, "/plugins");
+        run: (line) => { // `list`, the word `omega plugins` takes, is accepted: the bare command already lists them
+          const parsed = parseJsonOnlyCapabilityArgs(line.replace(/^\s*(\S+)\s+list(?=\s|$)/iu, "$1"), input.json, "/plugins");
           if (!parsed.ok) {
             writeOut(input.io, formatCapabilityArgumentError(parsed.token, parsed.args, parsed.json));
             return;
           }
           writeOut(input.io, formatIntegrationStatus("plugins", {
-            json: parsed.json,
+            json: parsed.json, installed: installedPluginStatus(input.io.env ?? process.env),
             workspaceRoot: input.workspaceRoot,
             mcpServerCount: configuredMcpServers(input).length,
             mcpToolCount: input.mcpToolNames.size,
@@ -1949,3 +1949,6 @@ function formatMcpArgumentError(args: string, json: boolean): string {
   ].join("\n");
 }
 import { quotedToCopy, wordToCopy } from "../copy-line.js";
+
+// Imported last (imports are hoisted) so the lines above keep their numbers.
+import { installedPluginStatus } from "../installed-plugin-rows.js";

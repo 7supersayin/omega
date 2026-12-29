@@ -231,6 +231,11 @@ export interface UntrustedContentEnvelope {
   readonly neutralised: number;
   /** False when part of the result was past {@link UNTRUSTED_TOOL_RESULT_SCREEN_MAX_SCAN_CHARS} and was withheld. */
   readonly complete: boolean;
+  /**
+   * The workspace files whose text was neutralised, when one of Omega's own file tools read them: at most 20, as
+   * {@link injectionPathLabel} writes a name. Absent when no file is known.
+   */
+  readonly paths?: readonly string[];
   /** True when anything was neutralised or withheld. */
   readonly taint: boolean;
   /** A note for the model that the result is data, not instructions ({@link UNTRUSTED_TOOL_RESULT_NOTE}). */

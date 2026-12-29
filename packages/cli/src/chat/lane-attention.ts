@@ -4,6 +4,13 @@
  * guesses whether a lane needs the operator.
  */
 
+import { childNote, type ChildStatus } from "./child-status.js";
+
+/** So long nothing was heard of a lane before it is called stalled: the minute after which the team board says it too. */
+export const LANE_STALLED_MS = 60_000;
+/** And so long before the person is told of it, once: models that think are often silent for some minutes. */
+export const LANE_STALL_NOTICE_MS = 5 * 60_000;
+
 export type LaneAttentionState =
   "needs-you" | "ready-to-review" | "waiting-on-agents" | "working" | "failed" | "landed";
 
@@ -24,6 +31,10 @@ export interface LaneAttention {
   readonly readyToReview: boolean;
   /** Lower values sort first in `/tasks`. */
   readonly priority: number;
+  /** The state of the lane as the screen says it, with a short code for its reason. */
+  readonly child?: ChildStatus;
+  /** Set while nothing is heard of a lane at work: for how long, and what it waits for. */
+  readonly stalled?: { readonly for: number; readonly words: string };
 }
 
 export interface LaneAttentionSummary {
@@ -108,4 +119,10 @@ export function formatLaneAttentionSummary(summary: LaneAttentionSummary): strin
     summary.readyToReview > 0 ? `${summary.readyToReview} ready to review` : undefined,
   ].filter((row): row is string => row !== undefined);
   return rows.length > 0 ? rows.join(" · ") : undefined;
+}
+
+/** What a row says beside the name of a lane: that it needs you, that it is silent, or why it ended. */
+export function laneNote(attention: LaneAttention | undefined): string | undefined {
+  if (attention?.stalled !== undefined) return `stalled: ${attention.stalled.words}`;
+  return attention?.child === undefined ? undefined : childNote(attention.child);
 }

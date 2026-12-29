@@ -390,7 +390,8 @@ describe("what one can do with an agent", () => {
   it("the question before a stop names the agent and says who goes on; No is marked, and a key typed before it was there is no yes", () => {
     const { jobs, agent, page } = team();
     const screen = screenOf(jobs, page, "middle", { controls: true });
-    const { view } = pressJobPage(after(screen, DOWN), "", ENTER);
+    // `Write to it`, `Pause it`, and last the stop.
+    const { view } = pressJobPage(after(screen, DOWN, DOWN), "", ENTER);
     expect(view.question).toMatchObject({ helper: agent.id });
     const board = jobs.board((page.at as { of: JobPage }).of)!;
     const onBoard = (now: number, shown = view): TeamScreen => ({
@@ -1311,5 +1312,375 @@ describe("rich swarm, agent, workflow, and large-scale drill-down pages", () => 
     expect(linesOf(cur)).toHaveLength(SIZES.large[2]);
     // 20 frames over a 1,000-agent swarm should average well under 25ms each even on busy CI.
     expect(elapsedMs / 20).toBeLessThan(25);
+  });
+});
+
+describe("pause, hold, sort and filter", () => {
+  const swarm = (names: readonly string[], done: readonly string[] = []) => {
+    const boards = teamOf(
+      names.map((name) => ({
+        name,
+        task: `Look at ${name}.js`,
+        ...(done.includes(name) ? { end: { ok: true, says: "Nothing is wrong here." } } : {}),
+      })),
+    );
+    const jobs = pagesOnBoards(boards);
+    const { open } = jobs.now().jobs[0]! as { open: Extract<JobPage, { board: number }> };
+    const board = jobs.board(open)!;
+    const agent = (name: string) => [...board.current()].find((one) => one.name === name)!;
+    const pageOf = (name: string) => pageFor(pageAt({ ...open, agent: agent(name).id }));
+    return { jobs, board, agent, pageOf, page: pageFor(pageAt(open)) };
+  };
+  /** Enter on the row that begins with `words`, however far down it stands. */
+  const chosen = (screen: PageScreen, words: string) => {
+    // What can be done stands below the list, and Up from its first row leads there.
+    for (const way of [DOWN, UP]) {
+      let at = way === UP ? after(screen, { home: true }) : screen;
+      for (let tries = 0; tries < 40; tries += 1) {
+        if (markedLine(at).startsWith(words)) return pressJobPage(at, "", ENTER);
+        at = after(at, way);
+      }
+    }
+    throw new Error(`No row begins with ${words}:\n${text(screen)}`);
+  };
+  const on = (screen: PageScreen, words: string): PageScreen => ({
+    ...screen,
+    view: chosen(screen, words).view as PageScreen["view"],
+  });
+  /** The names in the list, from above. */
+  const listed = (screen: PageScreen, names: readonly string[]): readonly string[] => {
+    const { rows, keys } = drawJobPage(screen);
+    return [...keys.keys()].flatMap((row) =>
+      names.filter((name) => textOf(rows[row]!).startsWith(`${name} `)),
+    );
+  };
+
+  it.each(ALL_SIZES)("%s: one agent is paused and goes on again from its page", (size) => {
+    const { jobs, agent, pageOf } = swarm(["Tax", "Mail"]);
+    const screen = screenOf(jobs, pageOf("Tax"), size, { controls: true });
+    const paused = chosen(screen, "Pause it");
+    expect(paused.effect).toEqual({ kind: "pause", helper: agent("Tax") });
+    expect(paused.view.notice).toBe("Tax works on and stops before its next task");
+    agent("Tax").paused = true;
+    // The mark stays on the same row, and never comes to the one that stops.
+    const now = { ...screen, view: paused.view as PageScreen["view"] };
+    expect(markedLine(now)).toMatch(/^Let it go on +You paused it/u);
+    expect(pressJobPage(now, "", ENTER).effect).toEqual({ kind: "resume", helper: agent("Tax") });
+  });
+
+  it("a paused agent that is done with its task can go on, one that was not paused has nothing to pause", () => {
+    const { jobs, agent, pageOf } = swarm(["Tax", "Mail"], ["Tax"]);
+    const screen = screenOf(jobs, pageOf("Tax"), "middle", { controls: true });
+    expect(text(screen)).not.toMatch(/Pause it|Let it go on/u);
+    agent("Tax").paused = true;
+    expect(chosen(screen, "Let it go on").effect).toEqual({
+      kind: "resume",
+      helper: agent("Tax"),
+    });
+  });
+
+  it("the list says who was paused", () => {
+    const { jobs, agent, page } = swarm(["Tax", "Mail"]);
+    agent("Tax").paused = true;
+    const lines = linesOf(screenOf(jobs, page, "middle", { controls: true }));
+    expect(lines.find((line) => line.startsWith("Tax "))).toContain("Stops before its next job");
+    expect(lines.find((line) => line.startsWith("Mail "))).not.toContain("Stops before");
+  });
+
+  it.each(ALL_SIZES)("%s: the team is held and let go on from its page", (size) => {
+    const { jobs, board, page } = swarm(["Tax", "Mail"]);
+    const screen = screenOf(jobs, page, size, { controls: true });
+    const held = chosen(screen, "Hold the team");
+    expect(held.effect).toEqual({ kind: "hold" });
+    expect(held.view.notice).toBe("No new task begins, who works goes on");
+    board.held = true;
+    const now = { ...screen, view: held.view as PageScreen["view"] };
+    expect(markedLine(now)).toMatch(/^Let the team go on +You hold it/u);
+    expect(pressJobPage(now, "", ENTER).effect).toEqual({ kind: "release" });
+  });
+
+  it("nothing is offered to pause or hold where no control reaches it", () => {
+    const { jobs, page, pageOf } = swarm(["Tax", "Mail"]);
+    for (const at of [page, pageOf("Tax")])
+      expect(text(screenOf(jobs, at, "large"))).not.toMatch(/Pause it|Hold the team/u);
+    const over = swarm(["Tax", "Mail"], ["Tax", "Mail"]);
+    expect(text(screenOf(over.jobs, over.page, "large", { controls: true }))).not.toMatch(/Hold/u);
+  });
+
+  const NAMES = ["Tax", "Mail", "Cart", "Bills"] as const;
+
+  it.each(ALL_SIZES)("%s: the list is sorted, and goes back to how it was", (size) => {
+    const { jobs, agent, page } = swarm(NAMES);
+    agent("Mail").tokens = { input: 9_000, output: 100, unknown: 0 } as never;
+    agent("Bills").tokens = { input: 4_000, output: 100, unknown: 0 } as never;
+    const screen = screenOf(jobs, page, size);
+    const before = listed(screen, NAMES);
+    const byName = on(on(screen, "Sort and filter"), "Name");
+    expect(listed(byName, NAMES)).toEqual(["Bills", "Cart", "Mail", "Tax"]);
+    expect(text(byName)).toContain("Sorted by name");
+    const byTokens = on(on(byName, "Sort and filter"), "Tokens");
+    expect(listed(byTokens, NAMES).slice(0, 2)).toEqual(["Mail", "Bills"]);
+    const again = on(on(byTokens, "Sort and filter"), "As they began");
+    expect(listed(again, NAMES)).toEqual(before);
+    expect(text(again)).not.toContain("Sorted by");
+  });
+
+  it("the list shows one state only, says so, and keeps that while it is sorted and searched", () => {
+    const { jobs, page } = swarm(NAMES, ["Tax", "Bills"]);
+    const screen = screenOf(jobs, page);
+    const choices = on(screen, "Sort and filter");
+    expect(linesOf(choices)[1]).toMatch(/› Sort and filter/u);
+    expect(linesOf(choices).at(-2)).toMatch(/Esc back to shop$/u);
+    expect(text(choices)).toMatch(/\nDone +2 agents/u);
+    // A state in which nobody is leads to an empty list: it is not offered.
+    expect(text(choices)).not.toMatch(/\nFailed/u);
+    const done = on(choices, "Done");
+    expect(listed(done, NAMES)).toEqual(["Tax", "Bills"]);
+    expect(text(done)).toContain("Only done · 2 of 4");
+    const sorted = on(on(done, "Sort and filter"), "Name");
+    expect(listed(sorted, NAMES)).toEqual(["Bills", "Tax"]);
+    expect(text(sorted)).toContain("Only done · Sorted by name · 2 of 4");
+    const searched = (search: string): PageScreen => ({
+      ...sorted,
+      view: { ...sorted.view, page: { ...sorted.view.page, search } },
+    });
+    expect(listed(searched("tax"), NAMES)).toEqual(["Tax"]);
+    expect(listed(searched("mail"), NAMES)).toEqual([]);
+    expect(text(searched("mail"))).toContain("Names with mail · Only done · 0 of 4");
+    expect(listed(on(on(done, "Sort and filter"), "All"), NAMES)).toHaveLength(4);
+  });
+
+  it("whoever leaves the state that is shown leaves the list, and Enter then stops nobody", () => {
+    const { jobs, agent, page } = swarm(NAMES, ["Tax"]);
+    const screen = screenOf(jobs, page, "middle", { controls: true });
+    const working = on(on(screen, "Sort and filter"), "Working");
+    for (const name of ["Mail", "Cart", "Bills"])
+      agent(name).needs = { id: name, at: 1, what: "x" };
+    // The next count of the job.
+    const later = {
+      ...working,
+      jobs: {
+        ...jobs,
+        job: () => ({ ...jobs.job(page.at.is === "job" ? page.at.of : ({} as JobPage))! }),
+      },
+    };
+    expect(text(later)).toContain("Nobody is in this state now.");
+    const { view, effect } = pressJobPage(later, "", ENTER);
+    expect(effect).toBeUndefined();
+    expect(view.question).toBeUndefined();
+  });
+
+  it("300 agents in parts: a filter goes through all of them, and a part has its own", () => {
+    const root = madeUpPage("300", "whole shop", "large");
+    const failed = on(on(root, "Sort and filter"), "Failed");
+    expect(text(failed)).toContain("Only failed · 3 of 300");
+    const { rows, keys } = drawJobPage(failed);
+    const list = [...keys.keys()].map((row) => textOf(rows[row]!));
+    expect(list.filter((line) => / failed /u.test(line))).toHaveLength(3);
+    const part = on(root, "safety");
+    const done = on(on(part, "Sort and filter"), "Done");
+    expect(pageName(done.view.page, done)).toBe("safety");
+    const all = /of (\d+) done/u.exec(text(part))![1];
+    expect(text(done)).toMatch(new RegExp(`Only done · \\d+ of ${all}`, "u"));
+    // The list before it is as it was.
+    expect(pageName(after(done, ESC).view.page, done)).toBe("whole shop");
+    expect(text(after(done, ESC))).not.toMatch(/Only done|Sorted by/u);
+  });
+
+  it("a thousand agents are sorted fast", () => {
+    const names = Array.from({ length: 1_000 }, (_, index) => `n${index}`);
+    const { jobs, page } = swarm(names);
+    let screen = on(on(screenOf(jobs, page, "large"), "Sort and filter"), "Name");
+    drawJobPage(screen);
+    const from = performance.now();
+    for (let count = 0; count < 20; count += 1) {
+      screen = after(screen, DOWN);
+      drawJobPage(screen);
+    }
+    expect((performance.now() - from) / 20).toBeLessThan(25);
+    expect(markedLine(screen)).toMatch(/^n20\b/u);
+  });
+});
+
+/** The row that begins with `words` is marked: Up goes round the whole page, and what can be done stands at its end. */
+function markedOn(screen: PageScreen, words: string): PageScreen {
+  let at = screen;
+  for (let tries = 0; tries < 40; tries += 1) {
+    if (markedLine(at).startsWith(words)) return at;
+    at = after(at, UP);
+  }
+  throw new Error(`No row begins with ${words}:\n${text(screen)}`);
+}
+
+describe("the limit of money beside what was spent", () => {
+  const limited = (screen: PageScreen, limitUsd: number | undefined): PageScreen => ({
+    ...screen,
+    jobs: { ...screen.jobs, limitUsd: () => limitUsd },
+  });
+
+  it("stands behind the cost, and only when one is set", () => {
+    const screen = madeUpPage("two swarms", "checkout");
+    expect(linesOf(limited(screen, 5))[1]).toMatch(
+      /^Chat › checkout +1m 14s · \$0\.44 so far · chat limit \$5\.00$/u,
+    );
+    expect(linesOf(limited(screen, undefined))).toEqual(linesOf(screen));
+    expect(linesOf(screen)[1]).toMatch(/1m 14s · \$0\.44 so far$/u);
+  });
+
+  it("goes before the cost does where the window has no room for both", () => {
+    const screen = limited(madeUpPage("two swarms", "checkout"), 5);
+    expect(linesOf({ ...screen, columns: 46 })[1]).toMatch(/checkout +1m 14s · \$0\.44 so far$/u);
+    expect(linesOf({ ...screen, columns: 30 })[1]).toMatch(/checkout +1m 14s$/u);
+  });
+
+  it("is not named where a plan pays, for no money is counted there", () => {
+    const boards = teamOf([
+      { name: "Tax", task: "Look at tax.js" },
+      { name: "Mail", task: "Look at mail.js" },
+    ]);
+    const jobs = pagesOnBoards(boards);
+    const { open } = jobs.now().jobs[0]!;
+    const screen = limited(screenOf(jobs, pageFor(pageAt(open))), 5);
+    expect(text(screen)).toContain("chat limit $5.00");
+    jobs.board(open)!.planPays = true;
+    expect(text(screen)).not.toContain("limit");
+  });
+});
+
+describe("five thousand agents", () => {
+  const boards = teamOf(
+    Array.from({ length: 5_000 }, (_, index) => ({
+      name: `n${index}`,
+      task: `Read src/part${index % 6}/f${index}.js`,
+      ...(index % 5 === 0 ? { end: { ok: true, says: "Nothing is wrong here." } } : {}),
+    })),
+  );
+  const jobs = pagesOnBoards(boards);
+  const now = jobs.now();
+  const held = { ...jobs, now: () => now, job: () => now.jobs[0] };
+  const page = pageFor(pageAt(now.jobs[0]!.open));
+
+  it.each(ALL_SIZES)("%s: no more rows than the page has, and the sum counts all", (size) => {
+    const screen = screenOf(held, page, size);
+    expect(linesOf(screen)).toHaveLength(SIZES[size][2]);
+    expect(text(screen)).toContain("4,000 working · 1,000 of 5,000 done");
+    const [some] = [...now.jobs[0]!.agents()];
+    const found = after(screen, some!.name);
+    expect(linesOf(found)).toHaveLength(SIZES[size][2]);
+    expect(text(found)).toMatch(new RegExp(`\\n${some!.name} +working `, "u"));
+    const byName = after(markedOn(screen, "Sort and filter"), ENTER);
+    const sorted = after(markedOn(byName, "Name"), ENTER);
+    expect(linesOf(sorted)).toHaveLength(SIZES[size][2]);
+    expect(text(sorted)).toContain("Sorted by name");
+  });
+
+  it("Up and Down stay quick", () => {
+    let screen = after(screenOf(held, page, "large"), ENTER);
+    drawJobPage(screen);
+    const from = performance.now();
+    for (let count = 0; count < 20; count += 1) {
+      screen = after(screen, DOWN);
+      drawJobPage(screen);
+    }
+    expect((performance.now() - from) / 20).toBeLessThan(250);
+  });
+});
+
+describe("save or shorten what a team said", () => {
+  const long = "The rate is wrong.\nIt is 19 and not 16, see line 4.";
+  const team = () => {
+    const boards = teamOf([
+      { name: "Tax", task: "Look at tax.js", end: { ok: true, says: long } },
+      { name: "Mail", task: "Look at mail.js" },
+    ]);
+    const jobs = pagesOnBoards(boards);
+    const { open } = jobs.now().jobs[0]!;
+    return { board: jobs.board(open)!, page: pageFor(pageAt(open)), jobs };
+  };
+
+  it.each(ALL_SIZES)("%s: one row leads to both, and saving stands first", (size) => {
+    const { page, jobs } = team();
+    const screen = screenOf(jobs, page, size);
+    const both = after(markedOn(screen, "Save or shorten messages"), ENTER);
+    expect(linesOf(both).find((line) => line.includes("›"))).toMatch(
+      /› Save or shorten messages$/u,
+    );
+    expect(markedLine(both)).toMatch(/^Save them to a file/u);
+    const { effect, view } = pressJobPage(both, "", ENTER);
+    expect(effect).toMatchObject({ kind: "save talk" });
+    // Whether it is saved is said once the file is there.
+    expect(view.notice).toBe("Saving them");
+    const whole = (effect as { text: string }).text;
+    expect(whole).toContain(long);
+    expect(whole).toContain("Look at mail.js");
+    expect(pressJobPage(after(both, DOWN), "", ENTER).effect).toEqual({ kind: "shorten talk" });
+    expect(pageName(after(both, ESC).view.page, both)).toBe(pageName(page, screen));
+  });
+
+  it("is not offered before anybody has said something", () => {
+    const jobs = pagesOnBoards(
+      teamOf([
+        { name: "Tax", task: "Look at tax.js" },
+        { name: "Mail", task: "Look at mail.js" },
+      ]),
+    );
+    const page = pageFor(pageAt(jobs.now().jobs[0]!.open));
+    expect(text(screenOf(jobs, page, "large"))).not.toContain("Save or shorten");
+  });
+
+  it("the page says how many are short already", () => {
+    const { page, jobs, board } = team();
+    board.feed.shortenAll();
+    const both = after(markedOn(screenOf(jobs, page), "Save or shorten messages"), ENTER);
+    expect(text(both)).toMatch(/\d+ messages, 1 of them shortened/u);
+  });
+});
+
+describe("a lone agent and the earlier swarms of the chat", () => {
+  const alone = (end?: { readonly ok: boolean; readonly says: string }) => {
+    const boards = teamOf([
+      { name: "Tax", task: "Look at tax.js", ...(end === undefined ? {} : { end }) },
+    ]);
+    const { jobs: old } = madeUpJobs("two swarms");
+    const own = pagesOnBoards(boards);
+    const [job] = own.now().jobs;
+    expect(job!.kind).toBe("agent");
+    return { job: job!, jobs: { ...own, earlier: () => old }, old };
+  };
+
+  it.each(ALL_SIZES)("%s: its page leads to all of them, and Esc comes back", (size) => {
+    const { job, jobs, old } = alone();
+    const screen = screenOf(jobs, pageFor(pageAt(job.open)), size, { controls: true });
+    const row = markedOn(screen, "Everything in this chat");
+    expect(markedLine(row)).toContain(`${old.length} from earlier`);
+    const all = after(row, ENTER);
+    expect(text(all)).toContain("Earlier in this chat");
+    expect(text(all)).toContain("checkout");
+    expect(markedLine(after(all, ESC))).toMatch(/^Everything in this chat/u);
+  });
+
+  it("is not marked first while anything else can be chosen, and stands below a question", () => {
+    for (const end of [
+      undefined,
+      { ok: true, says: "Nothing is wrong here." },
+      { ok: false, says: "executor-error:the input is too long" },
+    ]) {
+      const { job, jobs } = alone(end);
+      const screen = screenOf(jobs, pageFor(pageAt(job.open)), "middle", { controls: true });
+      expect(text(screen)).toContain("Everything in this chat");
+      expect(markedLine(screen)).not.toMatch(/^(?:Everything|Stop|Pause)/u);
+    }
+    const { job, jobs } = alone();
+    const [agent] = [...jobs.board(job.open)!.current()];
+    agent!.needs = { id: "a", at: 1, what: "npm test" };
+    const asks = screenOf(jobs, pageFor(pageAt(job.open)), "middle", { controls: true });
+    expect(markedLine(asks)).toMatch(/^Open its question/u);
+    expect(text(asks)).toContain("Everything in this chat");
+  });
+
+  it("is not offered without earlier ones", () => {
+    const { job, jobs } = alone();
+    const none = screenOf({ ...jobs, earlier: () => [] }, pageFor(pageAt(job.open)), "large");
+    expect(text(none)).not.toContain("Everything in this chat");
   });
 });
