@@ -1,14 +1,16 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ModelProvider } from "@omega/core";
+import type { ModelProvider, SandboxCommandInspection, ToolApprovalRequest } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createWebApprovalHandler, createWebApprovalQueue } from "./web-approval-gate.js";
 import { createWebChatServer, type WebChatServerHandle } from "./web-command.js";
 
 interface Ask {
   readonly id: string;
   readonly toolName: string;
   readonly call: string;
+  readonly reason: string;
 }
 
 const CONVERSATION = "conversation-1";
@@ -130,5 +132,70 @@ describe("what needs a yes on the omega web page", () => {
     await call("/api/conversation", undefined, { id: CONVERSATION, message: "go" });
     await vi.waitFor(() => expect(told).toContain("non-interactive"), 10_000);
     expect(await asksOf()).toEqual([]);
+  });
+
+  it("says in words why it asks", async () => {
+    const { reason } = await askOnPage();
+    expect(reason).toContain("this directory is running REDUCED");
+    expect(reason).not.toContain("non-interactive");
+  });
+
+  it("does not ask about a command that the sandbox refuses, also in a folder that is not trusted", async () => {
+    command = "cat .env";
+    await call("/api/conversation", undefined, { id: CONVERSATION, message: "go" });
+    await vi.waitFor(() => expect(told).toContain("forbids command referencing"), 10_000);
+    expect(told).toContain("rejected");
+    expect(await asksOf()).toEqual([]);
+  });
+});
+
+describe("the look before the page asks", () => {
+  /** The handler with a page where the person says yes to everything, and what the person was told. */
+  const answer = async (toolName: string, trusted: boolean, found: SandboxCommandInspection) => {
+    const whys: string[] = [];
+    const queue = {
+      ...createWebApprovalQueue(),
+      canAsk: () => true,
+      ask: async (_: ToolApprovalRequest, why: string) => {
+        whys.push(why);
+        return { approved: true, reason: "yes" };
+      },
+    };
+    const handler = createWebApprovalHandler({
+      trustAllowsAutoApprovals: () => trusted,
+      inspect: async () => found,
+      approvalQueue: queue,
+    });
+    const request = { id: "1", callId: "1", toolName, arguments: { command: "show it" } };
+    const decision = await handler({
+      ...request,
+      reason: "asks",
+    } as unknown as ToolApprovalRequest);
+    return { approved: decision.approved, whys };
+  };
+
+  it.each(["shop_run", "shop-non-interactive"])(
+    "keeps a refusal of the sandbox for the tool %s",
+    async (toolName) => {
+      const found = { refusal: "it names a protected file", unresolved: [] };
+      for (const trusted of [true, false])
+        expect(await answer(toolName, trusted, found as never)).toEqual({
+          approved: false,
+          whys: [],
+        });
+    },
+  );
+
+  it("tells the person which protected file the command names", async () => {
+    const entry = {
+      factor: "unresolvable_path_shape",
+      detail: "it may be read",
+      path: "keys/a.pem",
+    };
+    const found = { unresolved: [entry] };
+    for (const trusted of [true, false])
+      expect((await answer("shop_run", trusted, found as never)).whys).toEqual([
+        "keys/a.pem is protected: it may be read",
+      ]);
   });
 });

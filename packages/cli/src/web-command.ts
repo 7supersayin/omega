@@ -1318,7 +1318,7 @@ ${WEB_PAGE_CONVERSATION.keyScript}
     if (!ask) return;
     const text = document.createElement("span");
     text.textContent = "Omega asks before it uses " + ask.toolName + ": " + ask.call;
-    text.title = ask.reason;
+    text.append("\\n" + ask.reason);
     const button = (label, approved) => {
       const one = document.createElement("button"); one.type = "button"; one.textContent = label;
       one.addEventListener("click", () => {

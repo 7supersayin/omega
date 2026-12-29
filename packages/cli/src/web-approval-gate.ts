@@ -81,7 +81,7 @@ export interface WebApprovalQuestion {
   readonly toolName: string;
   /** What would run, whole, with secrets masked. */
   readonly call: string;
-  /** Why the runtime asks. */
+  /** Why the gate asks, in words for the person. */
   readonly reason: string;
 }
 
@@ -92,7 +92,7 @@ export interface WebApprovalQueue {
    */
   within<T>(turn: { readonly owner: object; readonly signal: AbortSignal }, run: () => T): T;
   /** The person's answer. Undefined when nobody can be asked: no page runs this turn, or the page cannot show the call whole. */
-  ask(request: ToolApprovalRequest): Promise<ToolApprovalDecision> | undefined;
+  ask(request: ToolApprovalRequest, why: string): Promise<ToolApprovalDecision> | undefined; /** Whether {@link ask} can put this call to somebody. */ canAsk(request: ToolApprovalRequest): boolean;
   /** Answers `GET /api/web-asks` and `POST /api/web-yes` for a login. False: the request is for another route. */
   answer(req: IncomingMessage, url: URL, res: ServerResponse, owner: () => object): boolean;
   /** The server stops: nothing waits any longer. */
@@ -131,8 +131,8 @@ export function createWebApprovalQueue(): WebApprovalQueue {
     return true;
   };
   return {
-    within: (turn, run) => turns.run(turn, run),
-    ask(request) {
+    within: (turn, run) => turns.run(turn, run), canAsk: (request) => turns.getStore()?.signal.aborted === false && wholeCall(request) !== undefined,
+    ask(request, why) {
       const turn = turns.getStore();
       const call = turn === undefined || turn.signal.aborted ? undefined : wholeCall(request);
       if (turn === undefined || call === undefined) return undefined;
@@ -145,7 +145,7 @@ export function createWebApprovalQueue(): WebApprovalQueue {
         };
         const onEnd = (): void => settle(false, "The turn ended before the person answered.");
         turn.signal.addEventListener("abort", onEnd, { once: true });
-        pending.set(id, { owner: turn.owner, question: { id, toolName: String(request.toolName), call, reason: request.reason }, settle });
+        pending.set(id, { owner: turn.owner, question: { id, toolName: String(request.toolName), call, reason: why }, settle });
       });
     },
     answer(req, url, res, ownerOf) {
@@ -312,9 +312,9 @@ export function createWebApprovalHandler(
     return { approved: false, reason: `Denied: ${level}-risk command requires interactive approval (web is non-interactive).` };
   };
   return async (request) => {
-    const denied = await webApproveTool(request);
-    if (denied.approved || !/\bnon-interactive\b/u.test(denied.reason ?? "")) return denied; // a final refusal
-    return (await options.approvalQueue?.ask(request)) ?? denied;
+    const denied = await webApproveTool(request), queue = options.approvalQueue;
+    if (denied.approved || queue?.canAsk(request) !== true || !/\bnon-interactive\b/u.test(denied.reason ?? "")) return denied; // a final refusal
+    const look = await lookBeforeAsking(request, options.inspect); return look.refusal ?? (await queue.ask(request, look.why ?? whyInWords(denied.reason ?? ""))) ?? denied;
   };
 }
 
@@ -359,4 +359,41 @@ export function webReducedTrustNotice(trustAllowsAutoApprovals: () => boolean, w
   return trustAllowsAutoApprovals()
     ? ""
     : reducedTrustSessionNotice({ surface: "omega web", directory: workspaceRoot, outcome: "refuse" });
+}
+
+/**
+ * The sandbox's own word on a call, right before the person is asked. What it refuses stays refused, whatever words the refusal before
+ * it had, and also in a reduced directory, which withholds a call before anybody looks at its command. A protected file that the
+ * command names is told to the person.
+ */
+async function lookBeforeAsking(
+  request: ToolApprovalRequest,
+  inspect: WebApprovalGateOptions["inspect"],
+): Promise<{ readonly refusal?: ToolApprovalDecision; readonly why?: string }> {
+  if (commandLineFromArgs(request.arguments).length === 0) return {};
+  const tooMany = refuseTooManyWords(request, extractShellPathCandidates);
+  if (tooMany !== undefined) return { refusal: tooMany };
+  let inspection: SandboxCommandInspection | undefined;
+  try {
+    inspection = await inspect?.(request);
+  } catch (error) {
+    return { refusal: refuseWithoutShell(error) };
+  }
+  if (inspection?.refusal !== undefined) {
+    const isOmegas = builtInToolCallName(request) !== undefined;
+    const reason = isOmegas ? inspection.refusal : notOmegasCommandRefusal(request, inspection.refusal);
+    return { refusal: { approved: false, reason, metadata: { posture: "sandbox-policy" } } };
+  }
+  const named = inspection?.unresolved.filter((entry) => entry.path !== undefined) ?? [];
+  if (named.length === 0) return {};
+  return { why: whyInWords(named.map(({ path, detail }) => `${path} is protected: ${detail}`).join("; ")) };
+}
+
+/** Why the gate asks, without what it says to a program that cannot be asked. */
+function whyInWords(reason: string): string {
+  const words = reason
+    .replace(/^Denied: /u, "")
+    .replace(/[\s;.(]*\b(?:web|this surface|the page) is non-interactive.*$/isu, "")
+    .replace(/[\s.]*\bNobody here can answer.*$/su, "");
+  return safeTuiCommandLine(words, SHOWN_CALL_MAX);
 }
