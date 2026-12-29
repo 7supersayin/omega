@@ -110,6 +110,18 @@ describe("Claude login routes", () => {
     expect((await store.load()).credentials.anthropic).toBeUndefined();
   });
 
+  it("omega login claude tells who has a plan and no key the ways that work, with a terminal and without", async () => {
+    for (const r of [recorder({ answers: [PASTED_KEY], tty: true }), recorder({ tty: false })]) {
+      await loginCommand(["claude"], r.io);
+      expect(r.text()).toContain("`omega login claude-code`, then `omega chat --backend claude-code`");
+      expect(r.text()).toContain("`omega login --from-claude`");
+    }
+    // Nothing promises that Anthropic takes the plan outside of Claude Code.
+    const { confidence, bestEffort, caveat } = CONNECT_OAUTH_PROVIDERS.anthropic!;
+    expect([confidence, bestEffort]).toEqual(["low", true]);
+    expect(caveat).toContain("omega login claude-code");
+  });
+
   it("omega login --reuse checks local claude CLI status, stores no Claude credential, and names both chat and code-worker routes", async () => {
     const r = recorder({ claude: CLAUDE_FOUND });
     const code = await loginCommand(["--reuse"], {
@@ -692,3 +704,5 @@ describe("omega auth logout --claude-token and the saved default backend", () =>
 import { setManagedSettingsSystemPathForTests } from "./chat/managed-settings.js";
 import { OmegaProviderStore } from "./providers/provider-store.js";
 import { saveProviderCredential } from "./auth/keyring.js";
+
+import { CONNECT_OAUTH_PROVIDERS } from "./connect/providers.js";

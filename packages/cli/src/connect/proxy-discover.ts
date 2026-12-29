@@ -512,19 +512,35 @@ export interface ProxyWayOut {
 }
 
 /** By the id of the model provider that sends a saved sign-in, as its failures name it. */
-const waysOut = new Map<string, () => ProxyWayOut | undefined>();
+const waysOut = new Map<
+  string,
+  { readonly find: () => ProxyWayOut | undefined; readonly vendor?: string }
+>();
 
-/** Says how to find the way out for `providerId`. Without `find`, as for a key, there is none. The files are only read when a message fails. */
-export function noteSignInRoute(providerId: string, find?: () => ProxyWayOut | undefined): void {
+/**
+ * Says how to find the way out for `providerId`, which can be the name of a model, and whose sign-in it sends. Without `find`, as for a key,
+ * there is none. The files are only read when a message fails.
+ */
+export function noteSignInRoute(
+  providerId: string,
+  find?: () => ProxyWayOut | undefined,
+  vendor?: string,
+): void {
   if (find === undefined) waysOut.delete(providerId);
-  else waysOut.set(providerId, find);
+  else waysOut.set(providerId, { find, ...(vendor === undefined ? {} : { vendor }) });
 }
+
+/** The vendor whose saved sign-in has failed; undefined where a key was sent, or nobody said whose it is. */
+export const vendorOfFailedSignIn = (failure: string): string | undefined =>
+  waysOut.get(providerOf(failure))?.vendor;
+
+const providerOf = (failure: string): string =>
+  /^(?:[\w$]{1,60}: )?Model provider (\S{1,200}) failed:/u.exec(failure)?.[1] ?? "";
 
 /** The way out for a failure in the words of a model provider: `Model provider <id> failed: ...`, also with the name of the error before it. */
 export function proxyWayOutOf(failure: string): ProxyWayOut | undefined {
-  const [, id = ""] = /^(?:[\w$]{1,60}: )?Model provider (\S{1,200}) failed:/u.exec(failure) ?? [];
   try {
-    return waysOut.get(id)?.();
+    return waysOut.get(providerOf(failure))?.find();
   } catch {
     return undefined; // a hint never replaces the failure that it is about
   }

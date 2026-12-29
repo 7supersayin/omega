@@ -148,8 +148,12 @@ export const CONNECT_OAUTH_PROVIDERS: Partial<Record<ConnectVendor, ConnectOAuth
     termsNotice:
       "Anthropic Claude Pro/Max OAuth signs in with your Claude subscription through Anthropic's official OAuth flow. " +
       "Usage is subject to Anthropic's subscription terms and plan limits.",
-    confidence: "high",
-    caveat: "This sign-in uses your Claude Pro/Max subscription limits rather than metered API billing."
+    // Anthropic can refuse such a token outside of Claude Code at any time, so nobody is told that this is sure to work.
+    confidence: "low",
+    bestEffort: true,
+    caveat:
+      "This sign-in uses your Claude Pro/Max subscription limits rather than metered API billing, and Anthropic may refuse it " +
+      "outside of Claude Code. `omega login claude-code` uses the same plan through your own Claude Code (`omega chat --backend claude-code`)."
   },
   openai: {
     vendor: "openai",

@@ -37,6 +37,12 @@ export const CLAUDE_CODE_CHAT_ROUTE_COMMAND = `omega chat --backend ${CLAUDE_COD
 /** The command that runs a coding task through the user's own Claude Code. */
 export const CLAUDE_CODE_ROUTE_COMMAND = "omega code-worker chat --provider claude-code";
 
+/** For who has a Claude plan and no key: a plan pays for no key of the Console, so the way there would end in an error of the API. */
+export const CLAUDE_PLAN_WAYS =
+  "You have a Claude plan (Pro, Max, Team) and no key? It works through your own Claude Code: " +
+  `\`omega login claude-code\`, then \`${CLAUDE_CODE_CHAT_ROUTE_COMMAND}\`.\n` +
+  "Claude Code goes through a proxy here, such as CLIProxyAPI? `omega login --from-claude` connects that.\n";
+
 /** The seams these flows need; `auth-command.ts` passes its own writers, prompt and browser opener. */
 export interface ClaudeRouteContext {
   readonly out: (text: string) => void;
@@ -70,7 +76,8 @@ export async function readAnthropicConsoleKey(context: ClaudeRouteContext): Prom
   if (context.prompt === undefined) {
     context.err(
       `Signing in to the Anthropic Console needs a terminal. Open ${ANTHROPIC_CONSOLE_API_KEYS_URL}, create an API key, ` +
-        "then run `omega login claude --key <value>` (or set ANTHROPIC_API_KEY).\n"
+        "then run `omega login claude --key <value>` (or set ANTHROPIC_API_KEY).\n" +
+        CLAUDE_PLAN_WAYS
     );
     return undefined;
   }
@@ -79,7 +86,7 @@ export async function readAnthropicConsoleKey(context: ClaudeRouteContext): Prom
       "Console organization the key belongs to. Opening the Console's API-keys page in your browser:\n" +
       `  ${ANTHROPIC_CONSOLE_API_KEYS_URL}\n` +
       "Sign in there with your Anthropic account (Omega never sees that sign-in), create a key, and paste it here.\n" +
-      "To use a Claude subscription instead, Omega runs Claude Code itself: `omega login --reuse` explains how.\n"
+      CLAUDE_PLAN_WAYS
   );
   try {
     await context.openBrowser(ANTHROPIC_CONSOLE_API_KEYS_URL);

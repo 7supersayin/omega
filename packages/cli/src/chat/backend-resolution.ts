@@ -67,7 +67,7 @@ export type ChatBackendResolution =
  * A vendor's API key in the environment is named the same way ({@link envKeyFallbackNotice}, audit FR-05).
  */
 export function noteCanonicalSignInRoute(providerId: string, vendor: string, env: NodeJS.ProcessEnv, oauth: boolean): void {
-  noteSignInRoute(providerId, oauth ? () => proxyInsteadOf(vendor as ConnectVendor, env) : undefined);
+  noteSignInRoute(providerId, oauth ? () => proxyInsteadOf(vendor as ConnectVendor, env) : undefined, vendor);
 }
 
 export const KEYLESS_FALLBACK_NOTICE =

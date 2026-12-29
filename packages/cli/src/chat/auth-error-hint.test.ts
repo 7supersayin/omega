@@ -3,26 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  accountFailureLines,
-  decorateTurnError,
-  isAuthError,
-  proxyNextStep,
-  isBareForbidden,
-  isEntitlementError,
-  isModelUnavailableError,
-  isNetworkError,
-  isTlsCertificateVerificationError,
-  isQuotaError,
-  isReasoningRepetitionError,
-  isRateLimitError,
-  isRevokedOAuthError,
-  isTemporaryProviderRequestError,
-  isUsageLimitError,
-  providerTurnDiagnostic,
-  providerUsageStatusFromError,
-  withoutQuotedText
-} from "./auth-error-hint.js";
+import { accountFailureLines, decorateTurnError, isAuthError, proxyNextStep, isBareForbidden, isEntitlementError, isModelUnavailableError, isNetworkError, isTlsCertificateVerificationError, isQuotaError, isReasoningRepetitionError, isRateLimitError, isRevokedOAuthError, isTemporaryProviderRequestError, isUsageLimitError, providerTurnDiagnostic, providerUsageStatusFromError, withoutQuotedText } from "./auth-error-hint.js";
 import { resolveConnectBackend } from "../connect/backend.js";
 import { formatTuiTurnError } from "./tui/turn-error-copy.js";
 import { RedactedSecret } from "../connect/redacted-secret.js";
@@ -581,7 +562,7 @@ describe("a proxy beside a sign-in that is refused or used up", () => {
     expect(onScreen.split("\n").slice(0, 2)).toEqual(lines.slice(0, 2));
     const inScript = accountFailureLines(message);
     if (inScript !== undefined) expect(inScript[1]).toBe(lines[1]);
-    expect(proxyNextStep(message) !== undefined).toBe(text(lines).includes("proxy at") || status === 529);
+    expect(proxyNextStep(message) !== undefined).toBe(/proxy at|Claude plan/u.test(text(lines)) || status === 529);
     return lines;
   }
   const REVOKED = { type: "authentication_error", message: "OAuth token revoked" };
@@ -623,10 +604,41 @@ describe("a proxy beside a sign-in that is refused or used up", () => {
 
   it("changes nothing without a proxy, for a sign-in that goes to a proxy already, and for a provider that is only busy", async () => {
     const before = "Fix: type /login to sign in again, then resend.";
-    expect((await failed("anthropic", 401, REVOKED))[1]).toBe(before);
+    // Without one a Claude plan still works through the person's own Claude Code.
+    expect((await failed("anthropic", 401, REVOKED))[1]).toMatch(/^Fix: your Claude plan works .*`omega login claude-code`.* \(\/login signs in again\)\.$/u);
+    expect((await failed("openai", 401, REVOKED))[1]).toBe(before);
     claude();
     expect((await failed("anthropic", 401, REVOKED, env({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4000" })))[1]).toBe(before);
     expect((await failed("anthropic", 529, { message: "Overloaded" })).join(" ")).not.toContain("proxy");
     expect(decorateTurnError("Model provider another-one failed: 401")).not.toContain("proxy");
   });
 });
+
+describe("a sign-in of a Claude plan that is refused", () => {
+  const refused = "Model provider claude-opus-5-6 failed: 401 authentication_error: OAuth token has been revoked";
+  afterEach(() => noteSignInRoute("claude-opus-5-6"));
+
+  it("leads to the person's own Claude Code, also in the words of the full screen and of a script", () => {
+    noteSignInRoute("claude-opus-5-6", () => undefined, "anthropic");
+    for (const message of [refused, `Error: ${refused}`]) {
+      const [headline, fix] = decorateTurnError(message).split("\n");
+      expect(headline).not.toContain("omega login");
+      expect(fix).toBe(
+        "Fix: your Claude plan works through your own Claude Code: run `omega login claude-code` in a terminal, then `omega chat --backend claude-code` (/login signs in again).",
+      );
+      expect(proxyNextStep(message)).toMatch(/^Your Claude plan works .*claude-code`\.$/u);
+    }
+  });
+
+  it("is not said of a key, of a limit that is used up, or where a proxy is the way", () => {
+    expect(decorateTurnError(refused)).not.toContain("Claude plan");
+    noteSignInRoute("claude-opus-5-6", () => undefined, "anthropic");
+    for (const other of ["Model provider openai failed: 401 invalid", "Model provider claude-opus-5-6 failed: 429 rate_limit_error", "Model provider claude-opus-5-6 failed: 529 overloaded_error"])
+      expect(decorateTurnError(other), other).not.toContain("Claude plan");
+    noteSignInRoute("claude-opus-5-6", () => ({ host: "127.0.0.1:8317", tool: "claude-code", address: "http://127.0.0.1:8317" }), "anthropic");
+    expect(decorateTurnError(refused)).toContain("uses a proxy at 127.0.0.1:8317");
+    expect(decorateTurnError(refused)).not.toContain("Claude plan");
+  });
+});
+
+import { noteSignInRoute } from "../connect/proxy-discover.js";

@@ -1070,7 +1070,7 @@ export async function resolveConnectBackend(
     const refusal = source === "store" || source === "key-file" ? savedKeyRefusal(vendor, { signIn: credential.authMode === "oauth", meta: credential.meta }, env) : undefined;
     if (refusal !== undefined) return { ok: false, reason: refusal };
     const routed = routeAwareProvider(credential);
-    if (!routed.ok) return routed; noteSignInRoute(routed.provider.id, credential.authMode === "oauth" && otherServerFor(vendor, env, credential.meta) === undefined ? () => proxyInsteadOf(vendor, env) : undefined);
+    if (!routed.ok) return routed; noteSignInRoute(routed.provider.id, credential.authMode === "oauth" && otherServerFor(vendor, env, credential.meta) === undefined ? () => proxyInsteadOf(vendor, env) : undefined, vendor);
     const principal = options.includeCredentialPrincipal === true
       ? credentialPrincipal(vendor, credential)
       : undefined;

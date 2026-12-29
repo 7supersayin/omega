@@ -957,7 +957,7 @@ function heldOpenLines(message: string): readonly [cause: string, fix: string] |
 import { hadBegun, isHeldOpen } from "./held-open-words.js";
 /** Google's answer (HTTP 400) in a country that it does not serve: no model and no other key of Google helps there. */
 export const isCountryRefusal = (message: string): boolean => /\buser location is not supported\b/iu.test(withoutQuotedText(message));
-import { proxyWayOutOf, type ProxyWayOut } from "../connect/proxy-discover.js";
+import { proxyWayOutOf, type ProxyWayOut, vendorOfFailedSignIn } from "../connect/proxy-discover.js";
 import { wordToCopy } from "../copy-line.js";
 
 /**
@@ -966,10 +966,10 @@ import { wordToCopy } from "../copy-line.js";
  */
 export function decorateTurnError(message: string, metadata?: ProviderUsageStatus, reply: string = message, wayOut: ProxyWayOut | undefined = proxyWayOutOf(message)): string {
   const text = decoratedTurnError(message, metadata, reply);
-  if (wayOut === undefined) return text;
   const [headline = "", fix = "", ...rest] = text.split("\n");
   const { revoked, auth, usage, limit, quota, rate } = CLASSIFIED_TURN_FAILURE_HEADLINES;
   const isSignIn = headline === revoked || headline === auth;
+  if (wayOut === undefined) return isSignIn && isClaudePlan(message) ? [headline, `Fix: ${CLAUDE_PLAN_STEP} (/login signs in again).`, ...rest].join("\n") : text;
   // A provider that is only busy (503, 529) is so for everybody: another way to it does not help.
   if (!isSignIn && headline !== usage && headline !== limit && headline !== quota && !(headline === rate && hasStatusCode(message, "429"))) return text;
   const until = /^Fix: (the limit of .+?)\. Choose another model/u.exec(fix)?.[1];
@@ -980,10 +980,14 @@ export function decorateTurnError(message: string, metadata?: ProviderUsageStatu
 /** The same step as a sentence of its own, for the chats that have their own words for a refused sign-in. Undefined without a proxy to go to. */
 export function proxyNextStep(message: string): string | undefined {
   const wayOut = proxyWayOutOf(message);
-  if (wayOut === undefined) return undefined;
-  const step = proxyStep(wayOut);
+  if (wayOut === undefined && !isClaudePlan(message)) return undefined;
+  const step = wayOut === undefined ? CLAUDE_PLAN_STEP : proxyStep(wayOut);
   return `${step.charAt(0).toUpperCase()}${step.slice(1)}.`;
 }
+
+/** A saved sign-in of a Claude plan was refused, not a key: a new key or the same sign-in again may not help, the person's own Claude Code does. */
+const isClaudePlan = (message: string): boolean => vendorOfFailedSignIn(message) === "anthropic";
+const CLAUDE_PLAN_STEP = "your Claude plan works through your own Claude Code: run `omega login claude-code` in a terminal, then `omega chat --backend claude-code`";
 
 function proxyStep({ host, tool, address, connected }: ProxyWayOut): string {
   if (connected !== undefined) return `type /model ${connected} to go through your proxy at ${host}`;

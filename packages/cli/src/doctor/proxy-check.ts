@@ -31,15 +31,13 @@ function credentialSource(proxy: ToolProxy, env: NodeJS.ProcessEnv): string {
 }
 
 function loginCommand(proxy: ToolProxy, env: NodeJS.ProcessEnv): string {
-  const address = wordToCopy(shownAddress(proxy.baseUrl), "ADDRESS");
+  const login = `omega login ${wordToCopy(shownAddress(proxy.baseUrl), "ADDRESS")}`;
   if (proxy.keyVariable !== undefined)
-    return `omega login ${address} --auth-env ${wordToCopy(proxy.keyVariable, "NAME")}`;
+    return `${login} --auth-env ${wordToCopy(proxy.keyVariable, "NAME")}`;
   // Only a file that Omega itself would read is named in a line to copy.
-  if (proxy.keyFile !== undefined && "key" in readKeyFile(proxy.keyFile, env)) {
-    const file = quotedToCopy(proxy.keyFile) ?? "KEY_FILE";
-    return `cat ${file} | omega login ${address} --key-stdin`;
-  }
-  return `omega login ${address} --key-stdin`;
+  return proxy.keyFile !== undefined && "key" in readKeyFile(proxy.keyFile, env)
+    ? `cat ${quotedToCopy(proxy.keyFile) ?? "KEY_FILE"} | ${login} --key-stdin`
+    : `${login} --key-stdin`;
 }
 
 function probeAddress(baseUrl: string): string {
