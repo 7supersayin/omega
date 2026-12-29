@@ -51,6 +51,17 @@ describe("Claude Code worker launcher", () => {
     expect(claudeCodeWorkerEnv({ PATH: "/bin", HOME: "/h", ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t" })).toEqual({ PATH: "/bin", HOME: "/h" });
   });
 
+  it("keeps the token beside the address of a proxy, and removes it for Anthropic's own address and for one that no key may go to", () => {
+    const signIn = { PATH: "/bin", ANTHROPIC_AUTH_TOKEN: "t", ANTHROPIC_API_KEY: "k" };
+    for (const address of ["http://127.0.0.1:8317", "http://localhost:4000/v1", "http://[::1]:1", "https://proxy.example/team"]) {
+      const env = { ...signIn, ANTHROPIC_BASE_URL: address };
+      expect(claudeCodeWorkerEnv(env), address).toEqual(env);
+    }
+    for (const address of ["", "https://api.anthropic.com", "https://api.anthropic.com./v1", "http://192.168.1.20:8317", "http://127.0.0.1.example.com", "https://user:word@proxy.example", "proxy"]) {
+      expect(claudeCodeWorkerEnv({ ...signIn, ANTHROPIC_BASE_URL: address }), address).toEqual({ PATH: "/bin", ANTHROPIC_BASE_URL: address });
+    }
+  });
+
   it("reads Claude Code's JSON result: success, an error result, and output that is not a result", () => {
     expect(parseClaudeCodeResult(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "done", num_turns: 2, session_id: "s", total_cost_usd: 0.01 })))
       .toEqual({ subtype: "success", isError: false, result: "done", numTurns: 2, sessionId: "s", totalCostUsd: 0.01 });

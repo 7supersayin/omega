@@ -14,7 +14,6 @@ import {
   CLAUDE_CODE_DEFAULT_PERMISSION_MODE,
   claudeCodeNotFoundMessage,
   claudeCodePermissionModeProblem,
-  claudeCodeWorkerEnv,
   findClaudeCodeBinary,
   type ClaudeCodeBinaryLookup,
   type ClaudeCodePermissionMode,
@@ -50,7 +49,9 @@ import { isSettledResultsRow } from "./settled-lane-results.js";
  *   Claude.ai OAuth token, and NEVER sends a spoofed identity to `api.anthropic.com`.
  * - Auth state is probed strictly through `claude auth status --json` and initiated through
  *   `claude auth login --claudeai` when interactive.
- * - Each turn spawns `claude -p --output-format stream-json --verbose --include-partial-messages`
+ * - A proxy that the person set up for Claude Code stays in use: `--setting-sources ""` leaves out the settings that
+ *   name it, so its address and key, and nothing else of them, go into the child's environment ({@link claudeCodeChatEnv}).
+ * - Without one, each turn spawns `claude -p --output-format stream-json --verbose --include-partial-messages`
  *   with `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, and `CLAUDECODE` removed from its child
  *   environment so the user's Claude subscription owns auth cleanly even inside nested sessions.
  * - Subsequent turns for the same agent with an exact matching system prompt and message prefix
@@ -63,7 +64,7 @@ export const CLAUDE_CODE_BACKEND = "claude-code" as const;
 /** Default model for `--backend claude-code` (matches Anthropic's current flagship). */
 export const CLAUDE_CODE_DEFAULT_MODEL = "claude-opus-5-5";
 
-/** Environment variables stripped from every `claude` child process launched by chat/auth. */
+/** Stripped from every `claude` child process launched by chat/auth, unless a proxy is set up for them ({@link claudeCodeChatEnv}). */
 export const CLAUDE_CODE_CHAT_REMOVED_ENV = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
@@ -81,7 +82,7 @@ const MAX_TRACKED_SESSIONS = 32;
 const CLAUDE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/u;
 const CLAUDE_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const CLAUDE_AUTH_FAILURE_RE =
-  /\b(?:not logged in|not authenticated|please log ?in|please sign in|run `claude|authentication (?:failed|error|required)|unauthorized|invalid api key|oauth token (?:expired|invalid|revoked))\b/iu;
+  /\b(?:failed to authenticate|oauth session expired|not logged in|not authenticated|please log ?in|please sign in|run `claude|authentication (?:failed|error|required)|unauthorized|invalid api key|oauth token (?:expired|invalid|revoked))\b/iu;
 
 function isValidClaudeModel(model: string): boolean {
   return regExpTest(CLAUDE_MODEL_RE, model);
@@ -91,11 +92,9 @@ function isValidClaudeSessionId(sessionId: string): boolean {
   return regExpTest(CLAUDE_SESSION_ID_RE, sessionId);
 }
 
-/** Return a copy of `env` with API-key and nested-session variables removed for `claude`. */
+/** A copy of `env` with API-key and nested-session variables removed for `claude`; behind a proxy of the person's, with its address and key. */
 export function claudeCodeChatEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const copy = claudeCodeWorkerEnv(env);
-  delete copy["CLAUDECODE"];
-  return copy;
+  return withClaudeCodeProxy(claudeCodeSignInEnv(env), permittedClaudeCodeProxy(env));
 }
 
 export interface ClaudeCodeAuthStatus {
@@ -398,7 +397,7 @@ export async function runClaudeCodeAuthLogin(
     options.method === "console" ? "--console" : options.method === "sso" ? "--sso" : "--claudeai";
   const spawnLogin = options.spawnLogin ?? defaultSpawnClaudeLogin;
   const run = await spawnLogin(found.path, ["auth", "login", methodFlag], {
-    env: claudeCodeChatEnv(env),
+    env: claudeCodeSignInEnv(env),
   });
   const status = await probeClaudeCodeAuthStatus({
     env,
@@ -699,10 +698,13 @@ function formatClaudeTurnError(input: {
   readonly resultText?: string;
   readonly errors?: readonly string[];
   readonly stderrTail: string;
+  readonly proxy?: ClaudeCodeProxy | undefined;
 }): string {
-  const detail = [...(input.errors ?? []), input.resultText?.trim() ?? "", input.stderrTail.trim()]
+  const said = [...(input.errors ?? []), input.resultText?.trim() ?? "", input.stderrTail.trim()]
     .filter((part) => part.length > 0)
     .join(" — ");
+  const detail = withoutProxyKey(said, input.proxy);
+  if (input.proxy !== undefined && looksLikeClaudeAuthFailure(detail)) return proxyRefusal(input.proxy, detail);
 
   if (looksLikeClaudeAuthFailure(detail)) {
     return (
@@ -788,7 +790,7 @@ export function createClaudeCodeChatProvider(
     endpointId: "cli",
     modelId: model,
   });
-  declareRouteBilling(route, "plan");
+  if (permittedClaudeCodeProxy(options.env) === undefined) declareRouteBilling(route, "plan"); // who pays behind a proxy is not known
 
   // Track Claude Code `--resume` sessions strictly per agent id and verified (systemPrompt, prefix) hash
   // so shared-provider organs (verifier, planner, subagents), `/resume`, or system-prompt changes never
@@ -867,9 +869,10 @@ export function createClaudeCodeChatProvider(
       `--append-system-prompt=${built.systemPrompt !== undefined ? `${built.systemPrompt}\n\n` : ""}${CLAUDE_CODE_NO_TOOLS_NOTE}`,
     ];
 
+    const proxy = permittedClaudeCodeProxy(options.env);
     const child = spawnFn(options.claudePath, args, {
       cwd: options.cwd,
-      env: claudeCodeChatEnv(options.env),
+      env: withClaudeCodeProxy(claudeCodeSignInEnv(options.env), proxy),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -1094,6 +1097,7 @@ export function createClaudeCodeChatProvider(
               : {}),
             ...(resultEvent?.errors !== undefined ? { errors: resultEvent.errors } : {}),
             stderrTail,
+            proxy,
           });
           enqueue({
             __done: true,
@@ -1127,7 +1131,7 @@ export function createClaudeCodeChatProvider(
             __done: true,
             error: new Error(
               stderrTail.trim().length > 0
-                ? `Claude Code exited without returning a response: ${stderrTail.trim().slice(0, 400)}`
+                ? `Claude Code exited without returning a response: ${withoutProxyKey(stderrTail.trim(), proxy).slice(0, 400)}`
                 : "Claude Code exited cleanly without returning a response.",
             ),
           });
@@ -1280,7 +1284,9 @@ export async function resolveClaudeCodeChatBackend(
   }
 
   const asked = options.model?.trim() || undefined;
-  const wanted = asked ?? CLAUDE_CODE_DEFAULT_MODEL;
+  const proxy = permittedClaudeCodeProxy(env);
+  const standard = proxy === undefined ? CLAUDE_CODE_DEFAULT_MODEL : proxyModel(proxy);
+  const wanted = asked ?? standard;
   if (!isValidClaudeModel(wanted)) {
     return {
       ok: false,
@@ -1295,7 +1301,8 @@ export async function resolveClaudeCodeChatBackend(
     };
   }
   const orgId = env["OMEGA_ORG_ID"]?.trim();
-  const managedLogin = checkManagedLoginPolicy(loadedManaged.settings, {
+  // The rules were asked about the proxy itself in permittedClaudeCodeProxy; the Claude sign-in is not used with it.
+  const managedLogin = proxy !== undefined ? { allowed: true as const } : checkManagedLoginPolicy(loadedManaged.settings, {
     method: "oauth-browser",
     provider: "anthropic",
     ...(orgId !== undefined && orgId.length > 0 ? { orgId } : {}),
@@ -1306,7 +1313,7 @@ export async function resolveClaudeCodeChatBackend(
   const chosen =
     asked !== undefined && options.savedModel !== true
       ? { ok: true as const, model: asked }
-      : untypedClaudeCodeModel(loadedManaged.settings, CLAUDE_CODE_DEFAULT_MODEL, env, asked);
+      : untypedClaudeCodeModel(loadedManaged.settings, standard, env, asked);
   if (!chosen.ok) {
     return { ok: false, reason: `Blocked by managed settings: ${chosen.reason}` };
   }
@@ -1346,3 +1353,64 @@ export function claudeCodeBinaryPresent(env: NodeJS.ProcessEnv = process.env): b
 }
 
 export { claudeCodeNotFoundMessage };
+
+// Last in the file (imports are hoisted), so that the lines above keep their numbers.
+import { CLAUDE_CREDENTIALS, claudeCodeProxyIn, type ClaudeCodeProxy } from "../connect/proxy-discover.js";
+import { keysForbidden } from "../connect/own-address.js";
+import { providerIdFromBaseUrl } from "../connect/provider-id-of-address.js";
+import { companyKeyRefusal } from "../model-policy.js";
+import { declinedEnvKeys } from "./chat-model-memory.js";
+
+/** `env` for the person's own Claude sign-in: without a key and without the mark of a Claude Code around this one. */
+function claudeCodeSignInEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const copy: NodeJS.ProcessEnv = { ...env };
+  for (const name of CLAUDE_CODE_CHAT_REMOVED_ENV) delete copy[name];
+  return copy;
+}
+
+/**
+ * The proxy that the person set up for Claude Code, with a key beside it. Undefined where a rule of the company forbids keys or this server,
+ * and where the person said no to the key in the environment: then everything is as without a proxy.
+ */
+function permittedClaudeCodeProxy(env: NodeJS.ProcessEnv): ClaudeCodeProxy | undefined {
+  const named = claudeCodeProxyIn(env);
+  if (named === undefined) return undefined;
+  const declined = named.isFromEnvironment ? declinedEnvKeys(env) : [];
+  const credentials = { ...named.credentials };
+  for (const name of CLAUDE_CREDENTIALS) if (declined.includes(name)) delete credentials[name];
+  if (Object.keys(credentials).length === 0 || keysForbidden(env)) return undefined;
+  const { baseUrl } = named;
+  if (companyKeyRefusal(env, providerIdFromBaseUrl(baseUrl), { address: baseUrl, added: true }) !== undefined) return undefined;
+  return { ...named, credentials };
+}
+
+/** `signIn` with the address and the key of `proxy`. This environment is the only place where the key is written out. */
+function withClaudeCodeProxy(signIn: NodeJS.ProcessEnv, proxy: ClaudeCodeProxy | undefined): NodeJS.ProcessEnv {
+  if (proxy === undefined) return signIn;
+  const env: NodeJS.ProcessEnv = { ...signIn, ANTHROPIC_BASE_URL: proxy.baseUrl };
+  for (const name of CLAUDE_CREDENTIALS) {
+    const secret = proxy.credentials[name];
+    if (secret !== undefined) env[name] = secret.reveal();
+  }
+  return env;
+}
+
+/** The model for a chat that names none: the one Claude Code is set to, else Omega's usual one if the proxy has it, else its first Claude. */
+function proxyModel({ model, models }: ClaudeCodeProxy): string {
+  if (model !== undefined && isValidClaudeModel(model)) return model;
+  const usable = models.filter(isValidClaudeModel);
+  if (usable.length === 0 || usable.includes(CLAUDE_CODE_DEFAULT_MODEL)) return CLAUDE_CODE_DEFAULT_MODEL;
+  return usable.find((name) => name.startsWith("claude")) ?? usable[0]!;
+}
+
+function withoutProxyKey(text: string, proxy: ClaudeCodeProxy | undefined): string {
+  return CLAUDE_CREDENTIALS.reduce((shown, name) => {
+    const secret = proxy?.credentials[name]?.reveal();
+    return secret === undefined ? shown : shown.replaceAll(secret, "[key]");
+  }, text);
+}
+
+function proxyRefusal({ host, place, credentials }: ClaudeCodeProxy, detail: string): string {
+  const name = CLAUDE_CREDENTIALS.find((each) => credentials[each] !== undefined)!;
+  return `Claude Code uses your proxy at ${host}, and the sign-in there failed (${detail.slice(0, 300)}). Check ${name} in ${place}, or the accounts of the proxy.`;
+}

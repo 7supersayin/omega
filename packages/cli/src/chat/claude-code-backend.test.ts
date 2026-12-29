@@ -1,11 +1,11 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import type { Message, ModelRequest, ModelStreamEvent } from "@omega/core";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { canonicalizeModelAlias } from "../connect/model-aliases.js";
 import { routeBilling } from "../providers/resolve-selection.js";
 import {
@@ -23,6 +23,7 @@ import {
 import { CLAUDE_CODE_NO_TOOLS_NOTE, ToolMarkupFilter, stripToolMarkup } from "./claude-code-tool-markup.js";
 import { setManagedSettingsSystemPathForTests } from "./managed-settings.js";
 import { settledResultsRow } from "./settled-lane-results.js";
+import { refuseEnvKey } from "./unnamed-model.js";
 
 function makeRequest(
   messages: ModelRequest["messages"],
@@ -914,5 +915,154 @@ describe("claude-code tool markup filter", () => {
   it("returns an unterminated opener without a readable tool name as text", () => {
     const reply = 'Use <invoke name="';
     expect(stripToolMarkup(reply)).toBe(reply);
+  });
+});
+
+describe("a proxy that the person set up for Claude Code", () => {
+  const TOKEN = ["made", "up", "proxy", "token", "0001"].join("-");
+  const PROXY = "http://127.0.0.1:8317";
+  let home = "";
+  beforeEach(() => {
+    home = mkdtempSync(path.join(tmpdir(), "omega-claude-proxy-"));
+  });
+  afterEach(() => {
+    setManagedSettingsSystemPathForTests(undefined);
+    rmSync(home, { recursive: true, force: true });
+  });
+  const env = (more: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
+    PATH: "/usr/bin",
+    HOME: home,
+    OMEGA_HOME: path.join(home, ".omega"),
+    ...more,
+  });
+  const settings = (values: object, more: object = {}): void => {
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({ env: values, ...more }));
+  };
+  const proxied = (more: object = {}): void =>
+    settings({ ANTHROPIC_BASE_URL: PROXY, ANTHROPIC_AUTH_TOKEN: TOKEN, SOME_SETTING: "x" }, more);
+  const located = { locateClaudeCode: () => ({ ok: true as const, path: "/usr/local/bin/claude" }) };
+  /** One message through the backend: what `claude` was started with, and the failure. */
+  async function turn(
+    from: NodeJS.ProcessEnv,
+    result: object = { subtype: "success", is_error: false, result: "ok" },
+    model?: string,
+  ) {
+    let started: { args: readonly string[]; env: NodeJS.ProcessEnv } | undefined;
+    const resolved = await resolveClaudeCodeChatBackend({
+      env: from,
+      ...located,
+      ...(model !== undefined ? { model } : {}),
+      spawnImpl: (_, args, options) => {
+        started = { args, env: options.env! };
+        const { child } = makeFakeChild((proc) => {
+          proc.stdout.write(`${JSON.stringify({ type: "result", ...result })}\n`);
+          proc.finish("is_error" in result && result.is_error ? 1 : 0);
+        });
+        return child as unknown as ChildProcess;
+      },
+    });
+    if (!resolved.ok) throw new Error(resolved.reason);
+    let failure = "";
+    await resolved.provider.generate(makeRequest([{ role: "user", content: "hi" }])).catch((error: Error) => {
+      failure = error.message;
+    });
+    return { ...started!, failure, model: resolved.model, provider: resolved.provider };
+  }
+
+  it("gets its address and token from the settings, while the tools and the rest of the settings stay out", async () => {
+    proxied({ permissions: { allow: ["Bash(*)"] } });
+    const from = env({ ANTHROPIC_API_KEY: "test-shell-key", CLAUDECODE: "1" });
+    const { args, env: child, provider } = await turn(from);
+    expect(child).toMatchObject({ ANTHROPIC_BASE_URL: PROXY, ANTHROPIC_AUTH_TOKEN: TOKEN });
+    for (const name of ["ANTHROPIC_API_KEY", "CLAUDECODE", "SOME_SETTING"]) expect(child[name]).toBeUndefined();
+    for (const [flag, value] of [["--tools", ""], ["--setting-sources", ""], ["--mcp-config", '{"mcpServers":{}}']] as const)
+      expect(args[args.indexOf(flag) + 1], flag).toBe(value);
+    expect(args).toContain("--strict-mcp-config");
+    expect(args.join(" ")).not.toContain(TOKEN);
+    expect(from["ANTHROPIC_AUTH_TOKEN"]).toBeUndefined();
+    expect(routeBilling(provider.route)).toBeUndefined();
+    let probed: NodeJS.ProcessEnv = {};
+    await probeClaudeCodeAuthStatus({ env: from, ...located, execCommand: async (_, __, options) => {
+      probed = options.env;
+      return { exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" };
+    } });
+    expect(probed).toEqual(child);
+  });
+
+  it("gets both from the environment when the settings name none", async () => {
+    const pair = { ANTHROPIC_BASE_URL: "https://proxy.example", ANTHROPIC_API_KEY: TOKEN };
+    expect((await turn(env(pair))).env).toMatchObject(pair);
+  });
+
+  it.each([
+    ["no address", {}, {}],
+    ["Anthropic's own address", { ANTHROPIC_BASE_URL: "https://api.anthropic.com" }, {}],
+    ["an http address of another computer", { ANTHROPIC_BASE_URL: "http://10.0.0.5:8317" }, {}],
+    ["an address in the settings alone, a key in the shell", { ANTHROPIC_BASE_URL: PROXY }, { ANTHROPIC_API_KEY: TOKEN }],
+  ])("with %s the Claude sign-in is used, as before", async (_, saved, shell) => {
+    settings("ANTHROPIC_API_KEY" in shell ? saved : { ...saved, ANTHROPIC_AUTH_TOKEN: TOKEN });
+    const { env: child, provider } = await turn(env({ ANTHROPIC_AUTH_TOKEN: "test-shell-token", ...shell }));
+    for (const name of ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
+      expect(child[name], name).toBeUndefined();
+    expect(routeBilling(provider.route)).toBe("plan");
+  });
+
+  it("signs in to Claude itself without the token of the proxy", async () => {
+    proxied();
+    let login: NodeJS.ProcessEnv = {};
+    await runClaudeCodeAuthLogin({
+      env: env({ ANTHROPIC_AUTH_TOKEN: "test-shell-token" }),
+      ...located,
+      spawnLogin: async (_, __, options) => {
+        login = options.env;
+        return { exitCode: 0 };
+      },
+      execCommand: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" }),
+    });
+    expect(login["ANTHROPIC_AUTH_TOKEN"]).toBeUndefined();
+    expect(login["ANTHROPIC_BASE_URL"]).toBeUndefined();
+  });
+
+  it("starts on a model that the proxy has, and takes any that is typed", async () => {
+    const options = (...names: string[]) => ({ modelPicker: { options: names.map((model) => ({ model })) } });
+    proxied(options("gpt-6.3-astra", "claude-sonnet-5-6"));
+    expect((await turn(env())).model).toBe("claude-sonnet-5-6");
+    const typed = await turn(env(), undefined, "gpt-6.3-astra");
+    expect(typed.args[typed.args.indexOf("--model") + 1]).toBe("gpt-6.3-astra");
+    proxied(options("gpt-6.3-astra", CLAUDE_CODE_DEFAULT_MODEL));
+    expect((await turn(env())).model).toBe(CLAUDE_CODE_DEFAULT_MODEL);
+    proxied({ ...options("gpt-6.3-astra"), model: "gpt-6.2-astra" });
+    expect((await turn(env())).model).toBe("gpt-6.2-astra");
+    settings({}, options("gpt-6.3-astra"));
+    expect((await turn(env())).model).toBe(CLAUDE_CODE_DEFAULT_MODEL);
+  });
+
+  it("names the proxy when the sign-in there fails, without its token", async () => {
+    proxied();
+    const { failure } = await turn(env(), { subtype: "success", is_error: true, result: `Failed to authenticate: ${TOKEN} is unknown` });
+    expect(failure).toContain("your proxy at 127.0.0.1:8317");
+    expect(failure).toContain("ANTHROPIC_AUTH_TOKEN");
+    expect(failure).not.toContain(TOKEN);
+    expect(failure).not.toContain("claude auth login");
+  });
+
+  it("says how to sign in again when the Claude sign-in has ended", async () => {
+    const ended = { subtype: "success", is_error: true, result: "Failed to authenticate: OAuth session expired" };
+    expect((await turn(env(), ended)).failure).toContain("claude auth login --claudeai");
+  });
+
+  it("is not used where the company allows only sign-ins, nor with a key that the person said no to", async () => {
+    const pair = { ANTHROPIC_BASE_URL: PROXY, ANTHROPIC_API_KEY: TOKEN };
+    refuseEnvKey(env(pair), "ANTHROPIC_API_KEY");
+    expect((await turn(env(pair))).env["ANTHROPIC_API_KEY"]).toBeUndefined();
+    proxied();
+    expect((await turn(env())).env["ANTHROPIC_AUTH_TOKEN"]).toBe(TOKEN);
+    const rules = path.join(home, "rules.json");
+    writeFileSync(rules, JSON.stringify({ auth: { allowedLoginMethods: ["oauth-browser"] } }));
+    setManagedSettingsSystemPathForTests(rules);
+    const { env: child } = await turn(env());
+    expect(child["ANTHROPIC_AUTH_TOKEN"]).toBeUndefined();
+    expect(child["ANTHROPIC_BASE_URL"]).toBeUndefined();
   });
 });

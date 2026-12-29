@@ -33,6 +33,7 @@ export const CLAUDE_CODE_DEFAULT_PERMISSION_MODE = "default";
 /**
  * Variables removed from Claude Code's environment. With either one set, Claude Code authenticates
  * with that key or token instead of the user's own Claude sign-in, which is not what this route is for.
+ * They stay when `ANTHROPIC_BASE_URL` names a proxy of the user's: the key is for that server.
  */
 export const CLAUDE_CODE_WORKER_REMOVED_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
 
@@ -187,9 +188,10 @@ export function claudeCodeWorkerArgs(options: ClaudeCodeWorkerArgsOptions = {}):
   ];
 }
 
-/** A copy of `env` without {@link CLAUDE_CODE_WORKER_REMOVED_ENV}. */
+/** A copy of `env` without {@link CLAUDE_CODE_WORKER_REMOVED_ENV}, or with them when `ANTHROPIC_BASE_URL` names a proxy of the user's. */
 export function claudeCodeWorkerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const copy: NodeJS.ProcessEnv = { ...env };
+  if (namesProxy(env.ANTHROPIC_BASE_URL)) return copy;
   for (const name of CLAUDE_CODE_WORKER_REMOVED_ENV) delete copy[name];
   return copy;
 }
@@ -490,4 +492,13 @@ export function runClaudeCodeWorker(input: RunClaudeCodeWorkerInput): Promise<Cl
     child.stdin.on("error", () => undefined);
     child.stdin.end(input.task);
   });
+}
+
+/** Whether `address` is a server other than Anthropic's own that a key may be sent to: over https, or on this computer. */
+function namesProxy(address: string | undefined): boolean {
+  const text = address?.trim() ?? "";
+  if (!URL.canParse(text)) return false;
+  const { protocol, hostname, username, password } = new URL(text);
+  if (`${username}${password}` !== "" || /^api\.anthropic\.com\.?$/iu.test(hostname)) return false;
+  return protocol === "https:" || (protocol === "http:" && /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/iu.test(hostname));
 }
