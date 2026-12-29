@@ -20,6 +20,7 @@ import { currentHelper } from "../society/member-watch.js";
 import { insideBackgroundLane } from "./reduced-run-stop.js";
 import { isTeamStatusQuestion } from "./live-team-snapshot.js";
 import { settledResultsRow } from "./settled-lane-results.js";
+import type { SwarmLineTaken, TuiSwarmLive } from "./swarm-live-screen.js";
 import {
   type LiveSwarm,
   FITS_SEVERAL,
@@ -46,7 +47,8 @@ const textAt = (value: unknown, name: string): string | undefined => {
       : undefined;
   return typeof text === "string" && text.trim() !== "" ? text.trim() : undefined;
 };
-const agentsOf = (count: number): string => `${count.toLocaleString("en-US")} ${count === 1 ? "agent" : "agents"}`;
+const agentsOf = (count: number): string =>
+  `${count.toLocaleString("en-US")} ${count === 1 ? "agent" : "agents"}`;
 
 /** `count` agents for one task: each knows that it does only a share of it. */
 export function sharesOf(part: SwarmPart, count: number): readonly SwarmPart[] {
@@ -60,7 +62,9 @@ export function sharesOf(part: SwarmPart, count: number): readonly SwarmPart[] {
 /** The agents that a call of `add_swarm_agents` names, or what is wrong with it. */
 export function partsToAdd(input: unknown): readonly SwarmPart[] | { readonly why: string } {
   const agents =
-    input !== null && typeof input === "object" ? ownField(input as JsonObject, "agents") : undefined;
+    input !== null && typeof input === "object"
+      ? ownField(input as JsonObject, "agents")
+      : undefined;
   if (!Array.isArray(agents) || agents.length === 0)
     return { why: "Name at least one agent in `agents`, each with its `task`." };
   const parts: SwarmPart[] = [];
@@ -73,7 +77,9 @@ export function partsToAdd(input: unknown): readonly SwarmPart[] | { readonly wh
       (file): file is string => typeof file === "string" && file.trim() !== "",
     );
     if (ownField(one, "writeAccess") === true && files.length === 0)
-      return { why: `The agent for "${goal.slice(0, 80)}" shall write but names no file in \`files\`.` };
+      return {
+        why: `The agent for "${goal.slice(0, 80)}" shall write but names no file in \`files\`.`,
+      };
     const wanted = ownField(one, "count");
     const count =
       typeof wanted === "number" && Number.isFinite(wanted) ? Math.max(1, Math.floor(wanted)) : 1;
@@ -103,7 +109,9 @@ const swarmOf = (input: unknown): { readonly swarm?: string } => {
 
 const askedAtOnce = (input: unknown): number | undefined => {
   const asked =
-    input !== null && typeof input === "object" ? ownField(input as JsonObject, "atOnce") : undefined;
+    input !== null && typeof input === "object"
+      ? ownField(input as JsonObject, "atOnce")
+      : undefined;
   return typeof asked === "number" && Number.isFinite(asked) && asked >= 1 ? asked : undefined;
 };
 
@@ -152,7 +160,12 @@ export function createSwarmLiveTools(of: SwarmLiveToolsOptions): readonly ToolDe
           description:
             "Only this agent: its name on the board, its role or its file. Leave it out to reach all of them.",
         },
-        message: { type: "string", minLength: 1, maxLength: 8_000, description: "What they shall know or do now." },
+        message: {
+          type: "string",
+          minLength: 1,
+          maxLength: 8_000,
+          description: "What they shall know or do now.",
+        },
       },
       required: ["message"],
       additionalProperties: false,
@@ -164,7 +177,10 @@ export function createSwarmLiveTools(of: SwarmLiveToolsOptions): readonly ToolDe
       idempotent: false,
       openWorld: false,
       risk: "low",
-      approval: { mode: "never", reason: "Words to agents that work already. They get no new right with it." },
+      approval: {
+        mode: "never",
+        reason: "Words to agents that work already. They get no new right with it.",
+      },
       provenance: { kind: "local", source: SOURCE },
     }),
     execute(input): JsonValue {
@@ -196,22 +212,37 @@ export function createSwarmLiveTools(of: SwarmLiveToolsOptions): readonly ToolDe
     inputSchema: {
       type: "object",
       properties: {
-        swarmId: { type: "string", description: 'Which swarm, such as "swarm-1". Without it the newest one.' },
+        swarmId: {
+          type: "string",
+          description: 'Which swarm, such as "swarm-1". Without it the newest one.',
+        },
         agents: {
           type: "array",
           minItems: 1,
-          description: "One entry for each agent, or one with `count` for several that share one task.",
+          description:
+            "One entry for each agent, or one with `count` for several that share one task.",
           items: {
             type: "object",
             properties: {
-              task: { type: "string", minLength: 1, description: "What this agent does, in one short line." },
-              role: { type: "string", description: "Its role in a word or two, such as `backend`." },
+              task: {
+                type: "string",
+                minLength: 1,
+                description: "What this agent does, in one short line.",
+              },
+              role: {
+                type: "string",
+                description: "Its role in a word or two, such as `backend`.",
+              },
               files: {
                 type: "array",
                 items: { type: "string", minLength: 1 },
                 description: "The files that it writes, and nobody else.",
               },
-              count: { type: "integer", minimum: 1, description: "So many agents share this task. Only without `files`." },
+              count: {
+                type: "integer",
+                minimum: 1,
+                description: "So many agents share this task. Only without `files`.",
+              },
             },
             required: ["task"],
           },
@@ -219,7 +250,8 @@ export function createSwarmLiveTools(of: SwarmLiveToolsOptions): readonly ToolDe
         atOnce: {
           type: "integer",
           minimum: 1,
-          description: "The number of agents that the person named, for more of them at the same time.",
+          description:
+            "The number of agents that the person named, for more of them at the same time.",
         },
       },
       required: ["agents"],
@@ -232,7 +264,10 @@ export function createSwarmLiveTools(of: SwarmLiveToolsOptions): readonly ToolDe
       idempotent: false,
       openWorld: false,
       risk: "high",
-      approval: { mode: "on-risk", reason: "Starts more agents, which cost more than Omega alone." },
+      approval: {
+        mode: "on-risk",
+        reason: "Starts more agents, which cost more than Omega alone.",
+      },
       provenance: { kind: "local", source: SOURCE },
     }),
     async execute(input, context): Promise<JsonValue> {
@@ -240,10 +275,14 @@ export function createSwarmLiveTools(of: SwarmLiveToolsOptions): readonly ToolDe
       const parts = partsToAdd(input);
       if ("why" in parts) return { ok: false, error: parts.why };
       const found = of.bus.find(of.chat(), swarmOf(input));
-      if ("why" in found && of.bus.live(of.chat()).length > 0) return { ok: false, error: found.why };
+      if ("why" in found && of.bus.live(of.chat()).length > 0)
+        return { ok: false, error: found.why };
       const asked = askedAtOnce(input);
       if (!("why" in found)) {
-        const added = await found.swarm.add(parts, { ...voice(), ...(asked === undefined ? {} : { asked }) });
+        const added = await found.swarm.add(parts, {
+          ...voice(),
+          ...(asked === undefined ? {} : { asked }),
+        });
         if (added.ok)
           return {
             ok: true,
@@ -279,7 +318,10 @@ async function startInstead(
     context,
   );
   return typeof started === "object" && started !== null && !Array.isArray(started)
-    ? { ...started, newSwarm: "No swarm worked any more, so these agents are a swarm of their own." }
+    ? {
+        ...started,
+        newSwarm: "No swarm worked any more, so these agents are a swarm of their own.",
+      }
     : started;
 }
 
@@ -343,7 +385,9 @@ export function asStartingAgents<Rest extends readonly unknown[]>(
  * of the chat (approval-gate.ts), which takes it from a row of results as it does when a swarm reports one to the chat.
  */
 export function noteSecretRead(reads: unknown, source: string): void {
-  const middleware = (reads as { readonly middleware?: { readonly beforeModel?: unknown } } | undefined)?.middleware;
+  const middleware = (
+    reads as { readonly middleware?: { readonly beforeModel?: unknown } } | undefined
+  )?.middleware;
   if (typeof middleware?.beforeModel !== "function") return;
   (middleware.beforeModel as (request: object, context: object) => unknown).call(
     middleware,
@@ -362,7 +406,12 @@ export function placeOfSwarm(bus: SwarmLiveBus, chat: string, args: JsonObject):
 
 export type SwarmCommand =
   | { readonly kind: "list" | "help" }
-  | { readonly kind: "steer"; readonly swarm?: string; readonly agent?: string; readonly text: string }
+  | {
+      readonly kind: "steer";
+      readonly swarm?: string;
+      readonly agent?: string;
+      readonly text: string;
+    }
   | {
       readonly kind: "add";
       readonly swarm?: string;
@@ -401,12 +450,18 @@ export function parseSwarmCommand(line: string): SwarmCommand | undefined {
       const agent = /^@([^\s:,]+)[:,]?\s+/u.exec(rest);
       if (agent !== null) rest = rest.slice(agent[0].length).trim();
       if (rest === "" || /^@\S*$/u.test(rest)) return { kind: "help" };
-      return { kind: "steer", ...swarm, ...(agent === null ? {} : { agent: agent[1]! }), text: rest };
+      return {
+        kind: "steer",
+        ...swarm,
+        ...(agent === null ? {} : { agent: agent[1]! }),
+        text: rest,
+      };
     }
     case "add": {
       const swarm = takeId();
       const many = /^(\d{1,5})\s+(?=\S)/u.exec(rest);
-      if (many !== null) rest = rest.slice(many[0].length).replace(/^(?:more\s+)?agents?\s+(?:to\s+|for\s+)?/iu, "");
+      if (many !== null)
+        rest = rest.slice(many[0].length).replace(/^(?:more\s+)?agents?\s+(?:to\s+|for\s+)?/iu, "");
       const named = /(?:^|\s)files?:\s*(.+)$/iu.exec(rest);
       const files = (named?.[1] ?? "").split(/[\s,]+/u).filter((file) => file !== "");
       if (named !== null) rest = rest.slice(0, named.index).trim();
@@ -421,18 +476,6 @@ export function parseSwarmCommand(line: string): SwarmCommand | undefined {
       return { kind: "help" };
   }
 }
-
-/** For the list of commands. */
-export const SWARM_COMMAND = {
-  name: "/swarm",
-  summary: "speak to the swarms that work, add agents or start another one",
-  menuText: "speak to a swarm that works, add agents to it, or start another one",
-  usage: "/swarm steer <words> | /swarm add <task> | /swarm new <task> | /swarm list",
-  aliases: ["/swarms"],
-  acceptsArgs: true,
-  category: "workflow",
-  turnEffect: "command-only",
-} as const;
 
 export const SWARM_HELP = [
   "/swarm steer <words>             all agents of the newest swarm read it at their next step",
@@ -451,44 +494,9 @@ export function wantsMoreAgents(
   text: string,
 ): { readonly count: number; readonly task: string } | undefined {
   const found = WANTS_MORE.exec(text.trim());
-  return found === null ? undefined : { count: Math.max(1, Number(found[1] ?? 1)), task: found[2]!.trim() };
-}
-
-export interface SwarmLineTaken {
-  /** This goes to the model as a message; without it the line is done. */
-  readonly send?: string;
-}
-
-/** What the screen has of the swarms that work. */
-export interface TuiSwarmLive {
-  /** The answer waits for a swarm: what is typed now goes to that swarm. */
-  readonly holdsAnswer: () => boolean;
-  /** Whether this line is for a swarm: `/swarm ...`, or words for an agent that works. */
-  readonly isFor: (line: string) => boolean;
-  /** Does what a line says that is meant for a swarm; `isAnswering`: the model writes an answer now. Undefined: it is not meant for one. */
-  readonly take: (line: string, isAnswering: boolean) => SwarmLineTaken | undefined;
-  /**
-   * Whom words are for that are typed while the answer waits for a swarm: its `agents`, or the `swarm` itself when they ask how far
-   * it is or want more agents. Undefined: Omega, who reads them after the answer. Agents cannot answer a question.
-   */
-  readonly whom: (text: string) => "agents" | "swarm" | undefined;
-  /** Does it. `echoId`: the row of the words, below which it says who reads them. */
-  readonly hears: (text: string, echoId?: string) => void;
-  /** The id of the swarm with this run on the board. */
-  readonly idOfRun: (runId: string) => string | undefined;
-}
-
-export function tuiSwarmLiveOf(controller: unknown): TuiSwarmLive | undefined {
-  const live =
-    typeof controller === "object" && controller !== null
-      ? (controller as { readonly swarmLive?: unknown }).swarmLive
-      : undefined;
-  return typeof live === "object" &&
-    live !== null &&
-    typeof (live as Partial<TuiSwarmLive>).take === "function" &&
-    typeof (live as Partial<TuiSwarmLive>).hears === "function"
-    ? (live as TuiSwarmLive)
-    : undefined;
+  return found === null
+    ? undefined
+    : { count: Math.max(1, Number(found[1] ?? 1)), task: found[2]!.trim() };
 }
 
 export interface SwarmLinesOptions {
@@ -527,14 +535,17 @@ export function createSwarmLines(of: SwarmLinesOptions): TuiSwarmLive {
       void said.heard.then((heard) => of.say(id, hasRead(bus, said, heard, found.agents), echoId));
   };
   /** The agent that a line names first; undefined where no agent has the name: `@src/a.js` is a file. */
-  const toAgent = (line: string): { readonly found: SwarmFound; readonly text: string } | undefined => {
+  const toAgent = (
+    line: string,
+  ): { readonly found: SwarmFound; readonly text: string } | undefined => {
     const agent = /^@([^\s:,]+)[:,]?\s+(\S[\s\S]*)$/u.exec(line.trim());
     if (agent === null || live().length === 0) return undefined;
     const found = bus.find(of.chat(), { agent: agent[1]! });
     if ("why" in found && !found.why.includes(FITS_SEVERAL)) return undefined;
     return { found, text: agent[2]!.trim() };
   };
-  const holding = (): LiveSwarm | undefined => [...live()].reverse().find(({ holdsAnswer }) => holdsAnswer);
+  const holding = (): LiveSwarm | undefined =>
+    [...live()].reverse().find(({ holdsAnswer }) => holdsAnswer);
   const add = (
     wanted: { readonly swarm?: string },
     parts: readonly SwarmPart[],
@@ -543,18 +554,28 @@ export function createSwarmLines(of: SwarmLinesOptions): TuiSwarmLive {
     const found = bus.find(of.chat(), wanted.swarm === undefined ? {} : { swarm: wanted.swarm });
     const id = row();
     if ("why" in found) {
-      if (live().length === 0) return { send: newSwarmRequest(parts.length === 1 ? parts[0]!.goal : `${asked} agents: ${parts[0]!.goal.split("\n", 1)[0]!}`, false) };
+      if (live().length === 0)
+        return {
+          send: newSwarmRequest(
+            parts.length === 1
+              ? parts[0]!.goal
+              : `${asked} agents: ${parts[0]!.goal.split("\n", 1)[0]!}`,
+            false,
+          ),
+        };
       of.say(id, found.why);
       return {};
     }
-    void found.swarm.add(parts, { from: "person", ...(asked > 1 ? { asked } : {}) }).then((added) => {
-      of.say(
-        id,
-        added.ok
-          ? `${agentsOf(added.agents.length)} ${added.agents.length === 1 ? "joins" : "join"} ${added.swarm.id}. It has ${agentsOf(added.swarm.agents.size)} now, and ${added.swarm.most} can work at the same time.`
-          : added.why,
-      );
-    });
+    void found.swarm
+      .add(parts, { from: "person", ...(asked > 1 ? { asked } : {}) })
+      .then((added) => {
+        of.say(
+          id,
+          added.ok
+            ? `${agentsOf(added.agents.length)} ${added.agents.length === 1 ? "joins" : "join"} ${added.swarm.id}. It has ${agentsOf(added.swarm.agents.size)} now, and ${added.swarm.most} can work at the same time.`
+            : added.why,
+        );
+      });
     return {};
   };
   return {
@@ -626,7 +647,9 @@ function readsIt(
   if (only !== undefined) {
     const who = namesOf(bus, swarm, only);
     const verb = only.length === 1 ? "reads" : "read";
-    return now.length > 0 ? `${who} ${verb} this at the next step.` : `${who} ${verb} this first when it begins.`;
+    return now.length > 0
+      ? `${who} ${verb} this at the next step.`
+      : `${who} ${verb} this first when it begins.`;
   }
   if (now.length === 0 && later.length === 0) return `Nobody works in ${swarm.id} any more.`;
   const reading = ({ length }: readonly SwarmAgent[]): string =>
@@ -643,7 +666,8 @@ function hasRead(
 ): string {
   const who = only === undefined ? swarm.id : namesOf(bus, swarm, only);
   if (read === 0) return `${who} ended before this was read.`;
-  if (only !== undefined && missed === 0) return `${who} ${only.length === 1 ? "has" : "have"} read this.`;
+  if (only !== undefined && missed === 0)
+    return `${who} ${only.length === 1 ? "has" : "have"} read this.`;
   return `${who}: ${read.toLocaleString("en-US")} of ${agentsOf(now.length)} ${read === 1 ? "has" : "have"} read this${missed === 0 ? "" : `, ${missed.toLocaleString("en-US")} ended before`}.`;
 }
 
@@ -679,7 +703,9 @@ export function swarmList(swarms: readonly LiveSwarm[]): string {
 }
 
 /** Starts a swarm; what it gives back is why none was started, in words for the person. */
-export async function startedOrWhyNot(start: () => Promise<JsonValue>): Promise<string | undefined> {
+export async function startedOrWhyNot(
+  start: () => Promise<JsonValue>,
+): Promise<string | undefined> {
   try {
     const result = await start();
     if (result === null || typeof result !== "object" || Array.isArray(result)) return undefined;

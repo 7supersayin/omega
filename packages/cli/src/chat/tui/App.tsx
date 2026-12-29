@@ -9430,4 +9430,4 @@ import { useOwnGround } from "./use-own-ground.js";
 import { GO_ON } from "../trouble.js";
 import { omegaDebugEnabled } from "../debug-receipt-lines.js"; import { whereRowGoes } from "./run-rows.js";
 import { neededAtStart } from "./plain-screen.js";
-import { SWARM_COMMAND, tuiSwarmLiveOf } from "../swarm-live-controls.js";
+import { SWARM_COMMAND, tuiSwarmLiveOf } from "../swarm-live-screen.js";

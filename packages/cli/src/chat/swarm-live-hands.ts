@@ -5,7 +5,10 @@
 import type { SwarmLiveBus } from "./swarm-live-bus.js";
 import type { TuiSocietyControl } from "./tui/society-control.js";
 
-export function withSwarmsThatGrow(engine: TuiSocietyControl, bus: SwarmLiveBus): TuiSocietyControl {
+export function withSwarmsThatGrow(
+  engine: TuiSocietyControl,
+  bus: SwarmLiveBus,
+): TuiSocietyControl {
   const held = (isHeld: boolean): void => {
     for (const swarm of bus.all()) swarm.isHeld = isHeld;
     if (!isHeld) bus.places.look();

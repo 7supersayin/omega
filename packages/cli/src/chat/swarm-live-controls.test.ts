@@ -23,11 +23,23 @@ describe("/swarm as it is typed", () => {
     ["/swarm steer use the new prices", { kind: "steer", text: "use the new prices" }],
     ["/swarm steer swarm-2 use it", { kind: "steer", swarm: "swarm-2", text: "use it" }],
     ["/swarm steer @backend: use it", { kind: "steer", agent: "backend", text: "use it" }],
-    ["/swarm steer swarm-2 @backend use it", { kind: "steer", swarm: "swarm-2", agent: "backend", text: "use it" }],
+    [
+      "/swarm steer swarm-2 @backend use it",
+      { kind: "steer", swarm: "swarm-2", agent: "backend", text: "use it" },
+    ],
     ["/swarm add test the levels", { kind: "add", count: 1, task: "test the levels", files: [] }],
-    ["/swarm add 20 test the levels", { kind: "add", count: 20, task: "test the levels", files: [] }],
-    ["/swarm add swarm-1 20 more agents to test the levels", { kind: "add", swarm: "swarm-1", count: 20, task: "test the levels", files: [] }],
-    ["/swarm add build the shop files: src/shop.js, src/shop.css", { kind: "add", count: 1, task: "build the shop", files: ["src/shop.js", "src/shop.css"] }],
+    [
+      "/swarm add 20 test the levels",
+      { kind: "add", count: 20, task: "test the levels", files: [] },
+    ],
+    [
+      "/swarm add swarm-1 20 more agents to test the levels",
+      { kind: "add", swarm: "swarm-1", count: 20, task: "test the levels", files: [] },
+    ],
+    [
+      "/swarm add build the shop files: src/shop.js, src/shop.css",
+      { kind: "add", count: 1, task: "build the shop", files: ["src/shop.js", "src/shop.css"] },
+    ],
     ["/swarm new find missing texts", { kind: "new", task: "find missing texts" }],
     ["/swarm new", { kind: "help" }],
     ["/swarm steer", { kind: "help" }],
@@ -41,16 +53,31 @@ describe("/swarm as it is typed", () => {
       expect(parseSwarmCommand(line)).toBeUndefined();
   });
   it("wants more agents only where a sentence begins with that", () => {
-    expect(wantsMoreAgents("add 20 more agents to test the levels.")).toEqual({ count: 20, task: "test the levels" });
-    expect(wantsMoreAgents("please add another agent for the sounds")).toEqual({ count: 1, task: "the sounds" });
-    for (const text of ["do not add 20 agents to it", "add the discount to the cart", "agents add 3 numbers"])
+    expect(wantsMoreAgents("add 20 more agents to test the levels.")).toEqual({
+      count: 20,
+      task: "test the levels",
+    });
+    expect(wantsMoreAgents("please add another agent for the sounds")).toEqual({
+      count: 1,
+      task: "the sounds",
+    });
+    for (const text of [
+      "do not add 20 agents to it",
+      "add the discount to the cart",
+      "agents add 3 numbers",
+    ])
       expect(wantsMoreAgents(text)).toBeUndefined();
   });
 });
 
 describe("the agents that a call adds", () => {
   it("are as many as it names, each with its own share", () => {
-    const parts = partsToAdd({ agents: [{ task: "a", role: "backend" }, { task: "b", count: 3 }] });
+    const parts = partsToAdd({
+      agents: [
+        { task: "a", role: "backend" },
+        { task: "b", count: 3 },
+      ],
+    });
     expect(Array.isArray(parts) && parts.length).toBe(4);
     expect((parts as readonly { goal: string }[])[3]!.goal).toContain("you are number 3");
   });
@@ -73,7 +100,10 @@ const busWithSwarm = () => {
   const swarm = bus.begin({
     chat: "chat-1",
     about: "make the checkout fast",
-    parts: [{ id: "p1", goal: "read cart.js" }, { id: "p2", goal: "read tax.js" }],
+    parts: [
+      { id: "p1", goal: "read cart.js" },
+      { id: "p2", goal: "read tax.js" },
+    ],
     isBeside: true,
     place: { newFolder: "shop" },
     widthOf: (agents) => Math.min(16, agents),
@@ -104,7 +134,9 @@ describe("the tools of the model", () => {
 
   it("speak to a swarm at once, in the name of Omega and not of the person", async () => {
     const { bus, swarm } = busWithSwarm();
-    expect(await toolsOf(bus).steer.execute({ message: "use the new prices" }, context)).toMatchObject({
+    expect(
+      await toolsOf(bus).steer.execute({ message: "use the new prices" }, context),
+    ).toMatchObject({
       ok: true,
       swarmId: "swarm-1",
       readNow: 1,
@@ -124,7 +156,10 @@ describe("the tools of the model", () => {
   it("add agents to a swarm that works, however many", async () => {
     const { bus, joined } = busWithSwarm();
     expect(
-      await toolsOf(bus).add.execute({ swarmId: "swarm-1", agents: [{ task: "test", count: 100 }], atOnce: 100 }, context),
+      await toolsOf(bus).add.execute(
+        { swarmId: "swarm-1", agents: [{ task: "test", count: 100 }], atOnce: 100 },
+        context,
+      ),
     ).toMatchObject({ ok: true, swarmId: "swarm-1", added: 100, agentsInAll: 102 });
     expect(joined).toHaveLength(100);
   });
@@ -137,23 +172,31 @@ describe("the tools of the model", () => {
       name: "delegate_to_society",
       execute: (input: JsonObject) => (calls.push(input), { ok: true, started: true }),
     } as unknown as ToolDefinition;
-    const result = await toolsOf(bus, { delegate }).add.execute({ agents: [{ task: "a" }, { task: "b" }] }, context);
+    const result = await toolsOf(bus, { delegate }).add.execute(
+      { agents: [{ task: "a" }, { task: "b" }] },
+      context,
+    );
     expect(result).toMatchObject({ ok: true, started: true });
     expect(calls).toEqual([{ children: [{ goal: "a" }, { goal: "b" }] }]);
   });
 
   it("say what works when a name is wrong", async () => {
     const { bus } = busWithSwarm();
-    expect(await toolsOf(bus).steer.execute({ swarmId: "swarm-7", message: "x" }, context)).toEqual({
-      ok: false,
-      error: "swarm-7 does not work now. These do: swarm-1.",
-    });
+    expect(await toolsOf(bus).steer.execute({ swarmId: "swarm-7", message: "x" }, context)).toEqual(
+      {
+        ok: false,
+        error: "swarm-7 does not work now. These do: swarm-1.",
+      },
+    );
   });
 });
 
 describe("the question before agents join", () => {
   const annotated = (name: string): ToolDefinition =>
-    ({ name, annotations: withBuiltInToolIdentity(name, { title: name }) }) as unknown as ToolDefinition;
+    ({
+      name,
+      annotations: withBuiltInToolIdentity(name, { title: name }),
+    }) as unknown as ToolDefinition;
   const tools = ["delegate_to_society", "start_background_task", "add_swarm_agents"].map(annotated);
   const request = (args: JsonObject, name = "add_swarm_agents"): ToolApprovalRequest =>
     ({
@@ -172,22 +215,37 @@ describe("the question before agents join", () => {
       () => tools,
       () => ({ newFolder: "shop" }),
     );
-    expect(await gate(request({ agents: [{ task: "test", count: 30 }] }))).toEqual({ approved: false, reason: "no" });
-    expect(seen[0]).toMatchObject({ toolName: "delegate_to_society", callId: "c1", arguments: { newFolder: "shop" } });
+    expect(await gate(request({ agents: [{ task: "test", count: 30 }] }))).toEqual({
+      approved: false,
+      reason: "no",
+    });
+    expect(seen[0]).toMatchObject({
+      toolName: "delegate_to_society",
+      callId: "c1",
+      arguments: { newFolder: "shop" },
+    });
     expect((seen[0]!.arguments["children"] as unknown[]).length).toBe(30);
     await gate(request({ agents: [{ task: "one" }] }));
-    expect(seen[1]).toMatchObject({ toolName: "start_background_task", arguments: { task: "one" } });
+    expect(seen[1]).toMatchObject({
+      toolName: "start_background_task",
+      arguments: { task: "one" },
+    });
     await gate(request({ x: 1 }, "delegate_to_society"));
     expect(seen[2]!.arguments).toEqual({ x: 1 });
   });
 
   it("lets only the first ones join when the person says so", async () => {
     const gate = asStartingAgents(
-      async (asked) => ({ approved: true, arguments: { children: (asked.arguments["children"] as JsonObject[]).slice(0, 10) } }),
+      async (asked) => ({
+        approved: true,
+        arguments: { children: (asked.arguments["children"] as JsonObject[]).slice(0, 10) },
+      }),
       () => tools,
       () => ({}),
     );
-    const { arguments: args } = await gate(request({ swarmId: "swarm-1", agents: [{ task: "test", count: 30 }] }));
+    const { arguments: args } = await gate(
+      request({ swarmId: "swarm-1", agents: [{ task: "test", count: 30 }] }),
+    );
     expect(args).toMatchObject({ swarmId: "swarm-1" });
     expect((args!["agents"] as unknown[]).length).toBe(10);
   });
@@ -209,7 +267,9 @@ describe("the lines of the person", () => {
     const { bus, swarm } = busWithSwarm();
     const { lines, rows } = linesOf(bus);
     lines.take("/swarm steer use the new prices", false);
-    expect(rows()).toEqual(["swarm-1 changes direction: 1 agent reads this at the next step, 1 more when they begin."]);
+    expect(rows()).toEqual([
+      "swarm-1 changes direction: 1 agent reads this at the next step, 1 more when they begin.",
+    ]);
     swarm.take("p1");
     await Promise.resolve();
     await Promise.resolve();
@@ -221,7 +281,9 @@ describe("the lines of the person", () => {
     expect(lines.take("/swarm new find missing texts", false)).toEqual({
       send: "Use a team of helpers for this, several at the same time: find missing texts",
     });
-    expect(lines.take("/swarm add test the levels", false)).toMatchObject({ send: expect.any(String) as string });
+    expect(lines.take("/swarm add test the levels", false)).toMatchObject({
+      send: expect.any(String) as string,
+    });
     expect(lines.isFor("@backend use it")).toBe(false);
     expect(lines.whom("use it")).toBeUndefined();
   });

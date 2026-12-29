@@ -11,7 +11,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
 import type { JsonObject, JsonValue, SocietyTreeStreamEvent } from "@omega/core";
 import { ownField } from "../own-fields.js";
-import { tellTasks, type NamedPart, type TeamWatch, type ToldRun } from "../society/member-watch.js";
+import {
+  tellTasks,
+  type NamedPart,
+  type TeamWatch,
+  type ToldRun,
+} from "../society/member-watch.js";
 import { teamClock } from "../society/person-wait.js";
 import type {
   FixedSocietyMemberRunner,
@@ -20,12 +25,7 @@ import type {
 import { omegaWrote } from "./request-lines.js";
 import { TIMED_OUT } from "./tui/team-words.js";
 import type { SocietyLaneTreeHooks } from "./society-lane-tree.js";
-import type {
-  LiveSwarm,
-  SwarmAgent,
-  SwarmLiveBus,
-  SwarmNote,
-} from "./swarm-live-bus.js";
+import type { LiveSwarm, SwarmAgent, SwarmLiveBus, SwarmNote } from "./swarm-live-bus.js";
 
 /** Several agents that write have one copy of the folder together, and their files come into the folder in one go. */
 export interface WritersInHand {
@@ -139,7 +139,10 @@ export class SwarmInHand {
   hears(runner: FixedSocietyMemberRunner): FixedSocietyMemberRunner {
     return async (input) => {
       const part = input.subtaskId;
-      this.swarm.begins(part, { memberId: input.assignee, goal: input.objective.split("\n", 1)[0]! });
+      this.swarm.begins(part, {
+        memberId: input.assignee,
+        goal: input.objective.split("\n", 1)[0]!,
+      });
       const before = this.swarm.beforeItBegins(part);
       const context: FixedSocietyMemberRunnerInput["context"] = {
         ...input.context,
@@ -169,7 +172,12 @@ export class SwarmInHand {
 
   /** Before an agent of the engine begins: it waits for a place, and no time of it is counted. */
   async begins(
-    task: { readonly subtaskId: string; readonly taskId: string; readonly runId: string; readonly nodeId: string },
+    task: {
+      readonly subtaskId: string;
+      readonly taskId: string;
+      readonly runId: string;
+      readonly nodeId: string;
+    },
     signal: AbortSignal | undefined,
   ): Promise<void> {
     const agent = this.swarm.agents.get(task.subtaskId);
@@ -279,7 +287,8 @@ export class SwarmInHand {
 
   /** Two agents of one swarm never write the same file. A file of another swarm is guarded where the copy is made. */
   private takenFile(writes: readonly SwarmAgent[]): string | undefined {
-    const plain = (file: string): string => path.posix.normalize(file.replaceAll("\\", "/")).toLowerCase();
+    const plain = (file: string): string =>
+      path.posix.normalize(file.replaceAll("\\", "/")).toLowerCase();
     const owners = new Map<string, SwarmAgent>();
     for (const agent of this.swarm.open())
       if (!writes.includes(agent)) for (const file of agent.files) owners.set(plain(file), agent);
@@ -372,7 +381,15 @@ export class SwarmInHand {
     await this.of.bus.places.take(this.swarm, part, signal);
     const memberId = `joined-${part}`;
     const { runId = "", nodeId = "" } = this.swarm;
-    const task = { runId, nodeId, taskId: `${nodeId}:${part}`, subtaskId: part, objective: goal, assignee: memberId, depth: 0 };
+    const task = {
+      runId,
+      nodeId,
+      taskId: `${nodeId}:${part}`,
+      subtaskId: part,
+      objective: goal,
+      assignee: memberId,
+      depth: 0,
+    };
     if (signal.aborted) {
       this.swarm.ends(part, "stopped");
       this.of.bus.places.leave(this.swarm, part);
@@ -406,7 +423,12 @@ export class SwarmInHand {
             signal,
             context: {
               askMemberUnavailable: "you joined the team while it worked",
-              subtask: { id: part, role: role ?? "explore", successCriterion: "answered", dependsOn: [] },
+              subtask: {
+                id: part,
+                role: role ?? "explore",
+                successCriterion: "answered",
+                dependsOn: [],
+              },
               dependencyContext: "",
               recalledMemory: "",
               adoptedCapabilities: "",
@@ -429,7 +451,9 @@ export class SwarmInHand {
     this.of.lanes?.afterMemberTask({
       ...task,
       outcome: isDone ? "completed" : signal.aborted ? "canceled" : "failed",
-      evidenceSummary: (result.why ?? firstLine(result.answer ?? "")).replace(/\s+/gu, " ").slice(0, 200),
+      evidenceSummary: (result.why ?? firstLine(result.answer ?? ""))
+        .replace(/\s+/gu, " ")
+        .slice(0, 200),
     });
     this.emit("agent.task.completed", {
       memberId,
@@ -488,7 +512,10 @@ export class SwarmInHand {
       .filter((one) => !undone.includes(one))
       .map(({ agent, answer: one }) => `[Joined later: ${firstLine(agent.goal)}]\n${one!.trim()}`);
     const before = ownField(whole, "mergedArtifact");
-    const text = [...(typeof before === "string" && before.trim() !== "" ? [before] : []), ...found];
+    const text = [
+      ...(typeof before === "string" && before.trim() !== "" ? [before] : []),
+      ...found,
+    ];
     return {
       ...whole,
       ...(text.length === 0 ? {} : { mergedArtifact: text.join("\n---\n") }),

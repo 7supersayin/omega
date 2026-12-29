@@ -81,7 +81,9 @@ describe("a swarm that works", () => {
     // Nobody has made a step yet, and the chat did not wait for one.
     expect(requestsWith(WORDS)).toHaveLength(0);
     const tools = chat!.model.chat.at(-1)!.tools.map(({ name }) => name);
-    expect(tools).toEqual(expect.arrayContaining(["steer_swarm", "add_swarm_agents", "delegate_to_society"]));
+    expect(tools).toEqual(
+      expect.arrayContaining(["steer_swarm", "add_swarm_agents", "delegate_to_society"]),
+    );
     chat!.release(...first(...CHECKOUT));
     await chat!.until(() => work(...CHECKOUT));
     expect(requestsWith(WORDS)).toHaveLength(2);
@@ -159,13 +161,15 @@ describe("a swarm that works", () => {
     chat!.release("first: read mail.js", "read mail.js");
     await chat!.until(() => chat!.answers().includes("All three are done."));
     const told = textOf(chat!.model.chat.at(-1)!);
-    for (const goal of [...CHECKOUT, "read mail.js"]) expect(told).toContain(`${goal}: read src/a.js`);
+    for (const goal of [...CHECKOUT, "read mail.js"])
+      expect(told).toContain(`${goal}: read src/a.js`);
     expect(chat!.jobs()[0]!.numbers).toMatchObject({ all: 3, done: 3, failed: 0 });
   }, 60_000);
 
   it("takes up a hundred agents, a few at a time, and none of them is refused", async () => {
     await openWith([{ text: "All are done." }], {
-      member: (_, goal) => (goal.startsWith("test level") ? { content: `${goal} works` } : undefined),
+      member: (_, goal) =>
+        goal.startsWith("test level") ? { content: `${goal} works` } : undefined,
     });
     await chat!.until(() => work(...CHECKOUT));
     expect(type("/swarm add 100 test level by level")).toEqual({});
@@ -212,7 +216,13 @@ describe("a swarm that works", () => {
     const write = (file: string) => ({ task: `build ${file}`, files: [file] });
     await openWith(
       [
-        { calls: [call("add-1", "add_swarm_agents", { agents: [write("src/mail.js"), write("src/shop.js")] })] },
+        {
+          calls: [
+            call("add-1", "add_swarm_agents", {
+              agents: [write("src/mail.js"), write("src/shop.js")],
+            }),
+          ],
+        },
         { text: "Two more write." },
         { calls: [call("add-2", "add_swarm_agents", { agents: [write("src/Mail.js")] })] },
         { text: "That file has its agent." },
@@ -227,14 +237,22 @@ describe("a swarm that works", () => {
             ? { content: `${file} is built`, after: `end: ${file}` }
             : {
                 content: "",
-                toolCalls: [{ id: `w-${file}`, name: "file_write", arguments: { path: file, content: `// ${file}\n` } }],
+                toolCalls: [
+                  {
+                    id: `w-${file}`,
+                    name: "file_write",
+                    arguments: { path: file, content: `// ${file}\n` },
+                  },
+                ],
               };
         },
       },
     );
     await chat!.until(() => work(...CHECKOUT) && chat!.status.busy === false);
     chat!.send("add two agents that build the mail and the shop");
-    await chat!.until(() => work("end: src/mail.js", "end: src/shop.js") && chat!.status.busy === false);
+    await chat!.until(
+      () => work("end: src/mail.js", "end: src/shop.js") && chat!.status.busy === false,
+    );
     const inFolder = (file: string): boolean => existsSync(path.join(chat!.workspace, file));
     // They write in a copy: the person's folder has nothing of it yet.
     expect(inFolder("src/mail.js")).toBe(false);
@@ -243,7 +261,9 @@ describe("a swarm that works", () => {
     expect(textOf(chat!.model.chat.at(-1)!)).toContain("is written by another agent of swarm-1");
     chat!.release("end: src/mail.js", "end: src/shop.js");
     await chat!.until(() => inFolder("src/mail.js") && inFolder("src/shop.js"));
-    expect(readFileSync(path.join(chat!.workspace, "src/mail.js"), "utf8")).toBe("// src/mail.js\n");
+    expect(readFileSync(path.join(chat!.workspace, "src/mail.js"), "utf8")).toBe(
+      "// src/mail.js\n",
+    );
     chat!.release(...CHECKOUT);
     await chat!.until(() => chat!.answers().includes("All of it is there."));
     const told = textOf(chat!.model.chat.at(-1)!);
@@ -258,7 +278,9 @@ describe("a swarm that works", () => {
     await chat!.until(() => work(...CHECKOUT));
     type("/swarm add read mail.js");
     type("/swarm add read search.js");
-    await chat!.until(() => said().includes("It has 4 agents now, and 4 can work at the same time."));
+    await chat!.until(() =>
+      said().includes("It has 4 agents now, and 4 can work at the same time."),
+    );
     await chat!.until(() => work("read mail.js", "read search.js"));
     const helper = (goal: string) =>
       [...chat!.boards.newest!.current()].find(({ task }) => task === goal)!;
@@ -277,10 +299,17 @@ describe("a swarm that works", () => {
   it("asks before the model adds many, and nobody joins after a no", async () => {
     await openWith(
       [
-        { calls: [call("add-1", "add_swarm_agents", { agents: [{ task: "test the levels", count: 30 }] })] },
+        {
+          calls: [
+            call("add-1", "add_swarm_agents", { agents: [{ task: "test the levels", count: 30 }] }),
+          ],
+        },
         { text: "Then not." },
       ],
-      { member: () => undefined, onCard: (card) => (/30/u.test(card.yes?.title ?? "") ? "deny" : "once") },
+      {
+        member: () => undefined,
+        onCard: (card) => (/30/u.test(card.yes?.title ?? "") ? "deny" : "once"),
+      },
     );
     await chat!.until(() => work(...CHECKOUT) && chat!.status.busy === false);
     chat!.send("what else could be tested");

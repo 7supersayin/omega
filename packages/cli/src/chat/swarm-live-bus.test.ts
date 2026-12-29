@@ -10,14 +10,20 @@ import {
 const facts = (parts: number, more: Partial<SwarmFacts> = {}): SwarmFacts => ({
   chat: "chat-1",
   about: "make the checkout fast",
-  parts: Array.from({ length: parts }, (_, index) => ({ id: `p${index + 1}`, goal: `part ${index + 1}` })),
+  parts: Array.from({ length: parts }, (_, index) => ({
+    id: `p${index + 1}`,
+    goal: `part ${index + 1}`,
+  })),
   isBeside: true,
   place: {},
   widthOf: (agents) => Math.min(16, agents === 0 ? 16 : agents),
   ...more,
 });
 const person = (text: string) => ({ text, from: "person" }) as const;
-const opened = (swarm: LiveSwarm, grows: () => Promise<string | undefined> = async () => undefined) =>
+const opened = (
+  swarm: LiveSwarm,
+  grows: () => Promise<string | undefined> = async () => undefined,
+) =>
   swarm.opens({ grows, secretRead: () => undefined, stops: () => false, hasRead: () => undefined });
 const texts = (notes: readonly { readonly text: string }[]) => notes.map(({ text }) => text);
 
@@ -68,7 +74,11 @@ describe("whom somebody means", () => {
       { id: "p2", goal: "b", role: "researcher" },
     ];
     bus.begin(facts(0, { parts }));
-    bus.names = () => new Map([["p1", "Server writer"], ["p2", "Price reader"]]);
+    bus.names = () =>
+      new Map([
+        ["p1", "Server writer"],
+        ["p2", "Price reader"],
+      ]);
     for (const agent of ["server-writer", "BACKEND", "server.js", "serv"])
       expect(agentsOf(bus.find("chat-1", { agent }))).toEqual(["p1"]);
     expect(agentsOf(bus.find("chat-1", { agent: "price" }))).toEqual(["p2"]);
@@ -80,7 +90,12 @@ describe("whom somebody means", () => {
   it("is everybody of a role, and never a guess between two names", () => {
     const bus = new SwarmLiveBus();
     bus.begin(facts(0, { parts: roles("backend", "backend", "tests") }));
-    bus.names = () => new Map([["p1", "Cart reader"], ["p2", "Cart writer"], ["p3", "Tests"]]);
+    bus.names = () =>
+      new Map([
+        ["p1", "Cart reader"],
+        ["p2", "Cart writer"],
+        ["p3", "Tests"],
+      ]);
     expect(agentsOf(bus.find("chat-1", { agent: "backend" }))).toEqual(["p1", "p2"]);
     expect(agentsOf(bus.find("chat-1", { agent: "cart" }))).toBe(
       "cart fits several agents: Cart reader, Cart writer.",
@@ -108,17 +123,24 @@ describe("agents that join", () => {
     const bus = new SwarmLiveBus();
     const swarm = bus.begin(facts(2));
     // Before its run is there nobody could start them.
-    expect(await swarm.add([{ goal: "more" }], { from: "person" })).toMatchObject({ ok: false, isOver: true });
+    expect(await swarm.add([{ goal: "more" }], { from: "person" })).toMatchObject({
+      ok: false,
+      isOver: true,
+    });
     opened(swarm);
     const added = await swarm.add([{ goal: "a" }, { goal: "b" }], { from: "omega", asked: 40 });
     expect(added).toMatchObject({ ok: true, agents: ["added-1-1", "added-1-2"] });
     expect(swarm.agents.size).toBe(4);
     bus.over(swarm);
-    expect(await swarm.add([{ goal: "c" }], { from: "person" })).toMatchObject({ ok: false, isOver: true });
+    expect(await swarm.add([{ goal: "c" }], { from: "person" })).toMatchObject({
+      ok: false,
+      isOver: true,
+    });
   });
 
   it("make a swarm wider when the person names their number, and never narrower", async () => {
-    const width = (agents: number, asked: number | undefined): number => Math.min(agents, asked ?? 16, 32);
+    const width = (agents: number, asked: number | undefined): number =>
+      Math.min(agents, asked ?? 16, 32);
     const swarm = new SwarmLiveBus().begin(facts(40, { widthOf: width }));
     opened(swarm);
     expect(swarm.most).toBe(16);
@@ -153,7 +175,8 @@ describe("the places of all swarms", () => {
     const bus = new SwarmLiveBus();
     const places = new SwarmPlaces(4);
     const [large, small] = [bus.begin(facts(10)), bus.begin(facts(2))];
-    for (const part of ["p1", "p2", "p3", "p4"]) expect(await begun(places, large, part)).toBe(true);
+    for (const part of ["p1", "p2", "p3", "p4"])
+      expect(await begun(places, large, part)).toBe(true);
     expect(await begun(places, large, "p5")).toBe(false);
     expect(await begun(places, small, "p1")).toBe(true);
     let next = "";

@@ -289,10 +289,7 @@ export class LiveSwarm {
   }
 
   /** More agents for this swarm. Those that find no free place wait for one, as its first ones do. */
-  async add(
-    parts: readonly SwarmPart[],
-    { asked, secrets }: SwarmGrowth,
-  ): Promise<SwarmAdded> {
+  async add(parts: readonly SwarmPart[], { asked, secrets }: SwarmGrowth): Promise<SwarmAdded> {
     const over = {
       ok: false,
       isOver: true,
@@ -412,8 +409,7 @@ export class SwarmPlaces {
 export type NamesOfAgents = (swarm: LiveSwarm) => ReadonlyMap<string, string>;
 
 export type SwarmFound =
-  | { readonly swarm: LiveSwarm; readonly agents?: readonly SwarmAgent[] }
-  | { readonly why: string };
+  { readonly swarm: LiveSwarm; readonly agents?: readonly SwarmAgent[] } | { readonly why: string };
 
 const plain = (name: string): string =>
   name
@@ -494,7 +490,8 @@ export class SwarmLiveBus {
     if (wanted.swarm !== undefined) {
       const id = wanted.swarm.trim().toLowerCase();
       among = among.filter((swarm) => swarm.id === id || swarm.id === `swarm-${id}`);
-      if (among.length === 0) return { why: `${wanted.swarm} does not work now. These do: ${ids}.` };
+      if (among.length === 0)
+        return { why: `${wanted.swarm} does not work now. These do: ${ids}.` };
     }
     if (wanted.agent === undefined) return { swarm: among[0]! };
     const name = plain(wanted.agent);
@@ -528,7 +525,8 @@ export class SwarmLiveBus {
 }
 
 type Names = ReadonlyMap<string, string>;
-const nameIn = (names: Names, { part, role }: SwarmAgent): string => names.get(part) ?? role ?? part;
+const nameIn = (names: Names, { part, role }: SwarmAgent): string =>
+  names.get(part) ?? role ?? part;
 
 /** The agents with exactly this name, else with this role, part or file, else those whose name begins with it. */
 function called(swarm: LiveSwarm, name: string, names: Names): readonly SwarmAgent[] {
