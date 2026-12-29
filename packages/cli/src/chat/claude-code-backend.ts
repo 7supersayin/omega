@@ -189,12 +189,16 @@ export async function validateClaudeCodeConfigDir(input: string, env: NodeJS.Pro
   if (raw.length === 0) throw new Error("Claude Code config directory cannot be empty.");
   const requested = path.resolve(raw);
   const roots = [env["OMEGA_HOME"], env["HOME"]].filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => path.resolve(v));
-  if (!roots.some((root) => requested === root || requested.startsWith(`${root}${path.sep}`))) {
-    throw new Error("Claude Code config directory must be contained inside $HOME or $OMEGA_HOME.");
+  const containingRoot = roots.find((root) => {
+    const relative = path.relative(root, requested);
+    return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
+  });
+  if (containingRoot === undefined) {
+    throw new Error("Claude Code config directory must be strictly contained inside $HOME or $OMEGA_HOME.");
   }
   // Walk every existing component so a symlinked parent cannot smuggle a profile elsewhere.
-  for (const root of roots) {
-    if (requested === root || requested.startsWith(`${root}${path.sep}`)) {
+  for (const root of [containingRoot]) {
+    {
       const relative = path.relative(root, requested);
       let cursor = root;
       for (const part of relative.split(path.sep).filter(Boolean)) {
@@ -216,7 +220,8 @@ export async function validateClaudeCodeConfigDir(input: string, env: NodeJS.Pro
   if (st === undefined) await mkdir(requested, { recursive: true, mode: 0o700 });
   await chmod(requested, 0o700);
   const canonical = await realpath(requested);
-  if (!roots.some((root) => canonical === root || canonical.startsWith(`${root}${path.sep}`))) {
+  const canonicalRelative = path.relative(containingRoot, canonical);
+  if (canonicalRelative.length === 0 || canonicalRelative.startsWith("..") || path.isAbsolute(canonicalRelative)) {
     throw new Error("Claude Code config directory resolves outside $HOME or $OMEGA_HOME.");
   }
   return canonical;

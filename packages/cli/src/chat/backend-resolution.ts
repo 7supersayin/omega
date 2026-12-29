@@ -30,6 +30,7 @@ import { createGatewayChatProvider, resolveGatewayModelId } from "./gateway-bill
 import { gatewayCompletionsBaseUrl, loadGatewayAuth } from "../gateway-auth-store.js";
 import {
   CLAUDE_CODE_BACKEND,
+  CLAUDE_CODE_DEFAULT_MODEL,
   resolveClaudeCodeChatBackend,
 } from "./claude-code-backend.js";
 import {
