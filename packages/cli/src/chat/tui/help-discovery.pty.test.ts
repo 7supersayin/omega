@@ -166,9 +166,11 @@ describe("finding a command in the full-screen chat (real PTY, scripted offline 
     const capture = drive(80, 24, [...run("/now", "running"), ...run("/yolo", "/yolo →")], "end");
     expect(capture.failedWait).toBeNull();
     const { history } = await screenAt(capture, 80, 24);
+    // Beside the first row of what Omega says stands its star.
+    const withoutStar = (line: string): string => line.replace(/^ *◆ (?:Omega)? */u, "").trim();
     const now = history.findIndex((line) => /^ *(?:▸ )?You +\/now *$/u.test(line)); // in the block of the person
     expect(now, history.join("\n")).toBeGreaterThan(-1);
-    expect(history.slice(now + 1).map((line) => line.trim()).filter((line) => line.length > 0 && !/^└─+┘$|^◆ Omega$/u.test(line)).slice(0, 3)).toEqual([
+    expect(history.slice(now + 1).map(withoutStar).filter((line) => line.length > 0 && !/^└─+┘$|^◆ Omega$/u.test(line)).slice(0, 3)).toEqual([
       "model    echo, the offline stand-in (no real model answers)",
       "next     /getstarted — connect a model, then type a task",
       "running  nothing",
@@ -177,9 +179,9 @@ describe("finding a command in the full-screen chat (real PTY, scripted offline 
     expect(text).not.toMatch(/release|M-1\.R0|organism|lanes:/u);
 
     // One line of text, which the 80-column screen wraps once.
-    const yolo = history.findIndex((line) => line.trim().startsWith("/yolo →"));
+    const yolo = history.findIndex((line) => withoutStar(line).startsWith("/yolo →"));
     expect(yolo, text).toBeGreaterThan(-1);
-    expect(history.slice(yolo, yolo + 2).map((line) => line.trim()).join(" ")).toBe(
+    expect(history.slice(yolo, yolo + 2).map(withoutStar).join(" ")).toBe(
       "/yolo → /mode full-access lets Omega act without asking; or start it with omega chat --yolo"
     );
     expect(text).not.toContain("guidance-only");

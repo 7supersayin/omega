@@ -124,7 +124,7 @@ describe("the own message at the top", () => {
       expect(row.replace(/\u001b\[[\d;]*m/gu, "")).not.toMatch(
         /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u,
       );
-      expect(plain(row)).toMatch(/^ +You {2,}gone helloevil world +$/u);
+      expect(plain(row)).toMatch(/^ *You {2,}gone helloevil world +$/u);
     }
   });
 });

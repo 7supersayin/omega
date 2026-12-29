@@ -145,7 +145,7 @@ describe("the chat with closed steps", () => {
     await step(shell("npm test"));
     await end("All tests pass.");
     expect(frame()).toMatch(
-      /All tests pass\.\n\n +(?:Took \d+s · )?(?:tests ran, result not seen|npm test ended well)/iu,
+      /All tests pass\.\n +(?:Took \d+s · )?(?:tests ran, result not seen|npm test ended well)/iu,
     );
     expect(frame()).toContain("All tests pass.");
     expect(frame()).not.toContain("output line");
@@ -225,7 +225,7 @@ describe("the chat with closed steps", () => {
     await begin();
     await step(shell("npm run lint"));
     await pause(500);
-    expect(frame()).toMatch(/ Omega +Ran +npm run lint +200 lines/u);
+    expect(frame()).toMatch(/^ +(?:Omega +)?Ran +npm run lint +200 lines/mu);
     expect(frame()).toMatch(/◆ +Waiting for stub-model(?: · \d+s)? · Esc stops/u);
     expect(frame()).not.toMatch(/▌ Working|so far|Nothing needs you/u);
     expect(messageBoxRow(frame())).toMatch(/^▍? ?Write here$/u);
@@ -287,7 +287,7 @@ describe("the chat with closed steps", () => {
     h.onStatus({ busy: false, statusLabel: "ready", settledTurn: true });
     h.onMessage({ id: "verify-caveat-1-x", role: "system", text: "Still open: it is 13 wide, not 12." });
     await pause(500);
-    expect(frame()).toMatch(/Changed\.\n\n[^✓✗\n]*token\.ts[^✓✗\n]*\n\n +Still open: it is 13 wide, not 12\./u);
+    expect(frame()).toMatch(/Changed\.\n[^✓✗\n]*token\.ts[^✓✗\n]*\n\n +Still open: it is 13 wide, not 12\./u);
   });
 
   it("Ctrl+O never changes a saved setting; /verbose is saved under its own name", async () => {

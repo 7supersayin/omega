@@ -304,7 +304,7 @@ describe("the upper edge of the chat", () => {
       const all = seen().join("\n");
       const isWhole = all.includes("What");
       starts.add(String(isWhole));
-      expect(all.includes("◆ Omega"), all).toBe(true);
+      expect(all, all).toMatch(isWhole ? /◆ What/u : /◆ Omega/u);
     }
     expect(starts).toEqual(new Set(["true", "false"]));
   }, 120_000);
@@ -346,7 +346,7 @@ describe("the upper edge of the chat", () => {
       said("u1", "user", "explain it"),
       said("a1", "assistant", Array.from({ length: 6 }, () => block).join("\n\n")),
     ];
-    // A low window has surfaces without an edge of their own.
+    // In no window a surface has an edge of its own.
     for (const [rows, isLow] of [
       [40, false],
       [28, true],
@@ -357,7 +357,7 @@ describe("the upper edge of the chat", () => {
           .slice(1)
           .find((row) => /\w/u.test(row) && !row.includes("Omega"));
         expect(first, `${rows}, ${card}:\n${seen().join("\n")}`).toMatch(
-          /^ {3}(?:The code is here\.|JavaScript|const line1 = 1;)$/u,
+          /^ {3}(?:The code is here\.|const line1 = 1;(?: +JavaScript)?)$/u,
         );
       }
   }, 60_000);
@@ -497,7 +497,7 @@ describe("a turn of the wheel", () => {
 
   it("puts what is drawn already to another row, and does not draw the App for that", async () => {
     const { seen, api } = await open(long, 100, 40);
-    api.now!.scrollBy(3); // the end is left: the App has to know
+    api.now!.scrollBy(6); // the end is left: the App has to know. No message leaves the drawn part in the next steps.
     await settled();
     const before = seen();
     const drawn = api.drawn!;

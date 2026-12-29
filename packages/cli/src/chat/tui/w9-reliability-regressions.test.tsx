@@ -238,7 +238,7 @@ describe("2. CommonMark nested code fences", () => {
     ].join("\n");
     const inst = render(<Markdown theme={resolveTuiTheme("color")} text={doc} columns={80} />);
     const frame = inst.lastFrame() ?? "";
-    expect(frame.split("\n").map((line) => line.trimEnd())).toEqual([expect.stringMatching(/^▄{80,}$/u), "```bash", "echo STILL_INSIDE_TILDE_FENCE", "```", expect.stringMatching(/^▀{80,}$/u)]);
+    expect(frame.split("\n").map((line) => line.trimEnd())).toEqual(["```bash", "echo STILL_INSIDE_TILDE_FENCE", "```"]);
   });
 
   it("unwraps whole-message ````markdown wrappers while keeping balanced inner fences intact", () => {
