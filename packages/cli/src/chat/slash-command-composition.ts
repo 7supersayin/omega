@@ -669,7 +669,7 @@ export function createChatSlashComposition(
       operator: operatorSnapshot(input.operatorState),
       config: input.config,
       mcpServerCount: (input.getMcpServers?.() ?? input.config.mcpServers ?? []).length,
-      mcpToolCount: input.mcpToolNames.size,
+      mcpToolCount: input.mcpToolNames.size, swarmWorktree: swarmWorktreeNow(input.workspaceRoot, io.env ?? process.env),
       ...(input.sentinelTokenBudget !== undefined ? { sentinelTokenBudget: input.sentinelTokenBudget } : {}),
       ...(input.sentinelCostBudgetUsd !== undefined ? { sentinelCostBudgetUsd: input.sentinelCostBudgetUsd } : {}), modelRegistry: modelRegistryConfigView(input.getModel(), input.getProvider?.() ?? input.provider, overlayVendor())
     }),
@@ -3132,3 +3132,4 @@ function buildPlainAccountSummary(
     ...(connected.total > 1 ? { connectedCount: connected.total, connectedProxies: connected.proxies } : {}),
   };
 }
+import { swarmWorktreeNow } from "./config.js";

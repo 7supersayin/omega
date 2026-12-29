@@ -9,12 +9,14 @@ import {
   type JsonObject,
   LocalSandbox,
   type ModelRequest,
+  type SocietyTreeStreamEvent,
   OmegaRuntime,
   ProviderRegistry,
   type ToolExecutionContext,
   ToolRegistry,
 } from "@omega/core";
 import { functionModel } from "@omega/core/testing";
+import type { TeamWatch } from "../society/member-watch.js";
 import { chatTools } from "./agent-runtime.js";
 import { makeChatApproveTool } from "./approval-gate.js";
 import {
@@ -27,6 +29,7 @@ import type { ChatPermissionMode } from "./operator-state.js";
 import type { PermissionProfile } from "./permission-profiles.js";
 import { chatSandboxPolicy } from "./sandbox-policy.js";
 import { teamWriting } from "./society-member-copies.js";
+import { resolveSwarmWorktreePolicy } from "./swarm-worktree-policy.js";
 import type { TeamPlaces } from "./team-folder.js";
 import { holdToolCallsToRules, toolRuleRequirement } from "./tool-rules-in-force.js";
 import type { ChatConfirmRequest, ChatEditDelta } from "./types.js";
@@ -63,6 +66,11 @@ export interface Chat {
   readonly fails?: (part: string) => string | Error | undefined;
   readonly canWrite?: boolean;
   readonly places?: TeamPlaces;
+  /** `OMEGA_SWARM_WORKTREE`. */
+  readonly worktrees?: string;
+  /** What the screen hears of the agents. */
+  readonly watch?: TeamWatch;
+  readonly onEvent?: (event: SocietyTreeStreamEvent) => void;
 }
 
 /** One call of the tool as the chat makes it. */
@@ -87,6 +95,9 @@ export function chatIn(
     hasHooks = false,
     fails = () => undefined,
     places,
+    worktrees,
+    watch,
+    onEvent,
   }: Chat = {},
 ) {
   const files = (): string[] => readdirSync(path.join(folder, "src")).sort();
@@ -196,6 +207,8 @@ export function chatIn(
     told.push(result.name);
     changed.push(result.content);
   });
+  if (watch !== undefined) wiring.attachTeamWatchSink(watch);
+  if (onEvent !== undefined) wiring.attachSocietyStreamSink(onEvent);
   wiring.attachMemberBinding({
     runtime,
     baseAgent,
@@ -212,6 +225,7 @@ export function chatIn(
             confirm,
             say: (line) => said.push(line),
             ...(places === undefined ? {} : { places }),
+            worktrees: () => resolveSwarmWorktreePolicy({ OMEGA_SWARM_WORKTREE: worktrees }),
           }),
         }
       : {}),

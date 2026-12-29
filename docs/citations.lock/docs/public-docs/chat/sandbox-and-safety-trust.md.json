@@ -19,7 +19,7 @@
       "packages/cli/src/chat/background-runtime.ts:1451": [{ "text": "sleep: (ms, signal) => sleepForBackgroundRetry(input.sleep, ms, signal),", "sha": "d8116e441051" }],
       "packages/cli/src/chat/config.ts:1535-1590": [{ "text": "function withholdTrustGatedProjectSetup(project: ChatConfig, file: string): { readonly project: ChatConfig; readonly diagnostics: ChatConfigDiagnostic[] } {", "sha": "e9f93d97d4a2" }],
       "packages/cli/src/chat/config.ts:236-248": [{ "text": "/**", "sha": "f55730a112eb" }],
-      "packages/cli/src/chat/config.ts:890-897": [{ "text": "// The repo's own config text reaches the prompt only in a trusted directory: outside one, the trust-gated setup fields", "sha": "689850a26d86" }],
+      "packages/cli/src/chat/config.ts:890-897": [{ "text": "// The repo's own config text reaches the prompt only in a trusted directory: outside one, the trust-gated setup fields", "sha": "adaaa748ed4f" }],
       "packages/cli/src/chat/directory-trust-argv.ts:155-230": [{ "text": "* Record an argv-asserted decision: the answer for a directory that has none yet, or (TUI-B08) a", "sha": "61d251dd7440" }],
       "packages/cli/src/chat/directory-trust-command.ts:104-218": [{ "text": "export async function trustDirectoryCommand(args: readonly string[], io: TrustDirectoryCommandIo = processIo()): Promise<number> {", "sha": "0ed98a9cfa33" }],
       "packages/cli/src/chat/directory-trust-line-card.ts:65-146": [{ "text": "/** Ask, apply and report. Resolves with the decision made, or `undefined` when the card was left unanswered. */", "sha": "9d73459ed8fc" }],

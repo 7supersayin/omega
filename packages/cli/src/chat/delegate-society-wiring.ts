@@ -465,7 +465,7 @@ export function createCooperativeDelegateSocietyTool(
         parts,
         wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, askedAtOnce(given), wiring?.isOnThisComputer?.() === true,
       ));
-      const writing = await startWritingTeam(input, (delegationLevel.getStore() ?? 0) > 0 ? undefined : wiring?.memberBinding()?.writing, given, { atOnce: width, ...(bridge !== undefined ? { onWorktree: bridge.onWorktree, onMessage: bridge.onMessage } : {}) }); if (writing !== undefined && "refused" in writing) return writing.refused; if (writing !== undefined) input = writing.input; const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
+      const writing = await startWritingTeam(input, (delegationLevel.getStore() ?? 0) > 0 ? undefined : wiring?.memberBinding()?.writing, given, { atOnce: width, onWorktree: (news) => { bridge?.onWorktree(news); tellWorktree(watch, news); }, ...(bridge !== undefined ? { onMessage: bridge.onMessage } : {}) }); if (writing !== undefined && "refused" in writing) return writing.refused; if (writing !== undefined) input = writing.input; const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
       const tellParts = partsTeller(watch, input); const teamOver = announceTeam(watch, { kind: "forming", at: Date.now(), talk: true, atOnce: width, ...(helperLimitMs !== undefined ? { helperLimitMs } : {}), ...(teamLimitMs !== undefined ? { teamLimitMs } : {}) });
       const starts = createTeamStarts(); const hands = wiring?.controls.begin(); const joins: JoinSwarm | undefined = hands === undefined ? undefined : (children, options) => writing !== undefined ? writing.join(children, hands.control, options) : joinReaders(input, children, hands.control, options); if (joins !== undefined) hands?.opens(joins);
@@ -623,7 +623,7 @@ import { firstCallGoesAhead } from "../society/team-first-call.js";
 import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";
 import { createTeamStarts } from "../society/team-starts.js";
-import { announceTeam, tellTasks, type TeamWatch } from "../society/member-watch.js";
+import { announceTeam, tellTasks, tellWorktree, type TeamWatch } from "../society/member-watch.js";
 import { BRING_IN, bringKeptFilesIn, joinReaders, PARTS_THAT_WRITE, startWritingTeam, type TeamWriting, withNamedFiles, withoutFiles } from "./writing-team.js";
 
 /** The call can also name files that an earlier team made and nobody took: they are shown once more, and no agent starts. */

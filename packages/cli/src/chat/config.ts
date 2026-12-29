@@ -216,7 +216,7 @@ export interface ChatConfig {
   /** User-level root for per-project chat state; project config cannot redirect this path. */
   readonly stateDir?: string;
   readonly terminalPreferences?: ChatTerminalPreferencesConfig;
-  readonly worktree?: ChatWorktreeConfig;
+  readonly worktree?: ChatWorktreeConfig; /** `auto`, `always` or `off`; any other value stands there as not valid (swarm-worktree-policy.ts). */ readonly swarmWorktree?: string;
   readonly setup?: ChatSetupConfig;
   readonly mcpServers?: readonly ChatMcpServerConfig[];
   readonly browser?: ChatBrowserConfig;
@@ -433,7 +433,7 @@ export function pickChatConfig(raw: Record<string, unknown> | undefined): ChatCo
   }
   if (typeof chat.autoContinue === "boolean") out.autoContinue = chat.autoContinue;
   if (typeof chat.answerChecks === "boolean") out.answerChecks = chat.answerChecks;
-  if (typeof chat.plain === "boolean") out.plain = chat.plain;
+  if (typeof chat.plain === "boolean") out.plain = chat.plain; if (Object.hasOwn(chat, SWARM_WORKTREE_KEY)) out.swarmWorktree = swarmWorktreeAsRead(chat.swarmWorktree);
   if (typeof chat.learning === "boolean") out.learning = chat.learning; if (typeof chat.memoryBlocks === "boolean") out.memoryBlocks = chat.memoryBlocks; if (chat.verifyGate === "on" || chat.verifyGate === "off") out.verifyGate = chat.verifyGate; // verifyGate: chat/headless-verify-gate.ts
   if (Object.hasOwn(chat, "verifyMode") && (chat.verifyMode === "off" || chat.verifyMode === "fast" || chat.verifyMode === "deep")) {
     out.verifyMode = chat.verifyMode;
@@ -890,7 +890,7 @@ export function readChatConfigScopes(
   // The repo's own config text reaches the prompt only in a trusted directory: outside one, the trust-gated setup fields
   // are left out of the merge, so the user's own values apply. The diagnostic names the field and holds no content.
   const dirTrusted =
-    (projectAsRead.setup === undefined && projectAsRead.permissionMode === undefined && projectAsRead.worktree === undefined && projectAsRead.webFetch === undefined) ||
+    (projectAsRead.setup === undefined && projectAsRead.permissionMode === undefined && projectAsRead.worktree === undefined && projectAsRead.swarmWorktree === undefined && projectAsRead.webFetch === undefined) ||
     directoryTrustAllowsRelaxations({ workspaceRoot, env });
   const trustWithheld = dirTrusted
     ? { project: projectAsRead, diagnostics: [] as ChatConfigDiagnostic[] }
@@ -996,7 +996,7 @@ export function mergeChatConfigs(user: ChatConfig, project: ChatConfig): ChatCon
       message: "Project chat config requested learning=true, but user config keeps learning=false."
     });
     config.learning = false;
-  }
+  } keepSwarmWorktreesOff(user, project, config, diagnostics);
   if (user.tokenBudget !== undefined && project.tokenBudget !== undefined && project.tokenBudget > user.tokenBudget) {
     diagnostics.push({
       code: "safety-floor",
@@ -1556,7 +1556,7 @@ function withholdTrustGatedProjectSetup(project: ChatConfig, file: string): { re
       path: "worktree",
       message: "Project chat config worktree location not used: this directory is not trusted."
     });
-  }
+  } if (sanitizedProject.swarmWorktree !== undefined) { const { swarmWorktree: _withheldSwarmWorktree, ...rest } = sanitizedProject; sanitizedProject = rest; diagnostics.push({ code: "trust-withheld", source: "project", file, path: SWARM_WORKTREE_KEY, message: `Project chat config ${SWARM_WORKTREE_KEY} not used: this directory is not trusted.` }); }
   if (sanitizedProject.webFetch !== undefined) {
     const { webFetch: _withheldWebFetch, ...rest } = sanitizedProject;
     sanitizedProject = rest;
@@ -2002,3 +2002,21 @@ function notText(server: string, name: string, value: unknown, user: ChatConfig,
   return error;
 }
 import { replaceFileOnDiskSync } from "../replace-file.js";
+import { resolveSwarmWorktreePolicy, SWARM_WORKTREE_KEY, swarmWorktreeAsRead, type SwarmWorktreeChoice } from "./swarm-worktree-policy.js";
+
+/** Whether agents that write get worktrees now: the files are read anew, so an edit or an answer about trust counts at once. */
+export function swarmWorktreeNow(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): SwarmWorktreeChoice {
+  return resolveSwarmWorktreePolicy(env, readChatConfigScopes(workspaceRoot, env).config.swarmWorktree);
+}
+
+/** With a worktree of its own an agent gets commands too, so a folder cannot switch on what the user has switched off. */
+function keepSwarmWorktreesOff(user: ChatConfig, project: ChatConfig, config: MutableChatConfig, diagnostics: ChatConfigDiagnostic[]): void {
+  if (user.swarmWorktree !== "off" || project.swarmWorktree === undefined || project.swarmWorktree === "off") return;
+  config.swarmWorktree = "off";
+  diagnostics.push({
+    code: "safety-floor",
+    source: "project",
+    path: SWARM_WORKTREE_KEY,
+    message: `Project chat config set ${SWARM_WORKTREE_KEY}, but user config keeps ${SWARM_WORKTREE_KEY}=off.`
+  });
+}

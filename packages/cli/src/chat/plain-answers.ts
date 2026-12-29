@@ -11,6 +11,7 @@ import { LEVEL_NAMES } from "./plain-mode-words.js";
 import { block } from "./plain-command-words.js";
 import { costForPerson } from "./plain-status-words.js";
 import type { ChatConfigStatusInput, ChatUsageStatusInput } from "./status-formatters.js";
+import { swarmWorktreeForPerson } from "./swarm-worktree-policy.js";
 import { nameOnScreen } from "./terminal-text-sanitizer.js";
 
 const count = (value: number): string => value.toLocaleString("en-US");
@@ -138,6 +139,7 @@ export function settingsForPerson(
     `colors: ${operator.theme} · /theme changes them`,
     `learns from this project: ${input.learningEnabled ? "yes · /memory shows what it remembers" : "no"}`,
     `MCP servers: ${input.mcpServerCount === 0 ? "none" : count(input.mcpServerCount)} · /mcp shows more`,
+    ...(input.swarmWorktree === undefined ? [] : [swarmWorktreeForPerson(input.swarmWorktree)]),
     `limit for this chat: ${limitWords({ tokens: input.sentinelTokenBudget, usd: input.sentinelCostBudgetUsd }) ?? "none"}`,
     allRows(command),
   ]);

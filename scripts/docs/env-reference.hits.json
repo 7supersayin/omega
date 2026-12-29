@@ -8301,6 +8301,20 @@
       ],
       "literals": []
     },
+    "OMEGA_SWARM_WORKTREE": {
+      "group": "Chat and the terminal CLI",
+      "documented": true,
+      "packages": [
+        "@omega/cli"
+      ],
+      "reads": [
+        "packages/cli/src/chat/swarm-worktree-policy.ts:56"
+      ],
+      "named": [
+        "packages/cli/src/chat/swarm-worktree-policy.ts:10"
+      ],
+      "literals": []
+    },
     "OMEGA_TB2_DIR": {
       "group": "Benchmarks and Terminal-Bench (internal)",
       "documented": true,

@@ -5,6 +5,7 @@
  * character is not a name: it is left out when the file is read, so no surface has to clean it, and the load reports
  * which key was ignored without repeating its value.
  */
+import { isSwarmWorktreeSetting, SWARM_WORKTREE_KEY } from "./swarm-worktree-policy.js";
 import { plainNameText } from "./terminal-text-sanitizer.js";
 import type { ChatConfig, ChatConfigDiagnostic, ChatConfigDiagnosticSource } from "./config.js";
 
@@ -56,14 +57,24 @@ export function configNameDiagnostics(
   if (raw === undefined) return [];
   const chat = chatSection(raw);
   const tooLong = overlongConfigModel(raw) !== undefined;
-  return (["backend", "model", "fetchProvider"] as const)
+  const isWrong =
+    Object.hasOwn(chat, SWARM_WORKTREE_KEY) && !isSwarmWorktreeSetting(chat[SWARM_WORKTREE_KEY]);
+  const worktrees: ChatConfigDiagnostic = {
+    code: "invalid-shape",
+    source,
+    file,
+    path: SWARM_WORKTREE_KEY,
+    message: `${source} chat config "${SWARM_WORKTREE_KEY}" is not auto, always or off. Agents that write do not start while it applies.`,
+  };
+  const names = (["backend", "model", "fetchProvider"] as const)
     .filter((key) => typeof chat[key] === "string" && !isPlainConfigName(chat[key]))
     .filter((key) => key !== "model" || !tooLong)
-    .map((key) => ({
+    .map((key): ChatConfigDiagnostic => ({
       code: "invalid-shape",
       source,
       file,
       path: key,
       message: `${source} chat config "${key}" ignored because it holds control characters.${key === "backend" && !tooLong && isPlainConfigName(chat["model"]) ? ' Its "model" is not used either.' : ""}`,
     }));
+  return isWrong ? [...names, worktrees] : names;
 }

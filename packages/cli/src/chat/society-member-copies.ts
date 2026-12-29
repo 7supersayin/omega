@@ -48,8 +48,9 @@ export function teamWriting(input: {
   readonly confirm?: TeamWriting["confirm"];
   readonly say?: TeamWriting["say"];
   readonly claims?: TeamWriting["claims"];
+  readonly worktrees?: TeamWriting["worktrees"];
 }): TeamWriting {
-  const { workspaceRoot, tools, wrap, level, history, places, confirm, say, claims } = input;
+  const { workspaceRoot, tools, wrap, level, history, places, confirm, say, claims, worktrees } = input;
   return {
     copyTools: chatSocietyMemberCopyTools({ workspaceRoot, tools, ...(wrap !== undefined ? { wrap } : {}) }),
     edits: () => (level() === "plan" ? "refused" : level() === "default" ? "asked" : "allowed"),
@@ -58,6 +59,7 @@ export function teamWriting(input: {
     ...(confirm !== undefined ? { confirm } : {}),
     ...(say !== undefined ? { say } : {}),
     ...(claims !== undefined ? { claims } : {}),
+    ...(worktrees !== undefined ? { worktrees } : {}),
   };
 }
 

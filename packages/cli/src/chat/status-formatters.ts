@@ -2200,6 +2200,8 @@ export interface ChatConfigStatusInput {
   readonly modelRegistry?: ChatModelRegistryConfigView;
   /** Per-key provenance rendered as a source badge in human config output and exposed in JSON. */
   readonly provenance?: readonly ConfigKeyProvenance[];
+  /** Whether agents that write get worktrees of their own, and what set it. */
+  readonly swarmWorktree?: SwarmWorktreeChoice;
 }
 
 function configSourceBadge(input: ChatConfigStatusInput, key: string): string {
@@ -2217,6 +2219,7 @@ export function formatConfigStatus(input: ChatConfigStatusInput): string {
     preactionDeny: input.config.preactionDeny,
     tokenBudget: input.config.tokenBudget,
     costBudgetUsd: input.config.costBudgetUsd,
+    swarmWorktree: input.config.swarmWorktree,
     terminalPreferences: input.config.terminalPreferences,
     setupCompletedAt: input.config.setup?.completedAt,
     shellEnvironment: input.config.setup?.shellEnvironment,
@@ -2242,6 +2245,7 @@ export function formatConfigStatus(input: ChatConfigStatusInput): string {
       ...(input.sentinelTokenBudget !== undefined ? { token: input.sentinelTokenBudget } : {}),
       ...(input.sentinelCostBudgetUsd !== undefined ? { usd: input.sentinelCostBudgetUsd } : {})
     },
+    ...(input.swarmWorktree !== undefined ? { swarmWorktree: input.swarmWorktree } : {}),
     ...(input.modelRegistry !== undefined ? { modelRegistry: input.modelRegistry } : {})
   };
   const provenance = ownField(input, "provenance");
@@ -2286,6 +2290,7 @@ export function formatConfigStatus(input: ChatConfigStatusInput): string {
     input.sentinelTokenBudget !== undefined || input.sentinelCostBudgetUsd !== undefined
       ? `    budgets            : ${input.sentinelTokenBudget !== undefined ? `${input.sentinelTokenBudget} tokens` : "no token budget"} · ${input.sentinelCostBudgetUsd !== undefined ? `$${input.sentinelCostBudgetUsd}` : "no USD budget"}`
       : "    budgets            : none configured",
+    ...(input.swarmWorktree !== undefined ? [`    agent worktrees    : ${input.swarmWorktree.ok ? input.swarmWorktree.setting : input.swarmWorktree.why}${configSourceBadge(input, "swarmWorktree")}`] : []),
     ...(input.modelRegistry !== undefined ? formatModelRegistryConfigLines(input.modelRegistry) : []),
     ...(configuredLines.length > 0 ? ["    configured defaults:", ...configuredLines] : ["    configured defaults: none"]),
     ""
@@ -4555,3 +4560,4 @@ function lastRequestLine(sent: ChatLastRequestSize, allTools: number): string {
   return `    last answered    : ${counted} · ~${sent.estimatedMessageTokens} instructions, recalled memory and messages · ~${sent.estimatedToolSchemaTokens} schemas of ${sent.tools} of ${allTools} tools`;
 }
 import { type ChildEndReason, childNote, childStatusOf, waitsForReply } from "./child-status.js";
+import type { SwarmWorktreeChoice } from "./swarm-worktree-policy.js";

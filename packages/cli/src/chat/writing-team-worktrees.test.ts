@@ -11,9 +11,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { JsonObject } from "@omega/core";
+import type { JsonObject, SocietyTreeStreamEvent } from "@omega/core";
+import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TeamWatchEvent } from "../society/member-watch.js";
 import { backgroundWorktreesOf } from "./background-worktrees.js";
+import { TeamBoards } from "./tui/team-boards.js";
+import { worktreeWords } from "./tui/team-draw.js";
 import { chatIn, looks, type Step, write, writer } from "./writing-team.test-helper.js";
 
 // A busy machine takes its time for so many git processes.
@@ -196,6 +200,112 @@ describe("agents that write in a git repository", () => {
     expect(asked.filter((one) => /message/u.test(one))).toEqual([]);
     expect(asked.filter((one) => one.includes("ls src"))).toEqual([]);
     expect(asked.filter((one) => one.includes("touch built-"))).toHaveLength(2);
+  });
+
+  it.each(["on", "per-agent", "Always"])(
+    "do not start while the policy is %j",
+    async (worktrees) => {
+      const chat = chatIn(folder, { worktrees });
+      const answer = await chat.call([writer("a"), writer("b")]);
+      expect(answer).toEqual({
+        ok: false,
+        agentsStarted: 0,
+        error: "No agent was started. OMEGA_SWARM_WORKTREE must be auto, always or off.",
+      });
+      expect([chat.cards, [...chat.offered], branches()]).toEqual([[], [], []]);
+      expect(git("status", "--porcelain")).toBe("");
+      // Who only reads has nothing to do with it.
+      const reads = await chat.call([looks, writer("b", { role: "review" })]);
+      expect(reads).not.toHaveProperty("agentsStarted");
+    },
+  );
+
+  it("share one copy, without commands, when worktrees are off", async () => {
+    const chat = chatIn(folder, { worktrees: "off" });
+    const answer = await chat.call([writer("a"), writer("b")]);
+    expect(answer).toMatchObject({ ok: true, files: { inTheFolder: 2 } });
+    expect(answer).not.toHaveProperty("worktrees");
+    expect(chat.offered).not.toContain("shell");
+    const both = { scope: ["src/main.js"] };
+    // In one copy a file has one agent.
+    expect(await chat.call([writer("a", both), writer("b", both)])).toMatchObject({
+      ok: false,
+      agentsStarted: 0,
+    });
+  });
+
+  it.each([
+    ["auto", false],
+    ["always", true],
+  ])("one that writes alone has a worktree with %s: %s", async (worktrees, has) => {
+    const chat = chatIn(folder, { worktrees });
+    const answer = await chat.call([writer("a"), looks]);
+    expect(answer).toMatchObject({ ok: true, files: { inTheFolder: 1 } });
+    expect(Object.hasOwn(answer, "worktrees")).toBe(has);
+    expect(chat.offered.has("shell")).toBe(has);
+  });
+
+  /** The board of a chat that hears of its agents as the full-screen chat does. */
+  function watched() {
+    const boards = new TeamBoards(() => ({ text: "Build the game", at: Date.now() }));
+    boards.messageBegan();
+    const branchOf = (part: string): string | undefined => {
+      const agents = [...(boards.newest?.helpers.values() ?? [])];
+      const agent = agents.find(({ partId }) => partId === part);
+      return agent === undefined ? undefined : worktreeWords(agent, 1_000);
+    };
+    return {
+      branchOf,
+      watch: (event: TeamWatchEvent) => boards.watch(event),
+      onEvent: (event: SocietyTreeStreamEvent) =>
+        boards.event(event as unknown as SocietyBoardEvent),
+    };
+  }
+
+  it("show their branch while they work, and that it was joined", async () => {
+    const { branchOf, ...screen } = watched();
+    const during: (string | undefined)[] = [];
+    const chat = chatIn(folder, {
+      ...screen,
+      steps: (part) => {
+        during.push(branchOf(part));
+        return [write(`src/${part}.js`)];
+      },
+    });
+    expect(await chat.call([writer("a"), writer("b"), looks])).toMatchObject({ ok: true });
+    expect(during.length).toBeGreaterThan(1);
+    for (const words of during)
+      expect(words).toMatch(/^omega\/chat\/swarm-\S+\/[ab]\S* · \/\S*omega-chat-worktrees\/\S+$/u);
+    expect(branchOf("a")).toBe("joined with the work of the others");
+    expect(branchOf("looks")).toBeUndefined();
+  });
+
+  it("show the branch and the checkout that hold each version of a conflict", async () => {
+    const { branchOf, ...screen } = watched();
+    const both = { scope: ["src/main.js"] };
+    const chat = chatIn(folder, {
+      ...screen,
+      steps: (part) => [write("src/main.js", `${part}\n`)],
+    });
+    const answer = await chat.call([writer("a", both), writer("b", both)]);
+    const { kept } = answer["worktrees"] as {
+      kept: { part: string; branch: string; worktreePath: string }[];
+    };
+    expect(kept).toHaveLength(2);
+    for (const { part, branch, worktreePath } of kept) {
+      expect(branchOf(part)).toBe(`${branch} · conflict, kept · ${worktreePath}`);
+      expect(git("show", `${branch}:src/main.js`)).toBe(part);
+      expect(existsSync(worktreePath)).toBe(true);
+    }
+  });
+
+  it("show the one branch that holds all of it when the person does not take it", async () => {
+    const { branchOf, ...screen } = watched();
+    const chat = chatIn(folder, { ...screen, answers: ({ kind }) => kind !== "file_edit" });
+    const answer = await chat.call([writer("a"), writer("b")]);
+    const { allOn } = answer["worktrees"] as { allOn: string };
+    expect(branches()).toEqual([allOn]);
+    for (const part of ["a", "b"]) expect(branchOf(part)).toBe(`${allOn} · kept`);
   });
 
   it("share one copy as before where there is no repository", async () => {

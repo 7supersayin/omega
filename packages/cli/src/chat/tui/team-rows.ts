@@ -17,7 +17,7 @@ import {
   type TeamWatchEvent,
   type WatchedHelper,
 } from "../../society/member-watch.js";
-import type { SocietyTree } from "../../society/contract.js";
+import type { SocietyMemberWorktree, SocietyTree } from "../../society/contract.js";
 import { BoardJobs } from "./board-jobs.js";
 import { TeamFeed, type TeamMessage, type TeamParty } from "./team-feed.js";
 import { helperName, jobName, nameKey, roleOfId, taskName } from "./team-names.js";
@@ -159,6 +159,12 @@ export interface TeamHelper {
   readonly steps: TeamStep[];
   stepCount: number;
   readonly changed: Set<string>;
+  /** The git worktree it writes in. Its branch goes when the work of all is joined; one in conflict stays. */
+  worktree?: {
+    readonly branch: string;
+    readonly path?: string;
+    readonly is: SocietyMemberWorktree["state"];
+  };
   /** What the provider reported for its requests; undefined until the first report. */
   tokens?: TeamTokens;
   model?: string;
@@ -750,6 +756,12 @@ export class TeamBoardModel {
     }
     const row = this.watchedRow(event.of);
     if (row === undefined) return;
+    if (event.kind === "worktree") {
+      // Most of it is told when the agent has ended: nothing begins again, and nothing was heard of it.
+      const { branch, path, is } = event;
+      row.worktree = { branch, ...(path === undefined ? {} : { path }), is };
+      return;
+    }
     begins(row, event.at);
     this.counted(row);
     if (event.kind === "asks") {

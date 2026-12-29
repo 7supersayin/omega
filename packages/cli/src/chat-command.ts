@@ -233,7 +233,7 @@ import {
   checkpointFailedTurn,
   checkpointInterruptedTurn
 } from "./chat/turn-checkpoint.js"; import { tagOfSentAgain } from "./chat/transcript-turns.js";
-import { formatChatConfigDiagnostics, loadChatConfig, loadChatConfigWithDiagnostics, warningsForChatOutput } from "./chat/config.js";
+import { formatChatConfigDiagnostics, loadChatConfig, loadChatConfigWithDiagnostics, swarmWorktreeNow, warningsForChatOutput } from "./chat/config.js";
 import { withConfiguredChatStateDirectory } from "./chat/state-directory.js";
 import {
   createChatSlashComposition,
@@ -1995,7 +1995,7 @@ async function runChatCommand(
       tools,
       sessionId,
       workspaceId: projectId,
-      ...(userId !== undefined ? { userId } : {}), ...(resolveSocietyMemberCopiesFromArgs(cfgArgs) ? { memberCopies: chatSocietyMemberCopyTools({ workspaceRoot, tools }) } : {}), writing: teamWriting({ workspaceRoot, tools, places: swarm.places, level: runtimePermissionMode, history: { undoStack: editUndoStack, redoStack: editRedoStack, reply: () => editReply }, ...(isTty && io.nobodyAnswers !== true ? { confirm: refusedTeamChanges.watch((request) => requestChatConfirmation(promptIo, isTty, request)) } : {}), say: (line) => { process.stderr.write(`\n${line}\n`); } }),
+      ...(userId !== undefined ? { userId } : {}), ...(resolveSocietyMemberCopiesFromArgs(cfgArgs) ? { memberCopies: chatSocietyMemberCopyTools({ workspaceRoot, tools }) } : {}), writing: teamWriting({ workspaceRoot, tools, places: swarm.places, worktrees: () => swarmWorktreeNow(workspaceRoot, io.env ?? process.env), level: runtimePermissionMode, history: { undoStack: editUndoStack, redoStack: editRedoStack, reply: () => editReply }, ...(isTty && io.nobodyAnswers !== true ? { confirm: refusedTeamChanges.watch((request) => requestChatConfirmation(promptIo, isTty, request)) } : {}), say: (line) => { process.stderr.write(`\n${line}\n`); } }),
     });
   };
   const goOnWith = (nextProvider: ModelProvider, nextModel: string | undefined): void => {

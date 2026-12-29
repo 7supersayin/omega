@@ -44,7 +44,6 @@ import type { SocietyBoard, SocietyBoardMessage } from "../society/society-board
 import type {
   SocietyWorktreeNews,
   SocietyWorktreePart,
-  SocietyWorktreePolicy,
   SocietyWorktrees,
 } from "../society/society-worktrees.js";
 import type {
@@ -84,6 +83,7 @@ import { placeOnDisk } from "./looking-commands.js";
 import { ensureOmegaDirGitignore } from "./omega-dir-gitignore.js";
 import { isReadBeforeYes } from "./read-before-yes.js";
 import { protectedFileRefusal } from "./refused-anyway.js";
+import type { SwarmWorktreeChoice } from "./swarm-worktree-policy.js";
 import { type TeamFolder, TeamPlaces, whatTheyDo } from "./team-folder.js";
 import { stringifyTerminalSafeJson } from "./terminal-text-sanitizer.js";
 import { isInVain, NOT_WRITTEN } from "./tui/team-words.js";
@@ -113,8 +113,8 @@ export interface TeamWriting {
   readonly keepForUndo?: (files: readonly string[]) => () => void;
   /** Per-chat active writing-file claims and settlement mutex for beside writing swarms. */
   readonly claims?: ActiveWritingClaims;
-  /** Whether each agent that writes works in a git worktree of its own. `auto` unless given. */
-  readonly worktrees?: SocietyWorktreePolicy;
+  /** Whether each agent that writes works in a git worktree of its own, asked once for each team. `auto` unless given. */
+  readonly worktrees?: () => SwarmWorktreeChoice;
 }
 
 /** What the model is told about parts that write. It stands in the description of `delegate_to_society`. */
@@ -535,6 +535,8 @@ export async function startWritingTeam(
       "Agents that write cannot be started from here. Write the files yourself, or start parts that only read (without `files`).",
     );
   }
+  const worktrees = writing.worktrees?.();
+  if (worktrees?.ok === false) return notStarted(worktrees.why);
   const frozen = writingScopeBeside();
   const edits = editModeBeside(writing.edits());
   if (edits === "refused") {
@@ -565,8 +567,8 @@ export async function startWritingTeam(
       import("../society/society-board.js"),
     ]);
   const canBeApart =
-    writing.worktrees !== "shared" &&
-    writing.worktrees !== "none" &&
+    worktrees?.policy !== "shared" &&
+    worktrees?.policy !== "none" &&
     (await whyNoSocietyWorktrees(folder)) === undefined;
   const collision = whyPartsCollide(parts, folder, canBeApart);
   if (collision !== undefined) return notStarted(collision);
@@ -633,7 +635,7 @@ export async function startWritingTeam(
   const swarm = await startSocietyWorktrees({
     workspaceRoot: folder,
     parts: childrenOf(given).map((child, at) => laneOfPart(child, parts[at]!)),
-    ...(writing.worktrees === undefined ? {} : { policy: writing.worktrees }),
+    ...(worktrees === undefined ? {} : { policy: worktrees.policy }),
     ...(screen.atOnce === undefined ? {} : { atOnce: screen.atOnce }),
     ...(screen.onWorktree === undefined ? {} : { onChange: screen.onWorktree }),
   });
@@ -916,6 +918,11 @@ export async function startWritingTeam(
       }
       // The branches go when their work is in the folder. Until then they hold it.
       const branch = await swarm.landed(came.isWell && came.inFolder > 0);
+      // It was not taken: one branch holds the work of all of them now, and their own are gone.
+      if (branch !== undefined)
+        for (const news of joined.members)
+          if (news.worktree.state === "merged")
+            screen.onWorktree?.({ ...news, worktree: { ...news.worktree, branch, state: "kept" } });
       isOver();
       places.isOver(asWritten);
       for (const { file, event } of held)

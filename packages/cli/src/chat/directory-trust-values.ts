@@ -22,6 +22,7 @@ type Show = (value: unknown) => string;
 /** The settings of `.omega/chat.config.json` that a question names, with what their values are. */
 const SETTINGS: ReadonlyMap<string, Show> = new Map<string, Show>([
   ["worktree", fields({ root: shownPath, allowedRoots: list(shownPath) })],
+  ["swarmWorktree", oneOf("auto", "always", "off")],
   ["webFetch", fields({ allowCidrs: list(shownAddresses) })],
   ["setup.sandboxRoots", list(shownPath)],
   ["setup.shellEnvironment", fields({ kind: oneOf("venv", "conda", "bash-env"), path: shownPath })],
