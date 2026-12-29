@@ -135,14 +135,12 @@ describe("Enter held on the trust card while waiting messages come back to the c
     { waiting: ["first question", "/stop"], box: ["first question"] },
     { waiting: ["/fixx the login bug"], box: ["/fixx the login bug"] },
     {
-      // The mode is refused before anything runs: the message comes back, and the command that waited is named.
       waiting: ["/fixx the login bug", "/mode full-access", "first question"],
-      box: ["first question"],
-      named: "Not run, because the permission mode you asked for is not in force: “/fixx the login bug”.",
+      box: ["first question", "/fixx the login bug"],
     },
   ])(
     "sends nothing of $box when $waiting wait",
-    async ({ waiting, box, named }) => {
+    async ({ waiting, box }) => {
       const app = await openCard(waiting);
       await app.answerHoldingEnter("trust");
       const shown = inTheBox(box.join(" "));
@@ -150,7 +148,6 @@ describe("Enter held on the trust card while waiting messages come back to the c
       await settled();
       expect(app.sent()).toEqual([]);
       expect(app.screen()).toMatch(shown);
-      if (named !== undefined) expect(app.screen()).toContain(named);
     },
     90_000,
   );

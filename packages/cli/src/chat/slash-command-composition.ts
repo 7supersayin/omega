@@ -2938,9 +2938,9 @@ export function createPermissionModeSlashCommand<Ctx>(
             ].join("\n"));
         return;
       }
-      const refusal = modeRefusal(io.env ?? process.env, normalized);
-      if (refusal !== undefined) {
-        preview?.("refused");
+      const refusal = preview === undefined ? modeRefusal(io.env ?? process.env, normalized) : undefined;
+      if (refusal !== undefined) { // Whoever only reads a line (`preview`) asks the managed settings itself: a message sent before it still goes out.
+        // The mode that stays is the one in force.
         const mode = modeInForce(loadManagedSettings(io.env ?? process.env).settings, state.permissionMode);
         writeOut(io, json
           ? receipt({ ok: false, reason: "managed-mode-policy", requested: normalized, mode, message: refusal, valid: CHAT_PERMISSION_MODES, changed: false })
