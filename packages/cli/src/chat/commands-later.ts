@@ -809,7 +809,16 @@ export function localWorkflowCommandsLater<Ctx>(
 ): readonly ChatSlashCommand<Ctx>[] {
   const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> =>
     (await import("./local-workflow-surface.js")).createLocalWorkflowSlashCommands<Ctx>(input);
-  return LOCAL_WORKFLOW.map((listed) => later<Ctx>(listed, load));
+  // The chat asks first about these two where the shell is not isolated, and their help says so only then.
+  const how = "; asks first where the sandbox cannot isolate the shell";
+  return LOCAL_WORKFLOW.map((listed) =>
+    later<Ctx>(
+      input.asksWhereNotIsolated === true && (listed.name === "/test" || listed.name === "/lint")
+        ? { ...listed, summary: listed.summary.replace(" through the sandbox", how) }
+        : listed,
+      load,
+    ),
+  );
 }
 
 export function promptWorkflowCommandsLater<Ctx extends PromptWorkflowSlashContext>(
@@ -1037,7 +1046,7 @@ const BACKGROUND_LANE: readonly Listed[] = [
   {
     name: "/task",
     summary:
-      "show or follow one background lane, or open its worktree — /task <id> [--follow|shell|open]",
+      "show or follow one background lane, read its conversation, or open its worktree — /task <id> [--follow|--transcript|shell|open]",
     acceptsArgs: true,
     source: "builtin",
   },

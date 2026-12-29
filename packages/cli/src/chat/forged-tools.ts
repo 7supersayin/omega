@@ -16,6 +16,8 @@
  *    not write files, spawn child processes, start workers or load native addons. On an older Node, or one
  *    that cannot be asked, nothing runs, neither a call nor a test, and the error says why.
  *    The host's own Node version is not consulted: the sandbox may run another;
+ *    In chat the sandbox (team-tool-sandbox.ts) runs the Node that runs Omega, which has the model;
+ *    in chat, `.env`, `secrets`, `.ssh` and the credential stores in it are closed too (team-tool-closed-files.ts).
  *    A symlink inside that directory that leads out of it would defeat this (Node follows it), so a prelude
  *    (forge-symlink-guard.ts) first refuses the run when any link under the root leaves it;
  *  - sandbox command/timeout policy — bounds the `node` invocation + runtime.
@@ -74,6 +76,8 @@ export function parseForgedTools(artifact: string): readonly ForgedTool[] {
 
 /** Minimal sandbox surface (matches core Sandbox.run) so the runner is testable with a fake. */
 export interface ForgeSandbox {
+  /** Files of the workspace this code may not read (team-tool-closed-files.ts): the link check leaves them out, and `preload` closes them. */
+  readonly closedFiles?: { readonly folders: readonly string[]; readonly preload: string };
   run(command: {
     command: string;
     args?: string[];
@@ -225,14 +229,16 @@ async function spawnForgedTool(
   const signal = options.signal === undefined ? stop.signal : AbortSignal.any([stop.signal, options.signal]);
   try {
     let why = "";
+    const { closedFiles } = sandbox;
     const confinement = await sandboxNodePermissionArgs(sandbox, undefined, (reason) => { why = reason; });
     if (confinement.length === 0) return { ok: false, stop: "unconfined", error: notConfined(options.test === true, why) };
     // The link walk is its own spawn, finished before any model code is parsed (see forge-symlink-guard.ts).
-    const guard = await sandbox.run({ command: "node", args: [...confinement, "-e", forgeLinkGuardPrelude(undefined, forgeLinkAllowList(confinement[1]?.replace("--allow-fs-read=", "") ?? ""))], timeoutMs });
+    const guard = await sandbox.run({ command: "node", args: [...confinement, "-e", forgeLinkGuardPrelude(undefined, forgeLinkAllowList(confinement[1]?.replace("--allow-fs-read=", "") ?? ""), closedFiles?.folders)], timeoutMs });
     if (guard.exitCode !== 0) return { ok: false, error: (guard.stderr ?? "").trim() || `link check exited ${guard.exitCode}` };
-    const networkDeny = options.test === true ? ["--import", `data:text/javascript,${encodeURIComponent(FORGE_TEST_NETWORK_DENY)}`] : [];
+    const preloads = [...(closedFiles !== undefined ? [closedFiles.preload] : []), ...(options.test === true ? [FORGE_TEST_NETWORK_DENY] : [])]
+      .flatMap((source) => ["--import", `data:text/javascript,${encodeURIComponent(source)}`]);
     res = await sandbox.run({
-      command: "node", args: [...confinement, ...networkDeny, "--disallow-code-generation-from-strings", "-e", `${tool.code}\n${HARNESS}`, JSON.stringify(input ?? null)], timeoutMs,
+      command: "node", args: [...confinement, ...preloads, "--disallow-code-generation-from-strings", "-e", `${tool.code}\n${HARNESS}`, JSON.stringify(input ?? null)], timeoutMs,
       ...(options.test === true ? { signal, onStdoutChunk: count, onStderrChunk: count } : {})
     });
   } catch (err) {
@@ -262,7 +268,7 @@ export const forgedToolAnnotations = (name: string): ToolAnnotations => {
 export function forgedToolsAsDefinitions(tools: readonly ForgedTool[], sandbox: ForgeSandbox): readonly ToolDefinition[] {
   return tools.filter((t) => admitForgedTool({ name: t.name, code: t.code, description: t.description }).ok && forgedToolRecordProblem(t) === undefined).map((t) => ({
     name: t.name,
-    description: `${t.description} (forged tool — runs in a scrubbed-env subprocess that reads only its sandbox root; network not confined)`,
+    description: `${t.description} (forged tool — runs in a scrubbed-env subprocess that reads only its sandbox root; network as for chat's own commands)`,
     inputSchema: (t.inputSchema as ToolDefinition["inputSchema"]) ?? { type: "object", additionalProperties: true },
     annotations: forgedToolAnnotations(t.name),
     async execute(input) {

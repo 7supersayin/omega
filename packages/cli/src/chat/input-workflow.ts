@@ -86,6 +86,8 @@ export interface QuickShellInput {
    */
   readonly escalation: (command: string, evaluatedByShell: boolean) => string | undefined;
   readonly confirm: (request: ChatConfirmRequest) => Promise<boolean>;
+  /** Asks about the line even when its risk is low: the factor the card names. */
+  readonly askFactor?: string;
   /**
    * T5 — cancellation for a `!cmd` the user started. Handed to `sandbox.run`, which SIGTERMs the
    * spawned child's process group on abort (SIGKILL after its grace). Without it the TUI's Esc had
@@ -476,7 +478,8 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
       // sandbox has no line guard to report it.
       ?? (zshCommandLineDivergence(spawn.argv) !== undefined ? "unresolvable_shell_construct" : undefined)
     : undefined;
-  if (!autoApprovable || escalation !== undefined) {
+  const isAskedAnyway = autoApprovable && escalation === undefined && input.askFactor !== undefined;
+  if (!autoApprovable || escalation !== undefined || isAskedAnyway) {
     // Esc while the line was being inspected: never put a cancelled line to the operator as a question.
     if (input.signal?.aborted === true) {
       input.onNoResult?.("cancelled");
@@ -484,7 +487,7 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
       return;
     }
     const level: OmegaCommandRiskLevel = escalation !== undefined ? "high" : assessment.level;
-    const factor = escalation ?? assessment.factors[0];
+    const factor = escalation ?? (isAskedAnyway ? input.askFactor : assessment.factors[0]);
     let approved = false;
     const sayYes = unfinished === undefined ? undefined : yesToUnfinishedLine(input.sandbox, { command: ranProgram, args: ranArgs, cwd }, input.io);
     try {
@@ -493,7 +496,7 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
         risk: level,
         ...(factor !== undefined ? { factor } : {}),
         ...cardOfTyped(sandboxScopeFromSandbox(input.sandbox), line, factor, readGitWork(inspection).git),
-        ...(confinedDelete !== undefined || unfinished !== undefined ? { grants: [] } : {})
+        ...(confinedDelete !== undefined || unfinished !== undefined || isAskedAnyway ? { grants: [] } : {})
       }, input.command, spawn.argv);
       // Physical review/legend receipts belong to the confirmation consumer. A failed producer
       // can never turn an injected positive answer into execution; no raw-display fallback.

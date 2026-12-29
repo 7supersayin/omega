@@ -420,16 +420,17 @@ async function askNodeFlags(sandbox: Sandbox, timeoutMs?: number): Promise<NodeF
 
 /** {@link askNodeFlags} once per sandbox; only arguments are kept, so a sandbox without any is asked again. */
 async function nodeFlagsOf(sandbox: Sandbox, timeoutMs?: number): Promise<NodeFlagsAnswer> {
-  const running = nodeFlagsAnswers.get(sandbox);
+  const key = sandboxBehind(sandbox);
+  const running = nodeFlagsAnswers.get(key);
   if (running !== undefined) {
     const shared = await running;
     // A question that another call asked can stop with that call. Then this call asks for itself.
     if (shared !== "unknown" && shared !== "rejected") return shared;
   }
   const asked = askNodeFlags(sandbox, timeoutMs);
-  nodeFlagsAnswers.set(sandbox, asked);
+  nodeFlagsAnswers.set(key, asked);
   const answer = await asked;
-  if (typeof answer === "string" && nodeFlagsAnswers.get(sandbox) === asked) nodeFlagsAnswers.delete(sandbox);
+  if (typeof answer === "string" && nodeFlagsAnswers.get(key) === asked) nodeFlagsAnswers.delete(key);
   return answer;
 }
 
@@ -447,12 +448,13 @@ async function runNodeWithoutWasm(
   run: (interpreterArgs: readonly string[]) => Promise<SandboxCommandResult>,
   timeoutMs?: number
 ): Promise<SandboxCommandResult> {
-  let answer: NodeFlagsAnswer = ASKS_BEFORE_THE_BODY || nodeFlagsAnswers.has(sandbox) ? await nodeFlagsOf(sandbox, timeoutMs) : "unknown";
+  const key = sandboxBehind(sandbox);
+  let answer: NodeFlagsAnswer = ASKS_BEFORE_THE_BODY || nodeFlagsAnswers.has(key) ? await nodeFlagsOf(sandbox, timeoutMs) : "unknown";
   if (answer === "unknown" || answer === "rejected") {
     const result = await run(NODE_PLAN.interpreterArgs);
     if (!looksRejected(result)) {
       // It ran, so node took the flag: a sandbox that does not answer is not asked again at every call.
-      if (ASKS_BEFORE_THE_BODY && result.exitCode === 0) nodeFlagsAnswers.set(sandbox, Promise.resolve(NODE_PLAN.interpreterArgs));
+      if (ASKS_BEFORE_THE_BODY && result.exitCode === 0) nodeFlagsAnswers.set(key, Promise.resolve(NODE_PLAN.interpreterArgs));
       return result;
     }
     answer = await nodeFlagsOf(sandbox, timeoutMs);
@@ -460,8 +462,8 @@ async function runNodeWithoutWasm(
   }
   if (typeof answer === "string") {
     const refusal = answer === "unknown" ? FORGE_SANDBOX_UNKNOWN_RUN_REFUSAL : FORGE_SANDBOX_NO_WASM_REFUSAL;
-    if (!warnedNoWasmSandboxes.has(sandbox)) {
-      warnedNoWasmSandboxes.add(sandbox);
+    if (!warnedNoWasmSandboxes.has(key)) {
+      warnedNoWasmSandboxes.add(key);
       process.emitWarning(refusal, { code: "OMEGA_FORGE_SANDBOX_NO_WASM" });
     }
     throw new Error(refusal);
@@ -471,3 +473,4 @@ async function runNodeWithoutWasm(
 
 // Route B (fi-security cad0b365, B3 census): failure text from forged or capability code is masked where it re-enters Core.
 import { maskedErrorText } from "./known-value-error-text.js";
+import { sandboxBehind } from "./sandbox-behind.js";

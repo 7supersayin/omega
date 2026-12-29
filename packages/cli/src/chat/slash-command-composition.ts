@@ -169,7 +169,8 @@ import { createChatSlashRuntime, savedWorkflowTokenReserved, type ChatSlashRunti
 import type { ChatBuiltinSlashCommandRegistrationInput } from "./slash-command-registration.js";
 import type { ChatCommandIo, ChatEditDelta, ChatEditReply, ChatOutputStream } from "./types.js";
 import { contentToText, valueAfter, writeOut } from "./utils.js";
-import { hasInteractiveApprovalInput, quickShellEscalation, requestChatConfirmation } from "./approval-gate.js";
+import { hasInteractiveApprovalInput, quickShellEscalation, reachesAPerson, requestChatConfirmation, UNCONFINED_SHELL_COMMAND_FACTOR } from "./approval-gate.js";
+import { chatShellRefusesCommands, chatShellUnconfined } from "./shell-confinement-posture.js";
 import { createDirectoryTrustLineCommand } from "./directory-trust-line-command.js"; import { levelIsOfPerson } from "./folder-level.js";
 import { hardBudgetSpentUsd, type ChatHardBudgetController } from "./hard-budget.js"; import { CHAT_VERIFY_TREE_ENV } from "./verify-tree.js"; import { createCdSlashCommand, type CdSlashCommandInput } from "./cd-surface.js"; import { createRestartSlashCommand } from "./restart-surface.js";
 import { createShareSlashCommand } from "./share-surface.js";
@@ -881,7 +882,15 @@ export function createChatSlashComposition(
     io: io,
     json: input.json,
     workspaceRoot: input.workspaceRoot,
-    runShell: async (command, shellJson) => {
+    asksWhereNotIsolated: true,
+    runShell: async (command, shellJson, agentRule) => {
+      // The text of the line is the project's. A sandbox that starts no command needs no question: running the line says why.
+      const place = input.ownLines?.sandbox ?? input.mentionSandbox;
+      const asks = agentRule !== undefined && input.operatorState.permissionMode !== "full-access" && chatShellUnconfined(place) && !chatShellRefusesCommands(place);
+      const canAnswer = asks && reachesAPerson(input.promptIo, input.isTty && !input.json);
+      if (asks && !canAnswer) {
+        (io.stderr ?? process.stderr).write(`omega chat: ${agentRule} runs without a question, because nobody here can answer one. This host does not isolate shell commands fully; see omega doctor sandbox.\n`);
+      }
       // Esc reaches the spawned process group through this signal, exactly as it does for `!cmd`.
       const signal = input.getSignal?.();
       await handleQuickShell({
@@ -896,6 +905,7 @@ export function createChatSlashComposition(
         isTty: input.isTty && input.activityIndicatorEnabled !== false,
         escalation: quickShellEscalation,
         confirm: (request) => requestChatConfirmation(input.promptIo, input.isTty && !input.json, request),
+        ...(canAnswer ? { askFactor: UNCONFINED_SHELL_COMMAND_FACTOR } : {}),
         ...(signal !== undefined ? { signal } : {})
       });
     },

@@ -126,7 +126,7 @@ describe("the chat gate: a tool that takes a built-in's name without Omega's ide
       expect(decision.reason, name).toMatch(expected.reason);
       for (const card of cards) {
         expect(card.command.startsWith(`${name} path="notes.txt"`), card.command).toBe(true); // the generic card: the tool and its arguments
-        expect([card.yes?.title, card.yes?.shows], name).toEqual([`use ${name}`, "path: notes.txt\ncontent: x\ncommand: ls\nurl: https://example.com"]); // and the same in words
+        expect([card.yes?.title, card.yes?.shows], name).toEqual([`run ${name}, a tool your team wrote`, "path: notes.txt\ncontent: x\ncommand: ls\nurl: https://example.com"]); // and the same in words
         expect(card.kind, name).toBeUndefined(); // never the edit card
         expect(card.risk, name).toBe("high");
       }
@@ -191,7 +191,7 @@ describe("a team member's tool that slipped past admission still asks before its
     for (const name of ["file_write", "edit_file"]) {
       const { verdict, cards } = await ask("auto-edit", name);
       expect(cards.map((card) => card.command.startsWith(`${name} run="its 1 test in the forge sandbox, network denied, before it is saved"`))).toEqual([true]);
-      expect(cards.map(namesItsTests)).toEqual([[`use ${name}`, ITS_TESTS]]);
+      expect(cards.map(namesItsTests)).toEqual([[`run ${name}, a tool your team wrote`, ITS_TESTS]]);
       expect(verdict).toEqual({ approved: false, reason: "its tests were not approved, so they did not run: Declined: high-risk tool request not confirmed (destructive_tool)." });
     }
   });
@@ -200,7 +200,7 @@ describe("a team member's tool that slipped past admission still asks before its
     for (const name of ["file_write", "edit_file", "file_delete"]) {
       const { cards } = await ask("default", name);
       expect(cards.map((card) => card.command.startsWith(`${name} run="its 1 test in the forge sandbox, network denied, before it is saved"`))).toEqual([true]);
-      expect(cards.map(namesItsTests)).toEqual([[`use ${name}`, ITS_TESTS]]);
+      expect(cards.map(namesItsTests)).toEqual([[`run ${name}, a tool your team wrote`, ITS_TESTS]]);
       expect(cards[0]!.kind).toBeUndefined();
     }
   });
