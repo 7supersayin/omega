@@ -556,7 +556,9 @@ export async function resolveChatBackend(
         if (candidates.length > 0) {
           const provider = withQuotaAccountFallback({
             candidates,
-            markExhausted: (accountId, until) => poolStore.markQuotaExhausted(accountId, until),
+            markExhausted: async (accountId, until) => {
+              await poolStore.markQuotaExhausted(accountId, until);
+            },
           });
           return { ok: true, provider, model: requestedModel ?? CLAUDE_CODE_DEFAULT_MODEL };
         }

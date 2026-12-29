@@ -206,7 +206,7 @@ export class OmegaProviderStore {
         )
       );
       if (existing !== undefined) {
-        const refreshed: ProviderAccount = {
+        const refreshed = {
           ...existing,
           ...(input.label.trim() ? { label: input.label.trim() } : {}),
           status: input.status ?? "active",
@@ -216,7 +216,7 @@ export class OmegaProviderStore {
             ? { deadReason: undefined, lastErrorCode: undefined, lastErrorReason: undefined, cooldownUntil: undefined, quotaExhaustedUntil: undefined }
             : {})
         };
-        const cleaned = withoutUndefined(refreshed);
+        const cleaned = withoutUndefined(refreshed) as unknown as ProviderAccount;
         await this.writeNative({ ...current, accounts: current.accounts.map((a) => a.id === existing.id ? cleaned : a), secrets: { ...current.secrets, [existing.id]: materialToDisk(input.material) } });
         return cleaned;
       }
@@ -384,7 +384,7 @@ export class OmegaProviderStore {
         if (accountId !== undefined && account.id !== accountId) return account;
         if (account.cooldownUntil === undefined && account.quotaExhaustedUntil === undefined) return account;
         changed += 1;
-        return withoutUndefined({ ...account, cooldownUntil: undefined, quotaExhaustedUntil: undefined, lastErrorCode: undefined, lastErrorReason: undefined });
+        return withoutUndefined({ ...account, cooldownUntil: undefined, quotaExhaustedUntil: undefined, lastErrorCode: undefined, lastErrorReason: undefined }) as unknown as ProviderAccount;
       });
       if (changed > 0) await this.writeNative({ ...current, accounts });
       return changed;
@@ -685,8 +685,8 @@ function unusedProviderAccountId(input: AddAccountInput, current: OnDiskConfig, 
 // Imports are hoisted; this one sits last so the lines above keep the numbers the docs cite.
 import { mayClose } from "../chat/omega-dir.js";
 
-function withoutUndefined<T extends Record<string, unknown>>(value: T): T {
-  const out: Record<string, unknown> = { ...value };
+function withoutUndefined<T extends object>(value: T): T {
+  const out: Record<string, unknown> = { ...(value as Record<string, unknown>) };
   for (const [key, entry] of Object.entries(out)) if (entry === undefined) delete out[key];
   return out as T;
 }
@@ -702,7 +702,12 @@ function secretFingerprint(material: ProviderSecretMaterial): string | undefined
 
 function secretFingerprintForStored(stored: OnDiskSecret | undefined): string | undefined {
   if (stored === undefined) return undefined;
-  try { return secretFingerprint(materialFromDisk("fingerprint", stored)); } catch { return undefined; }
+  try {
+    const material = materialFromDisk("fingerprint", stored);
+    return material === undefined ? undefined : secretFingerprint(material);
+  } catch {
+    return undefined;
+  }
 }
 
 function isStrategies(value: unknown): value is Record<string, AccountPoolStrategy> {
