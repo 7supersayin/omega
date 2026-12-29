@@ -34,7 +34,7 @@ export async function listPooledAccountStatuses(
     ? view.accounts
     : view.accounts.filter((account) => account.providerId === options.providerId);
   return await Promise.all(accounts.map(async (account, index) => {
-    const strategy = view.strategies[account.providerId] ?? "fill_first";
+    const strategy = view.strategies[account.providerId] ?? view.strategies.default ?? "fill_first";
     const resetAt = Math.max(account.cooldownUntil ?? 0, account.quotaExhaustedUntil ?? 0) || undefined;
     const status = healthOf(account, now);
     return {

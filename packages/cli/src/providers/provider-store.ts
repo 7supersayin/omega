@@ -379,16 +379,18 @@ export class OmegaProviderStore {
     return this.updateAccountHealth(accountId, { status: "revoked", deadReason: reason, lastErrorCode: "revoked", lastErrorReason: reason });
   }
 
-  async setStrategy(providerId: string, strategy: AccountPoolStrategy): Promise<boolean> {
+  async setStrategy(providerId: string | undefined, strategy: AccountPoolStrategy): Promise<boolean> {
     return await this.withLock(async () => {
       const current = await this.readNative();
-      await this.writeNative({ ...current, strategies: { ...current.strategies, [providerId]: strategy } });
+      const key = providerId?.trim() || "default";
+      await this.writeNative({ ...current, strategies: { ...current.strategies, [key]: strategy } });
       return true;
     });
   }
 
-  async getStrategy(providerId: string): Promise<AccountPoolStrategy> {
-    return (await this.list()).strategies[providerId] ?? "fill_first";
+  async getStrategy(providerId?: string): Promise<AccountPoolStrategy> {
+    const strategies = (await this.list()).strategies;
+    return strategies[providerId ?? ""] ?? strategies.default ?? "fill_first";
   }
 
   // ── internals ────────────────────────────────────────────────────────────────────────────────
