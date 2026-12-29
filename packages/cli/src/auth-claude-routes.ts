@@ -69,11 +69,6 @@ export interface ClaudeRouteContext {
   readonly onSignedIn?: (status: ClaudeCodeAuthStatus, configDir?: string) => void | Promise<void>;
 }
 
-function locate(context: ClaudeRouteContext): ClaudeCodeBinaryLookup {
-  return context.locateClaudeCode !== undefined
-    ? context.locateClaudeCode()
-    : findClaudeCodeBinary({ env: context.env });
-}
 
 /**
  * Sign in to the Anthropic Console for an API key: print and open the API-keys page, then read the
@@ -194,7 +189,7 @@ export async function claudeCodeSubscriptionRoute(context: ClaudeRouteContext): 
       "Chat with your Claude subscription:\n" +
       `  ${CLAUDE_CODE_CHAT_ROUTE_COMMAND}\n` +
       "Run a coding task through it:\n" +
-      `  ${CLAUDE_CODE_ROUTE_COMMAND} --task \"...\" [--sandbox-root <dir>] [--permission-mode acceptEdits --allow-accept-edits]\n` +
+      `  ${CLAUDE_CODE_ROUTE_COMMAND} --task "..." [--sandbox-root <dir>] [--permission-mode acceptEdits --allow-accept-edits]\n` +
       "For metered Anthropic API billing, use an API key: `omega login claude`.\n"
   );
 

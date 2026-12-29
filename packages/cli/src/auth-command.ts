@@ -2187,7 +2187,7 @@ async function storeApiKey(
     secret: new RedactedSecret(key, `${vendor}-apiKey`),
     source: "manual"
   };
-  const overToken = await replaceUnusedClaudeTokenWithApiKey(claudeTokenContext(io), store, credential, yes);
+  const overToken = addToPool ? "none" as const : await replaceUnusedClaudeTokenWithApiKey(claudeTokenContext(io), store, credential, yes);
   if (overToken === 1) {
     return 1;
   }
