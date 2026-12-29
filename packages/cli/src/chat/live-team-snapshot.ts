@@ -79,6 +79,11 @@ export interface LiveTeamSnapshotOptions {
   readonly now?: number;
   readonly recentWindowMs?: number;
   readonly activeWritingClaims?: readonly ActiveWritingClaimSnapshot[];
+  /**
+   * Whether what the background task `id` does may go to the model that reads this. A job with one that may not is left out
+   * whole, with the files that it writes.
+   */
+  readonly admits?: (id: string) => boolean;
 }
 
 /**
@@ -258,7 +263,8 @@ export function buildLiveTeamSnapshot(
 ): LiveTeamSnapshot | undefined {
   const now = options.now ?? Date.now();
   const recentWindowMs = options.recentWindowMs ?? DEFAULT_RECENT_TEAM_WINDOW_MS;
-  const claims = options.activeWritingClaims ?? [];
+  const admits = options.admits ?? (() => true);
+  const claims = (options.activeWritingClaims ?? []).filter(({ id }) => admits(id));
   const claimById = new Map(claims.map((claim) => [claim.id, claim]));
   const rawTeams: LiveTeamJobSnapshot[] = [];
 
@@ -271,6 +277,12 @@ export function buildLiveTeamSnapshot(
         continue;
       }
       const helpers = [...job.agents()];
+      if (
+        !helpers.every(({ lane, beside }) =>
+          [lane, beside].every((id) => id === undefined || admits(id)),
+        )
+      )
+        continue;
       const activeHelpers: TeamHelper[] = [];
       const failedHelpers: TeamHelper[] = [];
       const besideIds = new Set<string>();

@@ -24,6 +24,25 @@ import { SwarmResults } from "./swarm-results.js";
 import { TeamBoards } from "./tui/team-boards.js";
 import { classifyBesideTeam } from "./writing-team.js";
 
+describe("where the live data of a team may go", () => {
+  it("leaves a team out whole, with the files that it writes, when its background task may not go to the model that reads this", () => {
+    const boards = seedBoard(3, []);
+    const claims = [{ id: "bg-1", folder: "/w", files: ["src/agent-1.js"], job: "Neon District" }];
+    const all = buildLiveTeamSnapshot(boards, { now: 2_000, activeWritingClaims: claims });
+    expect(all?.teams.map(({ name }) => name)).toHaveLength(1);
+    expect(all?.activeWritingFiles).toEqual(["src/agent-1.js"]);
+    const asked: string[] = [];
+    const admits = (id: string): boolean => {
+      asked.push(id);
+      return false;
+    };
+    expect(
+      buildLiveTeamSnapshot(boards, { now: 2_000, activeWritingClaims: claims, admits }),
+    ).toBeUndefined();
+    expect(new Set(asked)).toEqual(new Set(["bg-1"]));
+  });
+});
+
 function seedBoard(
   count: number,
   failedIndices: readonly number[],

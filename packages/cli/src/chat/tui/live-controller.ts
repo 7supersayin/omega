@@ -3205,7 +3205,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // A background lane outlives the scheduled turn that launched it. Remember that causal edge
   // until settlement so its later background:* event cannot restart the same coordination cycle.
   const scheduledBackgroundTaskIds = new Set<string>(); const settledLanes = new SettledLaneResults(); // results for the person's next message
-  const writingClaims = new ActiveWritingClaims();
+  const writingClaims = new ActiveWritingClaims(); const liveTeamsForModel = () => swarm.liveSnapshot({ activeWritingClaims: writingClaims.active(currentSessionId()), admits: (id) => wordsOfChats.admitsHelper((backgroundRuntime?.tasks ?? []).find((task) => task.id === id) ?? { id }) }, currentSessionId());
   let besideLaunchedEpoch = -1;
   const swarmResults = new SwarmResults({ chat: () => currentSessionId(), send: (text, line) => { handlers?.onMessage({ id: `swarms-${createIdentifierSuffix()}`, role: "system", text: line }); controller.submit(text); },
     told: (id) => { const tasks = (backgroundRuntime?.tasks ?? []) as ChatBackgroundRuntime["tasks"][number][], at = tasks.findIndex((task) => task.id === id); if (at !== -1) { tasks.splice(at, 1); void backgroundRuntime?.checkpointBackgroundTasks().catch(() => undefined); } },
@@ -5717,7 +5717,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           }),
           getBackgroundTasks: () => (backgroundRuntime?.tasks ?? []).filter(wordsOfChats.admitsHelper),
           getSocietyLanes: () => societyLaneTree,
-          getLiveTeams: () => swarm.liveSnapshot({ activeWritingClaims: writingClaims.active(currentSessionId()) }, currentSessionId()),
+          getLiveTeams: () => liveTeamsForModel(),
           getTaskTreeReceiptCount: () => taskTreeReceipts.length,
           getLastWorkflowReceipt: workflowForModel,
           getFlags: () => ({
@@ -9827,7 +9827,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // printed success receipts but NEVER reached the model in the TUI. Wraps the fully-assembled
           // input (after @-mentions + memory recall) so both the single-agent turn and society members
           // inherit the posture. A no-op string passthrough when nothing is set (default posture).
-          modelInput = applyOperatorFrameFn(modelInput); const swarmWork = operatorTurn || text === SWARMS_HAVE_ENDED ? swarmResults.forTurn(currentSessionId(), (ranAt) => ranAt === undefined || wordsOfChats.admitsHelper({ ranAt })) : undefined; if (swarmWork?.hasRead === false) sharedFactsFn()?.noteSaid(swarmWork.text); const reportedWork = operatorTurn ? [swarmWork?.text, settledLanes.forModel(currentSessionId(), wordsOfChats.admitsHelper)].filter((one) => one !== undefined).join("\n\n") || undefined : swarmWork?.text; const liveTeamSnapshot = operatorTurn ? swarm.liveSnapshot({ activeWritingClaims: writingClaims.active(currentSessionId()) }, currentSessionId()) : undefined; const liveTeamStatusTurn = liveTeamSnapshot !== undefined && liveTeamSnapshot.totals.runningTeams > 0 && isTeamStatusQuestion(routeText); const liveTeamContext = shouldInjectLiveTeamContext(liveTeamSnapshot, routeText) ? formatLiveTeamContext(liveTeamSnapshot!) : undefined; const ownEndedWork = operatorTurn ? jobsForModel.forModel(sessionShellJobs.list(), reportedWork, currentSessionId()) : reportedWork; const endedWork = liveTeamContext === undefined ? ownEndedWork : [ownEndedWork, liveTeamContext].filter((one) => one !== undefined).join("\n\n"); // outside text for the model: nothing below may judge it
+          modelInput = applyOperatorFrameFn(modelInput); const swarmWork = operatorTurn || text === SWARMS_HAVE_ENDED ? swarmResults.forTurn(currentSessionId(), (ranAt) => ranAt === undefined || wordsOfChats.admitsHelper({ ranAt })) : undefined; if (swarmWork?.hasRead === false) sharedFactsFn()?.noteSaid(swarmWork.text); const reportedWork = operatorTurn ? [swarmWork?.text, settledLanes.forModel(currentSessionId(), wordsOfChats.admitsHelper)].filter((one) => one !== undefined).join("\n\n") || undefined : swarmWork?.text; const liveTeamSnapshot = operatorTurn ? wordsOfChats.forAWholeTurn(liveTeamsForModel) : undefined; const liveTeamStatusTurn = liveTeamSnapshot !== undefined && liveTeamSnapshot.totals.runningTeams > 0 && isTeamStatusQuestion(routeText); const liveTeamContext = shouldInjectLiveTeamContext(liveTeamSnapshot, routeText) ? formatLiveTeamContext(liveTeamSnapshot!) : undefined; const ownEndedWork = operatorTurn ? jobsForModel.forModel(sessionShellJobs.list(), reportedWork, currentSessionId()) : reportedWork; const endedWork = liveTeamContext === undefined ? ownEndedWork : [ownEndedWork, liveTeamContext].filter((one) => one !== undefined).join("\n\n"); // outside text for the model: nothing below may judge it
           // Society routing (Phase F): run the turn through the multi-agent society + live tree and settle the
           // ONE final answer through the SAME stream path (onStreamDelta → onStreamEnd) as a normal turn —
           // single in, single out. Members are still text-only (no tool execution), but both fixed and elastic
