@@ -76,6 +76,11 @@ function stepOf({ scriptLane, origin }: Pick<Lane, "scriptLane" | "origin">) {
 /** `Check it` is not called `it`. */
 const ONLY_POINTS = /^(?:it|them|this|that|these|those|all|everything)$/iu;
 
+/** A team is put together, or a step that no background task does begins. */
+const beginsWork = (event: TeamWatchEvent): boolean =>
+  event.kind === "forming" ||
+  (event.kind === "job" && event.steps.some(({ is }) => is === "working"));
+
 export class LaneReports {
   private readonly open = new Set<string>();
 
@@ -85,11 +90,21 @@ export class LaneReports {
     private readonly tasks: () => readonly Lane[],
   ) {}
 
+  /**
+   * `event` as the board hears it. A task that has ended is saved before its own end is told, and what waited for it can begin
+   * meanwhile: so its end is told first, and no step of a plan stands as working beside the one that waited for it.
+   */
+  readonly inOrder: TeamWatch = (event) => {
+    if (beginsWork(event)) this.ended(({ status }) => status === "done" || status === "failed");
+    this.say(event);
+  };
+
   began(task: Lane, by: "you" | "omega"): void {
     // A saved workflow is a job with steps and no agent: its own run tells it (workflow-job.ts).
     if (task.workflowRun !== undefined) return;
     // What holds a swarm beside the chat is no agent: its agents stand there themselves.
     if (task.target === SWARM_TASK) return;
+    this.ended(({ status }) => status === "done" || status === "failed");
     this.open.add(task.id);
     const at = Date.parse(task.startedAt);
     const group = groupOf(task);
@@ -107,8 +122,13 @@ export class LaneReports {
 
   /** Something has ended: whoever was told as begun and does not run any more has ended too, also when it has no event of its own. */
   settled(): void {
+    this.ended(({ status }) => status !== "running");
+  }
+
+  private ended(isOver: (task: Lane) => boolean): void {
+    if (this.open.size === 0) return;
     for (const task of this.tasks()) {
-      if (task.status === "running" || !this.open.delete(task.id)) continue;
+      if (!isOver(task) || !this.open.delete(task.id)) continue;
       const how =
         task.status === "done" || task.status === "failed"
           ? task.status

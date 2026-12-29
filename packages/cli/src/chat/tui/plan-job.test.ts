@@ -227,6 +227,8 @@ describe("a plan on the screen", () => {
       expect(seen[0]).toBe("waiting, waiting, waiting / waiting");
       expect(seen).toContain("working, waiting, waiting / 1 working");
       expect(seen.some((one) => one.startsWith("done, working, waiting / "))).toBe(true);
+      // Each step waits for the one before, so no two of them ever work.
+      expect(seen.filter((one) => one.startsWith("working, working"))).toEqual([]);
       expect(seen.some((one) => one.startsWith("done, done, working / "))).toBe(true);
       expect(seen.at(-1)).toBe(end);
       expect(plan.outcome).toEqual(outcome);
@@ -376,6 +378,41 @@ describe("the steps of a plan, told one by one", () => {
       "Decide how to build it",
       "Bring it together",
     ]);
+  });
+
+  it("says that a task of the background is over before the step that waited for it begins, also while its end is still being saved", () => {
+    const { boards, tell, plan } = board();
+    const task = {
+      id: "bg-1",
+      target: "researcher",
+      task: "Look at what is there.",
+      status: "running",
+      startedAt: new Date(at + 1_000).toISOString(),
+      origin: { rootTask: WISH, node: { id: "look", title: "Look at what is there" } },
+    } as unknown as ChatBackgroundTask;
+    const lanes = new LaneReports(
+      (event) => boards.watch(event),
+      () => [task],
+    );
+    lanes.began(task, "omega");
+    lanes.inOrder({ kind: "lane-turn", at: at + 2_000, id: "bg-1" });
+    expect(statesOf(plan())).toBe("working, waiting, waiting");
+    Object.assign(task, { status: "done", result: "There is a map." });
+    lanes.inOrder({
+      kind: "forming",
+      at: at + 3_000,
+      talk: false,
+      planned: true,
+      way: "w1",
+      node: "decide",
+      runId: "r",
+    } as TeamWatchEvent);
+    expect(statesOf(plan())).toBe("done, working, waiting");
+    expect(plan().steps?.[0]?.found).toBe("There is a map.");
+    lanes.settled(); // its own end comes when it is saved, and is not told twice
+    expect(statesOf(plan())).toBe("done, working, waiting");
+    tell(step("join", "waiting"));
+    expect(plan().numbers.done).toBe(1);
   });
 
   it("goes on while its team does a finished part once more, and does not say that this one works after you stopped it", () => {

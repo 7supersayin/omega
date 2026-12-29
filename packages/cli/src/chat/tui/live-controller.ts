@@ -5291,7 +5291,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         };
         delegateSocietyWiring.attachSocietyStreamSink(emitToolSocietyStreamEvent);
         delegateSocietyWiring.attachMemberToolResultSink((event) => emitSocietyMemberToolResult(h, event)); delegateSocietyWiring.attachMoneyLimit(() => tuiHardBudget?.budgetUsd !== undefined); delegateSocietyWiring.attachModelPlace(() => isPatientLocalProvider(liveInnerProvider));
-        const watchTeam: TeamWatch = (event) => h.onTeamWatch?.(event); swarm.hasMoneyLimit = () => delegateSocietyWiring.hasMoneyLimit(); swarm.isOnThisComputer = () => delegateSocietyWiring.isOnThisComputer();
+        const laneReports = new LaneReports((event) => h.onTeamWatch?.(event), () => backgroundRuntime?.tasks ?? []); const watchTeam: TeamWatch = laneReports.inOrder; swarm.hasMoneyLimit = () => delegateSocietyWiring.hasMoneyLimit(); swarm.isOnThisComputer = () => delegateSocietyWiring.isOnThisComputer();
         delegateSocietyWiring.attachTeamWatchSink(watchTeam); const swarmsInLine = new SwarmsInLine(watchTeam); let readsOfTurn: ReturnType<typeof readsOfTurnOf>;
         // Esc/Ctrl-C on the foreground turn must abort a delegated society run too (all member lanes),
         // not just detach the UI. Gated on modelTurnActive: `abort` outlives its turn, so an idle or
@@ -7238,7 +7238,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           },
         };
 
-        const laneReports = new LaneReports(watchTeam, () => backgroundRuntime?.tasks ?? []); const background = await startupStep("starting background task support", createChatBackgroundRuntime({
+        const background = await startupStep("starting background task support", createChatBackgroundRuntime({
           app: omega.app, cards: operatorState.approvedToolCalls.sources, provider: startupProvider, getProvider: sessionProvider, memory, atOnePlace: (work) => { const gen = activeSpendGeneration.getStore() ?? sessionGeneration; return activeSpendGeneration.run(gen, () => wordsOfChats.atOnePlace(work)); }, placeOfLane: wordsOfChats.goesTo, mayReadLane: wordsOfChats.admitsHelper, tools, io: laneRuntimeIo, isTty: true, json: false,
           // P0 — a lane's approval opens the SAME overlay a foreground approval does (labelled with the
           // lane). The raw io has no `confirm`, so lanes used to print a gate card to stdout and read
