@@ -215,14 +215,14 @@ describe("the question before agents join", () => {
       () => tools,
       () => ({ newFolder: "shop" }),
     );
-    expect(await gate(request({ agents: [{ task: "test", count: 30 }] }))).toEqual({
+    expect(await gate(request({ agents: [{ task: "test", count: 30 }], atOnce: 30 }))).toEqual({
       approved: false,
       reason: "no",
     });
     expect(seen[0]).toMatchObject({
       toolName: "delegate_to_society",
       callId: "c1",
-      arguments: { newFolder: "shop" },
+      arguments: { task: "test", newFolder: "shop", atOnce: 30 },
     });
     expect((seen[0]!.arguments["children"] as unknown[]).length).toBe(30);
     await gate(request({ agents: [{ task: "one" }] }));

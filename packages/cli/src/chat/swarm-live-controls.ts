@@ -15,7 +15,7 @@ import {
   type ToolExecutionContext,
   withBuiltInToolIdentity,
 } from "@omega/core";
-import { ownField } from "../own-fields.js";
+import { ownField, regExpExec } from "../own-fields.js";
 import { currentHelper } from "../society/member-watch.js";
 import { insideBackgroundLane } from "./reduced-run-stop.js";
 import { isTeamStatusQuestion } from "./live-team-snapshot.js";
@@ -347,9 +347,11 @@ export function asStartingAgents<Rest extends readonly unknown[]>(
     if ("why" in parts) return { approved: true, reason: "Nothing starts: the tool answers why." };
     const isOne = parts.length === 1;
     const name = isOne ? "start_background_task" : "delegate_to_society";
-    const annotations = tools().find((tool) => tool.name === name)?.annotations;
+    const tool = tools().find((one) => one.name === name);
+    const annotations = tool === undefined ? undefined : ownField(tool, "annotations");
     if (annotations === undefined)
       return { approved: false, reason: "Agents cannot be started in this chat." };
+    const atOnce = askedAtOnce(request.arguments);
     const decision = await approve(
       {
         ...request,
@@ -357,17 +359,23 @@ export function asStartingAgents<Rest extends readonly unknown[]>(
         annotations,
         arguments: isOne
           ? { task: parts[0]!.goal }
-          : { ...placeOf(request.arguments), children: parts.map(childOf) },
+          : {
+              // What they do, once: a hundred agents for one task have the same words.
+              task: [...new Set(parts.map(({ goal }) => goal.split("\n", 1)[0]!))].join("; "),
+              ...placeOf(request.arguments),
+              children: parts.map(childOf),
+              ...(atOnce === undefined ? {} : { atOnce }),
+            },
       },
       ...rest,
     );
-    const { arguments: cut, ...said } = decision;
+    const cut = ownField(decision, "arguments");
     if (cut === undefined) return decision;
     // The person let only the first ones start.
     const children = ownField(cut, "children");
     const few = Array.isArray(children) ? children.length : parts.length;
     return {
-      ...said,
+      ...decision,
       arguments: {
         ...request.arguments,
         agents: parts.slice(0, few).map(({ goal, files = [], role }) => ({
@@ -432,7 +440,7 @@ export function parseSwarmCommand(line: string): SwarmCommand | undefined {
   const [, word = "", after = ""] = /^(\S*)\s*([\s\S]*)$/u.exec(whole)!;
   let rest = after.trim();
   const takeId = (): { readonly swarm?: string } => {
-    const id = SWARM_ID.exec(rest)?.[1];
+    const id = regExpExec(SWARM_ID, rest)?.[1];
     if (id === undefined) return {};
     rest = rest.slice(id.length).trim();
     return { swarm: asId(id) };

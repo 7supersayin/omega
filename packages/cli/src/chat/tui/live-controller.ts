@@ -4097,7 +4097,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // route (submit) and bound to that turn's epoch, so it dies with the turn: an interrupt, a newer turn
   // or an idle slash command (no model turn active) all read `false`. See turnAsksForOrchestration.
   let turnOrchestrationConsent = { epoch: -1, requested: false, text: "" };
-  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: liveProvider?.route, endpoint: overlayVendor() }), limitUsd: () => tuiHardBudget?.budgetUsd }); swarmLiveBus.names = (one) => { const names = new Map<string, string>(); swarm.liveSnapshot({ hearsName: ({ runId, part, name }) => { if (runId === one.runId) names.set(part, name); } }, one.chat); return names; }; void import("../team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(options.io.env ?? process.env)).catch(() => {});
+  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: liveProvider?.route, endpoint: overlayVendor() }), limitUsd: () => tuiHardBudget?.budgetUsd }); swarmLiveBus.names = (one) => { const names = new Map<string, string>(); swarm.liveSnapshot({ hearsName: ({ runId, part, name }) => { if (runId === one.runId) names.set(part, displayAgentName(name)); } }, one.chat); return names; }; void import("../team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(options.io.env ?? process.env)).catch(() => {});
   const orchestrationRequestedThisTurn = (request: ToolApprovalRequest): boolean => {
     if (!modelTurnActive || turnOrchestrationConsent.epoch !== turnEpoch) return false;
     const drivable = scheduledContinuations.drivableTrees(taskTreesStartedHere);
@@ -16042,5 +16042,5 @@ import { SWARM_TASK, SWARMS_HAVE_ENDED, SwarmResults } from "../swarm-results.js
 import { readsOfTurnOf } from "../outside-text-of-chat.js";
 import { callsOfChat } from "../forget-calls.js"; import { besideTheTurns } from "../deleted-chat-memory.js";
 import type { ToolExecutionContext } from "@omega/core"; import { SwarmLiveBus } from "../swarm-live-bus.js";
-import { withSwarmsThatGrow } from "../swarm-live-hands.js";
+import { withSwarmsThatGrow } from "../swarm-live-hands.js"; import { displayAgentName } from "./job-page-parts.js";
 import { asStartingAgents, createSwarmLines, createSwarmLiveTools, noteSecretRead, placeOfSwarm, startedOrWhyNot, SWARM_LIVE_TOOL_NAMES } from "../swarm-live-controls.js";

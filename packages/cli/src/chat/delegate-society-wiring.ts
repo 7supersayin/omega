@@ -693,8 +693,8 @@ function placeIn(given: JsonObject): JsonObject {
   );
 }
 
-/** Makes the swarm of one call one that can be spoken to and can grow; undefined where nobody could do that. */
-function swarmInHand(of: {
+/** What the swarm of one call is made of. */
+interface SwarmOfCall {
   readonly wiring: ChatDelegateSocietyWiring | undefined;
   readonly binding: DelegateSocietyMemberBinding;
   readonly helpers: CreateToolCapableSocietyMemberRunnerOptions;
@@ -706,7 +706,10 @@ function swarmInHand(of: {
   readonly limitMs: number | undefined;
   readonly widthOf: (agents: number, asked: number | undefined) => number;
   readonly tell: (event: SocietyTreeStreamEvent) => void;
-}): SwarmInHand | undefined {
+}
+
+/** Makes the swarm of one call one that can be spoken to and can grow; undefined where nobody could do that. */
+function swarmInHand(of: SwarmOfCall): SwarmInHand | undefined {
   const { wiring, binding, given, input } = of;
   const live = wiring?.live;
   if (wiring === undefined || live === undefined) return undefined;
@@ -747,11 +750,11 @@ function swarmInHand(of: {
 /** Agents that join and write are a writing team of their own: one copy of the folder, one arrival, the same rules. */
 function writersThatJoin(
   swarm: LiveSwarm,
-  { wiring, binding, helpers }: Pick<Parameters<typeof swarmInHand>[0], "wiring" | "binding" | "helpers">,
+  { wiring, binding, helpers }: SwarmOfCall,
 ): (call: JsonObject) => Promise<WritersInHand | { readonly why: string }> {
   let times = 0;
   return async (call) => {
-    const { writing } = binding;
+    const writing = binding.writing;
     if (writing === undefined) return { why: "Agents that write cannot work in this chat." };
     times += 1;
     const scope = besideNow();

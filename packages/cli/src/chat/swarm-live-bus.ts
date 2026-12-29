@@ -117,8 +117,6 @@ export class LiveSwarm {
   /** The run and the node of its events, once the first one came. */
   runId?: string;
   nodeId?: string;
-  /** Agents that were added by one call each, for the names of their parts. */
-  private added = 0;
   private askedLater: number | undefined;
   private readonly unread = new Map<string, Waiting[]>();
   /** What was said to all of them: whoever begins later reads it first. */
@@ -288,6 +286,13 @@ export class LiveSwarm {
     else list.push(waiting);
   }
 
+  /** Named as the parts of a call are that has no ids: the board makes `Agent 9` of it where the task says no more. */
+  private freePart(): string {
+    let number = this.agents.size + 1;
+    while (this.agents.has(`part-${number}`)) number += 1;
+    return `part-${number}`;
+  }
+
   /** More agents for this swarm. Those that find no free place wait for one, as its first ones do. */
   async add(parts: readonly SwarmPart[], { asked, secrets }: SwarmGrowth): Promise<SwarmAdded> {
     const over = {
@@ -298,19 +303,19 @@ export class LiveSwarm {
     const { run } = this;
     if (this.isClosed || run === undefined) return over;
     if (secrets !== undefined) run.secretRead(secrets);
-    this.added += 1;
-    const agents = parts.map(
-      ({ goal, role, files }, index): SwarmAgent => ({
-        part: `added-${this.added}-${index + 1}`,
+    const agents = parts.map(({ goal, role, files }): SwarmAgent => {
+      const agent: SwarmAgent = {
+        part: this.freePart(),
         goal,
         role,
         files: files ?? [],
         isAdded: true,
         state: "waiting",
-      }),
-    );
+      };
+      this.agents.set(agent.part, agent);
+      return agent;
+    });
     if (asked !== undefined) this.askedLater = Math.max(this.askedLater ?? 0, asked);
-    for (const agent of agents) this.agents.set(agent.part, agent);
     const why = await run.grows(agents);
     if (why !== undefined) {
       for (const { part } of agents) this.agents.delete(part);

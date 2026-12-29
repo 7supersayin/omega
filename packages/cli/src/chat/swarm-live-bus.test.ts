@@ -129,7 +129,7 @@ describe("agents that join", () => {
     });
     opened(swarm);
     const added = await swarm.add([{ goal: "a" }, { goal: "b" }], { from: "omega", asked: 40 });
-    expect(added).toMatchObject({ ok: true, agents: ["added-1-1", "added-1-2"] });
+    expect(added).toMatchObject({ ok: true, agents: ["part-3", "part-4"] });
     expect(swarm.agents.size).toBe(4);
     bus.over(swarm);
     expect(await swarm.add([{ goal: "c" }], { from: "person" })).toMatchObject({

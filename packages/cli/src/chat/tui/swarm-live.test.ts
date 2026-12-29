@@ -109,9 +109,9 @@ describe("a swarm that works", () => {
   it("gives words for one agent to that one alone", async () => {
     await openWith();
     await chat!.until(() => work(...first(...CHECKOUT)));
-    const tax = [...chat!.boards.newest!.current()].find(({ task }) => task === "read tax.js")!;
-    const name = tax.name.split(" ")[0]!;
-    expect(type(`@${name} ${WORDS}`)).toEqual({});
+    // As its row on the board says it; with the ending it would be the file.
+    expect(type(`@Tax ${WORDS}`)).toEqual({});
+    expect(type(`@tax.js ${WORDS}`)).toBeUndefined();
     expect(type("@src/a.js what is this")).toBeUndefined();
     expect(type("@nobody-here hello")).toBeUndefined();
     chat!.release(...first(...CHECKOUT));
