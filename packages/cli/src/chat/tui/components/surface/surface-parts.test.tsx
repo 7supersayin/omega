@@ -230,10 +230,8 @@ describe("what the person said", () => {
     const end = endOf(columns, edge);
     const wordsAt = hangs ? at : at + 5;
     const nameAt = hangs ? edge - 5 : at;
-    const [upper, ...rows] = screen;
-    const lower = rows.pop()!;
-    expect(halfFilled(upper!)).toEqual(["▄", edge, end, TOKENS.message.dark]);
-    expect(halfFilled(lower)).toEqual(["▀", edge, end, TOKENS.message.dark]);
+    // Its band begins and ends with its words: no row goes to an edge.
+    const rows = screen;
     if (columns !== 40) expect(rows.map((row) => words(row.slice(wordsAt)))).toEqual(PARTS);
     expect(words(rows[0]).trimStart()).toMatch(/^You +now I get this/u);
     for (const row of rows) {
@@ -255,7 +253,7 @@ describe("what the person said", () => {
     expect(tooFaint(screen)).toEqual([]);
   });
 
-  it("one line stands beside the name, and a low window has no air", async () => {
+  it("one line stands beside the name in one row, in a high window too", async () => {
     const screen = await screenOf(
       <YouBlock theme={DARK} columns={60} text="yes" isLow isNew />,
       60,
@@ -264,7 +262,7 @@ describe("what the person said", () => {
     expect(screen[0]![0]!.fill).toBe(TOKENS.landing.dark);
     expect(
       (await screenOf(<YouBlock theme={DARK} columns={60} text="yes" />, 60)).map(words),
-    ).toEqual(["▄".repeat(60), "   You  yes", "▀".repeat(60)]);
+    ).toEqual(["   You  yes"]);
     const long = "word ".repeat(12).trimEnd();
     expect(
       (await screenOf(<YouBlock theme={DARK} columns={60} text={long} isLow />, 60)).map(words),
@@ -398,13 +396,13 @@ describe("the name of Omega", () => {
   );
 
   it.each(WIDTHS)(
-    "%i columns: beside the first words where the window has the room, else above them",
+    "%i columns: beside the first words, whole where the window has the room, else its star",
     async (columns) => {
       const [edge, at] = EDGES[columns];
-      const part = (isApart: boolean) => (
+      const part = () => (
         <Box {...wordMargins(columns)}>
           <InWords columns={columns}>
-            <OmegaPart theme={DARK} isApart={isApart}>
+            <OmegaPart theme={DARK}>
               <Text>It is the cart.</Text>
               <Text>Shall I?</Text>
             </OmegaPart>
@@ -412,19 +410,14 @@ describe("the name of Omega", () => {
         </Box>
       );
       const left = " ".repeat(at);
-      for (const isApart of [false, true]) {
-        const screen = await screenOf(part(isApart), columns);
+      {
+        const screen = await screenOf(part(), columns);
         expect(screen.map(words)).toEqual(
           columns >= 100
             ? [`${" ".repeat(edge - 9)}◆ Omega     It is the cart.`, `${left}Shall I?`]
-            : [
-                `${" ".repeat(at - 2)}◆ Omega`,
-                ...(isApart ? [""] : []),
-                `${left}It is the cart.`,
-                `${left}Shall I?`,
-              ],
+            : [`${" ".repeat(at - 2)}◆ It is the cart.`, `${left}Shall I?`],
         );
-        expect(screen).toHaveLength(2 + omegaRows(columns, isApart));
+        expect(screen).toHaveLength(2 + omegaRows(columns));
       }
     },
   );

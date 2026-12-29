@@ -7,6 +7,7 @@
 import { Box, Text } from "ink";
 import { createContext, type ReactNode } from "react";
 import { cellWidth, cutToCells } from "../../../cell-width.js";
+import { surfaceEdge } from "../../page.js";
 import type { WithTheme } from "../../types.js";
 import { usePlace } from "./place.js";
 import { toneColour, type Tone } from "./Words.js";
@@ -36,8 +37,12 @@ export interface InMarginProps extends WithTheme {
 export function InMargin({ theme, columns, words, tone, wordsAt = 0, children }: InMarginProps) {
   const place = usePlace(columns);
   if (!place.hangs || words === "") return <>{children}</>;
-  const shown = cutToCells(words, MOST);
+  // A margin that is too small for a whole name has its star, and nothing where that is beside the live row.
+  const free = Math.min(MOST, Math.max(1, surfaceEdge(place.columns) - BEFORE_SURFACE));
+  const fits = cellWidth(words) <= free;
+  const shown = fits || free === MOST ? cutToCells(words, free) : words.startsWith(OMEGA_STAR) ? OMEGA_STAR : "";
   const cells = cellWidth(shown);
+  if (cells === 0) return <>{children}</>;
   return (
     <Box flexDirection="column" flexShrink={0}>
       {/* It lies beside the words, so it takes no row. It says its own width: the layout knows none for what lies outside of its parent. */}

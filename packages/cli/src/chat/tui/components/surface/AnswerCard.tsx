@@ -69,6 +69,7 @@ export interface AnswerCardProps extends WithTheme {
   readonly title?: string | undefined;
   /** The rows as the command wrote them. */
   readonly lines: readonly string[];
+  /** Of callers that still give it: the card has no empty rows inside in any window. */
   readonly isLow?: boolean;
   /** What a program printed: every row as it is, in one colour. */
   readonly isPlain?: boolean;
@@ -83,7 +84,6 @@ export function AnswerCard({
   columns,
   title,
   lines,
-  isLow = false,
   isPlain = false,
   ended,
 }: AnswerCardProps) {
@@ -108,7 +108,7 @@ export function AnswerCard({
     <Surface
       theme={theme}
       columns={columns}
-      isTight={isLow}
+      isTight
       {...(title === undefined
         ? {}
         : { head: <RaisedRow theme={theme} columns={columns} title={title} /> })}

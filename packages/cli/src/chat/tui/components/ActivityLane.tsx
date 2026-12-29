@@ -64,7 +64,7 @@ function RunningElapsed({ color, motion = DEFAULT_MOTION_LEVEL }: { readonly col
 
 /**
  * The transient tool-activity lane. Running tools get an animated spinner;
- * finished ones a green ✓ or red ✗. Muted, ephemeral feel — meant to live just
+ * finished ones a green ✓ or red ✗, each on one row whatever its detail says. Muted, ephemeral feel — meant to live just
  * above the live assistant text while a turn is in flight.
  */
 export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, columns, motion = DEFAULT_MOTION_LEVEL, still = false }: ActivityLaneProps) {
@@ -94,7 +94,7 @@ export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, c
         return (
           <Box key={tool.id}>
             {tool.state === "queued" ? (
-              <Text color={theme.dim}>
+              <Text color={theme.dim} wrap="truncate-end">
                 {"· "}
                 {screenToolName(tool.name)}
                 {" · queued"}
@@ -102,22 +102,24 @@ export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, c
               </Text>
             ) : tool.state === "running" ? (
               <>
-                {runningGlyph(theme.accent)}
-                <Text color={theme.muted}>
+                <Box flexShrink={0}>{runningGlyph(theme.accent)}</Box>
+                <Text color={theme.muted} wrap="truncate-end">
                   {" "}
                   {screenToolName(tool.name)}
                   <Text color={theme.dim}>
                     {detail}
                   </Text>
                 </Text>
-                {tool.elapsedMs !== undefined ? (
-                  <Text color={theme.dim}>{elapsed}</Text>
-                ) : (
-                  <RunningElapsed color={theme.dim} motion={motion} />
-                )}
+                <Box flexShrink={0}>
+                  {tool.elapsedMs !== undefined ? (
+                    <Text color={theme.dim}>{elapsed}</Text>
+                  ) : (
+                    <RunningElapsed color={theme.dim} motion={motion} />
+                  )}
+                </Box>
               </>
             ) : state === "ok" ? (
-              <Text color={theme.muted}>
+              <Text color={theme.muted} wrap="truncate-end">
                 <Text color={theme.success}>{"✓"}</Text>
                 {" "}
                 {screenToolName(tool.name)}
@@ -127,7 +129,7 @@ export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, c
                 </Text>
               </Text>
             ) : (
-              <Text color={theme.muted}>
+              <Text color={theme.muted} wrap="truncate-end">
                 <Text color={state === "unclear" ? theme.warn : theme.danger}>{state === "unclear" ? "·" : "✗"}</Text>
                 {" "}
                 {screenToolName(tool.name)}

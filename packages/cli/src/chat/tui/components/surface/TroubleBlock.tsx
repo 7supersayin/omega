@@ -28,7 +28,7 @@ export interface TroubleBlockProps extends WithTheme {
   readonly keys?: readonly string[];
   /** What else is known, in the words of the service. */
   readonly more?: readonly string[];
-  /** A window with few rows: no empty rows inside. */
+  /** Of callers that still give it: there are no empty rows inside in any window. */
   readonly isLow?: boolean;
 }
 
@@ -41,7 +41,6 @@ export function TroubleBlock({
   ways = [],
   keys = [],
   more = [],
-  isLow = false,
 }: TroubleBlockProps) {
   const place = usePlace(columns);
   const room = place.room;
@@ -59,7 +58,7 @@ export function TroubleBlock({
     ...rowsOf(more, "dim"),
   ];
   return (
-    <Surface theme={theme} columns={columns} isTight={isLow}>
+    <Surface theme={theme} columns={columns} isTight>
       {head.map((text, index) => (
         <Row
           key={index}
