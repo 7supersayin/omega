@@ -52,6 +52,7 @@ import {
   SANDBOX_REAP_TOKEN_ENV,
   getSandboxReapToken,
   reapLocalSandboxCommandGroups,
+  removeTree,
   trackLocalSandboxCommandGroup
 } from "../../sandbox-orphan-reap.js";
 import type {
@@ -840,8 +841,7 @@ export class LocalSandboxProvider
     if (inspected.rootExists) {
       const recheckedRoot = await this.assertWorkspaceDir(workspace);
       assertDestroyable(recheckedRoot, ownership.baseDir);
-      await makeTreeRemovable(recheckedRoot);
-      await rm(recheckedRoot, { recursive: true, force: true });
+      await removeTree(recheckedRoot); // opens closed folders itself
     }
     if (inspected.ownership !== undefined) {
       await removeLocalWorkspaceOwnership(ownership, { requireRootAbsent: true });
