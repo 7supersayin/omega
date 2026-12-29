@@ -209,7 +209,7 @@ export interface ChatDelegateSocietyWiring {
   beside(): BesideTheChat | undefined;
 }
 
-export function createDelegateSocietyWiring(controls = new SwarmControls()): ChatDelegateSocietyWiring {
+export function createDelegateSocietyWiring(controls = new SwarmControls(), live = new SwarmLiveBus()): ChatDelegateSocietyWiring {
   let binding: DelegateSocietyMemberBinding | (() => DelegateSocietyMemberBinding | undefined) | undefined;
   let treeSink: ((tree: SocietyTree) => void) | undefined;
   let treeDue: (() => boolean) | undefined;
@@ -218,7 +218,7 @@ export function createDelegateSocietyWiring(controls = new SwarmControls()): Cha
   let teamWatchSink: TeamWatch | undefined;
   let signal: (() => AbortSignal | undefined) | undefined;
   let taskTreeHooks: (() => SocietyLaneTreeHooks | undefined) | undefined;
-  let moneyLimit: (() => boolean) | undefined, modelPlace: (() => boolean) | undefined; let beside: BesideTheChat | undefined;
+  let moneyLimit: (() => boolean) | undefined, modelPlace: (() => boolean) | undefined; let beside: BesideTheChat | undefined, secretRead: ((source: string) => void) | undefined;
   return {
     attachMemberBinding(next) { binding = next; },
     attachSocietyTreeSink(next, due) { treeSink = next; treeDue = due; },
@@ -236,7 +236,7 @@ export function createDelegateSocietyWiring(controls = new SwarmControls()): Cha
     memberToolResultSink: () => toolResultSink,
     teamWatchSink: () => teamWatchSink,
     signal: () => signal?.(),
-    taskTreeHooks: () => taskTreeHooks?.(), controls, attachBeside(next) { beside = next; }, beside: () => beside,
+    taskTreeHooks: () => taskTreeHooks?.(), controls, attachBeside(next) { beside = next; }, beside: () => beside, live, attachSecretRead(next) { secretRead = next; }, secretRead: (source) => secretRead?.(source),
   };
 }
 
@@ -461,7 +461,7 @@ export function createCooperativeDelegateSocietyTool(
           error: `One team takes up to ${PARTS_AT_MOST.toLocaleString("en-US")} parts, and this call names ${parts.toLocaleString("en-US")}. Give each team a share of them, one team after the other.`,
         };
       }
-      const width = roomBeside(widthForParts(
+      const width = roomOfSwarm(wiring?.live, widthForParts(
         parts,
         wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, askedAtOnce(given), wiring?.isOnThisComputer?.() === true,
       ));
@@ -488,7 +488,7 @@ export function createCooperativeDelegateSocietyTool(
               if (writing?.tells(event) !== false) toolResultSink?.(event);
             },
           };
-      const plainRunner = helpers === undefined ? undefined : createToolCapableSocietyMemberRunner(helpers), runner = plainRunner === undefined || writing === undefined ? plainRunner : writing.inTheCopy(plainRunner);
+      const plainRunner = helpers === undefined ? undefined : createToolCapableSocietyMemberRunner(helpers), ownRunner = plainRunner === undefined || writing === undefined ? plainRunner : writing.inTheCopy(plainRunner), hand = binding === undefined || helpers === undefined || level > 0 ? undefined : swarmInHand({ wiring, binding, helpers, reader: plainRunner, given, input, watch, limitMs: helperLimitMs, widthOf: (agents, asked) => widthForParts(agents, wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, asked, wiring?.isOnThisComputer?.() === true), tell: (event) => { bridge?.onTreeStreamEvent(event); streamSink?.(event); } }), runner = ownRunner === undefined || hand === undefined ? ownRunner : hand.hears(ownRunner);
       // The runner routes member model calls through the SAME provider the chat runtime uses, so
       // when that provider is bound to a hard spend ledger the executor provably participates in it.
       const ledgerId = runner !== undefined ? spendBudgetLedgerForProvider(options.provider)?.id : undefined;
@@ -505,29 +505,29 @@ export function createCooperativeDelegateSocietyTool(
         ...(helpers === undefined || writing !== undefined || helpersOnlyRead(helpers) ? { [MEMBERS_ONLY_READ]: true } : {}), ...(writing !== undefined ? { askMember: false } : {}), ...(writing?.isApart() === true ? { memberWorkspaceIsolation: "own-worktrees" as const } : {}),
         ...(runner !== undefined ? { workerExecutor: runner } : {}),
         ...(ledgerId !== undefined ? { workerExecutorSpendLedgerId: ledgerId } : {}),
-        ...(bridge !== undefined || streamSink !== undefined || watch !== undefined
-          ? { onSocietyEvent: (event: SocietyTreeStreamEvent) => { tellParts(event.runId); bridge?.onTreeStreamEvent(event); streamSink?.(event); } }
+        ...(bridge !== undefined || streamSink !== undefined || watch !== undefined || hand !== undefined
+          ? { onSocietyEvent: (event: SocietyTreeStreamEvent) => { tellParts(event.runId); const told = hand?.passes(event) ?? event; bridge?.onTreeStreamEvent(told); streamSink?.(told); } }
           : {}),
         ...(turnSignal !== undefined ? { signal: turnSignal } : {}),
-        ...(laneHooks !== undefined
+        ...(laneHooks !== undefined || hand !== undefined
           ? {
-              beforeNode: laneHooks.beforeNode,
-              afterNode: laneHooks.afterNode,
+              ...(laneHooks === undefined ? {} : { beforeNode: laneHooks.beforeNode,
+              afterNode: laneHooks.afterNode }),
               // Core waits here before a member begins and before its time is counted.
               beforeMemberTask: async (task) => {
-                if (runner !== undefined) await starts.begin(task.subtaskId, turnSignal);
-                laneHooks.beforeMemberTask(task);
+                await hand?.begins(task, turnSignal); if (runner !== undefined && laneHooks !== undefined) await starts.begin(task.subtaskId, turnSignal);
+                laneHooks?.beforeMemberTask(task);
               },
               afterMemberTask: (task) => {
-                starts.ready(task.subtaskId);
-                laneHooks.afterMemberTask(task);
+                starts.ready(task.subtaskId); hand?.leaves(task.subtaskId);
+                laneHooks?.afterMemberTask(task);
               },
             }
           : {}),
       });
       // A member of this society that may nest (the binding's `nestingDepth`) starts its own delegation one level down.
-      const ran = await delegationLevel.run(level + 1, async () => nestedDelegationRun(binding, level, width, () => withSocietyModelRetry(() => (parts > MOST_WHO_ASK_EACH_OTHER ? firstCallGoesAhead(() => engineTool.execute(input, context)) : engineTool.execute(input, context))))).finally(() => { hands?.over(); teamOver(); });
-      const answer = named(ran, input, answers); bridge?.finish(answer); const result = writing === undefined ? withoutFiles(input, answer) : await writing.settle(answer, turnSignal?.aborted === true || context.signal?.aborted === true, toolResultSink);
+      const ran = await delegationLevel.run(level + 1, async () => { hand?.opens(); return nestedDelegationRun(binding, level, width, () => withSocietyModelRetry(() => (parts > MOST_WHO_ASK_EACH_OTHER ? firstCallGoesAhead(() => engineTool.execute(input, context)) : engineTool.execute(input, context)))); }).then(async (one) => { await hand?.ends(); return one; }).finally(() => { hand?.over(); hands?.over(); teamOver(); });
+      const answer = named(ran, input, answers); bridge?.finish(answer); const settled = writing === undefined ? withoutFiles(input, answer) : await writing.settle(answer, turnSignal?.aborted === true || context.signal?.aborted === true, toolResultSink), result = hand?.withJoined(settled) ?? settled;
       return fitTeamResult(result, roomForTeamAnswer(options.provider), async (whole) => savedAnswer(context, whole));
     },
   };
@@ -641,6 +641,157 @@ export interface DelegateSocietyMemberBinding {
 import { partsTold } from "./parts-told.js";
 import { SwarmControls } from "./swarm-controls.js";
 import { type BesideTheChat, SwarmsBeside, wiringBeside } from "./swarm-beside.js";
-import { roomBeside } from "./beside-scope.js";
+import { besideNow, roomBeside, runBeside } from "./beside-scope.js";
+import { type LiveSwarm, SwarmLiveBus, type SwarmPart } from "./swarm-live-bus.js";
+import { SwarmInHand, type WritersInHand } from "./swarm-live-run.js";
+import { isHomeFolder } from "./team-folder.js";
 import type { SocietyBoardMessage } from "../society/society-board.js";
 import type { SocietyWorktreeNews } from "../society/society-worktrees.js";
+
+/** The swarms that work, merged into the `ChatDelegateSocietyWiring` declared above (declared here so the cited lines keep their numbers). */
+export interface ChatDelegateSocietyWiring {
+  /** Whoever speaks to a swarm that works, or makes it larger, does it here. Without it a swarm is as it was when it began. */
+  readonly live?: SwarmLiveBus;
+  /** Marks that a secret of the person was read, where it is called: in a swarm it holds for the swarm. */
+  attachSecretRead?(mark: (source: string) => void): void;
+  readonly secretRead?: (source: string) => void;
+}
+
+/**
+ * How many agents the engine may start at once. Where all swarms share their places (swarm-live-bus.ts) an agent waits for a free
+ * one before it begins, so a large swarm holds no room back: a second swarm would have to wait for its end.
+ */
+function roomOfSwarm(live: SwarmLiveBus | undefined, wanted: number): number {
+  if (live === undefined) return roomBeside(wanted);
+  roomBeside(1);
+  return wanted;
+}
+
+const fieldsOf = (value: unknown): JsonObject =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : {};
+const childrenOf = (call: JsonObject): readonly JsonObject[] => {
+  const children = ownField(call, "children");
+  return Array.isArray(children) ? children.map(fieldsOf) : [];
+};
+const wordsAt = (call: JsonObject, name: string): string | undefined => {
+  const words = ownField(call, name);
+  return typeof words === "string" && words.trim() !== "" ? words.trim() : undefined;
+};
+const filesAt = (part: JsonObject): readonly string[] => {
+  const files = ownField(part, "files");
+  return Array.isArray(files) ? files.filter((file): file is string => typeof file === "string") : [];
+};
+
+/** Its folder in the words of the call: only a chat in the home folder has to choose one. */
+function placeIn(given: JsonObject): JsonObject {
+  const names = isHomeFolder() ? ["folder", "newFolder", "name", "task"] : ["folder", "newFolder"];
+  return Object.fromEntries(
+    names.flatMap((name) => {
+      const words = wordsAt(given, name);
+      return words === undefined ? [] : [[name, words]];
+    }),
+  );
+}
+
+/** Makes the swarm of one call one that can be spoken to and can grow; undefined where nobody could do that. */
+function swarmInHand(of: {
+  readonly wiring: ChatDelegateSocietyWiring | undefined;
+  readonly binding: DelegateSocietyMemberBinding;
+  readonly helpers: CreateToolCapableSocietyMemberRunnerOptions;
+  readonly reader: ReturnType<typeof createToolCapableSocietyMemberRunner> | undefined;
+  /** The call as the model wrote it, and as the team gets it. */
+  readonly given: JsonObject;
+  readonly input: JsonObject;
+  readonly watch: TeamWatch | undefined;
+  readonly limitMs: number | undefined;
+  readonly widthOf: (agents: number, asked: number | undefined) => number;
+  readonly tell: (event: SocietyTreeStreamEvent) => void;
+}): SwarmInHand | undefined {
+  const { wiring, binding, given, input } = of;
+  const live = wiring?.live;
+  if (wiring === undefined || live === undefined) return undefined;
+  const asWritten = childrenOf(given);
+  const parts = childrenOf(input).flatMap((part, index): (SwarmPart & { readonly id: string })[] => {
+    const id = wordsAt(part, "id");
+    const own = asWritten[index] ?? {};
+    const role = wordsAt(own, "role");
+    return id === undefined
+      ? []
+      : [{ id, goal: wordsAt(own, "goal") ?? wordsAt(part, "goal") ?? id, files: filesAt(own), ...(role === undefined ? {} : { role }) }];
+  });
+  const swarm = live.begin({
+    chat: binding.sessionId,
+    name: wordsAt(given, "name"),
+    about: wordsAt(input, "task") ?? "agents",
+    parts,
+    isBeside: besideNow() !== undefined,
+    place: placeIn(given),
+    widthOf: of.widthOf,
+    asked: askedAtOnce(given),
+  });
+  return new SwarmInHand({
+    bus: live,
+    swarm,
+    reader: of.reader,
+    writers: writersThatJoin(swarm, of),
+    tell: of.tell,
+    watch: of.watch,
+    told: partsTold(input),
+    lanes: wiring.taskTreeHooks(),
+    signal: () => wiring.signal(),
+    secretRead: wiring.secretRead,
+    agentLimitMs: of.limitMs,
+  });
+}
+
+/** Agents that join and write are a writing team of their own: one copy of the folder, one arrival, the same rules. */
+function writersThatJoin(
+  swarm: LiveSwarm,
+  { wiring, binding, helpers }: Pick<Parameters<typeof swarmInHand>[0], "wiring" | "binding" | "helpers">,
+): (call: JsonObject) => Promise<WritersInHand | { readonly why: string }> {
+  let times = 0;
+  return async (call) => {
+    const { writing } = binding;
+    if (writing === undefined) return { why: "Agents that write cannot work in this chat." };
+    times += 1;
+    const scope = besideNow();
+    // Beside the chat their files are kept from it, and from other swarms, under a name of their own.
+    const ofTheirOwn = <T>(work: () => T): T =>
+      scope === undefined
+        ? work()
+        : runBeside(
+            {
+              ...scope,
+              writing: {
+                chatId: binding.sessionId,
+                mode: writing.edits(),
+                workspaceRoot: writing.copyTools.workspaceRoot,
+                ...scope.writing,
+                id: `${scope.writing?.id ?? swarm.id}+${times}`,
+                allowedFiles: childrenOf(call).flatMap(filesAt),
+              },
+            },
+            work,
+          );
+    const team = await ofTheirOwn(async () =>
+      startWritingTeam(withWholeParts(withTask(withNamedFiles(call))), writing, call),
+    );
+    if (team === undefined) return { why: "These agents name no file in the open folder." };
+    if ("refused" in team)
+      return { why: wordsAt(team.refused, "error") ?? "Agents that write cannot join this swarm." };
+    const toolResultSink = wiring?.memberToolResultSink();
+    const runner = createToolCapableSocietyMemberRunner({
+      ...helpers,
+      memberCopies: team.copyTools,
+      onToolResult: (event) => {
+        if (team.tells(event)) toolResultSink?.(event);
+      },
+    });
+    const inTheCopy = team.inTheCopy(runner);
+    return {
+      runner: async (one) => ofTheirOwn(async () => inTheCopy(one)),
+      settle: async (isStopped) =>
+        fieldsOf(await ofTheirOwn(async () => team.settle({}, isStopped, toolResultSink))),
+    };
+  };
+}

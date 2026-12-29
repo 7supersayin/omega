@@ -185,3 +185,20 @@ export function sessionMutatingBackendSlash(command: string): string | undefined
   }
   return isMutatingRewindSlash(command);
 }
+
+/** What Enter does with a message: `agents`: the answer waits for a swarm, and the swarm hears it at once. */
+export type EnterDisposition = "agents" | "swarm" | "queue" | "send";
+
+/**
+ * While a swarm holds the answer, no model reads what is typed until its last agent is done, which can be half an hour. So the words
+ * go to the swarm: to its agents, or, when they ask how far it is or want more agents, to the swarm itself. A question to Omega
+ * waits for the answer as before, and so does everything while no swarm holds it.
+ */
+export function resolveEnterDisposition(context: {
+  readonly busy: boolean;
+  /** Whom the words are for (swarm-live-controls.ts); undefined where no swarm holds the answer. */
+  readonly whom: "agents" | "swarm" | undefined;
+}): EnterDisposition {
+  if (!context.busy) return "send";
+  return context.whom ?? "queue";
+}

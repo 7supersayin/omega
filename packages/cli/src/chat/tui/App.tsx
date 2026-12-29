@@ -117,7 +117,7 @@ import {
   resolveSessionMutationDisposition,
   sessionMutatingBackendSlash,
   STARTUP_STATUS_LABEL,
-  resolveSteerDisposition,
+  resolveEnterDisposition, resolveSteerDisposition,
 } from "./busy-input-policy.js";
 import { resolveResumeTarget } from "./resume-target.js";
 import { deleteLine, resumeLine } from "../resume-line.js";
@@ -1700,7 +1700,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   if (steerControllerRef.current === undefined) {
     steerControllerRef.current = tuiSteerOf(controller);
   }
-  const steerController = steerControllerRef.current;
+  const steerController = steerControllerRef.current; const swarmLive = tuiSwarmLiveOf(controller);
   const societyControl = tuiSocietyControlOf(controller);
   // I10 — queue PREVIEW: a state mirror of the queue's items so the panel above the composer re-renders
   // on change (the queue stays the source of truth for the run-next logic; count drives the indicator).
@@ -1824,7 +1824,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     chat: () => draftSessionId, limitUsd: () => controller.limitUsd?.(), folder: workspaceRoot,
     place: teamLogPlaceOf(controller),
     messages: () => teamMessagesRef.current,
-    control: societyControl,
+    control: societyControl, swarmIdOf: (runId) => swarmLive?.idOfRun(runId),
     say: (text) => dispatch({ type: "system", text }),
     copy: (text) => { deliverCopy(text); }, wait: state.status.societyWait,
     stopAll: () => stopTurnAndFlushHeldWork(), stopLane: (id) => controller.cancelBackgroundTask?.(id, true),
@@ -2475,7 +2475,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     };
     void inputTurn().then(allSlashCommandEntries).then((baseEntries) => { // after the app's first frame
       if (!live) return;
-      commandsLook.start(() => refresh(baseEntries));
+      commandsLook.start(() => refresh(tuiSwarmLiveOf(controller) === undefined || baseEntries.some(({ name }) => name === SWARM_COMMAND.name) ? baseEntries : [...baseEntries, SWARM_COMMAND]));
     }).catch(() => {
       if (live) { dispatch({ type: "system", text: safeTuiError("TUI-PALETTE-001", "Loading the command palette") }); }
     });
@@ -3274,7 +3274,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     const intoTurn = steerController?.steer(text, text, echoId).registered === true;
     if (intoTurn) {
       pendingSteerEchoIdsRef.current.push({ echoId, text: text.trim() });
-      dispatch({ type: "localEcho", text, echoId, delivery: "steering", steered: true });
+      dispatch({ type: "localEcho", text, echoId, delivery: "steering", steered: true }); if (swarmLive?.whom(text) !== undefined) swarmLive.hears(text, echoId);
       return;
     }
     if (!state.status.busy) {
@@ -3393,7 +3393,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         } else {
           dispatch({ type: "localEcho", text: display, echoId, delivery: "steering", steered: true });
         }
-        dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId });
+        dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId }); if (swarmLive?.whom(payload) !== undefined) swarmLive.hears(payload, echoId);
         const denied = !isAtCard ? [] : state.approvals.filter((card) =>
           isOfRunningTurn(card) && !approvalSubmission.inFlight(card.id) && (card.allowedDecisions === undefined || card.allowedDecisions.includes("deny")));
         for (const card of denied) decideApproval(card, "deny");
@@ -5414,10 +5414,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       else if (echoId !== undefined) dispatch({ type: "updateLocalEcho", echoId, delivery: "refused" });
       dispatch({ type: "system", text: formatTuiTurnQueueAddRefusal(queued) });
     };
-    const sendAsMessage = (echo: string, payload: string): void => {
+    /** The swarm that holds the answer hears it now, and Omega reads it with what the swarm found. */ const sayToSwarm = (echo: string, payload: string, isForAgents: boolean): void => { const echoId = nextEchoId(), intoTurn = isForAgents && steerController?.steer(payload, echo, echoId).registered === true; if (intoTurn) pendingSteerEchoIdsRef.current.push({ echoId, text: payload.trim() }); dispatch({ type: "localEcho", text: echo, ...(intoTurn ? { echoId, delivery: "steering" as const, steered: true as const } : {}) }); swarmLive?.hears(payload, intoTurn ? echoId : undefined); }; const sendAsMessage = (echo: string, payload: string): void => {
       // The ref knows about a busy period before it is painted: the start of the session, or a turn that
       // began just now.
-      if (state.status.busy || controllerBusyRef.current) { queueMessage(echo, payload); return; }
+      if (state.status.busy || controllerBusyRef.current) { const goesTo = resolveEnterDisposition({ busy: true, whom: swarmLive?.whom(payload) }); if (goesTo === "agents" || goesTo === "swarm") sayToSwarm(echo, payload, goesTo === "agents"); else queueMessage(echo, payload); return; }
       if (inPlaceOf === undefined || controller.takeLastOut === undefined) { sendNow(echo, payload); return; }
       pendingTurnSubmitRef.current = true; // until the old one is out no second message goes
       setPendingTurnSubmit(true);
@@ -5590,7 +5590,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // turn at its next tool boundary rather than queuing a fresh turn. A bare `/talk <role>` (no
     // colon) is NOT a steer — it falls through to the addressee handler below. Idle ⇒ nothing to
     // steer, so it is sent as a normal message.
-    const steerCmd = parseSteerCommand(routed);
+    const steerCmd = parseSteerCommand(routed); if (swarmLive !== undefined && !(/^\/swarms?(?:\s|$)/iu.test(routed) && answersCommand("/swarm"))) { const toOne = steerCmd?.target.kind === "society" ? `@${steerCmd.target.role} ${steerCmd.text}` : routed; if (swarmLive.isFor(toOne)) { const isAnswering = steerController?.canSteerNow?.() ?? state.status.busy, isNew = /^\/swarms?\s+(?:new|start|add)\s/iu.test(routed); if (!isNew || isAnswering) dispatch({ type: "localEcho", text: line }); const taken = swarmLive.take(toOne, isAnswering); if (taken?.send !== undefined) sendAsMessage(line, taken.send); else if (isNew && !isAnswering) dispatch({ type: "localEcho", text: line }); return; } }
     if (steerCmd !== undefined) {
       const echoId = nextEchoId();
       const ack = steerController !== undefined
@@ -9430,3 +9430,4 @@ import { useOwnGround } from "./use-own-ground.js";
 import { GO_ON } from "../trouble.js";
 import { omegaDebugEnabled } from "../debug-receipt-lines.js"; import { whereRowGoes } from "./run-rows.js";
 import { neededAtStart } from "./plain-screen.js";
+import { SWARM_COMMAND, tuiSwarmLiveOf } from "../swarm-live-controls.js";
