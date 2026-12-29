@@ -31,6 +31,7 @@ import { createPrSlashCommand } from "./pr-surface.js";
 import { createBugSlashCommand } from "./bug-surface.js";
 import { createRemoteManagedSlashCommands } from "./remote-managed-surface.js";
 import { createRetryStartSlashCommand } from "./retry-start-surface.js";
+import { createSetupSlashCommand } from "./setup-surface.js";
 import {
   capabilityCommandsLater,
   configSafetyCommandsLater,
@@ -68,6 +69,7 @@ import {
   prCommandLater,
   bugCommandLater,
   remoteManagedCommandsLater,
+  setupCommandLater,
   retryStartCommandLater,
 } from "./commands-later.js";
 import { createExternalPlatformSlashCommands } from "./external-platform-surface.js";
@@ -150,6 +152,7 @@ it("lists each command as its module does", () => {
   );
   expect(shown(feedbackCommandLater(input))).toEqual(shown(createFeedbackSlashCommand(input)));
   expect(shown(privacyCommandLater(input))).toEqual(shown(createPrivacySlashCommand(input)));
+  expect(shown(setupCommandLater(input))).toEqual(shown(createSetupSlashCommand(input)));
   expect(shown(homeCommandLater(input))).toEqual(shown(createHomeSlashCommand(input)));
   expect(shown(nowCommandLater(input))).toEqual(shown(createNowSlashCommand(input)));
   expect(shown(notificationsCommandLater(input))).toEqual(shown(createNotificationsSlashCommand(input)));

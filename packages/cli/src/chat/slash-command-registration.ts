@@ -47,13 +47,11 @@ import {
   type StatusSlashCommandInput
 } from "./status-surface.js";
 import { createStateSlashCommand, type ChatStateSlashCommandInput } from "./state-directory.js";
-import {
-  createSetupSlashCommand,
-  type ChatSetupSlashCommandInput
-} from "./setup-surface.js";
+import type { ChatSetupSlashCommandInput } from "./setup-surface.js";
 import type { WorkflowGuideSlashCommandInput } from "./workflow-guide-surface.js";
 import {
   bugCommandLater,
+  setupCommandLater,
   buildAgentCommandLater,
   changelogCommandLater,
   channelsCommandLater,
@@ -273,7 +271,7 @@ export function createBuiltinSlashCommands<Ctx>(
     input.health.debug,
     input.capability.skills,
     ...input.configSafety,
-    createSetupSlashCommand<Ctx>(input.setup),
+    setupCommandLater<Ctx>(input.setup),
     ...readinessCommandsLater<Ctx>(readinessInput),
     workflowsCommandLater<Ctx>(input.workflowGuide),
     workflowGuideCommandLater<Ctx>(input.workflowGuide),

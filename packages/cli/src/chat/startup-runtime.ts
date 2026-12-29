@@ -29,11 +29,7 @@ import {
   chatProviderDefaultModel,
   chatProviderVendor
 } from "./provider-catalog.js";
-import {
-  buildChatSetupRequiredGuidance,
-  formatChatSetupRequiredGuidance,
-  type ChatSetupRequiredGuidance
-} from "./setup-surface.js";
+import type { ChatSetupRequiredGuidance } from "./setup-surface.js";
 import { CHAT_FAILURE_RECOVERY_COMMANDS } from "./retry-surface.js";
 import { requestedChatBackend } from "./requested-backend.js";
 import { chatRequestedModel } from "./session-model-label.js";
@@ -475,6 +471,8 @@ export async function resolveChatStartupRuntime(
       : isUnknownModelResolutionMessage(backend.message)
         ? "startup-unknown-model" as const
         : MISSING_MODEL_DETAIL.test(backend.message) ? "startup-missing-model" as const : "startup-auth-failure" as const;
+    // Loaded for a start without a model alone.
+    const { buildChatSetupRequiredGuidance, formatChatSetupRequiredGuidance } = await import("./setup-surface.js");
     const guidance = buildChatSetupRequiredGuidance({
       workspaceRoot,
       projectId,
@@ -502,7 +500,7 @@ export async function resolveChatStartupRuntime(
       detail: withProjectProfile(backend.message, sessionIo.profile),
       env: profileResolution.env
     }, sessionIo.profile);
-    const formatted = formatChatStartupFailureMessage(guidance, json, liveTerminalUx, actionable).trim();
+    const formatted = formatChatStartupFailureMessage(guidance, json, liveTerminalUx, actionable, formatChatSetupRequiredGuidance).trim();
     const unknown = extractUnknownModelLine(backend.message);
     return {
       ok: false,
@@ -722,7 +720,8 @@ function formatChatStartupFailureMessage(
   guidance: ChatSetupRequiredGuidance,
   json: boolean,
   liveTerminalUx: ChatStartupLiveTerminalUx,
-  actionable: ChatStartupActionableFailure
+  actionable: ChatStartupActionableFailure,
+  formatGuidance: (typeof import("./setup-surface.js"))["formatChatSetupRequiredGuidance"]
 ): string {
   if (json) {
     // `--json` stays a single parseable object — the actionable block is a FIELD here, never text
@@ -733,7 +732,7 @@ function formatChatStartupFailureMessage(
   // before the ~60 lines of protocol receipt, instead of after them.
   return [
     formatChatStartupActionableFailure(actionable),
-    formatChatSetupRequiredGuidance(guidance, false).trimEnd(),
+    formatGuidance(guidance, false).trimEnd(),
     formatChatStartupLiveTerminalUx(liveTerminalUx)
   ].join("");
 }

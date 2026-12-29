@@ -298,10 +298,6 @@ import {
   chatHelpRequested,
   chatWorkspaceRoot
 } from "./chat/startup-runtime.js";
-import {
-  buildChatSetupRequiredGuidance,
-  formatChatSetupRequiredGuidance
-} from "./chat/setup-surface.js";
 import { chatOwnShell, chatSandboxNetworkHost, chatSessionSandboxStartLine, noCommandRunsNoticeOnce, unknownShellConfinementNotice } from "./chat/sandbox-policy.js";
 import { chatProviderBackendId } from "./chat/provider-catalog.js";
 import { buildLineModeAutoModelCandidates, formatAutoModelTurnReceipt, noModelLeftLine, selectAutoModelForTurn } from "./chat/auto-model-selector.js";
@@ -2063,7 +2059,7 @@ async function runChatCommand(
   if (!json && isTty && restoredTurns === 0 && !setupCompleted && io.oneShot !== true && (!plainStart || keylessFallback)) {
     // Setup-mode guidance is only needed before setup is complete; the Sandbox: line above remains useful afterward.
     const setupBackend = chatProviderBackendId(valueAfter(cfgArgs, "--backend"));
-    writeOut(io, formatChatSetupRequiredGuidance(buildChatSetupRequiredGuidance({
+    const { buildChatSetupRequiredGuidance, formatChatSetupRequiredGuidance } = await import("./chat/setup-surface.js"); writeOut(io, formatChatSetupRequiredGuidance(buildChatSetupRequiredGuidance({
       workspaceRoot,
       projectId,
       config,
