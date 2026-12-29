@@ -112,7 +112,7 @@ npm install @future-agi/omega-agent-server@1.9.0
 | `SUPPORTED_NODE_MAJORS` | const | The Node.js majors a deployment image can run: Omega's packages need Node 22.18 or later, on an LTS line. | `packages/agent-server/src/deploy/build-config.ts` |
 | `ServeOriginPolicy` | class | — | `packages/agent-server/src/serve/origin-policy.ts` |
 | `ServeTokenError` | class | — | `packages/agent-server/src/serve/token.ts` |
-| `SwarmIdentityError` | class | — | `packages/agent-server/src/serve/mounts/swarm-b3/identity.ts` |
+| `SwarmIdentityError` | class | A worker request the hub refused, with a stable `code` and the HTTP `status` to answer with. | `packages/agent-server/src/serve/mounts/swarm-b3/identity.ts` |
 | `SwarmScopePausedError` | class | A pause holds this request: the worker keeps its place and asks again after `retryAfterMs`. | `packages/agent-server/src/serve/mounts/swarm-b3/kill-switch.ts` |
 | `TELEGRAM_APPROVALS_ALLOWED_UPDATES` | const | The update kinds this mount needs from Telegram: pass them as setWebhook's `allowed_updates`. | `packages/agent-server/src/serve/mounts/channels-telegram.ts` |
 | `TarError` | class | — | `packages/agent-server/src/deploy/tar.ts` |
@@ -136,7 +136,7 @@ npm install @future-agi/omega-agent-server@1.9.0
 | `createSlackChannelHandler` | function | Creates a Slack channel handler. A reply with one file and one caption-sized chunk replaces its preview with a single final post. | `packages/agent-server/src/channels/slack-handler.ts` |
 | `createSwarmHub` | function | Creates a hub. With a `databasePath` it goes on with the swarms an earlier hub left there. | `packages/agent-server/src/serve/mounts/swarm.ts` |
 | `createSwarmPostgresStore` | function | The shared store of servers on one PostgreSQL database. | `packages/agent-server/src/serve/mounts/swarm.ts` |
-| `createSwarmSecurity` | function | — | `packages/agent-server/src/serve/mounts/swarm-b3/security.ts` |
+| `createSwarmSecurity` | function | Makes the guards of a swarm hub. Pass it as `security`: from then on the worker routes take signed requests only. | `packages/agent-server/src/serve/mounts/swarm-b3/security.ts` |
 | `defaultRuntimeProvidesPublishedCore` | function | True when the running omega is in an Omega checkout (whose staged runtime links published core names). | `packages/agent-server/src/deploy/deps/install-plan.ts` |
 | `dependencyImage` | function | — | `packages/agent-server/src/deploy/stages/generator.ts` |
 | `dependencyImageKey` | function | — | `packages/agent-server/src/deploy/stages/generator.ts` |

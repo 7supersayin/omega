@@ -69,8 +69,8 @@ npm install @future-agi/omega-studio@1.9.0
 | `StudioSessionKeys` | class | Which model providers have a credential, read from an environment by variable name (never a value), and the keys given for one session (omega dev only). omega serve passes the environment its worker runs with. | `packages/studio/src/keys/session-keys.ts` |
 | `StudioWorkerExited` | class | The worker executing an attempt exited (it crashed, was killed, or was restarted for a reload). | `packages/studio/src/worker/dev-control.ts` |
 | `StudioWorkerHost` | class | — | `packages/studio/src/worker/host.ts` |
-| `SwarmApprovalError` | class | — | `packages/studio/src/approvals/swarm-inbox.ts` |
-| `SwarmApprovalInbox` | class | — | `packages/studio/src/approvals/swarm-inbox.ts` |
+| `SwarmApprovalError` | class | A request or a decision the inbox refused, with a stable `code` and the HTTP `status` to answer with. | `packages/studio/src/approvals/swarm-inbox.ts` |
+| `SwarmApprovalInbox` | class | The approvals that a swarm's workers ask for, indexed by swarm, worker, status and expiry. | `packages/studio/src/approvals/swarm-inbox.ts` |
 | `authorizeSwarmRouteRequest` | function | Decides one request. Reads (GET, HEAD, OPTIONS) and the exempt routes need a signed-in caller of the owner's tenant and organization, and a worker reads only what WORKER_READS names; a route with a rule needs that and every grant the rule names; anything else is denied. | `packages/studio/src/routes/swarm-rbac.ts` |
 | `becomeInstalledCommand` | function | End this process and become `command`, the `omega` command of the install this process runs from: what the person's next `omega` would start. | `packages/studio/src/module-scope.ts` |
 | `cancelAdmissionTicket` | function | Cancels a pending ticket on request; false unless it was pending. | `packages/studio/src/store/revision-tickets.ts` |
@@ -82,7 +82,7 @@ npm install @future-agi/omega-studio@1.9.0
 | `completeRevisionBarrier` | function | One switch's barrier completion: ready once no ticket is pending. | `packages/studio/src/store/revision-tickets.ts` |
 | `confinedScriptNodeCommand` | function | The command that runs one script with this Node, for a sandbox to run in the folder that holds the script. | `packages/studio/src/module-scope.ts` |
 | `confinedSourceNodeCommand` | function | The command that runs source held in a string (`-e`) with this Node, for a sandbox to run. | `packages/studio/src/module-scope.ts` |
-| `createLockedPermissionProfile` | function | — | `packages/studio/src/approvals/swarm-inbox.ts` |
+| `createLockedPermissionProfile` | function | Makes the locked permission profile of a swarm. | `packages/studio/src/approvals/swarm-inbox.ts` |
 | `currentProcessCommand` | function | The command that runs again the program this process was started as (`process.argv[1]`, which omega's launcher points at its own entry): a detached refresh, or the command a service file it writes runs. | `packages/studio/src/module-scope.ts` |
 | `declareRevisionSidecars` | function | Declares, once per incarnation, the sidecars a runtime holding a live lease uses. | `packages/studio/src/store/revision-drain.ts` |
 | `defaultEntryOf` | function | The default entry (a stateless run without `entry` runs it): the first ready entry that can run here. | `packages/studio/src/project/types.ts` |
