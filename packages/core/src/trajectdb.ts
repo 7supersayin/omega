@@ -26,6 +26,7 @@ import { redactSecretsInJsonText } from "./json-text-redaction.js";
 import { redactSecretListsInText, redactSecretsInJsonValue } from "./secret-redaction.js";
 import type { JsonValue } from "./types.js";
 import type { PcaeProofCertificate } from "./pcae-kernel.js";
+import { ANY_KEY } from "./secret-key-starts.js";
 import {
   TrajectClient,
   deriveTrajectSpanId,
@@ -484,6 +485,7 @@ const PEM_PRIVATE_KEY_RE =
 const BASIC_AUTH_URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@[^\s"']+/gi;
 const URL_QUERY_SECRET_RE =
   /([?&](?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|token|secret|client[_-]?secret|password|passwd|pwd|private[_-]?key|session[_-]?token|sig|signature)=)([^&#\s"']+)/gi;
+const KNOWN_KEY_RE = new RegExp(ANY_KEY, "g");
 const PROVIDER_SECRET_RE =
   /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{22,255}|(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])|AIza[0-9A-Za-z_-]{35}|[sr]k_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{24,}|xox[baprs]-[A-Za-z0-9-]{10,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,})/g;
 const AWS_SECRET_ASSIGN_RE =
@@ -499,7 +501,7 @@ const SSN_SCRUB_RE = /(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)/g;
 const PHONE_E164_SCRUB_RE = /(?<!\d)\+[1-9]\d{7,14}(?!\d)/g;
 const PHONE_US_SCRUB_RE = /(?<!\d)(?:\+1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}(?!\d)/g;
 const CARD_SCRUB_RE =
-  /(?<![\d-])(?<!(?=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}(?![0-9a-fA-F]))[0-9a-fA-F-]{0,35})(?:\d[ -]?){12,18}\d(?![\d-])/g; // not inside a UUID
+  /(?:(?<![\d-])|(?<=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}-)(?=(?:3[47](?:[ -]?\d){13}|(?:4\d|5[1-5]|2[2-7]|35|6[0245])(?:[ -]?\d){14})(?![\dA-Za-z-])))(?<!(?=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}(?![0-9a-fA-F]))[0-9a-fA-F-]{0,35})(?:\d[ -]?){12,18}\d(?![\d-])/g; // not inside a UUID; right after `<uuid>-` only a 15 or 16 digit card number, never a counter or a timestamp
 const SECRET_VALUE_PLACEHOLDER_RE =
   /^(?:\[REDACTED|true$|false$|null$|undefined$|none$|redacted$|placeholder$)/i;
 const SENSITIVE_OBJECT_KEY_RE =
@@ -541,6 +543,7 @@ function scrubPiiText(
     counter.count += 1;
     return `${prefix}[REDACTED_SECRET]`;
   });
+  replaceWithCount(KNOWN_KEY_RE, "[REDACTED_SECRET]");
   replaceWithCount(PROVIDER_SECRET_RE, "[REDACTED_SECRET]");
   out = out.replace(AWS_SECRET_ASSIGN_RE, (_full, prefix: string) => {
     counter.count += 1;
