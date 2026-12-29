@@ -5,7 +5,7 @@
 // its compiled code and links it, and the message box waits for all of them.
 //
 // Joining has a price for the other commands: one that needs a part gets the whole file, and what its modules do when they load. So
-// parts are joined only while no start point beside the chat loads more than MOST_EXTRA on top, and a part that others need and that
+// parts are joined only while no start point beside the first screen loads more than MOST_EXTRA on top, and a part that others need and that
 // does something when it loads stays alone (typing-held.js holds the keyboard).
 
 import { createHash } from "node:crypto";
@@ -14,7 +14,7 @@ import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { CHAT_START } from "./bundle-start-graph.mjs";
 import { loadTypeScript } from "../../../scripts/release/rewrite-specifiers.mjs";
-import { BEHIND_IT, FIRST_SCREEN } from "./start-pack.mjs";
+import { FIRST_SCREEN } from "./start-pack.mjs";
 
 const DIST = "packages/cli/dist";
 /** What loads in one go. Between two of these something shows on the screen, or what was typed and what the terminal answers is read. */
@@ -35,12 +35,23 @@ export const MOMENTS = [
 ];
 /** The start points that bundle-start-graph.mjs counts for the first screen. */
 const COUNTED = CHAT_START[0].entries.map((entry) => entry.slice("cli/dist/".length, -".js".length));
-/** So much more, in bytes, may any start point beside the chat load. Most of them load megabytes. */
+/** So much more, in bytes, may any start point beside the first screen load. Most of them load megabytes. */
 export const MOST_EXTRA = 64_000;
 /** Parts that nearly the same start points need find each other first. */
 const STEPS = [0, 1 / 4, 1 / 2, 1];
-/** A start point that only a chat has. The others, like `cli-fast-dispatch` and the update, run for other commands, too. */
-const isOfTheChat = (name) => /^chat(?:-command)?(?:\/|$)/.test(name) || name === "user-data-migration-probe";
+/**
+ * These start points of the first screen serve other commands, too: `omega theme` loads the themes, and cli-main.ts the probe. Every start point that is not of the
+ * first screen counts as another one, and so does the chat behind it: `chat-command` is the whole chat of a pipe, of `--plain` and of
+ * `--json`, which never draws that screen.
+ */
+const FOR_OTHERS_TOO = new Set([
+  "index",
+  "typing-held",
+  "cli-fast-dispatch",
+  "first-start",
+  "user-data-migration-probe",
+  "chat/tui/themes",
+]);
 
 const isStatement = ({ kind, external }) => kind === "import-statement" && external !== true;
 const neededBy = (outputs, file) =>
@@ -60,6 +71,22 @@ function inOrder(outputs, files) {
   };
   for (const file of files) visit(file);
   return order;
+}
+
+/** What loads with each start point beside the first screen, in bytes of program text, by its name. */
+export function loadsOfOthers(outputs, moments = MOMENTS) {
+  const ofTheScreen = new Set(
+    moments.flat().filter((name) => !FOR_OTHERS_TOO.has(name)).map((name) => `${DIST}/${name}.js`),
+  );
+  const loads = new Map();
+  for (const [start, { entryPoint }] of Object.entries(outputs)) {
+    if (entryPoint === undefined || ofTheScreen.has(entryPoint)) continue;
+    let bytes = 0;
+    for (const file of inOrder(outputs, [start]))
+      for (const { bytesInOutput } of Object.values(outputs[file].inputs)) bytes += bytesInOutput;
+    loads.set(entryPoint, bytes);
+  }
+  return loads;
 }
 
 /** Whether a part does something when it loads, beside making what it exports. */
@@ -85,7 +112,7 @@ export function doesSomething(text, ts) {
  */
 export function groupsOf(
   outputs,
-  { moments = MOMENTS, behindIt = BEHIND_IT, mostExtra = MOST_EXTRA, staysAlone = () => false } = {},
+  { moments = MOMENTS, mostExtra = MOST_EXTRA, staysAlone = () => false } = {},
 ) {
   const startPoints = new Map(
     Object.entries(outputs)
@@ -120,9 +147,9 @@ export function groupsOf(
     for (const at of all) if (!without.has(at)) bytes += outputs[parts[at].file].bytes;
     return bytes;
   };
-  const forTheChat = new Set([...moments.flat(), ...behindIt].filter(isOfTheChat).map(fileOf));
+  const forTheScreen = new Set(moments.flat().filter((name) => !FOR_OTHERS_TOO.has(name)).map(fileOf));
   const others = [...startPoints.values()]
-    .filter((start) => !forTheChat.has(start))
+    .filter((start) => !forTheScreen.has(start))
     .map((start) => ({ loads: load(start), extra: 0 }))
     .filter(({ loads }) => loads.size > 0);
   const isShared = (at) => others.some(({ loads }) => loads.has(at));
@@ -225,6 +252,8 @@ function needsItself(outputs, start) {
  */
 export async function joinFirstParts({ esbuild, metafile, repoRoot, groups, ...how }) {
   const { outputs } = metafile;
+  const { moments = MOMENTS, mostExtra = groups === undefined ? MOST_EXTRA : Number.POSITIVE_INFINITY } = how;
+  const loadedBefore = loadsOfOthers(outputs, moments);
   if (groups === undefined) {
     const ts = loadTypeScript();
     const staysAlone = (file) => doesSomething(readFileSync(path.join(repoRoot, file), "utf8"), ts);
@@ -342,6 +371,14 @@ export async function joinFirstParts({ esbuild, metafile, repoRoot, groups, ...h
     };
   }
   await assertJoined({ outputs, joined, folder, chunks });
+  // Not what was planned, but what each of them loads now.
+  for (const [start, bytes] of loadsOfOthers(outputs, moments)) {
+    const more = bytes - loadedBefore.get(start);
+    if (more > mostExtra)
+      throw new Error(
+        `${start} would load ${more} bytes more for the first screen of the chat, over the ${mostExtra} that scripts/bundle-first-parts.mjs allows`,
+      );
+  }
   return [count, groups.length];
 }
 

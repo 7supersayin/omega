@@ -6,7 +6,7 @@ import path from "node:path";
 import * as esbuild from "esbuild";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MOMENTS, doesSomething, fromJoined, groupsOf, joinFirstParts } from "./bundle-first-parts.mjs";
+import { MOMENTS, doesSomething, fromJoined, groupsOf, joinFirstParts, loadsOfOthers } from "./bundle-first-parts.mjs";
 import { FIRST_SCREEN } from "./start-pack.mjs";
 
 const SOURCES = {
@@ -17,11 +17,12 @@ const SOURCES = {
   "words.js": `import { say } from "./base.js"; say("words runs"); const seen = "words"; export const word = (text) => seen + ":" + text;`,
   "ui.js": `import { word } from "./words.js"; import { count } from "./base.js"; console.log("ui runs at", count);
     class Draws { static made = 0; constructor() { Draws.made += 1; } } export { Draws as default }; export const draw = () => word("drawn " + new Draws().constructor.made);`,
-  "chat/screen.js": `import { draw } from "../ui.js"; import { say } from "../base.js"; import { hold } from "./hold.js"; hold(); say(draw()); export const screen = "screen";`,
+  "chat/screen.js": `import { draw } from "../ui.js"; import { say } from "../base.js"; import { hold } from "./hold.js"; import { quiet } from "./quiet.js"; hold(quiet()); say(draw()); export const screen = "screen";`,
   "chat/hold.js": `export const hold = () => {};`,
+  "chat/quiet.js": `export const quiet = () => "quiet";`,
   "chat/app.js": `import Draws, { draw } from "../ui.js"; import { word } from "../words.js"; import { say } from "../base.js"; import { hold } from "./hold.js"; hold(); say(draw()); say(word("app " + Draws.made));`,
   "third.js": `import { draw } from "./ui.js"; console.log("third", draw());`,
-  "other.js": `import { say } from "./base.js"; import { word } from "./words.js"; say(word("other"));`,
+  "other.js": `import { say } from "./base.js"; import { word } from "./words.js"; import { quiet } from "./chat/quiet.js"; say(word("other" + quiet()));`,
 };
 const DIST = "packages/cli/dist";
 let root;
@@ -56,7 +57,7 @@ const run = (...args) => {
 };
 const parts = () => readdirSync(path.join(root, "out/chunks")).sort();
 const moments = [["index"], ["chat/screen"]];
-const how = { moments, behindIt: ["chat/app"] };
+const how = { moments };
 /** Joined as far as the cap lets it; `mostExtra` is what another command may load on top. */
 const join = (metafile, more = {}) =>
   joinFirstParts({ esbuild, metafile, repoRoot: root, ...how, ...more });
@@ -72,7 +73,7 @@ describe("the parts of the first screen", () => {
     const metafile = await bundled();
     const before = { chat: run(), other: run("other"), third: run("third") };
     expect(before.chat).toContain("words:app 2");
-    expect(before.other).toContain("words:other");
+    expect(before.other).toContain("words:otherquiet");
     expect(before.other).not.toContain("ui runs");
     const [count, files] = await join(metafile, { mostExtra: 100 });
     expect(count).toBeGreaterThan(files);
@@ -90,27 +91,29 @@ describe("the parts of the first screen", () => {
     expect(run("other")).toContain("ui runs");
   });
 
-  it("cost no other command more than the cap", async () => {
-    const loads = ({ outputs }, name) => {
-      const start = Object.keys(outputs).find((file) => outputs[file].entryPoint === `${DIST}/${name}.js`);
-      const seen = new Set();
-      const visit = (file) => {
-        if (seen.has(file)) return;
-        seen.add(file);
-        for (const made of outputs[file].imports) if (made.kind === "import-statement" && !made.external) visit(made.path);
-      };
-      visit(start);
-      return [...seen].reduce((sum, file) => sum + Object.values(outputs[file].inputs).reduce((all, held) => all + held.bytesInOutput, 0), 0);
-    };
+  it("cost no other start point more than the cap, the chat behind the screen among them", async () => {
+    const names = [`${DIST}/other.js`, `${DIST}/third.js`, `${DIST}/chat/app.js`];
     const metafile = await bundled();
-    const before = loads(metafile, "other");
+    const before = loadsOfOthers(metafile.outputs, moments);
+    expect([...before.keys()]).toEqual(expect.arrayContaining(names));
+    expect([...before.keys()]).not.toContain(`${DIST}/chat/screen.js`);
     // `ui` weighs a few hundred bytes. With a cap below that it stays out of the way of `other`, which needs `words` and `base` alone.
     await join(metafile, { mostExtra: 100, staysAlone: () => false });
-    expect(loads(metafile, "other") - before).toBeLessThanOrEqual(100);
+    const after = loadsOfOthers(metafile.outputs, moments);
+    for (const name of names) expect(after.get(name) - before.get(name)).toBeLessThanOrEqual(100);
+
     rmSync(path.join(root, "out"), { recursive: true });
     const wide = await bundled();
     await join(wide, everything);
-    expect(loads(wide, "other") - before).toBeGreaterThan(100);
+    expect(loadsOfOthers(wide.outputs, moments).get(names[0]) - before.get(names[0])).toBeGreaterThan(100);
+  });
+
+  it("stop the bundle when another start point got more than the cap after all", async () => {
+    const metafile = await bundled();
+    const groups = groupsOf(metafile.outputs, { moments, ...everything });
+    await expect(
+      joinFirstParts({ esbuild, metafile, repoRoot: root, groups, moments, mostExtra: 100 }),
+    ).rejects.toThrow(/would load \d+ bytes more for the first screen/);
   });
 
   it("stay alone when they do something as they load and others need them", () => {
@@ -163,7 +166,7 @@ describe("the parts of the first screen", () => {
 
   it("say which start point the bundle does not have", async () => {
     const { outputs } = await bundled();
-    expect(() => groupsOf(outputs, { moments: [["index"], ["gone"]], behindIt: [] })).toThrow(/no part for packages\/cli\/dist\/gone\.js/);
+    expect(() => groupsOf(outputs, { moments: [["index"], ["gone"]] })).toThrow(/no part for packages\/cli\/dist\/gone\.js/);
   });
 });
 
