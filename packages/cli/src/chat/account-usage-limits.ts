@@ -692,18 +692,21 @@ export async function fetchAccountUsageLimits(
       const latest = snapshots.sort((a, b) => b.capturedAt - a.capturedAt)[0];
       if (latest !== undefined) {
         capturedRate = {
-          buckets: latest.buckets.map((bucket) => ({
-            name: bucket.name,
-            ...(bucket.limit === undefined ? {} : { limit: bucket.limit }),
-            ...(bucket.remaining === undefined ? {} : { remaining: bucket.remaining }),
-            ...(bucket.resetAt === undefined || finiteIso(bucket.resetAt) === undefined
-              ? {}
-              : { resetAt: finiteIso(bucket.resetAt) }),
-            ...(bucket.usedPercent === undefined ? {} : { usedPercent: bucket.usedPercent }),
-          })),
-          ...(latest.cooldownUntil === undefined || finiteIso(latest.cooldownUntil) === undefined
-            ? {}
-            : { cooldownUntil: finiteIso(latest.cooldownUntil) }),
+          buckets: latest.buckets.map((bucket) => {
+            const resetAt = bucket.resetAt === undefined ? undefined : finiteIso(bucket.resetAt);
+            return {
+              name: bucket.name,
+              ...(bucket.limit === undefined ? {} : { limit: bucket.limit }),
+              ...(bucket.remaining === undefined ? {} : { remaining: bucket.remaining }),
+              ...(resetAt === undefined ? {} : { resetAt }),
+              ...(bucket.usedPercent === undefined ? {} : { usedPercent: bucket.usedPercent }),
+            };
+          }),
+          ...(() => {
+            const cooldownUntil =
+              latest.cooldownUntil === undefined ? undefined : finiteIso(latest.cooldownUntil);
+            return cooldownUntil === undefined ? {} : { cooldownUntil };
+          })(),
         };
       }
     } catch {
