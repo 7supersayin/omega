@@ -45,10 +45,10 @@ export interface TeamToSeat {
 }
 
 /**
- * The width set in the environment, a whole number from 1 to {@link MOST_AT_ONCE}, or undefined; blanks set nothing, and
- * a larger number is that much. It holds whatever the model asks for.
+ * The width set in the environment, a whole number from 1 to {@link MOST_AT_ONCE}, or undefined; blanks set nothing. It
+ * holds whatever the model asks for.
  *
- * @throws RangeError - When it is set to anything else. The chat then does not start, as before.
+ * @throws RangeError - When it is set to anything else, a larger number too. The chat then does not start.
  */
 export function atOnceSet(env: Env = process.env): number | undefined {
   const raw = env[OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV];
@@ -63,10 +63,10 @@ export function atOnceSet(env: Env = process.env): number | undefined {
 
 /** A team whose way has a width of its own (4), unless one was set in the environment. */
 export const atOnceSetOrFew = (env: Env = process.env): number =>
-  atOnceSet(env) ?? OMEGA_FAN_OUT_DEFAULT_CONCURRENCY;
+  atOnceSetUpToMost(env) ?? OMEGA_FAN_OUT_DEFAULT_CONCURRENCY;
 
 export function howManyAtOnce(team: TeamToSeat, env: Env = process.env): AtOnce {
-  const set = atOnceSet(env);
+  const set = atOnceSetUpToMost(env);
   if (set !== undefined) return { atOnce: set, why: "set" };
   const parts = Math.max(0, team.parts ?? 0);
   const asked = wholeNumber(team.asked);
@@ -93,4 +93,10 @@ function wholeNumber(value: number | undefined): number | undefined {
   return typeof value === "number" && Number.isFinite(value)
     ? Math.max(1, Math.min(Math.floor(value), MOST_AT_ONCE))
     : undefined;
+}
+
+/** The width set, for one team: a larger number than {@link MOST_AT_ONCE} is that much. What is no whole number still throws. */
+function atOnceSetUpToMost(env: Env): number | undefined {
+  const set = Number(env[OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV]);
+  return Number.isSafeInteger(set) && set > MOST_AT_ONCE ? MOST_AT_ONCE : atOnceSet(env);
 }

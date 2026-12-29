@@ -40,7 +40,7 @@ import {
   type ToolExecutionContext,
 } from "@omega/core";
 import { manyAgentsInWords, MOST_WHO_ASK_EACH_OTHER } from "./named-parts.js";
-import { atOnceSetOrFew, howManyAtOnce } from "../society/how-many-at-once.js";
+import { atOnceSet, atOnceSetOrFew, howManyAtOnce } from "../society/how-many-at-once.js";
 import { answersByPart, askedAtOnce, schemaOfParts, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
 import type { SocietyEvent, SocietyTree } from "../society/contract.js";
 import { createSocietyTreeFold } from "../society/fold-tree.js";
@@ -66,8 +66,8 @@ import { whyNobodyStarts } from "./why-nobody-starts.js";
  * then gets its own, from the parts it names and from what the person asked for: {@link widthForParts}.
  *
  * `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY` overrides both for this process, so that a person or an
- * operator can hold every team of a chat to a number, whatever the model asks for. An invalid value
- * fails closed with the knob named: the chat does not start. How fast a provider may be asked is not
+ * operator can hold every team of a chat to a number, whatever the model asks for. More than 32 is 32 here;
+ * the chat does not start with it, nor with a value that is no width ({@link atOnceSet}). How fast a provider may be asked is not
  * decided here; `provider-pace.ts` slows all helpers down together and lets them go faster again.
  */
 export function resolveDelegateSocietyMaxConcurrentSubtasks(
@@ -415,7 +415,7 @@ function buildEngineTool(
 export function createCooperativeDelegateSocietyTool(
   options: CooperativeDelegateSocietyToolOptions
 ): ToolDefinition {
-  const engineIdentity = buildEngineTool(options, {});
+  atOnceSet(); const engineIdentity = buildEngineTool(options, {}); // the first refuses a width that is none, so the chat does not start
   // The local provenance lets chat's approval gate show its orchestration card (one plain sentence, skipped
   // when the operator asked for a team) instead of the generic tool card: the tool asks at the default
   // threshold (risk "high"), and its members' own tool calls still reach the same gate.
