@@ -378,9 +378,9 @@ function parseOpenRouter(creditsBody: unknown, keyBody: unknown): UsageAccount {
   const limit = finite(key.limit) ?? totalCredits;
   const currency = nonEmpty(credits.currency);
   const creditValue: UsageCredits = {
-    ...(remaining === undefined ? {} : { balance: nonNegative(remaining) }),
-    ...(limit === undefined ? {} : { limit: nonNegative(limit) }),
-    ...(totalUsage === undefined ? {} : { used: nonNegative(totalUsage) }),
+    ...(remaining === undefined ? {} : { balance: Math.max(0, remaining) }),
+    ...(limit === undefined ? {} : { limit: Math.max(0, limit) }),
+    ...(totalUsage === undefined ? {} : { used: Math.max(0, totalUsage) }),
     ...(currency === undefined ? {} : { currency }),
   };
   const windows: UsageWindow[] = [];
@@ -753,7 +753,7 @@ export async function fetchAccountUsageLimits(
       { headers: bearerHeaders(token, accountId ? { "ChatGPT-Account-Id": accountId } : {}) },
       fetchImpl,
       timeoutMs,
-      PROVIDER_HOSTS.openai,
+      PROVIDER_HOSTS.openai ?? [],
     );
     const rate = result.response
       ? preferRateLimits(
@@ -785,7 +785,7 @@ export async function fetchAccountUsageLimits(
       { headers: bearerHeaders(token, { "anthropic-beta": "oauth-2025-04-20" }) },
       fetchImpl,
       timeoutMs,
-      PROVIDER_HOSTS.anthropic,
+      PROVIDER_HOSTS.anthropic ?? [],
     );
     const rate = result.response
       ? preferRateLimits(
@@ -820,14 +820,14 @@ export async function fetchAccountUsageLimits(
         { headers },
         fetchImpl,
         timeoutMs,
-        PROVIDER_HOSTS.openrouter,
+        PROVIDER_HOSTS.openrouter ?? [],
       ),
       jsonRequest(
         endpoint(base, "/key"),
         { headers },
         fetchImpl,
         timeoutMs,
-        PROVIDER_HOSTS.openrouter,
+        PROVIDER_HOSTS.openrouter ?? [],
       ),
     ]);
     const headerResponse = credits.response ?? keyResult.response;
