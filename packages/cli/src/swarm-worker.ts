@@ -47,6 +47,7 @@ import {
   type SwarmWorkLease,
 } from "./omega-server-client.js";
 import { ownField, regExpTest } from "./own-fields.js";
+import { localOnlyFetch } from "./same-host-fetch.js";
 
 /** A remote worker sends at most one progress update per member per second. */
 export const SWARM_PROGRESS_INTERVAL_MS = 1_000;
@@ -86,7 +87,7 @@ export function createSwarmRelayClient(input: {
 }): SwarmRelayClient {
   const { serverUrl } = swarmHubTarget("omega worker --swarm", input.serverUrl, input.swarmId);
   const auth = { enabled: true, headers: { authorization: `Bearer ${input.token}` } };
-  const fetchImpl = input.fetchImpl ?? fetch;
+  const fetchImpl = localOnlyFetch(input.fetchImpl ?? fetch, "A remote Omega server");
   return {
     async relay(workerId, { leaseId, fence }, ask, waitMs, signal) {
       const { answer } = await postServerJson(
