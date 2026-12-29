@@ -18,7 +18,7 @@ import {
   TOOL_SEARCH_TOOL_NAME,
   type ChatToolSurface,
 } from "./tool-surface.js";
-import { ownWords } from "./recalled-facts.js";
+import { ownWords } from "./recalled-facts.js"; import { webResearchCapabilityInstructions } from "./capability-operating-instructions/web-research.js"; import { WRITING_TEAM_CRAFT_INSTRUCTIONS } from "./writing-team-guidance.js"; import { ALPHA_PARITY_COMPLETION_INSTRUCTIONS } from "@omega/agent-harness/agent";
 import { isTrivialChatPrompt } from "./trivial-turn.js";
 import { parseChatWorkflowStatusInspectionControl } from "./workflow-status-inspection-control.js";
 import { parseChatWorkflowTaskTreeContinuationControl } from "./workflow-task-tree-continuation-control.js";
@@ -29,7 +29,7 @@ export const CHAT_TOOL_SURFACE_AGENT_ID = "omega-chat" as const;
 
 const ORGANISM_ENTRY_TOOLS = new Set(["run_task_tree", "dispatch_task_tree", "drive_task_tree", "advance_task_tree"]);
 const CONVERSATIONAL_WITHHELD_CORE_TOOLS = new Set(CHAT_CORE_TOOL_NAMES.filter((name) => name !== TOOL_SEARCH_TOOL_NAME));
-const ALPHA_PARITY_BLOCK_START = "\n\nBefore completing, derive verification cases from the task contract";
+const ALPHA_PARITY_BLOCK_START = "\n\nBefore completing, derive verification cases from the task contract", SHORT_BLOCK_START = "\n\nBefore you call a change done, check it against the contract";
 const INTERACTIVE_TURNS_HEADING = "\n\n# Interactive turns\n";
 /** Where a part of the instructions ends: at the next heading, and at each block that stands behind them (standing-section.ts). */
 export const NEXT_BLOCK =
@@ -344,7 +344,7 @@ export function compactConversationalSystemPrompt(text: string): string {
       "\n# Tools\nWorkspace, web, memory, browser, and agent tools load on demand via `tool_search` if needed." +
       next.slice(envIdx);
   }
-  next = stripLeadingSectionBlock(next, ALPHA_PARITY_BLOCK_START, NEXT_BLOCK);
+  next = stripLeadingSectionBlock(next, ALPHA_PARITY_BLOCK_START, NEXT_BLOCK); next = stripLeadingSectionBlock(next, SHORT_BLOCK_START, NEXT_BLOCK);
   next = stripLeadingSectionBlock(next, INTERACTIVE_TURNS_HEADING, NEXT_BLOCK);
   return next;
 }
@@ -367,7 +367,8 @@ export function shapeChatToolSurfaceRequest(request: ModelRequest, surface: Chat
   // On the minimal-entropy lean headless surface, strip heuristic status-inspection / auto-route
   // developer control messages so autonomous engineering prompts mentioning words like "status",
   // "progress", or "current" are never hijacked into startNewWork:false workflow status checks.
-  const baseMessages = surface.mode === "lean"
+  const isShort = surface.mode === "core" && surface.personAtTerminal === true;
+  const baseMessages = isShort ? withShortGuidance(request.messages) : surface.mode === "lean"
     ? request.messages.filter((message) => {
         if (message.role !== "developer" || typeof message.content !== "string") return true;
         if (parseChatWorkflowStatusInspectionControl(message.content) !== undefined) return false;
@@ -406,7 +407,7 @@ export function shapeChatToolSurfaceRequest(request: ModelRequest, surface: Chat
         baseNames: new Set(baseTools.map((tool) => tool.name)),
         loadedNames: loaded,
         organismRoute,
-      });
+      }).concat(isShort && loaded.has("delegate_to_society") ? [WRITING_TEAM_CRAFT_INSTRUCTIONS] : []);
   // Loaded guidance is a replaceable prompt section, not an append-only transcript entry. This
   // also removes a stale block when a later request no longer needs deferred tools.
   const promptMessages = withLoadedInstructions(shapedMessages, lines);
@@ -454,3 +455,54 @@ export function createDeferredToolsProvider(provider: ModelProvider, surface: Ch
   return keepInternalCallsOnGenerate(provider, wrapped);
 }
 import { isSettledResultsRow } from "./settled-lane-results.js";
+
+/**
+ * What {@link ALPHA_PARITY_COMPLETION_INSTRUCTIONS} asks for, rule for rule, in a third of its words. A benchmark or a script is sent the
+ * whole block, as it was measured; a person waits for each token of it with every first answer.
+ */
+export const SHORT_COMPLETION_GUIDANCE = [
+  "Before you call a change done, check it against the contract of the task, not against one happy path:",
+  "- Read the exact source of each interface, base class, schema, protocol, fixture or API contract that the task names or imports before you implement it. Keep every public name, signature, optional parameter and default, return shape, side effect and error behavior.",
+  "- Have an executed check for each explicit constraint and for each word such as all, any, never, safe, exact or unchanged: expected results, expected errors, boundaries, invalid or empty input, repeated operations, and that nothing outside the change has moved. Where the task allows normalization, the semantics of the named parser or runtime count, not raw bytes.",
+  "- Filtering, sanitization, authorization and isolation need a fail-closed structural allowlist or a proven invariant, never a finite denylist. Try malformed, nested, case-varied and encoded input, and clean round trips, in the real engine.",
+  "- A verifier that you write shares no allowlist, denylist, parser assumption or helper with the code it checks. Never fabricate a recovered value: each one names the artifact it comes from.",
+  "- Use the real dependency, version, runtime, entrypoint, transport, hostname, identity and path that the task names, without a mock, stub, shortcut or substitute, and require the real exit status of every command: mask no failure. Parsing, importing, compiling or starting is no proof that the behavior ran. What is serialized, generated, installed or deployed is proven through its final consumer in a fresh process.",
+  "- A check that changes state is followed by restoring the required final state and running its checks again. Clean up only what your probes left: requested configuration, running services and deliverables stay. Inspect the final files and outputs before you claim completion.",
+  "Where proof that the task requires is missing, go on with tools instead of a final answer.",
+].join("\n");
+
+/** The same for the guidance on research (capability-operating-instructions/web-research.ts). */
+export const SHORT_RESEARCH_GUIDANCE = [
+  "Before you look something up, settle what the answer has to hold: entity, measure, date or edition, unit, what counts, and how many in which order. For a time-sensitive claim only evidence tied to that date or edition counts.",
+  "`web_search` results are candidates, not evidence: read the best one that you have not opened before you search again, and search again only for a distinct missing fact. Request independent searches together in one response, and so with independent page reads by `web_fetch`; never invent a page URL.",
+  "When a source is blocked or fails, try one equivalent authoritative one (an official export, mirror or dated archive of that record). If that fails too, name the gap instead of guessing. For totals and lists know the expected number, keep one short list of what is covered, keep full precision and round only at the end.",
+].join("\n");
+
+/** The tools of the chat by which the guidance on research is written: it says other things where a browser or a batch tool is in the list. */
+const RESEARCH_GUIDANCE = webResearchCapabilityInstructions({ names: new Set(["web_search", "web_fetch"]) }).join("\n");
+
+const SHORTER: readonly (readonly [long: string, short: string])[] = [
+  [`\n${WRITING_TEAM_CRAFT_INSTRUCTIONS}`, ""], // it comes with `delegate_to_society`: nobody can start a team without that
+  [ALPHA_PARITY_COMPLETION_INSTRUCTIONS, SHORT_COMPLETION_GUIDANCE],
+  [RESEARCH_GUIDANCE, SHORT_RESEARCH_GUIDANCE],
+];
+
+/**
+ * The system prompt of a chat that a person types, with the long guidance in its short form. It hangs on nothing but the text itself, never
+ * on the message or the turn: so the beginning of every request is the same, and the provider's cache of it holds.
+ */
+function withShortGuidance(messages: readonly Message[]): readonly Message[] {
+  let isChanged = false;
+  const short = messages.map((message) => {
+    if (message.role !== "system" || typeof message.content !== "string") return message;
+    let content = message.content;
+    for (const [long, words] of SHORTER) {
+      const at = content.indexOf(long);
+      if (at >= 0) content = content.slice(0, at) + words + content.slice(at + long.length);
+    }
+    if (content === message.content) return message;
+    isChanged = true;
+    return { ...message, content };
+  });
+  return isChanged ? short : messages;
+}
