@@ -19,7 +19,7 @@ import {
   type ClaudeCodePermissionMode,
   type ClaudeCodePermissionOptions,
 } from "@omega/code-worker-adapter";
-import { ownField, regExpTest } from "../own-fields.js";
+import { ownField, regExpReplace, regExpTest } from "../own-fields.js";
 import { declareRouteBilling } from "../providers/resolve-selection.js";
 import {
   checkedClaudeCodeEnv,
@@ -1413,7 +1413,7 @@ function withoutProxyKey(text: string, proxy: ClaudeCodeProxy | undefined): stri
 function withoutSecrets(said: string, env: NodeJS.ProcessEnv): string {
   const held = CLAUDE_CREDENTIALS.flatMap((name) => env[name]?.trim() || []);
   const shown = held.reduce((text, key) => text.replaceAll(key, "[key]"), withoutProxyKey(said, claudeCodeProxyIn(env)));
-  return redactSecretValuesInText(sanitizeExternalTerminalText(shown)).replace(/\s+/gu, " ").trim();
+  return regExpReplace(redactSecretValuesInText(sanitizeExternalTerminalText(shown)), /\s+/gu, " ").trim();
 }
 
 function proxyRefusal({ host, place, credentials }: ClaudeCodeProxy, detail: string): string {
