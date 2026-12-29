@@ -781,7 +781,7 @@ function makeChatApproveToolBase(
     const commandTargetLine = commandLineFromArgs(request.arguments), toolTargetLine = commandTargetLine || stringField(request.arguments, "path");
     const commands = await commandsOfCall(request, [managedSettings.tools, io.getPermissionProfile?.()?.tools], sandbox, sandboxScopeFromSandbox(sandbox));
     const ruledCall = { toolName: request.toolName, arguments: request.arguments, root: sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) };
-    const managedToolDecision = ruleOnCall(managedSettings.tools, ruledCall, commands);
+    const managedToolDecision = ruleWithStarted((some) => ruleOnCall(managedSettings.tools, ruledCall, some), commands, request.arguments);
     if (managedToolDecision.decision === "deny") {
       return { approved: false, reason: `Blocked by managed settings: ${managedToolDecision.reason}`, ...(managedToolDecision.through === undefined ? {} : { metadata: { posture: "sandbox-policy", ...goesThroughClosed(managedToolDecision.through, "company") } }) };
     }
@@ -789,7 +789,7 @@ function makeChatApproveToolBase(
     const mode: ChatPermissionMode = isUnderRule() && allowedMode !== "plan" ? "default" : allowedMode; // a rule of the person's asks at every level (rule-places.ts)
     const activeProfile = io.getPermissionProfile?.();
     const profileToolDecision = activeProfile?.tools !== undefined
-      ? profileRule(activeProfile, ruledCall, commands)
+      ? ruleWithStarted((some) => profileRule(activeProfile, ruledCall, some), commands, request.arguments)
       : undefined;
     const canAsk = reachesAPerson(io, isTty);
     // A deny of the person's own that names more since an update stops no script that ran before: it goes on there, and one line says so. A search by a command is refused, because Omega's own search does the same without the closed files.
@@ -803,7 +803,7 @@ function makeChatApproveToolBase(
       return { approved: false, reason: refusedByProfile(activeProfile!.name, profileToolDecision!, request.reason === RULE_NAMES_CALL), ...(profileToolDecision?.through === undefined ? {} : { metadata: { posture: "sandbox-policy", ...goesThroughClosed(profileToolDecision.through, isOfCompany(activeProfile) ? "company" : "profile") } }) };
     }
     const tooLong = mode === "plan" ? undefined : refuseTooLongCommand(request, builtIn, sandbox); if (tooLong !== undefined) return tooLong;
-    const asking = managedToolDecision.decision === "ask" || profileToolEffect === "ask" ? ruleForCall(ruledCall, { company: managedSettings.tools, profile: activeProfile }, commands, goesPast) : undefined;
+    const asking = managedToolDecision.decision === "ask" || profileToolEffect === "ask" ? ruleForCall(ruledCall, { company: managedSettings.tools, profile: activeProfile }, goesPast ? commands : withStartedCommands(commands, request.arguments), goesPast) : undefined;
     // Without the rule this call would not have come here, or nothing would have asked because of it (tool-rules-in-force.ts).
     const onlyTheRule = asking !== undefined && request.reason === RULE_NAMES_CALL;
     const goesOn = asking !== undefined && !canAsk && !isUnderRule() && (onlyTheRule || [managedToolDecision, standing as typeof profileToolDecision].every((rule) => rule?.decision !== "ask" || rule.isNew === true));
@@ -4787,3 +4787,5 @@ async function isRefusedByInspection(sandbox: LocalSandbox, request: ToolApprova
   const inspection = await inspectBeforeApproval(sandbox, request);
   return (inspection?.refusal ?? unfinishedLineRefusal(inspection, io)) !== undefined;
 }
+
+import { ruleWithStarted, withStartedCommands } from "./company-rules.js";
