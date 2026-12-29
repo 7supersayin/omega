@@ -280,7 +280,9 @@ export class OmegaProviderStore {
       const next: Record<string, unknown> = { ...account, authMethod: material.kind === "api-key" ? "api-key" : account.authMethod, status: "active", deadReason: undefined, lastErrorCode: undefined, lastErrorReason: undefined };
       if (hint === undefined) delete next.hint;
       else next.hint = hint;
+      delete next.cooldownUntil;
       if (material.kind === "api-key" && current.secrets[accountId]?.secret !== material.secret.reveal()) delete next.quotaExhaustedUntil;
+      if (material.kind === "oauth") delete next.quotaExhaustedUntil;
       await this.writeNative({
         ...current,
         accounts: current.accounts.map((candidate) => candidate.id === accountId ? next as unknown as ProviderAccount : candidate),
