@@ -100,6 +100,11 @@ describe("agents that join a swarm that writes", () => {
         .at(-1)!,
     );
 
+  const toolsOf = (goal: string): string[] =>
+    chat.model.agents
+      .find((request) => textOf(request).includes(`Assigned society subtask:\n${goal}\n`))!
+      .tools.map(({ name }) => name);
+
   const open = async (options: Partial<Options> & { readonly isRepository?: false }) => {
     chat = await openSwarmChat({ replies: [], member: builds, onCard: () => "once", ...options });
     if (options.isRepository === false) return;
@@ -295,6 +300,97 @@ describe("agents that join a swarm that writes", () => {
     await chat.until(() => chat.answers().includes("The rest is there."), 90_000);
     expect(CART.map(inFolder)).toEqual(CART.map((file) => `// ${file}\n`));
     expect(inFolder("src/mail.js")).toBeUndefined();
+  });
+
+  it("have a worktree, commands and messages too when the swarm began with one agent that writes", async () => {
+    await open({
+      replies: [
+        {
+          calls: [
+            call("call-1", "delegate_to_society", {
+              task: "build the shop",
+              children: [
+                { goal: "build src/cart.js", files: ["src/cart.js"] },
+                { goal: "look at the prices" },
+              ],
+            }),
+          ],
+        },
+        { text: "A swarm builds it." },
+        { text: "All of it is there." },
+      ],
+    });
+    chat.send("build the cart, and let another one look at the prices");
+    await chat.until(() => atEnd("src/cart.js") && chat.atWork("look at the prices"), 60_000);
+    // Nobody is in the way of the one that writes: it has the copy for itself.
+    expect(worktrees()).toBe(1);
+    type("/swarm add build src/mail.js files: src/mail.js");
+    await chat.until(() => atEnd("src/mail.js"), 60_000);
+    expect(worktrees()).toBe(2);
+    expect(read("build src/mail.js")).toContain("omega-chat-worktrees");
+    // Whoever is told to agree with the others by messages has a way to do it, and so have the others.
+    for (const goal of ["build src/cart.js", "build src/mail.js", "look at the prices"])
+      expect(toolsOf(goal)).toEqual(expect.arrayContaining(["send_message", "read_messages"]));
+    chat.release("look at the prices", ...end("src/cart.js", "src/mail.js"));
+    await chat.until(() => chat.answers().includes("All of it is there."), 90_000);
+    expect([inFolder("src/cart.js"), inFolder("src/mail.js")]).toEqual([
+      "// src/cart.js\n",
+      "// src/mail.js\n",
+    ]);
+    expect([worktrees(), branches()]).toEqual([1, []]);
+  });
+
+  it("that write have worktrees also when the swarm only reads, and their files come in with its answer", async () => {
+    const looks = ["look at the prices", "look at the texts"];
+    await open({
+      replies: [
+        {
+          calls: [
+            call("call-1", "delegate_to_society", {
+              task: "look at the shop",
+              children: looks.map((goal) => ({ goal })),
+            }),
+          ],
+        },
+        { text: "A swarm looks at it." },
+        {
+          calls: [
+            call("add-1", "add_swarm_agents", {
+              agents: CART.map((file) => ({ task: `build ${file}`, files: [file] })),
+            }),
+          ],
+        },
+        { text: "Two write now." },
+        { text: "All of it is there." },
+      ],
+    });
+    chat.send("look at the shop with a swarm");
+    await chat.until(() => looks.every((goal) => chat.atWork(goal)) && !chat.status.busy, 60_000);
+    chat.send("add two that build the cart and the taxes");
+    await chat.until(() => atEnd(...CART), 60_000);
+    expect(worktrees()).toBe(3);
+    for (const file of CART) {
+      expect(read(`build ${file}`)).toContain("omega-chat-worktrees");
+      expect(toolsOf(`build ${file}`)).toEqual(expect.arrayContaining(["shell", "send_message"]));
+    }
+    expect(chat.jobs().map(({ numbers }) => numbers.all)).toEqual([4]);
+    chat.release(...looks, ...end(...CART));
+    await chat.until(() => chat.answers().includes("All of it is there."), 90_000);
+    expect(CART.map(inFolder)).toEqual(CART.map((file) => `// ${file}\n`));
+    expect([worktrees(), branches()]).toEqual([1, []]);
+  });
+
+  it("go on in the shared copy with a file whose agent is done", async () => {
+    await open({ isRepository: false, replies: [...started, { text: "All of it is there." }] });
+    chat.send("build the shop with a swarm");
+    await chat.until(() => atEnd(...CART) && chat.status.busy === false, 60_000);
+    chat.release(...end("src/cart.js"));
+    await chat.until(() => chat.jobs()[0]!.numbers.done === 1, 60_000);
+    type("/swarm add extend src/cart.js files: src/cart.js");
+    await chat.until(() => chat.atWork("end: more src/cart.js"), 60_000);
+    chat.release("end: more src/cart.js", ...end("src/tax.js"));
+    await chat.until(() => chat.answers().includes("All of it is there."), 90_000);
+    expect(inFolder("src/cart.js")).toBe("// src/cart.js\n// more\n");
   });
 
   it("share the copy of the first ones where there is no repository", async () => {

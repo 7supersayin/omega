@@ -486,7 +486,7 @@ export interface WritingTeam {
   ) => Promise<SocietyAddMembersResult>;
   /** The worktrees of the agents, where each has its own; the parts that join later are added here. */
   readonly swarm: SocietyWorktrees;
-  /** How the agents tell each other what their parts need. Absent when they share one copy. */
+  /** How the agents tell each other what their parts need. Absent where none of them can have a worktree. */
   readonly board?: SocietyBoard;
   /** The call as the team gets it. */
   readonly input: JsonObject;
@@ -647,7 +647,8 @@ export async function startWritingTeam(
     return notStarted(clash);
   }
   const everyChild = [...childrenOf(given)];
-  const board = isApart()
+  // Also for one agent that writes: with the next one that joins each of them has a worktree, and they have to agree.
+  const board = canBeApart
     ? createSocietyBoard({
         parts: parts.map(({ id }) => id),
         ...(screen.onMessage === undefined ? {} : { onMessage: screen.onMessage }),
