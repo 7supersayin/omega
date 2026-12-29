@@ -14,7 +14,7 @@
       "packages/cli/src/chat/tui/App.tsx:1208-1213": [{ "text": "const clearComposerDraft = (): void => {", "sha": "a141261e7e76" }],
       "packages/cli/src/chat/tui/App.tsx:3547-3558": [{ "text": "// flow-idle-exit-with-draft — an exit never takes an unsent draft with it silently: whatever is", "sha": "89e9b3d8824a" }],
       "packages/cli/src/chat/tui/App.tsx:4547-4556": [{ "text": "const draft = liveInput();", "sha": "ac3f0ed86f0a" }],
-      "packages/cli/src/chat/tui/input-history-store.ts:137-180": [{ "text": "load: prime,", "sha": "24c1eefe2d56" }],
+      "packages/cli/src/chat/tui/input-history-store.ts:139-183": [{ "text": "load: prime,", "sha": "5e2038525306" }],
       "packages/cli/src/chat/tui/input-history-store.ts:21-25": [{ "text": "", "sha": "247274bdbfd7" }],
       "packages/cli/src/chat/tui/input-history-store.ts:38-41": [{ "text": "", "sha": "4430f518deeb" }],
       "packages/cli/src/connect/known-secret-values.ts:14-55": [{ "text": "export function environmentSecretValues(env: NodeJS.ProcessEnv = process.env, passphrase = false): string[] {", "sha": "ade635e68697" }],
