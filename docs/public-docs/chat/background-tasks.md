@@ -463,13 +463,12 @@ In the full-screen chat such a team works beside the chat, as a team that only r
 
 ### Agents under a cost limit
 
-All teams of a chat share the limit of `--max-budget-usd` or `/budget`, and several can work at the same time. Before a call of an agent goes out, Omega sets aside the most that the call can cost, and gives back what it did not use.
+Teams share the limit of `--max-budget-usd` or `/budget`. Before an agent's call goes out, Omega sets aside the most it can cost, and gives back what it did not use.
 
-- A call that does not fit now waits until another one has ended. One that no longer fits at all is not sent: that agent stops, and the board says that the cost limit is reached.
-- Near the limit an agent gets a shorter output limit, never below 1,024 tokens.
-- Agents stop a little before the limit, because the most that a call can cost is more than it usually does. They also leave room for the next answer of the chat itself, up to a quarter of what is left.
-- A call that broke off without saying what it used keeps the amount that was set aside for it.
-- Two kinds of calls can still go over the limit, each by one call: the chat's own last answer, and a call to a service that takes no output limit. Where such a call might not fit, it goes out alone.
+- A call that does not fit now waits. One that no longer fits at all is not sent: the agent stops, and the board names the limit.
+- Near the limit agents get a shorter output limit, never below 1,024 tokens. They stop a little before it, and leave up to a quarter of the rest for the chat's own answer.
+- A call that broke off without saying what it used keeps its amount.
+- The chat's own last answer can still go over the limit, and so can one call to a service that takes no output limit.
 
 ### See who does what: `/team`
 
