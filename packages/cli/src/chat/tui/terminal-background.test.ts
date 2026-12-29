@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -296,6 +297,34 @@ describe("X12 — the DA1 sentinel bounds the OSC-11 query (ROB-07)", () => {
   it("on the timeout, an OSC 11 answer already received is kept (the DA1 reply was slower)", async () => {
     const { io } = fakeIo(WHITE);
     await expect(queryTerminalBackground(io, 20)).resolves.toMatchObject({ background: "light" });
+  });
+  it("an answer that came while the process was busy past the bound is read, not taken for a silent terminal", async () => {
+    // A real socket: the answer comes as input, which the event loop reads after the timers that became due meanwhile.
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const far = new Promise<Socket>((resolve) => server.once("connection", resolve));
+    const input = connect((server.address() as AddressInfo).port, "127.0.0.1");
+    await new Promise<void>((resolve) => input.once("connect", resolve));
+    const terminal = await far;
+    try {
+      const io: TerminalBackgroundIo = {
+        isTTY: true,
+        write: () => {
+          terminal.write(WHITE + DA1_REPLY);
+          for (const until = performance.now() + 100; performance.now() < until; ); // a start that keeps the process busy
+        },
+        subscribe: (listener) => {
+          const onData = (chunk: Buffer): void => listener(chunk.toString("latin1"));
+          input.on("data", onData);
+          return () => input.off("data", onData);
+        },
+      };
+      await expect(queryTerminalBackground(io, 5)).resolves.toMatchObject({ background: "light" });
+    } finally {
+      input.destroy();
+      terminal.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
   it("findDa1Response finds a complete DA1 reply and nothing else", () => {
     expect(findDa1Response(`${WHITE}${DA1_REPLY}`)).toBe(WHITE.length);

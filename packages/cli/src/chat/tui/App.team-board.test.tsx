@@ -65,7 +65,7 @@ async function chat(messages: readonly TuiMessage[] = [], more: object = {}) {
     stop() {},
     ...more,
   } as unknown as ChatTuiController;
-  const { lastFrame, stdin } = render(
+  const { lastFrame, frames, stdin } = render(
     <ChatApp controller={controller} initialStatus={STATUS} columns={100} />,
   );
   await vi.waitFor(() => expect(handlers).toBeDefined());
@@ -115,7 +115,7 @@ async function chat(messages: readonly TuiMessage[] = [], more: object = {}) {
     handlers.onMessage({ id: "a-final-0", role: "assistant", text: "Two things are missing." });
     handlers.onStatus({ busy: false, statusLabel: "ready" });
   };
-  return { handlers, stdin, frame, type, work, ask, end, submitted, decisions, interrupt };
+  return { handlers, stdin, frame, frames, type, work, ask, end, submitted, decisions, interrupt };
 }
 
 describe("finding the team", () => {
@@ -402,7 +402,8 @@ describe("finding the team", () => {
         metadata: { memberId: "m0", subtaskId: "s", objective: "Move src/a.tsx" },
       });
       const question = "Is the form shared with the order pages, and who changes it? ".repeat(10);
-      for (let index = 0; index < 15_000; index += 1)
+      // The chat starts reading it as it opens, so it has to be long enough to be read still once /team is typed.
+      for (let index = 0; index < 60_000; index += 1)
         boards.watch({
           kind: "ask",
           at: 3_000,
@@ -413,12 +414,13 @@ describe("finding the team", () => {
           context: "",
         });
       boards.messageEnded("ended", "All pages are moved.");
-      const { type, stdin, frame } = await chat([], {
+      const { type, stdin, frame, frames } = await chat([], {
         currentSessionId: () => "chat-a",
         teamLog: place,
       });
       await type("/team");
-      await vi.waitFor(() => expect(frame()).toContain("Reading this team, it is long"));
+      // Every frame is kept: a fast host reads the team between two looks at the last one.
+      await vi.waitFor(() => expect(frames.some((one) => one.includes("Reading this team, it is long"))).toBe(true));
       stdin.write("x");
       // Once it is read the overview can be drawn before the page of its only agent takes its place.
       await vi.waitFor(() => expect(frame()).toMatch(/Chat › move all pages +stopped/u), {

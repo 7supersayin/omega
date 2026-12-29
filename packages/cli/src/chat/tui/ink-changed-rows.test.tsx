@@ -3,7 +3,7 @@
  * whole frame would make every letter wait. And what a key does is drawn right behind the key, not with the next frame.
  */
 import { EventEmitter } from "node:events";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Ink paints nothing when it believes it runs in CI (read once at import), so it is pinned off before Ink loads. */
 const savedCiEnv = vi.hoisted(() => {
@@ -245,6 +245,10 @@ describe("the rows of a frame that are written", () => {
 });
 
 describe("what a key does", () => {
+  // Only the clock the frames are paced by is a test's own: a paint takes no time on it, so a busy host does not make the
+  // key painter wait for the cost of its last paint. The pauses between keys move it on as much as the real clock.
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["performance"] }));
+  afterEach(() => void vi.useRealTimers());
   /** A box that takes letters, and something beside it that changes. */
   function Typed({ clock }: { readonly clock: number }) {
     const [text, setText] = useState("");
@@ -277,6 +281,7 @@ describe("what a key does", () => {
     /** Another frame is drawn at once, so the next one is 34 ms away, and then the key comes. */
     const press = async (key: string, clock: number): Promise<string | undefined> => {
       await pause(60);
+      vi.advanceTimersByTime(60);
       app.rerender(<Typed clock={clock} />);
       keys.press(key);
       for (let turn = 0; turn < 4; turn += 1) {
