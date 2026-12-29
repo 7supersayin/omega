@@ -41,8 +41,8 @@ export const DEFAULT_TRAJECTDB_LOOPBACK_URL = "http://127.0.0.1:8090";
 export const TRAJECTDB_LOOPBACK_PROBE_TIMEOUT_MS = 300;
 export const MAX_PRIOR_TRAJECTORIES_K = 3;
 export const MAX_PRIOR_TRAJECTORIES_CHARS = 1_500;
-export const TRAJECTDB_TURN_INGEST_TIMEOUT_MS = 2_500;
-export const TRAJECTDB_TURN_INGEST_MAX_RETRIES = 0;
+export const TRAJECTDB_TURN_INGEST_TIMEOUT_MS = 15_000;
+export const TRAJECTDB_TURN_INGEST_MAX_RETRIES = 2;
 /** After a dropped chat-turn record, later turns skip the server for this long (still counted as dropped). */
 export const TRAJECTDB_TURN_INGEST_COOLDOWN_MS = 60_000;
 /** Once the cooldown ends, one fast attempt (no retries) checks the server before the full policy comes back. */
@@ -900,7 +900,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
           const record = held?.get(id); // an erased turn is not there any more
           if (record === undefined || erasedForRemote(id)) { await finishPending(id); continue; }
           try {
-            await transport.ingest(normalized, record, apiKey, { timeoutMs: TRAJECTDB_TURN_INGEST_TIMEOUT_MS, maxRetries: 0 });
+            await transport.ingest(normalized, record, apiKey, { timeoutMs: TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS, maxRetries: 0 });
             await finishPending(record.id);
           } catch { await finishPending(record.id); }
         }

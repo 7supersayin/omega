@@ -15,7 +15,6 @@ import {
   rankTrajectoriesBm25,
   readLocalTrajectories,
   TRAJECTDB_TURN_INGEST_COOLDOWN_MS,
-  TRAJECTDB_TURN_INGEST_TIMEOUT_MS,
   TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS,
   type ChatTrajectoryRecord,
   type TrajectDbIngestOptions,
@@ -553,9 +552,10 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
 
     await bridge.recordTurn(turn(ws, "Retry the chat-turn span after a busy server"));
 
-    expect(stub.spanRequests()).toBe(1);
-    expect(stub.storedSpans).toHaveLength(0);
-    expect(bridge.getStatus()).toMatchObject({ connected: false, droppedRemoteRecords: 1 });
+    expect(stub.spanRequests()).toBe(2);
+    expect(stub.storedSpans).toHaveLength(1);
+    expect(stub.storedSpans[0]?.["name"]).toBe("omega.chat.turn");
+    expect(bridge.getStatus()).toMatchObject({ connected: true, droppedRemoteRecords: 0 });
   });
 
   it("sends to an explicitly configured server even when the 300 ms start-up probe missed it", async () => {
@@ -584,19 +584,19 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
 
     const first = await bridge.recordTurn(turn(ws, "First turn hits an overloaded server"));
     // One attempt plus the client's retries, then the record is counted as dropped.
-    expect(stub.spanRequests()).toBe(1);
+    expect(stub.spanRequests()).toBe(3);
     expect(bridge.getStatus()).toMatchObject({ connected: false, droppedRemoteRecords: 1 });
     expect(bridge.getStatus().lastRemoteError).toContain(first.id);
 
     // Inside the cooldown the turn does not wait on the server, but the loss is still counted.
     await bridge.recordTurn(turn(ws, "Second turn lands during the cooldown"));
-    expect(stub.spanRequests()).toBe(1);
+    expect(stub.spanRequests()).toBe(3);
     expect(bridge.getStatus().lastRemoteError).toContain(first.id);
 
     // After the cooldown the configured server is tried again, once, without retries.
     clock += TRAJECTDB_TURN_INGEST_COOLDOWN_MS;
     await bridge.recordTurn(turn(ws, "Third turn rechecks the configured server"));
-    expect(stub.spanRequests()).toBe(2);
+    expect(stub.spanRequests()).toBe(4);
     expect(bridge.getStatus().droppedRemoteRecords).toBe(3);
     // Local store stays authoritative.
     expect(bridge.getStatus().totalTrajectories).toBe(3);
@@ -677,8 +677,9 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
     expect((await bridge.probeAndConnect("http://10.255.255.1:8090")).connected).toBe(true);
     failIngest = false;
     await bridge.recordTurn(turn(ws, "Sent right after reconnect"));
-    expect(calls.length).toBeGreaterThanOrEqual(6);
-    expect(calls.every((call) => call === undefined || call.maxRetries === 0 || call.timeoutMs === TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS || call.timeoutMs === TRAJECTDB_TURN_INGEST_TIMEOUT_MS)).toBe(true);
+    // The connect sends each turn that waited once and fast; the turn after it has the full policy.
+    const fast = { timeoutMs: TRAJECTDB_TURN_INGEST_RECHECK_TIMEOUT_MS, maxRetries: 0 };
+    expect(calls.slice(5)).toEqual([...Array.from({ length: 9 }, () => fast), undefined]);
     expect(bridge.getStatus().droppedRemoteRecords).toBe(9);
   });
 
