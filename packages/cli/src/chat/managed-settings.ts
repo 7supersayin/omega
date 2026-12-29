@@ -1940,7 +1940,7 @@ export function readToolRule(rule: string): ToolRule {
 function toolOfServer(rule: string): ToolRule | undefined {
   const [, server, tool = ""] = /^\s*mcp__([^:(]+?)(?:__([^(]*))?\s*$/su.exec(rule) ?? [];
   if (server === undefined) return undefined;
-  if (server.includes("*")) return { kind: "unread", tools: [], instead: "shop_*" }; // a name says of which server it is, and not that it is of one
+  if (server.includes("*")) return { kind: "patterns", patterns: [rule] }; // wildcard server rules match MCP provenance names
   const [, name = "", command = ""] = /^([^:]*)(:.*)?$/su.exec(tool) ?? [];
   const named = `${server}_${name === "" ? "*" : name}`.replace(/[^\w.*-]/gu, "_"); // core's normalizeMcpToolName
   return { kind: "patterns", patterns: [rule, `${named}${command}`] };

@@ -629,7 +629,6 @@ export class CardFacts {
     copyOf(this.#links, copy.#links);
     copyOf(this.#phrases, copy.#phrases);
     copyOf(this.#numbers, copy.#numbers);
-    copyOf(this.#notedReadDigests, copy.#notedReadDigests);
     copyOf(this.#gone, copy.#gone);
     copyOf(this.#typed, copy.#typed);
     copyOf(this.#typedPhrases, copy.#typedPhrases);

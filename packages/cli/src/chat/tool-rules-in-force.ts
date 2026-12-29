@@ -62,12 +62,17 @@ export function toolRuleRequirement(
   root: () => string | undefined = () => undefined,
 ): (tool: ToolDefinition | undefined, call: ToolCall) => string | undefined {
   return (_tool, call) =>
-    namesIt(() =>
-      ruleForCall(
-        { toolName: call.name, arguments: call.arguments, root: root() },
-        { company: companyToolRules(env), profile: profile() },
-      ),
-    )
+    namesIt(() => {
+      const company = companyToolRules(env), person = profile();
+      const base = { toolName: call.name, arguments: call.arguments, root: root() };
+      const direct = ruleForCall(base, { company, profile: person });
+      if (direct?.decision === "deny") return direct;
+      const command = stringField(call.arguments, "command");
+      const started = command === undefined
+        ? undefined
+        : ruleForCall(base, { company, profile: person }, { commands: [command], unread: false });
+      return started?.decision === "deny" ? started : (direct ?? started);
+    })
       ? RULE_NAMES_CALL
       : undefined;
 }
