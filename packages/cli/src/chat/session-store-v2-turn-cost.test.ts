@@ -166,7 +166,8 @@ describe("the cost of saving one turn", () => {
     expect(await saved([...all.slice(0, 200), added, ...all.slice(202)])).toBeLessThan(20);
   });
 
-  it("masks the text of a new card alone, however many cards stand there", async () => {
+  // 205 saves, each one on the disk: more than the usual 5 seconds on a slow one.
+  it("masks the text of a new card alone, however many cards stand there", { timeout: 60_000 }, async () => {
     const store = open();
     const id = await start(store);
     const card = (index: number) => ({

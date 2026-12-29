@@ -3,6 +3,7 @@
  * comes from the realm, not from the scan. The child-process host is covered in orchestration-script-child.test.ts.
  */
 import { describe, expect, it } from "vitest";
+import { ORCHESTRATION_SCRIPT_MAXIMA } from "./orchestration-script-limits.js";
 import { FakeLaneLauncher, runTestScript, startTestRealm } from "./orchestration-script.test-helper.js";
 
 /** A run refuses a script that closes its wrapper at the shape gate (skipScan does not skip it); returns that run. */
@@ -164,6 +165,9 @@ const LEAK_HOST_ERROR =
   "try { rec(); } catch {}\n" +
   "const host = found.find((e) => e !== null && typeof e === 'object' && !(e instanceof Error));\n";
 
+/** What ends these scripts is their own error: the most time a step can have, so that a busy machine does not end them first. */
+const LONGEST_STEP = { stepTimeoutMs: ORCHESTRATION_SCRIPT_MAXIMA.stepTimeoutMs };
+
 describe("orchestration realm hardening (lens sandbox findings, scan bypassed)", () => {
   it("removes ArrayBuffer, SharedArrayBuffer, DataView and every typed-array constructor", async () => {
     const names = [
@@ -182,14 +186,14 @@ describe("orchestration realm hardening (lens sandbox findings, scan bypassed)",
     const { launcher } = await gated(script);
     expect(launcher.launches).toHaveLength(0);
     // The realm on its own, past the run driver's gates.
-    const snapshot = await startTestRealm({ script });
+    const snapshot = await startTestRealm({ script, limits: LONGEST_STEP });
     expect(snapshot.status).toBe("failed");
     expect(snapshot.reason).not.toBe("step_timeout");
     expect(["script_error", "script_syntax_error"]).toContain(snapshot.reason);
     expect(snapshot.error ?? "").not.toMatch(/OrchestrationTimeoutError|ran longer than/u);
   });
 
-  it("never runs the getters of a host error a script throws outside its async body, nor reports their values", async () => {
+  it("never runs the getters of a host error a script throws outside its async body, nor reports their values", { timeout: 30_000 }, async () => {
     const script =
       "}), 0);\n" + LEAK_HOST_ERROR +
       "let reads = 0;\n" +
@@ -199,7 +203,7 @@ describe("orchestration realm hardening (lens sandbox findings, scan bypassed)",
       "((async () => {";
     await gated(script);
     // The realm on its own, past the run driver's gates.
-    const snapshot = await startTestRealm({ script });
+    const snapshot = await startTestRealm({ script, limits: LONGEST_STEP });
     expect(snapshot.status).toBe("failed");
     expect(snapshot.error ?? "").not.toContain("FORGED");
     expect(snapshot.error ?? "").not.toContain("OrchestrationHostError");

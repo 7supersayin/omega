@@ -104,7 +104,7 @@ describe("normal-turn continuation", () => {
     expect(normalTurnContinuationEnabled(undefined, {})).toBe(false);
     expect(normalTurnContinuationEnabled({ autoContinue: true }, {})).toBe(true);
     expect(formatNormalTurnContinuationHint()).toBe(
-      "Steps remain open — send `continue` (automatic: OMEGA_TUI_AUTO_CONTINUE=on).",
+      "Not every step is finished. Write `continue`, and Omega goes on.",
     );
   });
 

@@ -501,7 +501,7 @@ describe.skipIf(process.platform === "win32")("live activity in a real terminal"
     );
     try {
       await session.submit("CALM-ANSWER please");
-      await session.until(/\S (?:Thinking|Asking \S.*) · \d+s · Esc stops/, "the running row", 60_000);
+      await session.until(/\S Waiting for stub-model:latest · \d+s · Esc stops/, "the running row", 60_000);
       let repaints = 0;
       for (const end = Date.now() + 5_000; repaints !== session.repaints; await sleep(700)) {
         expect(Date.now(), "the screen kept repainting").toBeLessThan(end);
