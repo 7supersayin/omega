@@ -296,7 +296,7 @@ The table describes the provider event path used by standalone helpers and runti
 
 <details><summary>Source</summary>
 
-Event fields and kinds: `packages/core/src/types.ts:729-810`. Standalone lifecycle and failures: `packages/core/src/streaming.ts:45-151`. Reasoning events: `packages/core/src/vertex-gemini-stream.ts:321-323`, `packages/core/src/models.ts:6414-6423`, `packages/core/src/models.ts:9094-9107`. Live-router retraction and buffered routing: `packages/core/src/framework.ts:4553-4615`.
+Event fields and kinds: `packages/core/src/types.ts:735-816`. Standalone lifecycle and failures: `packages/core/src/streaming.ts:45-151`. Reasoning events: `packages/core/src/vertex-gemini-stream.ts:321-323`, `packages/core/src/models.ts:6438-6447`, `packages/core/src/models.ts:9213-9226`. Live-router retraction and buffered routing: `packages/core/src/framework.ts:4553-4615`.
 
 </details>
 
@@ -557,7 +557,7 @@ A run's `onModelStreamEvent` also hears the model tokens of agents that run insi
 
 <details><summary>Source</summary>
 
-The forward and its namespace: `packages/core/src/model-stream-forward.ts:26-44`. A run installs it around each tool call (`packages/core/src/runtime.ts:7472`), skips synthetic events and ignores a listener that throws (`packages/core/src/runtime.ts:13761-13771`). The agent-as-tool segment: `packages/core/src/agent-as-tool.ts:384-392`. The workflow step's path: `packages/core/src/workflow.ts:2641`. Society `member.delta` and its `callKind`: `packages/core/src/society-runtime.ts:2152`, `packages/core/src/society-runtime.ts:8665-8688`; the tree's progress record: `packages/core/src/society-tree.ts:582`. Named teams: `packages/core/src/named-team.ts:376-384`, and as a tool `packages/core/src/named-team-tools.ts:216-226`. The chat bubble rule: `packages/studio-protocol/src/chat.ts:243`.
+The forward and its namespace: `packages/core/src/model-stream-forward.ts:26-44`. A run installs it around each tool call (`packages/core/src/runtime.ts:7472`), skips synthetic events and ignores a listener that throws (`packages/core/src/runtime.ts:13768-13778`). The agent-as-tool segment: `packages/core/src/agent-as-tool.ts:384-392`. The workflow step's path: `packages/core/src/workflow.ts:2641`. Society `member.delta` and its `callKind`: `packages/core/src/society-runtime.ts:2152`, `packages/core/src/society-runtime.ts:8666-8689`; the tree's progress record: `packages/core/src/society-tree.ts:582`. Named teams: `packages/core/src/named-team.ts:376-384`, and as a tool `packages/core/src/named-team-tools.ts:216-226`. The chat bubble rule: `packages/studio-protocol/src/chat.ts:243`.
 
 </details>
 

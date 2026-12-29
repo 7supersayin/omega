@@ -13011,7 +13011,6 @@ export interface BaselineBashToolOptions {
     };
     readonly fetchUrlAllow?: FetchUrlAllowOptions;
     readonly fetchUrlResolve?: FetchUrlResolver;
-    readonly fileMutationGuard?: FileMutationGuard;
     readonly fileReadToolName?: string;
     readonly findFilesTimeoutMs?: number;
     readonly loginShell?: boolean;
@@ -21366,7 +21365,6 @@ export interface CorePersonalToolOptions {
     readonly enableViewImage?: boolean;
     // (undocumented)
     readonly fileDeleteApproval?: ToolApprovalPolicy;
-    readonly fileMutationGuard?: FileMutationGuard;
     readonly fileReadToolName?: string;
     // (undocumented)
     readonly fileWriteApproval?: ToolApprovalPolicy;
@@ -35273,18 +35271,6 @@ export class FileModelRoutePolicyStore implements ModelRoutePolicyStore {
     retire(id: string, input?: Omit<ModelRoutePolicyReviewInput, "status">): Promise<ModelRoutePolicyRecord>;
     review(id: string, input: ModelRoutePolicyReviewInput): Promise<ModelRoutePolicyRecord>;
     save(input: ModelRoutePolicyCreateInput): Promise<ModelRoutePolicyRecord>;
-}
-
-// @public
-export type FileMutationGuard = (call: FileMutationGuardCall) => Promise<string | undefined> | string | undefined;
-
-// @public
-export interface FileMutationGuardCall {
-    // (undocumented)
-    readonly path: string;
-    readonly toolCallId?: string;
-    // (undocumented)
-    readonly toolName: "file_write" | "edit_file";
 }
 
 // @public

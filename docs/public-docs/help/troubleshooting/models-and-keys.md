@@ -46,7 +46,7 @@ export async function main(baseUrl = "http://localhost:11434/v1") {
 
 <details><summary>Source</summary>
 
-The prefixes are `MODEL_VENDOR_ROUTES` plus `anthropic` and `claude` (`packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7201-7224`); `cohere`, `sap-ai-core`, `vertex-anthropic` and `watsonx` are the routes `packages/core/src/native-protocol-routes.ts:32-45` records, and `ollama` and `vertex` the two at `packages/core/src/native-protocol-routes.ts:50-51`, tried after `azure` and `bedrock` (`packages/core/src/models.ts:7233-7236`); any other prefix goes to the models.dev catalog (`packages/core/src/models.ts:7237-7239`), which throws for an id it does not have (`packages/core/src/models.ts:10192-10196`).
+The prefixes are `MODEL_VENDOR_ROUTES` plus `anthropic` and `claude` (`packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7201-7224`); `cohere`, `sap-ai-core`, `vertex-anthropic` and `watsonx` are the routes `packages/core/src/native-protocol-routes.ts:32-45` records, and `ollama` and `vertex` the two at `packages/core/src/native-protocol-routes.ts:50-51`, tried after `azure` and `bedrock` (`packages/core/src/models.ts:7233-7236`); any other prefix goes to the models.dev catalog (`packages/core/src/models.ts:7237-7239`), which throws for an id it does not have (`packages/core/src/models.ts:10206-10210`).
 
 </details>
 
@@ -258,7 +258,7 @@ ran helper (agent.json, model gateway) · to run it in Studio and see each step:
 
 <details><summary>Source</summary>
 
-`packages/cli/src/chat/backend-resolution.ts:122-124`, `packages/cli/src/chat/backend-resolution.ts:444-459`.
+`packages/cli/src/chat/backend-resolution.ts:133-135`, `packages/cli/src/chat/backend-resolution.ts:493-508`.
 
 </details>
 
@@ -311,7 +311,7 @@ omega chat: this directory is running REDUCED (directory trust), so commands and
 
 <details><summary>Source</summary>
 
-The choice and the notice: `packages/cli/src/chat/backend-resolution.ts:412-441`, `packages/cli/src/chat/backend-resolution.ts:175-183`, `packages/cli/src/chat/vertex-backend.ts:136-138`. The recall opt-in: `packages/cli/src/model-resolver.ts:173-190`. The recall notice, written before the first embedding request: `packages/cli/src/model-resolver.ts:202-212`, `packages/cli/src/model-resolver.ts:274-296`.
+The choice and the notice: `packages/cli/src/chat/backend-resolution.ts:461-490`, `packages/cli/src/chat/backend-resolution.ts:186-194`, `packages/cli/src/chat/vertex-backend.ts:136-138`. The recall opt-in: `packages/cli/src/model-resolver.ts:173-190`. The recall notice, written before the first embedding request: `packages/cli/src/model-resolver.ts:202-212`, `packages/cli/src/model-resolver.ts:274-296`.
 
 </details>
 

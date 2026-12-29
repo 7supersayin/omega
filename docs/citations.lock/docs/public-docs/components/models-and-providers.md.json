@@ -3,7 +3,7 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/components/models-and-providers.md": {
-      "packages/cli/src/chat/backend-resolution.ts:570-634": [{ "text": "return { ok: false, message: formatModelWithoutBackendMessage(requestedModel) };", "sha": "9bd9fd7fe804" }],
+      "packages/cli/src/chat/backend-resolution.ts:620-684": [{ "text": "return { ok: false, message: formatModelWithoutBackendMessage(requestedModel) };", "sha": "9bd9fd7fe804" }],
       "packages/cli/src/chat/vertex-backend.ts:92-104": [{ "text": "const raw = resolveVertexCredentialsPath(env);", "sha": "33d84760dae6" }],
       "packages/cli/src/connect/store.ts:206-212": [{ "text": "export function connectBaseHomeDir(env: NodeJS.ProcessEnv = process.env): string {", "sha": "07f87c183675" }],
       "packages/cli/src/providers/provider-store.ts:34-37": [{ "text": "const STORE_FILE = \"providers.json\";", "sha": "2964d6a4149a" }],
@@ -51,9 +51,9 @@
       "packages/core/src/model-retry.ts:536-593": [{ "text": "if (inner.stream !== undefined) {", "sha": "635acf569bdf" }],
       "packages/core/src/model-retry.ts:711-713": [{ "text": "function isRetryableStatus(status: number): boolean {", "sha": "1ee255c934e3" }],
       "packages/core/src/model-selection.ts:39-67": [{ "text": "export function configuredModels(providers: ProviderRegistry): ConfiguredModel[] {", "sha": "4697ede46366" }],
-      "packages/core/src/models.ts:10192-10200": [{ "text": "if (!isObject(raw)) return raw;", "sha": "cece2310a2f4" }],
-      "packages/core/src/models.ts:10313-10327": [{ "text": "// A catalog model that reads images gets a tool's screenshot through the user-message bridge.", "sha": "549aa5a86674" }],
-      "packages/core/src/models.ts:10337-10342": [{ "text": "* `MODEL_VENDOR_ROUTES` table) rather than from the models.dev catalog. {@link modelsDevPrefixRoutes}", "sha": "90d9b59a4a54" }],
+      "packages/core/src/models.ts:10206-10214": [{ "text": "if (!isObject(raw)) return raw;", "sha": "cece2310a2f4" }],
+      "packages/core/src/models.ts:10327-10341": [{ "text": "// A catalog model that reads images gets a tool's screenshot through the user-message bridge.", "sha": "549aa5a86674" }],
+      "packages/core/src/models.ts:10351-10356": [{ "text": "* `MODEL_VENDOR_ROUTES` table) rather than from the models.dev catalog. {@link modelsDevPrefixRoutes}", "sha": "90d9b59a4a54" }],
       "packages/core/src/models.ts:1201-1203": [{ "text": "if (Array.isArray(body.models) && body.models.some((model) => model !== this.options.model)) {", "sha": "8fb06b4c98a8" }],
       "packages/core/src/models.ts:1320-1324": [{ "text": "if (gatewayEvidence !== undefined && isObject(parsed) && isObject(parsed.error)) {", "sha": "2e3c2472207f" }],
       "packages/core/src/models.ts:1382-1414": [{ "text": "};", "sha": "d97db84bd4e9" }],

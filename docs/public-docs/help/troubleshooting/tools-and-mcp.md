@@ -216,7 +216,7 @@ A stale call refused for withdrawal displays `Tool <name>: tool withdrawn. Check
 
 <details><summary>Source</summary>
 
-Outage row: `packages/cli/src/chat/status-formatters.ts:156-158`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:225-243` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6548-6553`, `packages/cli/src/chat/tui/live-controller.ts:6561-6569`, `packages/cli/src/chat/tui/live-controller.ts:6585-6593`, and `packages/cli/src/chat/tui/error-safety.ts:88-91`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:6097`.
+Outage row: `packages/cli/src/chat/status-formatters.ts:156-158`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:225-243` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6593-6598`, `packages/cli/src/chat/tui/live-controller.ts:6606-6614`, `packages/cli/src/chat/tui/live-controller.ts:6630-6638`, and `packages/cli/src/chat/tui/error-safety.ts:88-91`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:6141`.
 
 </details>
 
@@ -228,7 +228,7 @@ Time spent on MCP servers never causes `startup timed out after 30s` (`TUI-START
 
 <details><summary>Source</summary>
 
-The wait for servers: `packages/cli/src/chat/tui/live-controller.ts:962`, `packages/cli/src/chat/tui/live-controller.ts:5115-5126`; the waiting line: `packages/cli/src/chat/tui/live-controller.ts:15791-15805`; the line naming them: `packages/cli/src/chat/mcp-bridge.ts:1205-1217`; the 30 seconds: `packages/cli/src/chat/mcp-bridge.ts:640`. The startup limit: `packages/cli/src/chat/tui/live-controller.ts:960`, `packages/cli/src/chat/tui/live-controller.ts:964-975`, `packages/cli/src/chat/tui/live-controller.ts:5089-5106`. Returned messages: `packages/cli/src/chat/tui/App.tsx:2638`.
+The wait for servers: `packages/cli/src/chat/tui/live-controller.ts:972`, `packages/cli/src/chat/tui/live-controller.ts:5153-5164`; the waiting line: `packages/cli/src/chat/tui/live-controller.ts:15905-15919`; the line naming them: `packages/cli/src/chat/mcp-bridge.ts:1210-1222`; the 30 seconds: `packages/cli/src/chat/mcp-bridge.ts:645`. The startup limit: `packages/cli/src/chat/tui/live-controller.ts:970`, `packages/cli/src/chat/tui/live-controller.ts:974-985`, `packages/cli/src/chat/tui/live-controller.ts:5127-5144`. Returned messages: `packages/cli/src/chat/tui/App.tsx:2646`.
 
 </details>
 
@@ -238,7 +238,7 @@ For a user-configured server, `/mcp disable <name>` reports `✓ disabled "<name
 
 <details><summary>Source</summary>
 
-Disable and enable receipts: `packages/cli/src/chat/tui/mcp-toggle.ts:87-113`. Disabled-entry reconnect response: `packages/cli/src/chat/tui/live-controller.ts:6494-6501`. Live unload: `packages/cli/src/chat/tui/live-controller.ts:6860-6883`.
+Disable and enable receipts: `packages/cli/src/chat/tui/mcp-toggle.ts:87-113`. Disabled-entry reconnect response: `packages/cli/src/chat/tui/live-controller.ts:6539-6546`. Live unload: `packages/cli/src/chat/tui/live-controller.ts:6905-6928`.
 
 </details>
 
@@ -250,7 +250,7 @@ A strike is a failed connection attempt or a thrown call error whose message sta
 
 <details><summary>Source</summary>
 
-Inventory and availability: `packages/cli/src/chat/mcp-bridge.ts:124-164`, `packages/cli/src/chat/mcp-bridge.ts:268-276`. Strike count: `packages/cli/src/chat/mcp-supervisor.ts:43-48`, `packages/cli/src/chat/mcp-supervisor.ts:194-225`. Transport matching and calls: `packages/cli/src/chat/mcp-bridge.ts:168-199`, `packages/cli/src/chat/mcp-bridge.ts:293-310`, `packages/cli/src/chat/mcp-bridge.ts:910-918`.
+Inventory and availability: `packages/cli/src/chat/mcp-bridge.ts:124-164`, `packages/cli/src/chat/mcp-bridge.ts:273-281`. Strike count: `packages/cli/src/chat/mcp-supervisor.ts:43-48`, `packages/cli/src/chat/mcp-supervisor.ts:194-225`. Transport matching and calls: `packages/cli/src/chat/mcp-bridge.ts:168-199`, `packages/cli/src/chat/mcp-bridge.ts:298-315`, `packages/cli/src/chat/mcp-bridge.ts:915-923`.
 
 </details>
 
@@ -274,7 +274,7 @@ After a successful user-scope probe, exit and restart `omega chat --no-tui`. Che
 
 <details><summary>Source</summary>
 
-Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1164-1175`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:956-978`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
+Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1166-1177`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:966-988`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
 
 </details>
 
@@ -304,7 +304,7 @@ If the entry is not in the user list, check for a [project entry](#probe-a-proje
 
 <details><summary>Source</summary>
 
-Missing name response and reconnect scope: `packages/cli/src/mcp-command.ts:584-591`, `packages/cli/src/chat/tui/live-controller.ts:6478-6481`.
+Missing name response and reconnect scope: `packages/cli/src/mcp-command.ts:584-591`, `packages/cli/src/chat/tui/live-controller.ts:6523-6526`.
 
 </details>
 

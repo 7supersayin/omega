@@ -9,7 +9,7 @@
       "packages/core/src/models.ts:1190-1243": [{ "text": "// (`openai/gpt-5.5:nitro`) reads its base model's limits; any other host keeps the id as is.", "sha": "53f4cda59054" }],
       "packages/core/src/runtime.ts:3209-3231": [{ "text": "let acceptedExecutedSpecObservation: AcceptedExecutedSpecObservation | undefined;", "sha": "a998b3f099ae" }],
       "packages/core/src/runtime.ts:3944-3958": [{ "text": "const guardRunTool = async (stage: \"tool_call\" | \"tool_result\", value: JsonValue, call: ToolCall, noted?: TurnCallNotes): Promise<{ value: JsonValue; denied?: { guardrailId: string; reason: string } }> => {", "sha": "bdc4e87d9b86" }],
-      "packages/core/src/runtime.ts:3944-4038": [{ "text": "const guardRunTool = async (stage: \"tool_call\" | \"tool_result\", value: JsonValue, call: ToolCall, noted?: TurnCallNotes): Promise<{ value: JsonValue; denied?: { guardrailId: string; reason: string } }> => {", "sha": "14e6dd1ad2a0" }],
+      "packages/core/src/runtime.ts:3944-4038": [{ "text": "const guardRunTool = async (stage: \"tool_call\" | \"tool_result\", value: JsonValue, call: ToolCall, noted?: TurnCallNotes): Promise<{ value: JsonValue; denied?: { guardrailId: string; reason: string } }> => {", "sha": "71b086f1ba48" }],
       "packages/core/src/runtime.ts:5531-5548": [{ "text": "}", "sha": "149a7109c91e" }],
       "packages/core/src/spend-budget.ts:1057-1075": [{ "text": "/** The route's effective price, or undefined when a paid (or undeclared) provider has no valid entry. */", "sha": "aaf12e6b7320" }],
       "packages/core/src/spend-budget.ts:1158-1160": [{ "text": "/** Create a validated task-scoped ledger. */", "sha": "3fb571345b3f" }],

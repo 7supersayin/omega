@@ -501,7 +501,7 @@
   },
   "counts": {
     "types": 1741,
-    "fields": 14052
+    "fields": 14056
   },
   "types": [
     {
@@ -23180,6 +23180,11 @@
           "in": "packages/core/src/types.ts"
         },
         {
+          "name": "memoryText",
+          "from": "RunInput",
+          "in": "packages/core/src/types.ts"
+        },
+        {
           "name": "parallelToolCalls",
           "from": "OmegaRuntimeRunOptions",
           "in": "packages/core/src/runtime.ts"
@@ -23448,6 +23453,11 @@
         },
         {
           "name": "recallText",
+          "from": "RunInput",
+          "in": "packages/core/src/types.ts"
+        },
+        {
+          "name": "memoryText",
           "from": "RunInput",
           "in": "packages/core/src/types.ts"
         },
@@ -29829,6 +29839,11 @@
           "in": "packages/core/src/types.ts"
         },
         {
+          "name": "memoryText",
+          "from": "RunInput",
+          "in": "packages/core/src/types.ts"
+        },
+        {
           "name": "modelSettings",
           "from": "OmegaRuntimeRunOptions",
           "in": "packages/core/src/runtime.ts"
@@ -36156,6 +36171,11 @@
         "currentDate",
         {
           "name": "recallText",
+          "from": "RunInput",
+          "in": "packages/core/src/types.ts"
+        },
+        {
+          "name": "memoryText",
           "from": "RunInput",
           "in": "packages/core/src/types.ts"
         }

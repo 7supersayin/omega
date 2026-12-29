@@ -271,7 +271,7 @@ The test checks the `Authorization` header of each request: the vault key over t
 
 <details><summary>Source</summary>
 
-The options and where the key is read: `packages/core/src/models.ts:7070-7199`, `packages/core/src/models.ts:7052-7062`, `packages/core/src/models.ts:7326-7327`. Only `runAgent` builds a provider from the model string: `packages/core/src/framework.ts:2989-2995`. The provider keeps the `fetch` it was built with: `packages/core/src/models.ts:826-830`. `oneKey` and the gateway provider: `packages/core/src/models.ts:10313-10359`. Gateway selection and validation: `packages/core/src/one-key-gateway.ts:518-560`. Catalogue ids and the missing-model error: `packages/core/src/one-key-gateway.ts:390-398`, `packages/core/src/one-key-gateway.ts:1018-1034`.
+The options and where the key is read: `packages/core/src/models.ts:7070-7199`, `packages/core/src/models.ts:7052-7062`, `packages/core/src/models.ts:7326-7327`. Only `runAgent` builds a provider from the model string: `packages/core/src/framework.ts:2989-2995`. The provider keeps the `fetch` it was built with: `packages/core/src/models.ts:826-830`. `oneKey` and the gateway provider: `packages/core/src/models.ts:10327-10373`. Gateway selection and validation: `packages/core/src/one-key-gateway.ts:518-560`. Catalogue ids and the missing-model error: `packages/core/src/one-key-gateway.ts:390-398`, `packages/core/src/one-key-gateway.ts:1018-1034`.
 
 </details>
 

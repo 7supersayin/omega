@@ -123,7 +123,7 @@ The model is offered every tool in the table under [The tools](#the-tools). It w
 
 <details><summary>Source</summary>
 
-`createFullAccessAgentToolkit` sets the approval overrides, merges the file tools with the shell tools, and adds `forge_tool`, `compose_tool`, `sync_tools` and `tool_search` (`packages/core/src/agent-toolkit.ts:215-285`). Without a policy or factory the run's sandbox is a `NoopSandbox`, which refuses every operation (`packages/core/src/sandbox.ts:643-675`, `packages/core/src/sandbox.ts:6759-6762`).
+`createFullAccessAgentToolkit` sets the approval overrides, merges the file tools with the shell tools, and adds `forge_tool`, `compose_tool`, `sync_tools` and `tool_search` (`packages/core/src/agent-toolkit.ts:215-285`). Without a policy or factory the run's sandbox is a `NoopSandbox`, which refuses every operation (`packages/core/src/sandbox.ts:643-675`, `packages/core/src/sandbox.ts:6763-6766`).
 
 </details>
 
@@ -312,7 +312,6 @@ Use `createCoreAgentToolkit` when the agent should not add tools while it runs. 
 | `pdfVisionModel` | [`ModelProvider`](../../components/models-and-providers-options.md#modelprovider) | No | — | Vision model used to OCR image-only PDF pages. It must accept `file` input. |
 | `terminalExecShellLines` | `"refuse"` \| `"shell"` | No | `"refuse"` | What `terminal_exec` does when `command` is a whole shell line with no `args` (`npm test 2>&1 \| tail`, `a && b`). A plain word list such as `npm test` is always split into its argv and spawned directly, on every surface. |
 | `maxBinaryWriteBytes` | `number` | No | — | Largest decoded file `file_write` takes as base64 (`encoding: "base64"`). Default 16 MiB; at most 32 MiB, the managed exec-workspace transport's per-file bound. Larger binaries come from a script. |
-| `fileMutationGuard` | `FileMutationGuard` | No | — | Checked under the file's lock before `file_write` writes; a returned reason refuses the write. |
 | `maxOutputChars` | `number` | No | — | Cap on returned characters: grep matches and fetch_url bodies (default 20000), and each shell stream (default 10000, shown as a 6,000-character head and a 4,000-character tail). A shell stream over its cap comes back as its head and tail after a notice, and the full output is saved (in the sandbox's `toolOutputDir`, else `.tool-output/` at the root) for the model to read. |
 | `salienceCompression` | `boolean` | No | — | Enable salience-preserving structured compression on shell streams (collapses progress bars and repetitive template lines and extracts mid-log diagnostic hunks while saving the full raw stream). Default false. |
 | `findFilesTimeoutMs` | `number` | No | — | Timeout for recursive file discovery. Defaults to defaultTimeoutMs; interactive callers can tighten it. |
@@ -418,8 +417,6 @@ export async function main() {
 ### The approval options
 
 `terminalApproval`, `shellApproval`, `fileWriteApproval`, `fileDeleteApproval`, `editApproval` and `networkApproval` replace change-making tools' approval policies. In `createFullAccessAgentToolkit` they apply only with `fullAccess: false`: the default profile sets each to `never`, whatever you pass. The smaller factories apply them whenever supplied. Omitted, each tool keeps its `on-risk` policy.
-
-`fileMutationGuard` is a host check that runs under the file's mutation lock just before `file_write` writes or `edit_file` reads the file. It gets the tool name, the path and the tool call id; returning a reason string refuses the call and nothing is written, and returning `undefined` lets it go on. It is unset by default, so no check runs. Set it when an approval must hold for the content the approver saw: `omega chat` uses it to refuse an approved edit when the file changed after its approval card was shown. The guard must not take the same file's lock again.
 
 <!-- include: examples/docs/integrations/tools/it1/toolkit/options/approvals.ts#L5-L27 -->
 ```ts
@@ -706,7 +703,6 @@ The options are `packages/core/src/agent-toolkit.ts:43-88`, `packages/core/src/p
 | `pdfVisionModel` | [`ModelProvider`](../../components/models-and-providers-options.md#modelprovider) | No | — | Vision model used to OCR image-only PDF pages. It must accept `file` input. |
 | `terminalExecShellLines` | `"refuse"` \| `"shell"` | No | `"refuse"` | What `terminal_exec` does when `command` is a whole shell line with no `args` (`npm test 2>&1 \| tail`, `a && b`). A plain word list such as `npm test` is always split into its argv and spawned directly, on every surface. |
 | `maxBinaryWriteBytes` | `number` | No | — | Largest decoded file `file_write` takes as base64 (`encoding: "base64"`). Default 16 MiB; at most 32 MiB, the managed exec-workspace transport's per-file bound. Larger binaries come from a script. |
-| `fileMutationGuard` | `FileMutationGuard` | No | — | Checked under the file's lock before `file_write` writes; a returned reason refuses the write. |
 
 <!-- /fields -->
 
@@ -730,7 +726,6 @@ The options are `packages/core/src/agent-toolkit.ts:43-88`, `packages/core/src/p
 | `shell` | `ResolvedShell` | No | — | Internal seam for callers that already resolved the shell; omitted callers get `OMEGA_SHELL`, else bash. |
 | `shellApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | Approval policy for `shell`. `editApproval` covers `edit_file`, and `networkApproval` covers `fetch_url`. |
 | `editApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | — |
-| `fileMutationGuard` | `FileMutationGuard` | No | — | Checked under the file's lock before `edit_file` reads it; a returned reason refuses the edit. |
 | `multiFilePatch` | `boolean` | No | — | — |
 | `networkApproval` | [`ToolApprovalPolicy`](../../components/approvals-and-hitl-options.md#toolapprovalpolicy) | No | — | Approval policy for `fetch_url`. It decides who is asked; `fetch_url` refuses non-public destinations either way. |
 | `allowNetwork` | `boolean` | No | — | Disable fetch_url (e.g. an offline/no-egress agent). |
