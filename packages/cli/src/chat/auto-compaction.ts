@@ -76,10 +76,14 @@ export function createAutoCompactionMonitor(
       if (pctExact >= consentPct) {
         // A short or tool-bound history may become foldable without pressure dropping.
         // Only consume the crossing for an actionable plan, before any paid attempt.
-        if (firedConsent || !canFold()) { return undefined; }
-        firedConsent = true;
+        const optedIn = isOptedIn();
+        // A consent prompt is latched until pressure falls. An opted-in fold is
+        // deliberately retryable: a provider failure or a no-op fold must not
+        // leave an over-limit chat stuck forever.
+        if ((firedConsent && !optedIn) || !canFold()) { return undefined; }
+        firedConsent = !optedIn;
         firedForecast = true; // 90 supersedes — never follow with the milder forecast
-        return isOptedIn() ? { kind: "auto-run", pct } : { kind: "consent", pct };
+        return optedIn ? { kind: "auto-run", pct } : { kind: "consent", pct };
       }
       firedConsent = false; // fell back below the fold threshold → re-arm
       if (pctExact >= forecastPct) {

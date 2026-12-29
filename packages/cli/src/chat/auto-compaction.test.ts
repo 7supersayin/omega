@@ -78,6 +78,7 @@ describe("auto-compaction monitor (one-shot, re-arming 70/90 crossings)", () => 
     const auto = createAutoCompactionMonitor(() => true);
     auto.evaluate(pressure(75), optedIn);
     expect(auto.evaluate(pressure(92), optedIn)).toEqual({ kind: "auto-run", pct: 92 });
+    expect(auto.evaluate(pressure(93), optedIn)).toEqual({ kind: "auto-run", pct: 93 });
   });
 
   it("consults the opt-in lazily — never below a 90% crossing", () => {
