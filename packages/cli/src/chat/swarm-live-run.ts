@@ -137,6 +137,8 @@ export class SwarmInHand {
   private readonly running = new Set<Promise<void>>();
   private readonly results: Result[] = [];
   private readonly brought: JsonObject[] = [];
+  /** Ends everything that this swarm has begun or still waits to begin, whatever ended the swarm. */
+  private readonly end = new AbortController();
 
   constructor(private readonly of: SwarmInHandOptions) {
     this.swarm = of.swarm;
@@ -147,12 +149,18 @@ export class SwarmInHand {
     return this.of.signal()?.aborted === true;
   }
 
+  /** Asked again after each wait: what has ended meanwhile starts nobody. */
+  private get isOver(): boolean {
+    return this.stopped || this.swarm.isOver || this.end.signal.aborted;
+  }
+
   // ---- Its own agents, in the engine
 
   /** `runner` for an agent that hears what is said while it works. */
   hears(runner: FixedSocietyMemberRunner): FixedSocietyMemberRunner {
     return async (input) => {
       const part = input.subtaskId;
+      if (this.isOver) throw new Error(HAS_ENDED);
       this.swarm.begins(part, {
         memberId: input.assignee,
         goal: input.objective.split("\n", 1)[0]!,
@@ -197,7 +205,9 @@ export class SwarmInHand {
     this.works();
     const agent = this.swarm.agents.get(task.subtaskId);
     if (agent !== undefined) agent.taskId = task.taskId;
-    await this.of.bus.places.take(this.swarm, task.subtaskId, signal);
+    const hasPlace = await this.of.bus.places.take(this.swarm, task.subtaskId, signal);
+    // The engine looks at its own signal; the end of this swarm it does not know of.
+    if (!hasPlace && signal?.aborted !== true) throw new Error(HAS_ENDED);
   }
 
   /** It reads nothing any more. One that has not begun, or is tried again, still does. */
@@ -281,9 +291,9 @@ export class SwarmInHand {
           return made?.why ?? "Agents that write cannot join this swarm.";
         writers = made;
       }
-      if (this.swarm.isOver || this.stopped) {
+      if (this.isOver) {
         await writers?.settle(true);
-        return "The swarm has ended meanwhile.";
+        return HAS_ENDED;
       }
       this.of.board?.addParts(
         agents.map(({ part }) => part),
@@ -316,7 +326,7 @@ export class SwarmInHand {
     if (joins === undefined) return undefined;
     const stop = signal();
     await (stop === undefined ? this.isAtWork : Promise.race([this.isAtWork, aborted(stop)]));
-    if (this.stopped) return { why: "The swarm is being stopped." };
+    if (this.isOver) return { why: "The swarm is being stopped." };
     for (const agent of agents) agent.isOfTeam = true;
     const added = await joins(
       agents.map((agent): JsonObject => {
@@ -333,6 +343,7 @@ export class SwarmInHand {
       }),
       { atOnce: this.swarm.most },
     );
+    if (this.isOver) return { why: HAS_ENDED };
     if (added.ok) {
       this.tellTasks();
       return {};
@@ -441,9 +452,13 @@ export class SwarmInHand {
     const ends = new AbortController();
     this.joined.set(part, { agent, runner, ends });
     const outer = this.of.signal();
-    const signal = outer === undefined ? ends.signal : AbortSignal.any([outer, ends.signal]);
+    const signal = AbortSignal.any([
+      ...(outer === undefined ? [] : [outer]),
+      ends.signal,
+      this.end.signal,
+    ]);
     await Promise.race([this.isReady, aborted(signal)]);
-    await this.of.bus.places.take(this.swarm, part, signal);
+    const hasPlace = await this.of.bus.places.take(this.swarm, part, signal);
     const memberId = `joined-${part}`;
     const { runId = "", nodeId = "" } = this.swarm;
     const task = {
@@ -455,7 +470,8 @@ export class SwarmInHand {
       assignee: memberId,
       depth: 0,
     };
-    if (signal.aborted) {
+    if (!hasPlace || signal.aborted || this.isOver) {
+      this.joined.delete(part);
       this.swarm.ends(part, "stopped");
       this.of.bus.places.leave(this.swarm, part);
       this.results.push({ agent, why: "it was stopped before it began" });
@@ -561,14 +577,15 @@ export class SwarmInHand {
     this.ready();
     this.works();
     while (this.running.size > 0) await Promise.all(this.running);
-    this.swarm.close();
+    this.swarm.close(this.stopped);
   }
 
   over(): void {
     // A team that failed before its first step keeps nobody waiting who wanted to join it.
     this.ready();
     this.works();
-    this.of.bus.over(this.swarm);
+    this.end.abort(new Error(HAS_ENDED));
+    this.of.bus.over(this.swarm, this.stopped);
   }
 
   /** `answer` with what those found that joined. */
@@ -607,6 +624,8 @@ export class SwarmInHand {
     };
   }
 }
+
+const HAS_ENDED = "The swarm has ended meanwhile.";
 
 class StoppedByHand extends Error {
   constructor() {

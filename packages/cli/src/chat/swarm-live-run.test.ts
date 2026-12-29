@@ -18,7 +18,11 @@ const event = (sequence: number, kind: string, metadata: object = {}): SocietyTr
     metadata,
   }) as SocietyTreeStreamEvent;
 
-function open(reader: FixedSocietyMemberRunner) {
+function open(
+  reader: FixedSocietyMemberRunner,
+  more: Partial<ConstructorParameters<typeof SwarmInHand>[0]> = {},
+  width = 16,
+) {
   const bus = new SwarmLiveBus();
   const swarm: LiveSwarm = bus.begin({
     chat: "chat-1",
@@ -29,7 +33,7 @@ function open(reader: FixedSocietyMemberRunner) {
     ],
     isBeside: true,
     place: {},
-    widthOf: () => 16,
+    widthOf: () => width,
   });
   const told: SocietyTreeStreamEvent[] = [];
   const watched: TeamWatchEvent[] = [];
@@ -50,6 +54,7 @@ function open(reader: FixedSocietyMemberRunner) {
     signal: () => undefined,
     secretRead: undefined,
     agentLimitMs: undefined,
+    ...more,
   });
   return { bus, swarm, hand, told, watched };
 }
@@ -147,5 +152,92 @@ describe("an agent that is spoken to", () => {
       return `answer ${runs}`;
     })(inputOf("p1"));
     expect([runs, answer]).toEqual([6, "answer 6"]);
+  });
+});
+
+describe("a swarm that ends while agents join it", () => {
+  const writer = { goal: "write mail.js", files: ["src/mail.js"] } as const;
+
+  it("starts no agent whose copy was made too late, and takes the copy away again", async () => {
+    const ran: string[] = [];
+    const settledWith: boolean[] = [];
+    let made = (): void => undefined;
+    const runner: FixedSocietyMemberRunner = async ({ subtaskId }) => (ran.push(subtaskId), "x");
+    const { hand, swarm } = open(runner, {
+      writers: () =>
+        new Promise((resolve) => {
+          made = () =>
+            resolve({
+              runner,
+              settle: async (isStopped) => (settledWith.push(isStopped), { ok: false }),
+            });
+        }),
+    });
+    hand.passes(event(0, "agent.society.expanded"));
+    hand.opens();
+    const adding = swarm.add([writer, { goal: "read mail.js" }], { from: "omega" });
+    await new Promise((resolve) => setImmediate(resolve));
+    hand.over();
+    expect(await adding).toMatchObject({ ok: false, isOver: true });
+    made();
+    await settled(() => settledWith.length === 1);
+    expect([ran, settledWith]).toEqual([[], [true]]);
+  });
+
+  it("after a stop nobody who waits for a place begins, and it does not go on as another swarm", async () => {
+    const stop = new AbortController();
+    const ran: string[] = [];
+    const { bus, hand, swarm, told } = open(
+      async ({ subtaskId, signal }) => {
+        ran.push(subtaskId);
+        return new Promise((_, reject) =>
+          signal!.addEventListener("abort", () => reject(new Error("stopped"))),
+        );
+      },
+      { signal: () => stop.signal },
+      1,
+    );
+    hand.passes(event(0, "agent.society.expanded"));
+    hand.opens();
+    expect(
+      await swarm.add([{ goal: "a" }, { goal: "b" }, { goal: "c" }], { from: "omega" }),
+    ).toMatchObject({ ok: true });
+    await settled(() => ran.length === 1);
+    stop.abort();
+    hand.over();
+    await settled(() => told.some(({ kind }) => kind === "agent.task.completed"));
+    expect(ran).toEqual(["part-3"]);
+    expect(bus.places.inUse).toBe(0);
+    expect(swarm.open()).toEqual([]);
+    expect(await swarm.add([{ goal: "d" }], { from: "omega" })).toEqual({
+      ok: false,
+      why: "swarm-1 was stopped, so nobody joins it.",
+    });
+  });
+
+  it("ends those that joined also where only the team itself has failed", async () => {
+    let reason: unknown;
+    const { hand, swarm } = open(
+      async ({ signal }) =>
+        new Promise((_, reject) =>
+          signal!.addEventListener("abort", () => reject((reason = signal!.reason))),
+        ),
+    );
+    hand.passes(event(0, "agent.society.expanded"));
+    hand.opens();
+    await swarm.add([{ goal: "a" }], { from: "omega" });
+    await settled(() => swarm.count("working") === 1);
+    hand.over();
+    await settled(() => reason !== undefined);
+    expect(String(reason)).toContain("The swarm has ended meanwhile.");
+    // The engine may still come with one of its own: it begins no more.
+    await expect(
+      hand.begins({ subtaskId: "p2", taskId: "t", runId: "run-1", nodeId: "root" }, undefined),
+    ).rejects.toThrow("ended");
+    let isRun = false;
+    await expect(hand.hears(async () => ((isRun = true), "x"))(inputOf("p2"))).rejects.toThrow(
+      "ended",
+    );
+    expect(isRun).toBe(false);
   });
 });

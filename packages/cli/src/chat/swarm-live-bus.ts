@@ -12,6 +12,16 @@
 import type { JsonObject } from "@omega/core";
 import { MOST_AT_ONCE } from "../society/how-many-at-once.js";
 
+/**
+ * So many agents may one swarm have from its beginning to its end, those that are done counted too: as many as one call may start. More of
+ * them come only from something that goes round in a circle, whatever was said yes to before.
+ */
+export const MOST_IN_A_SWARM = 10_000;
+/** And so many all swarms that work now together. */
+export const MOST_IN_ALL_SWARMS = 20_000;
+/** So much of what was said to a swarm is kept for those that read it later; the oldest goes first. */
+export const MOST_SAID_KEPT = 200;
+
 /** Who speaks: the person, or the model of the chat. The agents are told which, and only the person's words count as theirs. */
 export type SwarmVoice = "person" | "omega";
 
@@ -127,6 +137,10 @@ export class LiveSwarm {
   readonly saidByPerson: string[] = [];
   private run: SwarmRun | undefined;
   private isClosed = false;
+  private wasStopped = false;
+  /** Settles when nobody can join any more: whoever waits to be taken up is told at once. */
+  private closes = (): void => undefined;
+  private readonly closed = new Promise<void>((resolve) => (this.closes = resolve));
   /** The person holds it: who works goes on, nobody begins. */
   isHeld = false;
 
@@ -134,6 +148,8 @@ export class LiveSwarm {
     readonly id: string,
     readonly facts: SwarmFacts,
     private readonly changed: () => void,
+    /** How many agents all swarms that work now have. */
+    private readonly inAll: () => number = () => this.agents.size,
   ) {
     for (const { id: part, goal, role, files } of facts.parts)
       this.agents.set(part, {
@@ -196,6 +212,11 @@ export class LiveSwarm {
       agent = { part, goal: known.goal ?? "", files: [], isAdded: false, state: "waiting" };
       this.agents.set(part, agent);
     }
+    // Nobody begins in a swarm that is over.
+    if (this.isClosed) {
+      agent.state = "stopped";
+      return agent;
+    }
     if (known.memberId !== undefined) agent.memberId = known.memberId;
     if (known.taskId !== undefined) agent.taskId = known.taskId;
     // One that failed and is tried again works again.
@@ -241,10 +262,12 @@ export class LiveSwarm {
     return this.run?.stops(part) === true;
   }
 
-  /** Nothing can join any more. Whoever has not read something never will. */
-  close(): void {
+  /** Nothing can join any more. Whoever has not read something never will. `isStopped`: the person ended it, so it does not go on elsewhere. */
+  close(isStopped = false): void {
     if (this.isClosed) return;
     this.isClosed = true;
+    this.wasStopped = isStopped;
+    this.closes();
     for (const agent of this.agents.values()) if (isOpen(agent)) this.ends(agent.part, "stopped");
     this.changed();
   }
@@ -255,9 +278,10 @@ export class LiveSwarm {
   say(note: SwarmNote, to?: readonly SwarmAgent[]): SwarmSaid {
     if (note.secrets !== undefined) this.run?.secretRead(note.secrets);
     const whom = (to ?? [...this.agents.values()]).filter(isOpen);
-    if (to === undefined) this.toAll.push(note);
+    if (to === undefined) keepNewest(this.toAll, note);
     if (note.from === "person" && whom.length > 0)
-      this.saidByPerson.push(
+      keepNewest(
+        this.saidByPerson,
         to === undefined
           ? note.text
           : `(only to: ${whom.map(({ goal }) => goal.split("\n", 1)[0]!).join("; ")}) ${note.text}`,
@@ -293,7 +317,7 @@ export class LiveSwarm {
   private wait(part: string, waiting: Waiting): void {
     const list = this.unread.get(part);
     if (list === undefined) this.unread.set(part, [waiting]);
-    else list.push(waiting);
+    else keepNewest(list, waiting)?.missed();
   }
 
   /** Named as the parts of a call are that has no ids: the board makes `Agent 9` of it where the task says no more. */
@@ -303,15 +327,35 @@ export class LiveSwarm {
     return `part-${number}`;
   }
 
-  /** More agents for this swarm. Those that find no free place wait for one, as its first ones do. */
+  private get over(): SwarmAdded {
+    return this.wasStopped
+      ? { ok: false, why: `${this.id} was stopped, so nobody joins it.` }
+      : {
+          ok: false,
+          isOver: true,
+          why: `${this.id} has ended, so nobody can join it any more.`,
+        };
+  }
+
+  /** Why so many more agents are too many; undefined where there is room for all of them. */
+  private noRoomFor(more: number): string | undefined {
+    const [here, all] = [MOST_IN_A_SWARM - this.agents.size, MOST_IN_ALL_SWARMS - this.inAll()];
+    if (more <= Math.min(here, all)) return undefined;
+    const left = Math.max(0, Math.min(here, all)).toLocaleString("en-US");
+    return here <= all
+      ? `${this.id} has room for ${left} more agents: one swarm has up to ${MOST_IN_A_SWARM.toLocaleString("en-US")}, those that are done counted too.`
+      : `There is room for ${left} more agents: all swarms that work now have up to ${MOST_IN_ALL_SWARMS.toLocaleString("en-US")} together.`;
+  }
+
+  /**
+   * More agents for this swarm. Those that find no free place wait for one, as its first ones do. They have their room from the moment they
+   * are asked for, so calls at the same time cannot pass the limit together. When the swarm ends meanwhile, nobody has joined.
+   */
   async add(parts: readonly SwarmPart[], { asked, secrets }: SwarmGrowth): Promise<SwarmAdded> {
-    const over = {
-      ok: false,
-      isOver: true,
-      why: `${this.id} has ended, so nobody can join it any more.`,
-    } as const;
     const { run } = this;
-    if (this.isClosed || run === undefined) return over;
+    if (this.isClosed || run === undefined) return this.over;
+    const full = this.noRoomFor(parts.length);
+    if (full !== undefined) return { ok: false, why: full };
     if (secrets !== undefined) run.secretRead(secrets);
     const agents = parts.map(({ goal, role, files }): SwarmAgent => {
       const agent: SwarmAgent = {
@@ -326,15 +370,21 @@ export class LiveSwarm {
       return agent;
     });
     if (asked !== undefined) this.askedLater = Math.max(this.askedLater ?? 0, asked);
-    const why = await run.grows(agents);
-    if (why !== undefined) {
+    const why = await Promise.race([run.grows(agents), this.closed.then(() => "")]);
+    if (why !== undefined || this.isClosed) {
       for (const { part } of agents) this.agents.delete(part);
       this.changed();
-      return this.isClosed ? over : { ok: false, why };
+      return this.isClosed ? this.over : { ok: false, why: why! };
     }
     this.changed();
     return { ok: true, swarm: this, agents: agents.map(({ part }) => part) };
   }
+}
+
+/** Puts `one` behind the others, and gives back the oldest one where there are too many now. */
+function keepNewest<One>(kept: One[], one: One): One | undefined {
+  kept.push(one);
+  return kept.length > MOST_SAID_KEPT ? kept.shift() : undefined;
 }
 
 /**
@@ -347,6 +397,7 @@ export class SwarmPlaces {
     readonly swarm: LiveSwarm;
     readonly part: string;
     readonly go: () => void;
+    readonly stop: () => void;
   }[] = [];
 
   constructor(private readonly most = MOST_AT_ONCE) {}
@@ -358,7 +409,7 @@ export class SwarmPlaces {
   }
 
   private isFree(swarm: LiveSwarm): boolean {
-    if (swarm.isHeld) return false;
+    if (swarm.isHeld || swarm.isOver) return false;
     const own = this.taken.get(swarm)?.size ?? 0;
     return own === 0 || (own < swarm.most && this.inUse < this.most);
   }
@@ -368,17 +419,19 @@ export class SwarmPlaces {
     this.taken.set(swarm, parts.add(part));
   }
 
-  /** Comes back when `part` has a place, or when `signal` ends the wait: then it has none. */
-  async take(swarm: LiveSwarm, part: string, signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted === true || this.taken.get(swarm)?.has(part) === true) return;
+  /** Comes back with true when `part` has a place. False when `signal` or the end of the swarm ends the wait: then it has none, and must not begin. */
+  async take(swarm: LiveSwarm, part: string, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted === true || swarm.isOver) return false;
+    if (this.taken.get(swarm)?.has(part) === true) return true;
     if (!this.waiting.some((one) => one.swarm === swarm) && this.isFree(swarm)) {
       this.give(swarm, part);
-      return;
+      return true;
     }
-    await new Promise<void>((resolve) => {
+    return new Promise<boolean>((resolve) => {
       const stop = (): void => {
+        signal?.removeEventListener("abort", stop);
         this.waiting = this.waiting.filter((one) => one !== entry);
-        resolve();
+        resolve(false);
       };
       const entry = {
         swarm,
@@ -386,8 +439,9 @@ export class SwarmPlaces {
         go: () => {
           signal?.removeEventListener("abort", stop);
           this.give(swarm, part);
-          resolve();
+          resolve(true);
         },
+        stop,
       };
       this.waiting.push(entry);
       signal?.addEventListener("abort", stop, { once: true });
@@ -399,9 +453,10 @@ export class SwarmPlaces {
     if (this.taken.get(swarm)?.delete(part) === true) this.look();
   }
 
-  /** The swarm is over, or its places may have changed. */
+  /** The swarm is over: its places are free, and whoever still waits for one of them is sent away. */
   gone(swarm: LiveSwarm): void {
     this.taken.delete(swarm);
+    for (const { stop } of this.waiting.filter((one) => one.swarm === swarm)) stop();
     this.look();
   }
 
@@ -445,15 +500,28 @@ export class SwarmLiveBus {
   begin(facts: SwarmFacts): LiveSwarm {
     const number = (this.numbers.get(facts.chat) ?? 0) + 1;
     this.numbers.set(facts.chat, number);
-    const swarm = new LiveSwarm(`swarm-${number}`, facts, () => this.changed());
+    const swarm = new LiveSwarm(
+      `swarm-${number}`,
+      facts,
+      () => this.changed(),
+      () => this.inAllSwarms(),
+    );
     this.living.add(swarm);
     this.onBegin(swarm);
     this.changed();
     return swarm;
   }
 
-  over(swarm: LiveSwarm): void {
-    swarm.close();
+  /** The agents of all swarms that work now, those that are done counted too. */
+  private inAllSwarms(): number {
+    let all = 0;
+    for (const { agents } of this.living) all += agents.size;
+    return all;
+  }
+
+  /** `isStopped`: the person ended it. */
+  over(swarm: LiveSwarm, isStopped = false): void {
+    swarm.close(isStopped);
     this.living.delete(swarm);
     this.places.gone(swarm);
     this.changed();

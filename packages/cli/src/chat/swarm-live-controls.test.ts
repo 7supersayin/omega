@@ -190,6 +190,32 @@ describe("the tools of the model", () => {
     expect(calls).toEqual([{ children: [{ goal: "a" }, { goal: "b" }] }]);
   });
 
+  it("start nobody when the person has stopped the answer, or the swarm, meanwhile", async () => {
+    const { bus, swarm } = busWithSwarm();
+    const calls: JsonObject[] = [];
+    const delegate = {
+      name: "delegate_to_society",
+      execute: (input: JsonObject) => (calls.push(input), { ok: true }),
+    } as unknown as ToolDefinition;
+    const { add } = toolsOf(bus, { delegate });
+    const two = { agents: [{ task: "a" }, { task: "b" }] };
+    bus.over(swarm, true);
+    const stop = new AbortController();
+    stop.abort();
+    expect(await add.execute(two, { ...context, signal: stop.signal })).toMatchObject({
+      ok: false,
+      error: "The answer was stopped, so nobody starts.",
+    });
+    const other = busWithSwarm();
+    const adding = toolsOf(other.bus, { delegate }).add.execute(two, context);
+    other.bus.over(other.swarm, true);
+    expect(await adding).toMatchObject({
+      ok: false,
+      error: "swarm-1 was stopped, so nobody joins it.",
+    });
+    expect(calls).toEqual([]);
+  });
+
   it("say what works when a name is wrong", async () => {
     const { bus } = busWithSwarm();
     expect(await toolsOf(bus).steer.execute({ swarmId: "swarm-7", message: "x" }, context)).toEqual(

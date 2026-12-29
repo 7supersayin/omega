@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   type LiveSwarm,
+  MOST_IN_A_SWARM,
+  MOST_IN_ALL_SWARMS,
+  MOST_SAID_KEPT,
   SwarmLiveBus,
   type SwarmFacts,
   type SwarmPart,
@@ -220,5 +223,119 @@ describe("the places of all swarms", () => {
 
   it("know the usual width of a swarm that plans its parts itself", () => {
     expect(new SwarmLiveBus().begin(facts(0)).most).toBe(16);
+  });
+});
+
+describe("the limits of a swarm that grows", () => {
+  const goals = (many: number): readonly SwarmPart[] =>
+    Array.from({ length: many }, (_, at) => ({ goal: `more ${at}` }));
+  const more = async (swarm: LiveSwarm, many: number) => swarm.add(goals(many), { from: "omega" });
+
+  it("count all that it ever had, however small each call is, and those that are done too", async () => {
+    const swarm = new SwarmLiveBus().begin(facts(2));
+    const started: number[] = [];
+    swarm.opens({
+      grows: async (agents) => void started.push(agents.length),
+      secretRead: () => undefined,
+      stops: () => false,
+      hasRead: () => undefined,
+    });
+    expect(await more(swarm, MOST_IN_A_SWARM - 3)).toMatchObject({ ok: true });
+    for (const { part } of swarm.open()) swarm.ends(part, "done");
+    expect(await more(swarm, 1)).toMatchObject({ ok: true });
+    expect(await more(swarm, 1)).toEqual({
+      ok: false,
+      why: "swarm-1 has room for 0 more agents: one swarm has up to 10,000, those that are done counted too.",
+    });
+    expect(swarm.agents.size).toBe(MOST_IN_A_SWARM);
+    expect(started).toEqual([MOST_IN_A_SWARM - 3, 1]);
+  });
+
+  it("hold for calls at the same time: each has its room before the next one asks", async () => {
+    const swarm = new SwarmLiveBus().begin(facts(0));
+    let let_ = (): void => undefined;
+    const door = new Promise<void>((resolve) => (let_ = resolve));
+    opened(swarm, async () => door.then(() => undefined));
+    const calls = Array.from({ length: 5 }, async () => more(swarm, 4_000));
+    expect(swarm.agents.size).toBe(8_000);
+    let_();
+    expect((await Promise.all(calls)).map(({ ok }) => ok)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("hold for all swarms of a chat together, and a swarm that is over gives its room back", async () => {
+    const bus = new SwarmLiveBus();
+    const swarms = [1, 2, 3].map(() => bus.begin(facts(0)));
+    for (const swarm of swarms) opened(swarm);
+    const [one, two, three] = swarms as [LiveSwarm, LiveSwarm, LiveSwarm];
+    expect(await more(one, MOST_IN_A_SWARM)).toMatchObject({ ok: true });
+    expect(await more(two, MOST_IN_ALL_SWARMS - MOST_IN_A_SWARM - 5)).toMatchObject({ ok: true });
+    expect(await more(three, 6)).toEqual({
+      ok: false,
+      why: "There is room for 5 more agents: all swarms that work now have up to 20,000 together.",
+    });
+    expect(three.agents.size).toBe(0);
+    bus.over(one);
+    expect(await more(three, 6)).toMatchObject({ ok: true });
+  });
+
+  it("keep only the newest of what was said, and tell of the rest that nobody read it", async () => {
+    const swarm = new SwarmLiveBus().begin(facts(2));
+    swarm.begins("p1", {});
+    const first = swarm.say(person("word 0"));
+    for (let at = 1; at <= MOST_SAID_KEPT; at += 1) swarm.say(person(`word ${at}`));
+    expect(await first.heard).toEqual({ read: 0, missed: 1 });
+    expect(swarm.saidByPerson).toHaveLength(MOST_SAID_KEPT);
+    expect(texts(swarm.take("p1"))[0]).toBe("word 1");
+    expect(texts(swarm.beforeItBegins("p2")).at(-1)).toBe(`word ${MOST_SAID_KEPT}`);
+  });
+});
+
+describe("a swarm that ends while agents join", () => {
+  it.each([
+    [false, { ok: false, isOver: true, why: "swarm-1 has ended, so nobody can join it any more." }],
+    [true, { ok: false, why: "swarm-1 was stopped, so nobody joins it." }],
+  ])("(stopped: %s) takes nobody, and says so at once", async (isStopped, said) => {
+    const bus = new SwarmLiveBus();
+    const swarm = bus.begin(facts(1));
+    let start = (_?: string): void => undefined;
+    opened(swarm, () => new Promise((resolve) => (start = resolve)));
+    const adding = swarm.add([{ goal: "late" }], { from: "omega" });
+    expect(swarm.agents.size).toBe(2);
+    bus.over(swarm, isStopped);
+    // It does not wait for whoever still makes a copy or a worktree.
+    expect(await adding).toEqual(said);
+    expect(swarm.agents.size).toBe(1);
+    start();
+    await soon();
+    expect([swarm.agents.size, swarm.open().length]).toEqual([1, 0]);
+    expect(await swarm.add([{ goal: "later" }], { from: "person" })).toEqual(said);
+    // Nor does one of its own begin again.
+    expect(swarm.begins("p1", {}).state).toBe("stopped");
+    expect(swarm.begins("unknown", {}).state).toBe("stopped");
+  });
+
+  it("sends all away that wait for a place, and gives its places to the others", async () => {
+    const bus = new SwarmLiveBus();
+    const [one, two] = [bus.begin(facts(4)), bus.begin(facts(4))];
+    const places = new SwarmPlaces(2);
+    expect(await places.take(one, "p1")).toBe(true);
+    expect(await places.take(two, "p1")).toBe(true);
+    const ofOne = ["p2", "p3"].map(async (part) => places.take(one, part));
+    const ofTwo = places.take(two, "p2");
+    one.close();
+    places.leave(one, "p1");
+    expect(await ofTwo).toBe(true);
+    places.gone(one);
+    expect(await Promise.all(ofOne)).toEqual([false, false]);
+    expect(await places.take(one, "p4")).toBe(false);
+    places.leave(two, "p1");
+    places.leave(two, "p2");
+    expect(places.inUse).toBe(0);
   });
 });

@@ -24,6 +24,7 @@ import type { SwarmLineTaken, TuiSwarmLive } from "./swarm-live-screen.js";
 import {
   type LiveSwarm,
   FITS_SEVERAL,
+  MOST_IN_A_SWARM,
   shortList,
   type SwarmAgent,
   type SwarmFound,
@@ -37,8 +38,8 @@ export const ADD_SWARM_AGENTS = "add_swarm_agents";
 /** Shown to the model as soon as a swarm works. */
 export const SWARM_LIVE_TOOL_NAMES: readonly string[] = [STEER_SWARM, ADD_SWARM_AGENTS];
 const SOURCE = "@omega/cli/chat/swarm-live-controls";
-/** As for a call that starts a team: more than this is a mistake, and no limit that a person meets. */
-const AGENTS_AT_MOST = 10_000;
+/** As for a call that starts a team: more than this is a mistake, and no limit that a person meets. A swarm never has more in all. */
+const AGENTS_AT_MOST = MOST_IN_A_SWARM;
 
 const textAt = (value: unknown, name: string): string | undefined => {
   const text =
@@ -308,6 +309,8 @@ async function startInstead(
   asked: number | undefined,
   context: ToolExecutionContext,
 ): Promise<JsonValue> {
+  if (context.signal?.aborted === true)
+    return { ok: false, error: "The answer was stopped, so nobody starts." };
   if (delegate === undefined || parts.length < 2)
     return {
       ok: false,
