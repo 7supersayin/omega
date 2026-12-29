@@ -261,6 +261,13 @@ describe("who gets it", () => {
     expect(sent).toEqual([system("RULES"), user("earlier summary\n\nsaved plan step")]);
   });
 
+  it("leaves two user turns in a row to any other server, unless one is a report", () => {
+    const messages = [system("RULES"), user("the question"), user("Reply now.")];
+    const other = { baseUrl: "https://llm.example.test/v1", model: "our-model" };
+    expect(inOrderOfServer(other, messages, false)).toBe(messages);
+    expect(inOrderOfServer(other, messages, false, true)).toHaveLength(2);
+  });
+
   it("leaves Ollama alone at any address, unless a hint stands in the conversation", () => {
     expect(changed("http://192.168.1.5:9999/v1", "qwen3.5", false, { ollama: true })).toBe(false);
     expect(changed("http://192.168.1.5:9999/v1", "qwen3.5", true, { ollama: true })).toBe(true);

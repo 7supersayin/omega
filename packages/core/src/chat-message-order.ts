@@ -45,16 +45,24 @@ export function isReport({ metadata }: Message): boolean {
 /**
  * The messages as `server` takes them. `turnHints`: some of them are hints a host keeps where they were shown. `reports`:
  * one of them is what background work reported.
+ *
+ * Mistral gets every two user messages in a row as one, also those of a summary or a saved plan. Any other server gets them as
+ * they are: there a row of its own is what makes a model hear a short request of Omega's, and what is masked stays apart from
+ * what the person wrote.
  */
 export function inOrderOfServer(
   server: ChatServer,
   messages: JsonValue[],
   turnHints: boolean,
-  _reports = false,
+  reports = false,
 ): JsonValue[] {
-  // Strict chat templates also reject adjacent user turns from compaction, saved plans, and other synthetic rows.
-  // Normalize every strict request; the reports flag remains part of the API for callers that describe background rows.
-  return takesSystemAnywhere(server, turnHints) ? messages : inStrictOrder(messages, true);
+  return takesSystemAnywhere(server, turnHints)
+    ? messages
+    : inStrictOrder(messages, reports || isMistral(server));
+}
+
+function isMistral({ baseUrl }: ChatServer): boolean {
+  return URL.canParse(baseUrl) && MISTRAL.test(new URL(baseUrl).hostname.toLowerCase());
 }
 
 function takesSystemAnywhere(server: ChatServer, turnHints: boolean): boolean {

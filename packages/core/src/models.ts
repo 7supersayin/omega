@@ -1681,7 +1681,7 @@ export class ChatCompletionsCompatibleProvider implements ModelProvider {
         this.reasoningOrigin(),
         this.options.replayReasoningRecentTurns,
         request.messages
-      ))), request.messages.some(isTurnHint), true),
+      ))), request.messages.some(isTurnHint), request.messages.some(isReport)),
       ...(hasTools
         ? {
             tools: [...toolList.map((tool) => ({
@@ -10786,7 +10786,7 @@ function imageCountedAs(
   if (body.preset !== undefined || named.some((id) => /^openrouter\/[^/]+$/.test(id) || id.includes("@preset/"))) return [];
   return deployed ? [undefined] : [...new Set(named)];
 }
-import { inOrderOfServer } from "./chat-message-order.js";
+import { inOrderOfServer, isReport } from "./chat-message-order.js";
 import { carryCappedCacheReport, noteCappedCacheReport } from "./spend-usage.js";
 
 /**
