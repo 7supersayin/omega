@@ -554,6 +554,7 @@ describe("a call that cannot work, found before the question", () => {
       id: results[0]!.id,
       name: "shell",
       ok: false,
+      effect: "confirmed_no_effect",
       error: "No such file or directory: /x",
       content: null,
     });
@@ -625,6 +626,7 @@ describe("as before", () => {
       id: results[0]!.id,
       name: "shell",
       ok: false,
+      effect: "confirmed_no_effect",
       error: "no",
       content: {
         approval: "rejected",

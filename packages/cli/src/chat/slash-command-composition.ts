@@ -1520,7 +1520,7 @@ export function createChatSlashComposition(
       historyCharCount.appendMany(messages);
     },
     ...(input.getSignal !== undefined ? { getSignal: input.getSignal } : {}),
-    runModel: async (modelInput, carriedHistory) => {
+    runModel: async (modelInput, carriedHistory, notes) => {
       const signal = input.getSignal?.();
       return runAsSessionSpend(input.getSessionSpend?.(), "side", { id: "plan", model: input.getModel() }, () => input.app.runtime.run(input.getAgent().spec, {
         input: modelInput,
@@ -1529,7 +1529,7 @@ export function createChatSlashComposition(
         ...(compositionUserId !== undefined ? { userId: compositionUserId } : {}), ...turnOriginRunFields(withTurnOrigin({ role: "user", content: modelInput }), modelInput),
         ...(carriedHistory.length > 0 ? { history: [...carriedHistory] } : {}),
         ...(signal !== undefined ? { signal } : {})
-      }), (run) => run.usage);
+      }, notes), (run) => run.usage);
     },
     confirmStep: async (request, planJson) => {
       const signal = input.getSignal?.();

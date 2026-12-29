@@ -225,7 +225,7 @@ const APPROVE_RESULT = {
 };
 const APPROVE_RESOLVED = { toolName: "deploy", callId: "deploy-call", approved: true, reviewerId: "ana" };
 const DENY_RESULT = {
-  id: "deploy-call", name: "deploy", ok: false, content: { approval: "rejected", reason: "no" }, error: "no",
+  id: "deploy-call", name: "deploy", ok: false, effect: "confirmed_no_effect", content: { approval: "rejected", reason: "no" }, error: "no",
   metadata: { approval: { required: true, approved: false } }
 };
 const DENY_RESOLVED = { toolName: "deploy", callId: "deploy-call", approved: false, reason: "no" };
