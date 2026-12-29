@@ -59,7 +59,7 @@ it("fills in what a short part leaves out, and leaves a whole part as it is", ()
 it("says of a call how many of its agents will work at the same time", () => {
   const children = Array.from({ length: 200 }, (_, i) => ({ goal: `Look at ${i}` }));
   expect(atOnceOfCall({ children })).toEqual({ atOnce: 16, why: "usual" });
-  expect(atOnceOfCall({ children, atOnce: 200 })).toEqual({ atOnce: 200, why: "all" });
+  expect(atOnceOfCall({ children, atOnce: 200 })).toEqual({ atOnce: 32, why: "most" });
   expect(atOnceOfCall({ children, atOnce: 200 }, { hasMoneyLimit: true })).toEqual({
     atOnce: 4,
     why: "money",

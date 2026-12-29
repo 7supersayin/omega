@@ -10,8 +10,8 @@ import {
 
 /** Without a wish of the person. With so many at work the screen still takes every letter at once (measured with 16, 24, 32). */
 export const USUAL_AT_ONCE = 16;
-/** The largest provider-paced wave. Requests beyond this remain queued, so a 1,000-agent swarm does not stampede a provider or the TUI. */
-export const MOST_AT_ONCE = 1_000;
+/** The most that work at once, whatever is asked for or set. More than that make the person wait for the keys they press. */
+export const MOST_AT_ONCE = 32;
 /** Under a limit of money: what the calls under way will cost is known only when they are over. */
 export const AT_ONCE_UNDER_A_LIMIT = OMEGA_FAN_OUT_DEFAULT_CONCURRENCY;
 /** A model on this computer answers a few at a time; the others would stand in its queue. */

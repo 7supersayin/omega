@@ -161,7 +161,7 @@ describe("task-tree elastic tool", () => {
     expect(elasticCalls).toHaveLength(1);
     // Any member count; as many at once as were asked for, up to the most that a chat lets work at once.
     expect(elasticCalls[0]?.maxMembers).toBe(99);
-    expect(elasticCalls[0]?.maxConcurrent).toBe(99);
+    expect(elasticCalls[0]?.maxConcurrent).toBe(32);
     expect(elasticCalls[0]?.text).toContain("Task-tree node integrate");
     expect(elasticCalls[0]?.text).toContain("Planning context:");
     expect(elasticCalls[0]?.text).toContain("planning intent: organism_entry");
@@ -356,7 +356,7 @@ describe("a model's elastic width on every task-tree route", () => {
     ]) {
       expect(parsed.ok, JSON.stringify(parsed)).toBe(true);
       if (!parsed.ok) continue;
-      expect(parsed.request).toMatchObject({ maxMembers: 10_000, maxConcurrent: 1_000 });
+      expect(parsed.request).toMatchObject({ maxMembers: 10_000, maxConcurrent: 32 });
     }
   });
 });

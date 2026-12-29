@@ -422,7 +422,7 @@ A width read from a setting goes through one parser, `resolveFanOutConcurrency`:
 | In `omega chat` | What holds |
 | --- | --- |
 | Width | Read from `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY`. |
-| Lanes that the model names | All of them work at the same time, up to 1,000, unless that setting is set or the chat has a limit of money (`--max-budget-usd`), which keeps it at 4. |
+| Lanes that the model names | All of them work at the same time, up to 32, unless that setting is set or the chat has a limit of money (`--max-budget-usd`), which keeps it at 4. |
 | More lanes than the width | One call may name as many as the work has. Those beyond the width start as places get free. |
 | Scopes of the lanes | Such lanes work at the same time, whatever their scopes say, while every member holds only tools that read. |
 | Long answers | When the answers together take more than about 200 KB, or more than a quarter of the model's context window, the model gets the beginning of each, and all of them stand whole in a file in `.tool-output`. |

@@ -3,14 +3,13 @@ import { atOnceSet, howManyAtOnce, MOST_AT_ONCE, usuallyAtOnce } from "./how-man
 
 const SET = "OMEGA_SOCIETY_FAN_OUT_CONCURRENCY";
 
-it("gives every named part its place, 16 of many, and up to 1,000 when more are asked for", () => {
+it("gives every named part its place, 16 of many, and up to 32 when more are asked for", () => {
   expect(howManyAtOnce({ parts: 5 }, {})).toEqual({ atOnce: 5, why: "all" });
   expect(howManyAtOnce({ parts: 200 }, {})).toEqual({ atOnce: 16, why: "usual" });
   expect(howManyAtOnce({ parts: 25, asked: 25 }, {})).toEqual({ atOnce: 25, why: "all" });
-  expect(howManyAtOnce({ parts: 500, asked: 200 }, {})).toEqual({ atOnce: 200, why: "asked" });
+  expect(howManyAtOnce({ parts: 500, asked: 200 }, {})).toEqual({ atOnce: 32, why: "most" });
   expect(howManyAtOnce({ parts: 500, asked: 24 }, {})).toEqual({ atOnce: 24, why: "asked" });
   expect(howManyAtOnce({ parts: 50, asked: 3 }, {})).toEqual({ atOnce: 3, why: "asked" });
-  expect(MOST_AT_ONCE).toBe(1_000);
   expect(howManyAtOnce({ parts: 9_000, asked: 9_000 }, {})).toEqual({
     atOnce: MOST_AT_ONCE,
     why: "most",
@@ -44,7 +43,7 @@ it("holds to a width that was set before the chat, and refuses one that is none"
   });
   expect(howManyAtOnce({ parts: 200, hasMoneyLimit: true }, { [SET]: "24" }).atOnce).toBe(24);
   for (const no of ["0", "-1", "1.5", "wide"])
-    expect(() => atOnceSet({ [SET]: no }), no).toThrow(/must be an integer between 1 and 1000/u);
+    expect(() => atOnceSet({ [SET]: no }), no).toThrow(/must be an integer between 1 and 32/u);
   expect(atOnceSet({ [SET]: " " })).toBeUndefined();
   expect(() => atOnceSet({ [SET]: "5000" })).toThrow(/must be an integer between 1 and 32/u);
   expect(usuallyAtOnce({ [SET]: "wide" })).toEqual({ atOnce: 16, why: "usual" });
