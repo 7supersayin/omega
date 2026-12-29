@@ -33,10 +33,10 @@ function model(overrides: Partial<TuiModelOption> = {}): TuiModelOption {
 
 describe("pooled account billing boundary", () => {
   it("recognizes a plan-to-API-key or environment failover as a spend boundary", () => {
-    expect(crossesPlanToMeteredFailover({ sourceBilling: "plan", target: model({ via: "env", authMode: undefined }) })).toBe(true);
+    expect(crossesPlanToMeteredFailover({ sourceBilling: "plan", target: model({ via: "env" }) })).toBe(true);
     expect(crossesPlanToMeteredFailover({ sourceBilling: "plan", target: model({ via: "connect", authMode: "apiKey" }) })).toBe(true);
     expect(crossesPlanToMeteredFailover({ sourceBilling: "plan", target: model({ via: "connect", authMode: "oauth" }) })).toBe(false);
-    expect(crossesPlanToMeteredFailover({ sourceBilling: undefined, target: model({ via: "env", authMode: undefined }) })).toBe(false);
+    expect(crossesPlanToMeteredFailover({ sourceBilling: undefined, target: model({ via: "env" }) })).toBe(false);
   });
 
   it("asks before an interactive crossing, denies an unattended crossing, and allows explicit consent", () => {

@@ -250,7 +250,7 @@ describe("multi-account pool regressions", () => {
       requestCount,
       provenance: "providers-v2",
       ...patch,
-    }) as never;
+    }) as unknown as import("./account.js").ProviderAccount;
     const primary = account("primary", 4, "2026-01-01T00:00:00.000Z");
     const leastUsed = account("least-used", 1, "2026-01-02T00:00:00.000Z");
     const cooldown = account("cooldown", 0, "2026-01-03T00:00:00.000Z", { cooldownUntil: 2_000 });

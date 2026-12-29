@@ -193,10 +193,15 @@ export function createAuthSlashCommands<Ctx>(input: AuthSlashCommandInput): {
               store,
               provider === undefined ? {} : { providerId: provider },
             );
-            writeOut(
-              input.io,
-              `${input.json || args.includes("--json") ? JSON.stringify(statuses) : statuses.length === 0 ? "No pooled accounts configured. Run omega accounts add <vendor>." : statuses.map((row) => `${row.active ? "*" : " "} ${row.label} (${row.id}) ${row.providerId} ${row.status} requests=${row.requestCount}${row.resetInMs === undefined ? "" : ` reset=${Math.ceil(row.resetInMs / 1000)}s`}`).join("\n")}\n`,
-            );
+            const now = Date.now();
+            const text = statuses.length === 0
+              ? "No pooled accounts configured. Run omega accounts add <vendor>."
+              : statuses.map((row) => {
+                  const reset = Math.max(row.quotaExhaustedUntil ?? 0, row.cooldownUntil ?? 0);
+                  const resetInMs = reset > 0 ? Math.max(0, reset - now) : undefined;
+                  return `${row.active ? "*" : " "} ${row.label} (${row.id}) ${row.providerId} ${row.status} requests=${row.requestCount}${resetInMs === undefined ? "" : ` reset=${Math.ceil(resetInMs / 1000)}s`}`;
+                }).join("\n");
+            writeOut(input.io, `${input.json || args.includes("--json") ? JSON.stringify(statuses) : text}\n`);
             return;
           }
           const view = await store.list();
@@ -217,7 +222,7 @@ export function createAuthSlashCommands<Ctx>(input: AuthSlashCommandInput): {
               const vendor = args.find(
                 (value) => !value.startsWith("-") && value !== mode && value !== "strategy",
               );
-              await store.setStrategy(vendor, mode);
+              await store.setStrategy(vendor, mode as (typeof modes)[number]);
               writeOut(
                 input.io,
                 `Account strategy${vendor === undefined ? "" : ` for ${vendor}`}: ${mode}\n`,

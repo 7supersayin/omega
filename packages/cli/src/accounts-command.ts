@@ -1,10 +1,10 @@
-import type { AccountPoolStrategy, ProviderAccount } from "./providers/account.js";
+import type { AccountPoolStrategy } from "./providers/account.js";
 import { OmegaProviderStore } from "./providers/provider-store.js";
 import { listPooledAccountStatuses } from "./providers/account-pool.js";
 
 export interface AccountsCommandIo {
-  readonly stdout?: { write(chunk: string): boolean };
-  readonly stderr?: { write(chunk: string): boolean };
+  readonly stdout?: { write(chunk: string): unknown };
+  readonly stderr?: { write(chunk: string): unknown };
   readonly env?: NodeJS.ProcessEnv;
   readonly isTty?: boolean;
   readonly store?: OmegaProviderStore;
@@ -26,16 +26,6 @@ function writeErr(io: AccountsCommandIo, text: string): void {
 }
 function accountSelector(args: readonly string[]): string | undefined {
   return args.find((arg, index) => index > 0 && !arg.startsWith("-"));
-}
-function statusFor(account: ProviderAccount, now: number): "ok" | "cooldown" | "exhausted" | "revoked" {
-  if (account.status === "revoked" || account.status === "dead") return "revoked";
-  if (account.quotaExhaustedUntil !== undefined && account.quotaExhaustedUntil > now) return "exhausted";
-  if (account.cooldownUntil !== undefined && account.cooldownUntil > now) return "cooldown";
-  return "ok";
-}
-function resetAt(account: ProviderAccount): number | undefined {
-  const value = Math.max(account.quotaExhaustedUntil ?? 0, account.cooldownUntil ?? 0);
-  return value > 0 ? value : undefined;
 }
 function safeStrategy(value: string | undefined): AccountPoolStrategy | undefined {
   return value === "fill_first" || value === "round_robin" || value === "least_used" || value === "random" ? value : undefined;
@@ -65,19 +55,16 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
       const provider = valueAfter(args, "--provider");
       const statuses = await listPooledAccountStatuses(store, provider === undefined ? {} : { providerId: provider });
       const now = Date.now();
-      const rows = statuses.map((entry) => {
-        const reset = entry.resetAt;
-        return { ...entry, status: entry.status, resetAt: reset, resetInMs: reset === undefined ? undefined : Math.max(0, reset - now), active: entry.active };
-      });
       if (args.includes("--json")) {
-        write(io, `${JSON.stringify(rows)}\n`);
-      } else if (rows.length === 0) {
+        write(io, `${JSON.stringify(statuses)}\n`);
+      } else if (statuses.length === 0) {
         write(io, "No pooled accounts configured. Add one with: omega accounts add <vendor>\n");
       } else {
-        for (const [index, row] of rows.entries()) {
-          const account = row;
-          const resetText = row.resetInMs === undefined ? "" : ` reset in ${Math.ceil(row.resetInMs / 1000)}s`;
-          write(io, `${index + 1}. ${account.id}  ${account.label}  ${account.providerId}  ${account.authMode}  ${row.status}${row.active ? " default" : ""}${resetText}  requests=${account.requestCount}${account.hint === undefined ? "" : `  …${account.hint}`}\n`);
+        for (const [index, row] of statuses.entries()) {
+          const reset = Math.max(row.quotaExhaustedUntil ?? 0, row.cooldownUntil ?? 0);
+          const resetInMs = reset > 0 ? Math.max(0, reset - now) : undefined;
+          const resetText = resetInMs === undefined ? "" : ` reset in ${Math.ceil(resetInMs / 1000)}s`;
+          write(io, `${index + 1}. ${row.id}  ${row.label}  ${row.providerId}  ${row.authMethod}  ${row.status}${row.active ? " default" : ""}${resetText}  requests=${row.requestCount ?? 0}\n`);
         }
       }
       return 0;
@@ -92,10 +79,10 @@ export async function accountsCommand(args: readonly string[], io: AccountsComma
       const label = valueAfter(args, "--label");
       const configDir = valueAfter(args, "--config-dir");
       return await loginCommand([vendor, "--add", ...(label === undefined ? [] : ["--label", label]), ...(configDir === undefined ? [] : ["--config-dir", configDir])], {
-        stdout: io.stdout ?? process.stdout,
-        stderr: io.stderr ?? process.stderr,
+        stdout: io.stdout === undefined ? process.stdout : { write: (chunk: string) => { io.stdout?.write(chunk); return true; } },
+        stderr: io.stderr === undefined ? process.stderr : { write: (chunk: string) => { io.stderr?.write(chunk); return true; } },
         env,
-        isTty: io.isTty,
+        ...(io.isTty !== undefined ? { isTty: io.isTty } : {}),
         ...(io.prompt !== undefined ? { prompt: io.prompt } : {})
       });
     }
