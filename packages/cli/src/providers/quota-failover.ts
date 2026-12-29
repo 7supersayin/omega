@@ -77,6 +77,15 @@ export function isCredentialQuotaExhaustion(error: unknown): boolean {
   );
 }
 
+/** True for sustained provider throttling that should move to another pooled credential. */
+export function isCredentialRateLimit(error: unknown): boolean {
+  return errorEntries(error).some((entry) => {
+    const status = (entry as { status?: unknown }).status;
+    const text = messageOf(entry);
+    return status === 429 || /too many requests|rate limit|rate_limit|temporarily overloaded/iu.test(text);
+  });
+}
+
 /**
  * True when the provider says that the account has no credit or quota left, so sending the request again cannot help.
  * Gemini and Qwen give a limit per minute the words of a spent quota, so one that names a minute or a wait passes, unless
@@ -104,6 +113,14 @@ export function quotaExhaustedUntil(error: unknown, now = Date.now()): number {
 function retryAfterMs(error: unknown): number | undefined {
   const entries = errorEntries(error);
   for (const entry of entries) {
+    const headers = (entry as { headers?: unknown }).headers;
+    if (headers !== null && typeof headers === "object") {
+      for (const key of ["retry-after", "x-ratelimit-reset", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"]) {
+        const raw = (headers as Record<string, unknown>)[key];
+        const value = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+        if (Number.isFinite(value) && value >= 0) return value > 1_000_000_000 ? Math.max(0, value * 1000 - Date.now()) : value <= 86_400 ? value * 1000 : value;
+      }
+    }
     const stated = (entry as { retryAfterMs?: unknown }).retryAfterMs;
     if (typeof stated === "number" && Number.isFinite(stated) && stated >= 0) return stated;
   }
@@ -256,7 +273,7 @@ function requestChain(
     members[0]!.provider,
     members.slice(1).map((member) => member.provider),
     {
-      shouldFallback: isCredentialQuotaExhaustion,
+      shouldFallback: (error) => isCredentialQuotaExhaustion(error) || isCredentialRateLimit(error),
       onFailure: ({ providerId, error }) => {
         const account = members.find((member) => member.provider.id === providerId)?.account;
         // An account already cooling down, tried because no other could answer, keeps its reset and persisted record.

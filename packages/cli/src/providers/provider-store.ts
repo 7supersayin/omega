@@ -16,6 +16,7 @@
  * can corrupt an existing Connect credential or race the single-flight OAuth refresh that owns it.
  */
 import { chmod, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import type { AuthMethodId } from "@omega/core";
 import { OmegaConnectStore, connectHomeDir, type ConnectVendor } from "../connect/store.js";
@@ -26,7 +27,8 @@ import {
   type CredentialScope,
   type ProviderAccount,
   type ProviderAccountStatus,
-  type ProviderSecretMaterial
+  type ProviderSecretMaterial,
+  type AccountPoolStrategy
 } from "./account.js";
 import { materialFromDisk, materialToDisk, type OnDiskSecret } from "./secret-serde.js";
 import { liftLegacyConnectAccounts, type LiftedLegacyAccounts } from "./legacy-accounts.js";
@@ -46,6 +48,7 @@ export interface ProviderStoreView {
   readonly accounts: readonly ProviderAccount[];
   /** providerId → accountId. The account used when a selection names no account. */
   readonly defaults: Readonly<Record<string, string>>;
+  readonly strategies: Readonly<Record<string, AccountPoolStrategy>>;
 }
 
 export interface AddAccountInput {
@@ -62,6 +65,8 @@ export interface AddAccountInput {
   readonly idSeed?: string;
   /** Make this the provider's default even if one already exists. */
   readonly makeDefault?: boolean;
+  /** When set, an existing account with the same non-secret principal is refreshed in place. */
+  readonly dedupeKey?: string;
 }
 
 /** Absolute path to `providers.json` under the (profile-scoped) Connect home, or `OMEGA_PROVIDERS_FILE` when set. */
@@ -80,9 +85,10 @@ interface OnDiskConfig {
   readonly secrets: Record<string, OnDiskSecret>;
   /** Preserved unknown top-level fields (including custom OpenAI-compatible `providers` endpoint definitions). */
   readonly extraFields: Record<string, unknown>;
+  readonly strategies: Record<string, AccountPoolStrategy>;
 }
 
-const KNOWN_NATIVE_KEYS = new Set(["version", "accounts", "defaults", "secrets"]);
+const KNOWN_NATIVE_KEYS = new Set(["version", "accounts", "defaults", "secrets", "strategies"]);
 
 export class OmegaProviderStore {
   readonly dir: string;
@@ -115,10 +121,11 @@ export class OmegaProviderStore {
     const legacy = await this.readLegacyAccounts();
     const accounts = [...native.accounts, ...legacy.accounts];
     const defaults: Record<string, string> = { ...legacy.defaults, ...native.defaults };
+    const strategies = { ...native.strategies };
     for (const account of accounts) {
       defaults[account.providerId] ??= account.id;
     }
-    return { version: PROVIDER_STORE_VERSION, accounts, defaults: Object.freeze(defaults) };
+    return { version: PROVIDER_STORE_VERSION, accounts, defaults: Object.freeze(defaults), strategies: Object.freeze(strategies) };
   }
 
   /** Accounts for one provider, default first. */
@@ -160,7 +167,7 @@ export class OmegaProviderStore {
           await this.writeNative({
             ...current,
             accounts: current.accounts.map((candidate) =>
-              candidate.id === accountId ? { ...candidate, quotaExhaustedUntil: nextUntil } : candidate
+              candidate.id === accountId ? { ...candidate, quotaExhaustedUntil: nextUntil, cooldownUntil: nextUntil } : candidate
             )
           });
           return true;
@@ -186,37 +193,45 @@ export class OmegaProviderStore {
     return legacy.secrets[accountId];
   }
 
-  /** Add an account + its secret. Returns the PUBLIC record — the caller never gets the secret back. */
+  /** Add an account + its secret. Matching OAuth principals and API-key fingerprints are refreshed in place. */
   async addAccount(input: AddAccountInput): Promise<ProviderAccount> {
     return await this.withLock(async () => {
       const current = await this.readNative();
-      const id = unusedProviderAccountId(input, current, await this.readLegacyAccounts());
+      const legacy = await this.readLegacyAccounts();
+      const fingerprint = secretFingerprint(input.material);
+      const existing = current.accounts.find((candidate) =>
+        candidate.providerId === input.providerId && (
+          (input.binding !== undefined && candidate.binding?.kind === input.binding.kind && candidate.binding.id === input.binding.id) ||
+          (input.binding === undefined && fingerprint !== undefined && secretFingerprintForStored(current.secrets[candidate.id]) === fingerprint)
+        )
+      );
+      if (existing !== undefined) {
+        const refreshed: ProviderAccount = {
+          ...existing,
+          ...(input.label.trim() ? { label: input.label.trim() } : {}),
+          status: input.status ?? "active",
+          ...(input.binding !== undefined ? { binding: input.binding } : {}),
+          ...(input.meta !== undefined ? { meta: input.meta } : {}),
+          ...(input.status === undefined || input.status === "active" ? { deadReason: undefined, lastErrorCode: undefined, lastErrorReason: undefined } : {})
+        };
+        const cleaned = withoutUndefined(refreshed);
+        await this.writeNative({ ...current, accounts: current.accounts.map((a) => a.id === existing.id ? cleaned : a), secrets: { ...current.secrets, [existing.id]: materialToDisk(input.material) } });
+        return cleaned;
+      }
+      const id = unusedProviderAccountId(input, current, legacy);
       const hint = accountHint(input.material);
       const account: ProviderAccount = {
-        id,
-        providerId: input.providerId,
+        id, providerId: input.providerId,
         ...(input.endpointId !== undefined ? { endpointId: input.endpointId } : {}),
-        label: input.label,
-        authMethod: input.authMethod,
-        scope: input.scope ?? "local",
-        createdAt: new Date().toISOString(),
-        status: input.status ?? "active",
-        ...(hint !== undefined ? { hint } : {}),
-        ...(input.binding !== undefined ? { binding: input.binding } : {}),
-        provenance: "providers-v2" as AccountProvenance,
-        ...(input.meta !== undefined ? { meta: input.meta } : {})
+        label: input.label, authMethod: input.authMethod, scope: input.scope ?? "local",
+        createdAt: new Date().toISOString(), status: input.status ?? "active",
+        requestCount: 0,
+        ...(hint !== undefined ? { hint } : {}), ...(input.binding !== undefined ? { binding: input.binding } : {}),
+        provenance: "providers-v2" as AccountProvenance, ...(input.meta !== undefined ? { meta: input.meta } : {})
       };
       const defaults = { ...current.defaults };
-      if (input.makeDefault === true || defaults[input.providerId] === undefined) {
-        defaults[input.providerId] = id;
-      }
-      await this.writeNative({
-        version: PROVIDER_STORE_VERSION,
-        accounts: [...current.accounts, account],
-        defaults,
-        secrets: { ...current.secrets, [id]: materialToDisk(input.material) },
-        extraFields: current.extraFields
-      });
+      if (input.makeDefault === true || defaults[input.providerId] === undefined) defaults[input.providerId] = id;
+      await this.writeNative({ version: PROVIDER_STORE_VERSION, accounts: [...current.accounts, account], defaults, strategies: current.strategies, secrets: { ...current.secrets, [id]: materialToDisk(input.material) }, extraFields: current.extraFields });
       return account;
     });
   }
@@ -260,7 +275,7 @@ export class OmegaProviderStore {
       const account = current.accounts.find((candidate) => candidate.id === accountId);
       if (account === undefined) return undefined;
       const hint = accountHint(material);
-      const next: Record<string, unknown> = { ...account, authMethod: material.kind === "api-key" ? "api-key" : account.authMethod };
+      const next: Record<string, unknown> = { ...account, authMethod: material.kind === "api-key" ? "api-key" : account.authMethod, status: "active", deadReason: undefined, lastErrorCode: undefined, lastErrorReason: undefined };
       if (hint === undefined) delete next.hint;
       else next.hint = hint;
       if (material.kind === "api-key" && current.secrets[accountId]?.secret !== material.secret.reveal()) delete next.quotaExhaustedUntil;
@@ -289,6 +304,7 @@ export class OmegaProviderStore {
           version: PROVIDER_STORE_VERSION,
           accounts: current.accounts.filter((account) => account.id !== accountId),
           defaults,
+          strategies: current.strategies,
           secrets,
           extraFields: current.extraFields
         },
@@ -330,13 +346,45 @@ export class OmegaProviderStore {
         await this.writeNative({
           ...current,
           accounts: current.accounts.map((account) =>
-            account.id === accountId ? { ...account, lastUsedAt: at } : account
+            account.id === accountId ? { ...account, lastUsedAt: at, requestCount: (account.requestCount ?? 0) + 1 } : account
           )
         });
       });
     } catch {
       // Usage bookkeeping must never break a model call.
     }
+  }
+
+  /** Atomically update non-secret health fields. */
+  async updateAccountHealth(accountId: string, patch: Partial<Pick<ProviderAccount, "status" | "cooldownUntil" | "quotaExhaustedUntil" | "requestCount" | "lastErrorCode" | "lastErrorReason" | "deadReason">>): Promise<ProviderAccount | undefined> {
+    return await this.withLock(async () => {
+      const current = await this.readNative();
+      const account = current.accounts.find((candidate) => candidate.id === accountId);
+      if (account === undefined) return undefined;
+      const next = withoutUndefined({ ...account, ...patch });
+      await this.writeNative({ ...current, accounts: current.accounts.map((candidate) => candidate.id === accountId ? next : candidate) });
+      return next;
+    });
+  }
+
+  async markRateLimited(accountId: string, until: number, reason?: string): Promise<ProviderAccount | undefined> {
+    return this.updateAccountHealth(accountId, { cooldownUntil: until, lastErrorCode: "rate_limit", ...(reason !== undefined ? { lastErrorReason: reason } : {}) });
+  }
+
+  async markRevoked(accountId: string, reason: string): Promise<ProviderAccount | undefined> {
+    return this.updateAccountHealth(accountId, { status: "revoked", deadReason: reason, lastErrorCode: "revoked", lastErrorReason: reason });
+  }
+
+  async setStrategy(providerId: string, strategy: AccountPoolStrategy): Promise<boolean> {
+    return await this.withLock(async () => {
+      const current = await this.readNative();
+      await this.writeNative({ ...current, strategies: { ...current.strategies, [providerId]: strategy } });
+      return true;
+    });
+  }
+
+  async getStrategy(providerId: string): Promise<AccountPoolStrategy> {
+    return (await this.list()).strategies[providerId] ?? "fill_first";
   }
 
   // ── internals ────────────────────────────────────────────────────────────────────────────────
@@ -348,7 +396,7 @@ export class OmegaProviderStore {
       raw = await readFile(this.file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return { version: PROVIDER_STORE_VERSION, accounts: [], defaults: {}, secrets: {}, extraFields: {} };
+        return { version: PROVIDER_STORE_VERSION, accounts: [], defaults: {}, secrets: {}, extraFields: {}, strategies: {} };
       }
       throw error;
     }
@@ -381,7 +429,8 @@ export class OmegaProviderStore {
       accounts: Array.isArray(typed.accounts) ? withCurrentHints(typed.accounts, typed.secrets ?? {}) : [], // RL 1765(c): hints re-derived
       defaults: typed.defaults ?? {},
       secrets: typed.secrets ?? {},
-      extraFields
+      extraFields,
+      strategies: isStrategies(typed.strategies) ? typed.strategies : {}
     };
   }
 
@@ -428,6 +477,7 @@ export class OmegaProviderStore {
       version: config.version,
       accounts: config.accounts,
       defaults: config.defaults,
+      strategies: config.strategies,
       secrets: config.secrets
     };
     const tmp = `${this.file}.tmp-${process.pid.toString(36)}`;
@@ -516,6 +566,7 @@ export class OmegaProviderStore {
       version: typeof record["version"] === "number" ? record["version"] : PROVIDER_STORE_VERSION,
       accounts: keptAccounts,
       defaults: defaultsObj,
+      strategies: (record["strategies"] !== null && typeof record["strategies"] === "object" && !Array.isArray(record["strategies"]) ? record["strategies"] : {}),
       secrets: secretsObj
     };
     const bakTmp = `${bakPath}.tmp-${process.pid.toString(36)}-${crypto.randomUUID()}`;
@@ -611,3 +662,30 @@ function unusedProviderAccountId(input: AddAccountInput, current: OnDiskConfig, 
 
 // Imports are hoisted; this one sits last so the lines above keep the numbers the docs cite.
 import { mayClose } from "../chat/omega-dir.js";
+
+function withoutUndefined<T extends Record<string, unknown>>(value: T): T {
+  const out: Record<string, unknown> = { ...value };
+  for (const [key, entry] of Object.entries(out)) if (entry === undefined) delete out[key];
+  return out as T;
+}
+
+function secretFingerprint(material: ProviderSecretMaterial): string | undefined {
+  if (material.kind === "api-key") return createHash("sha256").update(material.secret.reveal()).digest("hex");
+  if (material.kind === "oauth") {
+    const refresh = material.refresh?.reveal();
+    return refresh === undefined ? undefined : createHash("sha256").update(refresh).digest("hex");
+  }
+  return undefined;
+}
+
+function secretFingerprintForStored(stored: OnDiskSecret | undefined): string | undefined {
+  if (stored === undefined) return undefined;
+  try { return secretFingerprint(materialFromDisk("fingerprint", stored)); } catch { return undefined; }
+}
+
+function isStrategies(value: unknown): value is Record<string, AccountPoolStrategy> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.values(value as Record<string, unknown>).every((entry) =>
+    entry === "fill_first" || entry === "round_robin" || entry === "least_used" || entry === "random"
+  );
+}
