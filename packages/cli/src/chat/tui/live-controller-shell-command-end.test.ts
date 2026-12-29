@@ -2,7 +2,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatTurnSettle } from "./live-activity.js";
 import { createLiveActivityTracker } from "./live-activity-tracker.js";
-import { runSettleCleanups, startPressureController } from "./settle-fixture.test-helper.js";
+import {
+  collector,
+  createPressureController,
+  runSettleCleanups,
+  startPressureController,
+} from "./settle-fixture.test-helper.js";
 
 afterEach(runSettleCleanups);
 
@@ -48,4 +53,27 @@ describe.skipIf(process.platform === "win32")("how a `!` line ended", () => {
     const end = await endOf(session, "sleep 20", () => session.controller.interrupt());
     expect(end).toEqual({ statusLabel: "interrupted", shown: "■ interrupted after 0s" });
   }, 60_000);
+
+  it.each(["/test", "/lint", "/run"])(
+    "is on the frame that ends %s",
+    async (name) => {
+      // Full access, so that no computer asks first.
+      const { controller } = await createPressureController({
+        autoFold: false,
+        args: ["--dangerously-allow-all-tools"],
+      });
+      const c = collector();
+      await controller.start(c.handlers);
+      const settled = async (line: string) => {
+        const from = c.status.length;
+        await controller.dispatchSlash!(line);
+        return c.status.slice(from).find((frame) => frame.busy === false);
+      };
+      expect(await settled(`${name} true`)).not.toHaveProperty("commandEnd");
+      expect(await settled(`${name} true; exit 3`)).toMatchObject({ commandEnd: "exit 3" });
+      expect(await settled(`${name} touch .git/config`)).toMatchObject({ statusLabel: "refused" });
+      expect(await settled("/help")).not.toHaveProperty("commandEnd");
+    },
+    60_000,
+  );
 });

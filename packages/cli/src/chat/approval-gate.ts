@@ -55,7 +55,7 @@ import {
 import { ORCHESTRATION_RUN_NOT_FOUND, ORCHESTRATION_RUN_NOT_FOUND_NEXT_STEP, orchestrationJournalPath } from "./orchestration-script-journal.js";
 import { CHAT_SUBAGENTS, type ChatSubAgentDescriptor } from "./subagents.js";
 import { DELETE_CAN_BE_UNDONE, DELETE_IS_FINAL, describeApprovalFactor } from "./approval-risk-gloss.js"; import { deleteOfFolder, isFolder } from "./folder-to-delete.js";
-import { writeTargetInsideWorkspace } from "./approval-write-scope.js"; import { placeElsewhere, programElsewhere } from "./other-computer.js"; import { approvalToolSource, approvalToolSourceLabel, toolHintsCount, vouchedReadOnly } from "./approval-tool-source.js"; import { ownField, regExpExec, regExpTest, regExpTester } from "../own-fields.js";
+import { writeTargetInsideWorkspace } from "./approval-write-scope.js"; import { placeElsewhere, programElsewhere } from "./other-computer.js"; import { approvalToolSource, approvalToolSourceLabel, toolHintsCount, vouchedReadOnly } from "./approval-tool-source.js"; import { ownField, ownJsonCopy, regExpExec, regExpTest, regExpTester } from "../own-fields.js";
 import { approvalDeclineMetadata, approvalDeclineReason, ORCHESTRATION_SCRIPT_DENIED_NEXT_STEP, sandboxPolicyRefusalReason, SCRIPT_STARTED_NAME } from "./approval-decline-copy.js"; import { goesOnFrom } from "./goes-on.js"; import { goesThroughClosed, refusalWords } from "./refusal-words.js"; import { commandsAreApart, endingOthersRefusal, filesToOpen, outsideWriteRefusal, protectedFileRefusal, placesNotRead, temporaryFilesRefusal, wordsForStartOutside } from "./refused-anyway.js"; import { errorOfTheCall } from "./call-error.js";
 import { declineElicitation, cancelElicitation, type ElicitationRequest, type ElicitationResult } from "./elicitation.js";
 import { browserAutonomyAutoApproveReason } from "./browser-approval-posture.js";
@@ -65,7 +65,7 @@ import type { ChatCommandIo, ChatConfirmDeclineCause, ChatConfirmRequest } from 
 import { asksAsLane, currentLaneApprovalScope, laneAwareConfirm, laneLocalApprovalGrant } from "./lane-approval-origin.js";
 import { insideBackgroundLane } from "./reduced-run-stop.js"; import { commandAnswerKey, SessionToolApprovals } from "./session-tool-approvals.js"; import { approvalAlwaysLine, approvalRunsLines, approvalSessionLine, lastAnswer } from "./approval-runs-lines.js";
 import { safeReportText, safeTuiText } from "./tui/error-safety.js";
-import { callFile, checkManagedModePolicy, evaluateManagedToolPolicy, loadManagedSettings } from "./managed-settings.js"; import { commandsOfCall, commandsStartedByCall, isHeldUnattended, isOfCompany, profileRule, readRules, ruleForCall, ruleOnCall, type RulesOfChat } from "./tool-rule-commands.js"; import { closedOnCard, ownProfileInWords, refusedByProfile } from "./profile-rules.js"; import { askedByRule, besideRule, isAskedByRule, lookOffer, ranWithoutAnswer, RULE_NAMES_CALL, toolRuleRequirement, withAskingRuleOnCard } from "./tool-rules-in-force.js"; import { terminalExecPlanOf } from "./terminal-exec-plan.js"; import { FAR_ACT_FACTOR, farAct, mayActFar, whomItEnds } from "./far-acts.js"; import { CHAT_AGENT_ID } from "./chat-agent-id.js";
+import { callFile, evaluateManagedToolPolicy, loadManagedSettings } from "./managed-settings.js"; import { modeInForce } from "./managed-mode.js"; import { commandsOfCall, commandsStartedByCall, isHeldUnattended, isOfCompany, profileRule, readRules, ruleForCall, ruleOnCall, type RulesOfChat } from "./tool-rule-commands.js"; import { closedOnCard, ownProfileInWords, refusedByProfile } from "./profile-rules.js"; import { askedByRule, besideRule, isAskedByRule, lookOffer, ranWithoutAnswer, RULE_NAMES_CALL, toolRuleRequirement, withAskingRuleOnCard } from "./tool-rules-in-force.js"; import { terminalExecPlanOf } from "./terminal-exec-plan.js"; import { FAR_ACT_FACTOR, farAct, mayActFar, whomItEnds } from "./far-acts.js"; import { CHAT_AGENT_ID } from "./chat-agent-id.js";
 import { farActOfScripts } from "./far-scripts.js";
 import { withoutHarmlessLooks } from "./harmless-looks.js";
 import { expandHomeToken, HOME_TOKEN_PREFIX, homePathPrefixes } from "./home-signs.js";
@@ -785,10 +785,7 @@ function makeChatApproveToolBase(
     if (managedToolDecision.decision === "deny") {
       return { approved: false, reason: `Blocked by managed settings: ${managedToolDecision.reason}`, ...(managedToolDecision.through === undefined ? {} : { metadata: { posture: "sandbox-policy", ...goesThroughClosed(managedToolDecision.through, "company") } }) };
     }
-    const modeCheck = checkManagedModePolicy(managedSettings, requestedMode);
-    const allowedMode: ChatPermissionMode = modeCheck.allowed
-      ? requestedMode
-      : (checkManagedModePolicy(managedSettings, "default").allowed ? "default" : "plan");
+    const allowedMode = modeInForce(managedSettings, requestedMode);
     const mode: ChatPermissionMode = isUnderRule() && allowedMode !== "plan" ? "default" : allowedMode; // a rule of the person's asks at every level (rule-places.ts)
     const activeProfile = io.getPermissionProfile?.();
     const profileToolDecision = activeProfile?.tools !== undefined
@@ -3789,7 +3786,7 @@ function countsOnlyForItsSearch(call: Pick<ToolCall, "name" | "arguments">): boo
 const searchesHeld = new Map<string, boolean>();
 const keyOfSearch = (context: unknown, callId: unknown, args: unknown): string | undefined => {
   const runId = context === null || typeof context !== "object" ? undefined : ownField(context, "runId");
-  return typeof runId === "string" && runId !== "" ? JSON.stringify([runId, String(callId), args]) : undefined;
+  return typeof runId === "string" && runId !== "" ? JSON.stringify(ownJsonCopy([runId, String(callId), args])) : undefined;
 };
 /** For the gate: whether this call waits to hear so, and the word that it does. */
 function heldSearch(context: unknown, request: ToolApprovalRequest): HeldSearch | undefined {

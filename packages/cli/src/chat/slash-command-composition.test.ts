@@ -9,6 +9,7 @@ import { BROWSER_DRIVER_TOOLS } from "./browser-driver-status.js";
 import { browserOriginPolicyFromConfig, type ChatBrowserOriginPolicy } from "./browser-origin-policy.js";
 import { createDefaultChatOperatorState, operatorSnapshot } from "./operator-state.js";
 import { recordDirectoryTrustDecision } from "./directory-trust.js";
+import { setManagedSettingsSystemPathForTests } from "./managed-settings.js";
 import { CHAT_MANUAL_HANDOFF_COMMANDS } from "./handoff-command-paths.js";
 import {
   CHAT_COMMAND_PALETTE,
@@ -1604,6 +1605,40 @@ describe("chat slash-command composition", () => {
 
     expect(await runtime.registry.dispatch("/mode full-access", runtime.context)).toBe(true);
     expect(input.operatorState.permissionMode).toBe("full-access");
+  });
+
+  it("/mode does not take over a mode that the managed settings do not allow, and shows the one in force", async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), "omega-line-mode-"));
+    const file = path.join(folder, "managed.json");
+    try {
+      setManagedSettingsSystemPathForTests(file);
+      const out = capture();
+      const input = fixtureInput({ out });
+      const runtime = createChatSlashComposition(input);
+      await runtime.registry.dispatch("/mode full-access", runtime.context);
+      expect(input.operatorState.permissionMode).toBe("full-access");
+      // The rule comes while the chat runs.
+      writeFileSync(file, JSON.stringify({ modes: { disableFullAccessMode: true, disableAutoEditMode: true } }));
+      await runtime.registry.dispatch("/mode --json", runtime.context);
+      expect(jsonLine(out.text(), "mode")).toMatchObject({ mode: { mode: "default" } });
+      input.operatorState.permissionMode = "default";
+      for (const mode of ["full-access", "auto-edit"]) {
+        const refused = capture();
+        const own = createChatSlashComposition({ ...input, io: { ...input.io, stdout: refused.stdout } });
+        await own.registry.dispatch(`/mode ${mode}`, own.context);
+        await own.registry.dispatch(`/mode --json ${mode}`, own.context);
+        expect(input.operatorState.permissionMode).toBe("default");
+        expect(refused.text()).toMatch(/Mode not changed: .*disabled by managed policy/u);
+        expect(jsonLine(refused.text(), "mode")).toMatchObject({
+          mode: { ok: false, reason: "managed-mode-policy", requested: mode, mode: "default", changed: false },
+        });
+      }
+      await runtime.registry.dispatch("/mode plan", runtime.context);
+      expect(input.operatorState.permissionMode).toBe("plan");
+    } finally {
+      setManagedSettingsSystemPathForTests(undefined);
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("threads latest workflow receipt into composed route controls without queuing a model turn", async () => {

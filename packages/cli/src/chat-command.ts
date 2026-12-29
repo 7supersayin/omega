@@ -3160,7 +3160,7 @@ async function runChatCommand(
       (call) => { countTurnRequest(turnRequests, "lead", call.usage); turnLedgerCalls.push({ call, source: "lead" }); },
       (call) => { turnLedgerCalls.push({ call }); },
     );
-    let turnRuntime!: Awaited<ReturnType<typeof runChatCommandTurnRuntime>>; let unfinishedTurn: UnfinishedTurn | undefined;
+    let turnRuntime!: Awaited<ReturnType<typeof runChatCommandTurnRuntime>>; let unfinishedTurn: UnfinishedTurn | undefined; let workOfTurn: Parameters<UnfinishedTurn["note"]>[0] | undefined;
     const turnWorkTrace = createCommittedToolTrace((message) => message), turnWorkResults: ToolResult[] = []; // the steps as the model saw them, for a turn that is stopped
     const verifyGateSetting = oneShot ? chatVerifyGateSetting(args, config) : "off";
     const ownOutputLimit = outputLimit.tokens(outputLimitInUse());
@@ -3263,6 +3263,7 @@ async function runChatCommand(
             lastCallContextTokens = contextTokensAfter(response);
           },
           onModelStreamEvent: hooks.onModelStreamEvent, ...(refusedAnswers !== undefined && !json && eventsOutput === undefined ? { ...SHOWN_BEFORE_CHECK, ...refusedAnswers.goOnAfterCut } : {}),
+          onToolExecutionStarted: async (call) => { if (workOfTurn !== undefined && !agent.tools.some((tool) => tool.name === call.name && countsAsReadOnlyTool(tool))) await unfinishedTurn?.begins(workOfTurn); }, // it stands on the disk before it runs
           onToolExecutionSettled: (result, { call }) => instructionFileEvents.record(liveSessionId, result, call),
           onTurnCommitted: ({ messages }) => { turnWorkTrace.update(messages, turnWorkResults); },
           onToolResult: (result, { call }) => {
@@ -3325,7 +3326,7 @@ async function runChatCommand(
         maxRetries, resends: turnResends,
         retryWindowMs,
         sleep,
-        onWork: (calls, results) => unfinishedTurn?.note(() => ({ calls: [...calls], results: [...results], committed: [...turnWorkTrace.messages], ranAt: wordsOfChats.goesTo() })),
+        onWork: (calls, results) => { workOfTurn = () => ({ calls: [...calls], results: [...results], committed: [...turnWorkTrace.messages], ranAt: wordsOfChats.goesTo() }); unfinishedTurn?.note(workOfTurn); },
       });
     } finally {
       await unfinishedTurn?.end(); await instructionFileEvents.endTurn(); // the save at the end of the turn comes after them

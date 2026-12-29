@@ -148,6 +148,19 @@ describe("F2 — the measured sweep case, end to end", () => {
   });
 });
 
+it("names a sent message to the controller from the moment it is on the screen until its submit", async () => {
+  const events: string[] = [];
+  const controller = createController(createTuiTurnQueue(), { onSubmit: (text) => events.push(`submit ${text}`) });
+  controller.willSubmit = (text) => events.push(`will submit ${text}`);
+  const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+  burst(stdin, "first job");
+  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("first job"));
+  stdin.write("\r");
+  await vi.waitFor(() => expect(controller.submitted).toEqual(["first job"]));
+  expect(events).toEqual(["will submit first job", "will submit undefined", "submit first job"]);
+});
+
 it("schedules controller submit after Ink's pending ESC flush", async () => {
   const events: string[] = [];
   const inkFlush = new Promise<void>((resolve) => {

@@ -7628,7 +7628,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           //
           // Esc / Ctrl-C / /stop: the dispatching command's own cancel, read from its scope at call
           // time — never a global, so a `/cost` beside a `/delegate` cannot pick up the other's stop.
-          getSignal: () => commandScopes.current()?.signal, ...{ onShellEnd: (how: string | undefined) => { const scope = commandScopes.current(); if (scope !== undefined) scope.commandEnd = how; } },
+          getSignal: () => commandScopes.current()?.signal, onShellEnd: (how) => { const scope = commandScopes.current(); if (scope !== undefined) scope.commandEnd = how; },
           commandsBeside: () => commandsForTasks(processSnapshotNow === undefined ? [] : aggregateProcesses(processSnapshotNow())),
           onBackgroundTaskFollowOutput: (text) => {
             if (text.trim().length > 0) handlers?.onMessage({ id: `bg-follow-${createIdentifierSuffix()}`, role: "system", text });

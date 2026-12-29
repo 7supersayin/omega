@@ -143,7 +143,7 @@ import { CHAT_DENIED_COMMANDS, CHAT_FORBIDDEN_PATHS } from "./sandbox-policy.js"
 import type { ChatConfig, ChatMcpServerConfig } from "./config.js";
 import type { ChatPinnedContext } from "./context-files.js";
 import { handleListCommand } from "./context-files.js";
-import { handleQuickShell, type QuickShellInput } from "./input-workflow.js";
+import { handleQuickShell, type QuickShellInput } from "./input-workflow.js"; import { modeInForce, modeRefusal } from "./managed-mode.js"; import { loadManagedSettings } from "./managed-settings.js";
 import type { ChatInputCostPreview } from "./input-cost-preview.js";
 import type { ChatOperatorState, ChatPermissionMode } from "./operator-state.js";
 import {
@@ -404,6 +404,8 @@ export interface ChatSlashCompositionInput {
    * /run family) forward it so the stop actually stops them. Absent (line mode) ⇒ not cancellable.
    */
   readonly getSignal?: () => AbortSignal | undefined;
+  /** Told how the shell line of `/test`, `/lint` or `/run` ended when it did not end well: see `handleQuickShell`. */
+  readonly onShellEnd?: (how: string) => void;
   /** Live output sink used by `/task <id> --follow` on the interactive TUI. */
   readonly onBackgroundTaskFollowOutput?: (text: string) => void;
   /**
@@ -906,6 +908,7 @@ export function createChatSlashComposition(
         escalation: quickShellEscalation,
         confirm: (request) => requestChatConfirmation(input.promptIo, input.isTty && !input.json, request),
         ...(canAnswer ? { askFactor: UNCONFINED_SHELL_COMMAND_FACTOR } : {}),
+        ...(input.onShellEnd !== undefined ? { onEnd: input.onShellEnd, onNoResult: input.onShellEnd } : {}),
         ...(signal !== undefined ? { signal } : {})
       });
     },
@@ -2901,11 +2904,12 @@ export function createPermissionModeSlashCommand<Ctx>(
       if (values.length === 0) {
         // Show the current mode and how to change it.
         preview?.("read");
+        const now = modeInForce(loadManagedSettings(io.env ?? process.env).settings, state.permissionMode); // as before each step: the rules can change while the chat runs
         writeOut(io, json
-          ? receipt({ mode: state.permissionMode, description: describePermissionMode(state.permissionMode), valid: CHAT_PERMISSION_MODES, changed: false })
+          ? receipt({ mode: now, description: describePermissionMode(now), valid: CHAT_PERMISSION_MODES, changed: false })
           : [
               "",
-              ...(person ? levelsForPerson(state.permissionMode).map((row) => `  ${row}`) : [`  mode: ${describePermissionMode(state.permissionMode)}`]),
+              ...(person ? levelsForPerson(now).map((row) => `  ${row}`) : [`  mode: ${describePermissionMode(now)}`]),
               `  Change it: /mode ${validModes}`,
               ""
             ].join("\n"));
@@ -2932,6 +2936,15 @@ export function createPermissionModeSlashCommand<Ctx>(
               `  Try: /mode ${validModes}`,
               ""
             ].join("\n"));
+        return;
+      }
+      const refusal = modeRefusal(io.env ?? process.env, normalized);
+      if (refusal !== undefined) {
+        preview?.("refused");
+        const mode = modeInForce(loadManagedSettings(io.env ?? process.env).settings, state.permissionMode);
+        writeOut(io, json
+          ? receipt({ ok: false, reason: "managed-mode-policy", requested: normalized, mode, message: refusal, valid: CHAT_PERMISSION_MODES, changed: false })
+          : `\n  Mode not changed: ${refusal}\n`);
         return;
       }
       state.permissionMode = normalized; levelIsOfPerson(state);

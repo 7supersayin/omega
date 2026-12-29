@@ -1,4 +1,5 @@
 import path from "node:path";
+import { deviceOfTerminal, giveKeysAway } from "./give-terminal.js";
 import { useComposerDraft, type ComposerDraft } from "./composer-draft.js"; import { MessageLine, hasNoRow } from "./components/MessageLine.js"; import { omegaBegins, omegaIsNext } from "./who-speaks.js"; import { usePlace } from "./components/surface/place.js";
 import { backgroundComposerDraftStore, memoryComposerDraftStore, type ComposerDraftStore } from "./composer-draft-store.js";
 import { getProviderCredential } from "../../auth/keyring.js";
@@ -2016,6 +2017,24 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     }
   };
 
+  // `!vim a.txt`: the same hand-over, but the chat runs on, so it must not read the keys meanwhile.
+  const terminal = {
+    device: () => (editorOpenRef.current ? undefined : deviceOfTerminal()),
+    give: async <T,>(run: () => Promise<T>): Promise<T> => {
+      editorOpenRef.current = true;
+      let takeBack = (): void => {};
+      try {
+        await new Promise<void>(whenAnswered); holdFrames(true); await new Promise<void>((go) => (stdout === undefined ? go() : whenWritten(stdout, go))); suspendTerminalForEditor();
+        takeBack = await giveKeysAway(stdin, stdout);
+        return await run();
+      } finally {
+        takeBack();
+        resumeTerminalAfterEditor();
+        editorOpenRef.current = false;
+      }
+    },
+  };
+
   /** What was just done, for the message box: the longest form that has room. Where the terminal scrolls the chat it is said in the chat. */
   const sayNote = (note: Note): void => { if (fullscreen) boxSaying.say(note.find((words) => cellWidth(words) <= insideMargins(cols) - 6) ?? note.at(-1) ?? ""); else dispatch({ type: "system", text: `${note[0]!}.` }); };
   const clicks = useClickOnFile({
@@ -2636,6 +2655,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       if (rows.length > 0) for (const row of tally.reopened(rows)) dispatch({ type: "message", message: shortOnScreen(row) });
     };
     const startController = (): void => { void controller.start(safeTuiHandlers({
+      ...(isRawModeSupported && stdout?.isTTY === true && process.platform !== "win32" ? { terminal } : {}),
       onServersChanged: () => liveActivity.handle.serversChanged(),
       onKeyWanted: (wanted) => { aroundAQuestion(); keyWanted.current?.answer(undefined); keyWanted.current = wanted; setChatSecretOverlay(false); setMcpSecretEnvVar(wanted.name); },
       onMessage: (message) => {
@@ -5409,13 +5429,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       pendingTurnSubmitRef.current = true;
       setPendingTurnSubmit(true);
       const submitEchoId = nextEchoId();
-      dispatch({ type: "localEcho", text: echo, echoId: submitEchoId });
+      dispatch({ type: "localEcho", text: echo, echoId: submitEchoId }); controller.willSubmit?.(payload); // closing the chat before its submit keeps it
       // Ink holds a trailing ESC for one turn of the event loop so it can join an Alt chord. A
       // synchronous provider submit can keep that flush from running, causing the next letter to
       // arrive as Alt+letter and disappear. Let Ink flush its pending escape before starting work;
       // the pending ref keeps Esc in this submit-to-busy window an interrupt rather than an idle edit.
       deferControllerSubmitUntilInkFlush(() => {
-        try {
+        try { controller.willSubmit?.(undefined);
           if (controllerBusyRef.current) queueMessage(echo, payload, { echoOnDrain: false, echoId: submitEchoId }); else controller.submit(payload); // a second submit would stop the first turn
           if ((state.status.keylessFallback === true || controller.waitsForService?.() === true) && controller.signInRefusal === undefined) askForModel(); // the message is kept, and sent once a model is connected and chosen
         } catch (error) {
@@ -6850,6 +6870,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         if (resolved.kind === "set-for-task") {
           const result = controller.setTaskPermissionMode?.(resolved.mode) ?? { ok: false, reason: "task-only full access is unavailable in this controller." };
           if (!result.ok) dispatch({ type: "system", text: result.reason });
+          return;
+        }
+        const refusal = controller.permissionModeRefusal?.(resolved.mode);
+        if (refusal !== undefined) {
+          dispatch({ type: "system", text: `Not applied: ${refusal}` });
           return;
         }
         controller.setPermissionMode?.(resolved.mode); // while the session starts, the controller says what happens to the choice
