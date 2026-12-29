@@ -1,7 +1,7 @@
 import { messageBoxAtBottom } from "./message-box.js";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"; import { constants } from "node:os";
 import path from "node:path";
-import { createElement, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, render, Text, useInput, useStdin, useStdout } from "ink";
 import { markBinOwnsProcess } from "../../bin-process.js";
 import { stopStartupProgress } from "../../startup-progress.js"; import { showTypingBehindScreen } from "../../typing-held.js";
@@ -274,7 +274,7 @@ async function readFastBootSeed(args: readonly string[], env: NodeJS.ProcessEnv)
 async function folderQuestion(seed: FastBootSeed, env: NodeJS.ProcessEnv): Promise<FolderQuestion | undefined> {
   if (seed.demo) return undefined;
   try {
-    const answers = readFileSync(path.join(resolveOmegaDir(env), "directory-trust", "decisions.json"), "utf8");
+    const answers = readFileSync(path.join(resolveOmegaDir(env), "directory-trust", "decisions.json")); // MBs after some months: searched as it is
     if (answers.includes(JSON.stringify(realpathSync(seed.workspaceRoot)))) return undefined;
   } catch {
     // no answer was ever saved
@@ -394,6 +394,8 @@ function BootableChatRoot({
   const [keptWords] = useState(() => (kept === undefined ? undefined : keptInBox(kept)));
   // The palette of this screen; an answer about the background that comes while it is up draws it again.
   const [theme, setTheme] = useState(seed.theme);
+  // It hangs on what the terminal says of its colours, which gives another theme, and of the widths of its signs.
+  const lookNow = useMemo(() => seed.look(), [seed, theme, widthVersion()]);
   useEffect(() => {
     if (prepared !== undefined) return;
     return askedBackground()?.onAnswer(() => {
@@ -401,7 +403,7 @@ function BootableChatRoot({
       if (altScreen) guardFirstScreen();
     });
   }, [altScreen, prepared, seed]);
-  const { stdout, write: writeAboveScreen, whenAnswered } = useStdout();
+  const { stdout, write: writeAboveScreen, whenAnswered, paintPending } = useStdout();
   const cols = stdout?.columns ?? 80;
   const rows = stdout?.rows ?? 24;
   // Loading holds the event loop: the words have to stand there before, and the seconds go on between the parts of the app (load-app.ts).
@@ -493,7 +495,7 @@ function BootableChatRoot({
       void (async () => {
         try {
           setHasStar(true);
-          await starGoesOut(starIsAway); // the code that loads next holds the event loop
+          await starGoesOut(starIsAway, paintPending); // the code that loads next holds the event loop
           const { prepareChatTuiLaunch } = await loadChatApp(asked === undefined ? undefined : readFolderSoon).catch((error: unknown) => cannotLoad(error, () => onAppLoaded(writeAboveScreen, true)));
           if (active && !cancelledRef.current) onAppLoaded(writeAboveScreen);
           await inputTurn();
@@ -679,7 +681,7 @@ function BootableChatRoot({
   ) : undefined;
   if (question !== undefined && !seed.fullscreen) return question;
 
-  const look = seed.look();
+  const look = lookNow;
   // The last chats of the folder are known a moment later: their rows are kept, where the chat will put them.
   const hasCard = seed.hadChats && checked?.opening === undefined && checked?.prompt === undefined;
   const size = look === undefined || checked?.opening !== undefined || checked?.prompt !== undefined ? undefined : starSize(seed.show, cols, rows, seed.fullscreen);
@@ -814,10 +816,12 @@ const KEYS_TAKEN_MS = 50;
 /** The app is not drawn later than this for that: about as long as its first picture takes. */
 const LONGEST_STAY_MS = 150;
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-async function starGoesOut(isAway: boolean): Promise<void> {
+async function starGoesOut(isAway: boolean, paintPending: (now?: boolean) => boolean): Promise<void> {
   const until = performance.now() + LONGEST_WAIT_FOR_STAR_MS;
-  while (!isAway && starOnScreen() === "comes" && performance.now() < until) await pause(5);
-  if (starOnScreen() !== "none") await pause(PICTURE_MS);
+  while (!isAway && starOnScreen() === "comes" && performance.now() < until) await pause(1);
+  if (starOnScreen() === "none") return;
+  paintPending(true); // else Ink holds the picture back, and the code that loads next waits for it
+  await inputTurn(); // the terminal gets it, and what was typed meanwhile is read
 }
 
 /**
@@ -1069,7 +1073,7 @@ import { keepBeforeChat, neverSaid, sayInChat } from "../before-chat.js";
 import { newLines, noMessageSentYet } from "./whats-new.js";
 import { cardFitsBelow, hasStartPage, rowsAboveStart, showFor, starSize, type StartLook, startLook, startMoves, type StartShow } from "./start-picture.js";
 import { starOnScreen } from "./components/StartStar.js"; import { tuiColourDepth } from "./theme.js";
-import { startFailed } from "../start-is-good.js";
+import { startFailed } from "../start-is-good.js"; import { widthVersion } from "../cell-width.js";
 
 /** The chat's own files cannot be loaded. After two such starts the launcher goes back, and a repaired version may be out. */
 function cannotLoad(error: unknown, look: () => void): never {
