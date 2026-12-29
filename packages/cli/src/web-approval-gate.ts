@@ -352,7 +352,7 @@ export function webReducedTrustApprovalRequirement(
 
 /**
  * The one line `omega web` prints when its server starts over a REDUCED directory: commands and network
- * tools ask, nobody can answer in the browser chat, so they are refused, and the command that trusts the directory.
+ * tools ask on the page, a program that uses the API is refused them, and the command that trusts the directory.
  * "" when trust withholds nothing.
  */
 export function webReducedTrustNotice(trustAllowsAutoApprovals: () => boolean, workspaceRoot: string): string {
