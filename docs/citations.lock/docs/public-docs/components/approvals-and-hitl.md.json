@@ -49,7 +49,7 @@
       "packages/core/src/runtime.ts:4976-4980": [{ "text": "const toolsWithSubgoal =", "sha": "3c4e17f82367" }],
       "packages/core/src/runtime.ts:7351-7365": [{ "text": "};", "sha": "9a35d4298d0c" }],
       "packages/core/src/runtime.ts:7754-7800": [{ "text": "const previousRepeatGuardResult = repeatGuardEnabled", "sha": "06c091980a25" }],
-      "packages/core/src/runtime.ts:7838-7859": [{ "text": "source: \"required_result_media\" | \"prior_media_not_persisted\"", "sha": "dfb54331993d" }],
+      "packages/core/src/runtime.ts:7838-7843": [{ "text": "source: \"required_result_media\" | \"prior_media_not_persisted\"", "sha": "dc9685bc365b" }],
       "packages/core/src/runtime.ts:7901-7903": [{ "text": "// Never restart a completed physical step. Only a safe media replay gets a companion", "sha": "47a797b7cab5" }],
       "packages/core/src/runtime.ts:8418-8425": [{ "text": "if (!approval.approved) {", "sha": "7dcb13078850" }],
       "packages/core/src/runtime.ts:8637-8669": [{ "text": "}", "sha": "897c72145081" }],

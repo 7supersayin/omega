@@ -1124,7 +1124,7 @@ The run checks dispatch limits before starting a subtask (`maxRounds` before sta
 
 <details><summary>Source</summary>
 
-The defaults (`packages/core/src/society-runtime.ts:490-539`, `:3022-3036`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6547-6548`).
+The defaults (`packages/core/src/society-runtime.ts:490-539`, `:3038-3052`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6487-6488`).
 
 </details>
 
@@ -1276,7 +1276,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The event hook and its error handling (`packages/core/src/society-runtime.ts:3217-3223`), streamed deltas (`packages/core/src/society-runtime.ts:4510-4526`), and the lifecycle calls (`packages/core/src/society-runtime.ts:4107-4146`, `:6358-6361`).
+The event hook and its error handling (`packages/core/src/society-runtime.ts:3217-3223`), streamed deltas (`packages/core/src/society-runtime.ts:4510-4526`), and the lifecycle calls (`packages/core/src/society-runtime.ts:4107-4146`, `:6379-6382`).
 
 </details>
 
@@ -1416,7 +1416,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The plane and its policy (`packages/core/src/society-runtime.ts:3961-3990`), recall and write per subtask (`packages/core/src/society-runtime.ts:4382-4392`, `:4623-4637`), and the failure rules and receipt (`packages/core/src/society-runtime.ts:7378-7391`, `:7416-7427`).
+The plane and its policy (`packages/core/src/society-runtime.ts:3961-3990`), recall and write per subtask (`packages/core/src/society-runtime.ts:4382-4392`, `:4639-4653`), and the failure rules and receipt (`packages/core/src/society-runtime.ts:7378-7391`, `:7438-7449`).
 
 </details>
 
@@ -1530,7 +1530,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The evolution after each wave (`packages/core/src/society-runtime.ts:5548-5741`) and its defaults (`packages/core/src/society-evolution.ts:154-176`, `:353-472`); the reassignment rule (`packages/core/src/society-optimization.ts:92-143`); survival selection and the reassignment of a culled member's subtasks (`packages/core/src/society-runtime.ts:5063-5306`, `:5260-5276`).
+The evolution after each wave (`packages/core/src/society-runtime.ts:5548-5741`) and its defaults (`packages/core/src/society-evolution.ts:154-176`, `:353-472`); the reassignment rule (`packages/core/src/society-optimization.ts:92-143`); survival selection and the reassignment of a culled member's subtasks (`packages/core/src/society-runtime.ts:5063-5306`, `:5281-5297`).
 
 </details>
 
@@ -1986,7 +1986,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The plane's setup (`packages/core/src/society-runtime.ts:3992-4021`), the adopted tools mounted on a member (`packages/core/src/society-runtime.ts:4351-4354`), the register, publish and adopt steps (`packages/core/src/society-runtime.ts:5759-5916`), the tests' time bound and the line cap (`packages/core/src/society-runtime.ts:551-554`, `:5653-5677`), the marker parser (`packages/core/src/society-capability-code.ts:252-283`), and the member's tools and instructions (`packages/core/src/society-capability-sharing.ts:36-79`).
+The plane's setup (`packages/core/src/society-runtime.ts:3992-4021`), the adopted tools mounted on a member (`packages/core/src/society-runtime.ts:4351-4354`), the register, publish and adopt steps (`packages/core/src/society-runtime.ts:5759-5916`), the tests' time bound and the line cap (`packages/core/src/society-runtime.ts:551-554`, `:5674-5698`), the marker parser (`packages/core/src/society-capability-code.ts:252-283`), and the member's tools and instructions (`packages/core/src/society-capability-sharing.ts:36-79`).
 
 </details>
 
@@ -2629,7 +2629,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The destructured defaults and how each field is passed on (`packages/core/src/delegate-society-tool.ts:494-535`, `:778-867`); the default roles (`packages/core/src/delegate-society-tool.ts:190-195`).
+The destructured defaults and how each field is passed on (`packages/core/src/delegate-society-tool.ts:494-535`, `:801-893`); the default roles (`packages/core/src/delegate-society-tool.ts:190-195`).
 
 </details>
 
@@ -3121,7 +3121,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-How these fields reach the tree (`packages/core/src/delegate-society-tool.ts:888-911`), the identity taken from the call id (`packages/core/src/delegate-society-tool.ts:2250-2263`), the replay events and counts (`packages/core/src/delegate-society-tool.ts:1172`, `:1120`), and the failure result (`packages/core/src/delegate-society-tool.ts:1216-1228`).
+How these fields reach the tree (`packages/core/src/delegate-society-tool.ts:888-911`), the identity taken from the call id (`packages/core/src/delegate-society-tool.ts:2250-2263`), the replay events and counts (`packages/core/src/delegate-society-tool.ts:1172`, `:1191`), and the failure result (`packages/core/src/delegate-society-tool.ts:1216-1228`).
 
 </details>
 

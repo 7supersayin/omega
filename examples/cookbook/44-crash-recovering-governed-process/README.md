@@ -103,7 +103,7 @@ The local provider runs commands as child processes in the workspace, with a scr
 
 <details><summary>Source</summary>
 
-`defineHarness`: `packages/core/src/harness-os/sdk/define-harness.ts:75-87`. The files under `rootDir`: `packages/core/src/harness-os/runtime/create-harness-os.ts:414-420`, `packages/core/src/harness-os/runtime/create-harness-os.ts:443`, `packages/core/src/harness-os/runtime/create-harness-os.ts:465`, `packages/core/src/harness-os/runtime/create-harness-os.ts:493`. Mutations persist: `packages/core/src/harness-os/runtime/durable-process-kernel.ts:188-212`. The local provider: `packages/core/src/harness-os/sandbox/local-provider.ts:1-8`, `packages/core/src/harness-os/sandbox/local-provider.ts:142`, `packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:47-66`. The sandbox kinds: `packages/core/src/harness-os/sdk/types.ts:139-148`.
+`defineHarness`: `packages/core/src/harness-os/sdk/define-harness.ts:75-87`. The files under `rootDir`: `packages/core/src/harness-os/runtime/create-harness-os.ts:414-420`, `packages/core/src/harness-os/runtime/create-harness-os.ts:443`, `packages/core/src/harness-os/runtime/create-harness-os.ts:465`, `packages/core/src/harness-os/runtime/create-harness-os.ts:493`. Mutations persist: `packages/core/src/harness-os/runtime/durable-process-kernel.ts:182-206`. The local provider: `packages/core/src/harness-os/sandbox/local-provider.ts:1-8`, `packages/core/src/harness-os/sandbox/local-provider.ts:142`, `packages/core/src/harness-os/sandbox/local-workspace-ownership.ts:47-66`. The sandbox kinds: `packages/core/src/harness-os/sdk/types.ts:139-148`.
 
 </details>
 

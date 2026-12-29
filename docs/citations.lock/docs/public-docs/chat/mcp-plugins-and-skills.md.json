@@ -38,7 +38,7 @@
       "packages/cli/src/chat/learned-skills-loader.ts:350-413": [{ "text": "function learnedSkillSet(", "sha": "fa05bea2976c" }],
       "packages/cli/src/chat/learned-skills-loader.ts:415-659": [{ "text": "/**", "sha": "23b6e0c35d06" }],
       "packages/cli/src/chat/mcp-add.ts:1-17": [{ "text": "/**", "sha": "6a9b352eb2fd" }],
-      "packages/cli/src/chat/mcp-bridge.ts:1490-1524": [{ "text": "/**", "sha": "c7c5370b0562" }],
+      "packages/cli/src/chat/mcp-bridge.ts:1521-1555": [{ "text": "/**", "sha": "c7c5370b0562" }],
       "packages/cli/src/chat/mcp-bridge.ts:693-697": [{ "text": "importMcpTools(client, {", "sha": "05505d628515" }],
       "packages/cli/src/chat/mcp-secrets.ts:1-14": [{ "text": "/**", "sha": "261d4043b51e" }],
       "packages/cli/src/chat/mcp-supervisor.ts:43-48": [{ "text": "export const DEFAULT_MCP_SUPERVISOR_POLICY: McpSupervisorPolicy = {", "sha": "b1fbd8167054" }],

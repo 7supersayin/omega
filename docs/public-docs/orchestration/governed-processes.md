@@ -137,7 +137,7 @@ Call the methods on the handle. The bare `defineAgentProcess`, `defineSociety`, 
 
 <details><summary>Source</summary>
 
-`defineHarness` validates the configuration and builds the handle in `packages/core/src/harness-os/sdk/define-harness.ts:75-262`; `stop()` seals it and, with a `rootDir`, waits for running work and then releases the root (`packages/core/src/harness-os/sdk/define-harness.ts:230-252`). The runtime's on-disk paths are set in `packages/core/src/harness-os/runtime/create-harness-os.ts:418`, `:395`, `:417`, `:442`, `:631` and `:236-245`. The copy of the process table, and a start from it: `packages/core/src/harness-os/runtime/durable-process-kernel.ts:223-335`.
+`defineHarness` validates the configuration and builds the handle in `packages/core/src/harness-os/sdk/define-harness.ts:75-262`; `stop()` seals it and, with a `rootDir`, waits for running work and then releases the root (`packages/core/src/harness-os/sdk/define-harness.ts:230-252`). The runtime's on-disk paths are set in `packages/core/src/harness-os/runtime/create-harness-os.ts:418`, `:395`, `:417`, `:442`, `:631` and `:236-245`. The copy of the process table, and a start from it: `packages/core/src/harness-os/runtime/durable-process-kernel.ts:217-329`.
 
 </details>
 
@@ -540,7 +540,7 @@ The rerun is a new process with a fresh budget; the dead process's spend stays o
 
 <details><summary>Source</summary>
 
-`heartbeat` and `markStale` are on the process kernel (`packages/core/src/harness-os/process/kernel.ts:265`, `:358-392`). The workspace is destroyed in a `finally` block that a killed host does not reach (`packages/core/src/harness-os/sdk/define-agent-process.ts:399-404`).
+`heartbeat` and `markStale` are on the process kernel (`packages/core/src/harness-os/process/kernel.ts:265`, `:368-403`). The workspace is destroyed in a `finally` block that a killed host does not reach (`packages/core/src/harness-os/sdk/define-agent-process.ts:399-404`).
 
 </details>
 

@@ -353,7 +353,7 @@ Every field, with its default and a tested example, is in [SocietyRuntimeOptions
 
 <details><summary>Source</summary>
 
-`runSociety` (`packages/core/src/society-runtime.ts:3002`), the blocked formation (`packages/core/src/society-runtime.ts:3321-3325`), and its options with their defaults (`packages/core/src/society-runtime.ts:1653-2122`, `:1986-2001`). The peer review rounds (`packages/core/src/society-peer-review.ts:62-119`), `ask_member` (`packages/core/src/society-member-ask.ts:159-259`) and the debate (`packages/core/src/society-runtime.ts:4536-4557`). Termination defaults (`packages/core/src/society-runtime.ts:490-539`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6487-6488`). `createMockDecompositionProvider` (`packages/core/src/society-runtime.ts:2644`).
+`runSociety` (`packages/core/src/society-runtime.ts:3002`), the blocked formation (`packages/core/src/society-runtime.ts:3321-3325`), and its options with their defaults (`packages/core/src/society-runtime.ts:1653-2122`, `:1995-2010`). The peer review rounds (`packages/core/src/society-peer-review.ts:62-119`), `ask_member` (`packages/core/src/society-member-ask.ts:159-259`) and the debate (`packages/core/src/society-runtime.ts:4536-4557`). Termination defaults (`packages/core/src/society-runtime.ts:490-539`), and the per-subtask deadline capped by the remaining wall clock (`packages/core/src/society-runtime.ts:6487-6488`). `createMockDecompositionProvider` (`packages/core/src/society-runtime.ts:2644`).
 
 </details>
 
@@ -411,7 +411,7 @@ The tool's defaults differ: `assignmentPolicy` is `"contract-net"`, `minimumMemb
 
 <details><summary>Source</summary>
 
-`createDelegateSocietyTool` and its bounds (`packages/core/src/delegate-society-tool.ts:494-570`, `:1119-1143`); fan-out admission (`packages/core/src/delegate-society-tool.ts:1510-1551`, `:1420-1444`). The verification notice (`packages/core/src/society-answer-qualification.ts:468`).
+`createDelegateSocietyTool` and its bounds (`packages/core/src/delegate-society-tool.ts:494-570`, `:1190-1214`); fan-out admission (`packages/core/src/delegate-society-tool.ts:1510-1551`, `:1520-1544`). The verification notice (`packages/core/src/society-answer-qualification.ts:468`).
 
 </details>
 

@@ -144,7 +144,7 @@ after restart: 1 listed, "Runbook for the payments outage"
 
 <details><summary>Source</summary>
 
-The options (`packages/core/src/harness-os/deliverables/store.ts:68-93`); the engine lookup and `unknown_kind` (`:157-167`); the media ports handed to `generate` (`:269-273`); re-hashing on read (`:565-618`); the default index (`:153`). The artifact store's integrity error (`packages/core/src/harness-os/artifact/errors.ts:8-15`).
+The options (`packages/core/src/harness-os/deliverables/store.ts:68-93`); the engine lookup and `unknown_kind` (`:161-171`); the media ports handed to `generate` (`:273-277`); re-hashing on read (`:569-622`); the default index (`:157`). The artifact store's integrity error (`packages/core/src/harness-os/artifact/errors.ts:8-15`).
 
 </details>
 
@@ -257,7 +257,7 @@ made: doc
 
 <details><summary>Source</summary>
 
-The request (`packages/core/src/harness-os/deliverables/store.ts:95-116`); `create` (`:251-288`); the spec stored before `render` runs (`:205-212`), and `get` and `has` (`:290-297`, `:431-436`); the title rules (`:844-851`); the parent checks (`:177-203`, `:226-230`).
+The request (`packages/core/src/harness-os/deliverables/store.ts:95-116`); `create` (`:255-292`); the spec stored before `render` runs (`:209-216`), and `get` and `has` (`:294-301`, `:435-440`); the title rules (`:848-855`); the parent checks (`:181-207`, `:230-234`).
 
 </details>
 
@@ -310,7 +310,7 @@ A value out of range is `invalid_request`. Two versions from different chains ar
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/deliverables/store.ts:118-129`, `:330-429`, and the bounds at `:57-62`.
+`packages/core/src/harness-os/deliverables/store.ts:118-129`, `:334-433`, and the bounds at `:57-62`.
 
 </details>
 

@@ -185,7 +185,7 @@ On a member that a harness runs through `defineAgentProcess`, each step also rea
 
 <details><summary>Source</summary>
 
-Tree reads and cascades: `packages/core/src/harness-os/process/tree.ts:75-79`, `packages/core/src/harness-os/process/tree.ts:120-164`, `packages/core/src/harness-os/process/tree.ts:317-337`; cycles: `packages/core/src/harness-os/process/tree.ts:241-247`. Write-through snapshots: `packages/core/src/harness-os/runtime/durable-process-kernel.ts:30-46`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:127-186`. The SQLite store: `packages/core/src/harness-os/runtime/durable-process-kernel.ts:351-356`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:380-413`. Restore rejects a missing or unknown snapshot version: `packages/core/src/harness-os/process/kernel.ts:91-117`.
+Tree reads and cascades: `packages/core/src/harness-os/process/tree.ts:75-79`, `packages/core/src/harness-os/process/tree.ts:120-164`, `packages/core/src/harness-os/process/tree.ts:317-337`; cycles: `packages/core/src/harness-os/process/tree.ts:241-247`. Write-through snapshots: `packages/core/src/harness-os/runtime/durable-process-kernel.ts:30-46`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:121-180`. The SQLite store: `packages/core/src/harness-os/runtime/durable-process-kernel.ts:345-350`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:374-407`. Restore rejects a missing or unknown snapshot version: `packages/core/src/harness-os/process/kernel.ts:91-117`.
 
 </details>
 
