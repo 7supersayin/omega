@@ -9,7 +9,7 @@
 // Each path ends with a Ready block whose health line answers 200. Steps that need a terminal (`omega chat`, `omega dev`)
 // or Docker (`omega deploy --local-docker`, `pnpm start`) are not run; `--sandbox none` keeps Docker out of the steps, and
 // `--port 0` is added to each serve so parallel runs do not share a port. No model call: the projects use the echo model.
-import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -43,11 +43,22 @@ function env(): NodeJS.ProcessEnv {
   };
 }
 
-function run(command: string, args: readonly string[], cwd: string, timeout = 300_000): SpawnSyncReturns<string> {
-  return spawnSync(command, [...args], { cwd, env: env(), encoding: "utf8", timeout });
+interface Ran { readonly status: number | null; readonly stdout: string; readonly stderr: string }
+
+/**
+ * Runs `command` to its end while this process stays free. Packing and installing take over a minute on a busy machine, and
+ * a worker that is blocked for 60 s fails the whole run: vitest gives up on its call ("Timeout calling onTaskUpdate").
+ */
+function run(command: string, args: readonly string[], cwd: string, timeout = 300_000, more: NodeJS.ProcessEnv = {}): Promise<Ran> {
+  return new Promise((resolve) => {
+    execFile(command, [...args], { cwd, env: { ...env(), ...more }, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const status = error === null ? 0 : typeof error.code === "number" ? error.code : null;
+      resolve({ status, stdout, stderr: status === null ? `${stderr}\n${error?.message}` : stderr });
+    });
+  });
 }
 
-function ok(result: SpawnSyncReturns<string>, what: string): string {
+function ok(result: Ran, what: string): string {
   expect(result.status, `${what}\n${result.stdout}\n${result.stderr}`).toBe(0);
   return result.stdout;
 }
@@ -92,16 +103,16 @@ async function serveUntilReady(command: string, cwd: string): Promise<Served> {
   }
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   work = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-serve-after-init-")));
   prefix = path.join(work, "prefix");
   home = path.join(work, "home");
   mkdirSync(home, { recursive: true });
   const out = path.join(work, "pack");
-  ok(run(process.execPath, [path.join(CHECKOUT, "scripts", "pack-cli.mjs"), "--no-build", "--out", out], CHECKOUT, 600_000), "pnpm pack:cli --no-build");
+  ok(await run(process.execPath, [path.join(CHECKOUT, "scripts", "pack-cli.mjs"), "--no-build", "--out", out], CHECKOUT, 600_000), "pnpm pack:cli --no-build");
   const tarball = readdirSync(out).find((name) => name.endsWith(".tgz"));
   expect(tarball, "pack:cli wrote a tarball").toBeDefined();
-  ok(run("npm", ["install", "-g", "--offline", "--no-audit", "--no-fund", "--prefix", prefix, path.join(out, tarball!)], work, 300_000), "npm install -g the packed CLI");
+  ok(await run("npm", ["install", "-g", "--offline", "--no-audit", "--no-fund", "--prefix", prefix, path.join(out, tarball!)], work, 300_000), "npm install -g the packed CLI");
   expect(existsSync(path.join(prefix, "bin", "omega"))).toBe(true);
 }, 900_000);
 
@@ -111,14 +122,14 @@ describe("omega serve after omega init's printed steps, on the packed and instal
   it("(i) installed omega init, its printed steps, then its printed omega serve: Ready block, and /health answers 200", { timeout: 600_000 }, async () => {
     const start = path.join(work, "i");
     mkdirSync(start, { recursive: true });
-    const init = ok(run(path.join(prefix, "bin", "omega"), ["init", "demo", "--sandbox", "none"], start), "installed omega init demo");
+    const init = ok(await run(path.join(prefix, "bin", "omega"), ["init", "demo", "--sandbox", "none"], start), "installed omega init demo");
     let cwd = start;
     let served: Served | undefined;
     for (const step of nextSteps(init)) {
       if (step.startsWith("cd ")) { cwd = unquote(step.slice(3)); continue; }
       if (step === "omega chat" || step.startsWith("omega deploy") || step.startsWith("docker ")) continue;
       if (step.startsWith("omega serve")) { served = await serveUntilReady(`${step} --port 0`, cwd); break; }
-      ok(run("bash", ["-c", step], cwd), step);
+      ok(await run("bash", ["-c", step], cwd), step);
     }
     expect(served, `init printed no omega serve step:\n${init}`).toBeDefined();
     expect(served!.ready[0], served!.output).toMatch(/^Ready: omega serve answers on http:\/\/127\.0\.0\.1:\d+$/u);
@@ -129,7 +140,7 @@ describe("omega serve after omega init's printed steps, on the packed and instal
   it("(ii) checkout omega init and its printed pnpm install: the installed serve refuses with SERVE_PROJECT_CORE_MISMATCH, and its next command serves the project", { timeout: 600_000 }, async () => {
     const start = path.join(work, "ii");
     mkdirSync(start, { recursive: true });
-    const init = ok(run(process.execPath, [CHECKOUT_CLI, "init", "demo", "--sandbox", "none"], start), "checkout omega init demo");
+    const init = ok(await run(process.execPath, [CHECKOUT_CLI, "init", "demo", "--sandbox", "none"], start), "checkout omega init demo");
     // init says which omega serves a project that links this checkout.
     expect(init).toContain("only that checkout's omega serves it");
     let cwd = start;
@@ -139,10 +150,10 @@ describe("omega serve after omega init's printed steps, on the packed and instal
       if (step.startsWith("cd ")) { cwd = unquote(step.slice(3)); continue; }
       if (step !== "pnpm install") continue;
       const [command, ...prefixArgs] = pnpmCommand();
-      ok(spawnSync(command!, [...prefixArgs, "install", "--offline", "--store-dir", checkoutStore()], { cwd, env: { ...env(), CI: "1" }, encoding: "utf8", timeout: 300_000 }), "pnpm install");
+      ok(await run(command!, [...prefixArgs, "install", "--offline", "--store-dir", checkoutStore()], cwd, 300_000, { CI: "1" }), "pnpm install");
     }
     expect(existsSync(path.join(cwd, "node_modules", "@omega", "core", "package.json"))).toBe(true);
-    const refused = run("bash", ["-c", "omega serve --token-file .omega/serve/token --create-token-file --port 0"], cwd, 120_000);
+    const refused = await run("bash", ["-c", "omega serve --token-file .omega/serve/token --create-token-file --port 0"], cwd, 120_000);
     expect(refused.status, `${refused.stdout}\n${refused.stderr}`).toBe(1);
     expect(refused.stderr).toContain("omega serve refused this project: SERVE_PROJECT_CORE_MISMATCH (setup)");
     const cause = /^ {2}cause {2}(.+)$/mu.exec(refused.stderr)?.[1];
