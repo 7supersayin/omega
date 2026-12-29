@@ -110,6 +110,8 @@ export function fileTuiInputHistoryStore(
         byteCount = 0;
         return [];
       }
+      // A link leads to a file that is not the history's own: it is neither read nor changed.
+      if (isNoPlainFile(filePath)) return [];
       maskLinesInPlace(filePath);
       // Of a file that is longer than it may be only its end counts, and the next line that is typed shortens it.
       const end = endOfFile(filePath, maxFileBytes);
@@ -149,6 +151,7 @@ export function fileTuiInputHistoryStore(
         return;
       }
       try {
+        if (isNoPlainFile(filePath)) return;
         ensurePrivateOmegaDir(path.dirname(filePath));
         const masked = typedJsonLine({ at: new Date().toISOString(), text: line });
         if (masked === undefined) return;
@@ -255,5 +258,5 @@ export async function readHistoryAhead(filePath: string, turn: () => Promise<voi
     // no history yet
   }
 }
-import { endOfFile, plainFileText } from "../../connect/bounded-file.js";
+import { endOfFile, isNoPlainFile, plainFileText } from "../../connect/bounded-file.js";
 import { lookForKeysAhead, withLookedAt, type WithoutKeys } from "../typed-keys.js";

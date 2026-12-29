@@ -43,15 +43,18 @@ export async function plainFileText(file: string, most: number): Promise<string 
   }
 }
 
-/** The last `most` bytes of a plain file, from the beginning of a line on, and how long all of it is. A link may lead to it. */
+/** The last `most` bytes of a plain file, from the beginning of a line on, and how long all of it is. Undefined for a link and anything else. */
 export function endOfFile(
   file: string,
   most: number,
 ): { readonly text: string; readonly size: number } | undefined {
-  const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  const seen = lstatSync(file);
+  if (!seen.isFile()) return undefined;
+  const fd = openSync(file, AS_IT_IS);
   try {
-    const { size, ...found } = statsOf(fd);
-    if (!found.isFile) return undefined;
+    const found = fstatSync(fd);
+    const { size } = found;
+    if (!found.isFile() || !isSame(seen, found)) return undefined;
     if (size <= most) return { text: read(fd, 0, size).toString("utf8"), size };
     const bytes = read(fd, size - most, most);
     return { text: bytes.toString("utf8", bytes.indexOf(0x0a) + 1), size };
@@ -60,10 +63,11 @@ export function endOfFile(
   }
 }
 
-const statsOf = (fd: number): { readonly size: number; readonly isFile: boolean } => {
-  const found = fstatSync(fd);
-  return { size: found.size, isFile: found.isFile() };
-};
+/** Whether something else than a plain file stands at this place, a link to one included. False where nothing does. */
+export function isNoPlainFile(file: string): boolean {
+  const seen = lstatSync(file, { throwIfNoEntry: false });
+  return seen !== undefined && !seen.isFile();
+}
 
 function read(fd: number, from: number, most: number): Buffer {
   const bytes = Buffer.alloc(most);

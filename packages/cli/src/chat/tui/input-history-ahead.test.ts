@@ -74,6 +74,17 @@ it("reads nothing of a link, of a file that is too long and of what is no file",
   expect(turns).not.toHaveBeenCalled();
 });
 
+it("neither reads nor changes the file that a link in the place of the history leads to", () => {
+  const other = path.join(dir, "other");
+  const text = line("of another file") + line(`use ${KEY} now`);
+  writeFileSync(other, text);
+  symlinkSync(other, file);
+  const store = fileTuiInputHistoryStore(file);
+  expect(store.load()).toEqual([]);
+  store.append("a new line");
+  expect(readFileSync(other, "utf8")).toBe(text);
+});
+
 it("takes the newest lines of a file that is too long, never all of it, and the next line shortens it", () => {
   const most = 4 * 1024;
   const texts = Array.from({ length: 400 }, (_, at) => `line ${at} ${"x".repeat(40)}`);
