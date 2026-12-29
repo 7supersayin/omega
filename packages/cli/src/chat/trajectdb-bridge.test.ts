@@ -791,6 +791,73 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
     expect(local.servers?.()).toEqual(["http://first.test"]);
   });
 
+  describe("a turn that waits for its server", () => {
+    /** A chat that could not send one turn, and the bridges that open the same store later. */
+    const waiting = async (userId?: string) => {
+      const home = makeTempDir("omega-tdb-waits-home-");
+      const ws = makeTempDir("omega-tdb-waits-ws-");
+      const storePath = path.join(home, "trajectories.jsonl");
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") };
+      const got: string[] = [];
+      const state = { up: false, refuses: false };
+      const transport: TrajectDbRemoteTransport = {
+        health: async () => state.up,
+        ingest: async (url, record) => { if (!state.up || state.refuses) throw new Error("not taken"); got.push(`${url} ${record.id}`); },
+        searchHybrid: async () => []
+      };
+      const open = (more: { readonly userId?: string; readonly workspaceRoot?: string; readonly url?: string } = {}) =>
+        createTrajectDbBridge({ workspaceRoot: ws, env, storePath, url: "http://waits.test", autoDetect: false, transport, ...(userId === undefined ? {} : { userId }), ...more });
+      const record = await open().recordTurn(turn(ws, "waits for the server"));
+      state.up = true;
+      return { ws, storePath, got, state, open, record, queue: () => readFileSync(`${storePath}.pending.jsonl`, "utf8") };
+    };
+
+    it("is not sent by the chat of another user, and stays for its own", async () => {
+      const { got, open, record, queue } = await waiting("ann");
+      expect((await open({ userId: "bob" }).probeAndConnect()).connected).toBe(true);
+      expect(got).toEqual([]);
+      expect(queue()).not.toContain("done");
+      await open().probeAndConnect();
+      expect(got).toEqual([`http://waits.test ${record.id}`]);
+    });
+
+    it("is not sent by a chat in another folder, and stays for its own", async () => {
+      const { got, open, record, queue } = await waiting();
+      expect((await open({ workspaceRoot: makeTempDir("omega-tdb-waits-other-ws-") }).probeAndConnect()).connected).toBe(true);
+      expect(got).toEqual([]);
+      expect(queue()).not.toContain("done");
+      await open().probeAndConnect();
+      expect(got).toEqual([`http://waits.test ${record.id}`]);
+    });
+
+    it("stays when newer turns have moved it out of the part of the file that is read", async () => {
+      const { ws, storePath, got, open, record, queue } = await waiting();
+      const before = readFileSync(storePath, "utf8");
+      const newer = `${JSON.stringify({ ...JSON.parse(before.trim().split("\n").at(-1)!), id: "newer", workspace: ws, summary: "x".repeat(60_000) })}\n`;
+      writeFileSync(storePath, before + newer.repeat(150));
+      expect((await open().probeAndConnect()).connected).toBe(true);
+      expect(got).toEqual([]);
+      expect(queue()).not.toContain("done");
+      writeFileSync(storePath, before);
+      await open().probeAndConnect();
+      expect(got).toEqual([`http://waits.test ${record.id}`]);
+    });
+
+    it("goes to its own server alone after that one refused it, and once when two looks run at the same time", async () => {
+      const { got, state, open, record } = await waiting();
+      const bridge = open();
+      state.refuses = true;
+      expect((await bridge.probeAndConnect()).connected).toBe(true);
+      state.refuses = false;
+      expect((await bridge.probeAndConnect("http://elsewhere.test")).connected).toBe(true);
+      expect(got).toEqual([]);
+      await Promise.all([bridge.probeAndConnect("http://waits.test"), bridge.probeAndConnect("http://waits.test")]);
+      expect(got).toEqual([`http://waits.test ${record.id}`]);
+      await bridge.probeAndConnect("http://waits.test");
+      expect(got).toHaveLength(1);
+    });
+  });
+
   it("does not show a dropped-records line when nothing was dropped", async () => {
     const home = makeTempDir("omega-tdb-nodrop-home-");
     const ws = makeTempDir("omega-tdb-nodrop-ws-");
