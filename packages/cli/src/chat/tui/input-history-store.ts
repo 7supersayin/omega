@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { ensurePrivateOmegaDir } from "../config.js";
 import path from "node:path";
 import { connectHomeDir } from "../../connect/store.js";
@@ -111,20 +111,23 @@ export function fileTuiInputHistoryStore(
         return [];
       }
       maskLinesInPlace(filePath);
-      const lines = readFileSync(filePath, "utf8").split("\n");
+      // Of a file that is longer than it may be only its end counts, and the next line that is typed shortens it.
+      const end = endOfFile(filePath, maxFileBytes);
+      if (end === undefined) return [];
+      const lines = end.text.split("\n");
       const changed = linesToChange(lines);
       if (changed.size > 0) changeLinesInPlace(filePath, (line) => changed.get(line));
       // A file that can not be written is read all the same, and the next start tries again.
       const raw = lines.map((line) => changed.get(line) ?? line).join("\n");
       lineCount = raw.split("\n").filter((l) => l.trim().length > 0).length;
-      byteCount = Buffer.byteLength(raw, "utf8");
+      byteCount = Math.max(end.size, Buffer.byteLength(raw, "utf8"));
       return parseInputHistoryJsonl(raw, cap, maxEntryBytes);
     } catch {
       return [];
     }
   };
   const prime = (): readonly string[] => {
-    const entries = readEntries(); forgetAhead();
+    const entries = withLookedAt(takeAhead(filePath), readEntries);
     last = entries[entries.length - 1];
     primed = true;
     return entries;
@@ -230,19 +233,27 @@ function newestFirst(raw: string, isTwice: boolean, cap: number, maxEntryBytes: 
   return isTwice ? [...new Set(newest)].slice(0, cap) : newest;
 }
 
-let forgetAhead: () => void = () => {};
+/** What the last look ahead found, for the one store that reads this file next. */
+let ahead: { readonly file: string; readonly found: WithoutKeys } | undefined;
+function takeAhead(file: string): WithoutKeys | undefined {
+  const last = ahead;
+  ahead = undefined;
+  return last?.file === file ? last.found : undefined;
+}
 /**
  * Looks for keys in the old lines while the rest of the chat loads. The first drawing of the chat reads all of them, and a thousand lines held it,
- * and every key that was typed meanwhile, for a tenth of a second. Never fails: then the first drawing does all of it.
+ * and every key that was typed meanwhile, for a tenth of a second. Never fails: then the first drawing does all of it, as with a file that is
+ * longer than it may be, or is no plain file: nothing of such a one is read here.
  */
 export async function readHistoryAhead(filePath: string, turn: () => Promise<void>): Promise<void> {
   try {
-    const raw = await readFile(filePath, "utf8");
-    if (Buffer.byteLength(raw, "utf8") > INPUT_HISTORY_MAX_FILE_BYTES) return;
-    forgetAhead = await lookForKeysAhead(new Set([...raw.split("\n"), ...parseInputHistoryJsonl(raw, Number.POSITIVE_INFINITY)]), turn);
+    const raw = await plainFileText(filePath, INPUT_HISTORY_MAX_FILE_BYTES);
+    if (raw === undefined) return;
+    const found = await lookForKeysAhead(new Set([...raw.split("\n"), ...parseInputHistoryJsonl(raw, Number.POSITIVE_INFINITY)]), turn);
+    ahead = { file: filePath, found };
   } catch {
     // no history yet
   }
 }
-import { readFile } from "node:fs/promises";
-import { lookForKeysAhead } from "../typed-keys.js";
+import { endOfFile, plainFileText } from "../../connect/bounded-file.js";
+import { lookForKeysAhead, withLookedAt, type WithoutKeys } from "../typed-keys.js";

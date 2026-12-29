@@ -7,21 +7,35 @@ import { serverPasswordPlaces, withoutServerPasswords } from "./address-password
 import { carriesKey } from "./key-in-address.js";
 
 /** Texts in which no key stands by its form, which hangs on the text alone. What was pasted or named since is asked every time. */
-const noKeyByForm = new Set<string>();
+export type WithoutKeys = ReadonlySet<string>;
+/** Only while {@link withLookedAt} runs. */
+let lookedAt: WithoutKeys | undefined;
+
+/** So many texts are kept of one look, and so many characters: what is left is looked at when somebody asks. */
+export const MOST_TEXTS_AHEAD = 10_000;
+export const MOST_CHARS_AHEAD = 8 * 1024 * 1024;
 
 /**
  * Looks at `texts` before somebody asks {@link holdsKey} about all of them at once: a few ms at a time, with `turn` between, so that keys are read
- * meanwhile. What it returns forgets them again.
+ * meanwhile. What it found is the caller's alone: nothing of it stays here, also when `turn` fails.
  */
-export async function lookForKeysAhead(texts: Iterable<string>, turn: () => Promise<void>): Promise<() => void> {
-  let since = performance.now();
+export async function lookForKeysAhead(texts: Iterable<string>, turn: () => Promise<void>): Promise<WithoutKeys> {
+  const found = new Set<string>(); let chars = 0, since = performance.now();
   for (const text of texts) {
-    if (redactSecretValuesInText(text) === text) noKeyByForm.add(text);
+    if (found.size >= MOST_TEXTS_AHEAD || (chars += text.length) > MOST_CHARS_AHEAD) break;
+    if (redactSecretValuesInText(text) === text) found.add(text);
     if (performance.now() - since < 4) continue;
     await turn();
     since = performance.now();
   }
-  return () => noKeyByForm.clear();
+  return found;
+}
+
+/** `work`, which does not look again at what was looked at before it. It forgets that in any case. */
+export function withLookedAt<Result>(found: WithoutKeys | undefined, work: () => Result): Result {
+  const before = lookedAt;
+  lookedAt = found;
+  try { return work(); } finally { lookedAt = before; }
 }
 
 /**
@@ -30,7 +44,7 @@ export async function lookForKeysAhead(texts: Iterable<string>, turn: () => Prom
  * number, an id or a file name is no key here. A long value is one where its name says so (`aws_secret_access_key=…`).
  */
 export const holdsKey = (text: string): boolean =>
-  (!noKeyByForm.has(text) && redactSecretValuesInText(text) !== text) ||
+  (lookedAt?.has(text) !== true && redactSecretValuesInText(text) !== text) ||
   namedPlaces(text).length > 0 ||
   pastedPlaces(text).places.length > 0;
 
