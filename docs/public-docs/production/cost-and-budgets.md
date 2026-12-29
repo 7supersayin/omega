@@ -267,7 +267,7 @@ export async function main() {
 listed:     answered; caps 1180, 1180; cost $0.000900
 not listed: refused before call 1: usd, limit 0.05, projected 0
 no table:   answered; caps 7274, 7274; cost $0.000020
-built-in:   147 models (including openai:gpt-6-luna, vertex:gemini-3.5-flash)
+built-in:   151 models (including openai:gpt-6-luna, vertex:gemini-3.5-flash)
 regional:   {"inputPerMillionUsd":1.65,"outputPerMillionUsd":9.9,"cacheReadPerMillionUsd":0.165}
 ```
 
