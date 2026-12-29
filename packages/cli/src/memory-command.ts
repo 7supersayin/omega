@@ -25,7 +25,7 @@ import {
 import { operationalLessonStats, renderExpiredPurge, renderLessonStats } from "./memory-lessons-report.js";
 import { memoryPortableCommand } from "./memory-portable-command.js";
 import { ensureMemoryStoreMigrated, needsPlaintextMemoryMigration } from "./user-data-migration.js";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   MemoryRestCycleRunner, PinnedStoreFile, writeFileAtomically,
@@ -3074,6 +3074,7 @@ function output(io: MemoryCommandIo, args: string[], json: unknown, humanLines: 
 }
 
 async function writeJsonFile(outputPath: string, value: unknown): Promise<void> {
+  await mkdir(path.dirname(path.resolve(outputPath)), { recursive: true }); // a folder for receipts is often new
   const file = new PinnedStoreFile(outputPath);
   await writeFileAtomically(file.path, `${JSON.stringify(value, null, 2)}\n`, file.directory.writeOptions());
 }
