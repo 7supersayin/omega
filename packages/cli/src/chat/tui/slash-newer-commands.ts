@@ -27,7 +27,7 @@ export const SLASH_NAMES_AFTER_1_9_0: ReadonlySet<string> = new Set([
   "/secret",
   "/state",
   "/steps",
-  "/team",
+  "/swarm", "/swarms", "/team",
 ]);
 
 /**

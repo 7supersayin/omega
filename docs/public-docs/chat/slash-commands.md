@@ -390,6 +390,7 @@ The full-screen terminal (`omega chat` in a terminal, or `omega chat --tui`) han
 | `/society-mode` | `/societymode`, `/society_mode` | have a team of agents work on each reply — on, off, or auto | alias |
 | `/talk` | `/address` | talk to one agent on the team — `/talk researcher` | TUI only |
 | `/team` |  | see your helpers: who does what, and what they say | TUI only |
+| `/swarm` | `/swarms` | speak to the swarms that work, add agents or start another one | TUI only |
 | `/processes` | `/ps` | show and manage running work (also `/ps`) | TUI only |
 | `/memory` | `/memories` | project memory — facts, conventions, session notes — `/memory search <q>` | same name |
 | `/recall` |  | list project memory, or `/recall <query>` to search | alias |

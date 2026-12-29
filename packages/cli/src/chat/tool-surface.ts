@@ -128,7 +128,7 @@ export const CHAT_LANE_WITHHELD_TOOL_NAMES: readonly string[] = Object.freeze([
   "run_task_tree_society",
   "request_background_merge",
   "schedule_task",
-  "delegate_to_society",
+  "delegate_to_society", "steer_swarm", "add_swarm_agents",
   "forge_tool",
   "improve_tool",
 ]);
