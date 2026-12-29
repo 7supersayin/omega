@@ -140,10 +140,6 @@ function percent(value: unknown): number | undefined {
   const n = finite(value);
   return n === undefined ? undefined : Math.max(0, Math.min(100, n));
 }
-function nonNegative(value: unknown): number | undefined {
-  const n = finite(value);
-  return n === undefined ? undefined : Math.max(0, n);
-}
 function bearerHeaders(
   token: string | undefined,
   extra: Record<string, string> = {},
