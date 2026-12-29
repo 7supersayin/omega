@@ -1041,7 +1041,7 @@ function maskWholeValues(text: string, find: SecretFinder | undefined): string {
   return redactSecretListsInText(maskSpans(text, secretSpans(text, find)));
 }
 
-const EDGE_QUOTES = /^(?:\\*["'])+|(?:\\*["'])+$/g;
+const EDGE_QUOTES = /^(?:\\*["'])+|(?<![\\"'])(?:\\*["'])+$/g;
 /** Whether a value that a rule found stands for a secret and is not one, with the quotes around it or without them. */
 function isNoSecret(value: string): boolean {
   const bare = regExpReplace(value, EDGE_QUOTES, "");
