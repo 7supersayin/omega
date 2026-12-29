@@ -958,6 +958,7 @@ import { hadBegun, isHeldOpen } from "./held-open-words.js";
 /** Google's answer (HTTP 400) in a country that it does not serve: no model and no other key of Google helps there. */
 export const isCountryRefusal = (message: string): boolean => /\buser location is not supported\b/iu.test(withoutQuotedText(message));
 import { proxyWayOutOf, type ProxyWayOut } from "../connect/proxy-discover.js";
+import { wordToCopy } from "../copy-line.js";
 
 /**
  * {@link decoratedTurnError}, whose second line names the person's proxy when a saved sign-in is refused or used up and there is one: signing in
@@ -987,5 +988,5 @@ export function proxyNextStep(message: string): string | undefined {
 function proxyStep({ host, tool, address, connected }: ProxyWayOut): string {
   if (connected !== undefined) return `type /model ${connected} to go through your proxy at ${host}`;
   const owner = tool === "codex" ? "Codex" : "Claude Code";
-  return `${owner} here uses a proxy at ${host}. Connect it with \`omega login ${address ?? "<its address>"}\`, then pick a model of it with /model`;
+  return `${owner} here uses a proxy at ${host}. Connect it with \`omega login ${wordToCopy(address ?? "", "ADDRESS")}\`, then pick a model of it with /model`;
 }

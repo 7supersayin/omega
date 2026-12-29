@@ -403,7 +403,7 @@ export async function connectToolProxy(
   const why = keyNotRead(tool, proxy);
   if (why !== undefined) {
     const canAsk = io.prompt !== undefined || (io.isTty ?? process.stdin.isTTY === true);
-    warn(canAsk ? why : `${why} Pipe it in: <command that prints the key> | omega login ${shownAddress(proxy.baseUrl)} --key-stdin`);
+    warn(canAsk ? why : `${why} Pipe the key into: omega login ${wordToCopy(shownAddress(proxy.baseUrl), "ADDRESS")} --key-stdin`);
     if (!canAsk) return 1;
   }
   return await connectAddress(proxy.baseUrl, args, io);
