@@ -439,6 +439,7 @@ jobs:
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: omega-oss
+          threads: 0 # use all runner cores; this only changes scheduling, not the query suite
           upload: never # the codeql job uploads every part's results as one analysis
           post-processed-sarif-path: ${{ runner.temp }}/codeql-sarif
           upload-database: ${{ matrix.part == 'python' || matrix.part == 'javascript-rest' }}
