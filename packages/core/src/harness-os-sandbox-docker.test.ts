@@ -2021,7 +2021,8 @@ describe.skipIf(!HAS_TEST_DELETION_CAPABILITY)("ContainerSandboxProvider host-si
   });
 
   it("buildServiceRunArgs publishes ports LOOPBACK-ONLY, detached, without --rm", () => {
-    const argv = buildServiceRunArgs(SAMPLE_POLICY, {
+    const network = "e".repeat(64);
+    const params = {
       containerName: "omega-svc-x-web",
       workspaceId: "csbx-x",
       providerId: "provider-x",
@@ -2034,14 +2035,17 @@ describe.skipIf(!HAS_TEST_DELETION_CAPABILITY)("ContainerSandboxProvider host-si
       envArgs: ["--env", "FOO=bar"],
       command: "sh",
       commandArgs: ["-c", "serve"]
-    });
+    };
+    const argv = buildServiceRunArgs(SAMPLE_POLICY, { ...params, serviceNetwork: network });
     const line = argv.join(" ");
     expect(argv[0]).toBe("run");
     // Persistent + detached: a service outlives the call and the manager owns removal (NO --rm).
     expect(line).toContain("run -d");
     expect(argv).not.toContain("--rm");
-    // Publishing requires a network; bridge + a 127.0.0.1 publish keeps the binding loopback-only.
-    expect(line).toContain("--network bridge");
+    // Publishing requires a network: the workspace's own one, and a 127.0.0.1 publish keeps the binding loopback-only.
+    expect(line).toContain(`--network ${network}`);
+    // Without one it gets none, never the default bridge that the services of other workspaces share.
+    expect(buildServiceRunArgs(SAMPLE_POLICY, params).join(" ")).toContain("--network none");
     expect(line).toContain("-p 127.0.0.1::8080");
     expect(line).toContain("-p 127.0.0.1::5173");
     // The security-critical guarantee: NEVER published on 0.0.0.0.
