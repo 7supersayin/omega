@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { EchoModelProvider, type JsonObject, type ToolApprovalRequest } from "@omega/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -251,4 +252,59 @@ describe("the card", () => {
     for (const { detail } of chat.cards)
       expect(detail).not.toMatch(/data-flow|sensitive source|untrusted|file_read/u);
   });
+
+  it("in the chat in lines the question is the last thing on the screen", async () => {
+    let printed = "";
+    const stdin = new PassThrough({ encoding: "utf8" });
+    const write = (text: string): boolean => {
+      printed += text;
+      if (text.includes("Choice:")) setTimeout(() => stdin.write("n\n"), 400);
+      return true;
+    };
+    const chat = message({ io: { stdout: { write }, stdin, stdinIsTty: true, color: false } });
+    await chat.line("git push --force origin main");
+    const question = printed.lastIndexOf("Choice:");
+    expect(question).toBeGreaterThan(0);
+    expect(printed.slice(question)).not.toContain("+---");
+  });
+});
+
+it("in plan mode a refused change tells the model to show it", async () => {
+  const sandbox = new ReadRootSandbox({
+    primaryRoot: root,
+    policyOptions: { confineShell: "off" },
+  });
+  const approve = makeChatApproveTool(
+    { stdout: { write: () => true }, env: {} } as never,
+    true,
+    sandbox,
+    false,
+    () => [],
+    undefined,
+    true,
+    () => "plan",
+    () => [],
+    () => true,
+  );
+  const told = async (name: string, args: JsonObject): Promise<unknown> => {
+    const annotations = tools.find((tool) => tool.name === name)?.annotations;
+    const decision = await approve({
+      id: "p",
+      callId: "p",
+      toolName: name,
+      arguments: args,
+      reason: "asks",
+      annotations,
+    } as unknown as ToolApprovalRequest);
+    expect(decision.approved).toBe(false);
+    return (decision.metadata as { reasonForModel?: unknown } | undefined)?.reasonForModel;
+  };
+  expect(await told("edit_file", { path: "src/a.ts", oldString: "1", newString: "2" })).toMatch(
+    /^plan mode \(read-only\):.*Show it in your answer/u,
+  );
+  expect(await told("file_write", { path: "src/b.ts", content: "x" })).toContain(
+    "Show it in your answer",
+  );
+  expect(await told("shell", { command: "npm test" })).toBeUndefined();
+  await sandbox.dispose();
 });

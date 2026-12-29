@@ -835,7 +835,7 @@ function makeChatApproveToolBase(
         approved: false,
         reason: PLAN_MODE_REFUSAL_REASON,
         reviewerId: CHAT_CONFIRM_REVIEWER,
-        metadata: { posture: "plan" }
+        metadata: { posture: "plan", ...toldInPlanMode(builtIn) }
       };
     }
     const never = ["path", "from", "to"].map((name) => neverByAgents(stringField(request.arguments, name))).find((one) => one !== undefined); if (never !== undefined && !vouchedReadOnly(request)) return { approved: false, reason: never, reviewerId: CHAT_CONFIRM_REVIEWER }; const none = lane === undefined ? noneAfterANo(request, foregroundIo.swarm) : undefined; if (none !== undefined) return { approved: false, reason: none, reviewerId: CHAT_CONFIRM_REVIEWER };
@@ -898,7 +898,7 @@ function makeChatApproveToolBase(
         reviewerId: CHAT_CONFIRM_REVIEWER,
         // GATE-CT-018: a MODE refused this, not a person refusing this file. `withDeclinedWriteEnforcement`
         // reads the marker and does not record a decline, so leaving plan mode does not leave the path dead.
-        metadata: { posture: "plan" }
+        metadata: { posture: "plan", ...toldInPlanMode(builtIn) }
       };
     }
     // A yes does not open a protected file to the file tools, so nobody is asked about it.
@@ -3016,7 +3016,6 @@ export async function requestChatConfirmationOutcome(io: ChatCommandIo, isTty: b
       // registers the command for auto-approval for the rest of the session via request.onApprovalScope.
       // A request that grants no "session" scope (`grants: []`, e.g. an edit) offers once/deny only.
       const approved = await confirmOnLine(io, request, (lineRequest, origin) => {
-        io.onApprovalPrompt?.(lineRequest); writeOut(io, renderConfirmGate({ ...lineRequest, origin }, confirmGateOptions(io)));
         // S5 Glass Mind — GATE-AGREEMENT (item 4): on the interactive TTY path, show the held-action
         // explanation that cross-references the cognition header. Derive it from the actual command.
         const gateSignal = deriveCognitionSignal(lineRequest.command);
@@ -3024,8 +3023,9 @@ export async function requestChatConfirmationOutcome(io: ChatCommandIo, isTty: b
         const gateAgreement = deriveGateAgreement(gateClass);
         const explanation = renderHeldActionExplanation(gateAgreement);
         if (explanation.length > 0) {
-          writeOut(io, explanation);
+          writeOut(io, explanation); // in front of the card: its question is the last thing on the screen
         }
+        io.onApprovalPrompt?.(lineRequest); writeOut(io, renderConfirmGate({ ...lineRequest, origin }, confirmGateOptions(io)));
       }, decideConfirmChoice, request.kind === "file_edit" || request.yes?.chatFirst === true ? EDIT_QUICK_PICK_QUESTION : QUICK_PICK_QUESTION, () => { saidNo = true; });
       const look = secondLook.getStore(); if (look !== undefined && !approved && (request.signal ?? io.getControlPromptSignal?.())?.aborted !== true) look.saidNo = true;
       return { approved, ...(saidNo && !approved ? { saidNo } : {}) };
@@ -4801,3 +4801,9 @@ function noteRefusedRead(context: unknown, request: ToolApprovalRequest, decisio
   const key = keyOfSearch(context, request.callId, request.arguments);
   if (key !== undefined && readsWaiting.has(key)) readsWaiting.set(key, true);
 }
+
+/** In plan mode a change is refused before anybody sees it, so the model hears that it has to show it. Every other call keeps its words. */
+const toldInPlanMode = (builtIn: string): { readonly reasonForModel?: string } =>
+  ["file_write", "edit_file", "file_move", "file_delete"].includes(builtIn)
+    ? { reasonForModel: `${PLAN_MODE_REFUSAL_REASON} Nothing was changed, and the person has not seen this change. Show it in your answer: the name of the file and the lines that would change.` }
+    : {};
