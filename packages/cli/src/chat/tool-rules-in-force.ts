@@ -169,9 +169,15 @@ export function holdToolCallsToRules(
     if (settings.failClosed === true) return refusedByBrokenFile(settings, hasGate);
     const company = settings.settings.tools;
     if (company?.deny === undefined && company?.ask === undefined) return undefined;
-    const rules = asRulesKnowIt(toolName, (input ?? {}) as JsonObject).flatMap(
-      (call) => ruleForCall({ ...call, root }, { company }) ?? [],
-    );
+    const rules = asRulesKnowIt(toolName, (input ?? {}) as JsonObject).flatMap((call) => {
+      const rule = ruleForCall({ ...call, root }, { company });
+      if (rule?.decision === "deny") return rule;
+      const commands = commandsWrittenInCall(commandLineFromArgs(call.arguments), [company]);
+      const more = withStartedCommands(commands, call.arguments);
+      const started =
+        more === commands ? undefined : ruleForCall({ ...call, root }, { company }, more);
+      return (started?.decision === "deny" ? started : (rule ?? started)) ?? [];
+    });
     const rule = rules.find(({ decision }) => decision === "deny") ?? rules[0];
     if (rule?.decision === "deny") return `Blocked by managed settings: ${rule.reason}`;
     if (rule !== undefined && !hasGate)
@@ -553,3 +559,6 @@ function alsoOfTheFolder(
     closedTo: (file) => isOf(own, file) ?? isOf(there, inFolder(file)),
   };
 }
+import { withStartedCommands } from "./company-rules.js"; // last, so the lines above keep their numbers
+import { commandsWrittenInCall } from "./tool-rule-commands.js";
+import { commandLineFromArgs } from "./utils.js";
