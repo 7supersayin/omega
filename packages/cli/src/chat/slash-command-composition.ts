@@ -386,6 +386,12 @@ export interface ChatSlashCompositionInput {
   /** Redacted per-session controller failures for `/debug` (the live TUI keeps this record). */
   readonly getRecentFailures?: () => readonly ChatDebugFailure[];
   readonly getProviderUsageStatus?: () => ChatUsageStatusInput["providerUsage"];
+  readonly getAccountUsage?: (refresh: boolean) => Promise<{
+    readonly account?: ChatUsageStatusInput["account"];
+    readonly rateLimits?: ChatUsageStatusInput["rateLimits"];
+    readonly fetchedAt?: string;
+  } | undefined>;
+
   readonly setLastCognitionClass: (classification: CognitionClassification | undefined) => void;
   readonly getRealtimeAttachment: () => ChatSessionRealtimeAttachment | undefined; /** What Omega keeps for its teams. */ readonly getSocietyBrain?: () => SocietyBrain | undefined;
   readonly setRealtimeAttachment: (attachment: ChatSessionRealtimeAttachment | undefined) => void;
@@ -521,6 +527,33 @@ export function createChatSlashComposition(
     getSentinel: () => input.sentinel.status, limit: { tokens: input.sentinelTokenBudget, usd: input.sentinelCostBudgetUsd },
     getBackgroundTasks: () => input.backgroundTasks,
     ...(input.getProviderUsageStatus !== undefined ? { getProviderUsageStatus: input.getProviderUsageStatus } : {}),
+    getAccountUsage: input.getAccountUsage ?? (async (refresh: boolean) => {
+      const { fetchAccountUsageLimits } = await import("./account-usage-limits.js");
+      const provider = liveRouteProvider();
+      const model = input.getModel();
+      const report = await fetchAccountUsageLimits({
+        env: io.env ?? process.env,
+        provider,
+        model,
+        refresh
+      });
+      const { getProviderRateLimitSnapshot } = await import("@omega/core");
+      const passive = getProviderRateLimitSnapshot(provider, model);
+      const passiveRateLimits = passive === undefined ? undefined : {
+        buckets: passive.buckets.map((bucket) => ({
+          name: bucket.name,
+          ...(bucket.limit === undefined ? {} : { limit: bucket.limit }),
+          ...(bucket.remaining === undefined ? {} : { remaining: bucket.remaining }),
+          ...(bucket.resetAt === undefined ? {} : { resetAt: new Date(bucket.resetAt).toISOString() }),
+          ...(bucket.usedPercent === undefined ? {} : { usedPercent: bucket.usedPercent })
+        })),
+        ...(passive.cooldownUntil === undefined ? {} : { cooldownUntil: new Date(passive.cooldownUntil).toISOString() })
+      };
+      const rateLimits = report.rateLimits.buckets.length > 0 || report.rateLimits.cooldownUntil !== undefined
+        ? report.rateLimits
+        : passiveRateLimits ?? report.rateLimits;
+      return { account: report.account, rateLimits, fetchedAt: report.fetchedAt };
+    }),
     ...(input.getGatewayMonthlyQuota !== undefined ? { getGatewayMonthlyQuota: input.getGatewayMonthlyQuota } : {}),
     ...(input.getSocietyLanes !== undefined ? { getSocietyLanes: input.getSocietyLanes } : {}),
     getMemoryStore: () => io.memory === undefined ? resolveMemoryStorePath(input.args, input.workspaceRoot, input.io.env ?? process.env) : "injected",

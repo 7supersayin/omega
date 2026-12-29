@@ -1,0 +1,181 @@
+/**
+ * Passive, value-free rate-limit evidence captured from provider responses.
+ * This store intentionally keeps only numeric allowance/reset fields and never
+ * retains headers, response bodies, credentials, or other diagnostic text.
+ */
+
+export interface ProviderRateLimitBucket {
+  readonly name: string;
+  readonly limit?: number;
+  readonly remaining?: number;
+  readonly resetAt?: number;
+  readonly usedPercent?: number;
+}
+
+export interface ProviderRateLimitSnapshot {
+  readonly provider: string;
+  readonly model: string;
+  readonly capturedAt: number;
+  readonly buckets: readonly ProviderRateLimitBucket[];
+  readonly cooldownUntil?: number;
+}
+
+const snapshots = new Map<string, ProviderRateLimitSnapshot>();
+
+const finiteNonNegative = (value: unknown): number | undefined => {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+};
+
+function unixMs(value: unknown): number | undefined {
+  const n = finiteNonNegative(value);
+  if (n === undefined) return undefined;
+  return n >= 100_000_000_000 ? n : n >= 1_000_000_000 ? n * 1_000 : undefined;
+}
+
+function durationMs(value: unknown): number | undefined {
+  const n = finiteNonNegative(value);
+  if (n !== undefined) return n * 1000;
+  if (typeof value !== "string") return undefined;
+  let total = 0;
+  let matched = false;
+  for (const [, amount, unit] of value.matchAll(/(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)/giu)) {
+    matched = true;
+    const multiplier = unit!.toLowerCase() === "ms" ? 1 : unit!.toLowerCase() === "s" ? 1000 : unit!.toLowerCase() === "m" ? 60_000 : unit!.toLowerCase() === "h" ? 3_600_000 : 86_400_000;
+    total += Number(amount) * multiplier;
+  }
+  return matched && Number.isFinite(total) ? total : undefined;
+}
+
+function headerNumber(headers: Headers, names: readonly string[]): number | undefined {
+  for (const name of names) {
+    const value = headers.get(name);
+    const parsed = finiteNonNegative(value);
+    if (parsed !== undefined) return parsed;
+  }
+  return undefined;
+}
+
+function resetFromHeaders(headers: Headers, now: number): number | undefined {
+  const retry = headers.get("retry-after");
+  const retryDuration = durationMs(retry);
+  if (retryDuration !== undefined) return now + retryDuration;
+  const reset = headerNumber(headers, [
+    "x-ratelimit-reset-at",
+    "x-ratelimit-reset-requests",
+    "x-ratelimit-reset-tokens",
+    "x-ratelimit-reset",
+    "anthropic-ratelimit-requests-reset",
+    "anthropic-ratelimit-tokens-reset",
+    "anthropic-ratelimit-input-tokens-reset",
+    "anthropic-ratelimit-output-tokens-reset",
+    "x-codex-primary-reset-after-seconds",
+    "x-codex-secondary-reset-after-seconds"
+  ]);
+  if (reset !== undefined) {
+    if (reset >= 1_000_000_000) return unixMs(reset);
+    return now + reset * 1000;
+  }
+  for (const name of [
+    "retry-after",
+    "x-ratelimit-reset-requests",
+    "x-ratelimit-reset-tokens",
+    "anthropic-ratelimit-requests-reset",
+    "anthropic-ratelimit-tokens-reset"
+  ]) {
+    const value = headers.get(name);
+    const duration = durationMs(value);
+    if (duration !== undefined) return now + duration;
+    if (value !== null && value.trim() !== "") {
+      const date = Date.parse(value);
+      if (Number.isFinite(date)) return date;
+    }
+  }
+  return undefined;
+}
+
+function bodyReset(body: unknown, now: number): number | undefined {
+  if (body === null || typeof body !== "object") return undefined;
+  for (const [key, value] of Object.entries(body)) {
+    const normalized = key.toLowerCase().replace(/[- ]/gu, "_");
+    if (normalized === "resets_in_seconds" || normalized === "reset_in_seconds" || normalized === "retry_after") {
+      const duration = durationMs(value);
+      if (duration !== undefined) return now + duration;
+    }
+    if (normalized === "resets_at" || normalized === "reset_at" || normalized === "reset") {
+      const at = unixMs(value) ?? (typeof value === "string" && Number.isFinite(Date.parse(value)) ? Date.parse(value) : undefined);
+      if (at !== undefined) return at;
+    }
+    const nested = bodyReset(value, now);
+    if (nested !== undefined) return nested;
+  }
+  return undefined;
+}
+
+function bucket(name: string, headers: Headers, now: number, limitNames: readonly string[], remainingNames: readonly string[], resetNames: readonly string[]): ProviderRateLimitBucket | undefined {
+  const limit = headerNumber(headers, limitNames);
+  const remaining = headerNumber(headers, remainingNames);
+  const resetAt = resetNames.map((name) => headers.get(name)).map((value) => {
+    if (value === null || value.trim() === "") return undefined;
+    const numeric = finiteNonNegative(value);
+    if (numeric !== undefined) return numeric >= 1_000_000_000 ? unixMs(numeric) : now + numeric * 1000;
+    const duration = durationMs(value);
+    if (duration !== undefined) return now + duration;
+    const date = Date.parse(value);
+    return Number.isFinite(date) ? date : undefined;
+  }).find((value): value is number => value !== undefined);
+  if (limit === undefined && remaining === undefined && resetAt === undefined) return undefined;
+  const usedPercent = limit !== undefined && remaining !== undefined && limit > 0 ? Math.max(0, Math.min(100, ((limit - remaining) / limit) * 100)) : undefined;
+  return { name, ...(limit !== undefined ? { limit } : {}), ...(remaining !== undefined ? { remaining } : {}), ...(resetAt !== undefined ? { resetAt } : {}), ...(usedPercent !== undefined ? { usedPercent } : {}) };
+}
+
+export function captureProviderRateLimitSnapshot(provider: string, model: string, response: Response, now = Date.now()): ProviderRateLimitSnapshot | undefined {
+  const headers = response.headers;
+  const buckets: ProviderRateLimitBucket[] = [];
+  const requests = bucket("requests", headers, now, ["x-ratelimit-limit-requests", "anthropic-ratelimit-requests-limit", "x-ratelimit-limit-requests-per-day", "x-ratelimit-limit"], ["x-ratelimit-remaining-requests", "anthropic-ratelimit-requests-remaining", "x-ratelimit-remaining", "x-ratelimit-remaining-requests-per-day"], ["x-ratelimit-reset-requests", "anthropic-ratelimit-requests-reset", "x-ratelimit-reset"]);
+  const tokens = bucket("tokens", headers, now, ["x-ratelimit-limit-tokens", "anthropic-ratelimit-tokens-limit", "anthropic-ratelimit-input-tokens-limit", "anthropic-ratelimit-output-tokens-limit"], ["x-ratelimit-remaining-tokens", "anthropic-ratelimit-tokens-remaining", "anthropic-ratelimit-input-tokens-remaining", "anthropic-ratelimit-output-tokens-remaining"], ["x-ratelimit-reset-tokens", "anthropic-ratelimit-tokens-reset", "anthropic-ratelimit-input-tokens-reset", "anthropic-ratelimit-output-tokens-reset"]);
+  if (requests !== undefined) buckets.push(requests);
+  if (tokens !== undefined) buckets.push(tokens);
+  const anthropicInput = bucket("input-tokens", headers, now, ["anthropic-ratelimit-input-tokens-limit"], ["anthropic-ratelimit-input-tokens-remaining"], ["anthropic-ratelimit-input-tokens-reset"]);
+  const anthropicOutput = bucket("output-tokens", headers, now, ["anthropic-ratelimit-output-tokens-limit"], ["anthropic-ratelimit-output-tokens-remaining"], ["anthropic-ratelimit-output-tokens-reset"]);
+  if (anthropicInput !== undefined) buckets.push(anthropicInput);
+  if (anthropicOutput !== undefined) buckets.push(anthropicOutput);
+  const codexPrimaryUsed = headerNumber(headers, ["x-codex-primary-used-percent"]);
+  const codexPrimaryReset = headerNumber(headers, ["x-codex-primary-reset-after-seconds"]);
+  if (codexPrimaryUsed !== undefined || codexPrimaryReset !== undefined) buckets.push({ name: "codex-primary", ...(codexPrimaryUsed !== undefined ? { usedPercent: Math.max(0, Math.min(100, codexPrimaryUsed)) } : {}), ...(codexPrimaryReset !== undefined ? { resetAt: now + codexPrimaryReset * 1000 } : {}) });
+  const codexSecondaryUsed = headerNumber(headers, ["x-codex-secondary-used-percent"]);
+  const codexSecondaryReset = headerNumber(headers, ["x-codex-secondary-reset-after-seconds"]);
+  if (codexSecondaryUsed !== undefined || codexSecondaryReset !== undefined) buckets.push({ name: "codex-secondary", ...(codexSecondaryUsed !== undefined ? { usedPercent: Math.max(0, Math.min(100, codexSecondaryUsed)) } : {}), ...(codexSecondaryReset !== undefined ? { resetAt: now + codexSecondaryReset * 1000 } : {}) });
+  const cooldown = response.status === 429 ? resetFromHeaders(headers, now) : undefined;
+  let snapshot: ProviderRateLimitSnapshot | undefined = buckets.length === 0 && cooldown === undefined
+    ? undefined
+    : Object.freeze({ provider, model, capturedAt: now, buckets: Object.freeze(buckets), ...(cooldown !== undefined ? { cooldownUntil: cooldown } : {}) });
+  if (snapshot !== undefined) snapshots.set(`${provider}\0${model}`, snapshot);
+  // 429 bodies often carry the only reset field. Read a clone asynchronously so normal response consumption is untouched.
+  if (response.status === 429) {
+    void response.clone().json().then((body) => {
+      const reset = bodyReset(body, Date.now());
+      if (reset === undefined) return;
+      const current = snapshots.get(`${provider}\0${model}`);
+      if (current === undefined) {
+        snapshot = Object.freeze({ provider, model, capturedAt: now, buckets: Object.freeze(buckets), cooldownUntil: reset });
+        snapshots.set(`${provider}\0${model}`, snapshot);
+      } else {
+        snapshots.set(`${provider}\0${model}`, Object.freeze({ ...current, cooldownUntil: reset }));
+      }
+    }).catch(() => undefined);
+  }
+  return snapshot;
+}
+
+export function getProviderRateLimitSnapshot(provider: string, model: string): ProviderRateLimitSnapshot | undefined {
+  return snapshots.get(`${provider}\0${model}`);
+}
+
+export function listProviderRateLimitSnapshots(): readonly ProviderRateLimitSnapshot[] {
+  return [...snapshots.values()];
+}
+
+export function clearProviderRateLimitSnapshots(): void {
+  snapshots.clear();
+}

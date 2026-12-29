@@ -84,6 +84,7 @@ import type { ModelLimits } from "./model-registry/capabilities.js";
 import { routeModelLimits } from "./model-registry/route-limits.js";
 import { vendorChatCompletionsOptions, withPdfFileParts, withVendorToolChoiceNoneRecovery, type ChatCompletionsRouteOptions } from "./chat-completions-vendor-options.js";
 import { ModelProviderHttpError, isRefusedModelRequest, retryAfterMsFromHeaders } from "./model-provider-http-error.js";
+import { captureProviderRateLimitSnapshot } from "./provider-rate-limit-snapshot.js";
 import { forwardedCountTokens, type ModelTokenCount, type ModelTokenCountOmitted } from "./model-token-count.js";
 import { globalModelFetch } from "./model-http-fetch.js";
 import { isMarkedNonIdempotentRequest, keepModelFetchOnHost, singlePostModelFetch } from "./model-no-send.js";
@@ -1307,6 +1308,7 @@ export class ChatCompletionsCompatibleProvider implements ModelProvider {
       body,
       ...signalInit(call.signal)
     });
+    captureProviderRateLimitSnapshot(this.id, this.options.model, response);
     const gatewayEvidence = oneKeyGatewayEvidenceOf(response);
 
     if (!response.ok) {
@@ -1413,6 +1415,7 @@ export class ChatCompletionsCompatibleProvider implements ModelProvider {
       body,
       ...signalInit(signal)
     });
+    captureProviderRateLimitSnapshot(this.id, this.options.model, response);
     yield* this.chatCompletionEvents(response, signal, toolNames.reverse, maskDiagnostic, providerRequest);
     } catch (error) {
       throw gateway.failure(error);
@@ -2722,6 +2725,7 @@ export class StructuredResponsesProvider implements ModelProvider {
           body: jsonbText(resolved.body),
           ...signalInit(call.signal)
         });
+        captureProviderRateLimitSnapshot(this.id, this.options.model, response);
         if (response.ok) return { response, chain: body.chain, capture: body.capture };
         const error = await promptCacheHttpError(this.id, maskErrorBody(response, secrets), maskDiagnostic);
         if (isOneKeyResendForbidden(response, error)) throw withKeyErrorMessage(this, error, maskDiagnostic, secrets);
@@ -5063,6 +5067,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
       body,
       ...signalInit(call.signal)
     });
+    captureProviderRateLimitSnapshot(this.id, this.options.model, response);
     return { response, tokens, token, headers, mask: keepAnthropicFailureMask(response, modelFailureDiagnosticMask(request, headers, token), tokens, token), body: withTokens };
   }
 

@@ -234,6 +234,8 @@ export function renderFastTopLevelHelp(): string {
     "  omega setup                            connect a model, step by step",
     "  omega login [<vendor>]                 sign in, or save an API key",
     "  omega auth status                      show what is connected (no secrets)",
+    "  omega usage [--json] [--refresh]         show session and provider usage limits",
+    "  omega limits [--json] [--refresh]        show account windows and reset times",
     "  omega doctor                           check your setup",
     "  omega update                           get the newest version",
     "",

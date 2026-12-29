@@ -14,6 +14,7 @@ import type { SentinelStatus } from "../chat-sentinel.js";
 import type { ChatConfig, ChatMcpServerConfig } from "./config.js";
 import type { ConfigKeyProvenance } from "./config-forensics.js";
 import type { ChatSessionUsageBreakdown, ChatUsageBucket } from "./turn-cost.js";
+import type { UsageAccount, UsageRateLimits } from "./account-usage-limits.js";
 import type { ChatProfileSelection } from "./types.js";
 import { mcpServerToolPrefix, type ChatMcpBridgeDiagnostic, type ChatMcpToolOutage } from "./mcp-bridge.js";
 import { computeMcpSmartRoutingPlan, type McpSmartRoutingPlan } from "./mcp-tool-selection.js";
@@ -1972,7 +1973,7 @@ export interface ChatSessionStatus {
   /** Directory containing transcripts, memory, and local chat state. */
   readonly stateDirectory?: string;
   readonly turns: number;
-  readonly cost: { readonly outcomes?: TurnOutcomes; readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean; readonly voiceNotCounted?: boolean; readonly unpricedReasons?: readonly string[]; readonly usage?: ChatSessionUsageBreakdown | undefined };
+  readonly cost: { readonly outcomes?: TurnOutcomes; readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean; readonly voiceNotCounted?: boolean; readonly unpricedReasons?: readonly string[]; readonly usage?: ChatSessionUsageBreakdown | undefined; readonly cacheReadInputTokens?: number; readonly cacheWriteInputTokens?: number };
   readonly operator: ChatOperatorSnapshot;
   readonly mcpSmartRouting?: McpSmartRoutingPlan;
   readonly verifyTree?: { readonly mode: VerifyTreeMode; readonly lastVerdict?: string; readonly totalRuns?: number; readonly totalRollbacks?: number };
@@ -2970,7 +2971,7 @@ export interface ChatUsageStatusInput {
   readonly json: boolean;
   readonly turn: number;
   readonly historyMessages: number;
-  readonly cost: { readonly outcomes?: TurnOutcomes; readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean; readonly voiceNotCounted?: boolean; readonly unpricedReasons?: readonly string[]; readonly usage?: ChatSessionUsageBreakdown | undefined };
+  readonly cost: { readonly outcomes?: TurnOutcomes; readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean; readonly voiceNotCounted?: boolean; readonly unpricedReasons?: readonly string[]; readonly usage?: ChatSessionUsageBreakdown | undefined; readonly cacheReadInputTokens?: number; readonly cacheWriteInputTokens?: number };
   readonly sentinel: SentinelStatus;
   readonly backgroundTasks: readonly ChatStatusBackgroundTask[];
   readonly providerUsage?: {
@@ -2982,8 +2983,18 @@ export interface ChatUsageStatusInput {
     readonly limitEndsAtMs?: number;
   };
   readonly monthlyQuota?: GatewayMonthlyQuota;
+  /** On-demand provider account quota. This is deliberately a redacted projection: it never contains credentials. */
+  readonly account?: ChatUsageAccountStatus;
+  /** Passive response-header limits captured by the core provider. */
+  readonly rateLimits?: ChatUsageRateLimitsStatus;
+  readonly fetchedAt?: string;
   readonly health?: ChatHealthSnapshot;
 }
+
+export type ChatUsageAccountWindowStatus = import("./account-usage-limits.js").UsageWindow;
+export type ChatUsageAccountStatus = UsageAccount;
+export type ChatUsageRateBucketStatus = import("./account-usage-limits.js").RateLimitBucket;
+export type ChatUsageRateLimitsStatus = UsageRateLimits;
 
 function sumUsageBuckets(buckets: readonly ChatUsageBucket[]): ChatUsageBucket {
   return buckets.reduce((sum, bucket) => ({
@@ -3022,13 +3033,23 @@ export function formatUsageStatus(input: ChatUsageStatusInput): string {
     backgroundTasks: background,
     ...(input.providerUsage !== undefined ? { providerUsage: input.providerUsage } : {}),
     ...(input.monthlyQuota !== undefined ? { monthlyQuota: input.monthlyQuota } : {}),
+    ...(input.account !== undefined ? { account: input.account } : {}),
+    ...(input.rateLimits !== undefined ? { rateLimits: input.rateLimits } : {}),
+    ...(input.fetchedAt !== undefined ? { fetchedAt: input.fetchedAt } : {}),
+    session: {
+      inputTokens: input.cost.inputTokens,
+      outputTokens: input.cost.outputTokens,
+      cachedInputTokens: input.cost.cacheReadInputTokens ?? 0,
+      cacheWriteInputTokens: input.cost.cacheWriteInputTokens ?? 0,
+      ...(input.cost.priced ? { usd: Number(input.cost.usd.toFixed(4)) } : {}),
+    },
     ...(input.health !== undefined ? {
       health: input.health,
       sharedHealth: buildChatSharedHealthRef(input.health)
     } : {})
   };
   if (input.json) {
-    return `${JSON.stringify({ usage })}\n`;
+    return `${JSON.stringify({ usage, session: usage.session, ...(input.account !== undefined ? { account: input.account } : {}), ...(input.rateLimits !== undefined ? { rateLimits: input.rateLimits } : {}), ...(input.fetchedAt !== undefined ? { fetchedAt: input.fetchedAt } : {}) })}\n`;
   }
   const cost = `${input.cost.inputTokens} tok in · ${input.cost.outputTokens} out` +
     (input.cost.priced ? ` · ${withVoiceNote(`~$${input.cost.usd.toFixed(2)}`, input.cost)}` : ` · ${unpricedCostReason(input.cost) ?? "price unknown"}`);
@@ -3049,8 +3070,37 @@ export function formatUsageStatus(input: ChatUsageStatusInput): string {
       ? [`    monthly headroom  : $${input.monthlyQuota.remainingUsd.toFixed(2)} of $${input.monthlyQuota.ceilingUsd.toFixed(2)} remaining · ${input.monthlyQuota.source}${input.monthlyQuota.warning ? " · warning" : ""}`]
       : []),
     ...(input.health !== undefined ? [`    health            : ${input.health.status} · ${input.health.healthId}`] : []),
+    ...(input.account !== undefined ? formatAccountUsageLines(input.account) : []),
+    ...(input.rateLimits !== undefined ? formatRateLimitLines(input.rateLimits) : []),
     ""
   ].join("\n");
+}
+
+function progressBar(percent: number, width = 10): string {
+  const value = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
+  const filled = Math.round((value / 100) * width);
+  return `[${"█".repeat(filled)}${"░".repeat(width - filled)}]`;
+}
+
+function resetLabel(value: string | number | undefined): string {
+  const at = typeof value === "number" ? value : value === undefined ? undefined : Date.parse(value);
+  if (at === undefined || !Number.isFinite(at)) return "";
+  const remaining = Math.max(0, at - Date.now());
+  return ` · resets in ${waitInWords(remaining)} (${atMoment(at)})`;
+}
+
+function formatAccountUsageLines(account: ChatUsageAccountStatus): readonly string[] {
+  const title = `    provider           : ${[account.provider, account.plan].filter(Boolean).join(" · ") || "unavailable"}${account.source ? ` via ${account.source}` : ""}`;
+  const rows = (account.windows ?? []).map((window) => `    ${window.name.padEnd(18)} ${progressBar(window.usedPercent ?? 0)} ${window.usedPercent === undefined ? "?" : `${Math.round(window.usedPercent)}%`} used${resetLabel(window.resetAt)}`);
+  const credits = account.credits === undefined ? [] : [`    credits           : ${account.credits.unlimited ? "unlimited" : account.credits.balance === undefined ? "unavailable" : `${account.credits.balance}${account.credits.currency ? ` ${account.credits.currency}` : ""}`}`];
+  const unavailable = account.unavailableReason === undefined ? [] : [`    account status    : ${account.unavailableReason}`];
+  return ["    account/plan limits:", title, ...rows, ...credits, ...unavailable];
+}
+
+function formatRateLimitLines(rateLimits: ChatUsageRateLimitsStatus): readonly string[] {
+  const rows = rateLimits.buckets.map((bucket) => `    ${bucket.name.padEnd(18)} ${bucket.remaining === undefined ? "?" : bucket.remaining}${bucket.limit === undefined ? "" : `/${bucket.limit}`}${bucket.unit ? ` ${bucket.unit}` : ""}${bucket.resetAt === undefined ? "" : resetLabel(bucket.resetAt)}`);
+  const cooldown = rateLimits.cooldownUntil === undefined ? [] : [`    cooldown          : ${resetLabel(rateLimits.cooldownUntil).replace(" ·", "").replace("resets in ", "active for ")}`];
+  return ["    live rate limits:", ...rows, ...cooldown];
 }
 
 export interface ChatModelsStatusInput {
@@ -4517,7 +4567,7 @@ export function formatModelRegistryConfigLines(view: ChatModelRegistryConfigView
 import type { ChatModelRegistryConfigView } from "./model-registry-config.js";
 import { formatTokenCount } from "../connect/model-registry-overlay.js";
 import { chatToCopy } from "./chat-to-copy.js";
-import { atMoment } from "./asked-wait.js"; import { withVoiceNote } from "./voice-words.js";
+import { atMoment, waitInWords } from "./asked-wait.js"; import { withVoiceNote } from "./voice-words.js";
 
 /** The part of an answered request that {@link lastRequestSize} reads. */
 export interface ChatLastExchange {
