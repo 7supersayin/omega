@@ -10,6 +10,9 @@ import { canonicalizeModelAlias } from "../connect/model-aliases.js";
 import { routeBilling } from "../providers/resolve-selection.js";
 import {
   CLAUDE_CODE_BACKEND,
+  claudeCodeProfileEnv,
+  createClaudeCodeProfileDir,
+  validateClaudeCodeConfigDir,
   CLAUDE_CODE_DEFAULT_MODEL,
   buildClaudeCodeTurnPrompt,
   claudeCodeChatEnv,
@@ -1090,5 +1093,29 @@ describe("a proxy that the person set up for Claude Code", () => {
     const { env: child } = await turn(env());
     expect(child["ANTHROPIC_AUTH_TOKEN"]).toBeUndefined();
     expect(child["ANTHROPIC_BASE_URL"]).toBeUndefined();
+
+
+describe("Claude Code profile isolation", () => {
+  it("creates private slugged profile directories and injects CLAUDE_CONFIG_DIR", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-claude-profile-"));
+    try {
+      const dir = await createClaudeCodeProfileDir("Work Account", { HOME: home, OMEGA_HOME: home });
+      expect(dir.startsWith(path.join(home, "claude-profiles"))).toBe(true);
+      expect(path.basename(dir)).toBe("work-account");
+      expect(claudeCodeProfileEnv({ HOME: home }, dir).CLAUDE_CONFIG_DIR).toBe(dir);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it("rejects config directories outside home and symlink escapes", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-claude-config-"));
+    const outside = mkdtempSync(path.join(tmpdir(), "omega-claude-outside-"));
+    try {
+      await expect(validateClaudeCodeConfigDir("/etc", { HOME: home })).rejects.toThrow(/contained inside/);
+      const link = path.join(home, "link");
+      const { symlinkSync } = await import("node:fs");
+      symlinkSync(outside, link, "dir");
+      await expect(validateClaudeCodeConfigDir(link, { HOME: home })).rejects.toThrow(/symlink/);
+    } finally { rmSync(home, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); }
+
   });
 });

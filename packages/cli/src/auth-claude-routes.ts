@@ -3,6 +3,9 @@ import {
   CLAUDE_CODE_BACKEND,
   probeClaudeCodeAuthStatus,
   runClaudeCodeAuthLogin,
+  createClaudeCodeProfileDir,
+  validateClaudeCodeConfigDir,
+  claudeCodeProfileEnv,
   type ClaudeCodeAuthStatus,
   type RunClaudeCodeLoginResult
 } from "./chat/claude-code-backend.js";
@@ -59,6 +62,11 @@ export interface ClaudeRouteContext {
   readonly probeClaudeCodeAuth?: () => Promise<ClaudeCodeAuthStatus>;
   /** Launches `claude auth login --claudeai`; tests inject a fixed answer. */
   readonly runClaudeCodeLogin?: () => Promise<RunClaudeCodeLoginResult>;
+  /** Optional isolated profile for a pooled Claude Code subscription. */
+  readonly configDir?: string;
+  readonly addProfile?: boolean;
+  readonly profileLabel?: string;
+  readonly onSignedIn?: (status: ClaudeCodeAuthStatus, configDir?: string) => void | Promise<void>;
 }
 
 function locate(context: ClaudeRouteContext): ClaudeCodeBinaryLookup {
@@ -108,7 +116,21 @@ function formatClaudeAccountSummary(status: Pick<ClaudeCodeAuthStatus, "subscrip
  * and stores no Claude token. Returns 0 when Claude Code is ready, 1 otherwise.
  */
 export async function claudeCodeSubscriptionRoute(context: ClaudeRouteContext): Promise<number> {
-  const found = locate(context);
+  let profileDir = context.configDir?.trim() || undefined;
+  try {
+    if (profileDir !== undefined) {
+      profileDir = await validateClaudeCodeConfigDir(profileDir, context.env);
+    } else if (context.addProfile === true) {
+      profileDir = await createClaudeCodeProfileDir(context.profileLabel ?? "claude", context.env);
+    }
+  } catch (error) {
+    context.err(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 2;
+  }
+  const routeEnv = profileDir === undefined ? context.env : claudeCodeProfileEnv(context.env, profileDir);
+  const found = context.locateClaudeCode !== undefined
+    ? context.locateClaudeCode()
+    : findClaudeCodeBinary({ env: routeEnv });
   if (!found.ok) {
     context.err(`${found.reason}\n`);
     return 1;
@@ -117,9 +139,10 @@ export async function claudeCodeSubscriptionRoute(context: ClaudeRouteContext): 
   const status =
     context.probeClaudeCodeAuth !== undefined
       ? await context.probeClaudeCodeAuth()
-      : await probeClaudeCodeAuthStatus({ env: context.env, locateClaudeCode: () => found });
+      : await probeClaudeCodeAuthStatus({ env: routeEnv, locateClaudeCode: () => found, ...(profileDir !== undefined ? { configDir: profileDir } : {}) });
 
   if (status.loggedIn) {
+    await context.onSignedIn?.(status, profileDir);
     const account = formatClaudeAccountSummary(status);
     context.out(
       `Claude Code found: ${found.path} (signed in${account})\n` +
@@ -153,7 +176,8 @@ export async function claudeCodeSubscriptionRoute(context: ClaudeRouteContext): 
     context.runClaudeCodeLogin !== undefined
       ? await context.runClaudeCodeLogin()
       : await runClaudeCodeAuthLogin({
-          env: context.env,
+          env: routeEnv,
+          ...(profileDir !== undefined ? { configDir: profileDir } : {}),
           locateClaudeCode: () => found,
           ...(context.isTty !== undefined ? { isTty: context.isTty } : {})
         });
@@ -161,6 +185,7 @@ export async function claudeCodeSubscriptionRoute(context: ClaudeRouteContext): 
     context.err(`${loginResult.reason ?? "Claude Code sign-in did not complete."}\n`);
     return 1;
   }
+  await context.onSignedIn?.(loginResult.status, profileDir);
   const account = formatClaudeAccountSummary(loginResult.status);
   context.out(
     `Signed in to Claude Code: ${found.path}${account}\n` +
@@ -169,9 +194,10 @@ export async function claudeCodeSubscriptionRoute(context: ClaudeRouteContext): 
       "Chat with your Claude subscription:\n" +
       `  ${CLAUDE_CODE_CHAT_ROUTE_COMMAND}\n` +
       "Run a coding task through it:\n" +
-      `  ${CLAUDE_CODE_ROUTE_COMMAND} --task "..." [--sandbox-root <dir>] [--permission-mode acceptEdits --allow-accept-edits]\n` +
+      `  ${CLAUDE_CODE_ROUTE_COMMAND} --task \"...\" [--sandbox-root <dir>] [--permission-mode acceptEdits --allow-accept-edits]\n` +
       "For metered Anthropic API billing, use an API key: `omega login claude`.\n"
   );
+
   return 0;
 }
 

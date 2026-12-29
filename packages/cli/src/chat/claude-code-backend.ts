@@ -1,5 +1,7 @@
 import { execFile, personsEnvironment, spawnForPerson as spawn, type ChildProcess, type SpawnOptions } from "../own-programs.js";
 import { createHash } from "node:crypto";
+import { chmod, mkdir, lstat, realpath } from "node:fs/promises";
+import path from "node:path";
 import type {
   ContentPart,
   JsonObject,
@@ -123,6 +125,8 @@ export type ClaudeCodeExecFn = (
 
 export interface ProbeClaudeCodeAuthOptions {
   readonly env?: NodeJS.ProcessEnv;
+  /** Isolated Claude Code profile directory. */
+  readonly configDir?: string;
   readonly explicitPath?: string;
   readonly timeoutMs?: number;
   readonly locateClaudeCode?: () => ClaudeCodeBinaryLookup;
@@ -143,6 +147,83 @@ export interface RunClaudeCodeLoginResult {
   readonly ok: boolean;
   readonly status: ClaudeCodeAuthStatus;
   readonly reason?: string;
+}
+
+/** Return the profile root used by Omega-managed Claude Code subscriptions. */
+export function claudeCodeProfileRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const omegaHome = env["OMEGA_HOME"]?.trim() || env["HOME"]?.trim() || process.cwd();
+  return path.join(path.resolve(omegaHome), "claude-profiles");
+}
+
+function safeProfileSlug(label: string): string {
+  const slug = label.trim().toLowerCase().replace(/[^a-z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 64);
+  return slug || "profile";
+}
+
+/** Create a private profile directory without following an existing symlink. */
+export async function createClaudeCodeProfileDir(label: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  const root = claudeCodeProfileRoot(env);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  let candidate = path.join(root, safeProfileSlug(label));
+  for (let i = 2; i < 1000; i += 1) {
+    try {
+      const st = await lstat(candidate);
+      if (st.isDirectory() && !st.isSymbolicLink()) {
+        candidate = path.join(root, `${safeProfileSlug(label)}-${i}`);
+        continue;
+      }
+      throw new Error("Claude Code profile path is not a directory");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    await mkdir(candidate, { recursive: false, mode: 0o700 });
+    await chmod(candidate, 0o700);
+    return candidate;
+  }
+  throw new Error("Could not allocate a Claude Code profile directory.");
+}
+
+/** Validate a user supplied profile directory is canonical, private, and under HOME or OMEGA_HOME. */
+export async function validateClaudeCodeConfigDir(input: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  const raw = input.trim();
+  if (raw.length === 0) throw new Error("Claude Code config directory cannot be empty.");
+  const requested = path.resolve(raw);
+  const roots = [env["OMEGA_HOME"], env["HOME"]].filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => path.resolve(v));
+  if (!roots.some((root) => requested === root || requested.startsWith(`${root}${path.sep}`))) {
+    throw new Error("Claude Code config directory must be contained inside $HOME or $OMEGA_HOME.");
+  }
+  // Walk every existing component so a symlinked parent cannot smuggle a profile elsewhere.
+  for (const root of roots) {
+    if (requested === root || requested.startsWith(`${root}${path.sep}`)) {
+      const relative = path.relative(root, requested);
+      let cursor = root;
+      for (const part of relative.split(path.sep).filter(Boolean)) {
+        cursor = path.join(cursor, part);
+        const component = await lstat(cursor).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+          throw error;
+        });
+        if (component?.isSymbolicLink()) throw new Error("Claude Code config directory may not contain symlink components.");
+      }
+      break;
+    }
+  }
+  const st = await lstat(requested).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (st !== undefined && !st.isDirectory()) throw new Error("Claude Code config directory must be a directory.");
+  if (st === undefined) await mkdir(requested, { recursive: true, mode: 0o700 });
+  await chmod(requested, 0o700);
+  const canonical = await realpath(requested);
+  if (!roots.some((root) => canonical === root || canonical.startsWith(`${root}${path.sep}`))) {
+    throw new Error("Claude Code config directory resolves outside $HOME or $OMEGA_HOME.");
+  }
+  return canonical;
+}
+
+export function claudeCodeProfileEnv(env: NodeJS.ProcessEnv, configDir: string): NodeJS.ProcessEnv {
+  return { ...env, CLAUDE_CONFIG_DIR: configDir };
 }
 
 function ownString(record: Record<string, unknown>, key: string): string | undefined {
@@ -277,14 +358,15 @@ export async function probeClaudeCodeAuthStatus(
   options: ProbeClaudeCodeAuthOptions = {},
 ): Promise<ClaudeCodeAuthStatus> {
   const env = options.env ?? process.env;
-  const found = locateBinary(options);
+  const commandEnv = options.configDir !== undefined ? claudeCodeProfileEnv(env, options.configDir) : env;
+  const found = locateBinary({ ...options, env: commandEnv });
   if (!found.ok) {
     return { installed: false, loggedIn: false, reason: found.reason };
   }
   const execFn = options.execCommand ?? defaultExecClaudeCommand;
   const timeoutMs = options.timeoutMs ?? DEFAULT_AUTH_PROBE_TIMEOUT_MS;
   const result = await execFn(found.path, ["auth", "status", "--json"], {
-    env: claudeCodeChatEnv(env),
+    env: claudeCodeChatEnv(commandEnv),
     timeoutMs,
   });
   const parsed = parseClaudeCodeAuthStatusOutput(result.stdout);
@@ -372,7 +454,8 @@ export async function runClaudeCodeAuthLogin(
   options: RunClaudeCodeLoginOptions = {},
 ): Promise<RunClaudeCodeLoginResult> {
   const env = options.env ?? process.env;
-  const found = locateBinary(options);
+  const commandEnv = options.configDir !== undefined ? claudeCodeProfileEnv(env, options.configDir) : env;
+  const found = locateBinary({ ...options, env: commandEnv });
   if (!found.ok) {
     return {
       ok: false,
@@ -396,10 +479,14 @@ export async function runClaudeCodeAuthLogin(
     options.method === "console" ? "--console" : options.method === "sso" ? "--sso" : "--claudeai";
   const spawnLogin = options.spawnLogin ?? defaultSpawnClaudeLogin;
   const run = await spawnLogin(found.path, ["auth", "login", methodFlag], {
+<<<<<<< HEAD
     env: claudeCodeSignInEnv(env),
+=======
+    env: claudeCodeChatEnv(commandEnv),
+>>>>>>> 04cf7cd903 (Add isolated Claude Code subscription profiles)
   });
   const status = await probeClaudeCodeAuthStatus({
-    env,
+    env: commandEnv,
     explicitPath: found.path,
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.locateClaudeCode !== undefined
@@ -727,6 +814,8 @@ export type ClaudeCodeSpawnFn = (
 
 export interface CreateClaudeCodeChatProviderOptions extends ClaudeCodePermissionOptions {
   readonly claudePath: string;
+  /** Optional isolated Claude Code profile directory. */
+  readonly configDir?: string;
   readonly model: string;
   /** The model `claude` is started on when it is not `model` itself: its full name, under managed model rules. */
   readonly startModel?: string;
@@ -868,7 +957,7 @@ export function createClaudeCodeChatProvider(
 
     const proxy = permittedClaudeCodeProxy(options.env); const child = spawnFn(options.claudePath, args, {
       cwd: options.cwd,
-      env: withClaudeCodeProxy(claudeCodeSignInEnv(options.env), proxy),
+      env: claudeCodeChatEnv(options.configDir !== undefined ? claudeCodeProfileEnv(options.env, options.configDir) : options.env),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -1094,10 +1183,19 @@ export function createClaudeCodeChatProvider(
             ...(resultEvent?.errors !== undefined ? { errors: resultEvent.errors } : {}),
             stderrTail, proxy,
           });
-          enqueue({
-            __done: true,
-            error: new Error(checkedClaudeCodeModelError(model, startModel, reason)),
-          });
+          const failure = new Error(checkedClaudeCodeModelError(model, startModel, reason)) as Error & {
+            status?: number;
+            retryAfterMs?: number;
+            code?: string;
+          };
+          const lowerReason = reason.toLowerCase();
+          if (/\b(?:429|rate[ -]?limit|too many requests|usage limit|quota)\b/u.test(lowerReason)) {
+            failure.status = 429;
+            failure.code = lowerReason.includes("quota") || lowerReason.includes("usage limit") ? "quota_exhausted" : "rate_limit";
+            const retrySeconds = /retry(?:-after| in)\s*:?[ ]*(\d+(?:\.\d+)?)\s*s?/u.exec(lowerReason)?.[1];
+            if (retrySeconds !== undefined) failure.retryAfterMs = Math.min(86_400_000, Math.max(0, Math.ceil(Number(retrySeconds) * 1000)));
+          }
+          enqueue({ __done: true, error: failure });
           return;
         }
 
@@ -1242,6 +1340,7 @@ export interface ResolveClaudeCodeChatBackendOptions extends ClaudeCodePermissio
   readonly env: NodeJS.ProcessEnv;
   readonly cwd?: string;
   readonly explicitPath?: string;
+  readonly configDir?: string;
   readonly totalTimeoutMs?: number;
   readonly locateClaudeCode?: () => ClaudeCodeBinaryLookup;
   readonly spawnImpl?: ClaudeCodeSpawnFn;
@@ -1251,7 +1350,7 @@ export interface ResolveClaudeCodeChatBackendOptions extends ClaudeCodePermissio
 export async function resolveClaudeCodeChatBackend(
   options: ResolveClaudeCodeChatBackendOptions,
 ): Promise<ClaudeCodeChatBackendResolution> {
-  const env = options.env;
+  const env = options.configDir !== undefined ? claudeCodeProfileEnv(options.env, options.configDir) : options.env;
   const found = locateBinary({
     env,
     ...(options.explicitPath !== undefined ? { explicitPath: options.explicitPath } : {}),
@@ -1326,6 +1425,7 @@ export async function resolveClaudeCodeChatBackend(
     model,
     startModel: checked.model,
     cwd: options.cwd ?? process.cwd(),
+    ...(options.configDir !== undefined ? { configDir: options.configDir } : {}),
     env: checkedClaudeCodeEnv(loadedManaged.settings, checked.model, env),
     permissionMode: rawPermission,
     ...(options.allowAcceptEdits !== undefined
