@@ -2002,7 +2002,7 @@ async function runChatCommand(
   const goOnWith = (nextProvider: ModelProvider, nextModel: string | undefined): void => {
     const nextProv = decorateReasoningProvider(nextProvider);
     registerChatWorkflowRuntimeProvider(app.runtime.providers, nextProv);
-    if (autoStartProvider !== undefined && activeProvider !== autoStartProvider) autoStartProvider = undefined;
+    if (autoStartProvider !== undefined && nextProv !== autoStartProvider) autoStartProvider = undefined;
     activeProvider = nextProv;
     model = nextModel ?? nextProv.id; sayLeftOutLimit();
     activeProviderId = nextProv.id;
