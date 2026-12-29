@@ -2026,7 +2026,7 @@ async function authLogin(
     return await afterAccountSignIn(io, store, env, vendor, rest, await reuseForeignCredential(io, store, env, vendor, {
       acceptSubscriptionTerms: hasFlag(rest, "--accept-subscription-terms"),
       yesPassed: hasFlag(rest, "--yes"),
-      ...(hasFlag(rest, "--add") ? { addToPool: true, accountLabel: valueAfter(rest, "--label") } : {})
+      ...(hasFlag(rest, "--add") ? { addToPool: true, ...(valueAfter(rest, "--label") !== undefined ? { accountLabel: valueAfter(rest, "--label")! } : {}) } : {})
     }));
   }
 
@@ -2062,7 +2062,7 @@ async function authLogin(
       ...(clientId !== undefined ? { clientId } : {}),
       ...(account !== undefined ? { account } : {}),
       ...(attemptOrg !== undefined && attemptOrg.length > 0 ? { orgId: attemptOrg } : {}),
-      ...(hasFlag(rest, "--add") ? { addToPool: true, accountLabel: valueAfter(rest, "--label") } : {}),
+      ...(hasFlag(rest, "--add") ? { addToPool: true, ...(valueAfter(rest, "--label") !== undefined ? { accountLabel: valueAfter(rest, "--label")! } : {}) } : {}),
       ...(onFailureReason !== undefined ? { onFailureReason } : {})
     }));
   }
@@ -2416,7 +2416,7 @@ async function persistPooledCredential(
     authMethod: credential.authMode === "apiKey" ? "api-key" as const : "oauth" as const,
     material,
     ...(bindingId !== undefined ? { binding: { kind: "chatgpt-account" as const, id: bindingId } } : {}),
-    meta: credential.meta,
+    ...(credential.meta !== undefined ? { meta: credential.meta } : {}),
     makeDefault: false
   };
   const dynamicStore = providerStore as unknown as {
