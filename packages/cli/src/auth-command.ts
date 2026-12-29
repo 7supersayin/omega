@@ -569,7 +569,7 @@ export async function authCommand(args: readonly string[], io: AuthCommandIo): P
   }
 }
 
-const LOGIN_VALUE_FLAGS = new Set(["--key", "--vendor", "--provider", "--enterprise-url", "--client-id", "--account", "--org", "--resource"]);
+const LOGIN_VALUE_FLAGS = new Set(["--label", "--config-dir", "--key", "--vendor", "--provider", "--enterprise-url", "--client-id", "--account", "--org", "--resource"]);
 /** Ctrl-C (130) or a closed input (1) at a prompt ends the command with one line; any other error goes on. */
 export function promptInterruptedExit(io: Pick<AuthCommandIo, "stdout">, error: unknown): number {
   if (!(error instanceof PromptInterruptedError)) throw error;
@@ -591,6 +591,7 @@ const LOGIN_BOOL_FLAGS = new Set([
   "--adc",
   "--default",
   "--set-default",
+  "--add",
   "--help",
   "-h"
 ]);
@@ -798,7 +799,7 @@ export async function loginCommand(typed: readonly string[], io: AuthCommandIo):
     const env = io.env ?? process.env;
     const store = io.store ?? savedKeyStore(env);
     try {
-      const code = await anthropicConsoleLogin(io, store, env, valueAfter(args, "--key") ?? (await misplacedLoginKey(args, store)), hasFlag(args, "--yes"), valueAfter(args, "--org"));
+      const code = await anthropicConsoleLogin(io, store, env, valueAfter(args, "--key") ?? (await misplacedLoginKey(args, store)), hasFlag(args, "--yes"), valueAfter(args, "--org"), hasFlag(args, "--add"), valueAfter(args, "--label"));
       if (code === 0 && io.store === undefined) noteSavedProfileHome(env, io.stderr ?? process.stderr);
       return code;
     } catch (error) {
@@ -839,7 +840,10 @@ export async function loginCommand(typed: readonly string[], io: AuthCommandIo):
         ...(hasFlag(args, "--browser") ? ["--browser"] : []),
         ...(hasFlag(args, "--adc") ? ["--adc"] : []),
         ...(hasFlag(args, "--default") ? ["--default"] : []),
-        ...(hasFlag(args, "--set-default") ? ["--set-default"] : [])
+        ...(hasFlag(args, "--set-default") ? ["--set-default"] : []),
+        ...(hasFlag(args, "--add") ? ["--add"] : []),
+        ...(valueAfter(args, "--label") !== undefined ? ["--label", valueAfter(args, "--label")!] : []),
+        ...(valueAfter(args, "--config-dir") !== undefined ? ["--config-dir", valueAfter(args, "--config-dir")!] : [])
       ],
       io
     );
@@ -864,7 +868,7 @@ export async function loginCommand(typed: readonly string[], io: AuthCommandIo):
 }
 
 /** The seams the Claude routes need, from an auth io. A prompt is passed only when someone can answer. */
-function claudeRouteContext(io: AuthCommandIo, env: NodeJS.ProcessEnv): ClaudeRouteContext {
+function claudeRouteContext(io: AuthCommandIo, env: NodeJS.ProcessEnv, extras: Partial<ClaudeRouteContext> = {}): ClaudeRouteContext {
   const effectiveIsTty = io.isTty ?? (io.prompt === undefined ? Boolean(process.stdin.isTTY) : false);
   const prompt = io.prompt ?? (effectiveIsTty ? readLine : undefined);
   return {
@@ -876,7 +880,8 @@ function claudeRouteContext(io: AuthCommandIo, env: NodeJS.ProcessEnv): ClaudeRo
     openBrowser: io.openBrowser ?? defaultOpenBrowser,
     ...(io.locateClaudeCode !== undefined ? { locateClaudeCode: io.locateClaudeCode } : {}),
     ...(io.probeClaudeCodeAuth !== undefined ? { probeClaudeCodeAuth: io.probeClaudeCodeAuth } : {}),
-    ...(io.runClaudeCodeLogin !== undefined ? { runClaudeCodeLogin: io.runClaudeCodeLogin } : {})
+    ...(io.runClaudeCodeLogin !== undefined ? { runClaudeCodeLogin: io.runClaudeCodeLogin } : {}),
+    ...extras
   };
 }
 
@@ -906,7 +911,38 @@ async function runClaudeCodeLoginAndPersist(
   if (io.prompt === undefined || io.prompt === readLine) {
     closeInteractivePrompt();
   }
-  const code = await claudeCodeSubscriptionRoute(claudeRouteContext(io, env));
+  const addProfile = hasFlag(args, "--add");
+  const profileLabel = valueAfter(args, "--label")?.trim() || "Claude Code";
+  const configDir = valueAfter(args, "--config-dir")?.trim();
+  const profileStore = addProfile ? new OmegaProviderStore({ env, dir: store.dir }) : undefined;
+  const code = await claudeCodeSubscriptionRoute(claudeRouteContext(io, env, {
+    ...(addProfile ? { addProfile: true, profileLabel } : {}),
+    ...(configDir !== undefined ? { configDir } : {}),
+    ...(profileStore !== undefined ? {
+      onSignedIn: async (status, resolvedDir) => {
+        if (resolvedDir === undefined) return;
+        const existing = (await profileStore.list()).accounts.find((account) =>
+          account.providerId === CLAUDE_CODE_BACKEND && account.meta?.claudeConfigDir === resolvedDir
+        );
+        if (existing !== undefined) {
+          await profileStore.updateAccount(existing.id, { label: profileLabel });
+          return;
+        }
+        await profileStore.addAccount({
+          providerId: CLAUDE_CODE_BACKEND,
+          label: profileLabel,
+          authMethod: "none",
+          material: { kind: "none" },
+          idSeed: resolvedDir,
+          meta: {
+            claudeConfigDir: resolvedDir,
+            ...(status.email !== undefined ? { email: status.email } : {}),
+            ...(status.subscriptionType !== undefined ? { subscriptionType: status.subscriptionType } : {})
+          }
+        });
+      }
+    } : {})
+  }));
   if (code === 0) {
     const replaceQuarantinedAnthropic = await hasOnlyQuarantinedAnthropicCredential(store, env);
     persistDefaultUserChatBackend(chatConfigHome(store.dir, env), CLAUDE_CODE_BACKEND, CLAUDE_CODE_DEFAULT_MODEL, {
@@ -950,7 +986,9 @@ async function anthropicConsoleLogin(
   env: NodeJS.ProcessEnv,
   key: string | undefined,
   yes: boolean,
-  org?: string
+  org?: string,
+  addToPool = false,
+  accountLabel?: string
 ): Promise<number> {
   const refusal = managedLoginRefusal(env, "api-key", ["anthropic"], org);
   if (refusal !== undefined) {
@@ -962,7 +1000,7 @@ async function anthropicConsoleLogin(
     return 1;
   }
   const again = key === undefined ? async () => await askForKey(io.prompt ?? readLine, "Paste the API key (input hidden): ") : undefined;
-  return await storeApiKey(io, store, env, "anthropic", pasted, yes, false, undefined, again);
+  return await storeApiKey(io, store, env, "anthropic", pasted, yes, false, undefined, again, addToPool, accountLabel);
 }
 
 /**
@@ -977,7 +1015,7 @@ function vendorMaybe(args: readonly string[]): ConnectVendor | undefined {
 
 function loginHelp(): string {
   return [
-    "omega login [<vendor>] [--api-key | --oauth | --reuse] [--key <value>] [--resource <name>] [--device | --headless | --browser] [--enterprise-url <url>] [--account <account>] [--accept-subscription-terms] [--yes]",
+    "omega login [<vendor>] [--api-key | --oauth | --reuse] [--key <value>] [--resource <name>] [--device | --headless | --browser] [--enterprise-url <url>] [--account <account>] [--add] [--label <name>] [--config-dir <path>] [--accept-subscription-terms] [--yes]",
     "",
     "The quick way to connect a model. With no arguments it offers a choice:",
     "  1) Claude subscription — sign in via your local Claude Code (`claude`) for `omega chat --backend claude-code` and code-worker",
@@ -1987,7 +2025,8 @@ async function authLogin(
   if (hasFlag(rest, "--reuse")) {
     return await afterAccountSignIn(io, store, env, vendor, rest, await reuseForeignCredential(io, store, env, vendor, {
       acceptSubscriptionTerms: hasFlag(rest, "--accept-subscription-terms"),
-      yesPassed: hasFlag(rest, "--yes")
+      yesPassed: hasFlag(rest, "--yes"),
+      ...(hasFlag(rest, "--add") ? { addToPool: true, accountLabel: valueAfter(rest, "--label") } : {})
     }));
   }
 
@@ -2023,6 +2062,7 @@ async function authLogin(
       ...(clientId !== undefined ? { clientId } : {}),
       ...(account !== undefined ? { account } : {}),
       ...(attemptOrg !== undefined && attemptOrg.length > 0 ? { orgId: attemptOrg } : {}),
+      ...(hasFlag(rest, "--add") ? { addToPool: true, accountLabel: valueAfter(rest, "--label") } : {}),
       ...(onFailureReason !== undefined ? { onFailureReason } : {})
     }));
   }
@@ -2073,7 +2113,9 @@ async function authLogin(
     hasFlag(rest, "--yes"),
     hasFlag(rest, "--default") || hasFlag(rest, "--set-default"),
     onFailureReason,
-    again
+    again,
+    hasFlag(rest, "--add"),
+    valueAfter(rest, "--label")
   );
 }
 
@@ -2121,7 +2163,9 @@ async function storeApiKey(
   yes: boolean,
   setDefault = false,
   onFailureReason?: (reason: LoginFailureReason) => void,
-  again?: () => Promise<string>
+  again?: () => Promise<string>,
+  addToPool = false,
+  accountLabel?: string
 ): Promise<number> {
   let typed = rawKey;
   let checked = await checkedApiKey(io, env, vendor, typed, onFailureReason);
@@ -2148,8 +2192,11 @@ async function storeApiKey(
     return 1;
   }
   if (overToken === "none") {
-    await noteReplacedCredential(io, store, vendor, "API key");
-    await store.setCredential(credential);
+    if (addToPool) await persistPooledCredential(store, vendor, credential, accountLabel);
+    else {
+      await noteReplacedCredential(io, store, vendor, "API key");
+      await store.setCredential(credential);
+    }
   }
   writeOut(
     io,
@@ -2326,6 +2373,9 @@ export interface OAuthLoginInvocationOptions {
    */
   readonly onFailure?: (failure: OAuthLoginFailure) => void;
   readonly defaultModelOverride?: string;
+  /** Add the completed credential to the provider pool without replacing the singleton credential. */
+  readonly addToPool?: boolean;
+  readonly accountLabel?: string;
   /** Closed-enum login failure reason for telemetry (never carries free-form text). */
   readonly onFailureReason?: (reason: LoginFailureReason) => void;
 }
@@ -2344,6 +2394,41 @@ export type OAuthLoginFailure =
  * entry point. Validates that the vendor supports OAuth BEFORE showing any terms notice; returns 2
  * for unsupported vendors, 1 on refusal/error, 0 on success.
  */
+async function persistPooledCredential(
+  store: OmegaConnectStore,
+  vendor: ConnectVendor,
+  credential: ConnectCredential,
+  label?: string,
+): Promise<void> {
+  const providerStore = new OmegaProviderStore({ dir: store.dir });
+  const material = credential.authMode === "apiKey"
+    ? { kind: "api-key" as const, secret: credential.secret }
+    : {
+        kind: "oauth" as const,
+        access: credential.secret,
+        ...(credential.refreshToken !== undefined ? { refresh: credential.refreshToken } : {}),
+        ...(credential.expiresAt !== undefined ? { expiresAt: credential.expiresAt } : {})
+      };
+  const bindingId = credential.meta?.chatgptAccountId;
+  const input = {
+    providerId: vendor,
+    label: label?.trim() || `${vendor} account`,
+    authMethod: credential.authMode === "apiKey" ? "api-key" as const : "oauth" as const,
+    material,
+    ...(bindingId !== undefined ? { binding: { kind: "chatgpt-account" as const, id: bindingId } } : {}),
+    meta: credential.meta,
+    makeDefault: false
+  };
+  const dynamicStore = providerStore as unknown as {
+    addOrUpdateAccount?: (value: typeof input) => Promise<unknown>;
+  };
+  if (dynamicStore.addOrUpdateAccount !== undefined) {
+    await dynamicStore.addOrUpdateAccount(input);
+  } else {
+    await providerStore.addAccount(input);
+  }
+}
+
 export async function loginViaOAuth(
   store: OmegaConnectStore,
   vendor: ConnectVendor,
@@ -2413,9 +2498,12 @@ async function oauthLogin(
         ...(projectId !== undefined ? { projectId } : {})
       }
     };
-    await noteReplacedCredential(io, store, vendor, "account sign-in");
-    await store.setCredential(credential);
-    if (canChatOn(vendor, credential, env)) persistDefaultUserChatBackend(chatConfigHome(store.dir, env), vendor, defaultModelForVendor(vendor, "oauth"), { onlyIfUnset: true });
+    if (options.addToPool === true) await persistPooledCredential(store, vendor, credential, options.accountLabel);
+    else {
+      await noteReplacedCredential(io, store, vendor, "account sign-in");
+      await store.setCredential(credential);
+    }
+    if (canChatOn(vendor, credential, env)) persistDefaultUserChatBackend(chatConfigHome(store.dir, env), vendor, defaultModelForVendor(vendor, "oauth"), { onlyIfUnset: options.addToPool !== true });
     writeOut(io, `Stored ${vendor} ADC OAuth credential (${credential.secret.preview()}) in ${store.file}.\n`);
     return 0;
   }
@@ -2631,7 +2719,8 @@ async function oauthLogin(
       ...(Object.keys(meta).length > 0 ? { meta } : {})
     });
     // Persist the completed login first so a slow/failing optional org lookup never loses the credential.
-    await store.setCredential(credential);
+    if (options.addToPool === true) await persistPooledCredential(store, vendor, credential, options.accountLabel);
+    else await store.setCredential(credential);
     if (vendor === "opencode") {
       const orgId = await fetchOpenCodeOrgId(result.accessToken.reveal(), io.fetch ?? fetch);
       if (orgId !== undefined) {
@@ -2709,6 +2798,8 @@ async function reuseForeignCredential(
     readonly silentIfMissing?: boolean;
     readonly enterpriseHost?: string;
     readonly resourceName?: string | undefined;
+    readonly addToPool?: boolean;
+    readonly accountLabel?: string;
   } = {}
 ): Promise<number> {
   const provider = CONNECT_OAUTH_PROVIDERS[vendor];
@@ -2718,9 +2809,12 @@ async function reuseForeignCredential(
       writeErr(io, `Could not reuse Azure CLI credentials: ${maskEchoedValue(result.reason ?? "unknown reason")}\n`);
       return 1;
     }
-    await noteReplacedCredential(io, store, vendor, "account sign-in");
-    await store.setCredential(result.credential);
-    persistDefaultUserChatBackend(chatConfigHome(store.dir, env), vendor, defaultModelForVendor(vendor, result.credential.authMode), { onlyIfUnset: true });
+    if (options.addToPool === true) await persistPooledCredential(store, vendor, result.credential, options.accountLabel);
+    else {
+      await noteReplacedCredential(io, store, vendor, "account sign-in");
+      await store.setCredential(result.credential);
+    }
+    persistDefaultUserChatBackend(chatConfigHome(store.dir, env), vendor, defaultModelForVendor(vendor, result.credential.authMode), { onlyIfUnset: options.addToPool !== true });
     writeOut(io, `Imported azure oauth credential from ${result.origin ?? "Azure CLI"} (${result.credential.secret.preview()}; read-only, the source was not modified).\n`);
     return 0;
   }
@@ -2757,9 +2851,13 @@ async function reuseForeignCredential(
     writeErr(io, `Could not reuse ${maskEchoedSpan(vendor)} credentials: ${maskEchoedValue(result.reason ?? "unknown reason")}\n`);
     return 1;
   }
-  await noteReplacedCredential(io, store, vendor, "account sign-in");
   // Copy into Omega's OWN store; the foreign store was read-only and is never written/refreshed.
-  await store.setCredential(asNewSignIn(result.credential));
+  const imported = asNewSignIn(result.credential);
+  if (options.addToPool === true) await persistPooledCredential(store, vendor, imported, options.accountLabel);
+  else {
+    await noteReplacedCredential(io, store, vendor, "account sign-in");
+    await store.setCredential(imported);
+  }
   const replaceQuarantinedAnthropic = await hasOnlyQuarantinedAnthropicCredential(store, env);
   if (canChatOn(vendor, result.credential, env)) persistDefaultUserChatBackend(chatConfigHome(store.dir, env), vendor, defaultModelForVendor(vendor, result.credential.authMode), {
     onlyIfUnset: true,
