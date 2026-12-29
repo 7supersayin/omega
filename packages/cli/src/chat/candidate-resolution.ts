@@ -14,13 +14,13 @@ import {
   type HistoricalSnapshotManifest,
 } from "./historical-snapshot-boundary.js";
 import {
-  SOCIETY_CANDIDATE_RESOLUTION_PROTOCOL,
+  SOCIETY_CANDIDATE_RESOLUTION_MARKER, SOCIETY_CANDIDATE_RESOLUTION_PROTOCOL,
   normalizeSocietyCandidate,
   type SocietyCandidateReconciliationReceipt,
   type SocietyCandidateResolutionReceipt,
 } from "../society/candidate-reconciliation.js";
 
-export const SOCIETY_CANDIDATE_RESOLUTION_MARKER = "OMEGA_CANDIDATE_RESOLUTION:" as const;
+export { SOCIETY_CANDIDATE_RESOLUTION_MARKER };
 export const CANDIDATE_COMPUTATION_RECEIPT_MARKER = "OMEGA_CANDIDATE_COMPUTATION:" as const;
 export const CANDIDATE_COMPUTATION_RECEIPT_PROTOCOL = "omega-candidate-computation/v1" as const;
 export const CANDIDATE_COLLECTION_UNION_MANIFEST_PROTOCOL =

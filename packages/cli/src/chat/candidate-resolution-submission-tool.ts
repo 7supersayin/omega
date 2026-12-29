@@ -1,10 +1,10 @@
 import { withBuiltInToolIdentity, type JsonObject, type ToolDefinition } from "@omega/core";
 import {
   normalizeSocietyCandidate,
+  SOCIETY_CANDIDATE_RESOLUTION_MARKER,
   SOCIETY_CANDIDATE_RESOLUTION_PROTOCOL,
   type SocietyCandidateResolutionReceipt,
 } from "../society/candidate-reconciliation.js";
-import { SOCIETY_CANDIDATE_RESOLUTION_MARKER } from "./candidate-resolution.js";
 
 export const CANDIDATE_RESOLUTION_SUBMISSION_TOOL_NAME =
   "submit_candidate_resolution" as const;

@@ -665,22 +665,22 @@ import {
   societyCandidateReconciliationVisibleReceipt,
   type SocietyCandidateReconciliationReceipt,
   type SocietyCandidateResolutionReceipt,
-} from "../../society/candidate-reconciliation.js";
-import {
   SOCIETY_CANDIDATE_RESOLUTION_MARKER,
-  candidateResolutionEvidenceReadiness,
-  candidateResolutionEvidenceCatalog,
-  candidateResolutionBlockers,
-  candidateResolutionInstruction,
-  candidateResolutionMandatoryAxisCoverage,
-  candidateResolutionMatchesPresentedAnswer,
-  candidateResolutionVisibleReceipt,
-  parseCandidateResolutionOutput,
-  validateCandidateResolution,
+} from "../../society/candidate-reconciliation.js";
+import type {
   candidateResolutionValidatorReasonClasses,
-  type CandidateResolutionEvidenceReadiness,
-  type CandidateResolutionToolCall,
+  CandidateResolutionEvidenceReadiness,
+  CandidateResolutionToolCall,
 } from "../candidate-resolution.js";
+
+/**
+ * The checks of a candidate answer. Few tasks need them, so they are no part of the start: the first task that needs them loads
+ * them, before anything of it is asked (`loadCandidateChecks`).
+ */
+let candidateChecks: typeof import("../candidate-resolution.js") | undefined;
+const loadCandidateChecks = async (): Promise<void> => {
+  candidateChecks ??= await import("../candidate-resolution.js");
+};
 import {
   CANDIDATE_RESOLUTION_SUBMISSION_TOOL_NAME,
   CANDIDATE_RESOLUTION_SUBMISSION_TOOL_NAMES,
@@ -9986,7 +9986,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             if (taskGuidance.length > 0) preExecutionContractGuidance.push(taskGuidance);
           }
           if (societyTaskTreeEntry === undefined && candidateResolutionRequired) {
-            preExecutionContractGuidance.push(candidateResolutionInstruction({
+            await loadCandidateChecks(); preExecutionContractGuidance.push(candidateChecks!.candidateResolutionInstruction({
               contract: turnAnswerContractShape,
               taskText: routeText,
               includeFinalEnvelope: !engageSociety,
@@ -10276,7 +10276,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 turnAnswerContractShape.required || society.candidateReconciliation?.required === true
               );
               candidateResolutionStreamBoundaryActive = candidateResolutionRequired;
-              if (candidateResolutionRequired) {
+              if (candidateResolutionRequired) { await loadCandidateChecks();
                 candidateResolutionAuthorityOpened = true;
                 turnCandidateResolution = pendingCandidateResolutionReceipt(turnAnswerContractShape);
               }
@@ -10428,7 +10428,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                   ? [societyCandidateReconciliationVisibleReceipt()]
                   : []),
                 ...(candidateResolutionRequired
-                  ? [candidateResolutionVisibleReceipt()]
+                  ? [candidateChecks!.candidateResolutionVisibleReceipt()]
                   : []),
               ];
               const note = finalizationReceipts.length > 0
@@ -10461,14 +10461,14 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                   ? [societyCandidateReconciliationInstruction(society.candidateReconciliation)]
                   : []),
                 ...(candidateResolutionRequired
-                  ? [candidateResolutionInstruction({
+                  ? [candidateChecks!.candidateResolutionInstruction({
                       contract: turnAnswerContractShape,
                       taskText: routeText,
                       ...(society.candidateReconciliation !== undefined
                         ? { reconciliation: society.candidateReconciliation }
                         : {}),
-                      blockers: candidateResolutionBlockers(memberToolResults, turnAnswerContractShape),
-                      evidenceCatalog: candidateResolutionEvidenceCatalog(
+                      blockers: candidateChecks!.candidateResolutionBlockers(memberToolResults, turnAnswerContractShape),
+                      evidenceCatalog: candidateChecks!.candidateResolutionEvidenceCatalog(
                         memberToolResults,
                         candidateResolutionToolCalls,
                         routeText,
@@ -11144,10 +11144,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               try {
                 const recoveryInput = [
                     toolTraceFailureContinuationPrompt(`${routeText}${unseenFiles}`, recoveryError, recoveryVisibleText, recoveredToolResults),
-                    ...(candidateResolutionRequired ? [candidateResolutionInstruction({
+                    ...(candidateResolutionRequired ? [candidateChecks!.candidateResolutionInstruction({
                       contract: turnAnswerContractShape,
                       taskText: routeText,
-                      evidenceCatalog: candidateResolutionEvidenceCatalog(
+                      evidenceCatalog: candidateChecks!.candidateResolutionEvidenceCatalog(
                         [...memberToolResults, ...recoveredToolResults],
                         candidateResolutionToolCalls,
                         routeText,
@@ -11439,7 +11439,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             output: string,
             evidenceResults = candidateEvidenceResults(),
             evidenceCalls = candidateEvidenceCalls(),
-          ) => validateCandidateResolution({
+          ) => candidateChecks!.validateCandidateResolution({
             output,
             contract: turnAnswerContractShape,
             ...(turnCandidateReconciliation !== undefined
@@ -11454,7 +11454,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             textOf(out?.content),
           );
           const currentCandidateResolutionReadiness = (): CandidateResolutionEvidenceReadiness => (
-            candidateResolutionEvidenceReadiness({
+            candidateChecks!.candidateResolutionEvidenceReadiness({
               contract: turnAnswerContractShape,
               taskText: routeText,
               toolResults: candidateEvidenceResults(),
@@ -11495,7 +11495,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 ...memberToolResults,
                 ...(out.toolResults ?? []),
               ];
-              const mandatoryAxisCoverage = candidateResolutionMandatoryAxisCoverage({
+              const mandatoryAxisCoverage = candidateChecks!.candidateResolutionMandatoryAxisCoverage({
                 contract: turnAnswerContractShape,
                 taskText: routeText,
                 toolResults: settledCandidateEvidence,
@@ -11513,7 +11513,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 visibleReceipt: "Candidate remediation: completing source, coverage, computation, and receipt obligations in host order.",
                 modelInstruction: [
                   `Runtime-owned remediation plan: ${remediationPlan}. Complete phases in order; do not repeat a settled phase, and do not embed or compare against a proposed terminal candidate inside executable source.`,
-                  candidateResolutionInstruction({
+                  candidateChecks!.candidateResolutionInstruction({
                     contract: turnAnswerContractShape,
                     taskText: routeText,
                     ...(turnCandidateReconciliation !== undefined
@@ -11522,7 +11522,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                     blockers: initialResolution.blockers,
                     validationReasons: initialResolution.reasons,
                     ...(mandatoryAxisCoverage !== undefined ? { mandatoryAxisCoverage } : {}),
-                    evidenceCatalog: candidateResolutionEvidenceCatalog(
+                    evidenceCatalog: candidateChecks!.candidateResolutionEvidenceCatalog(
                       settledCandidateEvidence,
                       candidateResolutionToolCalls,
                       routeText,
@@ -11898,14 +11898,14 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 modelInstruction: [
                   answerContractAuditInstruction(contractGate),
                   ...(candidateResolutionRequired
-                    ? [candidateResolutionInstruction({
+                    ? [candidateChecks!.candidateResolutionInstruction({
                         contract: turnAnswerContractShape,
                         taskText: routeText,
                         ...(turnCandidateReconciliation !== undefined
                           ? { reconciliation: turnCandidateReconciliation }
                           : {}),
-                        blockers: candidateResolutionBlockers(settledResults, turnAnswerContractShape),
-                        evidenceCatalog: candidateResolutionEvidenceCatalog(
+                        blockers: candidateChecks!.candidateResolutionBlockers(settledResults, turnAnswerContractShape),
+                        evidenceCatalog: candidateChecks!.candidateResolutionEvidenceCatalog(
                           settledResults,
                           candidateResolutionToolCalls,
                           routeText,
@@ -12053,7 +12053,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           const resolveFinalPresentation = (): void => {
             const providerText = out === undefined || providerRecoveryFailed ? "" : textOf(out.content).trim();
             rawFinalText = candidateResolutionRequired
-              ? parseCandidateResolutionOutput(providerText).answerText
+              ? candidateChecks!.parseCandidateResolutionOutput(providerText).answerText
               : providerText;
             finalText = rawFinalText;
             workflowReceipt = undefined;
@@ -12161,7 +12161,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               const baseOut = out;
               const frozenEvidenceResults = candidateEvidenceResults(baseOut);
               const frozenEvidenceCalls = candidateEvidenceCalls();
-              terminalCandidateResolutionReadiness = candidateResolutionEvidenceReadiness({
+              terminalCandidateResolutionReadiness = candidateChecks!.candidateResolutionEvidenceReadiness({
                 contract: turnAnswerContractShape,
                 taskText: routeText,
                 toolResults: frozenEvidenceResults,
@@ -12221,7 +12221,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                     statusLabel: options.index === 1
                       ? "binding the final answer to a typed evidence receipt"
                       : "correcting the typed evidence receipt",
-                    visibleReceipt: candidateResolutionVisibleReceipt(),
+                    visibleReceipt: candidateChecks!.candidateResolutionVisibleReceipt(),
                     modelInstruction: [
                       `[runtime-owned typed candidate-resolution boundary] This is bounded typed attempt ${options.index} of at most two. The original task, current candidate, and settled tool receipts are already in context; do not repeat acquisition or computation.`,
                       ...(options.index === 2
@@ -12250,7 +12250,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                           ? options.priorIssueClasses ?? []
                           : options.hostResolution.reasons,
                       )}.`,
-                      `Runtime evidence catalog: ${candidateResolutionEvidenceCatalog(
+                      `Runtime evidence catalog: ${candidateChecks!.candidateResolutionEvidenceCatalog(
                         frozenEvidenceResults,
                         frozenEvidenceCalls,
                         routeText,
@@ -12286,7 +12286,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 const terminalProviderText = dispatch.continuationOut === undefined
                   ? ""
                   : textOf(dispatch.continuationOut.content).trim();
-                const providerAnswer = parseCandidateResolutionOutput(terminalProviderText).answerText;
+                const providerAnswer = candidateChecks!.parseCandidateResolutionOutput(terminalProviderText).answerText;
                 const normalizedTerminalProviderText = normalizedRuntimeControlText(
                   terminalProviderText,
                 );
@@ -12310,7 +12310,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                   && terminalProviderText === runtimeUnresolvedPresentation;
                 const candidateSubmissionMatchesAnswer = acceptedReceipt?.status === "supported"
                   && finalAnswerCandidateCount === 1
-                  && candidateResolutionMatchesPresentedAnswer(acceptedReceipt, providerAnswer);
+                  && candidateChecks!.candidateResolutionMatchesPresentedAnswer(acceptedReceipt, providerAnswer);
                 const transportValid = dispatch.ran
                   && dispatch.failed !== true
                   && dispatch.continuationOut !== undefined
@@ -12343,7 +12343,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                   providerAnswer,
                   markedOutput,
                   resolution: attemptResolution,
-                  issueClasses: candidateResolutionValidatorReasonClasses(attemptResolution.reasons),
+                  issueClasses: candidateChecks!.candidateResolutionValidatorReasonClasses(attemptResolution.reasons),
                 };
               };
 
@@ -12418,7 +12418,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                     : null,
                   retryTrigger,
                   finalDisposition: resolution.accepted ? resolution.receipt.status : "rejected",
-                  issueClasses: candidateResolutionValidatorReasonClasses(resolution.reasons),
+                  issueClasses: candidateChecks!.candidateResolutionValidatorReasonClasses(resolution.reasons),
                 })}`,
               });
             }
@@ -12428,7 +12428,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               // pass fail closed through the same semantic validator as every other rejection.
               out = {
                 ...out,
-                content: parseCandidateResolutionOutput(textOf(out.content)).answerText,
+                content: candidateChecks!.parseCandidateResolutionOutput(textOf(out.content)).answerText,
               };
               resolveFinalPresentation();
               resolution = validateCurrentCandidateResolution();
@@ -12445,7 +12445,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               sayCheck({
                 id: `candidate-resolution-unresolved-${turn}-${createIdentifierSuffix()}`,
                 role: "system",
-                text: `Candidate resolution remained unsupported and was disarmed (${candidateResolutionValidatorReasonClasses(
+                text: `Candidate resolution remained unsupported and was disarmed (${candidateChecks!.candidateResolutionValidatorReasonClasses(
                   resolution.reasons,
                 ).join(", ") || "missing durable support"}).`,
               });
@@ -12455,7 +12455,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             resolveFinalPresentation();
             if (
               resolution.accepted
-              && !candidateResolutionMatchesPresentedAnswer(resolution.receipt, finalText)
+              && !candidateChecks!.candidateResolutionMatchesPresentedAnswer(resolution.receipt, finalText)
             ) {
               const reason = "post-validation presentation changed the terminal candidate";
               turnCandidateResolution = {
@@ -16042,5 +16042,5 @@ import { SWARM_TASK, SWARMS_HAVE_ENDED, SwarmResults } from "../swarm-results.js
 import { readsOfTurnOf } from "../outside-text-of-chat.js";
 import { callsOfChat } from "../forget-calls.js"; import { besideTheTurns } from "../deleted-chat-memory.js";
 import type { ToolExecutionContext } from "@omega/core"; import { SwarmLiveBus } from "../swarm-live-bus.js";
-import { withSwarmsThatGrow } from "../swarm-live-hands.js"; import { displayAgentName } from "./job-page-parts.js";
+import { withSwarmsThatGrow } from "../swarm-live-hands.js"; import { displayAgentName } from "./agent-display-name.js";
 import { asStartingAgents, callForNewSwarm, createSwarmLines, createSwarmLiveTools, noteSecretRead, placeOfSwarm, startedOrWhyNot, SWARM_LIVE_TOOL_NAMES } from "../swarm-live-controls.js";

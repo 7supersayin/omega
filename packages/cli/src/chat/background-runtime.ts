@@ -2968,6 +2968,7 @@ import { longWaitOf, TeamBoardModel } from "./tui/team-rows.js"; import { LaneRe
 /** The agents of a swarm whose Omega has ended in the middle: what they left goes onto their branches, and the person hears where. */
 export async function tellSavedSwarmWork(workspaceRoot: string, say: (text: string) => void, json: boolean): Promise<void> {
   if (!existsSync(defaultWorktreeSweepRoot())) return;
+  const { saveOrphanedSocietyWorktrees } = await import("../society/society-worktrees.js");
   const saved = await saveOrphanedSocietyWorktrees({ workspaceRoot }).catch(() => []);
   if (saved.length === 0) return;
   const branches = saved.map(({ branch }) => branch);
@@ -2975,5 +2976,4 @@ export async function tellSavedSwarmWork(workspaceRoot: string, say: (text: stri
     ? `${JSON.stringify({ swarmWorkSaved: { protocol: "omega-chat-swarm-work/v0", branches } })}\n`
     : `\n  Omega ended while ${saved.length === 1 ? "an agent" : `${saved.length} agents`} of a swarm worked. What ${saved.length === 1 ? "it" : "they"} had written is saved on ${branches.join(", ")}.\n`);
 }
-import { saveOrphanedSocietyWorktrees } from "../society/society-worktrees.js";
 import { defaultWorktreeSweepRoot } from "./worktree-sweep.js";
