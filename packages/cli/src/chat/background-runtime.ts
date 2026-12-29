@@ -655,7 +655,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     if (sweeping) return;
     sweeping = true;
     try { const stopContainersIn = new Map<string, () => Promise<boolean>>(); // a chat in line mode ends without giving its checkouts back, so containers can outlive it until here
-      const laneRecords: WorktreeSweepLaneRecord[] = [];
+      const laneRecords: WorktreeSweepLaneRecord[] = []; if (input.worktreeSweepFs === undefined) await tellSavedSwarmWork(input.workspaceRoot, writeSweepNote, input.json);
       const fs = input.worktreeSweepFs ?? createWorktreeSweepFsIo({ workspaceRoot: input.workspaceRoot });
       const candidates = fs.listCandidates();
       const rule = { records: laneRecords, maxAgeMs: resolveWorktreeSweepMaxAgeMs(input.io.env ?? process.env), nowMs: Date.now() };
@@ -2964,3 +2964,16 @@ import { backgroundTaskAttention } from "./background-tasks.js"; import { workfl
 import { type ChildEndReason, endReasonOf, waitsForReply } from "./child-status.js"; import { LANE_STALL_NOTICE_MS } from "./lane-attention.js";
 import { savedWorkflowSince } from "./saved-workflow-lane.js"; import type { TuiNotifyEvent } from "./tui/notify-policy.js";
 import { longWaitOf, TeamBoardModel } from "./tui/team-rows.js"; import { LaneReports } from "./tui/team-lanes.js";
+
+/** The agents of a swarm whose Omega has ended in the middle: what they left goes onto their branches, and the person hears where. */
+export async function tellSavedSwarmWork(workspaceRoot: string, say: (text: string) => void, json: boolean): Promise<void> {
+  if (!existsSync(defaultWorktreeSweepRoot())) return;
+  const saved = await saveOrphanedSocietyWorktrees({ workspaceRoot }).catch(() => []);
+  if (saved.length === 0) return;
+  const branches = saved.map(({ branch }) => branch);
+  say(json
+    ? `${JSON.stringify({ swarmWorkSaved: { protocol: "omega-chat-swarm-work/v0", branches } })}\n`
+    : `\n  Omega ended while ${saved.length === 1 ? "an agent" : `${saved.length} agents`} of a swarm worked. What ${saved.length === 1 ? "it" : "they"} had written is saved on ${branches.join(", ")}.\n`);
+}
+import { saveOrphanedSocietyWorktrees } from "../society/society-worktrees.js";
+import { defaultWorktreeSweepRoot } from "./worktree-sweep.js";
