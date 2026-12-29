@@ -22,7 +22,7 @@ describe("what needs a yes on the omega web page", () => {
   let hasCalled = false;
   const provider: ModelProvider = {
     id: "asks-fixture",
-    supports: ["text", "tools"],
+    supports: ["text"],
     generate: async (request) => {
       if (!hasCalled) {
         hasCalled = true;
@@ -80,7 +80,7 @@ describe("what needs a yes on the omega web page", () => {
     expect(told).toBe("");
     const yes = await call("/api/web-yes", undefined, { id: ask.id, approved: true });
     expect(yes.status).toBe(202);
-    await vi.waitFor(() => expect(told).not.toBe(""), 10_000);
+    await vi.waitFor(() => expect(told).toContain("asked-42"), 10_000);
     expect(await asksOf()).toEqual([]);
     const again = await call("/api/web-yes", undefined, { id: ask.id, approved: true });
     expect(again.status).toBe(404);
