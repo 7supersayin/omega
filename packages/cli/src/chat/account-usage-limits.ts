@@ -105,6 +105,11 @@ function boundedDate(value: number, now = Date.now()): string | undefined {
   if (!Number.isFinite(date.getTime())) return undefined;
   return date.toISOString();
 }
+function finiteIso(value: number): string | undefined {
+  if (!Number.isFinite(value) || value < 0) return undefined;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+}
 function isoReset(value: unknown, now = Date.now()): string | undefined {
   const s = nonEmpty(value);
   if (s !== undefined) {
@@ -670,7 +675,7 @@ export async function fetchAccountUsageLimits(
   const cached = cache.get(key);
   if (!options.refresh && cached !== undefined && now() - cached.at < CACHE_TTL_MS)
     return cached.value;
-  const fetchedAt = new Date(now()).toISOString();
+  const fetchedAt = finiteIso(now()) ?? new Date().toISOString();
   let capturedRate: UsageRateLimits | undefined = options.rateLimits;
   if (capturedRate === undefined) {
     try {
@@ -691,14 +696,14 @@ export async function fetchAccountUsageLimits(
             name: bucket.name,
             ...(bucket.limit === undefined ? {} : { limit: bucket.limit }),
             ...(bucket.remaining === undefined ? {} : { remaining: bucket.remaining }),
-            ...(bucket.resetAt === undefined
+            ...(bucket.resetAt === undefined || finiteIso(bucket.resetAt) === undefined
               ? {}
-              : { resetAt: new Date(bucket.resetAt).toISOString() }),
+              : { resetAt: finiteIso(bucket.resetAt) }),
             ...(bucket.usedPercent === undefined ? {} : { usedPercent: bucket.usedPercent }),
           })),
-          ...(latest.cooldownUntil === undefined
+          ...(latest.cooldownUntil === undefined || finiteIso(latest.cooldownUntil) === undefined
             ? {}
-            : { cooldownUntil: new Date(latest.cooldownUntil).toISOString() }),
+            : { cooldownUntil: finiteIso(latest.cooldownUntil) }),
         };
       }
     } catch {
