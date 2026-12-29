@@ -13,6 +13,7 @@ import type { JsonObject } from "@omega/core";
 import { OmegaServerHttpError, swarmHubTarget } from "../omega-server-client.js";
 import { fetchOmegaServerOrExplain } from "../omega-server-unreachable.js";
 import { ownField } from "../own-fields.js";
+import { localOnlyFetch } from "../same-host-fetch.js";
 
 export const SWARM_WORKER_PROOF_HEADER = "x-omega-worker-proof";
 const COMMAND = "omega worker --swarm";
@@ -129,7 +130,8 @@ export async function requestSwarmJoinToken(
   options: SwarmHubOptions & { readonly operatorToken: string; readonly placement: SwarmPlacement },
 ): Promise<{ readonly joinToken: string; readonly expiresAt: number }> {
   const hub = swarmHubTarget("omega swarm", options.hubUrl, options.swarmId);
-  const issued = await post(hub, "join-tokens", options.placement, options.fetchImpl ?? fetch, {
+  const send = localOnlyFetch(options.fetchImpl ?? fetch, "A remote Omega server");
+  const issued = await post(hub, "join-tokens", options.placement, send, {
     authorization: `Bearer ${options.operatorToken}`,
   });
   return {
@@ -155,7 +157,7 @@ export async function enrollSwarmWorker(
   options: SwarmHubOptions & { readonly joinToken: string; readonly now?: () => number },
 ): Promise<SwarmWorkerCredential> {
   const hub = swarmHubTarget(COMMAND, options.hubUrl, options.swarmId);
-  const send = options.fetchImpl ?? fetch;
+  const send = localOnlyFetch(options.fetchImpl ?? fetch, "A remote Omega server");
   const now = options.now ?? Date.now;
   const { privateKey } = generateKeyPairSync("ed25519");
   const enrolled = await post(

@@ -1,7 +1,8 @@
 import { createHash, createPrivateKey, createPublicKey, verify } from "node:crypto";
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LocalOnlyError } from "../local-only-rule.js";
 import { OmegaServerHttpError, createSwarmHubClient } from "../omega-server-client.js";
 import {
   SWARM_WORKER_PROOF_HEADER,
@@ -172,6 +173,8 @@ describe("asking for a join token", () => {
 });
 
 describe("an enrolled worker", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("proves its own new key and never sends the private half", async () => {
     const { seen, fetchImpl } = fakeHub();
     const worker = await enroll(fetchImpl);
@@ -265,6 +268,17 @@ describe("an enrolled worker", () => {
     await expect(
       worker.fetch(`${worker.serverUrl}/x`, { method: "POST", body: new Blob(["x"]) }),
     ).rejects.toThrow("text or bytes");
+    expect(seen).toHaveLength(1);
+  });
+
+  it("sends nothing to a remote hub in local-only mode", async () => {
+    const { seen, fetchImpl } = fakeHub();
+    const worker = await enroll(fetchImpl);
+    vi.stubEnv("OMEGA_LOCAL_ONLY", "1");
+    await expect(worker.fetch(`${worker.serverUrl}/swarm/v1/x`)).rejects.toBeInstanceOf(
+      LocalOnlyError,
+    );
+    await expect(enroll(fetchImpl)).rejects.toBeInstanceOf(LocalOnlyError);
     expect(seen).toHaveLength(1);
   });
 
