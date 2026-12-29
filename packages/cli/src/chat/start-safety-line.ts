@@ -47,8 +47,8 @@ export function startSafetyLine(input: StartSafetyInput, who: "Omega" | "It" = "
     input.asLastTime === true ? `As last time, ${who === "It" ? "it" : who} ${sentence}`
       : !isUnasked ? `${who} ${sentence}`
       : who === "It" || input.place === "left" ? `${who} asks before it does more than read here.` : `${PLACE_IN_WORDS[input.place!]}: Omega asks before it does more than read.`,
-    // Below, the sentence about the files says it.
-    ...(!input.trusted && withheld.length === 0 && input.held === undefined && (isUnasked || input.mode === "auto-edit") && !line.includes(CHAT_SHELL_UNCONFINED_CLAUSE) ? [`${input.trustFix} changes that.`] : []),
+    // Always said, at every level and also where nothing waits yet: one line may stand for several, and never for this. Below, the sentence about the files says it.
+    ...(!input.trusted && withheld.length === 0 && input.held === undefined ? [`This folder is not trusted yet. ${input.trustFix} changes that.`] : []),
     ...(input.mode !== "plan" && leavesFolder.some((clause) => line.includes(clause))
       ? ["Commands can also change files outside this folder."]
       : []),

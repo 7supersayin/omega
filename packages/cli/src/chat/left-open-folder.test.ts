@@ -60,10 +60,10 @@ describe("a folder whose question was left open by a message", () => {
     expect(trustCeremonyNeededAfterArgv({}, { workspaceRoot, env })).toBe(true); // it has no answer all the same
     const line = { mode: "default", trusted: false, place: "left", trustFix: "/trust" } as const;
     expect(startSafetyLine(line)).toBe(
-      "Omega asks before it does more than read here. /trust changes that.",
+      "Omega asks before it does more than read here. This folder is not trusted yet. /trust changes that.",
     );
     expect(startSafetyLine(line, "It")).toBe(
-      "It asks before it does more than read here. /trust changes that.",
+      "It asks before it does more than read here. This folder is not trusted yet. /trust changes that.",
     );
     expect(startSafetyLine({ ...line, withheldFiles: ["AGENTS.md"] }, "It")).toBe(
       "It asks before it does more than read here. AGENTS.md is not used until you trust this folder: /trust",

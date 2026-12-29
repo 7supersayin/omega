@@ -9,6 +9,7 @@ import { projectChatConfigPermissionMode } from "../config.js";
 import { reviewFolder } from "../folder-review.js";
 import type { FolderReview } from "../folder-things.js";
 import { holdsOmegaHome, settingsAreOwn, waitsForYes, yesMayBeMarked } from "../trust-answer-kept.js";
+import { CONSENT_NAME_MAX, printableName } from "../../consent-text.js";
 import { levelWords } from "./bottom-rows.js";
 import { AGENTS_LABEL, plainWords, SETUP_LABEL, type TrustReach } from "./components/TrustPrompt.js";
 
@@ -20,16 +21,46 @@ function withAgentsAndSettings(inventory: DirectoryTrustInventory, preview: read
   return { ...inventory, groups: [...inventory.groups, ...more.map((group) => ({ kind: "tools" as const, ...group }))], total: more.reduce((sum, { items }) => sum + items.length, inventory.total) };
 }
 
+/** `.omega/<name>` at the beginning of an item, alone or in front of what lies in that folder. */
+const IN_OMEGA = /^(\.omega\/[\w.-]+)(?:\/.*)?$/su;
+/**
+ * The files and folders in `.omega` that this group speaks of, each by its whole name. Only what Omega itself wrote into an item counts, at its
+ * own place there: the rest is text that the folder chose, and a name in it, or a part of one, takes no other file from the list.
+ */
+function saidBy({ kind, label, items }: DirectoryTrustInventory["groups"][number]): readonly (string | undefined)[] {
+  switch (kind) {
+    case "hooks":
+    case "approvalSettings":
+      // The file stands first, or at the end in brackets, or it could not be read (directory-trust-unread.ts).
+      return items.map((item) => IN_OMEGA.exec(item.split(" ", 1)[0]!)?.[1] ?? / \((\.omega\/[\w.-]+)\)$/u.exec(item)?.[1] ?? /^Omega could not read (\.omega\/[\w.-]+)(?:\/\S*)? \(/u.exec(item)?.[1]);
+    case "instructions":
+      return items.map((item) => IN_OMEGA.exec(item.replace(/ setup\.projectInstructions$/u, ""))?.[1]);
+    case "tools":
+      return items.map((item) => (label === AGENTS_LABEL ? IN_OMEGA.exec(item)?.[1] : /^scheduled tasks \((\.omega\/[\w.-]+)\)$/u.exec(item)?.[1]));
+    default:
+      return [];
+  }
+}
+
 /** The files that no line of the list speaks of: without an answer the loaders read some of them not at all, and a damaged one says nothing. */
 function notNamed(files: readonly string[], { groups }: DirectoryTrustInventory, isLevelSaid: boolean): readonly string[] {
   const listed = groups.filter(({ items }) => items.length > 0);
-  const said = listed.flatMap(({ items }) => items).join("\n");
+  const said = new Set(listed.flatMap(saidBy));
   const isSaid: Readonly<Record<string, boolean>> = {
     ".omega/chat.config.json": isLevelSaid || listed.some(({ kind, label }) => kind === "mcpServers" || label === SETUP_LABEL),
     ".omega/models.json": listed.some(({ kind }) => kind === "models"),
   };
-  const more = files.filter((file) => !said.includes(file) && ownField(isSaid, file) !== true);
+  const more = files.filter((file) => !said.has(file) && ownField(isSaid, file) !== true);
   return more.includes(CHAT_MEMORY) ? more.filter((file) => !BESIDE_CHAT_MEMORY.has(file)) : more;
+}
+/**
+ * A name from the folder as the card shows it, whoever chose it: signs that steer a terminal, turn the direction of the text or are not seen
+ * are written out, a long name is cut, and one that could be read as more of the sentence stands in quotes. Only for the screen.
+ */
+function shownFile(file: string): string {
+  const name = printableName(file);
+  const short = name.length > CONSENT_NAME_MAX ? `${[...name].slice(0, CONSENT_NAME_MAX - 1).join("")}\u2026` : name;
+  return /^[^\s,;:"]+$/u.test(file) ? short : `"${short.replaceAll('"', "'")}"`;
 }
 const CHAT_MEMORY = ".omega/chat-memory.json";
 /**
@@ -115,7 +146,7 @@ async function readFolderBrings(directory: string, env: NodeJS.ProcessEnv | unde
   const more = notNamed(waits.named, inventory, level !== undefined);
   const says = [
     ...(level !== undefined ? [`But this project sets by itself that Omega ${levelWords(level)}.`] : []),
-    ...(more.length > 0 ? [`It has more that Omega uses after a yes: ${more.slice(0, 3).join(", ")}${more.length > 3 ? ` and ${more.length - 3} more` : ""}.`] : []),
+    ...(more.length > 0 ? [`It has more that Omega uses after a yes: ${more.slice(0, 3).map(shownFile).join(", ")}${more.length > 3 ? ` and ${more.length - 3} more` : ""}.`] : []),
     ...(waits.memory === undefined ? [] : [waits.memory]),
   ];
   return {
