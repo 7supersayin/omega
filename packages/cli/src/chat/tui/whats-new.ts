@@ -9,6 +9,11 @@ import { isNewerRelease } from "../../cli-version.js";
  * lines of the next release: no comments inside.
  */
 export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = {
+  "1.17.0": [
+    "Pause, sort and filter agents on a team's page",
+    "!vim and !git commit get the whole terminal",
+    "Files it makes hold only the facts you gave",
+  ],
   "1.16.0": [
     "Pick files to /undo with a live diff preview",
     "Terminal images render inline when supported",
