@@ -4819,7 +4819,7 @@ function workflowCheckpointToJson(checkpoint: AgentWorkflowCheckpoint): JsonObje
     scheduledNodeIds: [...checkpoint.scheduledNodeIds],
     matchedEdgeIds: [...checkpoint.matchedEdgeIds],
     nextNodeIds: [...checkpoint.nextNodeIds],
-    state: ownState(checkpoint.state), ...(typeof ownField(checkpoint, "graphFingerprint") === "string" ? { graphFingerprint: ownField(checkpoint, "graphFingerprint") as string } : {})
+    state: stateForJson(checkpoint.state), ...(typeof ownField(checkpoint, "graphFingerprint") === "string" ? { graphFingerprint: ownField(checkpoint, "graphFingerprint") as string } : {})
   };
 }
 
@@ -5452,7 +5452,7 @@ function withoutNestedModelStreamForwardUnless(listened: boolean, handler: impor
 import { applyWrapToolExecutionMiddleware, hasRuntimeMiddlewareHook, type RuntimeMiddleware, type RuntimeMiddlewareToolExecutionContext } from "./runtime-middleware.js";
 import type { ToolDefinition, ToolExecutionContext } from "./types.js";
 import { withNestedToolCallRunner } from "./nested-tool-call.js";
-import { forTemplates, ownState, stepReplaced, superstepsOf, withFinishedSteps, withPlainSteps, withStepsRead } from "./workflow-finished-steps.js";
+import { forTemplates, ownState, stateForJson, stepReplaced, superstepsOf, withFinishedSteps, withPlainSteps, withStepsRead } from "./workflow-finished-steps.js";
 
 /**
  * Runs a tool node's tool through the runtime's `wrapToolExecution` hooks, as the runtime runs a call from the model: each

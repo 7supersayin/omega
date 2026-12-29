@@ -7,6 +7,9 @@ import type { JsonObject, JsonValue } from "./types.js";
 import type { AgentWorkflowCheckpoint, AgentWorkflowStepResult } from "./workflow.js";
 
 /** One run's copies. `copies` only grows: a checkpoint keeps the list and how many of it were there. */
+const FINISHED_STEPS = Symbol("omega.finishedSteps");
+interface FinishedStepsView { readonly copies: readonly JsonObject[]; readonly count: number }
+
 interface Finished {
   copies: JsonObject[];
   of: AgentWorkflowStepResult[];
@@ -107,7 +110,40 @@ function settle(state: object, steps: unknown): boolean {
 function ownSteps(copies: readonly JsonObject[], count: number): JsonObject[] {
   const steps: JsonObject[] = [];
   for (let at = 0; at < count; at += 1) steps.push(ownCopy(copies[at]!) as JsonObject);
+  Object.defineProperty(steps, FINISHED_STEPS, { value: { copies, count }, enumerable: false });
   return steps;
+}
+
+/** An append-only view of two lazy checkpoint states, without forcing either state's steps getter. */
+export function appendOnlyStateSteps(previous: unknown, next: unknown): { readonly a: number; readonly t: readonly JsonValue[] } | undefined {
+  const before = unread.get(previous as object);
+  const after = unread.get(next as object);
+  if (before === undefined || after === undefined || before.copies !== after.copies || after.count < before.count) return undefined;
+  return { a: before.count, t: after.copies.slice(before.count, after.count) };
+}
+
+/** A JSON serializer view of a checkpoint state. Its step copies are private and are never returned to callers. */
+export function stateForJson(state: JsonObject): JsonObject {
+  const steps = unread.get(state);
+  if (steps === undefined) return state;
+  const list = steps.copies.slice(0, steps.count);
+  Object.defineProperty(list, FINISHED_STEPS, { value: { copies: steps.copies, count: steps.count }, enumerable: false });
+  return withSteps(state, list);
+}
+
+export function copyAppendOnlyStepsMetadata(source: unknown, target: unknown): void {
+  if (!Array.isArray(source) || !Array.isArray(target)) return;
+  const value = Object.getOwnPropertyDescriptor(source, FINISHED_STEPS)?.value as FinishedStepsView | undefined;
+  if (value === undefined) return;
+  Object.defineProperty(target, FINISHED_STEPS, { value, enumerable: false });
+}
+
+export function appendOnlySteps(previous: unknown, next: unknown): { readonly a: number; readonly t: readonly JsonValue[] } | undefined {
+  if (!Array.isArray(previous) || !Array.isArray(next)) return undefined;
+  const before = (Object.getOwnPropertyDescriptor(previous, FINISHED_STEPS)?.value as FinishedStepsView | undefined);
+  const after = (Object.getOwnPropertyDescriptor(next, FINISHED_STEPS)?.value as FinishedStepsView | undefined);
+  if (before === undefined || after === undefined || before.copies !== after.copies || after.count < before.count) return undefined;
+  return { a: before.count, t: after.copies.slice(before.count, after.count) };
 }
 
 /** The copies hold JSON, made by the run's own rules, so this one only takes them apart. */

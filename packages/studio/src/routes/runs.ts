@@ -386,6 +386,26 @@ async function deleteRunOnUrl(context: StudioRouteContext, runId: string): Promi
   context.reply.json(200, answer, { [STUDIO_RECEIPT_HEADER]: id });
 }
 
+/** Reads a bounded page of a run's durable event history. The cursor is the last returned sequence. */
+async function getRunEvents(context: StudioRouteContext): Promise<void> {
+  const runId = runIdOf(context);
+  const params = context.url.searchParams;
+  const unknown = [...params.keys()].find((key) => key !== "after" && key !== "limit");
+  if (unknown !== undefined) throw new StudioProtocolError("invalid_request", `events takes after and limit, not ${unknown}`, 400);
+  const parse = (name: string, fallback: number, max: number) => {
+    const raw = params.get(name);
+    if (raw === null) return fallback;
+    if (!/^(0|[1-9][0-9]*)$/.test(raw)) throw new StudioProtocolError("invalid_request", `${name} must be a non-negative integer`, 400);
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value > max) throw new StudioProtocolError("invalid_request", `${name} is out of range`, 400);
+    return value;
+  };
+  const after = parse("after", 0, Number.MAX_SAFE_INTEGER);
+  const limit = parse("limit", 100, 1000);
+  await readRunView(context.state, runId, "public", "row");
+  context.reply.json(200, await context.state.devStore.runStore.events.listPage(runId, after, limit));
+}
+
 /**
  * One run. `?include=request` adds the run's `request` (what it was started with: the caller's metadata without the keys the server
  * owns, and the workflow input); the default view has none, since request metadata is never published beside a run.
@@ -487,6 +507,7 @@ export const runsRoutes: readonly StudioRoute[] = [
     method: "GET", path: "/studio/v1/runs/{runId}", group: "api", operationId: "getRun",
     handle: getRun
   },
+  { method: "GET", path: "/studio/v1/runs/{runId}/events", group: "api", operationId: "getRunEvents", handle: getRunEvents },
   { method: "DELETE", path: "/studio/v1/runs/{runId}", group: "api", operationId: "deleteRun", handle: deleteRun },
   { method: "GET", path: "/studio/v1/runs/{runId}/join", group: "api", operationId: "joinRun", handle: joinRun },
   { method: "GET", path: "/studio/v1/runs/{runId}/files/{index}", group: "api", operationId: "getRunFile", emptySegments: ["index"], handle: getRunFile },

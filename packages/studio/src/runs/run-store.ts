@@ -149,6 +149,12 @@ export interface StudioRunIndexStore {
 }
 
 /** The durable per-run event log: contiguous seqs from 1, appended only by the attempt that owns the run. */
+export interface StudioRunEventPage {
+  readonly events: StudioLoggedEvent[];
+  readonly nextSeq: number;
+  readonly done: boolean;
+}
+
 export interface StudioRunEventStore {
   /** The owner-fenced event's seq. `approvalDispatch` is the execution id whose pending approvals are consumed in this write. */
   append(runId: string, ownerAttempt: string, event: JsonObject, approvalDispatch?: string): Promise<number>;
@@ -156,6 +162,8 @@ export interface StudioRunEventStore {
   completeUnsaved(runId: string, events: readonly StudioLoggedEvent[], alongside: () => void): Promise<void>;
   /** The run's events after `afterSeq`, in seq order. */
   list(runId: string, afterSeq?: number): Promise<StudioLoggedEvent[]>;
+  /** Reads at most `limit` events after the cursor, retaining only one page in memory. */
+  listPage(runId: string, afterSeq: number, limit: number): Promise<StudioRunEventPage>;
   /** The indexed workflow containing a recorded agent run, when the evidence identifies exactly one. */
   workflowRunOfAgent?(agentRunId: string): Promise<string | undefined>;
   count(runId: string): Promise<number>;

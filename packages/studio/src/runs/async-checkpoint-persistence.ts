@@ -16,10 +16,10 @@
 //   (`catchUp`). A managed owner's settle writes both in its one gate.
 
 import {
-  agentWorkflowStreamEventToJson, workflowRunBreakpointPause,
+  agentWorkflowStreamEventToJson, copyAppendOnlyStepsMetadata, workflowRunBreakpointPause,
   type AgentWorkflowCheckpoint, type AgentWorkflowRunOutput, type AgentWorkflowStepResult, type AgentWorkflowStreamEvent, type JsonObject
 } from "@omega/core";
-import { studioEventFromCore, type StudioRunStatus } from "@omega/studio-protocol";
+import { studioEventForPersistence, type StudioRunStatus } from "@omega/studio-protocol";
 import { runRow } from "./run-row.js";
 import { revisionOwner } from "../store/revision-ownership.js";
 import {
@@ -150,7 +150,7 @@ export class AsyncStudioRunRecorder implements StudioAttemptRecorder {
   }
 
   private async recordEvent(event: AgentWorkflowStreamEvent, writes: EventWrites): Promise<StudioRecordedEvent> {
-    const compact = studioEventFromCore(event);
+    const compact = studioEventForPersistence(event);
     const whole = this.projectEvent?.(compact) ?? compact;
     // This run's checkpoint shares what it has in common with the one before it, here and in every list that keeps it.
     const json = (event.path?.length ?? 0) > 0 || whole.checkpoint === undefined ? whole : { ...whole, checkpoint: sharingParts(this.checkpoints.at(-1), whole.checkpoint) };
@@ -166,7 +166,12 @@ export class AsyncStudioRunRecorder implements StudioAttemptRecorder {
     const durable = Object.hasOwn(json, "step") || Object.hasOwn(json, "checkpoint")
       ? JSON.parse(JSON.stringify(agentWorkflowStreamEventToJson(event, true))) as JsonObject : json;
     const step = Object.getOwnPropertyDescriptor(durable, "step")?.value as AgentWorkflowStepResult | undefined;
-    const checkpoint = sharingParts(json.checkpoint ?? this.checkpoints.at(-1), Object.getOwnPropertyDescriptor(durable, "checkpoint")?.value as AgentWorkflowCheckpoint | undefined);
+    const durableCheckpoint = Object.getOwnPropertyDescriptor(durable, "checkpoint")?.value as AgentWorkflowCheckpoint | undefined;
+    const projectedCheckpoint = json.checkpoint as AgentWorkflowCheckpoint | undefined;
+    if (durableCheckpoint !== undefined && projectedCheckpoint !== undefined) {
+      copyAppendOnlyStepsMetadata(projectedCheckpoint.state.steps, durableCheckpoint.state.steps);
+    }
+    const checkpoint = sharingParts(projectedCheckpoint ?? this.checkpoints.at(-1), durableCheckpoint);
     if (step !== undefined) this.steps.push(step);
     if (checkpoint !== undefined && !this.checkpoints.some((item) => item.id === checkpoint.id)) this.checkpoints.push(checkpoint);
     if (json.kind === "workflow.checkpointed" && this.saveCheckpoints && !this.forgot) {

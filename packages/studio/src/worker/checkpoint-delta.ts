@@ -67,9 +67,10 @@ export class WorkerCheckpointSender {
 
   /** The event as it is sent. `source` is the runner's checkpoint that `event.checkpoint` was made of. */
   take(event: JsonObject, source?: AgentWorkflowCheckpoint): SentWorkerEvent {
-    const checkpoint = rootCheckpointOf(event);
+    const checkpoint = source !== undefined && isRootEvent(event) ? source : rootCheckpointOf(event);
     if (checkpoint === undefined) return { event, length: jsonText(event)?.length };
-    return this.asDifference(event, checkpoint, source) ?? this.asWhole(event, checkpoint, source);
+    const full = source !== undefined && isRootEvent(event) ? { ...event, checkpoint } as unknown as JsonObject : event;
+    return this.asDifference(event, checkpoint, source) ?? this.asWhole(full, checkpoint, source);
   }
 
   /** The parent may not have taken the last event: the next checkpoint goes whole. */
@@ -116,7 +117,7 @@ export class WorkerCheckpointSender {
     const rest = jsonText(named);
     if (rest === undefined) return undefined;
     this.remember(checkpoint.id, { source, baseId: base.id, digest: digest(text) });
-    this.took(taken as AgentWorkflowCheckpoint, this.baseLength + text.length);
+    this.took(checkpoint, this.baseLength + text.length);
     const checkpointDelta = { baseId: base.id, difference };
     return { event: named, checkpointDelta, length: rest.length + text.length + base.id.length };
   }
@@ -131,7 +132,7 @@ export class WorkerCheckpointSender {
     if (own === undefined || rest === undefined) return { event, length: undefined };
     this.remember(checkpoint.id, { source, baseId: undefined, digest: digest(own) });
     this.took(
-      this.differences ? (JSON.parse(own) as AgentWorkflowCheckpoint) : undefined,
+      this.differences ? checkpoint : undefined,
       own.length,
     );
     return { event, length: rest.length - 1 + own.length };
@@ -183,6 +184,10 @@ export function withWholeCheckpoint(
   if (checkpoint.id !== id)
     throw new Error(`The worker's difference does not make checkpoint ${id}`);
   return { ...event, checkpoint };
+}
+
+function isRootEvent(event: JsonObject): boolean {
+  return !Array.isArray(event.path) || event.path.length === 0;
 }
 
 /** The checkpoint of the run itself that an event holds, not one of a run inside it. */
