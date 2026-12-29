@@ -1080,7 +1080,7 @@ function makeChatApproveToolBase(
           }));
         }
       }
-      if (builtIn === "" && unfinishedLine(await inspectBeforeApproval(sandbox, request)) !== undefined) return approveToolNotOmegas(request, io, isTty, sandbox); const policyLabel = managedToolDecision.decision === "ask"
+      if (builtIn === "" && (unfinishedLine(await inspectBeforeApproval(sandbox, request)) !== undefined || (!askedByARule && await isRefusedByInspection(sandbox, request, io)))) return approveToolNotOmegas(request, io, isTty, sandbox); const policyLabel = managedToolDecision.decision === "ask"
         ? `Managed settings require approval: ${managedToolDecision.reason}`
         : !askedByARule ? FLAGGED_CONTENT_FACTOR : `Permission profile "${activeProfile!.name}" requires approval for ${request.toolName}`;
       const allFields = toolTargetLine ? undefined : nonShellFullArgsDetail(request, ""); // a call without a command or a path is told by its other fields
@@ -4781,4 +4781,9 @@ function partsAllowed(
     allowed.add(prefix ?? text);
   }
   return dir === undefined || allowed.size === 0 ? undefined : [...allowed];
+}
+/** Whether a call of a tool that is not Omega's own is refused before any card ({@link approveToolNotOmegas}). */
+async function isRefusedByInspection(sandbox: LocalSandbox, request: ToolApprovalRequest, io: ChatCommandIo): Promise<boolean> {
+  const inspection = await inspectBeforeApproval(sandbox, request);
+  return (inspection?.refusal ?? unfinishedLineRefusal(inspection, io)) !== undefined;
 }

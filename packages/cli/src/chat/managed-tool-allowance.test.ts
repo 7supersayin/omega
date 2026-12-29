@@ -875,3 +875,57 @@ describe("managedAllowRulesForCommand", () => {
     expect(managedAllowRulesForCommand(rules, { ...call, workspace: process.cwd() })).toBeDefined();
   });
 });
+
+describe("a tools.ask or tools.deny rule for an install", () => {
+  it.each([
+    ["terminal_exec:npm install*", "npm i left-pad"],
+    ["terminal_exec:npm install*", "npm add left-pad"],
+    ["terminal_exec:npm install*", "npm ci && npm i left-pad"],
+    ["npm install*", "npm i ./localpkg"],
+    ["terminal_exec:npm i *", "npm install left-pad"],
+    ["terminal_exec:pnpm add*", "pnpm i left-pad"],
+  ])("%s also counts for %s", async (rule, line) => {
+    const setup = (workspace: string): Promise<void> =>
+      mkdir(path.join(workspace, "localpkg")).then(() => undefined);
+    for (const allow of [["*"], ["terminal_exec"]]) {
+      expect((await ask({ allow }, command(line), { setup })).decision.approved).toBe(true);
+      for (const stricter of [{ ask: [rule] }, { deny: [rule] }])
+        for (const answers of [true, false]) {
+          const managed = await ask({ allow, ...stricter }, command(line), { setup, answers });
+          expect(managed.decision.approved).toBe(false);
+          const profile = await ask({ allow }, command(line), {
+            ...{ setup, answers },
+            profileTools: stricter,
+          });
+          expect(profile.decision.approved).toBe(false);
+        }
+    }
+  });
+
+  it("leaves another package manager alone", async () => {
+    const tools = { allow: ["terminal_exec"], ask: ["terminal_exec:pnpm install*"] };
+    expect((await ask(tools, command("npm i left-pad"))).decision.approved).toBe(true);
+  });
+});
+
+describe("a command of a tool that is not Omega's own, once the run has read flagged content", () => {
+  it.each(["rm -rf build", "cat .env"])(
+    "%s is refused before any card, as before",
+    async (line) => {
+      const annotations = { readOnly: false, destructive: false, risk: "high" as const };
+      const request = { toolName: "shop_run", arguments: { command: line }, annotations };
+      for (const reason of ["asks", `asks ${RUN_INJECTION_ESCALATION_PREFIX} test`]) {
+        const { decision, cards } = await ask({}, { ...request, reason });
+        expect([decision.approved, cards.length], reason).toEqual([false, 0]);
+        expect(decision.metadata).toMatchObject({ posture: "sandbox-policy" });
+      }
+    },
+  );
+
+  it("one that the sandbox does not refuse is still asked about", async () => {
+    const reason = `asks ${RUN_INJECTION_ESCALATION_PREFIX} test`;
+    const request = { toolName: "shop_run", arguments: { command: "ls" }, reason };
+    const { decision, cards } = await ask({}, request);
+    expect([decision.approved, cards.length]).toEqual([false, 1]);
+  });
+});

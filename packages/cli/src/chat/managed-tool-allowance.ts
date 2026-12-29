@@ -111,7 +111,7 @@ export function managedAllowRulesForCommand(
     ...(policy?.ask ?? []),
   ]);
   if (withheld.length > 0) {
-    const commands = all.map((written) => {
+    const commands = all.flatMap(installSpellings).map((written) => {
       const command = written.toLowerCase();
       return { command, starts: commandStarts(command) };
     });
@@ -220,4 +220,15 @@ function readsAsWritten(call: ManagedAllowCommand): boolean {
     pipesOnlyIntoFilters(unquoted) &&
     !(shellLine.match(QUOTED) ?? []).some((quoted) => /\s/u.test(quoted))
   );
+}
+
+/** `install`, `add` and `i` behind a package manager: core rates them alike, and several managers take one for another. */
+const INSTALL_WORD =
+  /(?<![\w.-])((?:apt-get|apt|yum|apk|pip3?|npm|pnpm|yarn|brew)(?:\.(?:exe|cmd|bat|com))?\s+)(?:install|add|i)(?=\s|$)/giu;
+
+/** The command in each of these spellings, so that a rule for `npm install` also names `npm i` and `npm add`. */
+function installSpellings(command: string): readonly string[] {
+  return ["install", "add", "i"]
+    .map((word) => command.replace(INSTALL_WORD, `$1${word}`))
+    .filter((spelling, at, all) => all.indexOf(spelling) === at);
 }
