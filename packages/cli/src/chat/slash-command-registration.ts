@@ -47,7 +47,9 @@ import {
   type StatusSlashCommandInput
 } from "./status-surface.js";
 import { createStateSlashCommand, type ChatStateSlashCommandInput } from "./state-directory.js";
-import type { ChatSetupSlashCommandInput } from "./setup-surface.js";
+import type {
+  ChatSetupSlashCommandInput
+} from "./setup-surface.js";
 import type { WorkflowGuideSlashCommandInput } from "./workflow-guide-surface.js";
 import {
   bugCommandLater,

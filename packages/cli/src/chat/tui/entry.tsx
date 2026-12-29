@@ -813,7 +813,7 @@ export async function prepareChatTuiLaunch(
     : createLiveTuiController({
         io: controllerIo,
         args: cfgArgs, typedArgs: args, labelsDemo: true, showsUnsavedSignIn: true, ...(storedChoice !== undefined ? { storedChoice } : {}), ...(payerLine !== undefined ? { payerLine } : {}), ...(bringOver !== undefined ? { bringOver } : {}), ...(config !== undefined ? { leftProvider: savedProviderLeft(args, config.backend) } : {}),
-        workspaceRoot: path.resolve(workspaceRoot), keepsLevel: trustCardAnswerable,
+        workspaceRoot: path.resolve(workspaceRoot), keepsLevel: trustCardAnswerable, ...(branch !== undefined ? { branchAtStart: branch } : {}),
         ...(lifecycleObservers.length > 0
           ? { onLifecycleEvent: (event: LiveControllerLifecycleEvent) => {
               for (const observer of lifecycleObservers) observer(event);

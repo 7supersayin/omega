@@ -1484,8 +1484,7 @@ export async function maintainerSlashTokens(): Promise<readonly string[]> {
   }
   const { CHAT_MAINTAINER_COMMANDS, commandPaletteRecords } = await import("../command-palette.js");
   cachedMaintainerTokens = [...new Set(
-    commandPaletteRecords([], { includeMaintainer: true })
-      .filter((record) => CHAT_MAINTAINER_COMMANDS.includes(record.name))
+    commandPaletteRecords([], { includeMaintainer: true, only: CHAT_MAINTAINER_COMMANDS })
       .flatMap((record) => [record.name, ...record.aliases])
       .map((token) => token.toLowerCase())
   )].sort();

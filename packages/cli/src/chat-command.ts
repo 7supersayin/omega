@@ -298,6 +298,10 @@ import {
   chatHelpRequested,
   chatWorkspaceRoot
 } from "./chat/startup-runtime.js";
+// What a chat says while the setup of its project is not finished comes from chat/setup-surface.ts. It is
+// loaded where it is said, below: most chats never say it, and each of them would read a tenth of a
+// megabyte for it before the message box takes a key (packages/cli/scripts/bundle-start-graph.mjs holds
+// that file out of every start).
 import { chatOwnShell, chatSandboxNetworkHost, chatSessionSandboxStartLine, noCommandRunsNoticeOnce, unknownShellConfinementNotice } from "./chat/sandbox-policy.js";
 import { chatProviderBackendId } from "./chat/provider-catalog.js";
 import { buildLineModeAutoModelCandidates, formatAutoModelTurnReceipt, noModelLeftLine, selectAutoModelForTurn } from "./chat/auto-model-selector.js";

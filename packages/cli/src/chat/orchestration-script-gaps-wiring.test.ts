@@ -7,7 +7,8 @@ import { recordOrchestrationScriptApproval } from "./orchestration-script-approv
 import { buildOrchestrationScriptCard } from "./orchestration-script-card.js";
 import { createInlineInterpreterHost } from "./orchestration-script-inline-host.test-helper.js";
 import { orchestrationRunLockPath } from "./orchestration-script-journal.js";
-import { orchestrationRunLaneCaps, startOrchestrationRun } from "./orchestration-script-run.js";
+import { orchestrationRunLaneCaps } from "./orchestration-script-lane-caps.js";
+import { startOrchestrationRun } from "./orchestration-script-run.js";
 import { createOrchestrationScriptTool, type CreateOrchestrationScriptToolOptions } from "./orchestration-script-tool.js";
 import { FakeLaneLauncher, RUN_A, TEST_ROSTER } from "./orchestration-script.test-helper.js";
 
@@ -15,9 +16,12 @@ vi.mock("./orchestration-script-run.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("./orchestration-script-run.js")>();
   return {
     ...real,
-    startOrchestrationRun: vi.fn(real.startOrchestrationRun),
-    orchestrationRunLaneCaps: vi.fn(real.orchestrationRunLaneCaps)
+    startOrchestrationRun: vi.fn(real.startOrchestrationRun)
   };
+});
+vi.mock("./orchestration-script-lane-caps.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./orchestration-script-lane-caps.js")>();
+  return { ...real, orchestrationRunLaneCaps: vi.fn(real.orchestrationRunLaneCaps) };
 });
 
 const tempDirs: string[] = [];

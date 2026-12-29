@@ -862,7 +862,7 @@ function sameProcessEnvironment(left: NodeJS.ProcessEnv, right: NodeJS.ProcessEn
 export interface LiveControllerOptions {
   readonly io: ChatCommandIo;
   readonly args: readonly string[];
-  readonly workspaceRoot: string;
+  readonly workspaceRoot: string; /** The branch the launch has just read, for the first start: git is a program of its own, and the start would wait for it. */ readonly branchAtStart?: string;
   /** Optional observability for a single local controller instance. Never rendered by the TUI. */
   readonly onLifecycleEvent?: (event: LiveControllerLifecycleEvent) => void;
   /** Receives each sealed pre-dispatch composition attestation from the normal local controller path. */
@@ -4201,8 +4201,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   const bedrockRow = createBedrockModelRow(() => ({ vendor: activeProvider, providerId: activeProviderId, model }));
   let leftToChoose: string | undefined; // after a sign-out: a vendor with another account, which the list does not know from its files
   let signedOutOf: ProviderCredential | undefined; // the credential after which the person has to choose
-  const providersWithKeys = (): readonly string[] => modelOptions().filter(({ configured, via }) => configured && via !== "local").map(({ vendor }) => vendor); const awaitsModelChoice = (): boolean => signedOutOf !== undefined && providerCredential(liveInnerProvider) === signedOutOf;
-  let isGatewaySignedInHere = false;
+  const providersWithKeys = (among = modelOptions()): readonly string[] => among.filter(({ configured, via }) => configured && via !== "local").map(({ vendor }) => vendor); const awaitsModelChoice = (): boolean => signedOutOf !== undefined && providerCredential(liveInnerProvider) === signedOutOf;
+  let isGatewaySignedInHere = false, branchAtStart = options.branchAtStart;
   const modelOptions = (): readonly TuiModelOption[] => {
     const effectiveEnv = options.io.env ?? process.env;
     const found = withProbedLocalServers(withKeysOfSavedProfile(detectAllProviderOptions(effectiveEnv), effectiveEnv, keyHomesAtStart)), base = [...found, ...bedrockRow(found)]
@@ -5056,8 +5056,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         onApproval: (request) => { lookAtBranch(); safeHandlers.onApproval(request); },
       };
       handlers = h; if (options.showsUnsavedSignIn === true) showUnsavedSignIn((text) => h.onMessage({ id: `unsaved-sign-in-${createIdentifierSuffix()}`, role: "system", text }));
-      h.onModelOptions(modelOptions()); signedOutProviders.look(providersWithKeys());
-      const branch = currentGitBranch(options.workspaceRoot); branches.begin(branch);
+      const optionsAtStart = modelOptions(); h.onModelOptions(optionsAtStart); signedOutProviders.look(providersWithKeys(optionsAtStart)); // the list takes 20 ms to make
+      const branch = branchAtStart ?? currentGitBranch(options.workspaceRoot); branchAtStart = undefined; branches.begin(branch);
       h.onStatus({ statusLabel: "starting", busy: true, start: undefined, ...(branch !== undefined ? { branch } : {}) });
       const startupTimeoutMs = resolveTuiStartupTimeoutMs(options.io.env ?? process.env, options.startupTimeoutMs);
       let startupStage = FIRST_START_STAGE;

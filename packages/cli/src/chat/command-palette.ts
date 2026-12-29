@@ -659,6 +659,8 @@ interface ChatCommandPaletteRecordBuildOptions {
    * line (the active-turn queue, the full-screen composer's known names), never for a list a user is offered.
    */
   readonly includeMaintainer?: boolean;
+  /** Only the built-in commands of these names. Each record takes a while to make, and a chat's start asks for a few of 200. */
+  readonly only?: readonly string[];
 }
 
 interface ResolvedCommandOutcomeFilter {
@@ -3302,7 +3304,7 @@ export function commandPaletteRecords(
   const includeMaintainer = options.includeMaintainer === true;
   // A person's own command that has the name of a newer built-in: the list names the built-in `/omega:<name>`.
   const owned = new Set(palette.filter((entry) => entry.source === "extension" && SLASH_NAMES_AFTER_1_9_0.has(entry.name)).map((entry) => entry.name));
-  const built = CHAT_COMMAND_PALETTE.filter(([name]) => (includeMaintainer && CHAT_MAINTAINER_COMMANDS.includes(name)) || (includeHidden
+  const built = CHAT_COMMAND_PALETTE.filter(([name]) => options.only === undefined || options.only.includes(name)).filter(([name]) => (includeMaintainer && CHAT_MAINTAINER_COMMANDS.includes(name)) || (includeHidden
     ? !CHAT_MAINTAINER_COMMANDS.includes(name) || chatMaintainerCommandsListed()
     : isDiscoverableCommandToken(name))).map(([name, desc]) => {
     const listed = owned.has(name) ? `${BUILTIN_SLASH_PREFIX}${name.slice(1)}` : name;
