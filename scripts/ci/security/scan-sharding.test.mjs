@@ -11,10 +11,30 @@ test("Semgrep sharding is deterministic and partitions every file once", () => {
 });
 
 test("Semgrep merge proves complete union and rejects missing or duplicate shards", () => {
-  const receipt = (part, scannedFiles) => ({ tool: "semgrep", commit: "a".repeat(40), complete: false, totalFiles: 3, scannedFiles, findings: [{ file: `${part}.js` }] });
-  const merged = mergeSemgrepReceipts([receipt(1, ["a.js"]), receipt(2, ["b.js"]), receipt(3, ["c.py"])], "a".repeat(40));
+  const receipt = (part, scannedFiles) => ({
+    tool: "semgrep",
+    commit: "a".repeat(40),
+    complete: false,
+    totalFiles: 3,
+    scannedFiles,
+    findings: [{ file: `${part}.js` }],
+  });
+  const merged = mergeSemgrepReceipts(
+    [receipt(1, ["a.js"]), receipt(2, ["b.js"]), receipt(3, ["c.py"])],
+    "a".repeat(40),
+  );
   assert.equal(merged.complete, true);
   assert.deepEqual(merged.scannedFiles, ["a.js", "b.js", "c.py"]);
-  assert.throws(() => mergeSemgrepReceipts([receipt(1, ["a.js"]), receipt(2, ["b.js"])], "a".repeat(40)), /2 of 3/);
-  assert.throws(() => mergeSemgrepReceipts([receipt(1, ["a.js"]), receipt(2, ["a.js"]), receipt(3, ["c.py"])], "a".repeat(40)), /duplicate/);
+  assert.throws(
+    () => mergeSemgrepReceipts([receipt(1, ["a.js"]), receipt(2, ["b.js"])], "a".repeat(40)),
+    /2 of 3/,
+  );
+  assert.throws(
+    () =>
+      mergeSemgrepReceipts(
+        [receipt(1, ["a.js"]), receipt(2, ["a.js"]), receipt(3, ["c.py"])],
+        "a".repeat(40),
+      ),
+    /duplicate/,
+  );
 });
