@@ -41,7 +41,7 @@
     },
     "OMEGA_MODEL_BASE_URL": {
       "group": "Model endpoints",
-      "description": "Base URL of the OpenAI-compatible endpoint that `--provider chat-completions` uses when `--base-url` is not passed. The `omega model` commands and the `@omega/model-chat-provider` and `@omega/model-response-provider` factories read it too. The `gateway` backend of `omega web` requires it, and so does that of `omega chat` unless a stored gateway login or an `AGENTCC_API_KEY` gateway key supplies the endpoint: without one, both refuse to start instead of calling a placeholder URL (`packages/cli/src/chat/backend-resolution.ts:425-431`, `packages/cli/src/web-command.ts:199`)."
+      "description": "Base URL of the OpenAI-compatible endpoint that `--provider chat-completions` uses when `--base-url` is not passed. The `omega model` commands and the `@omega/model-chat-provider` and `@omega/model-response-provider` factories read it too. The `gateway` backend of `omega web` requires it, and so does that of `omega chat` unless a stored gateway login or an `AGENTCC_API_KEY` gateway key supplies the endpoint: without one, both refuse to start instead of calling a placeholder URL (`packages/cli/src/chat/backend-resolution.ts:609-630`, `packages/cli/src/web-command.ts:199`)."
     },
     "OMEGA_MODEL_BASE_URLS": {
       "group": "Model endpoints",
@@ -89,7 +89,7 @@
     },
     "OMEGA_OPENAI_MODEL": {
       "group": "Model endpoints",
-      "description": "Model for `omega chat --backend openai` when `--model` is not passed: `gpt-6.2-sol` with an API key, `gpt-6-luna` when signed in with a ChatGPT account (Codex OAuth) (`packages/cli/src/connect/backend.ts:81-84`, `:111-117`, `packages/cli/src/connect/vendor-metadata.ts:43-45`)."
+      "description": "Model for `omega chat --backend openai` when `--model` is not passed: `gpt-6.2-sol` with an API key, `gpt-6-luna` when signed in with a ChatGPT account (Codex OAuth) (`packages/cli/src/connect/backend.ts:90-93`, `:111-117`, `packages/cli/src/connect/vendor-metadata.ts:43-45`)."
     },
     "GEMINI_API_KEY": {
       "group": "Model endpoints",
@@ -337,7 +337,7 @@
     },
     "OMEGA_MODEL_RETRY": {
       "group": "Model endpoints",
-      "description": "`off`, `0` or `false` turns off the default retry of `createProviderFromModel` (so of `runAgent`, and of `omega run` on a vendor only Omega's own routes reach) and `createLiveModel`. That retry sends a request the vendor refused (a 429 that is not a spent quota, 408, 409, 502, 503, 504 or 529) again up to 3 times, waiting `Retry-After` up to a minute; not a 500, a timeout, a cut stream or a reset, except a socket closed or reset before any response to the call's only request (a kept-alive connection the server closed while idle), which is sent again. A connection failure (`ECONNREFUSED`, `ENOTFOUND` and similar) is retried only when Omega's transport proves the request did not leave the client. The agent harness route is bounded by a 10-minute total retry budget instead of the 3-retry cap. `retry: false` does the same for one provider, and a `retry` option wins over the variable (`packages/core/src/models.ts:7234-7242`, `packages/core/src/model-retry.ts:41-46`, `packages/core/src/model-provider-http-error.ts:18-19`). In `omega chat`, with its background agents, and in `omega code-worker` every request is then sent once, whatever `--max-retries` or `--model-retries` says; `/retry` asks again. It also turns off the retry that the `--backend` commands and `omega society run` put over a provider that has none of its own. That retry sends a refused request again up to 6 times, or as many as `omega run --max-retries` or, in `omega society run`, the saved `maxRetries` says; without a number it waits up to 90 seconds for a rate limit to pass; 0 turns it off (`packages/cli/src/cli-model-retry.ts:27`)."
+      "description": "`off`, `0` or `false` turns off the default retry of `createProviderFromModel` (so of `runAgent`, and of `omega run` on a vendor only Omega's own routes reach) and `createLiveModel`. That retry sends a request the vendor refused (a 429 that is not a spent quota, 408, 409, 502, 503, 504 or 529) again up to 3 times, waiting `Retry-After` up to a minute; not a 500, a timeout, a cut stream or a reset, except a socket closed or reset before any response to the call's only request (a kept-alive connection the server closed while idle), which is sent again. A connection failure (`ECONNREFUSED`, `ENOTFOUND` and similar) is retried only when Omega's transport proves the request did not leave the client. The agent harness route is bounded by a 10-minute total retry budget instead of the 3-retry cap. `retry: false` does the same for one provider, and a `retry` option wins over the variable (`packages/core/src/models.ts:7239-7247`, `packages/core/src/model-retry.ts:41-46`, `packages/core/src/model-provider-http-error.ts:18-19`). In `omega chat`, with its background agents, and in `omega code-worker` every request is then sent once, whatever `--max-retries` or `--model-retries` says; `/retry` asks again. It also turns off the retry that the `--backend` commands and `omega society run` put over a provider that has none of its own. That retry sends a refused request again up to 6 times, or as many as `omega run --max-retries` or, in `omega society run`, the saved `maxRetries` says; without a number it waits up to 90 seconds for a rate limit to pass; 0 turns it off (`packages/cli/src/cli-model-retry.ts:27`)."
     },
     "OMEGA_OPENROUTER_APP_ATTRIBUTION": {
       "group": "Model endpoints",
@@ -633,7 +633,7 @@
     },
     "OMEGA_ANTHROPIC_ADAPTIVE_MAX_TOKENS": {
       "group": "Model endpoints",
-      "description": "Floor for `max_tokens` when core's Anthropic provider uses adaptive thinking, or calls a model that thinks by default (Claude 5 and later) without a `maxTokens` of yours, so thinking cannot use up the whole answer budget. The default is 32000, also used for a non-numeric or `0` value (`packages/core/src/models.ts:5443`)."
+      "description": "Floor for `max_tokens` when core's Anthropic provider uses adaptive thinking, or calls a model that thinks by default (Claude 5 and later) without a `maxTokens` of yours, so thinking cannot use up the whole answer budget. The default is 32000, also used for a non-numeric or `0` value (`packages/core/src/models.ts:5448`)."
     },
     "OMEGA_VERTEX_PROJECT": {
       "group": "Vertex credentials",
@@ -769,7 +769,7 @@
     },
     "OMEGA_CHAT_LIVE": {
       "group": "Chat and the terminal CLI",
-      "description": "Turns on the `gateway` backend (the OpenAI-compatible endpoint in `OMEGA_MODEL_BASE_URL`) for `omega chat` and `omega web`, but only when no `--backend` is given: an explicit `--backend`, `echo` included, wins (`packages/cli/src/chat/backend-resolution.ts:648-652`, `packages/cli/src/web-command.ts:197`). Any non-empty value turns it on, including `0`. Both commands refuse to start while `OMEGA_MODEL_BASE_URL` is unset or blank, `omega chat` only when no stored gateway login or `AGENTCC_API_KEY` gateway key supplies the endpoint either; `omega web` prints the reason and exits 1 before it opens a port (`packages/cli/src/web-command.ts:199`). With no `--backend`, `omega chat` first looks for a readable Vertex credential and uses Vertex instead when it finds one (`packages/cli/src/chat/backend-resolution.ts:407`)."
+      "description": "Turns on the `gateway` backend (the OpenAI-compatible endpoint in `OMEGA_MODEL_BASE_URL`) for `omega chat` and `omega web`, but only when no `--backend` is given: an explicit `--backend`, `echo` included, wins (`packages/cli/src/chat/backend-resolution.ts:1010-1014`, `packages/cli/src/web-command.ts:197`). Any non-empty value turns it on, including `0`. Both commands refuse to start while `OMEGA_MODEL_BASE_URL` is unset or blank, `omega chat` only when no stored gateway login or `AGENTCC_API_KEY` gateway key supplies the endpoint either; `omega web` prints the reason and exits 1 before it opens a port (`packages/cli/src/web-command.ts:199`). With no `--backend`, `omega chat` first looks for a readable Vertex credential and uses Vertex instead when it finds one (`packages/cli/src/chat/backend-resolution.ts:588`)."
     },
     "OMEGA_CHAT_COST_BUDGET_USD": {
       "group": "Chat and the terminal CLI",
@@ -1005,7 +1005,7 @@
     },
     "OMEGA_CODEX_FETCH_RETRIES": {
       "group": "Chat and the terminal CLI",
-      "description": "Transport retries for the OpenAI Codex (ChatGPT sign-in) backend when the caller sets none. The default is 2 and values are clamped to 0 to 20 (`packages/cli/src/connect/backend.ts:258-261`)."
+      "description": "Transport retries for the OpenAI Codex (ChatGPT sign-in) backend when the caller sets none. The default is 2 and values are clamped to 0 to 20 (`packages/cli/src/connect/backend.ts:284-287`)."
     },
     "OMEGA_CODEX_FORCE_HTTP1": {
       "group": "Chat and the terminal CLI",
@@ -1033,7 +1033,7 @@
     },
     "OMEGA_CODE_WORKER_LLM_TIMEOUT_MS": {
       "group": "Code worker",
-      "description": "Per-model-call timeout in milliseconds for the code worker when `--llm-call-timeout-ms` and `OMEGA_TB_LLM_CALL_TIMEOUT_MS` are not set. A missing, non-numeric or non-positive value uses the default of 900000 (15 minutes). The release gate turns the timeout off (`packages/cli/src/code-worker-provider-setup.ts:142-145`, `packages/core/src/models.ts:10500`)."
+      "description": "Per-model-call timeout in milliseconds for the code worker when `--llm-call-timeout-ms` and `OMEGA_TB_LLM_CALL_TIMEOUT_MS` are not set. A missing, non-numeric or non-positive value uses the default of 900000 (15 minutes). The release gate turns the timeout off (`packages/cli/src/code-worker-provider-setup.ts:142-145`, `packages/core/src/models.ts:10505`)."
     },
     "OMEGA_CODE_WORKER_MAX_TOKENS": {
       "group": "Code worker",
@@ -1565,7 +1565,7 @@
     },
     "AZURE_AI_API_KEY": {
       "group": "Model endpoints",
-      "description": "For `azure-foundry:<model>` requests, core checks this key before `AZURE_OPENAI_API_KEY` and sends the selected key in the `api-key` header (`packages/core/src/model-registry/registry-vendor-routes.ts:55`, `packages/core/src/models.ts:10269-10275`)."
+      "description": "For `azure-foundry:<model>` requests, core checks this key before `AZURE_OPENAI_API_KEY` and sends the selected key in the `api-key` header (`packages/core/src/model-registry/registry-vendor-routes.ts:55`, `packages/core/src/models.ts:10274-10280`)."
     },
     "BLAND_AI_API_KEY": {
       "group": "Integrations",
@@ -1929,31 +1929,31 @@
     },
     "OMEGA_AI21_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend ai21` when `--model` is omitted; the default is `jamba-mini` (`packages/cli/src/connect/vendor-metadata.ts:242-244`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend ai21` when `--model` is omitted; the default is `jamba-mini` (`packages/cli/src/connect/vendor-metadata.ts:242-244`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_AIMLAPI_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend aimlapi` when `--model` is omitted; the default is `google/gemma-3-4b-it` (`packages/cli/src/connect/vendor-metadata.ts:285-287`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend aimlapi` when `--model` is omitted; the default is `google/gemma-3-4b-it` (`packages/cli/src/connect/vendor-metadata.ts:285-287`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_APERTIS_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend apertis` when `--model` is omitted; the default is `gpt-6-luna` (`packages/cli/src/connect/vendor-metadata.ts:319-321`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend apertis` when `--model` is omitted; the default is `gpt-6-luna` (`packages/cli/src/connect/vendor-metadata.ts:319-321`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_BASETEN_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend baseten` when `--model` is omitted; the default is `openai/gpt-oss-120b` (`packages/cli/src/connect/vendor-metadata.ts:217-219`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend baseten` when `--model` is omitted; the default is `openai/gpt-oss-120b` (`packages/cli/src/connect/vendor-metadata.ts:217-219`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_CLOVA_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend clova` when `--model` is omitted; the default is `HCX-005` (`packages/cli/src/connect/vendor-metadata.ts:294-296`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend clova` when `--model` is omitted; the default is `HCX-005` (`packages/cli/src/connect/vendor-metadata.ts:294-296`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_DEEPINFRA_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend deepinfra` when `--model` is omitted; the default is `meta-llama/Llama-3.3-70B-Instruct-Turbo` (`packages/cli/src/connect/vendor-metadata.ts:267-269`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend deepinfra` when `--model` is omitted; the default is `meta-llama/Llama-3.3-70B-Instruct-Turbo` (`packages/cli/src/connect/vendor-metadata.ts:267-269`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_DOUBLEWORD_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend doubleword` when `--model` is omitted; the default is `deepseek-ai/DeepSeek-V4-Flash-0731` (`packages/cli/src/connect/vendor-metadata.ts:327-329`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend doubleword` when `--model` is omitted; the default is `deepseek-ai/DeepSeek-V4-Flash-0731` (`packages/cli/src/connect/vendor-metadata.ts:327-329`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_EXPORT_MODEL": {
       "group": "Scaffolded projects",
@@ -1961,35 +1961,35 @@
     },
     "OMEGA_FEATHERLESS_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend featherless` when `--model` is omitted; the default is `meta-llama/Meta-Llama-3.1-8B-Instruct` (`packages/cli/src/connect/vendor-metadata.ts:303-305`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend featherless` when `--model` is omitted; the default is `meta-llama/Meta-Llama-3.1-8B-Instruct` (`packages/cli/src/connect/vendor-metadata.ts:303-305`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_HUGGINGFACE_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend huggingface` when `--model` is omitted; the default is `meta-llama/Llama-3.3-70B-Instruct` (`packages/cli/src/connect/vendor-metadata.ts:208-210`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend huggingface` when `--model` is omitted; the default is `meta-llama/Llama-3.3-70B-Instruct` (`packages/cli/src/connect/vendor-metadata.ts:208-210`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_NEBIUS_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend nebius` when `--model` is omitted; the default is `google/gemma-3-27b-it` (`packages/cli/src/connect/vendor-metadata.ts:225-227`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend nebius` when `--model` is omitted; the default is `google/gemma-3-27b-it` (`packages/cli/src/connect/vendor-metadata.ts:225-227`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_SAMBANOVA_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend sambanova` when `--model` is omitted; the default is `MiniMax-M3.1-Flash` (`packages/cli/src/connect/vendor-metadata.ts:276-278`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend sambanova` when `--model` is omitted; the default is `MiniMax-M3.1-Flash` (`packages/cli/src/connect/vendor-metadata.ts:276-278`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_SARVAM_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend sarvam` when `--model` is omitted; the default is `sarvam-105b` (`packages/cli/src/connect/vendor-metadata.ts:259-261`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend sarvam` when `--model` is omitted; the default is `sarvam-105b` (`packages/cli/src/connect/vendor-metadata.ts:259-261`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_SILICONFLOW_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend siliconflow` when `--model` is omitted; the default is `Qwen/Qwen2.5-7B-Instruct` (`packages/cli/src/connect/vendor-metadata.ts:251-253`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend siliconflow` when `--model` is omitted; the default is `Qwen/Qwen2.5-7B-Instruct` (`packages/cli/src/connect/vendor-metadata.ts:251-253`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_TELNYX_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend telnyx` when `--model` is omitted; the default is `zai-org/GLM-5.3-Flash` (`packages/cli/src/connect/vendor-metadata.ts:311-313`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend telnyx` when `--model` is omitted; the default is `zai-org/GLM-5.3-Flash` (`packages/cli/src/connect/vendor-metadata.ts:311-313`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_UPSTAGE_MODEL": {
       "group": "Model endpoints",
-      "description": "Model ID for `omega chat --backend upstage` when `--model` is omitted; the default is `solar-pro-4` (`packages/cli/src/connect/vendor-metadata.ts:233-235`, `packages/cli/src/connect/backend.ts:847-848`)."
+      "description": "Model ID for `omega chat --backend upstage` when `--model` is omitted; the default is `solar-pro-4` (`packages/cli/src/connect/vendor-metadata.ts:233-235`, `packages/cli/src/connect/backend.ts:943-944`)."
     },
     "OMEGA_A2A_EXTENSIONS": {
       "group": "Integrations",
@@ -2105,7 +2105,7 @@
     },
     "OMEGA_RECORD_TOOL_ARGUMENTS": {
       "group": "Chat and the terminal CLI",
-      "description": "Set to `0` to omit tool-call argument values. `omega chat --json` keeps `argumentKeys` and `argumentDigest` but omits `arguments`. In [event streams](cli/run.md#signals) (`omega run --events` or `omega chat --json --events`), `tool.started` omits `input`. Chat also accepts `--no-record-tool-arguments`; for `omega run --events`, use this variable (`packages/cli/src/chat-command.ts:1220`, `packages/cli/src/cli-main.ts:1689`)."
+      "description": "Set to `0` to omit tool-call argument values. `omega chat --json` keeps `argumentKeys` and `argumentDigest` but omits `arguments`. In [event streams](cli/run.md#signals) (`omega run --events` or `omega chat --json --events`), `tool.started` omits `input`. Chat also accepts `--no-record-tool-arguments`; for `omega run --events`, use this variable (`packages/cli/src/chat-command.ts:1220`, `packages/cli/src/cli-main.ts:2049-2056`)."
     },
     "OMEGA_STUDIO_DEPLOY_CONTROL_PLANE": {
       "group": "Integrations",

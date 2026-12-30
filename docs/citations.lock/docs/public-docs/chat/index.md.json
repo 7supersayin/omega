@@ -5,7 +5,7 @@
     "docs/public-docs/chat/index.md": {
       "packages/agent-harness/src/agent/profiles.ts:433-464": [{ "text": "export function alphaParityProfile(): HarnessProfile {", "sha": "6d29925e1c95" }],
       "packages/agent-harness/src/agent/runtime-composition.ts:169-184": [{ "text": "/** The alpha product/TUI/managed/benchmark composition with fail-closed verifier identity. */", "sha": "d6dd9cb757f5" }],
-      "packages/cli/src/chat-command.ts:2447-2493": [{ "text": "// enter the multiline assembler, active-turn command queue, or physical approval reader.", "sha": "c72c025ebebe" }],
+      "packages/cli/src/chat-command.ts:2454-2500": [{ "text": "// session's own schedules (workspaceScheduledTaskStore). One plain notice says what was withheld.", "sha": "d908215e581f" }],
       "packages/cli/src/chat-command.ts:3661-3667": [{ "text": "await activeTurnCommands.drain();", "sha": "56ae61749b18" }],
       "packages/cli/src/chat-command.ts:598-646": [{ "text": "// prompts still reach the operator without getting mixed into event records.", "sha": "c764fb86b6ba" }, { "text": "// prompts still reach the operator without getting mixed into event records.", "sha": "c764fb86b6ba" }],
       "packages/cli/src/chat-command.ts:882-992": [{ "text": "const inputCoordinator = createChatInputCoordinator({", "sha": "232bd124a306" }],
@@ -16,14 +16,14 @@
       "packages/cli/src/chat/backend-resolution.ts:583-651": [{ "text": "// is not the vendor's model set, and gating on it refused models the vendor still serves", "sha": "49ef3a7a5a64" }],
       "packages/cli/src/chat/backend-resolution.ts:971-995": [{ "text": "}", "sha": "7871698c344f" }],
       "packages/cli/src/chat/background-merge-review.ts:13-34": [{ "text": "export function backgroundTaskMergeReview(task: ChatBackgroundTask): ChatBackgroundTaskMergeReview | undefined {", "sha": "e8daf5d90536" }],
-      "packages/cli/src/chat/background-runtime.ts:1462-1510": [{ "text": "await checkpointBackgroundTasks();", "sha": "9f6485d1c119" }],
+      "packages/cli/src/chat/background-runtime.ts:1353-1401": [{ "text": "// An artifact-only lane runs on the CHAT's runtime and would inherit its interactive adversarial", "sha": "15e8f189199a" }],
       "packages/cli/src/chat/background-tasks.ts:1468-1472": [{ "text": "commands: {", "sha": "10050b0b7d5f" }],
       "packages/cli/src/chat/background-worktrees.ts:206-230": [{ "text": "let startPoint = input.base?.commit ?? \"HEAD\";", "sha": "3f813483e592" }],
       "packages/cli/src/chat/config.ts:1091-1154": [{ "text": "}", "sha": "ce292ff2e861" }],
       "packages/cli/src/chat/deferred-tools-provider.ts:160-231": [{ "text": "* - a tool the conversation already called or received a result from (Responses-style providers", "sha": "c9ab571a71f9" }],
       "packages/cli/src/chat/delegate-society-wiring.ts:381-401": [{ "text": "return createDelegateSocietyTool({", "sha": "9ff3a95c761a" }],
-      "packages/cli/src/chat/delegate-society-wiring.ts:471-490": [{ "text": "const starts = createTeamStarts(); const hands = wiring?.controls.begin(); const joins: JoinSwarm | undefined = hands === undefined ? undefined : (children, options) => writing !== undefined ? writing.join(children, hands.control, options) : joinReaders(input, children, hands.control, options); if (joins !== undefined) hands?.opens(joins);", "sha": "c6ad9b9d076b" }],
-      "packages/cli/src/chat/delegate-society-wiring.ts:501-505": [{ "text": "const laneHooks = wiring?.taskTreeHooks();", "sha": "af8c2198962b" }],
+      "packages/cli/src/chat/delegate-society-wiring.ts:472-491": [{ "text": "const binding = wiring?.memberBinding(); const level = delegationLevel.getStore() ?? 0;", "sha": "b5d219390cae" }],
+      "packages/cli/src/chat/delegate-society-wiring.ts:502-506": [{ "text": "const engineTool = buildEngineTool(options, {", "sha": "f4611149b238" }],
       "packages/cli/src/chat/forge-sandbox.ts:22-74": [{ "text": "export const CHAT_FORGE_IN_PROCESS_FLAG = \"--forge-tools-in-process\";", "sha": "f9490cc232e8" }],
       "packages/cli/src/chat/omega-runtime.ts:214": [{ "text": "}", "sha": "d10b36aa74a5" }],
       "packages/cli/src/chat/omega-runtime.ts:332-370": [{ "text": "}", "sha": "f65c6bab00cf" }],
@@ -47,12 +47,12 @@
       "packages/cli/src/chat/workflow-route-override.ts:84-95": [{ "text": "export function workflowOverrideSocietyRouting(mode: ChatWorkflowRouteOverride): ChatWorkflowSocietyRouting {", "sha": "d3241bcdebbf" }],
       "packages/cli/src/society/elastic-turn.ts:466-472": [{ "text": "const result = await runElasticSociety({", "sha": "e2f0f741b00e" }],
       "packages/cli/src/society/elastic-turn.ts:9-13": [{ "text": "* Honest scope (the chat has NO answer key — owner constraint: no benchmark oracle in chat): the `verify` port", "sha": "2fd2148eec5f" }],
-      "packages/cli/src/society/run-society.ts:494": [{ "text": "diagnostics.observeTree(result); memberCopiesBindings.get(opts)?.observe(result);", "sha": "fdfddcd46e86" }],
+      "packages/cli/src/society/run-society.ts:493": [{ "text": "const result = await runSocietyTree(charter, candidates, { quorum: 1 }, { ...treeOptions, onNodeDiagnostic: (input) => { diagnostics.observe(input); planLog.observe(input); } });", "sha": "b9f8e9703136" }],
       "packages/cli/src/society/tool-member-runner.ts:203-204": [{ "text": "export function memberSafeTools(tools: readonly ToolDefinition[]): ToolDefinition[] {", "sha": "e8105103d028" }],
       "packages/cli/src/society/tool-member-runner.ts:497-505": [{ "text": "export function createToolCapableSocietyMemberRunner(", "sha": "576d58c86ab3" }],
-      "packages/core/src/sandbox-shell-confinement.ts:455-466": [{ "text": "? probeLinuxLandlock(hasExecutable)", "sha": "820840aacb4c" }],
-      "packages/core/src/society-runtime.ts:3069-3070": [{ "text": "// A maxWallClockMs the caller set is used as given. Otherwise: with a worker, at least 30 minutes, raised", "sha": "7f19cae9d513" }],
-      "packages/core/src/society-runtime.ts:4552-4574": [{ "text": "debateRecords.set(subtaskId, record);", "sha": "d620662afb8b" }]
+      "packages/core/src/sandbox-shell-confinement.ts:451-462": [{ "text": "const platform = input.platform ?? process.platform;", "sha": "e39d88e29594" }],
+      "packages/core/src/society-runtime.ts:3053-3054": [{ "text": "// An executor owner revises after a peer review by default when a workerProvider can answer the review; `false` keeps its draft.", "sha": "afd41365f54d" }],
+      "packages/core/src/society-runtime.ts:4536-4558": [{ "text": "// The member whose answer a debate kept: the artifact is its answer, so the criterion receipt names it.", "sha": "1bce74659bcb" }]
     }
   }
 }

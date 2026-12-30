@@ -670,6 +670,6 @@ This page's flag coverage, synopsis and examples, and its account of the live te
 `packages/cli/src/code-worker-proof-inputs.ts:108-118`, `packages/cli/src/code-worker-command.ts:847-907`, `packages/cli/src/code-worker-command.ts:2074-2077`, `packages/cli/src/code-worker-proof-persistence.ts:61-100`, `packages/cli/src/code-worker-proof-persistence.ts:110-156`.
 `packages/cli/src/code-worker-command.ts:1136-1161`, `packages/cli/src/code-worker-command.ts:1324-1404`, `packages/cli/src/code-worker-mailbox-run-plan.ts:75-106`, `packages/cli/src/code-worker-mailbox-run-result.ts:18-42`, `packages/cli/src/code-worker-mailbox-run-result.ts:57-76`.
 `packages/cli/src/code-worker-command.ts:1355-1364`, `packages/cli/src/code-worker-mailbox-run-plan.ts:36-59`, `packages/cli/src/code-worker-mailbox-run-plan.ts:142-153`.
-`packages/cli/src/cli-main.ts:1117-1118`, `packages/cli/src/index.ts:182-187`, `packages/cli/src/code-worker-command.ts:1584-1588`, `packages/cli/src/code-worker-command.ts:1622`.
+`packages/cli/src/cli-main.ts:1261-1263`, `packages/cli/src/index.ts:182-187`, `packages/cli/src/code-worker-command.ts:1584-1588`, `packages/cli/src/code-worker-command.ts:1622`.
 
 </details>

@@ -284,7 +284,7 @@ Source:
 
 - `packages/cli/src/serve-token-command.ts:15-47`
 - `packages/cli/src/serve-token-command.ts:127-156`
-- `packages/cli/src/cli-main.ts:1510`
+- `packages/cli/src/cli-main.ts:1773-1776`
 
 </details>
 
