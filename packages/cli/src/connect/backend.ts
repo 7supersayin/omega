@@ -36,6 +36,7 @@ import {
 } from "./providers.js";
 import { refreshTokens } from "./oauth-flow.js";
 import {
+  canChatOn,
   OmegaConnectStore,
   type ConnectCredential,
   type ConnectVendor,
@@ -1347,7 +1348,10 @@ export async function resolveConnectBackend(
     : new OmegaProviderStore({ env, dir: store.dir });
   const allConfiguredAccounts = await providerStore.accountsFor(vendor).catch(() => []);
   const hasNativeOAuthPool = allConfiguredAccounts.some(
-    (account) => ownField(account, "provenance") === "providers-v2" && account.authMethod.includes("oauth"),
+    (account) =>
+      ownField(account, "provenance") === "providers-v2" &&
+      account.authMethod.includes("oauth") &&
+      canChatOn(vendor, { authMode: "oauth", meta: ownField(account, "meta") }, env),
   );
 
   const resolvePooledAccounts = async (oauthOnly: boolean): Promise<ConnectBackendResolution | undefined> => {

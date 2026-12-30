@@ -451,6 +451,7 @@ const SLASH_DISCOVERY_KEYWORDS_BY_TOKEN: Readonly<Record<string, readonly string
   "/undo": ["revert", "roll back", "take it back", "unedit"],
   "/model": ["backend", "provider", "switch model", "llm", "which model"],
   "/login": ["auth", "sign in", "api key", "credential", "key"],
+  "/accounts": ["accounts", "pool", "multi-account", "rotation", "cooldown"],
   "/compact": ["compress", "shrink", "context full", "summarize history"],
   "/mode": ["yolo", "autonomy", "auto approve", "full access", "unattended"],
   "/export": ["download", "save transcript", "share chat"],

@@ -1,0 +1,12 @@
+{
+  "description": "Manage pooled provider accounts stored in `~/.omega/providers.json`, switch defaults, configure multi-account rotation strategies, and clear quota cooldowns.",
+  "subcommands": {
+    "list": "List configured pooled provider accounts with health, active state, request count, and cooldown reset timers.",
+    "add": "Add another account for a vendor to the account pool by invoking `omega login <vendor> --add`.",
+    "use": "Set the specified account as the default pooled account for its provider.",
+    "remove": "Remove a pooled provider account by ID or label.",
+    "rm": "Alias for `remove`.",
+    "strategy": "Set the rotation strategy (`fill_first`, `round_robin`, `least_used`, or `random`) globally or for one vendor.",
+    "reset-cooldown": "Clear quota exhaustion and cooldown timers for one account or all pooled accounts."
+  }
+}

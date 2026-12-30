@@ -68,7 +68,6 @@ export const COMMAND_ALIASES: readonly string[] = [
   "upgrade",
   "feature",
   "providers",
-  "accounts",
   "connect",
   "onboarding",
   "onboard",

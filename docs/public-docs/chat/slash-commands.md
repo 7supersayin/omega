@@ -108,7 +108,7 @@ The chat prints six JSON receipts, keyed `model`, `mode`, `permissions`, `privac
 
 ## Every command
 
-The tables list 163 commands in nine groups and use the registry's summaries. In a default chat session, `/help --json` reports `home.inventory.total: 174`, and each registered saved workflow adds one to that total. Some commands run when typed but are not listed:
+The tables list 165 commands in nine groups and use the registry's summaries. In a default chat session, `/help --json` reports `home.inventory.total: 174`, and each registered saved workflow adds one to that total. Some commands run when typed but are not listed:
 
 - The names below come from other terminal agents and do nothing in Omega's line mode, so no menu, palette, completion or `/help all` offers them. Typed, each prints one line that names what to use instead, for example `/yolo → /mode full-access lets Omega act without asking; or start it with omega chat --yolo`, and changes nothing. With `--json`, each prints a receipt with `status: "guidance-only"`.
   - Providers and your account: `/setup-vertex`, `/setup-bedrock`, `/claude-api`, `/usage-credits`, `/upgrade`, `/passes`, `/stickers`, `/privacy-settings`, `/profile`
@@ -146,7 +146,8 @@ In the full-screen terminal, `/keybindings` runs `/keys`, which shows your keys.
 | `/activity` | `/loading`, `/working` | show loading states, active-turn queue behavior, and interrupt commands | instant |
 | `/queue` | `/queued`, `/turn-queue` | show active-turn queued commands and next-turn input (/stop or Esc returns queued items to the composer draft) | instant |
 | `/actions` | `/shortcuts`, `/after-turn` | show after-turn copy, review, verify, and handoff shortcuts | instant |
-| `/usage` | `/stats` | token, cost, turn, context, and background-task usage | instant |
+| `/usage` | `/stats` | token, cost, turn, context, account limits, and background-task usage | instant |
+| `/limits` |  | account usage windows, credits, and live rate limits | instant |
 | `/tokens` |  | token/cost usage alias with context and task counts | instant |
 | `/paste` |  | paste clipboard contents into the next prompt | instant |
 | `/eval` |  | score the last reply against a deterministic judge — `/eval <contains\|exact\|regex> <text>` | instant |
@@ -314,6 +315,7 @@ Run `/tasks` for lane IDs and `/task <id>` for one lane’s result. See [Backgro
 | `/channels` | `/channel`, `/messaging-status`, `/remotes` | ways to hand work off — terminal and manual channels | instant |
 | `/notifications` | `/notify-status`, `/presence` | notification and presence status for terminal, tasks, and messaging | instant |
 | `/login` | `/signin`, `/auth` | how to connect a provider — prints the omega login commands (the full-screen terminal opens the sign-in menu) | instant |
+| `/accounts` | `/pool` | list or manage pooled provider accounts | instant |
 | `/instructions` | `/project-instructions`, `/rules` | show or reload project instruction sources — `/instructions [reload]` | instant |
 | `/sandbox-add-read-dir` | `/add-dir` | record an extra read directory request — `/sandbox-add-read-dir <path>` | instant |
 | `/approve` |  | approve a shell command prefix for this session — `/approve <command>` | instant |

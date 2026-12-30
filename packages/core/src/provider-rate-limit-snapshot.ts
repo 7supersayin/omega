@@ -4,6 +4,7 @@
  * retains headers, response bodies, credentials, or other diagnostic text.
  */
 
+/** A single numeric rate-limit allowance or utilization bucket parsed from provider response headers. */
 export interface ProviderRateLimitBucket {
   readonly name: string;
   readonly limit?: number;
@@ -12,6 +13,7 @@ export interface ProviderRateLimitBucket {
   readonly usedPercent?: number;
 }
 
+/** Passive, value-free snapshot of rate-limit buckets and cooldown timers captured for one provider and model. */
 export interface ProviderRateLimitSnapshot {
   readonly provider: string;
   readonly model: string;
@@ -221,6 +223,7 @@ function bucket(
   };
 }
 
+/** Parse standard rate-limit headers (and bounded 429 reset fields) from a provider response into the in-memory store. */
 export function captureProviderRateLimitSnapshot(
   provider: string,
   model: string,
@@ -435,6 +438,7 @@ export function captureProviderRateLimitSnapshot(
   return snapshot;
 }
 
+/** Return the most recently captured rate-limit snapshot for a provider and model, if any. */
 export function getProviderRateLimitSnapshot(
   provider: string,
   model: string,
@@ -442,10 +446,12 @@ export function getProviderRateLimitSnapshot(
   return snapshots.get(`${provider}\0${model}`);
 }
 
+/** Return all passive provider rate-limit snapshots currently held in memory. */
 export function listProviderRateLimitSnapshots(): readonly ProviderRateLimitSnapshot[] {
   return [...snapshots.values()];
 }
 
+/** Clear all captured provider rate-limit snapshots from the in-memory store. */
 export function clearProviderRateLimitSnapshots(): void {
   snapshots.clear();
 }

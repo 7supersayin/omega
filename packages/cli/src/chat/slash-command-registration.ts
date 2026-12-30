@@ -83,6 +83,7 @@ export interface ChatModelSlashCommands<Ctx> {
 
 export interface ChatAuthSlashCommands<Ctx> {
   readonly login: ChatSlashCommand<Ctx>;
+  readonly accounts?: ChatSlashCommand<Ctx>;
   readonly logout: ChatSlashCommand<Ctx>;
 }
 
@@ -246,6 +247,7 @@ export function createBuiltinSlashCommands<Ctx>(
     channelsCommandLater<Ctx>(input.channels),
     notificationsCommandLater<Ctx>(input.notifications),
     input.auth.login,
+    ...(input.auth.accounts !== undefined ? [input.auth.accounts] : []),
     bugCommandLater<Ctx>(input.bug),
     ...(input.pr !== undefined ? [prCommandLater<Ctx>(input.pr)] : []),
     prCommentsCommandLater<Ctx>(input.prComments),

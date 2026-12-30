@@ -4,7 +4,7 @@
  * long forms. What is said about a command itself stands in plain-command-words.ts; `/cost`, `/context` and
  * `/status` stand in plain-status-words.ts.
  */
-import { atMoment } from "./asked-wait.js";
+import { atMoment, waitInWords } from "./asked-wait.js";
 import type { ChatCostSnapshot } from "./cost-surface.js";
 import { effectiveChatEffort } from "./operator-effort.js";
 import { LEVEL_NAMES } from "./plain-mode-words.js";
@@ -79,6 +79,9 @@ export function usageForPerson(
     readonly monthlyQuota: ChatUsageStatusInput["monthlyQuota"];
     readonly limit?: ChatLimit | undefined;
     readonly sentinel?: ChatUsageStatusInput["sentinel"];
+    readonly account?: ChatUsageStatusInput["account"];
+    readonly accounts?: ChatUsageStatusInput["accounts"];
+    readonly rateLimits?: ChatUsageStatusInput["rateLimits"];
   },
 ): string {
   const { monthlyQuota: month, providerUsage: left } = input;
@@ -119,8 +122,72 @@ export function usageForPerson(
       : [
           `runs now: ${count(running)} background ${running === 1 ? "task" : "tasks"} · /tasks shows them`,
         ]),
+    ...accountUsageRowsForPerson(input.account, input.rateLimits, input.accounts),
   ];
   return `${costForPerson(input.cost)}${rows.map((row) => `  ${row}\n`).join("")}`;
+}
+
+function formatResetSuffix(value: string | number | undefined): string {
+  const at = typeof value === "number" ? value : value === undefined ? undefined : Date.parse(value);
+  if (at === undefined || !Number.isFinite(at)) return "";
+  return ` · resets in ${waitInWords(Math.max(0, at - Date.now()))} (${atMoment(at)})`;
+}
+
+function accountUsageRowsForPerson(
+  account: ChatUsageStatusInput["account"],
+  rateLimits: ChatUsageStatusInput["rateLimits"],
+  accounts: ChatUsageStatusInput["accounts"],
+): readonly string[] {
+  const rows: string[] = [];
+  if (account !== undefined) {
+    const windows = account.windows ?? [];
+    for (const window of windows) {
+      const pct = window.usedPercent === undefined ? "?" : `${Math.round(window.usedPercent)}%`;
+      rows.push(`${window.name}: ${pct} used${formatResetSuffix(window.resetAt)}`);
+    }
+    if (account.credits !== undefined) {
+      const { credits } = account;
+      const suffix = credits.currency ? ` ${credits.currency}` : "";
+      const summary = credits.unlimited
+        ? "unlimited"
+        : credits.balance !== undefined
+          ? `${credits.balance}${suffix}`
+          : credits.used !== undefined && credits.limit !== undefined
+            ? `${credits.used} of ${credits.limit}${suffix} used`
+            : undefined;
+      if (summary !== undefined) rows.push(`credits: ${summary}`);
+    }
+    if (windows.length === 0 && account.credits === undefined && account.unavailableReason !== undefined) {
+      rows.push(`account limits: ${account.unavailableReason}`);
+    }
+  }
+  if (rateLimits !== undefined) {
+    for (const bucket of rateLimits.buckets) {
+      const summary =
+        bucket.remaining !== undefined && bucket.limit !== undefined
+          ? `${count(bucket.remaining)} of ${count(bucket.limit)}${bucket.unit ? ` ${bucket.unit}` : ""}`
+          : bucket.remaining !== undefined
+            ? `${count(bucket.remaining)}${bucket.unit ? ` ${bucket.unit}` : ""}`
+            : bucket.usedPercent !== undefined
+              ? `${Math.round(bucket.usedPercent)}% used`
+              : undefined;
+      if (summary !== undefined) {
+        rows.push(`rate limit (${bucket.name}): ${summary}${formatResetSuffix(bucket.resetAt)}`);
+      }
+    }
+    if (rateLimits.cooldownUntil !== undefined) {
+      const suffix = formatResetSuffix(rateLimits.cooldownUntil);
+      if (suffix) rows.push(`cooldown: active${suffix.replace(" · resets in ", " for ")}`);
+    }
+  }
+  if (accounts !== undefined && accounts.length > 0) {
+    const items = accounts.map((row) => {
+      const reset = row.resetInMs === undefined ? "" : ` (resets in ${waitInWords(row.resetInMs)})`;
+      return `${row.label} (${row.provider}, ${row.health}${row.active ? ", active" : ""})${reset}`;
+    });
+    rows.push(`accounts: ${items.join(", ")}`);
+  }
+  return rows;
 }
 
 /** `/settings` and `/config`: what is set, and the command that changes it. */

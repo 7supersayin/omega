@@ -106,8 +106,18 @@ export function createHealthSlashCommands<Ctx>(
       const providerUsage = input.getProviderUsageStatus?.();
       const monthlyQuota = input.getGatewayMonthlyQuota?.();
       const accountUsage = (name === "/usage" || name === "/limits") ? await input.getAccountUsage?.(parsed.refresh) : undefined;
-      if (!parsed.json && input.person?.() === true && accountUsage === undefined) {
-        writeOut(input.io, usageForPerson({ cost: input.getCost(), limit: input.limit, sentinel: input.getSentinel(), backgroundTasks: input.getBackgroundTasks(), providerUsage, monthlyQuota }));
+      if (!parsed.json && input.person?.() === true) {
+        writeOut(input.io, usageForPerson({
+          cost: input.getCost(),
+          limit: input.limit,
+          sentinel: input.getSentinel(),
+          backgroundTasks: input.getBackgroundTasks(),
+          providerUsage,
+          monthlyQuota,
+          ...(accountUsage?.account !== undefined ? { account: accountUsage.account } : {}),
+          ...(accountUsage?.accounts !== undefined ? { accounts: accountUsage.accounts } : {}),
+          ...(accountUsage?.rateLimits !== undefined ? { rateLimits: accountUsage.rateLimits } : {}),
+        }));
         return;
       }
       writeOut(input.io, formatUsageStatus({

@@ -2,6 +2,7 @@
   "$comment": "Hand-maintained. One sentence for each command family that `omega help --all` lists without a guide of its own, printed under its heading in docs/public-docs/reference/cli.md. Read by scripts/docs/generate-cli-reference.mjs.",
   "families": {
     "account": "Signs a person in to a hosted Omega deployment and runs agents there.",
+    "accounts": "Lists, adds, switches, removes, and configures rotation strategies and cooldown resets for pooled provider accounts.",
     "agent-mailbox": "The message store that delegated workers and their supervisor use to exchange tasks.",
     "attribute": "Ranks the likely causes of a recorded run's outcome, with a rollback reference for each.",
     "bench": "Benchmark tooling, including Terminal-Bench runs through Harbor, which need `uvx` and Docker.",
@@ -24,6 +25,7 @@
     "runtime-session": "Reads runtime sessions from a hosted Omega server.",
     "speech-provider": "Checks that a speech provider endpoint conforms to the audio contract.",
     "theme": "Lists or switches Omega's Designer TUI TrueColor theme in `~/.omega/config.json`.",
+    "usage": "Shows session token usage, provider account quota windows, credits, pooled accounts, and live rate-limit headers (alias: `omega limits`).",
     "worker-runtime": "Describes, runs and admits an external worker CLI as a delegated-work runtime.",
     "workers": "Plans and applies recovery for delegated workers that stopped mid-task."
   }

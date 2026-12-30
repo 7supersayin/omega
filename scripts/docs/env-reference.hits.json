@@ -418,7 +418,7 @@
       "packages/core/src/sandbox.ts:448"
     ],
     "OMEGA_SANDBOX_LINUX_GROUPS_EXPOSED": [
-      "packages/cli/src/chat/health-surface.ts:395",
+      "packages/cli/src/chat/health-surface.ts:405",
       "packages/core/src/sandbox-linux-mount-confinement.ts:264"
     ],
     "OMEGA_SANDBOX_STORE_UNLISTED": [
@@ -719,8 +719,8 @@
         "packages/cli/src/sign-in-policy.ts:295",
         "packages/cli/src/sign-in-policy.ts:441",
         "packages/cli/src/startup-fast-path.ts:53",
-        "packages/cli/src/startup-fast-path.ts:551",
-        "packages/cli/src/startup-fast-path.ts:568",
+        "packages/cli/src/startup-fast-path.ts:549",
+        "packages/cli/src/startup-fast-path.ts:566",
         "packages/core/src/one-key-gateway.ts:58",
         "packages/studio-protocol/src/manifest.ts:286",
         "packages/studio/src/keys/one-key.ts:34"
@@ -2059,7 +2059,7 @@
         "packages/agent-harness/src/agent/provider.ts:67",
         "packages/cli/src/chat/managed-settings.ts:1031",
         "packages/cli/src/connect/vendor-metadata.ts:61",
-        "packages/cli/src/startup-fast-path.ts:743",
+        "packages/cli/src/startup-fast-path.ts:741",
         "packages/core/src/models.ts:7059",
         "packages/core/src/models.ts:7060"
       ],
@@ -2125,7 +2125,7 @@
         "packages/bench/src/memory-eval-provider.ts:105",
         "packages/cli/src/chat/vertex-backend.ts:116",
         "packages/cli/src/cli-model-providers.ts:123",
-        "packages/cli/src/connect/backend.ts:1040",
+        "packages/cli/src/connect/backend.ts:1041",
         "packages/cli/src/model-resolver.ts:82",
         "packages/core/src/harness-os/model-planner/vertex-model.ts:59",
         "packages/core/src/model-spec-routes.ts:98"
@@ -2156,7 +2156,7 @@
         "packages/cli/src/chat/backend-resolution.ts:238",
         "packages/cli/src/chat/vertex-backend.ts:107",
         "packages/cli/src/cli-model-providers.ts:119",
-        "packages/cli/src/connect/backend.ts:1019",
+        "packages/cli/src/connect/backend.ts:1020",
         "packages/cli/src/connect/store.ts:645",
         "packages/cli/src/model-resolver.ts:79",
         "packages/cli/src/model-resolver.ts:278",
@@ -2895,7 +2895,7 @@
       "named": [
         "packages/cli/src/chat/provider-catalog-data.ts:9",
         "packages/cli/src/chat/vertex-backend.ts:40",
-        "packages/cli/src/connect/backend.ts:943",
+        "packages/cli/src/connect/backend.ts:944",
         "packages/cli/src/connect/vendor-metadata.ts:365",
         "packages/core/src/model-registry/builtin-providers.ts:525"
       ],
@@ -3802,7 +3802,7 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/connect/backend.ts:284"
+        "packages/cli/src/connect/backend.ts:285"
       ],
       "named": [],
       "literals": []
@@ -3815,7 +3815,7 @@
       ],
       "reads": [
         "packages/cli/src/code-worker-provider-setup.ts:80",
-        "packages/cli/src/connect/backend.ts:294"
+        "packages/cli/src/connect/backend.ts:295"
       ],
       "named": [],
       "literals": []
@@ -5021,7 +5021,7 @@
         "packages/cli/src/gateway-rules.ts:26"
       ],
       "named": [
-        "packages/cli/src/startup-fast-path.ts:553"
+        "packages/cli/src/startup-fast-path.ts:551"
       ],
       "literals": [
         "packages/cli/src/gateway-cli-commands.ts:81"
@@ -5169,7 +5169,7 @@
         "packages/cli/src/chat/permission-profiles.ts:76",
         "packages/cli/src/chat/session-save-fixture.test-helper.ts:95",
         "packages/cli/src/deploy-profile-connection.ts:181",
-        "packages/cli/src/startup-fast-path.ts:264",
+        "packages/cli/src/startup-fast-path.ts:262",
         "packages/core/src/oss-telemetry/config.ts:80",
         "packages/core/src/sandbox-linux-mount-confinement.ts:419",
         "packages/core/src/sandbox-shell-confinement.ts:178",
@@ -5859,7 +5859,7 @@
         "packages/cli/src/chat/provider-catalog-data.ts:47",
         "packages/cli/src/cli-main.ts:7858",
         "packages/cli/src/cli-main.ts:9759",
-        "packages/cli/src/cli-main.ts:14620",
+        "packages/cli/src/cli-main.ts:14626",
         "packages/cli/src/model-command.ts:401",
         "packages/cli/src/model-command.ts:981",
         "packages/cli/src/model-command.ts:1008",
@@ -6047,7 +6047,7 @@
         "packages/cli/src/chat/retry-policy.ts:30",
         "packages/cli/src/chat/retry-policy.ts:40",
         "packages/cli/src/chat/retry-policy.ts:65",
-        "packages/cli/src/cli-main.ts:14820",
+        "packages/cli/src/cli-main.ts:14826",
         "packages/cli/src/cli-model-providers.ts:164",
         "packages/cli/src/cli-model-retry.ts:32",
         "packages/cli/src/run-spec-file.ts:171",
@@ -6923,8 +6923,8 @@
       "named": [
         "packages/cli/src/connect/store.ts:187",
         "packages/cli/src/profiles-command.ts:136",
-        "packages/cli/src/startup-fast-path.ts:266",
-        "packages/cli/src/startup-fast-path.ts:711"
+        "packages/cli/src/startup-fast-path.ts:264",
+        "packages/cli/src/startup-fast-path.ts:709"
       ],
       "literals": [
         "packages/cli/src/deploy-profile-connection.ts:81",
@@ -6973,7 +6973,7 @@
         "packages/cli/src/chat/key-stores.ts:11",
         "packages/cli/src/chat/key-stores.ts:47",
         "packages/cli/src/chat/key-stores.ts:108",
-        "packages/cli/src/connect/backend.ts:1345",
+        "packages/cli/src/connect/backend.ts:1346",
         "packages/cli/src/connect/known-secret-values.ts:482",
         "packages/cli/src/connect/providers.ts:580",
         "packages/cli/src/doctor/doctor-command.ts:106",
@@ -6984,7 +6984,7 @@
       ],
       "named": [
         "packages/cli/src/chat/config-surface.ts:267",
-        "packages/cli/src/startup-fast-path.ts:463"
+        "packages/cli/src/startup-fast-path.ts:461"
       ],
       "literals": []
     },
@@ -9998,7 +9998,7 @@
         "packages/cli/src/cli-model-providers.ts:136",
         "packages/cli/src/cli-model-providers.ts:146",
         "packages/cli/src/code-worker-provider-setup.ts:112",
-        "packages/cli/src/connect/backend.ts:2645",
+        "packages/cli/src/connect/backend.ts:2649",
         "packages/cli/src/connect/model-list-refresh.ts:423",
         "packages/cli/src/connect/own-address.ts:71",
         "packages/cli/src/connect/own-server-host.ts:43",
@@ -10012,7 +10012,7 @@
         "packages/studio/src/keys/key-check.ts:84"
       ],
       "named": [
-        "packages/cli/src/startup-fast-path.ts:514"
+        "packages/cli/src/startup-fast-path.ts:512"
       ],
       "literals": [
         "packages/agent-server/src/serve/auth/provider-settings.ts:25",

@@ -12304,6 +12304,12 @@ Commands:
   omega setup                                      guided first-run chat setup
   omega login <vendor> --api-key [--key <value>]  store a model API key (vendors: ${vendorListText()}; ${localServerNote()})
   omega auth status                               show configured model credentials without printing secrets
+  omega accounts list [--provider <vendor>] [--json]  list pooled provider accounts and cooldown status
+  omega accounts add <vendor> [--label <name>]    add another account to the provider pool via omega login --add
+  omega accounts use <account-id-or-label>        set the default pooled account for its provider
+  omega accounts remove|rm <account-id-or-label>  remove a pooled account
+  omega accounts strategy [<vendor>] <fill_first|round_robin|least_used|random>  set multi-account rotation strategy
+  omega accounts reset-cooldown [<account-id-or-label>]  clear quota cooldowns for one or all pooled accounts
   omega chat [--backend <vendor>] [--model <id>]  start the terminal chat experience
   omega usage [--json] [--refresh]            show session and provider usage limits\n  omega limits [--json] [--refresh]           show account windows and reset times\n  omega doctor [--fix] [--online] [--proxy] [--verbose] [--json]  diagnose your setup, verify keys online, look at a proxy of Claude Code or Codex, and repair what is safely fixable\n  omega doctor sandbox [--json]                   this host's sandbox: the probe, what it affects, and each fix\n  omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]  check a Studio server and list the route families it serves
   omega update [--check] [--yes]                  update this CLI in place (also: omega upgrade)

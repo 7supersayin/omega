@@ -12,7 +12,7 @@
       "packages/cli/src/auth-command.ts:796-810": [{ "text": "(flag === \"--vendor\" || flag === \"--provider\") &&", "sha": "2e7c29337972" }],
       "packages/cli/src/auth-command.ts:866-940": [{ "text": "}", "sha": "5f32afe6a2d9" }],
       "packages/cli/src/auth-command.ts:978-1008": [{ "text": "return UNKNOWN_VENDOR_EXIT_CODE;", "sha": "3eccb7778627" }],
-      "packages/cli/src/connect/backend.ts:1529-1552": [{ "text": "authMode: \"apiKey\",", "sha": "e8b9c115bb2d" }],
+      "packages/cli/src/connect/backend.ts:1529-1552": [{ "text": ");", "sha": "a724ba47cdb5" }],
       "packages/cli/src/connect/providers.ts:131-157": [{ "text": "anthropic: {", "sha": "2d6e1fb0459a" }],
       "packages/cli/src/connect/store.ts:140-143": [{ "text": "const STORE_FILE = \"connect.json\";", "sha": "e861d0a6ff32" }],
       "packages/cli/src/connect/store.ts:206-212": [{ "text": "export function connectBaseHomeDir(env: NodeJS.ProcessEnv = process.env): string {", "sha": "07f87c183675" }],

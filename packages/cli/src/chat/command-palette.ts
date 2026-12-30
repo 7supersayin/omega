@@ -93,6 +93,7 @@ export const CHAT_COMMAND_PALETTE: ReadonlyArray<readonly [name: string, descrip
   ["/channels", "ways to hand work off — terminal and manual channels"],
   ["/notifications", "notification and presence status for terminal, tasks, and messaging"],
   ["/login", "how to connect a provider — prints the omega login commands (the full-screen terminal opens the sign-in menu)"],
+  ["/accounts", "list or manage pooled provider accounts"],
   ["/instructions", "show or reload project instruction sources — /instructions [reload]"],
   ["/trust", "trust this folder so Omega reads its AGENTS.md — /trust reset forgets a saved trust"],
   ["/context", "what's in the chat context now, and how to adjust it"],
@@ -2429,6 +2430,7 @@ const CHAT_COMMAND_CATEGORY_BY_NAME: Record<string, ChatCommandCategory> = {
   "/notifications": "setup",
   "/keybindings": "setup",
   "/login": "setup",
+  "/accounts": "setup",
   "/instructions": "setup",
   "/trust": "setup",
   "/setup-bedrock": "setup",
@@ -2669,6 +2671,7 @@ const CHAT_COMMAND_USAGE_BY_NAME: Partial<Record<string, string>> = {
   "/focus": "/focus [--json]",
   "/scroll-speed": "/scroll-speed [--json]",
   "/login": "/login [provider] [--json] | /signin [provider] [--json] | /auth [provider] [--json]",
+  "/accounts": "/accounts [list [--provider <vendor>] | use <id|label> | strategy [<vendor>] <mode> | reset-cooldown [id|label]] [--json] | /pool [args]",
   "/logout": "/logout [provider] [--json] | /signout [provider] [--json]",
   "/setup-bedrock": "/setup-bedrock [--json]",
   "/setup-vertex": "/setup-vertex [--json]",
@@ -2811,6 +2814,7 @@ const CHAT_COMMAND_STATIC_ALIASES_BY_NAME: Partial<Record<string, readonly strin
   "/title": ["/rename"],
   "/why": ["/blame"],
   "/login": ["/signin", "/auth"],
+  "/accounts": ["/pool"],
   "/logout": ["/signout"]
 };
 
@@ -2827,6 +2831,7 @@ const CHAT_COMMAND_STATIC_ACCEPTS_ARGS_BY_NAME: Partial<Record<string, boolean>>
   "/actions": true,
   "/queue": true,
   "/login": true,
+  "/accounts": true,
   "/connect": true,
   "/channels": true,
   "/notifications": true,
@@ -4450,7 +4455,7 @@ function suggestCommandRecords(token: string, rows: readonly ChatCommandPaletteR
 }
 
 /** Another word for the command goes before any name that is only spelled like it. */
-const MEANT_BY_ANOTHER_WORD = 2;
+const MEANT_BY_ANOTHER_WORD = 0.5;
 
 function normalizeCommandToken(value: string): string {
   return value.toLowerCase().replace(/^\//, "").replace(/^user:/, "");
