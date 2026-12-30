@@ -6370,12 +6370,12 @@ export async function runSociety(
     }
   };
 
-  let abortFailure: { readonly error: object } | undefined;
-  // Each conflicted path just before the plan's integrating subtask ran; set only when it ran with conflicts.
-  let conflictPathsBeforeIntegratingSubtask: ReadonlyMap<SocietyWorkDirectoryConflict, ConflictPathState> | undefined;
-  const takeTurnBack = giveBackSocietyRunTurn(runLimiter); try { // a society started in a member's work planned on its turn; its members need it now
-    for (let waveIndex = 0; waveIndex < waves.length; waveIndex++) {
-      throwIfSocietyAborted(signal);
+  let abortFailure: { readonly error: object } | undefined; const joining = options.memberTaskControl?.joining; joining?.open(subtaskById.keys()); let grownLimiter: SocietyRunLimiter | undefined;
+  const seatJoined = (part: OrderedSubtask): string => { subtasks = [...subtasks, part]; subtaskById.set(part.id, part); if (memberTaskLifecycle !== undefined) memberTaskIdBySubtaskId.set(part.id, `${memberTaskLifecycle.nodeId}:member-task:${subtasks.length}`); const memberId = joinSociety(part, { society, seat: (members) => replaceRuntimeSocietyMembers(members), clone: cloneOffspringAgentMember, enter: (member) => { agentRoom.join({ id: member.endpoint.id, kind: "agent" as const, displayName: member.role, permissions: { canSpeak: true, canHear: true, canAddress: true } }); traceEndpoints.push({ id: member.endpoint.id, kind: "agent", agentId: member.endpoint.id, name: member.role }); if (memoryPlane !== undefined) { try { memberHandles.set(member.endpoint.id, memoryPlane.planeFor(member.endpoint.id)); } catch (error) { recordSharedMemoryFailure("member-authority", error); } } if (capabilityPlane !== undefined) capabilityHandles.set(member.endpoint.id, capabilityPlane.forMember(member.endpoint.id)); } }); ownerMap.set(part.id, memberId); progressLedger.perSubtask.set(part.id, { assignee: memberId, state: "pending", attempts: 0 }); if (joining?.rules.raisesLimits === true) termination = { ...termination, maxSubtaskRuns: termination.maxSubtaskRuns + 2, maxRounds: termination.maxRounds + 2, maxMessages: termination.maxMessages + 20 }; return part.id; }; // Each conflicted path just before the plan's integrating subtask ran; set only when it ran with conflicts.
+  const seatReady = (): string[] => { const ids = (joining?.ready((id) => !["pending", "claimed", "redelegated"].includes(progressLedger.perSubtask.get(id)?.state ?? "pending")) ?? []).map(seatJoined); if (ids.length > 0) seatMeshLanes(); return ids; }, joinsAfter = (): boolean => { const ids = terminatedBy === undefined ? seatReady() : []; if (ids.length > 0) waves = [...waves, ids]; return ids.length > 0; }, joinsBefore = (index: number): void => { const ids = seatReady(); if (ids.length > 0) waves = [...waves.slice(0, index), ids, ...waves.slice(index)]; else joining?.close(); }; let conflictPathsBeforeIntegratingSubtask: ReadonlyMap<SocietyWorkDirectoryConflict, ConflictPathState> | undefined;
+  const widthNow = (width: number): number => joining?.widthFrom(width) ?? width, joinedLimiter = (width: number): SocietyRunLimiter => options.runLimiter !== undefined || widthNow(width) <= width ? runLimiter : grownLimiter?.size === widthNow(width) ? grownLimiter : (grownLimiter = createLocalSocietyRunLimiter(widthNow(width))); const takeTurnBack = giveBackSocietyRunTurn(runLimiter); try { // a society started in a member's work planned on its turn; its members need it now
+    for (let waveIndex = 0; waveIndex < waves.length || joinsAfter(); waveIndex++) {
+      throwIfSocietyAborted(signal); if (waves[waveIndex]!.length === 1 && waves[waveIndex]![0] === integratingSubtaskId) joinsBefore(waveIndex); // the parts are put together after all of them
       const wave = waves[waveIndex]!;
       activeWaveIndex = waveIndex;
       if (terminatedBy !== undefined) break;
@@ -6777,12 +6777,12 @@ export async function runSociety(
         if (terminatedBy !== undefined) break; // a slice after a stop starts nothing and makes no copies
         const toIsolate = waveSubtasksToIsolate(slice);
         const isolation = toIsolate.length > 0 ? await isolateWaveWorkDirectory(waveIndex, toIsolate) : undefined;
-        const waveWidth = isolation?.kind === "sequential" ? 1 : maxConcurrentSubtasks; const waveAdmission = runAdmissionBlockReason; const refuseWaveSubtask = (reason: string): void => { terminatedBy ??= reason; };
+        const waveWidth = isolation?.kind === "sequential" ? 1 : maxConcurrentSubtasks; const waveAdmission = runAdmissionBlockReason; const refuseWaveSubtask = (reason: string): void => { terminatedBy ??= reason; }; const queue = [...slice], joinNow = (): number => { if (joining !== undefined && isolation === undefined) { const more = seatReady(); if (more.length > 0) { queue.push(...more); waves = waves.map((ids, index) => (index === waveIndex ? [...ids, ...more] : ids)); } } return queue.length; };
         try {
           if (waveWidth <= 1) {
             // Default: strictly sequential — dispatch, settle, then next (the legacy byte-identical path).
-            for (const subtaskId of slice) {
-              const tripped = checkWaveBudgets(0);
+            for (let at = 0; at < queue.length || joinNow() > at; at += 1) {
+              const subtaskId = queue[at]!, tripped = checkWaveBudgets(0);
               if (tripped !== undefined) {
                 terminatedBy = tripped;
                 break;
@@ -6797,21 +6797,21 @@ export async function runSociety(
             // then propagates the FIRST error: no detached lifecycles, no second rejection left unhandled. maxMessages: a
             // dispatch whose delegation is not posted yet (awaitingPost) will send it, so the next dispatch waits for a sibling
             // to settle while those would reach the budget, as at width 1; a wave its members' own messages still take past it says so.
+            // Parts that join meanwhile (society-joining.ts) come behind those of the wave, while there is one in flight or one to begin.
             const inFlight = new Map<string, Promise<void>>();
-            let lifecycleErrored = false;
-            let firstLifecycleError: unknown;
-            for (const subtaskId of slice) {
-              while ((inFlight.size >= waveWidth || (awaitingPost.size > 0 && totalMessages + awaitingPost.size >= termination.maxMessages)) && !lifecycleErrored) {
-                await Promise.race(inFlight.values());
+            let lifecycleErrored = false, firstLifecycleError: unknown;
+            for (let at = 0; ; at += 1) {
+              while (!lifecycleErrored && (joinNow() <= at ? joining !== undefined && inFlight.size > 0 : inFlight.size >= widthNow(waveWidth) || (awaitingPost.size > 0 && totalMessages + awaitingPost.size >= termination.maxMessages))) {
+                await Promise.race(joining === undefined ? inFlight.values() : [...inFlight.values(), joining.arrival()]);
               }
-              if (lifecycleErrored) break;
-              const tripped = checkWaveBudgets(inFlight.size);
+              if (lifecycleErrored || at >= queue.length) break;
+              const subtaskId = queue[at]!, tripped = checkWaveBudgets(inFlight.size);
               if (tripped !== undefined) {
                 terminatedBy = tripped;
                 break;
               }
               awaitingPost.add(subtaskId); // released when its delegation is posted, or when it settles without posting one
-              const lifecycle = limitedWaveSubtask(runLimiter, signal, waveAdmission, refuseWaveSubtask, () => runWaveSubtask(subtaskId))
+              const lifecycle = limitedWaveSubtask(joinedLimiter(waveWidth), signal, waveAdmission, refuseWaveSubtask, () => runWaveSubtask(subtaskId))
                 .catch((err: unknown) => {
                   if (!lifecycleErrored) {
                     lifecycleErrored = true;
@@ -6889,7 +6889,7 @@ export async function runSociety(
     if (signal?.aborted !== true || !memberTaskErrorWasCanceled(error)) throw error;
     abortFailure = { error: error as object };
   } finally {
-    meshBus?.seat?.(societyId, []); await takeTurnBack().catch(() => undefined); // the member canceled while it waits: no turn
+    joining?.close(); for (const part of joining?.left() ?? []) seatJoined(part); meshBus?.seat?.(societyId, []); await takeTurnBack().catch(() => undefined); // the member canceled while it waits: no turn
   }
 
   // ==========================================================================
@@ -8925,4 +8925,36 @@ import { asTurn, insideTurn } from "./shell-background-jobs.js";
 
 function isStalledSubtaskReason(reason: string | undefined): boolean {
   return reason !== undefined && (reason.includes("Model stream stalled") || reason.includes("MODEL_STREAM_STALLED"));
+}
+
+/** Members that join while the society works (society-joining.ts), merged into the control that a tree gives its nodes. */
+export interface SocietyRuntimeMemberTaskControl {
+  /** The host's door into this society. Only the root of a tree has one. */
+  readonly joining?: SocietyJoining;
+}
+import type { SocietyJoining } from "./society-joining.js";
+
+/** Seats a new member for a part that joins: one like the member of the same role, under a name of its own. */
+function joinSociety(part: OrderedSubtask, to: {
+  readonly society: AgentSociety;
+  readonly seat: (members: readonly AgentSocietyMember[]) => void;
+  readonly clone: (like: AgentSocietyMember, id: string) => AgentSocietyMember;
+  readonly enter: (member: AgentSocietyMember) => void;
+}): string {
+  const { members } = to.society;
+  const taken = new Set(members.map((member) => member.endpoint.id));
+  let nth = members.length;
+  while (taken.has(`candidate-${nth}-${part.role}`)) nth += 1;
+  const id = `candidate-${nth}-${part.role}`;
+  const like = members.find((member) => member.role === part.role) ?? members[0]!;
+  const { parentMemberId: _parent, ...metadata } = to.clone(like, id).metadata ?? {};
+  const member: AgentSocietyMember = {
+    ...to.clone(like, id),
+    role: part.role,
+    endpoint: { ...like.endpoint, id, agentId: id, name: part.role },
+    metadata: { ...metadata, joined: true } as JsonObject,
+  };
+  to.seat([...members, member]);
+  to.enter(member);
+  return id;
 }

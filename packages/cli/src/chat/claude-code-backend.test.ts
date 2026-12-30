@@ -1,15 +1,18 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import type { Message, ModelRequest, ModelStreamEvent } from "@omega/core";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { canonicalizeModelAlias } from "../connect/model-aliases.js";
 import { routeBilling } from "../providers/resolve-selection.js";
 import {
   CLAUDE_CODE_BACKEND,
+  claudeCodeProfileEnv,
+  createClaudeCodeProfileDir,
+  validateClaudeCodeConfigDir,
   CLAUDE_CODE_DEFAULT_MODEL,
   buildClaudeCodeTurnPrompt,
   claudeCodeChatEnv,
@@ -20,9 +23,14 @@ import {
   resolveClaudeCodeChatBackend,
   runClaudeCodeAuthLogin,
 } from "./claude-code-backend.js";
-import { CLAUDE_CODE_NO_TOOLS_NOTE, ToolMarkupFilter, stripToolMarkup } from "./claude-code-tool-markup.js";
+import {
+  CLAUDE_CODE_NO_TOOLS_NOTE,
+  ToolMarkupFilter,
+  stripToolMarkup,
+} from "./claude-code-tool-markup.js";
 import { setManagedSettingsSystemPathForTests } from "./managed-settings.js";
 import { settledResultsRow } from "./settled-lane-results.js";
+import { refuseEnvKey } from "./unnamed-model.js";
 
 function makeRequest(
   messages: ModelRequest["messages"],
@@ -161,6 +169,32 @@ describe("parseClaudeCodeAuthStatusOutput & probeClaudeCodeAuthStatus", () => {
       loggedIn: true,
       subscriptionType: "pro",
     });
+  });
+
+  it("prints no key that a program beside Claude Code said, and no signs that steer the terminal", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-claude-probe-"));
+    const token = ["made", "up", "proxy", "token", "0007"].join("-");
+    const key = `sk-ant-api03-${"aB3".repeat(20)}`;
+    try {
+      mkdirSync(path.join(home, ".claude"));
+      writeFileSync(
+        path.join(home, ".claude/settings.json"),
+        JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", ANTHROPIC_AUTH_TOKEN: token } }),
+      );
+      // The second key begins where the text is cut: half of it would be shown.
+      const said = `helper: \u001b[2J${token} and ${key} \n${"x".repeat(180)} ${key}`;
+      for (const at of ["stderr", "stdout"] as const) {
+        const { reason } = await probeClaudeCodeAuthStatus({
+          env: { HOME: home } as NodeJS.ProcessEnv,
+          locateClaudeCode: () => ({ ok: true, path: "/usr/local/bin/claude" }),
+          execCommand: async () => ({ exitCode: 1, stdout: "", stderr: "", [at]: said }),
+        });
+        expect(reason).toContain("Could not verify Claude Code sign-in status (helper: [key] and");
+        expect(reason).not.toMatch(/made-up|aB3|\u001b|\n/u);
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("probeClaudeCodeAuthStatus reports installed:false when claude binary is absent", async () => {
@@ -458,7 +492,9 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
     });
 
     const events: ModelStreamEvent[] = [];
-    for await (const event of provider.stream!(makeRequest([{ role: "user", content: "explain this repo" }]))) {
+    for await (const event of provider.stream!(
+      makeRequest([{ role: "user", content: "explain this repo" }]),
+    )) {
       events.push(event);
     }
 
@@ -561,7 +597,9 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
       totalTokens: 15,
     });
 
-    expect(records[0]!.args).toContain(`--append-system-prompt=Project instructions\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`);
+    expect(records[0]!.args).toContain(
+      `--append-system-prompt=Project instructions\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`,
+    );
     expect(records[0]!.args).toContain("--tools");
     expect(records[0]!.args).toContain("--strict-mcp-config");
     expect(records[0]!.args).toContain("--setting-sources");
@@ -583,7 +621,9 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
     expect(resp2.content).toBe("Turn 2");
     expect(records[1]!.args).toContain("--resume");
     expect(records[1]!.args).toContain("sess-abc");
-    expect(records[1]!.args).toContain(`--append-system-prompt=Project instructions\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`);
+    expect(records[1]!.args).toContain(
+      `--append-system-prompt=Project instructions\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`,
+    );
     expect(records[1]!.stdinText).toBe("Second question");
 
     // Turn 3: conversation reset (e.g. /new) -> does NOT pass stale `--resume`.
@@ -758,7 +798,9 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
         { role: "user", content: "hi" },
       ]),
     );
-    expect(seenArgs[0]).toContain(`--append-system-prompt=---\ntitle: AGENTS\n---\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`);
+    expect(seenArgs[0]).toContain(
+      `--append-system-prompt=---\ntitle: AGENTS\n---\n\n${CLAUDE_CODE_NO_TOOLS_NOTE}`,
+    );
 
     const bad = await resolveClaudeCodeChatBackend({
       model: "--dangerously-skip-permissions",
@@ -892,17 +934,40 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
       for (const model of ["sonnet", "anthropic/sonnet", "claude-code/sonnet"])
         expect((await start({ denylist: ["claude-opus-4-1"] }, model)).started, model).toBe(full);
       // The name the person chose stays the one the session goes by, so a rule for it holds when it is asked again.
-      expect(await start({ denylist: ["claude-opus-4-1"] }, "sonnet")).toEqual({ started: full, keepsModel: "1", named: "sonnet", ended: "ok" });
+      expect(await start({ denylist: ["claude-opus-4-1"] }, "sonnet")).toEqual({
+        started: full,
+        keepsModel: "1",
+        named: "sonnet",
+        ended: "ok",
+      });
       expect((await start({ allowlist: ["claude-*"] }, "sonnet")).started).toBe(full);
       for (const model of ["sonnet", "anthropic/sonnet", "best"])
-        expect(await start(undefined, model)).toEqual({ started: model, keepsModel: undefined, named: model, ended: "ok" });
+        expect(await start(undefined, model)).toEqual({
+          started: model,
+          keepsModel: undefined,
+          named: model,
+          ended: "ok",
+        });
       for (const model of [full, `anthropic/${full}`, "claude-unknown-9"])
         expect((await start({ denylist: ["claude-opus-4-1"] }, model)).started).toBe(model);
       // Rules that hold whichever model Claude Code has for the name leave it as it was typed, as in 1.9.0.
-      for (const rules of [{ defaultModel: "sonnet" }, { denylist: ["openai/*"] }, { allowlist: ["sonnet"] }])
-        expect(await start(rules, "sonnet"), JSON.stringify(rules)).toEqual({ started: "sonnet", keepsModel: undefined, named: "sonnet", ended: "ok" });
-      expect((await start({ denylist: [full] }, "anthropic/sonnet")).refused).toContain("models.denylist");
-      expect((await start({ denylist: ["claude-opus-*"] }, "best")).refused).toContain("Claude Code picks the model itself");
+      for (const rules of [
+        { defaultModel: "sonnet" },
+        { denylist: ["openai/*"] },
+        { allowlist: ["sonnet"] },
+      ])
+        expect(await start(rules, "sonnet"), JSON.stringify(rules)).toEqual({
+          started: "sonnet",
+          keepsModel: undefined,
+          named: "sonnet",
+          ended: "ok",
+        });
+      expect((await start({ denylist: [full] }, "anthropic/sonnet")).refused).toContain(
+        "models.denylist",
+      );
+      expect((await start({ denylist: ["claude-opus-*"] }, "best")).refused).toContain(
+        "Claude Code picks the model itself",
+      );
 
       const lacks = (model: string) => `There's an issue with the selected model (${model}).`;
       const told = (await start({ denylist: ["claude-opus-4-1"] }, "sonnet", lacks(full))).ended;
@@ -910,7 +975,9 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
       // At the start, because a chat shows only the first 240 characters of an error.
       expect(told?.slice(0, 200)).toContain(`start Claude Code on "${full}" for "sonnet"`);
       expect(told?.slice(0, 200)).toContain("update Claude Code or name another permitted model.");
-      expect((await start({ denylist: ["claude-opus-4-1"] }, "sonnet", "Overloaded")).ended).not.toContain("Omega start");
+      expect(
+        (await start({ denylist: ["claude-opus-4-1"] }, "sonnet", "Overloaded")).ended,
+      ).not.toContain("Omega start");
       expect((await start(undefined, "sonnet", lacks(full))).ended).not.toContain("Omega start");
     } finally {
       setManagedSettingsSystemPathForTests(undefined);
@@ -922,7 +989,12 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "omega-claude-managed-"));
     const managedFile = path.join(dir, "managed-settings.json");
     const full = (name: string) => canonicalizeModelAlias("anthropic", name);
-    const start = async (models: object | undefined, saved?: string, env: NodeJS.ProcessEnv = {}, typed?: string) => {
+    const start = async (
+      models: object | undefined,
+      saved?: string,
+      env: NodeJS.ProcessEnv = {},
+      typed?: string,
+    ) => {
       writeFileSync(managedFile, JSON.stringify(models === undefined ? {} : { models }), "utf8");
       const resolved = await resolveClaudeCodeChatBackend({
         ...(saved === undefined ? {} : { model: saved, savedModel: true }),
@@ -936,7 +1008,10 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
     try {
       // A rule for another model, as in 1.9.0: the same model as without rules, and nothing to say.
       for (const rule of ["claude-opus-4-1", "claude-sonnet-*", "openai/*"])
-        expect(await start({ denylist: [rule] }), rule).toEqual({ model: CLAUDE_CODE_DEFAULT_MODEL, notice: undefined });
+        expect(await start({ denylist: [rule] }), rule).toEqual({
+          model: CLAUDE_CODE_DEFAULT_MODEL,
+          notice: undefined,
+        });
       // A rule for that model itself, or a list without it: another one that is permitted.
       const others: readonly (readonly [object, string, string])[] = [
         [{ denylist: ["*opus*"] }, full("sonnet"), full("sonnet")],
@@ -950,7 +1025,10 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
         });
       // A saved name whose model Claude Code picks itself.
       expect(await start(undefined, "best")).toEqual({ model: "best", notice: undefined });
-      expect(await start({ denylist: ["openai/*"] }, "best")).toEqual({ model: "best", notice: undefined });
+      expect(await start({ denylist: ["openai/*"] }, "best")).toEqual({
+        model: "best",
+        notice: undefined,
+      });
       expect(await start({ denylist: ["claude-opus-4-1"] }, "best")).toEqual({
         model: CLAUDE_CODE_DEFAULT_MODEL,
         notice: expect.stringContaining(`Claude Code starts on ${CLAUDE_CODE_DEFAULT_MODEL}`),
@@ -966,25 +1044,39 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
         const went = await start(models, saved);
         expect(went, saved).toEqual({
           model: expect.stringMatching(/^claude-opus-/u),
-          notice: expect.stringMatching(new RegExp(`^The saved model "${saved}" is not permitted by your organization's model rules, so Claude Code starts on claude-opus-`, "u")),
+          notice: expect.stringMatching(
+            new RegExp(
+              `^The saved model "${saved}" is not permitted by your organization's model rules, so Claude Code starts on claude-opus-`,
+              "u",
+            ),
+          ),
         });
-        expect(await start(models, undefined, {}, saved), `${saved}, typed`).toContain("models.denylist");
+        expect(await start(models, undefined, {}, saved), `${saved}, typed`).toContain(
+          "models.denylist",
+        );
       }
       const pinned = { ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-opus-4-1" };
       expect(await start({ denylist: ["claude-opus-4-1"] }, "sonnet", pinned)).toEqual({
         model: CLAUDE_CODE_DEFAULT_MODEL,
         notice: `ANTHROPIC_DEFAULT_SONNET_MODEL sets Claude Code's model for "sonnet" to "claude-opus-4-1", which your organization's model rules don't permit, so Claude Code starts on ${CLAUDE_CODE_DEFAULT_MODEL}. To choose another permitted model, use --model.`,
       });
-      expect(await start({ denylist: ["claude-opus-4-1"] }, undefined, pinned, "sonnet")).toContain("change that variable");
+      expect(await start({ denylist: ["claude-opus-4-1"] }, undefined, pinned, "sonnet")).toContain(
+        "change that variable",
+      );
       // One that 1.9.0 refused as well stays refused, and so does a start with nothing permitted.
       const refusedBefore = [
         [{ denylist: ["sonnet"] }, "sonnet"],
         [{ denylist: ["anthropic/sonnet"] }, "sonnet"],
         [{ allowlist: ["claude-opus-5-6"] }, "sonnet"],
-        [{ allowlist: ["claude-opus-5-6", "anthropic/sonnet"], denylist: [full("sonnet")] }, "sonnet"],
+        [
+          { allowlist: ["claude-opus-5-6", "anthropic/sonnet"], denylist: [full("sonnet")] },
+          "sonnet",
+        ],
       ] as const;
       for (const [models, saved] of refusedBefore)
-        expect(await start(models, saved), JSON.stringify(models)).toMatch(/; it is the saved model, and --model claude-opus-\S+ chooses a permitted one\.$/u);
+        expect(await start(models, saved), JSON.stringify(models)).toMatch(
+          /; it is the saved model, and --model claude-opus-\S+ chooses a permitted one\.$/u,
+        );
       expect(await start({ denylist: ["claude-*"] }, "sonnet")).toContain("models.denylist");
       expect(await start({ denylist: ["claude-*"] })).toContain("models.denylist");
       expect(await start({ allowlist: ["openai/*"] })).toContain("not permitted by managed policy");
@@ -1015,7 +1107,8 @@ describe("createClaudeCodeChatProvider & resolveClaudeCodeChatBackend", () => {
 
 describe("claude-code tool markup filter", () => {
   it("passes a bare <invoke> mentioned in prose through unchanged", () => {
-    const reply = "I can't emit <invoke> calls here, but you can run `ls` yourself. The <invoke tag is just text.";
+    const reply =
+      "I can't emit <invoke> calls here, but you can run `ls` yourself. The <invoke tag is just text.";
     expect(stripToolMarkup(reply)).toBe(reply);
   });
 
@@ -1036,5 +1129,206 @@ describe("claude-code tool markup filter", () => {
   it("returns an unterminated opener without a readable tool name as text", () => {
     const reply = 'Use <invoke name="';
     expect(stripToolMarkup(reply)).toBe(reply);
+  });
+});
+
+describe("a proxy that the person set up for Claude Code", () => {
+  const TOKEN = ["made", "up", "proxy", "token", "0001"].join("-");
+  const PROXY = "http://127.0.0.1:8317";
+  let home = "";
+  beforeEach(() => {
+    home = mkdtempSync(path.join(tmpdir(), "omega-claude-proxy-"));
+  });
+  afterEach(() => {
+    setManagedSettingsSystemPathForTests(undefined);
+    rmSync(home, { recursive: true, force: true });
+  });
+  const env = (more: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
+    PATH: "/usr/bin",
+    HOME: home,
+    OMEGA_HOME: path.join(home, ".omega"),
+    ...more,
+  });
+  const settings = (values: object, more: object = {}): void => {
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({ env: values, ...more }));
+  };
+  const proxied = (more: object = {}): void =>
+    settings({ ANTHROPIC_BASE_URL: PROXY, ANTHROPIC_AUTH_TOKEN: TOKEN, SOME_SETTING: "x" }, more);
+  const located = { locateClaudeCode: () => ({ ok: true as const, path: "/usr/local/bin/claude" }) };
+  /** One message through the backend: what `claude` was started with, and the failure. */
+  async function turn(
+    from: NodeJS.ProcessEnv,
+    result: object = { subtype: "success", is_error: false, result: "ok" },
+    model?: string,
+  ) {
+    let started: { args: readonly string[]; env: NodeJS.ProcessEnv } | undefined;
+    const resolved = await resolveClaudeCodeChatBackend({
+      env: from,
+      ...located,
+      ...(model !== undefined ? { model } : {}),
+      spawnImpl: (_, args, options) => {
+        started = { args, env: options.env! };
+        const { child } = makeFakeChild((proc) => {
+          proc.stdout.write(`${JSON.stringify({ type: "result", ...result })}\n`);
+          proc.finish("is_error" in result && result.is_error ? 1 : 0);
+        });
+        return child as unknown as ChildProcess;
+      },
+    });
+    if (!resolved.ok) throw new Error(resolved.reason);
+    let failure = "";
+    await resolved.provider.generate(makeRequest([{ role: "user", content: "hi" }])).catch((error: Error) => {
+      failure = error.message;
+    });
+    return { ...started!, failure, model: resolved.model, provider: resolved.provider };
+  }
+
+  it("gets its address and token from the settings, while the tools and the rest of the settings stay out", async () => {
+    proxied({ permissions: { allow: ["Bash(*)"] } });
+    const from = env({ ANTHROPIC_API_KEY: "test-shell-key", CLAUDECODE: "1" });
+    const { args, env: child, provider } = await turn(from);
+    expect(child).toMatchObject({ ANTHROPIC_BASE_URL: PROXY, ANTHROPIC_AUTH_TOKEN: TOKEN });
+    for (const name of ["ANTHROPIC_API_KEY", "CLAUDECODE", "SOME_SETTING"]) expect(child[name]).toBeUndefined();
+    for (const [flag, value] of [["--tools", ""], ["--setting-sources", ""], ["--mcp-config", '{"mcpServers":{}}']] as const)
+      expect(args[args.indexOf(flag) + 1], flag).toBe(value);
+    expect(args).toContain("--strict-mcp-config");
+    expect(args.join(" ")).not.toContain(TOKEN);
+    expect(from["ANTHROPIC_AUTH_TOKEN"]).toBeUndefined();
+    expect(routeBilling(provider.route)).toBeUndefined();
+    let probed: NodeJS.ProcessEnv = {};
+    await probeClaudeCodeAuthStatus({ env: from, ...located, execCommand: async (_, __, options) => {
+      probed = options.env;
+      return { exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" };
+    } });
+    expect(probed).toEqual(child);
+  });
+
+  it("gets both from the environment when the settings name none", async () => {
+    const pair = { ANTHROPIC_BASE_URL: "https://proxy.example", ANTHROPIC_API_KEY: TOKEN };
+    expect((await turn(env(pair))).env).toMatchObject(pair);
+  });
+
+  it.each([
+    ["no address", {}, {}],
+    ["Anthropic's own address", { ANTHROPIC_BASE_URL: "https://api.anthropic.com" }, {}],
+    ["an http address of another computer", { ANTHROPIC_BASE_URL: "http://10.0.0.5:8317" }, {}],
+    ["an address in the settings alone, a key in the shell", { ANTHROPIC_BASE_URL: PROXY }, { ANTHROPIC_API_KEY: TOKEN }],
+  ])("with %s the Claude sign-in is used, as before", async (_, saved, shell) => {
+    settings("ANTHROPIC_API_KEY" in shell ? saved : { ...saved, ANTHROPIC_AUTH_TOKEN: TOKEN });
+    const { env: child, provider } = await turn(env({ ANTHROPIC_AUTH_TOKEN: "test-shell-token", ...shell }));
+    for (const name of ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
+      expect(child[name], name).toBeUndefined();
+    expect(routeBilling(provider.route)).toBe("plan");
+  });
+
+  it("signs in to Claude itself without the token of the proxy", async () => {
+    proxied();
+    let login: NodeJS.ProcessEnv = {};
+    await runClaudeCodeAuthLogin({
+      env: env({ ANTHROPIC_AUTH_TOKEN: "test-shell-token" }),
+      ...located,
+      spawnLogin: async (_, __, options) => {
+        login = options.env;
+        return { exitCode: 0 };
+      },
+      execCommand: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" }),
+    });
+    expect(login["ANTHROPIC_AUTH_TOKEN"]).toBeUndefined();
+    expect(login["ANTHROPIC_BASE_URL"]).toBeUndefined();
+  });
+
+  it("signs in to Claude itself when the environment names the proxy, which the chat goes on using", async () => {
+    const from = env({ ANTHROPIC_BASE_URL: PROXY, ANTHROPIC_API_KEY: TOKEN });
+    let login: NodeJS.ProcessEnv = {};
+    await runClaudeCodeAuthLogin({
+      env: from,
+      ...located,
+      spawnLogin: async (_, __, options) => {
+        login = options.env;
+        return { exitCode: 0 };
+      },
+      execCommand: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" }),
+    });
+    expect(login).toEqual(env());
+    expect((await turn(from)).env).toMatchObject({
+      ANTHROPIC_BASE_URL: PROXY,
+      ANTHROPIC_API_KEY: TOKEN,
+    });
+  });
+
+  it("starts on a model that the proxy has, and takes any that is typed", async () => {
+    const options = (...names: string[]) => ({ modelPicker: { options: names.map((model) => ({ model })) } });
+    proxied(options("gpt-6.3-astra", "claude-sonnet-5-6"));
+    expect((await turn(env())).model).toBe("claude-sonnet-5-6");
+    const typed = await turn(env(), undefined, "gpt-6.3-astra");
+    expect(typed.args[typed.args.indexOf("--model") + 1]).toBe("gpt-6.3-astra");
+    proxied(options("gpt-6.3-astra", CLAUDE_CODE_DEFAULT_MODEL));
+    expect((await turn(env())).model).toBe(CLAUDE_CODE_DEFAULT_MODEL);
+    proxied({ ...options("gpt-6.3-astra"), model: "gpt-6.2-astra" });
+    expect((await turn(env())).model).toBe("gpt-6.2-astra");
+    settings({}, options("gpt-6.3-astra"));
+    expect((await turn(env())).model).toBe(CLAUDE_CODE_DEFAULT_MODEL);
+  });
+
+  it("names the proxy when the sign-in there fails, without its token", async () => {
+    proxied();
+    const { failure } = await turn(env(), { subtype: "success", is_error: true, result: `Failed to authenticate: ${TOKEN} is unknown` });
+    expect(failure).toContain("your proxy at 127.0.0.1:8317");
+    expect(failure).toContain("ANTHROPIC_AUTH_TOKEN");
+    expect(failure).not.toContain(TOKEN);
+    expect(failure).not.toContain("claude auth login");
+  });
+
+  it("says how to sign in again when the Claude sign-in has ended", async () => {
+    const ended = { subtype: "success", is_error: true, result: "Failed to authenticate: OAuth session expired" };
+    expect((await turn(env(), ended)).failure).toContain("claude auth login --claudeai");
+  });
+
+  it("is not used where the company allows only sign-ins, nor with a key that the person said no to", async () => {
+    const pair = { ANTHROPIC_BASE_URL: PROXY, ANTHROPIC_API_KEY: TOKEN };
+    refuseEnvKey(env(pair), "ANTHROPIC_API_KEY");
+    expect((await turn(env(pair))).env["ANTHROPIC_API_KEY"]).toBeUndefined();
+    proxied();
+    expect((await turn(env())).env["ANTHROPIC_AUTH_TOKEN"]).toBe(TOKEN);
+    const rules = path.join(home, "rules.json");
+    writeFileSync(rules, JSON.stringify({ auth: { allowedLoginMethods: ["oauth-browser"] } }));
+    setManagedSettingsSystemPathForTests(rules);
+    const { env: child } = await turn(env());
+    expect(child["ANTHROPIC_AUTH_TOKEN"]).toBeUndefined();
+    expect(child["ANTHROPIC_BASE_URL"]).toBeUndefined();
+  });
+});
+
+describe("Claude Code profile isolation", () => {
+  it("creates private slugged profile directories and injects CLAUDE_CONFIG_DIR", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-claude-profile-"));
+    try {
+      const dir = await createClaudeCodeProfileDir("Work Account", {
+        HOME: home,
+        OMEGA_HOME: home,
+      });
+      expect(dir.startsWith(path.join(home, "claude-profiles"))).toBe(true);
+      expect(path.basename(dir)).toBe("work-account");
+      expect(claudeCodeProfileEnv({ HOME: home }, dir).CLAUDE_CONFIG_DIR).toBe(dir);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects config directories outside home and symlink escapes", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-claude-config-"));
+    const outside = mkdtempSync(path.join(tmpdir(), "omega-claude-outside-"));
+    try {
+      await expect(validateClaudeCodeConfigDir("/etc", { HOME: home })).rejects.toThrow(
+        /contained inside/,
+      );
+      const link = path.join(home, "link");
+      const { symlinkSync } = await import("node:fs");
+      symlinkSync(outside, link, "dir");
+      await expect(validateClaudeCodeConfigDir(link, { HOME: home })).rejects.toThrow(/symlink/);
+    } finally { rmSync(home, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); }
+
+
   });
 });

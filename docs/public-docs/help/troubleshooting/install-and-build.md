@@ -51,7 +51,7 @@ npm install -g pnpm@10.12.1
 
 <details><summary>Source</summary>
 
-`install.sh:47-48`, `package.json:147`.
+`install.sh:47-48`, `package.json:148`.
 
 </details>
 
@@ -147,7 +147,7 @@ runAgent: function
 
 <details><summary>Source</summary>
 
-`package.json:124`, `package.json:146-153`.
+`package.json:124`, `package.json:147-154`.
 
 </details>
 

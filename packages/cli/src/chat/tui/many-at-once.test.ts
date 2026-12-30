@@ -32,7 +32,7 @@ class Counting implements ModelProvider {
   readonly supports = ["text"] as const;
   helpers = 0;
   most = 0;
-  private atWork = 0;
+  atWork = 0;
   private asked = 0;
   refused = 0;
   /** It asks for a plan with 200 agents before it asks for the helpers. */
@@ -330,6 +330,8 @@ describe("helpers at the same time in the full-screen chat", () => {
     await chat.say(ASK);
     await allCame(provider, 12);
     expect(provider.most).toBe(11);
+    // Swarms work side by side, under a limit too: only those of the second one are counted.
+    await vi.waitFor(() => expect(provider.atWork).toBe(0), { timeout: 20_000 });
     provider.most = 0;
     chat.controller.raiseLimit!(50);
     await vi.waitFor(() => expect(chat.said.join("\n")).toContain("up to $50.00"), {

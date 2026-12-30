@@ -145,10 +145,10 @@ describe("which star a start has", () => {
 });
 
 describe("the place of the start in the full-screen chat", () => {
-  it("is row 12 of a high window, so far up in a lower one that a question fits below the star, and the first rows of a small one", () => {
-    expect(rowsAboveStart("large", 200, 50)).toBe(11);
-    expect(rowsAboveStart("large", 200, 80)).toBe(11);
-    expect(rowsAboveStart("large", 200, 45)).toBe(6);
+  it("is the first or the second row of every window, where the chat begins too", () => {
+    expect(rowsAboveStart("large", 200, 50)).toBe(1);
+    expect(rowsAboveStart("large", 200, 80)).toBe(1);
+    expect(rowsAboveStart("large", 200, 45)).toBe(1);
     expect(rowsAboveStart("large", 150, 40)).toBe(1);
     expect(rowsAboveStart("large", 120, 34)).toBe(1);
     expect(rowsAboveStart("small", 80, 24)).toBe(0);

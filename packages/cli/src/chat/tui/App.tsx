@@ -15,7 +15,7 @@ import { isClaudeCodeRoute } from "../claude-code-chat-only.js";
 import { TuiCrashBoundary } from "./components/TuiCrashBoundary.js";
 import { Transcript } from "./components/Transcript.js";
 import { FindBar } from "./components/FindBar.js";
-import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
+import { FullscreenTranscript, JumpToBottom, type JumpPill } from "./components/FullscreenTranscript.js";
 import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { stepsInWords, usualRows } from "./wheel-step.js"; import { ScrollSpeedList, type ScrollSpeedChoice } from "./components/ScrollSpeedList.js"; import { onlyWheelsHere } from "./pointing-devices.js";
 import { createWorkFrames } from "./work-frames.js";
 import { aroundAQuestion } from "./keys-at-once.js";
@@ -117,7 +117,7 @@ import {
   resolveSessionMutationDisposition,
   sessionMutatingBackendSlash,
   STARTUP_STATUS_LABEL,
-  resolveSteerDisposition,
+  resolveEnterDisposition, resolveSteerDisposition,
 } from "./busy-input-policy.js";
 import { resolveResumeTarget } from "./resume-target.js";
 import { deleteLine, resumeLine } from "../resume-line.js";
@@ -792,7 +792,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   /** The speed that has the mark in the list of `/scroll-speed`, so that the wheel can be tried there. */
   const triedSpeedRef = useRef<ScrollSpeedChoice | undefined>(undefined);
   /** The rows that one report of the wheel moves the chat: what the person tries or has set, else what is usual in this terminal. */
-  const rowsOfReport = (): number => { const wanted = triedSpeedRef.current ?? preferencesRef.current?.scrollSpeed ?? "usual"; return wanted === "usual" ? usualWheel() : wanted; };
+  const rowsOfReport = (): number => { const wanted = triedSpeedRef.current ?? preferencesRef.current?.scrollSpeed ?? "usual"; return wanted === "usual" ? usualWheel() : wanted; }; const speedIsUsual = (): boolean => (triedSpeedRef.current ?? preferencesRef.current?.scrollSpeed ?? "usual") === "usual";
   if (preferencesRef.current === undefined) {
     preferencesRef.current = preferencesStoreRef.current.load();
   }
@@ -1706,7 +1706,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   if (steerControllerRef.current === undefined) {
     steerControllerRef.current = tuiSteerOf(controller);
   }
-  const steerController = steerControllerRef.current;
+  const steerController = steerControllerRef.current; const swarmLive = tuiSwarmLiveOf(controller);
   const societyControl = tuiSocietyControlOf(controller);
   // I10 — queue PREVIEW: a state mirror of the queue's items so the panel above the composer re-renders
   // on change (the queue stays the source of truth for the run-next logic; count drives the indicator).
@@ -1830,7 +1830,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     chat: () => draftSessionId, limitUsd: () => controller.limitUsd?.(), folder: workspaceRoot,
     place: teamLogPlaceOf(controller),
     messages: () => teamMessagesRef.current,
-    control: societyControl,
+    control: societyControl, swarmIdOf: (runId) => swarmLive?.idOfRun(runId),
     say: (text) => dispatch({ type: "system", text }),
     copy: (text) => { deliverCopy(text); }, wait: state.status.societyWait,
     stopAll: () => stopTurnAndFlushHeldWork(), stopLane: (id) => controller.cancelBackgroundTask?.(id, true),
@@ -2481,7 +2481,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     };
     void inputTurn().then(allSlashCommandEntries).then((baseEntries) => { // after the app's first frame
       if (!live) return;
-      commandsLook.start(() => refresh(baseEntries));
+      commandsLook.start(() => refresh(tuiSwarmLiveOf(controller) === undefined || baseEntries.some(({ name }) => name === SWARM_COMMAND.name) ? baseEntries : [...baseEntries, SWARM_COMMAND]));
     }).catch(() => {
       if (live) { dispatch({ type: "system", text: safeTuiError("TUI-PALETTE-001", "Loading the command palette") }); }
     });
@@ -3289,7 +3289,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     const intoTurn = steerController?.steer(text, text, echoId).registered === true;
     if (intoTurn) {
       pendingSteerEchoIdsRef.current.push({ echoId, text: text.trim() });
-      dispatch({ type: "localEcho", text, echoId, delivery: "steering", steered: true });
+      dispatch({ type: "localEcho", text, echoId, delivery: "steering", steered: true }); if (swarmLive?.whom(text) !== undefined) swarmLive.hears(text, echoId);
       return;
     }
     if (!state.status.busy) {
@@ -3408,7 +3408,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         } else {
           dispatch({ type: "localEcho", text: display, echoId, delivery: "steering", steered: true });
         }
-        dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId });
+        dispatch({ type: "system", text: ack.receipt, steerEchoId: echoId }); if (swarmLive?.whom(payload) !== undefined) swarmLive.hears(payload, echoId);
         const denied = !isAtCard ? [] : state.approvals.filter((card) =>
           isOfRunningTurn(card) && !approvalSubmission.inFlight(card.id) && (card.allowedDecisions === undefined || card.allowedDecisions.includes("deny")));
         for (const card of denied) decideApproval(card, "deny");
@@ -3531,6 +3531,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       onDrawn: sideOnDrawn,
     },
   });
+  const jumpPill = useRef<JumpPill | null>(null), toLatestRef = useRef(fsTranscript.scrollToBottom);
+  toLatestRef.current = fsTranscript.scrollToBottom;
+  const jumpToBottom = useCallback(() => toLatestRef.current(), []);
   // Whatever comes meanwhile waits behind the search: a letter that was meant for it must never answer a question.
   const findIsOpen = fullscreen && bottomPage?.kind === "find", [findWaits, setFindWaits] = useState(false), openFindRef = useRef<() => FindAnswer>(() => "not here");
   openFindRef.current = () => {
@@ -3615,11 +3618,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       const mouse = parseMouseEvent(event);
       if (mouse?.kind === "wheel-up" || mouse?.kind === "wheel-down") fsTranscript.selection.wheel();
       if (mouse?.kind === "wheel-up") {
-        fsTranscript.wheelBy(rowsOfReport());
+        fsTranscript.wheelBy(rowsOfReport(), speedIsUsual());
       } else if (mouse?.kind === "wheel-down") {
-        fsTranscript.wheelBy(-rowsOfReport());
+        fsTranscript.wheelBy(-rowsOfReport(), speedIsUsual());
       }
       const button = parseMouseButton(event);
+      if (button !== undefined && jumpPill.current?.clicked(button) === true) return true;
       if (button !== undefined && fsTranscript.clicked(button)) return true;
       const did = button === undefined ? undefined : fsTranscript.selection.mouse(button);
       // The message box stands beside the chat, where nothing is marked: a press there puts its cursor to that place.
@@ -4488,9 +4492,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     }
     // R3 — full-screen transcript scroll (no native scrollback in the alt-screen). PageUp pages toward older
     // history, PageDown back toward the newest; clamped. Shift (or Alt) jumps to the first or the newest line.
-    // (Scrollback mode uses the terminal's own scroll.) Enter in an empty box goes to the newest line too:
-    // a message that is sent is seen at the end.
-    if (fullscreen && (key.end || (key.return && !fsTranscript.atEnd() && !composerDraft.hasNonWhitespace()))) {
+    // (Scrollback mode uses the terminal's own scroll.) Ctrl+Down, and Enter in an empty box, go to the newest
+    // line too: a message that is sent is seen at the end.
+    if (fullscreen && (key.end || ((key.ctrl || key.meta) && key.downArrow && !fsTranscript.atEnd()) || (key.return && !fsTranscript.atEnd() && !composerDraft.hasNonWhitespace()))) {
       fsTranscript.toLatest();
       return;
     }
@@ -5434,10 +5438,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       else if (echoId !== undefined) dispatch({ type: "updateLocalEcho", echoId, delivery: "refused" });
       dispatch({ type: "system", text: formatTuiTurnQueueAddRefusal(queued) });
     };
-    const sendAsMessage = (echo: string, payload: string): void => {
+    /** The swarm that holds the answer hears it now, and Omega reads it with what the swarm found. */ const sayToSwarm = (echo: string, payload: string, isForAgents: boolean): void => { const echoId = nextEchoId(), intoTurn = isForAgents && steerController?.steer(payload, echo, echoId).registered === true; if (intoTurn) pendingSteerEchoIdsRef.current.push({ echoId, text: payload.trim() }); dispatch({ type: "localEcho", text: echo, ...(intoTurn ? { echoId, delivery: "steering" as const, steered: true as const } : {}) }); swarmLive?.hears(payload, intoTurn ? echoId : undefined); }; const sendAsMessage = (echo: string, payload: string): void => {
       // The ref knows about a busy period before it is painted: the start of the session, or a turn that
       // began just now.
-      if (state.status.busy || controllerBusyRef.current) { queueMessage(echo, payload); return; }
+      if (state.status.busy || controllerBusyRef.current) { const goesTo = resolveEnterDisposition({ busy: true, whom: swarmLive?.whom(payload) }); if (goesTo === "agents" || goesTo === "swarm") sayToSwarm(echo, payload, goesTo === "agents"); else queueMessage(echo, payload); return; }
       if (inPlaceOf === undefined || controller.takeLastOut === undefined) { sendNow(echo, payload); return; }
       pendingTurnSubmitRef.current = true; // until the old one is out no second message goes
       setPendingTurnSubmit(true);
@@ -5611,7 +5615,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // turn at its next tool boundary rather than queuing a fresh turn. A bare `/talk <role>` (no
     // colon) is NOT a steer — it falls through to the addressee handler below. Idle ⇒ nothing to
     // steer, so it is sent as a normal message.
-    const steerCmd = parseSteerCommand(routed);
+    const steerCmd = parseSteerCommand(routed); if (swarmLive !== undefined && !(/^\/swarms?(?:\s|$)/iu.test(routed) && answersCommand("/swarm"))) { const toOne = steerCmd?.target.kind === "society" ? `@${steerCmd.target.role} ${steerCmd.text}` : routed; if (swarmLive.isFor(toOne)) { const isAnswering = steerController?.canSteerNow?.() ?? state.status.busy, isNew = /^\/swarms?\s+(?:new|start|add)\s/iu.test(routed); if (!isNew || isAnswering) dispatch({ type: "localEcho", text: line }); const taken = swarmLive.take(toOne, isAnswering); if (taken?.send !== undefined) sendAsMessage(line, taken.send); else if (isNew && !isAnswering) dispatch({ type: "localEcho", text: line }); return; } }
     if (steerCmd !== undefined) {
       const echoId = nextEchoId();
       const ack = steerController !== undefined
@@ -7787,7 +7791,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   );
   // On a page the box has the height that it had in the chat. One row of words more or less is known from the words, a menu over it is gone.
   const boxNow = keptMessages(waitingLines, rows), boxRows = composerDraft.hasNonWhitespace() ? boxHeight.current : RESTING_ROWS + boxNow.length;
-  const pageRows = Math.max(4, rows - boxRows - rowsBelowBox - (rows >= TWO_ROWS_FROM ? 2 : 1));
+  const pageRows = Math.max(4, rows - boxRows - rowsBelowBox - bottomRowCount(rows, cols, isRaw));
   const agentRowsHere = rowsStand ? (
     <Box flexDirection="column" flexShrink={0} height={rowsBelowBox}>
       <AgentRows theme={theme} below={agentRows.below} height={agentRows.height} columns={cols} marked={agentRows.marked} hasStar={!composerBusy} motion={motionLevel} boxRef={agentRows.boxRef} />
@@ -7970,7 +7974,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
               - (ctrlCExitHint || pasteIsSlow ? 1 : 0)
               - (scheduleDaemonArmed && verbose ? 1 : 0)
               // One row for the bottom of the screen is in the card's own count.
-              - (rows >= TWO_ROWS_FROM ? 1 : 0)
+              - (bottomRowCount(rows, cols, isRaw) - 1)
               - (runRowsShown ? runRows + 1 : 0)
               - (waitsBelowCard ? 1 : 0)
           }
@@ -8976,7 +8980,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           startsAtEnd
           word={pagerWord}
           raw={rawMode}
-          rows={Math.max(6, rows - (rows >= TWO_ROWS_FROM ? 9 : 8))}
+          rows={Math.max(6, rows - 7 - bottomRowCount(rows, cols, isRaw))}
           columns={cols}
           onClose={() => { setPagerSource(undefined); if (cameFrom.current === "whole") backToBottomList(); }} {...(pagerFinds ? { finds: () => findDoor.opened() } : {})}
           onToggleRaw={() => setRawSourceMode((v) => !v)}
@@ -8993,7 +8997,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           working={state.status.busy}
           allOpen={verbose}
           columns={cols}
-          rows={Math.max(12, rows - (rows >= TWO_ROWS_FROM ? 5 : 4))}
+          rows={Math.max(12, rows - 3 - bottomRowCount(rows, cols, isRaw))}
           isLow={isLowWindow(rows)}
           onClose={() => { setStepsRequested(undefined); backToBottomList(); }}
           onText={(text, isPaste) => { cameFrom.current = undefined; setStepsRequested(undefined); takeForMessage(text, isPaste); }}
@@ -9169,7 +9173,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           {cardIsAbove && hasRowAbove ? (lastChatsCard === undefined ? <CardGap /> : <Box marginTop={1} flexShrink={0}>{lastChatsCard}</Box>)
             : nobodySpoke && hasRowAbove && !cardIsBeside && !isStartPage ? <StartGap theme={theme} columns={cols} isFirst={firstStart && !hasSpokenRef.current} mayHaveLastChat={looksForLastChat && !hasSpokenRef.current} lastChat={lastChat === undefined || hasSpokenRef.current ? undefined : lastChatRow(lastChat, pageColumns(insideMargins(cols)))} /> : null}
           {pendingLogin.view === undefined || (pendingLogin.view.flow !== "browser" && signInCard.nextTryAt === undefined) ? null : <Box paddingX={marginOf(cols)} marginTop={1}><SignInWait theme={theme} view={pendingLogin.view} isOpened={signInCard.browser?.isOpened} nextTryAt={signInCard.nextTryAt} note={signInCard.browser?.note} escStops={!vimEnabled} columns={cols} motion={motionLevel} /></Box>}
-          <Box ref={boxInChat} flexDirection="column" flexShrink={0}><RowsForStar.Provider value={isStartPage ? rowsForStar(rows) : 0}><Composer
+          <Box ref={boxInChat} flexDirection="column" flexShrink={0}>{fullscreen && !isRead ? <JumpToBottom theme={theme} isUp={!fsTranscript.atEnd()} hasNewBelow={fsTranscript.hasNewBelow} columns={cols} onScrollToBottom={jumpToBottom} pillRef={jumpPill} viewportRef={fsTranscript.viewportRef} contentRef={fsTranscript.contentRef} /> : null}<RowsForStar.Provider value={isStartPage ? rowsForStar(rows) : 0}><Composer
           key={slashQuestion?.id ?? "composer"}
           theme={theme}
           answeringQuestion={slashQuestion !== undefined}
@@ -9335,7 +9339,7 @@ import { dotenvKeyLine } from "./first-run-login.js";
 import { NO_PENDING_LOGIN_LINE, isLoginCancelRequest } from "./pending-login.js";
 import { wordToCopy } from "../../copy-line.js"; import { isServiceAddress, ONLY_THE_ADDRESS, shownCommand } from "../../connect/service-address.js"; import { addedAddress, forgetAdded, type GivenAddress, isKeylessServer, removeKeyless, testAdded } from "./added-servers.js"; import { PendingLoginLine } from "./components/PendingLoginLine.js"; import { type AccountStep, connectedAccounts, hasAccounts, isOnlyKeys, namesOfSaved, signInName, withSavedSignIns } from "./account-rows.js"; import { SignInWait } from "./components/SignInWait.js"; import { signInWaitRows } from "./sign-in-wait-rows.js"; import { LOGIN_STOPPED } from "./pending-login.js"; import { foundLoginWords } from "./connect-rows.js"; import { accountName } from "../ended-access.js";
 // Imported last for the same reason: the live activity line, its settled summary and the background tray.
-import { wantsAnotherModel } from "./model-wish.js"; import { levelChanged, levelWords, LIST_KNOWN_AFTER, TWO_ROWS_FROM } from "./bottom-rows.js"; import { signInWords } from "./use-bottom-running.js"; import { useEscAgain } from "./esc-again.js"; import { useBoxSaying } from "./box-saying.js"; import { useChangeLast } from "./change-last.js"; import { ranSinceMessage } from "./up-lines.js"; import { BottomLists, useBottomList } from "./use-bottom-list.js";
+import { wantsAnotherModel } from "./model-wish.js"; import { bottomRowCount, levelChanged, levelWords, LIST_KNOWN_AFTER, TWO_ROWS_FROM } from "./bottom-rows.js"; import { signInWords } from "./use-bottom-running.js"; import { useEscAgain } from "./esc-again.js"; import { useBoxSaying } from "./box-saying.js"; import { useChangeLast } from "./change-last.js"; import { ranSinceMessage } from "./up-lines.js"; import { BottomLists, useBottomList } from "./use-bottom-list.js";
 import { useLiveActivity } from "./use-live-activity.js";
 import { useChatOnlyNote } from "./use-chat-only-note.js"; import { FindDoor, WORD_IS_OVER_MS, type FindAnswer } from "./find-door.js"; import { firstModelWords } from "../newest-model-of-key.js"; import { NO_SIGN_IN_SAVED } from "../plain-answers.js"; import { cardFitsBelow, hasRoomBelow, hasStartPage, ROWS_OF_A_MENU, rowsAboveStart, starSize, startLook, startMoves, type StartShow, RowsForStar, rowsForStar } from "./start-picture.js"; import { starIsStill } from "./components/StartStar.js"; import { tuiColourDepth } from "./theme.js"; import { LastChats } from "./components/LastChats.js"; import { cardPlace, CHATS_IN_CARD, mayHaveChats, type ChatsInCard } from "./last-chats-card.js"; import { useLastChatsKeys, type LastChatsKeys } from "./use-last-chats.js"; import { chatsForCard, chatsOpenNow, LAST_CHAT_WAIT_MS, lastChatRow, LAST_CHAT_READABLE_MS, lastChatOf, lastSpoken, leftInTheMiddle, SAME_ENTER_MS, type LastChat } from "./last-chat.js"; import { drawnOnOwnScreen, drawsNothing, safetyAtStart } from "./plain-screen.js"; import { CHAT_TELEMETRY_NOTICE, maybeConsumeFirstRunTelemetryNotice, telemetryNoticeIsDue } from "../../telemetry/config.js"; import { chatAtWorkElsewhere, isOpenElsewhere } from "../live-sessions.js"; import { otherWindowRow, useOtherWindow, type OtherWindow } from "./use-other-window.js"; import { fromTheStart } from "./fullscreen-scroll.js"; import { insideMargins, isLowWindow, marginOf, pageColumns, wordMargins, sizesOf } from "./page.js";
 import { inPieces } from "./long-run.js";
@@ -9473,3 +9477,4 @@ import { useOwnGround } from "./use-own-ground.js";
 import { GO_ON } from "../trouble.js";
 import { omegaDebugEnabled } from "../debug-receipt-lines.js"; import { whereRowGoes } from "./run-rows.js";
 import { neededAtStart } from "./plain-screen.js";
+import { SWARM_COMMAND, tuiSwarmLiveOf } from "../swarm-live-screen.js";

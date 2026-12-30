@@ -77,6 +77,7 @@ export async function resolveCustomProviderBackend(
     ...(defaultHeaders !== undefined ? { headers: defaultHeaders } : {}),
     ...(definition.keyless !== true ? { customProxy: true as const } : {}),
   };
+  noteSignInRoute(model); // a failure of this server is not one of the sign-in that sent the same model before
   const provider = definition.kind === "anthropic"
     ? new AnthropicMessagesProvider({
         id: model,
@@ -172,3 +173,4 @@ export async function resolveCustomProviderBackend(
 import { normalizeAnthropicBaseUrl } from "../../connect/vendor-metadata.js"; import { withServedContextWindow } from "../../connect/served-context-window.js";
 import { toolPictures } from "../../connect/tool-pictures.js";
 import { localServerCallOptions, withLocalServerPatience } from "../../connect/local-server-patience.js"; import { noteAddedEndpoint } from "../../connect/added-endpoint.js";
+import { noteSignInRoute } from "../../connect/proxy-discover.js";

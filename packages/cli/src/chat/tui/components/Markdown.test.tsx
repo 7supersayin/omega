@@ -383,18 +383,18 @@ describe("Markdown: a block of code", () => {
   const code = ["```ts title=a.ts", "const a = 1;", "", "    return a;", "```"].join("\n");
   const cells = (text: string): string => text.replace(/\u001b\[[0-9;]*m/gu, "");
 
-  it("stands under the name of its file, between the two edges of its surface, in both ways of scrolling", () => {
+  it("stands directly under the name of its file, with no empty row round it, in both ways of scrolling", () => {
     for (const wholeCode of [true, false]) {
       const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={code} columns={60} wholeCode={wholeCode} />);
       const rows = cells(lastFrame() ?? "").split("\n");
-      expect(rows.map((row) => row.trimEnd())).toEqual([expect.stringMatching(/^▄{60,}$/u), "a.ts", "", "const a = 1;", "", "    return a;", expect.stringMatching(/^▀{60,}$/u)]);
+      expect(rows.map((row) => row.trimEnd())).toEqual(["a.ts", "const a = 1;", "", "    return a;"]);
       unmount();
     }
   });
 
   it("has nothing round it where the palette has no fill, and no name when the model wrote none", () => {
     const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={code} columns={60} wholeCode />);
-    expect(cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd())).toEqual(["a.ts", "", "const a = 1;", "", "    return a;"]);
+    expect(cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd())).toEqual(["a.ts", "const a = 1;", "", "    return a;"]);
     unmount();
     const plain = render(<Markdown theme={plainTuiTheme} text={"```ts\nconst a = 1;\n```"} columns={60} />);
     expect(cells(plain.lastFrame() ?? "")).toBe("const a = 1;");
@@ -412,15 +412,14 @@ describe("Markdown: a block of code", () => {
     const whole = rowsOf(code);
     expect(rowsOf(lines.slice(0, -1).join("\n"))).toEqual(whole);
     // One line less: every row above the last one stands already, in the same colours.
-    expect(rowsOf(lines.slice(0, 2).join("\n")).slice(0, 4)).toEqual(whole.slice(0, 4));
+    expect(rowsOf(lines.slice(0, 2).join("\n"))).toEqual(whole.slice(0, 2));
   });
 
   it("goes on in the next row, set in by two, with nothing cut", () => {
     const line = `  if (${"value && ".repeat(9)}done) return;`;
     const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={`\`\`\`js\n${line}\n\`\`\``} columns={50} />);
     const rows = cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd()).filter((row) => !/^(?:▄+|▀+)$/u.test(row));
-    expect(rows.slice(0, 2)).toEqual(["JavaScript", ""]);
-    const codeRows = rows.slice(2);
+    const codeRows = rows; // no name of the language beside a line that needs the whole row
     expect(codeRows.length).toBeGreaterThan(1);
     expect(codeRows[0]).toMatch(/^ {2}if \(value/u);
     for (const row of codeRows.slice(1)) expect(row).toMatch(/^ {4}\S/u);
@@ -431,8 +430,13 @@ describe("Markdown: a block of code", () => {
   it("shows a soft language label on surfaced code fences without a file name, and omits it on diff fences", () => {
     const cmd = render(<Markdown theme={defaultTuiTheme} text={"```bash\npnpm test\n```"} columns={60} />);
     const cmdRows = cells(cmd.lastFrame() ?? "").split("\n").map((r) => r.trimEnd()).filter((r) => !/^(?:▄+|▀+)$/u.test(r));
-    expect(cmdRows).toEqual(["Command", "", "pnpm test"]);
+    // At the right end of the first line, so it takes no row.
+    expect(cmdRows).toEqual([expect.stringMatching(/^pnpm test {3,}Command$/u)]);
     cmd.unmount();
+    // Where the terminal itself marks and copies there is none: it would be copied with the line.
+    const printed = render(<Markdown theme={defaultTuiTheme} text={"```bash\npnpm test\n```"} columns={60} wholeCode />);
+    expect(cells(printed.lastFrame() ?? "").trimEnd()).toBe("pnpm test");
+    printed.unmount();
 
     let boxNode: DOMElement | undefined;
     const copyCheck = render(

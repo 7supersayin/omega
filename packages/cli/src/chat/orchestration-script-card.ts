@@ -23,7 +23,7 @@ import {
 } from "./orchestration-script-approval.js";
 import { resolveOrchestrationScriptLimits, type OrchestrationScriptLimits } from "./orchestration-script-limits.js";
 import { orchestrationRunIdProblem, parseLaneOptions } from "./orchestration-script-tool.js";
-import { orchestrationRunLaneCaps } from "./orchestration-script-run.js";
+import { orchestrationRunLaneCaps } from "./orchestration-script-lane-caps.js";
 import { captureOrchestrationRoster, readOrchestrationRelaunchScriptHash, type OrchestrationRosterBinding } from "./orchestration-script-journal.js";
 import { isOrchestrationLineTerminator, orchestrationNetworkWarningLine, readOrchestrationScriptAgents } from "./orchestration-script-scan.js";
 import type { ChatSubAgentDescriptor } from "./subagents.js";

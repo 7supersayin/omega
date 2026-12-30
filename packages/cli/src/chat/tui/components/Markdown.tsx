@@ -2,11 +2,11 @@ import { Box, Text, Transform, useStdout } from "ink";
 import { cellWidth, widthMayVary } from "../../cell-width.js";
 import { Fragment, memo, type ReactNode } from "react";
 import type { WithTheme } from "../types.js";
-import { answerColumns, codeWithoutMark, isLowWindow, marginOf, windowAround, withoutLooseSpace, withoutMark } from "../page.js";
+import { answerColumns, codeWithoutMark, marginOf, windowAround, withoutLooseSpace, withoutMark } from "../page.js";
 import { BOX_DRAWING_RE, codeBlockGaps, codeHang, codeLanguageLabel, codeLinesWrap, codeFile, codeWithoutTabs, diffHeaderPath, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, osc8Link, parseFenceOpen, parseListItem, parseQuote, parseTableAt, resolveLinkReferences, sanitizeLinkUrl, SET_IN, splitPictures, stripFenceIndent, unwrapMarkdownFence, withEvenGaps, type DiffLineKind, type LaidRow } from "../markdown-format.js";
 import { expandTabs } from "../tab-expand.js";
 import { linkCheck, matchesOf } from "../../../forward-match.js";
-import { guessLanguage, highlightLines, languageOfFile, type SyntaxToken } from "../syntax-highlight.js";
+import { guessLanguage, highlightLines, languageOfFile, type LanguageId, type SyntaxToken } from "../syntax-highlight.js";
 import { changedWords, type Span } from "./changed-words.js";
 import { splitInlineMath, parseBlockMathAt, hasInlineMath } from "../math-format.js";
 import { bidiLtrText, bidiVisualText } from "../bidi.js";
@@ -16,6 +16,7 @@ import { rolesOf } from "../theme.js";
 import { fileOfAddress, isGone, webAddress, withFiles, type FindFile } from "../answer-files.js"; import { pictureRow } from "../picture-row.js"; import { InlineMarkdownPicture } from "./Picture.js";
 import { ANSWER_TONES, CodeCard, codePieces, CodeWord, DrawnTableRow, FilledRow, type Marks, oneByOne, RowOfLine } from "./surface/AnswerParts.js";
 import { fillOf, InWords, usePlace, type Fill } from "./surface/place.js";
+import { Kept, type KeptTokens } from "./markdown-kept.js";
 import { tableLook } from "./surface/TableRow.js";
 import { toneColour, type Tone } from "./surface/Words.js";
 
@@ -59,6 +60,13 @@ function unmarkedLines(lines: readonly string[]): readonly string[] {
     return codeWithoutMark(line);
   });
 }
+
+/**
+ * W2-14: a whole-message ```md wrapper renders as markdown, not one giant code block.
+ * Tabs are expanded up front (Ink measures a raw tab as 0 cells); reference-style links become inline ones.
+ */
+const keptLines = new Kept((text) => unmarkedLines(withEvenGaps(resolveLinkReferences(expandTabs(unwrapMarkdownFence(fenceBareJson(text))).split("\n")))));
+const keptTokens = new Kept<KeptTokens>((code, language) => highlightLines(code.split("\n"), language as LanguageId));
 
 /** What a click opens is blue, and nothing else in a sentence is. Without colours it is underlined. */
 function Opens({ ink, href, children }: { readonly ink: Ink; readonly href?: string | undefined; readonly children: string }) {
@@ -392,7 +400,7 @@ function BareCode({ theme, info, body, margin }: WithTheme & { readonly info: st
   );
 }
 
-/** A block of code: its lines on a surface. It looks the same from its first line on. */
+/** A block of code: its lines on a surface. It looks the same from its first line on. What is printed has no label: who marks a line there would copy it. */
 function CodeBlock({ theme, info, body: written, whole, air }: WithTheme & { readonly info: string; readonly body: readonly string[]; readonly whole: boolean; readonly air: number }) {
   const { columns, width, pad } = usePlace(undefined);
   const room = Math.max(1, width - 2 * pad);
@@ -400,9 +408,9 @@ function CodeBlock({ theme, info, body: written, whole, air }: WithTheme & { rea
   const wraps = codeLinesWrap(body);
   if (whole && body.some((line) => cellWidth(line) > room)) return <BareCode theme={theme} info={info} body={written} margin={marginOf(columns)} />;
   const language = guessLanguage(info);
-  const lines = isDiffFence(info) ? undefined : highlightLines(body.length === 0 ? [""] : body, language);
+  const lines = isDiffFence(info) ? undefined : keptTokens.of(body.join("\n"), language);
   return (
-    <CodeCard theme={theme} file={codeFile(info)} label={codeLanguageLabel(info)} isTight={air === 0}>
+    <CodeCard theme={theme} file={codeFile(info)} label={whole ? undefined : codeLanguageLabel(info)} firstCells={cellWidth(body[0] ?? "")} isTight={air === 0}>
       {lines === undefined
         ? <DiffLines theme={theme} info={info} body={body} room={room} />
         : lines.map((tokens, k) => <CodeLine key={k} theme={theme} line={body[k] ?? ""} tokens={tokens} isKnown={language !== "generic"} kinds={kindsOf(tokens)} room={room} wraps={wraps} />)}
@@ -430,9 +438,11 @@ function TableRow({ ink: { theme, files }, row, cells }: { readonly ink: Ink; re
 
 const HEADING_RE = /^\s{0,3}(#{1,6})\s+(.*)$/;
 
-/** The empty rows above and below the lines of a block of code. The rows of a running answer are counted with it (live-viewport.ts). */
-export const codeAir = (theme: WithTheme["theme"], rows: number | undefined): number =>
-  fillOf(rolesOf(theme), "surface") === undefined || isLowWindow(rows) ? 0 : 1;
+/**
+ * The empty rows above and below the lines of a block of code: none in any window, its surface tells it from the text. The rows of a running
+ * answer are counted with it (live-viewport.ts).
+ */
+export const codeAir = (_theme: WithTheme["theme"], _rows: number | undefined): number => 0;
 
 /**
  * Pragmatic markdown → Ink. Each block renders on its own row inside a column Box.
@@ -450,9 +460,7 @@ export const Markdown = memo(function Markdown({ theme, text, columns, files, wh
   const page = answerColumns(columns ?? stdout?.columns ?? 80);
   const place = usePlace(windowAround(page));
   const ink: Ink = { theme, files, on: undefined };
-  // W2-14: a whole-message ```md wrapper renders as markdown, not one giant code block.
-  // Tabs are expanded up front (Ink measures a raw tab as 0 cells); reference-style links become inline ones.
-  const lines = unmarkedLines(withEvenGaps(resolveLinkReferences(expandTabs(unwrapMarkdownFence(fenceBareJson(text))).split("\n"))));
+  const lines = keptLines.of(text);
   const rows: ReactNode[] = [];
   const add = (row: (key: string) => ReactNode): void => { rows.push(row(`row-${rows.length}`)); };
   let i = 0;

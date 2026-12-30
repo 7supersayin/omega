@@ -1,10 +1,9 @@
 import { modelContextWindow, type Message, type ModelProvider, type ToolDefinition } from "@omega/core";
 import type { ChatPinnedContext } from "./context-files.js";
 import type { ChatOperatorSnapshot } from "./operator-state.js";
-import {
-  buildChatRealtimeStatus,
-  type ChatRealtimeHealthRef,
-  type ChatRealtimeStatus
+import type {
+  ChatRealtimeHealthRef,
+  ChatRealtimeStatus
 } from "./realtime-status.js";
 import type { ChatSessionRealtimeAttachment } from "./session-controls.js";
 import {
@@ -66,7 +65,7 @@ export function createChatHealthRuntime(options: ChatHealthRuntimeOptions): Chat
   const currentSessionId = (): string => options.getSessionId?.() ?? options.sessionId;
   const buildPassiveRealtimeStatus = async (): Promise<ChatRealtimeStatus> => {
     const attachment = options.getRealtimeAttachment();
-    return buildChatRealtimeStatus({
+    return (await import("./realtime-status.js")).buildChatRealtimeStatus({
       json: false,
       commandArgs: [],
       workspaceRoot: options.workspaceRoot,

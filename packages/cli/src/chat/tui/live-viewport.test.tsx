@@ -1,7 +1,7 @@
 import { insideMargins } from "./page.js";
 import { describe, expect, it, vi } from "vitest";
 import { Box, Text, renderToString } from "ink";
-import { Markdown } from "./components/Markdown.js";
+import { codeAir, Markdown } from "./components/Markdown.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { defaultTuiTheme, plainTuiTheme, type TuiTheme } from "./theme.js";
 import {
@@ -86,7 +86,8 @@ describe("live-viewport: row estimates match what Ink paints", () => {
   for (const columns of [20, 40, 60, 72, 80, 100, insideMargins(200)]) {
     it(`markdown bodies at ${columns} columns, with and without surfaces`, () => {
       for (const text of CORPUS) {
-        for (const [theme, air] of [[plainTuiTheme, 0], [defaultTuiTheme, 1]] as const) {
+        for (const theme of [plainTuiTheme, defaultTuiTheme]) {
+          const air = codeAir(theme, 40);
           expect({ text: text.slice(0, 40), air, rows: estimateMarkdownRows(text, columns, columns, air) })
             .toEqual({ text: text.slice(0, 40), air, rows: paintedRows(text, columns, theme) });
         }
@@ -107,7 +108,7 @@ describe("live-viewport: row estimates match what Ink paints", () => {
     const columns = insideMargins(200);
     const words = "words that go on over the edge of the row ".repeat(8);
     for (const body of [`\`\`\`js\n${longCode(12).join("\n")}\n\`\`\``, `| a | b |\n|---|---|\n${`| ${words}| ${words}|\n`.repeat(9)}`, `${words}\n`.repeat(9)]) {
-      const fit = fitLiveBody({ stable: body, air: 1, width: columns, columns, maxRows: 14 });
+      const fit = fitLiveBody({ stable: body, air: codeAir(defaultTuiTheme, 40), width: columns, columns, maxRows: 14 });
       expect(fit.hiddenLines).toBeGreaterThan(0);
       expect(fit.rows).toBeLessThanOrEqual(13);
       expect({ body: body.slice(0, 20), rows: fit.rows }).toEqual({ body: body.slice(0, 20), rows: paintedRows(fit.stable, columns, defaultTuiTheme) + fit.tailRows.length });
@@ -165,9 +166,9 @@ describe("live-viewport: fitting the body", () => {
     expect(fit.stable.split("\n")).toEqual(["```js", ...code.slice(-9)]);
     expect(fit.rows).toBe(9);
     expect(fit.hiddenLines).toBe(2 + 1 + 21); // "Here is code:" + blank, the fence opener, 21 code lines
-    const airy = fitLiveBody({ stable: `Here is code:\n\n\`\`\`js\n${code.join("\n")}`, air: 1, width: 80, columns: 80, maxRows: 10 });
-    expect(airy.stable.split("\n")).toEqual(["```js", ...code.slice(-5)]);
-    expect(airy.rows).toBe(paintedRows(airy.stable, 80, defaultTuiTheme));
+    // On a surface it takes no row more, so as many lines of it are seen.
+    expect(codeAir(defaultTuiTheme, 40)).toBe(0);
+    expect(fit.rows).toBe(paintedRows(fit.stable, 80, defaultTuiTheme));
   });
 
   it("keeps the names of a table above its last rows", () => {

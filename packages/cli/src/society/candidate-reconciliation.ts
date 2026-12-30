@@ -153,3 +153,6 @@ export function societyCandidateReconciliationInstruction(
 export function societyCandidateReconciliationVisibleReceipt(): string {
   return "Candidate-conflict audit: reconciling distinct worker values against computation and source receipts before delivery.";
 }
+
+/** Stands before the record that a model writes about a candidate answer (`chat/candidate-resolution.ts`). */
+export const SOCIETY_CANDIDATE_RESOLUTION_MARKER = "OMEGA_CANDIDATE_RESOLUTION:" as const;

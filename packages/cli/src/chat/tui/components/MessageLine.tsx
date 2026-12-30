@@ -67,7 +67,7 @@ import {
 import { InWords } from "./surface/place.js";
 import { OmegaPart } from "./surface/OmegaRow.js";
 import { YouBlock } from "./surface/YouBlock.js";
-import { beginsWithBlock, timeSaid } from "../who-speaks.js";
+import { timeSaid } from "../who-speaks.js";
 import { sanitizeExternalTerminalText } from "../../terminal-text-sanitizer.js";
 import { expandTabs } from "../tab-expand.js";
 import type { JsonObject } from "@omega/core";
@@ -251,6 +251,8 @@ export interface MessageLineProps extends WithTheme {
   readonly isLow?: boolean;
   /** The row before it is an answer: how the turn ended stands directly under that. */
   readonly underAnswer?: boolean;
+  /** The row before it is a quiet sentence, as this one is ({@link isPlainNotice}). */
+  readonly underNotice?: boolean;
 }
 
 /**
@@ -533,7 +535,7 @@ function RunRow({
   fullscreen = false,
 }: WithTheme & {
   readonly message: TuiMessage;
-  readonly columns: number /** The name of Omega stands right above. */;
+  readonly columns: number /** The name of Omega or the answer stands right above. */;
   readonly isFirst: boolean /** A window of few rows has none for the changed lines: they would push the answer out at the top. */;
   readonly isLow: boolean;
   readonly fullscreen?: boolean;
@@ -707,15 +709,12 @@ export function messageHasReference(text: string): boolean {
   return false;
 }
 
-/** Steps, thoughts, code and tables stand one empty row below the name; a sentence directly under it. The other rows bring their own empty row. */
-const needsRowBelowName = (message: TuiMessage, fullscreen = false): boolean =>
-  message.role === "assistant"
-    ? ((!fullscreen || omegaDebugEnabled(process.env)) && (message.reasoning ?? "") !== "") ||
-      beginsWithBlock(message.text)
-    : message.role === "tool" &&
-      (message.toolGroup !== undefined ||
-        message.tool === undefined ||
-        screenToolLine(message.tool) !== undefined);
+/** One quiet sentence of Omega beside the work: several of them after each other stand without an empty row between them. */
+export const isPlainNotice = (message: TuiMessage): boolean =>
+  message.role === "system" &&
+  message.answerLinks === undefined &&
+  !/^(?:run|cmd|sh|sys-noboot|chat-start|start-safety)(?:-|$)/u.test(message.id) &&
+  !noticeHasSurface(message, false);
 
 /**
  * One transcript entry. What the person said is a block of its own, with their name; the first thing of Omega after it has the name of
@@ -764,13 +763,6 @@ export const MessageLine = memo(function MessageLine({
   }
   // A chat that is read aloud says the name in words before every answer.
   const hasName = beginsOmega && !saysWho;
-  const isOnSurface =
-    hasName &&
-    (message.role === "system"
-      ? noticeHasSurface(message, (rest.outputMax ?? TOOL_OUTPUT_MAX) > TOOL_OUTPUT_MAX)
-      : message.role === "assistant" &&
-        /^\s*(?:```|~~~)/u.test(message.text) &&
-        (message.reasoning ?? "") === "");
   const width = columns === undefined ? {} : { columns: insideMargins(columns) };
   const body = (
     <MessageBody {...rest} message={message} {...width} underName={hasName} isLow={isLow} />
@@ -785,13 +777,7 @@ export const MessageLine = memo(function MessageLine({
       <InWords columns={columns ?? 80}>
         {hasName ? (
           <Box marginTop={1} flexDirection="column">
-            <OmegaPart
-              theme={rest.theme}
-              isApart={isOnSurface || needsRowBelowName(message, rest.fullscreen === true)}
-              wordsAt={isOnSurface && !isLow && rolesOf(rest.theme).hasSurfaces ? 1 : 0}
-            >
-              {body}
-            </OmegaPart>
+            <OmegaPart theme={rest.theme}>{body}</OmegaPart>
           </Box>
         ) : (
           body
@@ -813,6 +799,7 @@ function MessageBody({
   saysWho = false,
   underHeader = false,
   underAnswer = false,
+  underNotice = false,
   underName = false,
   isLow = false,
 }: MessageLineProps & { readonly underName?: boolean }) {
@@ -821,7 +808,7 @@ function MessageBody({
     if (old !== undefined)
       return (
         <Box flexDirection="column">
-          <Box marginTop={1} flexDirection="column">
+          <Box marginTop={underName ? 0 : 1} flexDirection="column">
             <TroubleBlock theme={theme} {...troubleOf(message, old.failure)} isLow={isLow} />
           </Box>
           {old.rest === "" ? null : (
@@ -899,6 +886,7 @@ function MessageBody({
               outputMax={outputMax}
               {...(columns !== undefined ? { columns } : {})}
               {...(fullscreen ? { fullscreen: true } : {})}
+              {...(underName && index === 0 ? { underName: true } : {})}
               message={{
                 id: `${message.id}-${index}`,
                 role: "tool",
@@ -1120,7 +1108,7 @@ function MessageBody({
     return (
       <Box
         flexDirection="column"
-        marginTop={1}
+        marginTop={underName ? 0 : 1}
         {...(columns !== undefined ? { width: columns } : {})}
       >
         <Box flexDirection="column">
@@ -1303,7 +1291,7 @@ function MessageBody({
         theme={theme}
         message={message}
         columns={columns ?? 80}
-        isFirst={underName}
+        isFirst={underName || underAnswer}
         isLow={isLow}
         fullscreen={fullscreen}
       />
@@ -1312,7 +1300,7 @@ function MessageBody({
   // Sentences that the start has said already are drawn as sentences: `--a-flag is not in force: it takes ...` is no table.
   if (message.id.startsWith("before-chat-") && outputMax <= TOOL_OUTPUT_MAX)
     return (
-      <Box marginTop={1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
+      <Box marginTop={underName ? 0 : 1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
         <Text color={readInEveryWindow(theme.muted)} wrap="wrap">
           {message.text}
         </Text>
@@ -1325,7 +1313,7 @@ function MessageBody({
     const text = underHeader ? message.text : unsaidSafety(message.text);
     return text === "" ? null : (
       <Box
-        marginTop={underHeader ? 0 : 1}
+        marginTop={underHeader || underName ? 0 : 1}
         {...(columns !== undefined ? { width: pageColumns(columns) } : {})}
       >
         <Text color={readInEveryWindow(theme.muted)} wrap="wrap">
@@ -1342,7 +1330,7 @@ function MessageBody({
     outputMax <= TOOL_OUTPUT_MAX
   )
     return (
-      <Box marginTop={1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
+      <Box marginTop={underName ? 0 : 1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
         <Text color={readInEveryWindow(theme.warn)} wrap="wrap">
           {message.text}
         </Text>
@@ -1364,7 +1352,7 @@ function MessageBody({
       columns={columns}
       isVerbose={outputMax > TOOL_OUTPUT_MAX && (!fullscreen || omegaDebugEnabled(process.env))}
       fullscreen={fullscreen}
-      underName={underName}
+      underName={underName || underNotice}
       isLow={isLow}
       saysWho={saysWho}
     />

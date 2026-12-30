@@ -236,6 +236,8 @@ export const KNOWN_CLI_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "connect",
   "whoami",
   "credits",
+  "usage",
+  "limits",
   "theme",
   "migrate",
   "features",
@@ -251,7 +253,7 @@ export const KNOWN_CLI_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "releases", "deployment", "deployments", "framework", "frameworks", "prototype", "prototypes", "speech-provider",
   "speech-providers", "speech", "trace", "traces", "proof", "proofs", "portable", "pcl", "realtime", "os",
   "runtime-adapter", "runtime-adapters", "runtime-session", "runtime-sessions", "worker-runtime", "worker-runtimes",
-  "worker-engine", "codeworker", "coder", "gateway", "account", "onboarding", "onboard", "web-chat", "gui",
+  "worker-engine", "codeworker", "coder", "gateway", "account", "accounts", "onboarding", "onboard", "web-chat", "gui",
   "agent-mailbox", "mailboxes", "agent-bus", "delegated", "learn", "blueprint", "capability-packs", "skillpacks",
   "a2a", "channels", "fleet", "permissions", "ide", "acp", "learning", "receipt", "receipts",
 ]);

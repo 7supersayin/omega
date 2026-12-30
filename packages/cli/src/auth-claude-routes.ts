@@ -3,8 +3,11 @@ import {
   CLAUDE_CODE_BACKEND,
   probeClaudeCodeAuthStatus,
   runClaudeCodeAuthLogin,
+  createClaudeCodeProfileDir,
+  validateClaudeCodeConfigDir,
+  claudeCodeProfileEnv,
   type ClaudeCodeAuthStatus,
-  type RunClaudeCodeLoginResult
+  type RunClaudeCodeLoginResult,
 } from "./chat/claude-code-backend.js";
 import type { ConnectCredential, OmegaConnectStore } from "./connect/store.js";
 import { ownField } from "./own-fields.js";
@@ -37,6 +40,12 @@ export const CLAUDE_CODE_CHAT_ROUTE_COMMAND = `omega chat --backend ${CLAUDE_COD
 /** The command that runs a coding task through the user's own Claude Code. */
 export const CLAUDE_CODE_ROUTE_COMMAND = "omega code-worker chat --provider claude-code";
 
+/** For who has a Claude plan and no key: a plan pays for no key of the Console, so the way there would end in an error of the API. */
+export const CLAUDE_PLAN_WAYS =
+  "You have a Claude plan (Pro, Max, Team) and no key? It works through your own Claude Code: " +
+  `\`omega login claude-code\`, then \`${CLAUDE_CODE_CHAT_ROUTE_COMMAND}\`.\n` +
+  "Claude Code goes through a proxy here, such as CLIProxyAPI? `omega login --from-claude` connects that.\n";
+
 /** The seams these flows need; `auth-command.ts` passes its own writers, prompt and browser opener. */
 export interface ClaudeRouteContext {
   readonly out: (text: string) => void;
@@ -53,12 +62,11 @@ export interface ClaudeRouteContext {
   readonly probeClaudeCodeAuth?: () => Promise<ClaudeCodeAuthStatus>;
   /** Launches `claude auth login --claudeai`; tests inject a fixed answer. */
   readonly runClaudeCodeLogin?: () => Promise<RunClaudeCodeLoginResult>;
-}
-
-function locate(context: ClaudeRouteContext): ClaudeCodeBinaryLookup {
-  return context.locateClaudeCode !== undefined
-    ? context.locateClaudeCode()
-    : findClaudeCodeBinary({ env: context.env });
+  /** Optional isolated profile for a pooled Claude Code subscription. */
+  readonly configDir?: string;
+  readonly addProfile?: boolean;
+  readonly profileLabel?: string;
+  readonly onSignedIn?: (status: ClaudeCodeAuthStatus, configDir?: string) => void | Promise<void>;
 }
 
 /**
@@ -66,11 +74,14 @@ function locate(context: ClaudeRouteContext): ClaudeCodeBinaryLookup {
  * pasted key from a hidden prompt. Returns what was typed, or `undefined` after explaining that nobody can be asked.
  * Nothing is sent anywhere: the sign-in happens in the browser, on Anthropic's site.
  */
-export async function readAnthropicConsoleKey(context: ClaudeRouteContext): Promise<string | undefined> {
+export async function readAnthropicConsoleKey(
+  context: ClaudeRouteContext,
+): Promise<string | undefined> {
   if (context.prompt === undefined) {
     context.err(
       `Signing in to the Anthropic Console needs a terminal. Open ${ANTHROPIC_CONSOLE_API_KEYS_URL}, create an API key, ` +
-        "then run `omega login claude --key <value>` (or set ANTHROPIC_API_KEY).\n"
+        "then run `omega login claude --key <value>` (or set ANTHROPIC_API_KEY).\n" +
+        CLAUDE_PLAN_WAYS
     );
     return undefined;
   }
@@ -79,7 +90,8 @@ export async function readAnthropicConsoleKey(context: ClaudeRouteContext): Prom
       "Console organization the key belongs to. Opening the Console's API-keys page in your browser:\n" +
       `  ${ANTHROPIC_CONSOLE_API_KEYS_URL}\n` +
       "Sign in there with your Anthropic account (Omega never sees that sign-in), create a key, and paste it here.\n" +
-      "To use a Claude subscription instead, Omega runs Claude Code itself: `omega login --reuse` explains how.\n"
+      CLAUDE_PLAN_WAYS +
+      "To use a Claude subscription instead, Omega runs Claude Code itself: `omega login --reuse` explains how.\n",
   );
   try {
     await context.openBrowser(ANTHROPIC_CONSOLE_API_KEYS_URL);
@@ -89,8 +101,12 @@ export async function readAnthropicConsoleKey(context: ClaudeRouteContext): Prom
   return await context.prompt("Paste the API key (input hidden): ", { masked: true });
 }
 
-function formatClaudeAccountSummary(status: Pick<ClaudeCodeAuthStatus, "subscriptionType" | "email">): string {
-  const parts = [status.subscriptionType, status.email].filter((p): p is string => typeof p === "string" && p.length > 0);
+function formatClaudeAccountSummary(
+  status: Pick<ClaudeCodeAuthStatus, "subscriptionType" | "email">,
+): string {
+  const parts = [status.subscriptionType, status.email].filter(
+    (p): p is string => typeof p === "string" && p.length > 0,
+  );
   return parts.length > 0 ? ` · ${parts.join(" · ")}` : "";
 }
 
@@ -101,7 +117,23 @@ function formatClaudeAccountSummary(status: Pick<ClaudeCodeAuthStatus, "subscrip
  * and stores no Claude token. Returns 0 when Claude Code is ready, 1 otherwise.
  */
 export async function claudeCodeSubscriptionRoute(context: ClaudeRouteContext): Promise<number> {
-  const found = locate(context);
+  let profileDir = context.configDir?.trim() || undefined;
+  try {
+    if (profileDir !== undefined) {
+      profileDir = await validateClaudeCodeConfigDir(profileDir, context.env);
+    } else if (context.addProfile === true) {
+      profileDir = await createClaudeCodeProfileDir(context.profileLabel ?? "claude", context.env);
+    }
+  } catch (error) {
+    context.err(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 2;
+  }
+  const routeEnv =
+    profileDir === undefined ? context.env : claudeCodeProfileEnv(context.env, profileDir);
+  const found =
+    context.locateClaudeCode !== undefined
+      ? context.locateClaudeCode()
+      : findClaudeCodeBinary({ env: routeEnv });
   if (!found.ok) {
     context.err(`${found.reason}\n`);
     return 1;
@@ -110,9 +142,14 @@ export async function claudeCodeSubscriptionRoute(context: ClaudeRouteContext): 
   const status =
     context.probeClaudeCodeAuth !== undefined
       ? await context.probeClaudeCodeAuth()
-      : await probeClaudeCodeAuthStatus({ env: context.env, locateClaudeCode: () => found });
+      : await probeClaudeCodeAuthStatus({
+          env: routeEnv,
+          locateClaudeCode: () => found,
+          ...(profileDir !== undefined ? { configDir: profileDir } : {}),
+        });
 
   if (status.loggedIn) {
+    await context.onSignedIn?.(status, profileDir);
     const account = formatClaudeAccountSummary(status);
     context.out(
       `Claude Code found: ${found.path} (signed in${account})\n` +
@@ -122,38 +159,41 @@ export async function claudeCodeSubscriptionRoute(context: ClaudeRouteContext): 
         `  ${CLAUDE_CODE_CHAT_ROUTE_COMMAND}\n` +
         "Run a coding task through it:\n" +
         `  ${CLAUDE_CODE_ROUTE_COMMAND} --task "..." [--sandbox-root <dir>] [--permission-mode acceptEdits --allow-accept-edits]\n` +
-        "For metered Anthropic API billing, use an API key: `omega login claude`.\n"
+        "For metered Anthropic API billing, use an API key: `omega login claude`.\n",
     );
     return 0;
   }
 
   const interactive = context.runClaudeCodeLogin !== undefined || context.isTty === true;
   if (!interactive) {
-    const detail = status.reason && !status.reason.includes("not signed in") ? ` (${status.reason})` : "";
+    const detail =
+      status.reason && !status.reason.includes("not signed in") ? ` (${status.reason})` : "";
     context.err(
       `Claude Code found: ${found.path}, but it is not signed in yet${detail}.\n` +
         "Run `claude auth login --claudeai` (or `omega login --reuse` in a terminal) to sign in with your Claude account,\n" +
-        `then run \`${CLAUDE_CODE_CHAT_ROUTE_COMMAND}\`. For metered API billing, run \`omega login claude\`.\n`
+        `then run \`${CLAUDE_CODE_CHAT_ROUTE_COMMAND}\`. For metered API billing, run \`omega login claude\`.\n`,
     );
     return 1;
   }
 
   context.out(
     `Claude Code found: ${found.path} (not signed in yet)\n` +
-      "Launching `claude auth login --claudeai` so you can sign in through Claude Code directly…\n"
+      "Launching `claude auth login --claudeai` so you can sign in through Claude Code directly…\n",
   );
   const loginResult =
     context.runClaudeCodeLogin !== undefined
       ? await context.runClaudeCodeLogin()
       : await runClaudeCodeAuthLogin({
-          env: context.env,
+          env: routeEnv,
+          ...(profileDir !== undefined ? { configDir: profileDir } : {}),
           locateClaudeCode: () => found,
-          ...(context.isTty !== undefined ? { isTty: context.isTty } : {})
+          ...(context.isTty !== undefined ? { isTty: context.isTty } : {}),
         });
   if (!loginResult.ok) {
     context.err(`${loginResult.reason ?? "Claude Code sign-in did not complete."}\n`);
     return 1;
   }
+  await context.onSignedIn?.(loginResult.status, profileDir);
   const account = formatClaudeAccountSummary(loginResult.status);
   context.out(
     `Signed in to Claude Code: ${found.path}${account}\n` +
@@ -163,16 +203,22 @@ export async function claudeCodeSubscriptionRoute(context: ClaudeRouteContext): 
       `  ${CLAUDE_CODE_CHAT_ROUTE_COMMAND}\n` +
       "Run a coding task through it:\n" +
       `  ${CLAUDE_CODE_ROUTE_COMMAND} --task "..." [--sandbox-root <dir>] [--permission-mode acceptEdits --allow-accept-edits]\n` +
-      "For metered Anthropic API billing, use an API key: `omega login claude`.\n"
+      "For metered Anthropic API billing, use an API key: `omega login claude`.\n",
   );
+
   return 0;
 }
 
 /** The `omega auth status` line for Claude Code. */
 export function claudeCodeStatusLine(
-  context: Pick<ClaudeRouteContext, "env" | "locateClaudeCode"> & { readonly status?: ClaudeCodeAuthStatus }
+  context: Pick<ClaudeRouteContext, "env" | "locateClaudeCode"> & {
+    readonly status?: ClaudeCodeAuthStatus;
+  },
 ): string {
-  const found = context.locateClaudeCode !== undefined ? context.locateClaudeCode() : findClaudeCodeBinary({ env: context.env });
+  const found =
+    context.locateClaudeCode !== undefined
+      ? context.locateClaudeCode()
+      : findClaudeCodeBinary({ env: context.env });
   if (!found.ok) {
     return "  claude-code: not found on PATH (install Claude Code to use a Claude subscription through it)\n";
   }
@@ -206,7 +252,7 @@ export const REMOVE_UNUSED_CLAUDE_TOKEN_COMMAND = "omega auth logout --claude-to
  */
 export async function hasOnlyQuarantinedAnthropicCredential(
   _store: OmegaConnectStore,
-  _env: NodeJS.ProcessEnv
+  _env: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   return false;
 }
@@ -226,23 +272,27 @@ export const UNUSED_CLAUDE_TOKEN_STATUS = "";
 export async function removeUnusedClaudeToken(
   context: Pick<ClaudeRouteContext, "out" | "err" | "prompt">,
   store: OmegaConnectStore,
-  args: readonly string[]
+  args: readonly string[],
 ): Promise<number> {
   if (args.some((arg) => arg.startsWith("--claude-token="))) {
-    context.err(`--claude-token takes no value: write ${REMOVE_UNUSED_CLAUDE_TOKEN_COMMAND} [--yes], not --claude-token=<value>. Nothing removed.\n`);
+    context.err(
+      `--claude-token takes no value: write ${REMOVE_UNUSED_CLAUDE_TOKEN_COMMAND} [--yes], not --claude-token=<value>. Nothing removed.\n`,
+    );
     return 1;
   }
   const extra = args.find((arg) => arg !== "--claude-token" && arg !== "--yes");
   if (extra !== undefined) {
     // A value is never repeated: it may be the token itself.
-    context.err(`${REMOVE_UNUSED_CLAUDE_TOKEN_COMMAND} takes no argument but --yes: drop ${maskEchoedSpan(extra.startsWith("-") ? extra : "the argument that is not a flag (not shown)")}.\n`);
+    context.err(
+      `${REMOVE_UNUSED_CLAUDE_TOKEN_COMMAND} takes no argument but --yes: drop ${maskEchoedSpan(extra.startsWith("-") ? extra : "the argument that is not a flag (not shown)")}.\n`,
+    );
     return 1;
   }
   const stored = (await store.load()).credentials.anthropic;
   if (stored === undefined || stored.authMode !== "oauth") {
     context.out(
       `No Claude subscription token is stored in ${store.file}; nothing removed` +
-        `${stored !== undefined ? " (the anthropic API key there is kept)" : ""}.\n`
+        `${stored !== undefined ? " (the anthropic API key there is kept)" : ""}.\n`,
     );
     return 0;
   }
@@ -259,19 +309,19 @@ export async function confirmRemoveUnusedClaudeToken(
   context: Pick<ClaudeRouteContext, "out" | "err" | "prompt">,
   store: OmegaConnectStore,
   stored: ConnectCredential,
-  yes: boolean
+  yes: boolean,
 ): Promise<number> {
   if (!yes) {
     if (context.prompt === undefined) {
       context.err(
         `Removing the Claude subscription token stored for anthropic in ${store.file} needs confirmation: run ` +
-          `\`${REMOVE_UNUSED_CLAUDE_TOKEN_COMMAND}\` in a terminal and type y, or add --yes. Nothing removed.\n`
+          `\`${REMOVE_UNUSED_CLAUDE_TOKEN_COMMAND}\` in a terminal and type y, or add --yes. Nothing removed.\n`,
       );
       return 1;
     }
     const answer = await context.prompt(
       `Remove the Claude subscription token stored for anthropic in ${store.file} (${stored.secret.preview()})? ` +
-        "Only that token is removed. Type y to remove it: "
+        "Only that token is removed. Type y to remove it: ",
     );
     if (answer.trim().toLowerCase() !== "y") {
       context.out("Not removed.\n");
@@ -279,10 +329,14 @@ export async function confirmRemoveUnusedClaudeToken(
     }
   }
   if (!(await store.removeUnusedClaudeToken(stored.secret))) {
-    context.err(`The anthropic entry in ${store.file} changed before it was removed; nothing removed.\n`);
+    context.err(
+      `The anthropic entry in ${store.file} changed before it was removed; nothing removed.\n`,
+    );
     return 1;
   }
-  context.out(`Removed the Claude subscription token stored for anthropic from ${store.file}; nothing else in it was changed.\n`);
+  context.out(
+    `Removed the Claude subscription token stored for anthropic from ${store.file}; nothing else in it was changed.\n`,
+  );
   return 0;
 }
 
@@ -299,23 +353,29 @@ export async function replaceUnusedClaudeTokenWithApiKey(
   context: Pick<ClaudeRouteContext, "out" | "err" | "prompt">,
   store: OmegaConnectStore,
   credential: ConnectCredential,
-  yes: boolean
+  yes: boolean,
 ): Promise<"none" | "replaced" | 1> {
   if (credential.vendor !== "anthropic") return "none";
   const config = await store.load();
   const stored = config.credentials.anthropic;
   if (stored === undefined || stored.authMode !== "oauth") return "none";
   context.out(
-    `The anthropic entry in ${store.file} is ${context.prompt === undefined
-      ? "a Claude subscription token an earlier version stored, kept in quarantine" // what a script read on stdout in 1.9.0
-      : "the Claude account sign-in the chat uses"} (${stored.secret.preview()}); this API key replaces it.\n`
+    `The anthropic entry in ${store.file} is ${
+      context.prompt === undefined
+        ? "a Claude subscription token an earlier version stored, kept in quarantine" // what a script read on stdout in 1.9.0
+        : "the Claude account sign-in the chat uses"
+    } (${stored.secret.preview()}); this API key replaces it.\n`,
   );
   if (!yes) {
     if (context.prompt === undefined) {
-      context.err("Replacing it needs confirmation: run the command in a terminal and type y, or add --yes. Nothing stored; the token is kept.\n");
+      context.err(
+        "Replacing it needs confirmation: run the command in a terminal and type y, or add --yes. Nothing stored; the token is kept.\n",
+      );
       return 1;
     }
-    const answer = await context.prompt("Replace the token with this API key? Type y to replace it: ");
+    const answer = await context.prompt(
+      "Replace the token with this API key? Type y to replace it: ",
+    );
     if (answer.trim().toLowerCase() !== "y") {
       context.out("Not stored; the token is kept.\n");
       return 1;
@@ -326,12 +386,16 @@ export async function replaceUnusedClaudeTokenWithApiKey(
     {
       accessToken: stored.secret,
       ...(stored.refreshToken !== undefined ? { refreshToken: stored.refreshToken } : {}),
-      ...(stored.meta?.chatgptAccountId !== undefined ? { accountId: stored.meta.chatgptAccountId } : {})
+      ...(stored.meta?.chatgptAccountId !== undefined
+        ? { accountId: stored.meta.chatgptAccountId }
+        : {}),
     },
-    credential
+    credential,
   );
   if (!replaced) {
-    context.err(`The anthropic entry in ${store.file} changed before the key was stored; nothing stored.\n`);
+    context.err(
+      `The anthropic entry in ${store.file} changed before the key was stored; nothing stored.\n`,
+    );
     return 1;
   }
   return "replaced";

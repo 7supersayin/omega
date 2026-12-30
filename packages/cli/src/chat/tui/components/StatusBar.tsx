@@ -20,6 +20,8 @@ import {
   BETWEEN,
   CONTEXT_BAR,
   LIST_BELOW,
+  bottomRowCount,
+  inOneRow,
   leftThenRight,
   opensBelow,
   NOTHING_RUNS,
@@ -277,7 +279,7 @@ function secondBottomRow({ status, details, columns, settle, cacheWarning, runni
 export interface StatusBarProps extends WithTheme {
   readonly status: TuiStatus;
   readonly columns: number;
-  /** The height of the window; a low one gets one row. */
+  /** The height of the window; a low one gets one row also with `details`. */
   readonly rows?: number;
   /** The keys of a card that owns the keyboard: they stand in place of the second row. */
   readonly keys?: string;
@@ -303,9 +305,9 @@ export interface StatusBarProps extends WithTheme {
 }
 
 /**
- * The rows at the bottom of the chat, always there: what Omega may do, what runs and how much context is left; below it where
- * the chat works, the model and the money. Never more than two rows, and one in a low window; in a narrow one the parts give
- * way in the order of bottom-rows.ts, and level, number, context and model stay. `details` (`/verbose`) adds the figures.
+ * The row at the bottom of the chat, always there: what Omega may do and what runs, where the chat works, the model, the money and
+ * how much context is left. In a narrow window the parts give way in the order of bottom-rows.ts, and level, number, context and
+ * model stay: below ONE_ROW_FROM_COLUMNS they need a second row. `details` (`/verbose`) adds the figures, and has one too.
  */
 export const StatusBar = memo(function StatusBar({
   theme,
@@ -382,9 +384,12 @@ export const StatusBar = memo(function StatusBar({
     );
   const second = secondBottomRow({ status, details, columns: room, settle, cacheWarning, running });
   const listBelow = opens !== undefined ? [opensBelow(opens)] : more ? [LIST_BELOW] : [];
-  // In one row the model and the chat give way before anything of the first row but its long words.
-  if (low)
-    return row([...first, ...second.map((part) => ({ ...part, forms: part.forms.map(([text, givesWay]) => [text, givesWay === STAYS ? 47 : givesWay / 10] as const) })), ...listBelow]);
+  if (bottomRowCount(rows, width, details) === 1)
+    return (
+      <Box flexDirection="column" width={statusWidth}>
+        {row(inOneRow(first, second, listBelow))}
+      </Box>
+    );
   return (
     <Box flexDirection="column" width={statusWidth}>
       {row([...first, ...listBelow])}

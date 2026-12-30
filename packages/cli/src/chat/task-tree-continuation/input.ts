@@ -15,7 +15,7 @@ import {
   boundedDispatchLaunches,
 } from "../task-tree-dispatch/input.js";
 import { parseOrganismEntryWorkstreamContract } from "../task-tree-planning-intent.js";
-import { OMEGA_ADDED_NODE_PREFIX, type ChatTaskPlanNodeOrigin } from "../task-tree-plan-origin.js";
+import { OMEGA_ADDED_NODE_PREFIX, type ChatTaskPlanNodeOrigin } from "../task-tree-plan-labels.js";
 import { parseTaskTreeIdentityText, parseTaskTreeNodeEvidence, TASK_TREE_NODE_OBJECTIVE_MAX_LENGTH } from "../task-tree-node-evidence.js";
 import type {
   ParsedTaskTreeDispatchReceipt,

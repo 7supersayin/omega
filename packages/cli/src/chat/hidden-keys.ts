@@ -138,6 +138,7 @@ export interface KeysHidden {
 
 /** `text` as it is drawn when a key stands in it; undefined without one. `showsStart`: with the first letters that say whose key it is. */
 export function keysHidden(text: string, cursor = text.length, showsStart = true): KeysHidden | undefined {
+  if (text === "") return undefined; // the first screen draws an empty box, and making the patterns takes 5 ms
   const places = placesOf(text);
   if (places.length === 0) return undefined;
   const passwords = serverPasswordPlaces(text);

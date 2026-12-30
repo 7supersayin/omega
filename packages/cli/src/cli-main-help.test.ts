@@ -288,4 +288,30 @@ describe("the Studio omega serve usage line is printed once (lead ruling 438 Q2)
     expect(result.code ?? 0).toBe(0);
     expect(serveUsageLines(result.stdout)).toHaveLength(1);
   });
+
+  it("dispatches omega limits --json and omega usage --json cleanly without Unknown command", async () => {
+    const prevLocal = process.env.OMEGA_LOCAL_ONLY;
+    const prevHome = process.env.OMEGA_HOME;
+    const home = await mkdtemp(path.join(tmpdir(), "omega-limits-dispatch-"));
+    process.env.OMEGA_LOCAL_ONLY = "1";
+    process.env.OMEGA_HOME = home;
+    try {
+      for (const cmd of ["limits", "usage"] as const) {
+        const result = await runCli([cmd, "--json"]);
+        expect(result.stderr).toBe("");
+        expect(result.code ?? 0).toBe(0);
+        const parsed = JSON.parse(result.stdout) as Record<string, unknown>;
+        expect(parsed).toHaveProperty("account");
+        expect(parsed).toHaveProperty("rateLimits");
+        expect(parsed).toHaveProperty("accounts");
+        expect(parsed).toHaveProperty("fetchedAt");
+      }
+    } finally {
+      if (prevLocal === undefined) delete process.env.OMEGA_LOCAL_ONLY;
+      else process.env.OMEGA_LOCAL_ONLY = prevLocal;
+      if (prevHome === undefined) delete process.env.OMEGA_HOME;
+      else process.env.OMEGA_HOME = prevHome;
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 });

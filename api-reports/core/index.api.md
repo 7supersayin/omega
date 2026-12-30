@@ -16338,6 +16338,9 @@ export function captureLearningFromTraceLearningTrend(agent: AgentSpec, engine: 
 export function captureLearningFromWorkflowEvalRunRecord(agent: AgentSpec, engine: ContinualLearningEngine, record: WorkflowEvalRunRecord, options?: LearningFeedbackOptions): Promise<LearningFeedbackCaptureResult>;
 
 // @public
+export function captureProviderRateLimitSnapshot(provider: string, model: string, response: Response, now?: number): ProviderRateLimitSnapshot | undefined;
+
+// @public
 export function captureSnapshot(input: CaptureSnapshotInput): Promise<ArtifactRef>;
 
 // @public
@@ -17043,6 +17046,9 @@ export function classifyToolMessageReceiptEvidence(message: Message): "receipts"
 
 // @public
 export function cleanMcpApprovalReason(reason: unknown): string | undefined;
+
+// @public
+export function clearProviderRateLimitSnapshots(): void;
 
 // @public (undocumented)
 const clearThread: unique symbol;
@@ -28782,7 +28788,7 @@ export interface DelegateSocietyOptions {
     readonly maxConcurrentSubtasks?: number;
     readonly maxPeerRounds?: number;
     readonly memberApproval?: SocietyMemberApproval;
-    readonly memberWorkspaceIsolation?: "shared-workspace" | "read-only-lanes";
+    readonly memberWorkspaceIsolation?: MemberWorkspaceIsolation;
     readonly mesh?: RunSocietyTreeOptions["mesh"];
     readonly minimumMemberResults?: number;
     readonly onSocietyEvent?: (event: SocietyTreeStreamEvent) => void;
@@ -37994,6 +38000,9 @@ export function getOmegaSchemaArtifactDefinition(kind: OmegaSchemaArtifactKind):
 export function getPreviousState<State extends JsonValue = JsonValue>(): State | undefined;
 
 // @public
+export function getProviderRateLimitSnapshot(provider: string, model: string): ProviderRateLimitSnapshot | undefined;
+
+// @public
 export function getStreamWriter(name?: string): StreamWriter;
 
 // @public
@@ -45738,6 +45747,9 @@ export interface ListProcessesFilter {
 }
 
 // @public
+export function listProviderRateLimitSnapshots(): readonly ProviderRateLimitSnapshot[];
+
+// @public
 export function listRemoteSandboxProviders(): string[];
 
 // @public
@@ -49998,6 +50010,9 @@ export interface MemberSpec {
     readonly id: string;
     readonly role: string;
 }
+
+// @public
+export type MemberWorkspaceIsolation = "shared-workspace" | "read-only-lanes" | "own-worktrees";
 
 // @public
 export class MemberWriteRefusedError extends Error {
@@ -76720,6 +76735,34 @@ export class ProviderFileReferenceError extends Error {
 export function providerMessageText(message: Message): ProviderTextPiece;
 
 // @public
+export interface ProviderRateLimitBucket {
+    // (undocumented)
+    readonly limit?: number;
+    // (undocumented)
+    readonly name: string;
+    // (undocumented)
+    readonly remaining?: number;
+    // (undocumented)
+    readonly resetAt?: number;
+    // (undocumented)
+    readonly usedPercent?: number;
+}
+
+// @public
+export interface ProviderRateLimitSnapshot {
+    // (undocumented)
+    readonly buckets: readonly ProviderRateLimitBucket[];
+    // (undocumented)
+    readonly capturedAt: number;
+    // (undocumented)
+    readonly cooldownUntil?: number;
+    // (undocumented)
+    readonly model: string;
+    // (undocumented)
+    readonly provider: string;
+}
+
+// @public
 export class ProviderRegistry {
     get(id: string): ModelProvider;
     has(id: string): boolean;
@@ -91100,6 +91143,32 @@ export const SOCIETY_TRACE_MAX_BYTES: number;
 // @public
 export const SOCIETY_WORK_KIND = "society-work";
 
+// @public
+export interface SocietyAddedMember {
+    readonly dependsOn?: readonly string[];
+    readonly goal: string;
+    readonly id: string;
+    // (undocumented)
+    readonly role: SubtaskRole;
+    readonly scope?: readonly string[];
+    readonly successCriterion?: string;
+}
+
+// @public
+export interface SocietyAddMembersOptions {
+    readonly atOnce?: number;
+}
+
+// @public
+export type SocietyAddMembersResult = {
+    readonly ok: true;
+    readonly ids: readonly string[];
+} | {
+    readonly ok: false;
+    readonly reason: string;
+    readonly isOver?: true;
+};
+
 // @public (undocumented)
 export type SocietyAgentStatusCode = 0 | 1 | 2 | 3 | 4;
 
@@ -92360,6 +92429,30 @@ export interface SocietyIntegratorWiring {
 }
 
 // @public
+class SocietyJoining {
+    // (undocumented)
+    add(members: readonly SocietyAddedMember[], options?: SocietyAddMembersOptions): SocietyAddMembersResult;
+    arrival(): Promise<void>;
+    // (undocumented)
+    close(): void;
+    // (undocumented)
+    get isOpen(): boolean;
+    left(): readonly OrderedSubtask[];
+    open(ids: Iterable<string>): void;
+    ready(isSettled: (id: string) => boolean): readonly OrderedSubtask[];
+    // (undocumented)
+    rules: SocietyJoiningRules;
+    widthFrom(width: number): number;
+}
+
+// @public
+interface SocietyJoiningRules {
+    // (undocumented)
+    readonly objectiveOf?: (member: SocietyAddedMember) => string;
+    readonly raisesLimits?: boolean;
+}
+
+// @public
 export interface SocietyLearningRuntimeOptions {
     readonly applyRoleOptimization?: boolean;
     readonly applySpecialization?: boolean;
@@ -93062,6 +93155,11 @@ export interface SocietyRuntimeMemberTaskControl {
 }
 
 // @public
+export interface SocietyRuntimeMemberTaskControl {
+    readonly joining?: SocietyJoining;
+}
+
+// @public
 export interface SocietyRuntimeMemberTaskLifecycle {
     readonly afterTask?: (input: SocietyMemberTaskTerminalLifecycleInput) => void | Promise<void>;
     readonly beforeTask?: (input: SocietyMemberTaskLifecycleInput) => void | Promise<void>;
@@ -93567,6 +93665,8 @@ export type SocietyTreeChildPolicy = "all" | "best-effort";
 
 // @public
 export interface SocietyTreeControl {
+    // (undocumented)
+    readonly addMembers: (members: readonly SocietyAddedMember[], options?: SocietyAddMembersOptions) => SocietyAddMembersResult;
     readonly getWorkBlockReason: () => string | undefined;
     readonly hold: (reason?: string) => void;
     readonly pause: (taskId: string, reason?: string) => boolean;

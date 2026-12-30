@@ -4,9 +4,9 @@
   "docs": {
     "docs/public-docs/help/faq.md": {
       "packages/core/package.json:358": [{ "text": "\"license\": \"Apache-2.0\",", "sha": "7b99a6791b49" }],
-      "packages/core/src/models.ts:10171-10217": [{ "text": "headers: Readonly<Record<string, string>>,", "sha": "14cec513a8cb" }],
-      "packages/core/src/models.ts:6972-6982": [{ "text": "modelProviderChallengeGate(smoke),", "sha": "ebe012667d7b" }],
-      "packages/core/src/models.ts:7201-7239": [{ "text": "/** Throws a value-free `TypeError` naming the first Responses-only option set, for a route that is not the OpenAI Responses route. */", "sha": "30bc24fb9aa0" }]
+      "packages/core/src/models.ts:10171-10217": [{ "text": "}", "sha": "a850d3b3f537" }],
+      "packages/core/src/models.ts:6972-6982": [{ "text": "}) as unknown as ModelProviderSmokeProofOptions);", "sha": "3c29895f8b19" }],
+      "packages/core/src/models.ts:7201-7239": [{ "text": "if (value !== undefined) set[name] = value;", "sha": "b5ce2995e5aa" }]
     }
   }
 }

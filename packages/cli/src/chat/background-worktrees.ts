@@ -553,3 +553,6 @@ export async function canCopyFolder(workspaceRoot: string): Promise<boolean> {
   return (await gitOutput(workspaceRoot, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) !== undefined;
 }
 import { cutBeforeKey } from "./shown-secrets.js";
+
+/** The folder that holds the checkouts of a repository, one folder for each chat or swarm. `topLevel`: the top of the repository. */
+export const backgroundWorktreesOf = (topLevel: string): string => path.join(worktreeBucket(), hashPath(topLevel));

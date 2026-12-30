@@ -71,7 +71,7 @@ A finished run can make new calls on relaunch, for example with different `args`
 
 <details><summary>Source</summary>
 
-Script hash binding on resume: `packages/cli/src/chat/orchestration-script-run.ts:246-259` and `packages/cli/src/chat/orchestration-script-run.ts:756-761`.
+Script hash binding on resume: `packages/cli/src/chat/orchestration-script-run.ts:215-228` and `packages/cli/src/chat/orchestration-script-run.ts:725-730`.
 
 </details>
 

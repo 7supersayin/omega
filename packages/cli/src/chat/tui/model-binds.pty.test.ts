@@ -224,10 +224,19 @@ async function chatAtComposer(machine: Machine, cols = 80, rows = 24): Promise<T
   return session;
 }
 
-/** Types a slash line and submits it: Esc closes the slash dropdown (the line stays), then Enter. */
+/** Whether `line` stands in the message box, whole and alone in its row. */
+const isInBox = (screen: string, line: string): boolean => screen.split("\n").some((row) => row.replace(/^ *│? *| *│? *$/gu, "") === line);
+
+/**
+ * Types a slash line and submits it: Esc closes the slash dropdown (the line stays), then Enter. Each key waits until the screen shows what
+ * the one before it did, never for a fixed time: a busy program reads Esc and an Enter behind it together, and that is Alt+Enter, a new line.
+ */
 async function submitSlash(session: TerminalSession, line: string): Promise<void> {
   await session.type(line);
-  await session.send(ESC, 700);
+  await session.untilScreen((screen) => isInBox(screen, line) && screen.includes("Esc back"), `the dropdown of "${line}"`);
+  await session.send(ESC, 0);
+  await session.untilScreen((screen) => isInBox(screen, line) && !screen.includes("Esc back"), `"${line}" without its dropdown`);
+  await new Promise((resolve) => setTimeout(resolve, 100)); // an Enter within 40 ms of that Esc is Alt+Enter as well
   await session.send(ENTER);
 }
 
@@ -423,7 +432,8 @@ describe.skipIf(process.platform === "win32")("the list of models fits the termi
     const session = await chatAtComposer(machine, 80, rows);
     try {
       await submitSlash(session, "/model");
-      let screen = await session.untilScreen((shown) => markedLine(shown) !== undefined, "the list of models drawn whole");
+      // The lines name their provider once the local server has answered too: the walk begins when no line changes any more.
+      let screen = await session.untilScreen((shown) => markedLine(shown)?.includes("OpenAI") === true, "the list of models drawn whole");
       const last = "Connect another account or service"; // the last one of these; the line for the speed below it is reached with Down only
       const lines = [markedLine(screen)!];
       expect(lines[0]).toMatch(/ now$/u);

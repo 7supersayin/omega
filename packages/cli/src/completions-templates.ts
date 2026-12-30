@@ -112,6 +112,23 @@ export const COMPLETION_SPEC: CompletionSpec = {
       { name: "status", summary: "show configured credentials (no secrets)" },
       { name: "logout", summary: "remove stored credentials" }
     ] },
+    { name: "accounts", summary: "manage pooled provider accounts and rotation strategies", subcommands: [
+      { name: "list", summary: "list pooled provider accounts and cooldown status" },
+      { name: "add", summary: "add another account to the provider pool" },
+      { name: "use", summary: "set the default pooled account for its provider" },
+      { name: "remove", summary: "remove a pooled account" },
+      { name: "rm", summary: "remove a pooled account" },
+      { name: "strategy", summary: "set multi-account rotation strategy" },
+      { name: "reset-cooldown", summary: "clear quota cooldowns for one or all pooled accounts" }
+    ], flags: [
+      { name: "--provider", summary: "filter pooled accounts by provider vendor" },
+      { name: "--label", summary: "label for the added account" },
+      { name: "--json", summary: "emit JSON output" }
+    ] },
+    { name: "usage", aliases: ["limits"], summary: "show account usage windows, credits, and live rate limits", flags: [
+      { name: "--json", summary: "emit JSON output" },
+      { name: "--refresh", summary: "bypass cache and fetch fresh account usage limits" }
+    ] },
     { name: "providers", aliases: ["provider"], summary: "model providers, accounts and capabilities", subcommands: [
       { name: "list", summary: "configured provider accounts (never prints a key)" },
       { name: "catalog", summary: "every provider, endpoint and model Omega can route to" },

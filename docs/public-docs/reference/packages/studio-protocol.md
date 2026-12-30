@@ -5,11 +5,11 @@
 
 Versioned local Omega Studio protocol DTOs and validation.
 
-Publication receipt: `@future-agi/omega-studio-protocol@1.16.0` at `https://registry.npmjs.org/` (2026-12-29T04:56:58.172Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
+Publication receipt: `@future-agi/omega-studio-protocol@1.17.0` at `https://registry.npmjs.org/` (2026-12-29T09:47:06.479Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
 
 ```sh
 npm config set @future-agi:registry https://registry.npmjs.org/
-npm install @future-agi/omega-studio-protocol@1.16.0
+npm install @future-agi/omega-studio-protocol@1.17.0
 ```
 
 ## Entry points

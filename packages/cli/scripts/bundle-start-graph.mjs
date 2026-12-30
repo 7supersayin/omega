@@ -37,12 +37,18 @@ export const CHAT_START = [
   },
 ];
 
-/** The packages of the workspace that no chat start loads: name them where a chat needs them, at first use. */
+/** What no chat start loads: name it where a chat needs it, at first use. */
 const NEVER = [
   "agent-server",
   "studio-protocol/dist/index.js",
   "core/dist/index.js",
   "memory/dist/index.js",
+  // Half a megabyte that most chats never ask for. Each of them is loaded by the first turn, plan, script or command that does.
+  "cli/dist/chat/candidate-resolution.js",
+  "cli/dist/chat/orchestration-script-host.js",
+  "cli/dist/chat/realtime-status.js",
+  "cli/dist/chat/setup-surface.js",
+  "cli/dist/chat/task-tree-plan-fallback.js",
 ];
 
 const packageOf = (input) =>

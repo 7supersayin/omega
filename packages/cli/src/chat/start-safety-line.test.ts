@@ -36,8 +36,15 @@ const NO_LANDLOCK = chatSandboxLineFor(
 const NO_KERNEL_SANDBOX = chatSandboxLineFor(undefined, undefined, undefined, undefined, true)!;
 
 describe("the one safety line of a start", () => {
+  it("says all that an untrusted folder brings in place of its files alone, and what changes it once", () => {
+    const held = "AGENTS.md and 9 skills are not used until you trust this folder: /trust";
+    const said = line({ trusted: false, place: "home", withheldFiles: ["AGENTS.md"], held });
+    expect(said).toBe(`You are in your home folder: Omega asks before it does more than read. ${held}`);
+    expect(said.match(/\/trust/gu)).toHaveLength(1);
+  });
+
   it("says that Omega asks before every change where every command asks", () => {
-    expect(line({ trusted: false })).toBe(line());
+    expect(line({ trusted: false })).toBe(`${line()} ${UNTRUSTED}`);
     expect(line({ sandboxLine: EVERY_COMMAND_ASKS })).toBe(
       "Omega asks before it edits files and before most commands that change or send something.",
     );
@@ -49,11 +56,11 @@ describe("the one safety line of a start", () => {
 
   it("says where the person is when nobody was asked about the folder, and only then", () => {
     const home = "You are in your home folder: Omega asks before it does more than read.";
-    expect(line({ trusted: false, place: "home" })).toBe(`${home} /trust changes that.`);
-    expect(line({ trusted: false, place: "other" })).toBe("This is no project folder: Omega asks before it does more than read. /trust changes that.");
+    expect(line({ trusted: false, place: "home" })).toBe(`${home} ${UNTRUSTED}`);
+    expect(line({ trusted: false, place: "other" })).toBe(`This is no project folder: Omega asks before it does more than read. ${UNTRUSTED}`);
     // The header of the full screen names the folder in the row above.
     for (const place of ["home", "other"] as const)
-      expect(startSafetyLine({ mode: "default", trusted: false, trustFix: "/trust", place }, "It")).toBe("It asks before it does more than read here. /trust changes that.");
+      expect(startSafetyLine({ mode: "default", trusted: false, trustFix: "/trust", place }, "It")).toBe(`It asks before it does more than read here. ${UNTRUSTED}`);
     expect(line({ trusted: false, place: "home", withheldFiles: ["AGENTS.md"] })).toBe(
       `${home} AGENTS.md is not used until you trust this folder: /trust`,
     );
@@ -83,19 +90,35 @@ describe("the one safety line of a start", () => {
 
   it("says what each other mode does without asking", () => {
     expect(line({ mode: "full-access", trusted: false })).toBe(
-      "Omega rarely asks: it changes files and runs nearly every command without a question. Files can be lost that way.",
+      `Omega rarely asks: it changes files and runs nearly every command without a question. Files can be lost that way. ${UNTRUSTED}`,
     );
     expect(line({ mode: "auto-edit" })).toBe(
       "Omega edits files without asking, and asks before most commands that change or send something.",
     );
     expect(line({ mode: "auto-edit", trusted: false })).toBe(
-      "Omega edits files without asking, and asks before every command that does more than read. /trust changes that.",
+      `Omega edits files without asking, and asks before every command that does more than read. ${UNTRUSTED}`,
     );
-    // Where every command asks whatever the folder is, trust would not change it.
-    expect(line({ mode: "auto-edit", trusted: false, sandboxLine: EVERY_COMMAND_ASKS })).not.toContain("/trust");
+    // Also where every command asks whatever the folder is: more waits for trust than that.
+    expect(line({ mode: "auto-edit", trusted: false, sandboxLine: EVERY_COMMAND_ASKS })).toContain(UNTRUSTED);
     expect(line({ mode: "plan", sandboxLine: NO_LANDLOCK })).toBe(
       "Omega only reads and plans.",
     );
+  });
+});
+
+describe("a folder that is not trusted", () => {
+  it.each(["default", "auto-edit", "plan", "full-access"] as const)("is called so at %s, with the way out, also when nothing of it waits", (mode) => {
+    for (const place of [undefined, "home", "other", "left"] as const)
+      for (const sandboxLine of [undefined, EVERY_COMMAND_ASKS, NO_LANDLOCK])
+        for (const who of ["Omega", "It"] as const) {
+          const said = (more: object): string => startSafetyLine({ mode, trusted: false, trustFix: "/trust", place, sandboxLine, ...more }, who);
+          expect(said({})).toContain(UNTRUSTED);
+          expect(neededAtStart(said({})), "the full screen draws it too").toContain(UNTRUSTED);
+          const held = "AGENTS.md is not used until you trust this folder: /trust";
+          for (const one of [said({ held }), said({ withheldFiles: ["AGENTS.md"] })])
+            expect([one.includes(held), one.match(/\/trust/gu)?.length]).toEqual([true, 1]);
+          expect(said({ trusted: true })).not.toMatch(/trust/u);
+        }
   });
 });
 
@@ -188,3 +211,7 @@ describe("the folder in /status", () => {
     ]);
   });
 });
+
+/** Said wherever the folder is not trusted and no other sentence says so. */
+const UNTRUSTED = "This folder is not trusted yet. /trust changes that.";
+import { neededAtStart } from "./tui/plain-screen.js";

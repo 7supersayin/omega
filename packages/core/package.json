@@ -1,6 +1,6 @@
 {
   "name": "@omega/core",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "private": true,
   "type": "module",
   "description": "Core SDK and runtime for Omega agents.",

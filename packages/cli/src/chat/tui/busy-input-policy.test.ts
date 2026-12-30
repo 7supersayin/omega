@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatSteerEmptyNotice,
   formatSteerQueuedInsteadReceipt,
+  resolveEnterDisposition,
   resolveSteerDisposition,
 } from "./busy-input-policy.js";
 import { tuiSteerOf } from "../steer-delivery.js";
@@ -88,7 +89,10 @@ describe("tuiSteerOf", () => {
   });
 });
 
-import { formatSessionMutationRefusedReceipt, resolveSessionMutationDisposition } from "./busy-input-policy.js";
+import {
+  formatSessionMutationRefusedReceipt,
+  resolveSessionMutationDisposition,
+} from "./busy-input-policy.js";
 
 describe("session-mutating commands while busy", () => {
   it("refuse while anything holds the HUD, run when idle", () => {
@@ -98,7 +102,9 @@ describe("session-mutating commands while busy", () => {
 
   it("the refusal says why not now and the way through, without a word of ours for what runs", () => {
     for (const label of [undefined, "ready", "thinking", "auditing completion evidence"]) {
-      expect(formatSessionMutationRefusedReceipt("/new", label)).toBe("Omega is still working. Press Esc to stop it, then type /new again.");
+      expect(formatSessionMutationRefusedReceipt("/new", label)).toBe(
+        "Omega is still working. Press Esc to stop it, then type /new again.",
+      );
     }
   });
 });
@@ -137,6 +143,17 @@ describe("backend slashes under the session-mutation rule", () => {
 
 describe("the startup refusal", () => {
   it("says to wait, not to press Esc (Esc does not end the start)", () => {
-    expect(formatSessionMutationRefusedReceipt("/new", "starting")).toBe("Omega is still starting. Type /new again in a moment.");
+    expect(formatSessionMutationRefusedReceipt("/new", "starting")).toBe(
+      "Omega is still starting. Type /new again in a moment.",
+    );
+  });
+});
+
+describe("what Enter does while Omega is busy", () => {
+  it("gives words to the swarm that holds the answer, and queues everything else", () => {
+    expect(resolveEnterDisposition({ busy: true, whom: "agents" })).toBe("agents");
+    expect(resolveEnterDisposition({ busy: true, whom: "swarm" })).toBe("swarm");
+    expect(resolveEnterDisposition({ busy: true, whom: undefined })).toBe("queue");
+    expect(resolveEnterDisposition({ busy: false, whom: "agents" })).toBe("send");
   });
 });

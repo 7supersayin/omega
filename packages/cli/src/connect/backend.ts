@@ -15,25 +15,32 @@ import {
   createVertexGeminiStreamingProvider,
   type ModelCapabilitySet,
   type ModelLimits,
-  type ModelProvider
+  type ModelProvider,
 } from "@omega/core";
 import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 import { RedactedSecret } from "./redacted-secret.js";
 import { readAzureCliToken } from "./azure-cli.js";
-import { azureApiKeyProvider, azureOpenAIOptions, snowflakeBaseUrl } from "./configured-endpoint.js";
+import {
+  azureApiKeyProvider,
+  azureOpenAIOptions,
+  snowflakeBaseUrl,
+} from "./configured-endpoint.js";
 import { readProviderKeyFile } from "./key-file.js";
 import {
   ANTHROPIC_OAUTH_BETA,
   CONNECT_OAUTH_PROVIDERS,
   normalizeEnterpriseHost,
   resolveOAuthInferenceRoute,
-  resolveOAuthProviderConfig
+  resolveOAuthProviderConfig,
 } from "./providers.js";
 import { refreshTokens } from "./oauth-flow.js";
 import {
+  canChatOn,
   OmegaConnectStore,
-  type ConnectCredential, type ConnectVendor, type EndedMark
+  type ConnectCredential,
+  type ConnectVendor,
+  type EndedMark,
 } from "./store.js";
 import { ollamaHostBaseUrl } from "./ollama-host.js";
 import { canonicalizeModelAlias } from "./model-aliases.js";
@@ -44,6 +51,7 @@ import { retryDelayMs } from "../chat/retry-policy.js";
 import { catalogBackedRegistry } from "../providers/catalog-registry.js";
 import { withRouteIdentity } from "../providers/resolve-selection.js";
 import { quotaAccountsToTry, withQuotaAccountFallback } from "../providers/quota-failover.js";
+import { selectPooledAccounts } from "../providers/account-pool.js";
 import { OmegaProviderStore } from "../providers/provider-store.js";
 import { loadAuthKeyring, saveProviderCredential } from "../auth/keyring.js";
 import {
@@ -55,9 +63,10 @@ import {
   anthropicBaseUrlFromEnv,
   normalizeAnthropicBaseUrl,
   vendorApiKeyEnvNames,
-  vendorEnvApiKey, vendorsByEnvKey,
+  vendorEnvApiKey,
+  vendorsByEnvKey,
   vendorForBackend,
-  type VendorProfile
+  type VendorProfile,
 } from "./vendor-metadata.js";
 
 export {
@@ -65,10 +74,11 @@ export {
   CONNECT_VENDORS,
   vendorForBackend,
   vendorApiKeyEnvNames,
-  vendorEnvApiKey, vendorsByEnvKey,
+  vendorEnvApiKey,
+  vendorsByEnvKey,
   normalizeAnthropicBaseUrl,
   anthropicBaseUrlFromEnv,
-  type VendorProfile
+  type VendorProfile,
 };
 
 /**
@@ -90,16 +100,25 @@ const CODEX_OAUTH_DEFAULT_MODEL = "gpt-6-luna";
  */
 export const CODEX_SUPPORTED_MODELS: readonly string[] = [
   CODEX_OAUTH_DEFAULT_MODEL,
-  "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.1-sol",
-  "gpt-6-astra", "gpt-6-sol", "gpt-5.6-luna",
+  "gpt-6.3-astra",
+  "gpt-6.2-sol",
+  "gpt-6.1-terra",
+  "gpt-6.2-astra",
+  "gpt-6.1-sol",
+  "gpt-6-astra",
+  "gpt-6-sol",
+  "gpt-5.6-luna",
   // Ended for a ChatGPT sign-in, listed last; still accepted when a person names one.
   "gpt-5.6-terra",
   "gpt-5.6-sol",
-  "gpt-5.5"
+  "gpt-5.5",
 ];
 
 /** True when this vendor+auth combination is the ChatGPT-account Codex backend (openai + oauth). */
-export function isCodexBackend(vendor: ConnectVendor, authMode: ConnectCredential["authMode"] | undefined): boolean {
+export function isCodexBackend(
+  vendor: ConnectVendor,
+  authMode: ConnectCredential["authMode"] | undefined,
+): boolean {
   return (vendor === "openai" || vendor === "openai-chatgpt") && authMode === "oauth";
 }
 
@@ -109,7 +128,10 @@ export function isCodexBackend(vendor: ConnectVendor, authMode: ConnectCredentia
  * its profile default. This is the single source both `resolveConnectBackend` and the picker's advertised
  * default read, so what the picker shows can never drift from what actually resolves.
  */
-export function defaultModelForVendor(vendor: ConnectVendor, authMode?: ConnectCredential["authMode"]): string {
+export function defaultModelForVendor(
+  vendor: ConnectVendor,
+  authMode?: ConnectCredential["authMode"],
+): string {
   if (isCodexBackend(vendor, authMode)) return CODEX_OAUTH_DEFAULT_MODEL;
   if (authMode === "oauth") {
     const oauthModel = resolveOAuthInferenceRoute(vendor)?.defaultModel;
@@ -139,8 +161,7 @@ export const MAX_CODEX_TRANSPORT_RETRIES = 20;
 
 export type CodexTransportPhase = "request" | "stream";
 export type CodexTransportErrorCode =
-  | "CODEX_TRANSPORT_REQUEST_FAILED"
-  | "CODEX_TRANSPORT_STREAM_DISCONNECTED";
+  "CODEX_TRANSPORT_REQUEST_FAILED" | "CODEX_TRANSPORT_STREAM_DISCONNECTED";
 
 /**
  * Explicit low-level retry controls. Turn-level retry still owns everything else; this budget is
@@ -189,19 +210,23 @@ export class CodexTransportError extends Error {
   }) {
     const attempts = Math.max(1, Math.floor(input.attempts));
     const diagnostic = codexTransportDiagnostic(input.cause);
-    const phaseText = input.phase === "request"
-      ? `request transport failed before response headers after ${attempts} attempt(s)`
-      : `response stream disconnected after response headers (request_attempts=${attempts})`;
+    const phaseText =
+      input.phase === "request"
+        ? `request transport failed before response headers after ${attempts} attempt(s)`
+        : `response stream disconnected after response headers (request_attempts=${attempts})`;
     const detail = [
       diagnostic.kind,
       ...(diagnostic.causeCode !== undefined ? [`cause_code=${diagnostic.causeCode}`] : []),
-      ...(diagnostic.causeName !== undefined ? [`cause_name=${diagnostic.causeName}`] : [])
+      ...(diagnostic.causeName !== undefined ? [`cause_name=${diagnostic.causeName}`] : []),
     ].join(" ");
-    super(`Codex ${phaseText} (${codexRequestShape(input.requestInit)}): ${detail}`, { cause: input.cause });
+    super(`Codex ${phaseText} (${codexRequestShape(input.requestInit)}): ${detail}`, {
+      cause: input.cause,
+    });
     this.name = "CodexTransportError";
-    this.code = input.phase === "request"
-      ? "CODEX_TRANSPORT_REQUEST_FAILED"
-      : "CODEX_TRANSPORT_STREAM_DISCONNECTED";
+    this.code =
+      input.phase === "request"
+        ? "CODEX_TRANSPORT_REQUEST_FAILED"
+        : "CODEX_TRANSPORT_STREAM_DISCONNECTED";
     this.phase = input.phase;
     this.attempts = attempts;
     this.requestAttempts = attempts;
@@ -237,9 +262,11 @@ function hasCodexPreDispatchTransportProof(error: unknown): boolean {
   return transportErrorChain(error).some((entry) => {
     if (entry === null || (typeof entry !== "object" && typeof entry !== "function")) return false;
     try {
-      return (entry as { readonly [CODEX_PRE_DISPATCH_TRANSPORT_PROOF]?: unknown })[
-        CODEX_PRE_DISPATCH_TRANSPORT_PROOF
-      ] === true;
+      return (
+        (entry as { readonly [CODEX_PRE_DISPATCH_TRANSPORT_PROOF]?: unknown })[
+          CODEX_PRE_DISPATCH_TRANSPORT_PROOF
+        ] === true
+      );
     } catch {
       return false;
     }
@@ -248,7 +275,7 @@ function hasCodexPreDispatchTransportProof(error: unknown): boolean {
 
 function codexFetchRetryCount(
   explicit: CodexTransportRetryOptions | undefined,
-  env: NodeJS.ProcessEnv | undefined
+  env: NodeJS.ProcessEnv | undefined,
 ): number {
   if (explicit?.maxRetries !== undefined) {
     return boundedCodexRetryCount(explicit.maxRetries);
@@ -263,9 +290,9 @@ function codexFetchRetryCount(
 
 function codexForceHttp1(
   explicit: CodexTransportRetryOptions | undefined,
-  env: NodeJS.ProcessEnv | undefined
+  env: NodeJS.ProcessEnv | undefined,
 ): boolean {
-  return explicit?.forceHttp1 ?? (env?.OMEGA_CODEX_FORCE_HTTP1 === "1");
+  return explicit?.forceHttp1 ?? env?.OMEGA_CODEX_FORCE_HTTP1 === "1";
 }
 
 function boundedCodexRetryCount(value: number): number {
@@ -282,7 +309,7 @@ const REPLAY_SAFE_PRE_DISPATCH_CODES = new Set([
   "ENETUNREACH",
   "ENOTFOUND",
   "UND_ERR_CONNECT",
-  "UND_ERR_CONNECT_TIMEOUT"
+  "UND_ERR_CONNECT_TIMEOUT",
 ]);
 
 /** Typed failures that establish no HTTP request bytes could have reached the peer. */
@@ -291,26 +318,34 @@ function isProvablyReplaySafeBeforeDispatch(error: unknown): boolean {
   if (chain.some((entry) => readErrorProperty(entry, "replaySafe") === false)) {
     return false;
   }
-  return hasCodexPreDispatchTransportProof(error) || chain.some((entry) => {
-    const code = safeErrorCode(entry);
-    return code !== undefined && (
-      REPLAY_SAFE_PRE_DISPATCH_CODES.has(code) ||
-      /^(?:CERT_|DEPTH_|ERR_TLS_CERT_|SELF_SIGNED_CERT_|UNABLE_TO_)/u.test(code)
-    );
-  });
+  return (
+    hasCodexPreDispatchTransportProof(error) ||
+    chain.some((entry) => {
+      const code = safeErrorCode(entry);
+      return (
+        code !== undefined &&
+        (REPLAY_SAFE_PRE_DISPATCH_CODES.has(code) ||
+          /^(?:CERT_|DEPTH_|ERR_TLS_CERT_|SELF_SIGNED_CERT_|UNABLE_TO_)/u.test(code))
+      );
+    })
+  );
 }
 
 function shouldRetirePooledSession(error: unknown): boolean {
   const text = transportErrorChain(error)
     .map((entry) => `${errorMessage(entry)} ${safeErrorCode(entry) ?? ""}`)
     .join(" ");
-  return /ERR_HTTP2_INVALID_SESSION|bad record mac|ssl3_read_bytes|ERR_SSL_[A-Z0-9_/]*BAD_RECORD_MAC/i.test(text);
+  return /ERR_HTTP2_INVALID_SESSION|bad record mac|ssl3_read_bytes|ERR_SSL_[A-Z0-9_/]*BAD_RECORD_MAC/i.test(
+    text,
+  );
 }
 
 function canRetryOnFreshHttp1BeforeDispatch(error: unknown): boolean {
   const chain = transportErrorChain(error);
-  return !chain.some((entry) => readErrorProperty(entry, "replaySafe") === false) &&
-    chain.some((entry) => safeErrorCode(entry) === "ERR_HTTP2_INVALID_SESSION");
+  return (
+    !chain.some((entry) => readErrorProperty(entry, "replaySafe") === false) &&
+    chain.some((entry) => safeErrorCode(entry) === "ERR_HTTP2_INVALID_SESSION")
+  );
 }
 
 function codexRequestShape(init?: RequestInit): string {
@@ -324,7 +359,8 @@ function codexRequestShape(init?: RequestInit): string {
       const parsed = JSON.parse(body) as Record<string, unknown>;
       inputItems = Array.isArray(parsed["input"]) ? parsed["input"].length : 0;
       tools = Array.isArray(parsed["tools"]) ? parsed["tools"].length : 0;
-      instructionsChars = typeof parsed["instructions"] === "string" ? parsed["instructions"].length : 0;
+      instructionsChars =
+        typeof parsed["instructions"] === "string" ? parsed["instructions"].length : 0;
     } catch {
       // Shape diagnostics remain useful even when a non-JSON body reaches this transport.
     }
@@ -337,7 +373,7 @@ function withCodexStreamDiagnostics(
   response: Response,
   init: RequestInit | undefined,
   attempts: number,
-  onStreamError?: (error: unknown) => void
+  onStreamError?: (error: unknown) => void,
 ): Response {
   if (response.body === null) return response;
   const signal = init?.signal ?? undefined;
@@ -358,19 +394,21 @@ function withCodexStreamDiagnostics(
         }
       } catch (error) {
         onStreamError?.(error);
-        controller.error(isAbortFailure(error, signal)
-          ? abortReason(signal, error)
-          : codexTransportError("stream", error, init, attempts, false));
+        controller.error(
+          isAbortFailure(error, signal)
+            ? abortReason(signal, error)
+            : codexTransportError("stream", error, init, attempts, false),
+        );
       }
     },
     async cancel(reason) {
       await reader.cancel(reason).catch(() => undefined);
-    }
+    },
   });
   return new Response(body, {
     status: response.status,
     statusText: response.statusText,
-    headers: response.headers
+    headers: response.headers,
   });
 }
 
@@ -380,7 +418,7 @@ function codexTransportError(
   init: RequestInit | undefined,
   attempts: number,
   retryable: boolean,
-  replaySafe?: boolean
+  replaySafe?: boolean,
 ): CodexTransportError {
   return new CodexTransportError({
     phase,
@@ -388,28 +426,41 @@ function codexTransportError(
     ...(init !== undefined ? { requestInit: init } : {}),
     attempts,
     retryable,
-    ...(replaySafe !== undefined ? { replaySafe } : {})
+    ...(replaySafe !== undefined ? { replaySafe } : {}),
   });
 }
 
 function codexTransportDiagnostic(error: unknown): CodexTransportDiagnostic {
   const chain = transportErrorChain(error);
-  const text = chain.map((entry) => `${errorMessage(entry)} ${safeErrorCode(entry) ?? ""}`).join(" ");
+  const text = chain
+    .map((entry) => `${errorMessage(entry)} ${safeErrorCode(entry) ?? ""}`)
+    .join(" ");
   const causeCode = chain.map(safeErrorCode).find((value): value is string => value !== undefined);
-  const causeName = [...chain].reverse().map(safeErrorName).find((value): value is string => value !== undefined);
-  const kind = /bad record mac|ssl3_read_bytes/i.test(text) ? "TLS record integrity failure"
-    : /econnreset|connection reset/i.test(text) ? "connection reset"
-    : /ERR_HTTP2_INVALID_SESSION/i.test(text) ? "invalid HTTP/2 session"
-    : /und_err_(?:connect|headers|body)_timeout|etimedout|timed? out/i.test(text) ? "connection timed out"
-      : /eai_again|enotfound|\bdns\b/i.test(text) ? "temporary DNS failure"
-        : /und_err_socket|terminated|socket/i.test(text) ? "socket terminated"
-          : /network/i.test(text) ? "network error"
-            : /fetch failed/i.test(text) ? "fetch failed"
-              : "transport error";
+  const causeName = [...chain]
+    .reverse()
+    .map(safeErrorName)
+    .find((value): value is string => value !== undefined);
+  const kind = /bad record mac|ssl3_read_bytes/i.test(text)
+    ? "TLS record integrity failure"
+    : /econnreset|connection reset/i.test(text)
+      ? "connection reset"
+      : /ERR_HTTP2_INVALID_SESSION/i.test(text)
+        ? "invalid HTTP/2 session"
+        : /und_err_(?:connect|headers|body)_timeout|etimedout|timed? out/i.test(text)
+          ? "connection timed out"
+          : /eai_again|enotfound|\bdns\b/i.test(text)
+            ? "temporary DNS failure"
+            : /und_err_socket|terminated|socket/i.test(text)
+              ? "socket terminated"
+              : /network/i.test(text)
+                ? "network error"
+                : /fetch failed/i.test(text)
+                  ? "fetch failed"
+                  : "transport error";
   return {
     kind,
     ...(causeCode !== undefined ? { causeCode } : {}),
-    ...(causeName !== undefined ? { causeName } : {})
+    ...(causeName !== undefined ? { causeName } : {}),
   };
 }
 
@@ -443,7 +494,10 @@ function safeErrorCode(error: unknown): string | undefined {
   const raw = readErrorProperty(error, "code") ?? readErrorProperty(error, "errno");
   if (typeof raw !== "string" && typeof raw !== "number") return undefined;
   const code = String(raw);
-  return regExpTest(/^(?:-?\d{1,10}|E[A-Z0-9_]{1,58}|UND_ERR_[A-Z0-9_]{1,51}|ERR_[A-Z0-9_]{1,55})$/u, code)
+  return regExpTest(
+    /^(?:-?\d{1,10}|E[A-Z0-9_]{1,58}|UND_ERR_[A-Z0-9_]{1,51}|ERR_[A-Z0-9_]{1,55})$/u,
+    code,
+  )
     ? code
     : undefined;
 }
@@ -451,7 +505,10 @@ function safeErrorCode(error: unknown): string | undefined {
 function safeErrorName(error: unknown): string | undefined {
   const raw = readErrorProperty(error, "name");
   if (typeof raw !== "string") return undefined;
-  return regExpTest(/^(?:Error|TypeError|DOMException|AbortError|TimeoutError|ConnectTimeoutError|HeadersTimeoutError|BodyTimeoutError|SocketError|SystemError)$/u, raw)
+  return regExpTest(
+    /^(?:Error|TypeError|DOMException|AbortError|TimeoutError|ConnectTimeoutError|HeadersTimeoutError|BodyTimeoutError|SocketError|SystemError)$/u,
+    raw,
+  )
     ? raw
     : undefined;
 }
@@ -476,10 +533,13 @@ function abortableTransportSleep(ms: number, signal: AbortSignal | undefined): P
       resolve();
       return;
     }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, Math.max(0, ms));
+    const timer = setTimeout(
+      () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      },
+      Math.max(0, ms),
+    );
     const onAbort = (): void => {
       clearTimeout(timer);
       resolve();
@@ -513,7 +573,7 @@ function awaitWithAbortSignal<T>(promise: Promise<T>, signal: AbortSignal | unde
         settled = true;
         cleanup();
         reject(error);
-      }
+      },
     );
   });
 }
@@ -522,7 +582,7 @@ function awaitWithAbortSignal<T>(promise: Promise<T>, signal: AbortSignal | unde
 export function codexHttp1Fetch(
   input: RequestInfo | URL,
   init?: RequestInit,
-  requestImpl: typeof httpsRequest = httpsRequest
+  requestImpl: typeof httpsRequest = httpsRequest,
 ): Promise<Response> {
   return codexHttp1FetchResolved(input, init, requestImpl);
 }
@@ -530,13 +590,13 @@ export function codexHttp1Fetch(
 async function codexHttp1FetchResolved(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
-  requestImpl: typeof httpsRequest
+  requestImpl: typeof httpsRequest,
 ): Promise<Response> {
-  const url = input instanceof URL
-    ? input
-    : new URL(typeof input === "string" ? input : input.url);
+  const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
   if (url.protocol !== "https:") {
-    return Promise.reject(new TypeError(`Codex HTTP/1 fallback requires https, received ${url.protocol}`));
+    return Promise.reject(
+      new TypeError(`Codex HTTP/1 fallback requires https, received ${url.protocol}`),
+    );
   }
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
@@ -544,11 +604,21 @@ async function codexHttp1FetchResolved(
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
   // Fetch merges omitted init fields from a Request. The HTTP/1 fallback must do the same, including
   // consuming a Request body before constructing its native request.
-  const body = init?.body ?? (input instanceof Request && input.body !== null
-    ? await bufferRequestBody(input, signal)
-    : undefined);
-  if (body !== undefined && body !== null && typeof body !== "string" && !ArrayBuffer.isView(body) && !(body instanceof ArrayBuffer)) {
-    return Promise.reject(new TypeError("Codex HTTP/1 fallback received an unsupported request body"));
+  const body =
+    init?.body ??
+    (input instanceof Request && input.body !== null
+      ? await bufferRequestBody(input, signal)
+      : undefined);
+  if (
+    body !== undefined &&
+    body !== null &&
+    typeof body !== "string" &&
+    !ArrayBuffer.isView(body) &&
+    !(body instanceof ArrayBuffer)
+  ) {
+    return Promise.reject(
+      new TypeError("Codex HTTP/1 fallback received an unsupported request body"),
+    );
   }
   if (signalAborted(signal)) throw abortReason(signal);
   return new Promise<Response>((resolve, reject) => {
@@ -576,7 +646,11 @@ async function codexHttp1FetchResolved(
       if (settled) return;
       settled = true;
       cleanup();
-      reject(provePreDispatch && !secureConnectObserved ? new CodexPreDispatchTransportError(error) : error);
+      reject(
+        provePreDispatch && !secureConnectObserved
+          ? new CodexPreDispatchTransportError(error)
+          : error,
+      );
     };
     const onAbort = (): void => {
       const reason = abortReason(signal);
@@ -586,7 +660,8 @@ async function codexHttp1FetchResolved(
       request.destroy(error);
     };
     request.once("socket", (candidate) => {
-      if (candidate === null || (typeof candidate !== "object" && typeof candidate !== "function")) return;
+      if (candidate === null || (typeof candidate !== "object" && typeof candidate !== "function"))
+        return;
       const observable = candidate as {
         readonly secureConnecting?: unknown;
         once?: (event: string, listener: () => void) => unknown;
@@ -623,11 +698,13 @@ async function codexHttp1FetchResolved(
           responseHeaders.set(name, String(value));
         }
       }
-      resolve(new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, {
-        status: response.statusCode ?? 500,
-        statusText: response.statusMessage ?? "",
-        headers: responseHeaders,
-      }));
+      resolve(
+        new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, {
+          status: response.statusCode ?? 500,
+          statusText: response.statusMessage ?? "",
+          headers: responseHeaders,
+        }),
+      );
     });
     if (signal?.aborted) {
       onAbort();
@@ -636,35 +713,39 @@ async function codexHttp1FetchResolved(
     signal?.addEventListener("abort", onAbort, { once: true });
     if (typeof body === "string") request.end(body);
     else if (body instanceof ArrayBuffer) request.end(Buffer.from(body));
-    else if (body !== undefined && body !== null) request.end(Buffer.from(body.buffer, body.byteOffset, body.byteLength));
+    else if (body !== undefined && body !== null)
+      request.end(Buffer.from(body.buffer, body.byteOffset, body.byteLength));
     else request.end();
   });
 }
 
-async function bufferRequestBody(request: Request, signal: AbortSignal | undefined): Promise<ArrayBuffer> {
+async function bufferRequestBody(
+  request: Request,
+  signal: AbortSignal | undefined,
+): Promise<ArrayBuffer> {
   const body = request.body;
   if (body === null) return new ArrayBuffer(0);
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
   let onAbort: (() => void) | undefined;
-  const aborted = signal === undefined
-    ? undefined
-    : new Promise<never>((_resolve, reject) => {
-        onAbort = () => {
-          const reason = abortReason(signal);
-          reject(reason);
-          void reader.cancel(reason).catch(() => undefined);
-        };
-        if (signal.aborted) onAbort();
-        else signal.addEventListener("abort", onAbort, { once: true });
-      });
+  const aborted =
+    signal === undefined
+      ? undefined
+      : new Promise<never>((_resolve, reject) => {
+          onAbort = () => {
+            const reason = abortReason(signal);
+            reject(reason);
+            void reader.cancel(reason).catch(() => undefined);
+          };
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort, { once: true });
+        });
 
   try {
     while (true) {
-      const next = aborted === undefined
-        ? await reader.read()
-        : await Promise.race([reader.read(), aborted]);
+      const next =
+        aborted === undefined ? await reader.read() : await Promise.race([reader.read(), aborted]);
       if (signalAborted(signal)) throw abortReason(signal);
       if (next.done) break;
       chunks.push(next.value);
@@ -705,10 +786,11 @@ export interface CodexHttpSessionFallbackFetchOptions {
  * retry. A failure after headers only marks the pool unusable and propagates.
  */
 export function createCodexHttpSessionFallbackFetch(
-  options: CodexHttpSessionFallbackFetchOptions = {}
+  options: CodexHttpSessionFallbackFetchOptions = {},
 ): typeof fetch {
   const pooledFetch = modelRequestFetch(options.fetch);
-  const http1Fetch = options.http1Fetch ?? (options.fetch === undefined ? codexHttp1Fetch : undefined);
+  const http1Fetch =
+    options.http1Fetch ?? (options.fetch === undefined ? codexHttp1Fetch : undefined);
   let preferFreshHttp1 = options.forceHttp1 === true;
 
   return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -716,7 +798,8 @@ export function createCodexHttpSessionFallbackFetch(
     if (signalAborted(signal)) throw abortReason(signal);
     // A pooled fetch can consume a Request body before reporting a typed pre-dispatch HTTP/2
     // session failure. Keep a clone for the only replay path so HTTP/1 receives an intact body.
-    const http1ReplayInput = input instanceof Request && input.body !== null ? input.clone() : input;
+    const http1ReplayInput =
+      input instanceof Request && input.body !== null ? input.clone() : input;
     let attempts = 1;
     let response: Response;
     const useFreshHttp1 = preferFreshHttp1 && http1Fetch !== undefined;
@@ -738,10 +821,18 @@ export function createCodexHttpSessionFallbackFetch(
         } catch (fallbackError) {
           if (isAbortFailure(fallbackError, signal)) throw abortReason(signal, fallbackError);
           const replaySafe = isProvablyReplaySafeBeforeDispatch(fallbackError);
-          throw codexTransportError("request", fallbackError, init, attempts, replaySafe, replaySafe);
+          throw codexTransportError(
+            "request",
+            fallbackError,
+            init,
+            attempts,
+            replaySafe,
+            replaySafe,
+          );
         }
       } else {
-        const replaySafe = isProvablyReplaySafeBeforeDispatch(error) ||
+        const replaySafe =
+          isProvablyReplaySafeBeforeDispatch(error) ||
           (!useFreshHttp1 && canRetryOnFreshHttp1BeforeDispatch(error));
         throw codexTransportError("request", error, init, attempts, replaySafe, replaySafe);
       }
@@ -761,7 +852,8 @@ export interface ResolveConnectBackendOptions {
   readonly store?: OmegaConnectStore;
   readonly env?: NodeJS.ProcessEnv;
   /** Injected for tests; defaults to global fetch. */
-  readonly fetch?: typeof fetch; /** The wall-clock limit of each model call (`totalTimeoutMs`); the chat passes its client default. */ readonly totalTimeoutMs?: number;
+  readonly fetch?: typeof fetch /** The wall-clock limit of each model call (`totalTimeoutMs`); the chat passes its client default. */;
+  readonly totalTimeoutMs?: number;
   /** The first streamed answer byte limit; local routes otherwise use the longer route default. */
   readonly firstByteTimeoutMs?: number;
   /** The silence limit between streamed answer bytes; local routes otherwise use the longer route default. */
@@ -773,7 +865,8 @@ export interface ResolveConnectBackendOptions {
   /** Require the stored OpenAI OAuth session to name the ChatGPT account sent on Codex requests. */
   readonly requireChatGptAccountBinding?: boolean;
   /** Project a supported non-secret stored principal for trusted identity composition. */
-  readonly includeCredentialPrincipal?: boolean; /** `model` is an ID, as in `openai/gpt-5`, and no short name. */ readonly exactModel?: boolean;
+  readonly includeCredentialPrincipal?: boolean /** `model` is an ID, as in `openai/gpt-5`, and no short name. */;
+  readonly exactModel?: boolean;
   /** Omega chose `model` and nobody named it, so it gets the input that a default model gets ({@link defaultModelLimits}). */
   readonly chosenByOmega?: boolean;
   /**
@@ -813,7 +906,11 @@ export type ConnectBackendResolution =
  * the price (developers.openai.com/api/docs/models/gpt-6.2-sol). A model that a person named keeps its whole window.
  */
 const DEFAULT_MODEL_INPUT_TOKENS: Readonly<Record<string, number>> = {
-  "openai/gpt-6.2-sol": 272_000, "openai/gpt-6-luna": 272_000, "openrouter/openai/gpt-6-luna": 271_999, "gateway/openai/gpt-6-luna": 272_000, "apertis/gpt-6-luna": 272_000
+  "openai/gpt-6.2-sol": 272_000,
+  "openai/gpt-6-luna": 272_000,
+  "openrouter/openai/gpt-6-luna": 271_999,
+  "gateway/openai/gpt-6-luna": 272_000,
+  "apertis/gpt-6-luna": 272_000,
 };
 
 export function defaultModelLimits(vendor: string, model: string): ModelLimits {
@@ -838,27 +935,34 @@ export function defaultModelLimits(vendor: string, model: string): ModelLimits {
  * Codex before the ChatGPT-account provider is constructed.
  */
 export async function resolveConnectBackend(
-  options: ResolveConnectBackendOptions
+  options: ResolveConnectBackendOptions,
 ): Promise<ConnectBackendResolution> {
   const env = options.env ?? process.env;
   const vendor = options.vendor;
   // An EXPLICIT choice (a --model / picker value, or the vendor's OMEGA_*_MODEL env) always wins;
   // only in its ABSENCE does the default depend on how the vendor is authenticated (below).
   const modelEnv = vendor === "vertex" ? "OMEGA_AGENT_LOOP_MODEL" : MODEL_ENV[vendor];
-  const explicitModel = options.model ?? (modelEnv !== undefined ? env[modelEnv]?.trim() || undefined : undefined);
+  const explicitModel =
+    options.model ?? (modelEnv !== undefined ? env[modelEnv]?.trim() || undefined : undefined);
 
-  const store = options.store ?? (await import("../chat/key-stores.js")).keyStoreFor(vendor, env); options = { ...options, store };
+  const store = options.store ?? (await import("../chat/key-stores.js")).keyStoreFor(vendor, env);
+  options = { ...options, store };
   const config = await store.load();
   const stored = await synchronizeReusedCredential({
     vendor,
     config,
     store,
-    ...(options.env !== undefined ? { env: options.env } : {})
+    ...(options.env !== undefined ? { env: options.env } : {}),
   });
-  const keyInstead = stored?.authMode === "oauth" && options.onKeyInsteadOfSignIn !== undefined ? keyInsteadOfSignIn(vendor, env) : undefined;
-  if (keyInstead !== undefined) options.onKeyInsteadOfSignIn!(keyInsteadOfSignInLine(vendor, keyInstead, env));
+  const keyInstead =
+    stored?.authMode === "oauth" && options.onKeyInsteadOfSignIn !== undefined
+      ? keyInsteadOfSignIn(vendor, env)
+      : undefined;
+  if (keyInstead !== undefined)
+    options.onKeyInsteadOfSignIn!(keyInsteadOfSignInLine(vendor, keyInstead, env));
   // With another server in the environment and a key beside it, the key goes there and not the sign-in.
-  const keyNotSignIn = stored?.authMode === "oauth" && keyGoesToOtherServer(vendor, env, stored.meta);
+  const keyNotSignIn =
+    stored?.authMode === "oauth" && keyGoesToOtherServer(vendor, env, stored.meta);
   const storedUsable = keyInstead !== undefined || keyNotSignIn ? undefined : stored;
 
   // Codex ChatGPT-account (openai + oauth) rejects the standard api-key default — pick the Codex
@@ -871,61 +975,90 @@ export async function resolveConnectBackend(
   try {
     configuredOAuthForModel = resolveOAuthProviderConfig(vendor, {
       env,
-      ...(storedUsable?.meta?.oauthClientId !== undefined ? { clientId: storedUsable.meta.oauthClientId } : {}),
-      ...(storedUsable?.meta?.oauthAuthorizeUrl !== undefined && storedUsable.meta.oauthTokenUrl !== undefined
+      ...(storedUsable?.meta?.oauthClientId !== undefined
+        ? { clientId: storedUsable.meta.oauthClientId }
+        : {}),
+      ...(storedUsable?.meta?.oauthAuthorizeUrl !== undefined &&
+      storedUsable.meta.oauthTokenUrl !== undefined
         ? {
             oauthEndpoints: {
               authorizeUrl: storedUsable.meta.oauthAuthorizeUrl,
               tokenUrl: storedUsable.meta.oauthTokenUrl,
               ...(storedUsable.meta.oauthDeviceAuthorizationUrl !== undefined
                 ? { deviceAuthorizationUrl: storedUsable.meta.oauthDeviceAuthorizationUrl }
-                : {})
-            }
+                : {}),
+            },
           }
-        : {})
+        : {}),
     });
   } catch {
     configuredOAuthForModel = undefined;
   }
   const model = options.exactModel === true && explicitModel !== undefined ? explicitModel : canonicalizeModelAlias(
     vendor,
-    explicitModel ?? configuredOAuthForModel?.defaultModel ?? await (await import("./local-server-probe.js")).installedLocalDefaultModel(vendor, options) ?? defaultModelForVendor(vendor, storedUsable?.authMode)
+    explicitModel ?? configuredOAuthForModel?.defaultModel ?? await (await import("./local-server-probe.js")).installedLocalDefaultModel(vendor, options) ?? defaultModelForVendor(vendor, hasOwnOpenAiServer(vendor, env) ? undefined : storedUsable?.authMode)
   );
 
   if (vendor === "vertex") {
     const storedVertex = storedUsable?.authMode === "oauth" ? storedUsable : undefined;
-    const resolved = storedVertex === undefined
-      ? await resolveGoogleAdcCredential({ env, ...(options.fetch !== undefined ? { fetch: options.fetch } : {}) })
-      : {
-          ok: true as const,
-          path: storedVertex.meta?.adcPath ?? "",
-          token: {
-            accessToken: storedVertex.secret.reveal(),
-            expiresAt: storedVertex.expiresAt ?? 0
-          },
-          projectId: storedVertex.meta?.projectId
-        };
+    const resolved =
+      storedVertex === undefined
+        ? await resolveGoogleAdcCredential({
+            env,
+            ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+          })
+        : {
+            ok: true as const,
+            path: storedVertex.meta?.adcPath ?? "",
+            token: {
+              accessToken: storedVertex.secret.reveal(),
+              expiresAt: storedVertex.expiresAt ?? 0,
+            },
+            projectId: storedVertex.meta?.projectId,
+          };
     if (!resolved.ok) return { ok: false, reason: resolved.reason };
     const project = env.GOOGLE_CLOUD_PROJECT?.trim() || resolved.projectId;
-    if (!project) return { ok: false, reason: "Vertex needs a Google Cloud project; set GOOGLE_CLOUD_PROJECT or gcloud config set project <id>." };
+    if (!project)
+      return {
+        ok: false,
+        reason:
+          "Vertex needs a Google Cloud project; set GOOGLE_CLOUD_PROJECT or gcloud config set project <id>.",
+      };
     const tokenSource = createGoogleAdcTokenSource({
       env,
       ...(resolved.path.length > 0 ? { adcPath: resolved.path } : {}),
       ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
-      ...(storedVertex?.refreshToken !== undefined ? { refreshToken: storedVertex.refreshToken.reveal() } : {}),
+      ...(storedVertex?.refreshToken !== undefined
+        ? { refreshToken: storedVertex.refreshToken.reveal() }
+        : {}),
       initialAccessToken: resolved.token.accessToken,
-      initialExpiresAt: resolved.token.expiresAt
+      initialExpiresAt: resolved.token.expiresAt,
     });
-    const provider = withProviderCredential(createVertexGeminiStreamingProvider({
-      model,
-      project,
-      location: env.GOOGLE_CLOUD_LOCATION?.trim() || "global",
-      tokenSource,
-      ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
-      ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
-      ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
-      ...(options.fetch !== undefined ? { fetch: options.fetch } : {})
-    }), storedVertex === undefined ? undefined : { vendor, source: "store", authMode: "oauth", place: "connect", held: () => connectCredentialHeld(store, vendor, storedVertex) });
+    const provider = withProviderCredential(
+      createVertexGeminiStreamingProvider({
+        model,
+        project,
+        location: env.GOOGLE_CLOUD_LOCATION?.trim() || "global",
+        tokenSource,
+        ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
+        ...(options.firstByteTimeoutMs !== undefined
+          ? { firstByteTimeoutMs: options.firstByteTimeoutMs }
+          : {}),
+        ...(options.streamIdleTimeoutMs !== undefined
+          ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs }
+          : {}),
+        ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+      }),
+      storedVertex === undefined
+        ? undefined
+        : {
+            vendor,
+            source: "store",
+            authMode: "oauth",
+            place: "connect",
+            held: () => connectCredentialHeld(store, vendor, storedVertex),
+          },
+    );
     return { ok: true, provider, authMode: "oauth", source: "store", model };
   }
 
@@ -938,24 +1071,32 @@ export async function resolveConnectBackend(
   // Config-declared OAuth providers are intentionally not added to the built-in vendor table.
   // Their OAuth token still needs the same refresh-on-expiry / refresh-on-401 behavior, so the
   // direct Connect path handles a stored OAuth credential before capability-registry routing.
-  const configuredOAuth = CONNECT_VENDORS.includes(vendor) ? undefined : resolveOAuthProviderConfig(vendor, {
-    env,
-    ...(storedUsable?.meta?.oauthClientId !== undefined ? { clientId: storedUsable.meta.oauthClientId } : {}),
-    ...(storedUsable?.meta?.oauthAuthorizeUrl !== undefined && storedUsable.meta.oauthTokenUrl !== undefined
-      ? {
-          oauthEndpoints: {
-            authorizeUrl: storedUsable.meta.oauthAuthorizeUrl,
-            tokenUrl: storedUsable.meta.oauthTokenUrl,
-            ...(storedUsable.meta.oauthDeviceAuthorizationUrl !== undefined
-              ? { deviceAuthorizationUrl: storedUsable.meta.oauthDeviceAuthorizationUrl }
-              : {})
-          }
-        }
-      : {})
-  });
+  const configuredOAuth = CONNECT_VENDORS.includes(vendor)
+    ? undefined
+    : resolveOAuthProviderConfig(vendor, {
+        env,
+        ...(storedUsable?.meta?.oauthClientId !== undefined
+          ? { clientId: storedUsable.meta.oauthClientId }
+          : {}),
+        ...(storedUsable?.meta?.oauthAuthorizeUrl !== undefined &&
+        storedUsable.meta.oauthTokenUrl !== undefined
+          ? {
+              oauthEndpoints: {
+                authorizeUrl: storedUsable.meta.oauthAuthorizeUrl,
+                tokenUrl: storedUsable.meta.oauthTokenUrl,
+                ...(storedUsable.meta.oauthDeviceAuthorizationUrl !== undefined
+                  ? { deviceAuthorizationUrl: storedUsable.meta.oauthDeviceAuthorizationUrl }
+                  : {}),
+              },
+            }
+          : {}),
+      });
   if (configuredOAuth !== undefined && !CONNECT_VENDORS.includes(vendor)) {
     if (storedUsable?.authMode !== "oauth") {
-      return { ok: false, reason: `No ${vendor} OAuth credential found. Run \`omega auth login --provider ${vendor} --oauth\`.` };
+      return {
+        ok: false,
+        reason: `No ${vendor} OAuth credential found. Run \`omega auth login --provider ${vendor} --oauth\`.`,
+      };
     }
     const tokenManager = createOAuthTokenManager(vendor, storedUsable, options);
     const baseFetch = modelRequestFetch(options.fetch);
@@ -969,51 +1110,91 @@ export async function resolveConnectBackend(
       };
       const attempted = tokenManager.getToken();
       const response = await send(attempted);
-      return response.status === 401 && await tokenManager.refreshOnUnauthorized(attempted, signal)
+      return response.status === 401 &&
+        (await tokenManager.refreshOnUnauthorized(attempted, signal))
         ? await send(tokenManager.getToken())
         : response;
     }) as typeof fetch;
-    const provider = withProviderCredential(new ChatCompletionsCompatibleProvider({
-      id: model,
-      model,
-      baseUrl: configuredOAuth.inferenceBaseUrl ?? "",
-      apiKey: "omega-managed-oauth",
-      ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
-      ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
-      ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
-      fetch: oauthFetch
-    }), { vendor, source: "store", authMode: "oauth", place: "connect", held: () => connectCredentialHeld(store, vendor, storedUsable), renewalCutOff: () => cutOffRenewals.has(storedUsable) });
+    const provider = withProviderCredential(
+      new ChatCompletionsCompatibleProvider({
+        id: model,
+        model,
+        baseUrl: configuredOAuth.inferenceBaseUrl ?? "",
+        apiKey: "omega-managed-oauth",
+        ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
+        ...(options.firstByteTimeoutMs !== undefined
+          ? { firstByteTimeoutMs: options.firstByteTimeoutMs }
+          : {}),
+        ...(options.streamIdleTimeoutMs !== undefined
+          ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs }
+          : {}),
+        fetch: oauthFetch,
+      }),
+      {
+        vendor,
+        source: "store",
+        authMode: "oauth",
+        place: "connect",
+        held: () => connectCredentialHeld(store, vendor, storedUsable),
+        renewalCutOff: () => cutOffRenewals.has(storedUsable),
+      },
+    );
     return { ok: true, provider, authMode: "oauth", source: "store", model };
   }
 
   const localServerLimits = (known: ModelLimits, credential: ConnectCredential): ModelLimits => {
     if (vendor !== "ollama" && vendor !== "lmstudio") return known;
-    const baseUrl = vendorBaseUrl(vendor, VENDOR_PROFILES[vendor], options.env ?? process.env, credential);
+    const baseUrl = vendorBaseUrl(
+      vendor,
+      VENDOR_PROFILES[vendor],
+      options.env ?? process.env,
+      credential,
+    );
     const apiKey = credential.secret.reveal();
-    return withServedContextWindow(known, { model, baseUrl, vendor, apiKey, ...(options.fetch !== undefined ? { fetch: options.fetch } : {}) }) ?? known;
+    return (
+      withServedContextWindow(known, {
+        model,
+        baseUrl,
+        vendor,
+        apiKey,
+        ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+      }) ?? known
+    );
   };
 
-  const routeAwareProvider = (credential: ConnectCredential):
+  const routeAwareProvider = (
+    credential: ConnectCredential,
+  ):
     | { readonly ok: true; readonly provider: ModelProvider }
     | { readonly ok: false; readonly reason: string } => {
     const registryVendor = vendor === "openai-chatgpt" ? "openai" : vendor;
     const providerId = routeRegistry.providerId(registryVendor);
-    const providerDescriptor = providerId === undefined ? undefined : routeRegistry.provider(providerId);
+    const providerDescriptor =
+      providerId === undefined ? undefined : routeRegistry.provider(providerId);
     if (providerId === undefined || providerDescriptor === undefined) {
-      return { ok: false, reason: `No capability registry entry exists for Connect vendor "${vendor}".` };
+      return {
+        ok: false,
+        reason: `No capability registry entry exists for Connect vendor "${vendor}".`,
+      };
     }
 
     const authMethod = credential.authMode === "oauth" ? "oauth" : "api-key";
     const matchingEndpoints = routeRegistry
       .listEndpoints(providerId)
-      .filter((endpoint: { readonly authMethods: readonly string[] }) => endpoint.authMethods.includes(authMethod));
-    const endpoint = matchingEndpoints.length === 1
-      ? matchingEndpoints[0]
-      : matchingEndpoints.find((candidate: { readonly id: string }) => candidate.id === providerDescriptor.defaultEndpointId);
+      .filter((endpoint: { readonly authMethods: readonly string[] }) =>
+        endpoint.authMethods.includes(authMethod),
+      );
+    const endpoint =
+      matchingEndpoints.length === 1
+        ? matchingEndpoints[0]
+        : matchingEndpoints.find(
+            (candidate: { readonly id: string }) =>
+              candidate.id === providerDescriptor.defaultEndpointId,
+          );
     if (endpoint === undefined) {
       return {
         ok: false,
-        reason: `No ${providerId} capability route accepts ${authMethod} authentication.`
+        reason: `No ${providerId} capability route accepts ${authMethod} authentication.`,
       };
     }
 
@@ -1023,38 +1204,59 @@ export async function resolveConnectBackend(
     const resolved = routeRegistry.resolveRoute({
       ref: { providerId, endpointId: endpoint.id, modelId: model },
       allowUnlistedModel: true,
-      allowDeprecated: true
+      allowDeprecated: true,
     });
     if (!resolved.ok) {
-      return { ok: false, reason: `Could not resolve capabilities for ${providerId}/${model}: ${resolved.message}` };
+      return {
+        ok: false,
+        reason: `Could not resolve capabilities for ${providerId}/${model}: ${resolved.message}`,
+      };
     }
     const built = buildProvider(vendor, credential, model, options, resolved.route.capabilities);
     const providerReported = providerListedLimits(vendor, model);
     // Provider account/server metadata is the most specific live fact, while the route registry remains
     // the offline fallback. Keep the narrower value if a provider reports a partial limit set.
-    const liveLimits = providerReported === undefined
-      ? built.limits ?? {}
-      : { ...(built.limits ?? {}), ...providerReported };
+    const liveLimits =
+      providerReported === undefined
+        ? (built.limits ?? {})
+        : { ...(built.limits ?? {}), ...providerReported };
     // The stamp replaces the provider's limits with the route's. For a model the registry does not list
     // under this vendor (OpenRouter's `google/gemini-3.5-flash` with no catalog cache) the route's are
     // empty, which erased what the provider read from the model's own catalog entry and left a hard
     // budget's calls at max_tokens 1,024. Meet the two instead: the narrower declared limit wins.
     return {
       ok: true,
-      provider: withRouteIdentity(built, {
-        ...resolved.route,
-        limits: localServerLimits(withShippedModelLimits(meetLimits(
-          meetLimits(liveLimits, resolved.route.limits),
-          (explicitModel === undefined || options.chosenByOmega === true) && credential.authMode !== "oauth" ? defaultModelLimits(vendor, model) : {}
-        ), providerId, model) ?? {}, credential)
-      }, undefined, authMethod) // an OAuth route is plan-billed: omega chat gives its turns no USD figure
+      provider: withRouteIdentity(
+        built,
+        {
+          ...resolved.route,
+          limits: localServerLimits(
+            withShippedModelLimits(
+              meetLimits(
+                meetLimits(liveLimits, resolved.route.limits),
+                (explicitModel === undefined || options.chosenByOmega === true) &&
+                  credential.authMode !== "oauth"
+                  ? defaultModelLimits(vendor, model)
+                  : {},
+              ),
+              providerId,
+              model,
+            ) ?? {},
+            credential,
+          ),
+        },
+        undefined,
+        authMethod,
+      ), // an OAuth route is plan-billed: omega chat gives its turns no USD figure
     };
   };
 
   /** Every credential source converges here before a provider leaves Connect. */
   const credentialResolution = (
     credential: ConnectCredential,
-    source: "store" | "env" | "key-file" | "local", held: () => Promise<boolean> = () => connectCredentialHeld(store, vendor, credential), place = source === "store" ? "connect" : source
+    source: "store" | "env" | "key-file" | "local",
+    held: () => Promise<boolean> = () => connectCredentialHeld(store, vendor, credential),
+    place = source === "store" ? "connect" : source,
   ): ConnectBackendResolution => {
     if (
       options.requireChatGptAccountBinding === true &&
@@ -1064,23 +1266,71 @@ export async function resolveConnectBackend(
     ) {
       return {
         ok: false,
-        reason: "The stored OpenAI OAuth session is missing its ChatGPT account binding. Run `omega login openai` again."
+        reason:
+          "The stored OpenAI OAuth session is missing its ChatGPT account binding. Run `omega login openai` again.",
       };
     }
-    const refusal = source === "store" || source === "key-file" ? savedKeyRefusal(vendor, { signIn: credential.authMode === "oauth", meta: credential.meta }, env) : undefined;
+    const refusal =
+      source === "store" || source === "key-file"
+        ? savedKeyRefusal(
+            vendor,
+            { signIn: credential.authMode === "oauth", meta: credential.meta },
+            env,
+          )
+        : undefined;
     if (refusal !== undefined) return { ok: false, reason: refusal };
     const routed = routeAwareProvider(credential);
-    if (!routed.ok) return routed;
+    if (!routed.ok) return routed; noteSignInRoute(routed.provider.id, credential.authMode === "oauth" && otherServerFor(vendor, env, credential.meta) === undefined ? () => proxyInsteadOf(vendor, env) : undefined, vendor);
     const principal = options.includeCredentialPrincipal === true
       ? credentialPrincipal(vendor, credential)
       : undefined;
     return {
       ok: true,
-      provider: withProviderCredential(routed.provider, source === "local" ? undefined : { vendor, source, authMode: credential.authMode, place, held, meta: credential.meta, ...(credential.authMode === "oauth" ? { ...(vendor === "github-copilot" ? { models: async () => await (await import("./copilot-models.js")).copilotModels(credential, env, options.fetch ?? fetch) } : {}), elsewhere: otherServerFor(vendor, env, credential.meta), renewalCutOff: () => cutOffRenewals.has(credential) } : { models: async () => await (await import("./provider-model-list.js")).modelsForKey({ vendor, baseUrl: vendorBaseUrl(vendor, VENDOR_PROFILES[vendor], env, credential), key: credential.secret.reveal() }, env, options.fetch ?? fetch) }), ...(place === "connect" ? endedRecord(store, vendor, credential, held) : {}) }),
+      provider: withProviderCredential(
+        routed.provider,
+        source === "local"
+          ? undefined
+          : {
+              vendor,
+              source,
+              authMode: credential.authMode,
+              place,
+              held,
+              meta: credential.meta,
+              ...(credential.authMode === "oauth"
+                ? {
+                    ...(vendor === "github-copilot"
+                      ? {
+                          models: async () =>
+                            await (await import("./copilot-models.js")).copilotModels(
+                              credential,
+                              env,
+                              options.fetch ?? fetch,
+                            ),
+                        }
+                      : {}),
+                    elsewhere: otherServerFor(vendor, env, credential.meta),
+                    renewalCutOff: () => cutOffRenewals.has(credential),
+                  }
+                : {
+                    models: async () =>
+                      await (await import("./provider-model-list.js")).modelsForKey(
+                        {
+                          vendor,
+                          baseUrl: vendorBaseUrl(vendor, VENDOR_PROFILES[vendor], env, credential),
+                          key: credential.secret.reveal(),
+                        },
+                        env,
+                        options.fetch ?? fetch,
+                      ),
+                  }),
+              ...(place === "connect" ? endedRecord(store, vendor, credential, held) : {}),
+            },
+      ),
       authMode: credential.authMode,
       source,
       model,
-      ...(principal !== undefined ? { principal } : {})
+      ...(principal !== undefined ? { principal } : {}),
     };
   };
 
@@ -1088,9 +1338,169 @@ export async function resolveConnectBackend(
   // When an explicit OPENAI_BASE_URL + OPENAI_API_KEY override is active, honor it instead of
   // routing traffic to chatgpt.com/backend-api/codex via stored OAuth.
   const explicitOpenAiBaseUrlOverride =
-    (vendor === "openai" || vendor === "openai-chatgpt") &&
-    Boolean(env.OPENAI_BASE_URL?.trim()) &&
-    Boolean(API_KEY_ENV[vendor] !== undefined && env[API_KEY_ENV[vendor]]?.trim()); const keyBesideAccount = agreedKeyBeside(store.dir, vendor, storedUsable, env);
+    // The same question decides the usual model above: a sign-in that is not
+    // sent says nothing about the models of the server that gets the request.
+    hasOwnOpenAiServer(vendor, env); const keyBesideAccount = agreedKeyBeside(store.dir, vendor, storedUsable, env);
+  const givesWay = (authMode: ConnectCredential["authMode"]): boolean => agreedKeyBeside(store.dir, vendor, { authMode }, env); // below, an account that the agreed key replaces is passed over
+
+  const providerStore = env["OMEGA_PROVIDERS_FILE"]?.trim()
+    ? new OmegaProviderStore({ env })
+    : new OmegaProviderStore({ env, dir: store.dir });
+  const allConfiguredAccounts = await providerStore.accountsFor(vendor).catch(() => []);
+  const hasNativeOAuthPool = allConfiguredAccounts.some(
+    (account) =>
+      ownField(account, "provenance") === "providers-v2" &&
+      account.authMethod.includes("oauth") &&
+      canChatOn(vendor, { authMode: "oauth", meta: ownField(account, "meta") }, env),
+  );
+
+  const resolvePooledAccounts = async (oauthOnly: boolean): Promise<ConnectBackendResolution | undefined> => {
+    try {
+      const configuredAccounts = allConfiguredAccounts.filter((account) => {
+        const mode: ConnectCredential["authMode"] = account.authMethod.includes("oauth") ? "oauth" : "apiKey";
+        if (oauthOnly && mode !== "oauth") return false;
+        return !givesWay(mode);
+      });
+      // An explicitly agreed key displaces the OAuth default for this run, so the remaining
+      // API-key account becomes the billing anchor. Otherwise the configured default keeps its
+      // billing boundary even while cooling down, expired, or revoked.
+      const defaultAccount = allConfiguredAccounts[0];
+      const defaultMethod = oauthOnly
+        ? configuredAccounts[0]?.authMethod
+        : defaultAccount !== undefined &&
+            configuredAccounts.some((account) => account.id === defaultAccount.id)
+          ? defaultAccount.authMethod
+          : configuredAccounts[0]?.authMethod;
+      // Rotate only between accounts billed the same way as the configured default (its sign-in, or its key), even while the
+      // default is cooling down: a plan sign-in that runs out never moves the turn onto a metered key, or back.
+      const sameBillingAccounts = configuredAccounts.filter((account) => account.authMethod === defaultMethod);
+      const strategy = await providerStore.getStrategy(vendor);
+      const healthyAccounts = selectPooledAccounts(sameBillingAccounts, strategy);
+      const healthyIds = new Set(healthyAccounts.map((account) => account.id));
+      const coolingAccounts = quotaAccountsToTry(sameBillingAccounts).filter((account) => !healthyIds.has(account.id));
+      const accounts = [...healthyAccounts, ...coolingAccounts];
+      let notSent: ConnectBackendResolution | undefined;
+      const candidates: Array<{
+        readonly account: (typeof accounts)[number];
+        readonly provider: ModelProvider;
+        readonly authMode: ConnectCredential["authMode"];
+        readonly principal?: ConnectCredentialPrincipal;
+      }> = [];
+      const expectedSecrets = new Map<string, { readonly kind: "api-key" | "oauth"; readonly secret: string }>();
+      for (const account of accounts) {
+        const material = await providerStore.resolveSecret(account.id);
+        let credential: ConnectCredential | undefined;
+        if (material?.kind === "api-key") {
+          const rawKey = material.secret.reveal().trim();
+          if (rawKey.length > 0) {
+            expectedSecrets.set(account.id, { kind: "api-key", secret: rawKey });
+            credential = {
+              vendor,
+              authMode: "apiKey",
+              secret: new RedactedSecret(rawKey, `${vendor}-providers-v2`),
+              source: "manual",
+            };
+          }
+        }
+        if (material?.kind === "oauth") {
+          const rawAccess = material.access.reveal().trim();
+          if (rawAccess.length > 0) {
+            expectedSecrets.set(account.id, { kind: "oauth", secret: rawAccess });
+            credential = accountSignInCredential(vendor, account.id, material, providerStore, (access) => {
+              expectedSecrets.set(account.id, { kind: "oauth", secret: access });
+            });
+          }
+        }
+        if (credential === undefined) continue;
+        const resolved = credentialResolution(credential, "store");
+        if (resolved.ok) {
+          const resolvedPrincipal = ownField(resolved, "principal");
+          candidates.push({
+            account,
+            provider: resolved.provider, authMode: resolved.authMode,
+            ...(resolvedPrincipal !== undefined ? { principal: resolvedPrincipal } : {}),
+          });
+        }
+        else if (savedKeyRefusal(vendor, { signIn: credential.authMode === "oauth", meta: credential.meta }, env) !== undefined)
+          notSent ??= resolved;
+      }
+      if (candidates.length > 0) {
+        // The same rule on the credentials actually built, so no account can change who pays without the person choosing it.
+        const primaryAuthMode = candidates[0]!.authMode;
+        const provider = withQuotaAccountFallback({
+          candidates: candidates.filter((candidate) => candidate.authMode === primaryAuthMode),
+          markExhausted: async (accountId, until) => {
+            await providerStore.markQuotaExhausted(accountId, until);
+          },
+          markRevoked: async (accountId, reason) => {
+            await providerStore.markRevoked(accountId, reason);
+          },
+          verifyCredential: async (accountId) => {
+            const expected = expectedSecrets.get(accountId);
+            if (expected === undefined) return false;
+            const storedAccount = await providerStore.account(accountId).catch(() => undefined);
+            if (storedAccount === undefined || storedAccount.status === "revoked") return false;
+            const current = await providerStore.resolveSecret(accountId).catch(() => undefined);
+            if (current === undefined || current.kind !== expected.kind) return false;
+            const currentSecret =
+              current.kind === "api-key"
+                ? current.secret.reveal().trim()
+                : current.access.reveal().trim();
+            return currentSecret.length > 0 && currentSecret === expected.secret;
+          },
+        });
+        // The provider itself asks before each request whether the account it is about to use is still saved.
+        withProviderCredential(provider, {
+          vendor,
+          source: "store",
+          authMode: primaryAuthMode,
+          place: "accounts",
+          account: candidates[0]!.account,
+          elsewhere: providerCredential(candidates[0]!.provider)?.elsewhere,
+          meta: providerCredential(candidates[0]!.provider)?.meta,
+          ...(primaryAuthMode === "apiKey"
+            ? { models: async () => await providerCredential(candidates[0]!.provider)?.models?.() }
+            : {}),
+          held: async () => {
+            for (const { account, authMode } of candidates) {
+              if (
+                await providerAccountHeld(
+                  providerStore,
+                  account.id,
+                  authMode === "oauth" ? undefined : expectedSecrets.get(account.id)?.secret,
+                )
+              )
+                return true;
+            }
+            return false;
+          },
+        });
+        const primaryPrincipal = ownField(candidates[0]!, "principal");
+        return {
+          ok: true,
+          provider, authMode: primaryAuthMode,
+          source: "store",
+          model,
+          ...(primaryPrincipal !== undefined ? { principal: primaryPrincipal } : {}),
+        };
+      }
+      if (notSent !== undefined) return notSent;
+    } catch {
+      // Best-effort fallback; continue to next tier.
+    }
+    return undefined;
+  };
+
+  if (
+    hasNativeOAuthPool &&
+    !explicitOpenAiBaseUrlOverride &&
+    !givesWay("oauth") &&
+    (storedUsable?.authMode === "oauth" || allConfiguredAccounts[0]?.authMethod.includes("oauth"))
+  ) {
+    const pooledOAuth = await resolvePooledAccounts(true);
+    if (pooledOAuth !== undefined) return pooledOAuth;
+  }
+
   if (storedUsable !== undefined && storedUsable.authMode === "oauth" && !explicitOpenAiBaseUrlOverride && !keyBesideAccount) {
     return credentialResolution(storedUsable, "store");
   }
@@ -1099,27 +1509,38 @@ export async function resolveConnectBackend(
   // Honors vendor env aliases too (e.g. ANTHROPIC_AUTH_TOKEN alongside ANTHROPIC_API_KEY).
   const envKeyEntry = vendorEnvApiKey(vendor, env);
   const envKey = envKeyEntry?.value;
-  if (envKey && (envKeyEntry?.shared !== true || keyBesideAccount)) { // a shared name (GOOGLE_API_KEY) is read last, before the refusal below
+  if (envKey && (envKeyEntry?.shared !== true || keyBesideAccount)) {
+    // a shared name (GOOGLE_API_KEY) is read last, before the refusal below
     const credential: ConnectCredential = {
       vendor,
       authMode: "apiKey",
       secret: new RedactedSecret(envKey, `${vendor}-apiKey-env`),
-      source: "manual"
+      source: "manual",
     };
     return credentialResolution(credential, "env", async () => true);
-  } const givesWay = (authMode: ConnectCredential["authMode"]): boolean => agreedKeyBeside(store.dir, vendor, { authMode }, env); // below, an account that the agreed key replaces is passed over
+  }
 
   // Tier 3: the zero-setup key file (`<store dir>/<vendor>.key`). Read from the store's own dir so
   // OMEGA_HOME / OMEGA_PROFILE scoping — and test isolation — match connect.json exactly.
-  const fileKey = await readProviderKeyFile(store.dir, vendor, VENDOR_PROFILES[vendor]?.aliases ?? []);
+  const fileKey = await readProviderKeyFile(
+    store.dir,
+    vendor,
+    VENDOR_PROFILES[vendor]?.aliases ?? [],
+  );
   if (fileKey !== undefined) {
     const credential: ConnectCredential = {
       vendor,
       authMode: "apiKey",
       secret: new RedactedSecret(fileKey, `${vendor}-apiKey-key-file`),
-      source: "manual"
+      source: "manual",
     };
-    return credentialResolution(credential, "key-file", async () => await readProviderKeyFile(store.dir, vendor, VENDOR_PROFILES[vendor]?.aliases ?? []) === fileKey);
+    return credentialResolution(
+      credential,
+      "key-file",
+      async () =>
+        (await readProviderKeyFile(store.dir, vendor, VENDOR_PROFILES[vendor]?.aliases ?? [])) ===
+        fileKey,
+    );
   }
 
   // Tier 4: a stored API KEY (`omega login`). Below env/key-file on purpose: a dead persisted key must not
@@ -1131,78 +1552,8 @@ export async function resolveConnectBackend(
   // Tier 4b: accounts stored via `omega providers add <vendor>` in providers.json (v2 provider store)
   // or `omega login --provider <vendor>` in auth.json. Build every usable account in default-first
   // order so a quota response can move the request to the next key without another /login.
-  try {
-    const providerStore = env["OMEGA_PROVIDERS_FILE"]?.trim()
-      ? new OmegaProviderStore({ env })
-      : new OmegaProviderStore({ env, dir: store.dir });
-    const configuredAccounts = (await providerStore.accountsFor(vendor)).filter((account) => !givesWay(account.authMethod.includes("oauth") ? "oauth" : "apiKey"));
-    // Rotate only between accounts billed the same way as the default (its sign-in, or its key), even while the
-    // default is cooling down: a plan sign-in that runs out never moves the turn onto a metered key, or back.
-    const defaultMethod = configuredAccounts.find((account) => account.status === "active" || account.status === "unverified")?.authMethod;
-    const accounts = quotaAccountsToTry(configuredAccounts.filter((account) => account.authMethod === defaultMethod));
-    let notSent: ConnectBackendResolution | undefined;
-    const candidates: Array<{ readonly account: (typeof accounts)[number]; readonly provider: ModelProvider; readonly authMode: ConnectCredential["authMode"] }> = [];
-    const expectedSecrets = new Map<string, { readonly kind: "api-key" | "oauth"; readonly secret: string }>();
-    for (const account of accounts) {
-      const material = await providerStore.resolveSecret(account.id);
-      let credential: ConnectCredential | undefined;
-      if (material?.kind === "api-key") {
-        const rawKey = material.secret.reveal().trim();
-        if (rawKey.length > 0) {
-          expectedSecrets.set(account.id, { kind: "api-key", secret: rawKey });
-          credential = {
-            vendor,
-            authMode: "apiKey",
-            secret: new RedactedSecret(rawKey, `${vendor}-providers-v2`),
-            source: "manual"
-          };
-        }
-      }
-      if (material?.kind === "oauth") {
-        const rawAccess = material.access.reveal().trim();
-        if (rawAccess.length > 0) {
-          expectedSecrets.set(account.id, { kind: "oauth", secret: rawAccess });
-          credential = accountSignInCredential(vendor, account.id, material, providerStore, (access) => {
-            expectedSecrets.set(account.id, { kind: "oauth", secret: access });
-          });
-        }
-      }
-      if (credential === undefined) continue;
-      const resolved = credentialResolution(credential, "store");
-      if (resolved.ok) candidates.push({ account, provider: resolved.provider, authMode: resolved.authMode });
-      else if (savedKeyRefusal(vendor, { signIn: credential.authMode === "oauth", meta: credential.meta }, env) !== undefined) notSent ??= resolved;
-    }
-    if (candidates.length > 0) {
-      // The same rule on the credentials actually built, so no account can change who pays without the person choosing it.
-      const primaryAuthMode = candidates[0]!.authMode;
-      const provider = withQuotaAccountFallback({
-        candidates: candidates.filter((candidate) => candidate.authMode === primaryAuthMode),
-        markExhausted: async (accountId, until) => { await providerStore.markQuotaExhausted(accountId, until); },
-        verifyCredential: async (accountId) => {
-          const expected = expectedSecrets.get(accountId);
-          if (expected === undefined) return false;
-          const storedAccount = await providerStore.account(accountId).catch(() => undefined);
-          if (storedAccount === undefined || storedAccount.status === "revoked") return false;
-          const current = await providerStore.resolveSecret(accountId).catch(() => undefined);
-          if (current === undefined || current.kind !== expected.kind) return false;
-          const currentSecret =
-            current.kind === "api-key" ? current.secret.reveal().trim() : current.access.reveal().trim();
-          return currentSecret.length > 0 && currentSecret === expected.secret;
-        },
-      });
-      // The provider itself asks before each request whether the account it is about to use is still saved.
-      withProviderCredential(provider, { vendor, source: "store", authMode: primaryAuthMode, place: "accounts", account: candidates[0]!.account, elsewhere: providerCredential(candidates[0]!.provider)?.elsewhere, meta: providerCredential(candidates[0]!.provider)?.meta, ...(primaryAuthMode === "apiKey" ? { models: async () => await providerCredential(candidates[0]!.provider)?.models?.() } : {}), held: async () => {
-        for (const { account, authMode } of candidates) {
-          if (await providerAccountHeld(providerStore, account.id, authMode === "oauth" ? undefined : expectedSecrets.get(account.id)?.secret)) return true;
-        }
-        return false;
-      } });
-      return { ok: true, provider, authMode: primaryAuthMode, source: "store", model };
-    }
-    if (notSent !== undefined) return notSent;
-  } catch {
-    // Best-effort fallback; continue to keyring / local / refusal.
-  }
+  const pooledAccountResolution = await resolvePooledAccounts(false);
+  if (pooledAccountResolution !== undefined) return pooledAccountResolution;
 
   try {
     const keyring = loadAuthKeyring(env);
@@ -1221,33 +1572,66 @@ export async function resolveConnectBackend(
           ? { refreshToken: new RedactedSecret(refreshToken, `${vendor}-auth-keyring-refresh`) }
           : {}),
         ...(expiresAt !== undefined ? { expiresAt } : {}),
-        ...(authMode === "oauth" && entry?.clientId !== undefined ? { meta: { oauthClientId: entry.clientId } } : {})
+        ...(authMode === "oauth" && entry?.clientId !== undefined
+          ? { meta: { oauthClientId: entry.clientId } }
+          : {}),
       };
       if (authMode === "oauth") {
         // Write a refresh's rotated tokens back to auth.json, unless another process already replaced the one read.
-        signInPlaces.set(credential, { file: resolveGatewayAuthPath(env), save: async (expected, next) => {
-          const current = loadAuthKeyring(env).providers[vendor as keyof typeof keyring.providers];
-          if (current === undefined || current.refreshToken?.trim() !== expected.refreshToken?.reveal()) return;
-          const { connectedAt: _connectedAt, updatedAt: _updatedAt, ...kept } = current;
-          saveProviderCredential({
-            ...kept,
-            accessToken: next.secret.reveal(),
-            ...(next.refreshToken !== undefined ? { refreshToken: next.refreshToken.reveal() } : {}),
-            ...(next.expiresAt !== undefined ? { expiresAt: new Date(next.expiresAt).toISOString() } : {}),
-            setActive: false
-          }, env);
-        } });
+        signInPlaces.set(credential, {
+          file: resolveGatewayAuthPath(env),
+          save: async (expected, next) => {
+            const current =
+              loadAuthKeyring(env).providers[vendor as keyof typeof keyring.providers];
+            if (
+              current === undefined ||
+              current.refreshToken?.trim() !== expected.refreshToken?.reveal()
+            )
+              return;
+            const { connectedAt: _connectedAt, updatedAt: _updatedAt, ...kept } = current;
+            saveProviderCredential(
+              {
+                ...kept,
+                accessToken: next.secret.reveal(),
+                ...(next.refreshToken !== undefined
+                  ? { refreshToken: next.refreshToken.reveal() }
+                  : {}),
+                ...(next.expiresAt !== undefined
+                  ? { expiresAt: new Date(next.expiresAt).toISOString() }
+                  : {}),
+                setActive: false,
+              },
+              env,
+            );
+          },
+        });
       }
-      return credentialResolution(credential, "store", async () => {
-        const saved = loadAuthKeyring(env).providers[vendor as keyof typeof keyring.providers];
-        // A sign-in's tokens change with every refresh; a key counts by its value.
-        return authMode === "oauth" ? saved?.authMethod?.includes("oauth") === true : saved?.accessToken?.trim() === token;
-      }, "keyring");
+      return credentialResolution(
+        credential,
+        "store",
+        async () => {
+          const saved = loadAuthKeyring(env).providers[vendor as keyof typeof keyring.providers];
+          // A sign-in's tokens change with every refresh; a key counts by its value.
+          return authMode === "oauth"
+            ? saved?.authMethod?.includes("oauth") === true
+            : saved?.accessToken?.trim() === token;
+        },
+        "keyring",
+      );
     }
   } catch {
     // Best-effort fallback.
   }
-  if (envKey) return credentialResolution({ vendor, authMode: "apiKey", secret: new RedactedSecret(envKey, `${vendor}-apiKey-env`), source: "manual" }, "env"); // only a shared name is left here
+  if (envKey)
+    return credentialResolution(
+      {
+        vendor,
+        authMode: "apiKey",
+        secret: new RedactedSecret(envKey, `${vendor}-apiKey-env`),
+        source: "manual",
+      },
+      "env",
+    ); // only a shared name is left here
   // Tier 5 — LOCAL keyless server (Ollama / LM Studio): no key is required. Resolve with a placeholder token
   // (the local server ignores it) so a running local model works with zero setup. A non-running
   // server surfaces at request time as a connection error, not here — resolution is credential-only.
@@ -1256,7 +1640,7 @@ export async function resolveConnectBackend(
       vendor,
       authMode: "apiKey",
       secret: new RedactedSecret(envKey && envKey.length > 0 ? envKey : "local", `${vendor}-local`),
-      source: "manual"
+      source: "manual",
     };
     return credentialResolution(credential, "local");
   }
@@ -1265,18 +1649,19 @@ export async function resolveConnectBackend(
     ok: false,
     reason:
       `No ${vendor} credential found. Run \`omega setup\` for guided setup, \`omega login ${vendor} --api-key\`, ` +
-      `set ${API_KEY_ENV[vendor]}, or drop the key in ${store.dir}/${vendor}.key.`
+      `set ${API_KEY_ENV[vendor]}, or drop the key in ${store.dir}/${vendor}.key.`,
   };
 }
 
 /** @deprecated Retained for compatibility with legacy status/help callers; OAuth credentials are now supported. */
-export const UNUSED_CLAUDE_TOKEN_REASON = "Anthropic OAuth credentials are supported through native subscription OAuth.";
+export const UNUSED_CLAUDE_TOKEN_REASON =
+  "Anthropic OAuth credentials are supported through native subscription OAuth.";
 
 const MAX_CONNECT_PRINCIPAL_BYTES = 1_024;
 
 function credentialPrincipal(
   vendor: ConnectVendor,
-  credential: ConnectCredential
+  credential: ConnectCredential,
 ): ConnectCredentialPrincipal | undefined {
   if ((vendor !== "openai" && vendor !== "openai-chatgpt") || credential.authMode !== "oauth") {
     return undefined;
@@ -1294,7 +1679,7 @@ function credentialPrincipal(
   return Object.freeze({
     kind: "openai-chatgpt-account",
     id,
-    source: "stored-metadata"
+    source: "stored-metadata",
   });
 }
 
@@ -1309,7 +1694,7 @@ export function vendorBaseUrl(
   vendor: ConnectVendor,
   profile: VendorProfile,
   env: NodeJS.ProcessEnv,
-  credential?: ConnectCredential
+  credential?: ConnectCredential,
 ): string {
   // Read the same way for `--model ollama/<model>` (providers/resolve-selection.ts): connect/ollama-host.ts.
   if (vendor === "ollama") {
@@ -1349,15 +1734,19 @@ function parseOAuthExpiry(expiresAt: string | undefined): number | undefined {
  */
 const signInPlaces = new WeakMap<ConnectCredential, SignInPlace>();
 
-function renewedSignIn(store: OmegaConnectStore, credential: ConnectCredential, accountId?: string): RenewedSignIn {
+function renewedSignIn(
+  store: OmegaConnectStore,
+  credential: ConnectCredential,
+  accountId?: string,
+): RenewedSignIn {
   const place = signInPlaces.get(credential) ?? {
     file: store.file,
-    save: (expected, next) => store.compareAndSetOAuthCredential(credential.vendor, expected, next)
+    save: (expected, next) => store.compareAndSetOAuthCredential(credential.vendor, expected, next),
   };
   return new RenewedSignIn(credential.vendor, place, {
     accessToken: credential.secret,
     ...(credential.refreshToken !== undefined ? { refreshToken: credential.refreshToken } : {}),
-    ...(accountId !== undefined ? { accountId } : {})
+    ...(accountId !== undefined ? { accountId } : {}),
   });
 }
 
@@ -1369,7 +1758,7 @@ function renewedSignIn(store: OmegaConnectStore, credential: ConnectCredential, 
 function createOAuthTokenManager(
   vendor: ConnectVendor,
   credential: ConnectCredential,
-  options: ResolveConnectBackendOptions
+  options: ResolveConnectBackendOptions,
 ): {
   readonly getToken: () => string;
   readonly ensureFresh: (signal?: AbortSignal) => Promise<void>;
@@ -1394,21 +1783,24 @@ function createOAuthTokenManager(
       refreshToken = stored.refreshToken ?? refreshToken;
       expiresAt = stored.expiresAt;
       cutOffRenewals.delete(credential);
-    }
+    },
   });
   const oauthCfg = resolveOAuthProviderConfig(vendor, {
     env,
     // Refresh with the client ID and discovered endpoints the login used; the token belongs to that client.
-    ...(credential.meta?.oauthClientId !== undefined ? { clientId: credential.meta.oauthClientId } : {}),
-    ...(credential.meta?.oauthAuthorizeUrl !== undefined && credential.meta.oauthTokenUrl !== undefined
+    ...(credential.meta?.oauthClientId !== undefined
+      ? { clientId: credential.meta.oauthClientId }
+      : {}),
+    ...(credential.meta?.oauthAuthorizeUrl !== undefined &&
+    credential.meta.oauthTokenUrl !== undefined
       ? {
           oauthEndpoints: {
             authorizeUrl: credential.meta.oauthAuthorizeUrl,
             tokenUrl: credential.meta.oauthTokenUrl,
             ...(credential.meta.oauthDeviceAuthorizationUrl !== undefined
               ? { deviceAuthorizationUrl: credential.meta.oauthDeviceAuthorizationUrl }
-              : {})
-          }
+              : {}),
+          },
         }
       : {}),
     ...(credential.meta?.enterpriseHost !== undefined
@@ -1416,7 +1808,9 @@ function createOAuthTokenManager(
       : credential.meta?.gitlabInstanceUrl !== undefined
         ? { enterpriseUrl: credential.meta.gitlabInstanceUrl }
         : {}),
-    ...(credential.meta?.snowflakeAccount !== undefined ? { account: credential.meta.snowflakeAccount } : {})
+    ...(credential.meta?.snowflakeAccount !== undefined
+      ? { account: credential.meta.snowflakeAccount }
+      : {}),
   });
   const fetchImpl = options.fetch ?? fetch;
   let inFlight: Promise<boolean> | undefined;
@@ -1440,7 +1834,7 @@ function createOAuthTokenManager(
         refreshToken: currentRefresh.reveal(),
         fetch: fetchImpl,
         now: () => Date.now(),
-        ...(signal !== undefined ? { signal } : {})
+        ...(signal !== undefined ? { signal } : {}),
       });
       cutOffRenewals.delete(credential);
       accessToken = rotated.accessToken.reveal();
@@ -1454,7 +1848,7 @@ function createOAuthTokenManager(
         refreshToken,
         ...(expiresAt !== undefined ? { expiresAt } : {}),
         ...(held.source !== undefined ? { source: held.source } : {}),
-        ...(held.meta !== undefined ? { meta: held.meta } : {})
+        ...(held.meta !== undefined ? { meta: held.meta } : {}),
       });
       return true;
     } catch (error) {
@@ -1491,7 +1885,7 @@ function createOAuthTokenManager(
         return true;
       }
       return await runDeduplicated(signal);
-    }
+    },
   };
 }
 
@@ -1500,7 +1894,7 @@ function buildProvider(
   credential: ConnectCredential,
   model: string,
   options: ResolveConnectBackendOptions,
-  routeCapabilities: ModelCapabilitySet
+  routeCapabilities: ModelCapabilitySet,
 ): ModelProvider {
   // The provider id IS the agent's routing key: the runtime resolves `agent.spec.model` against the
   // registered provider id. The managed Anthropic Sonnet 5 route is vendor-qualified; existing
@@ -1511,20 +1905,31 @@ function buildProvider(
     apiKeyEnv: "",
     modelEnv: "",
     kind: "openai-compatible" as const,
-    baseUrl: ""
+    baseUrl: "",
   };
   if (vendor === "azure") {
     const env = options.env ?? process.env;
     if (credential.authMode === "oauth") {
       return createAzureOpenAIProvider({
         ...azureOpenAIOptions(model, env, credential.meta?.resourceName, options),
-        token: async () => (await readAzureCliToken({
-          env,
-          ...(credential.meta?.resourceName !== undefined ? { resourceName: credential.meta.resourceName } : {})
-        })).accessToken.reveal()
+        token: async () =>
+          (
+            await readAzureCliToken({
+              env,
+              ...(credential.meta?.resourceName !== undefined
+                ? { resourceName: credential.meta.resourceName }
+                : {}),
+            })
+          ).accessToken.reveal(),
       });
     }
-    return azureApiKeyProvider(model, env, credential.meta?.resourceName, options, credential.secret.reveal());
+    return azureApiKeyProvider(
+      model,
+      env,
+      credential.meta?.resourceName,
+      options,
+      credential.secret.reveal(),
+    );
   }
   if (profile.kind === "anthropic") {
     // Honor ANTHROPIC_BASE_URL (for proxies, LiteLLM, CLIProxy, local relays) so private proxy keys
@@ -1541,13 +1946,28 @@ function buildProvider(
         if (tokenManager !== undefined) await tokenManager.ensureFresh();
         return tokenManager?.getToken() ?? apiKey;
       },
-      ...(oauth ? { onUnauthorized: async () => { await tokenManager?.refreshOnUnauthorized(); } } : {}),
+      ...(oauth
+        ? {
+            onUnauthorized: async () => {
+              await tokenManager?.refreshOnUnauthorized();
+            },
+          }
+        : {}),
       ...(oauth ? { betas: [ANTHROPIC_OAUTH_BETA] } : {}),
       ...(customAnthropicBaseUrl !== undefined ? { baseUrl: customAnthropicBaseUrl } : {}),
       ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
-      ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
-      ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}), ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
-      ...claudeOutputOptions(model, options.env ?? process.env, () => options.fetch ?? globalModelFetch())
+      ...(options.firstByteTimeoutMs !== undefined
+        ? { firstByteTimeoutMs: options.firstByteTimeoutMs }
+        : {}),
+      ...(options.streamIdleTimeoutMs !== undefined
+        ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs }
+        : {}),
+      ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+      ...claudeOutputOptions(
+        model,
+        options.env ?? process.env,
+        () => options.fetch ?? globalModelFetch(),
+      ),
     });
   }
   if (profile.kind === "openai-responses") {
@@ -1559,27 +1979,34 @@ function buildProvider(
       const start = renewed.unsaved ?? credential;
       let accessToken = start.secret.reveal();
       let refreshToken = start.refreshToken;
-      const oauthCfg = resolveOAuthProviderConfig(vendor, {
-        env: options.env ?? process.env,
-        ...(credential.meta?.oauthClientId !== undefined ? { clientId: credential.meta.oauthClientId } : {}),
-        ...(credential.meta?.oauthAuthorizeUrl !== undefined && credential.meta.oauthTokenUrl !== undefined
-          ? {
-              oauthEndpoints: {
-                authorizeUrl: credential.meta.oauthAuthorizeUrl,
-                tokenUrl: credential.meta.oauthTokenUrl,
-                ...(credential.meta.oauthDeviceAuthorizationUrl !== undefined
-                  ? { deviceAuthorizationUrl: credential.meta.oauthDeviceAuthorizationUrl }
-                  : {})
+      const oauthCfg =
+        resolveOAuthProviderConfig(vendor, {
+          env: options.env ?? process.env,
+          ...(credential.meta?.oauthClientId !== undefined
+            ? { clientId: credential.meta.oauthClientId }
+            : {}),
+          ...(credential.meta?.oauthAuthorizeUrl !== undefined &&
+          credential.meta.oauthTokenUrl !== undefined
+            ? {
+                oauthEndpoints: {
+                  authorizeUrl: credential.meta.oauthAuthorizeUrl,
+                  tokenUrl: credential.meta.oauthTokenUrl,
+                  ...(credential.meta.oauthDeviceAuthorizationUrl !== undefined
+                    ? { deviceAuthorizationUrl: credential.meta.oauthDeviceAuthorizationUrl }
+                    : {}),
+                },
               }
-            }
-          : {})
-      }) ?? CONNECT_OAUTH_PROVIDERS[vendor];
-      const fetchImpl = options.fetch ?? fetch, modelFetch = modelRequestFetch(options.fetch); // a sign-in is renewed with the first, the model asked with the second
-      let refreshInFlight: {
-        readonly promise: Promise<boolean>;
-        readonly controller: AbortController;
-        waiters: number;
-      } | undefined;
+            : {}),
+        }) ?? CONNECT_OAUTH_PROVIDERS[vendor];
+      const fetchImpl = options.fetch ?? fetch,
+        modelFetch = modelRequestFetch(options.fetch); // a sign-in is renewed with the first, the model asked with the second
+      let refreshInFlight:
+        | {
+            readonly promise: Promise<boolean>;
+            readonly controller: AbortController;
+            waiters: number;
+          }
+        | undefined;
       let preferFreshHttp1 = codexForceHttp1(options.codexTransport, options.env ?? process.env);
       const inTurn = sharedRenewal({
         store: signInPlaces.has(credential) ? {} : store,
@@ -1591,9 +2018,10 @@ function buildProvider(
           accessToken = stored.secret.reveal();
           refreshToken = stored.refreshToken ?? refreshToken;
           cutOffRenewals.delete(credential);
-        }
+        },
       });
-      const performRefresh = async (signal: AbortSignal | undefined): Promise<boolean> => await inTurn(() => renew(signal), signal);
+      const performRefresh = async (signal: AbortSignal | undefined): Promise<boolean> =>
+        await inTurn(() => renew(signal), signal);
       const renew = async (signal: AbortSignal | undefined): Promise<boolean> => {
         const currentRefreshToken = refreshToken;
         if (currentRefreshToken === undefined || oauthCfg === undefined) {
@@ -1606,7 +2034,7 @@ function buildProvider(
             refreshToken: currentRefreshToken.reveal(),
             fetch: fetchImpl,
             now: () => Date.now(),
-            ...(signal !== undefined ? { signal } : {})
+            ...(signal !== undefined ? { signal } : {}),
           });
           // Also when it answered for another account: this sign-in can not be renewed any more.
           cutOffRenewals.delete(credential);
@@ -1617,7 +2045,7 @@ function buildProvider(
           refreshToken = t.refreshToken ?? currentRefreshToken;
           const meta = {
             ...(held.meta ?? {}),
-            ...(accountId !== undefined ? { chatgptAccountId: accountId } : {})
+            ...(accountId !== undefined ? { chatgptAccountId: accountId } : {}),
           };
           // When it cannot be saved, the person is told and the token in memory is still usable for this process.
           await renewed.save({
@@ -1627,7 +2055,7 @@ function buildProvider(
             refreshToken,
             ...(t.expiresAt !== undefined ? { expiresAt: t.expiresAt } : {}),
             ...(held.source !== undefined ? { source: held.source } : {}),
-            ...(Object.keys(meta).length > 0 ? { meta } : {})
+            ...(Object.keys(meta).length > 0 ? { meta } : {}),
           });
           return true;
         } catch (error) {
@@ -1638,7 +2066,10 @@ function buildProvider(
       };
       const refreshAccessToken =
         refreshToken !== undefined && oauthCfg !== undefined
-          ? async (failedAccessToken: string, signal: AbortSignal | undefined): Promise<boolean> => {
+          ? async (
+              failedAccessToken: string,
+              signal: AbortSignal | undefined,
+            ): Promise<boolean> => {
               if (accessToken !== failedAccessToken) {
                 return true;
               }
@@ -1667,7 +2098,9 @@ function buildProvider(
                   refreshInFlight === operation &&
                   !operation.controller.signal.aborted
                 ) {
-                  operation.controller.abort(new DOMException("No OAuth refresh callers remain.", "AbortError"));
+                  operation.controller.abort(
+                    new DOMException("No OAuth refresh callers remain.", "AbortError"),
+                  );
                 }
               }
             }
@@ -1680,17 +2113,23 @@ function buildProvider(
         }
         return { ...(init ?? {}), headers };
       };
-      const fetchWithRefresh = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const fetchWithRefresh = (async (
+        input: RequestInfo | URL,
+        init?: RequestInit,
+      ): Promise<Response> => {
         const transport = options.codexTransport;
         const maxTransportRetries = codexFetchRetryCount(transport, options.env ?? process.env);
         const random = transport?.random ?? Math.random;
-        const delayFor = transport?.delayFor ?? ((retry: number) => {
-          const sample = random();
-          const unit = Number.isFinite(sample) ? Math.max(0, Math.min(1, sample)) : 0;
-          return Math.floor(retryDelayMs(retry) * unit);
-        });
+        const delayFor =
+          transport?.delayFor ??
+          ((retry: number) => {
+            const sample = random();
+            const unit = Number.isFinite(sample) ? Math.max(0, Math.min(1, sample)) : 0;
+            return Math.floor(retryDelayMs(retry) * unit);
+          });
         const sleepFor = transport?.sleep ?? abortableTransportSleep;
-        const http1Fetch = transport?.http1Fetch ?? (options.fetch === undefined ? codexHttp1Fetch : undefined);
+        const http1Fetch =
+          transport?.http1Fetch ?? (options.fetch === undefined ? codexHttp1Fetch : undefined);
         const signal = init?.signal ?? undefined;
         const state = { requestAttempts: 0, transportRetries: 0 };
 
@@ -1714,7 +2153,7 @@ function buildProvider(
                   init,
                   state.requestAttempts,
                   replaySafe,
-                  replaySafe
+                  replaySafe,
                 );
               }
               const replaySafe = isProvablyReplaySafeBeforeDispatch(error);
@@ -1725,13 +2164,20 @@ function buildProvider(
                   init,
                   state.requestAttempts,
                   replaySafe,
-                  replaySafe
+                  replaySafe,
                 );
               }
               state.transportRetries += 1;
               const proposedDelay = delayFor(state.transportRetries);
-              const delay = Number.isFinite(proposedDelay) ? Math.max(0, Math.floor(proposedDelay)) : 0;
-              const resumeFirstByte = pauseModelStreamFirstByte(); try { await sleepFor(delay, signal); } finally { resumeFirstByte(); }
+              const delay = Number.isFinite(proposedDelay)
+                ? Math.max(0, Math.floor(proposedDelay))
+                : 0;
+              const resumeFirstByte = pauseModelStreamFirstByte();
+              try {
+                await sleepFor(delay, signal);
+              } finally {
+                resumeFirstByte();
+              }
               if (signalAborted(signal)) throw abortReason(signal);
             }
           }
@@ -1743,7 +2189,7 @@ function buildProvider(
         if (
           response.status === 401 &&
           refreshAccessToken !== undefined &&
-          await refreshAccessToken(attemptedAccessToken, signal)
+          (await refreshAccessToken(attemptedAccessToken, signal))
         ) {
           // A rejected credential cannot have started generation, so one authenticated re-send is
           // safe. It shares the same transport-retry state and does not reset the replay budget.
@@ -1787,15 +2233,21 @@ function buildProvider(
         // See `codexResponsesTransportFlags` and `connect/codex-capability-parity.test.ts`.
         ...codexResponsesTransportFlags(model),
         ...(verbosity !== undefined ? { verbosity } : {}),
-        defaultHeaders: vendor === "openai-chatgpt"
-          ? {}
-          : {
-              originator: "codex_cli_rs",
-              "OpenAI-Beta": "responses=experimental"
-            },
-      ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
-      ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
-        ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}), fetch: fetchWithRefresh
+        defaultHeaders:
+          vendor === "openai-chatgpt"
+            ? {}
+            : {
+                originator: "codex_cli_rs",
+                "OpenAI-Beta": "responses=experimental",
+              },
+        ...(options.firstByteTimeoutMs !== undefined
+          ? { firstByteTimeoutMs: options.firstByteTimeoutMs }
+          : {}),
+        ...(options.streamIdleTimeoutMs !== undefined
+          ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs }
+          : {}),
+        ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
+        fetch: fetchWithRefresh,
       });
     }
     // OpenAI API-key path: honor OPENAI_BASE_URL (for proxies, LiteLLM, vLLM, local relays) so requests
@@ -1808,124 +2260,202 @@ function buildProvider(
         model,
         baseUrl: normalizeOpenAIBaseUrl(customOpenAiBaseUrl),
         apiKey: credential.secret.reveal(),
-        env: effectiveEnv, ...toolPictures(model, effectiveEnv),
+        env: effectiveEnv,
+        ...toolPictures(model, effectiveEnv),
         ...(openAiApiRefusesTemperature(model) ? { supportsTemperature: false } : {}),
         ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
-      ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
-      ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
-        ...(options.fetch !== undefined ? { fetch: options.fetch } : {})
+        ...(options.firstByteTimeoutMs !== undefined
+          ? { firstByteTimeoutMs: options.firstByteTimeoutMs }
+          : {}),
+        ...(options.streamIdleTimeoutMs !== undefined
+          ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs }
+          : {}),
+        ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
       });
     }
     return new StructuredResponsesProvider({
       id: model,
       model,
-      baseUrl: "https://api.openai.com/v1", keepsTurnHints: true, // As the core `openai:` route: hints stay out of the cached instructions.
+      baseUrl: "https://api.openai.com/v1",
+      keepsTurnHints: true, // As the core `openai:` route: hints stay out of the cached instructions.
       apiKey: credential.secret.reveal(),
       supportsOriginalImageDetail: openAiApiSupportsOriginalImageDetail(model),
       // The same registry fact the core `openai:` route reads: OpenAI 400s a temperature on these.
       ...(openAiApiRefusesTemperature(model) ? { supportsTemperature: false } : {}),
       ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
-      ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
-      ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}), ...(options.fetch !== undefined ? { fetch: options.fetch } : {})
+      ...(options.firstByteTimeoutMs !== undefined
+        ? { firstByteTimeoutMs: options.firstByteTimeoutMs }
+        : {}),
+      ...(options.streamIdleTimeoutMs !== undefined
+        ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs }
+        : {}),
+      ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
     });
   }
   // OpenAI-compatible vendors (Gemini/Groq/OpenRouter/xAI/GitHub Copilot/OpenCode/HuggingFace/Moonshot/...):
   // the chat-completions provider against the vendor's base URL. OAuth credentials get proactive
   // expiry refresh and deduplicated 401 refresh-and-retry, keeping raw tokens off enumerable options.
   const effectiveEnv = options.env ?? process.env;
-  const oauthRoute = credential.authMode === "oauth"
-    ? resolveOAuthInferenceRoute(vendor, effectiveEnv, credential.meta)
-    : undefined;
-  const configuredOAuth = credential.authMode === "oauth" ? resolveOAuthProviderConfig(vendor, {
-    env: effectiveEnv, ...(credential.meta?.snowflakeAccount !== undefined ? { account: credential.meta.snowflakeAccount } : {}),
-    ...(credential.meta?.oauthClientId !== undefined ? { clientId: credential.meta.oauthClientId } : {}),
-    ...(credential.meta?.oauthAuthorizeUrl !== undefined && credential.meta.oauthTokenUrl !== undefined
-      ? {
-          oauthEndpoints: {
-            authorizeUrl: credential.meta.oauthAuthorizeUrl,
-            tokenUrl: credential.meta.oauthTokenUrl,
-            ...(credential.meta.oauthDeviceAuthorizationUrl !== undefined
-              ? { deviceAuthorizationUrl: credential.meta.oauthDeviceAuthorizationUrl }
-              : {})
-          }
-        }
-      : {})
-  }) : undefined;
-  const compatBaseUrl = oauthRoute?.baseUrl ?? configuredOAuth?.inferenceBaseUrl ?? vendorBaseUrl(vendor, profile, effectiveEnv, credential);
+  const oauthRoute =
+    credential.authMode === "oauth"
+      ? resolveOAuthInferenceRoute(vendor, effectiveEnv, credential.meta)
+      : undefined;
+  const configuredOAuth =
+    credential.authMode === "oauth"
+      ? resolveOAuthProviderConfig(vendor, {
+          env: effectiveEnv,
+          ...(credential.meta?.snowflakeAccount !== undefined
+            ? { account: credential.meta.snowflakeAccount }
+            : {}),
+          ...(credential.meta?.oauthClientId !== undefined
+            ? { clientId: credential.meta.oauthClientId }
+            : {}),
+          ...(credential.meta?.oauthAuthorizeUrl !== undefined &&
+          credential.meta.oauthTokenUrl !== undefined
+            ? {
+                oauthEndpoints: {
+                  authorizeUrl: credential.meta.oauthAuthorizeUrl,
+                  tokenUrl: credential.meta.oauthTokenUrl,
+                  ...(credential.meta.oauthDeviceAuthorizationUrl !== undefined
+                    ? { deviceAuthorizationUrl: credential.meta.oauthDeviceAuthorizationUrl }
+                    : {}),
+                },
+              }
+            : {}),
+        })
+      : undefined;
+  const compatBaseUrl =
+    oauthRoute?.baseUrl ??
+    configuredOAuth?.inferenceBaseUrl ??
+    vendorBaseUrl(vendor, profile, effectiveEnv, credential);
   if (credential.authMode === "oauth") {
     const tokenManager = createOAuthTokenManager(vendor, credential, options);
     const baseFetch = modelRequestFetch(options.fetch);
     const oauthFetch = fetchWithSignIn(tokenManager, baseFetch);
-    return withVendorToolChoiceNoneRecovery(vendor, new ChatCompletionsCompatibleProvider({
+    return withVendorToolChoiceNoneRecovery(
+      vendor,
+      new ChatCompletionsCompatibleProvider({
+        id: model,
+        model,
+        baseUrl: compatBaseUrl,
+        apiKey: "omega-managed-oauth",
+        ...(oauthRoute?.defaultHeaders !== undefined
+          ? { defaultHeaders: { ...oauthRoute.defaultHeaders } }
+          : {}),
+        ...chatCompletionsTransportFlags(routeCapabilities),
+        ...vendorToolChoiceNoneOptions(vendor),
+        ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
+        ...(options.firstByteTimeoutMs !== undefined
+          ? { firstByteTimeoutMs: options.firstByteTimeoutMs }
+          : {}),
+        ...(options.streamIdleTimeoutMs !== undefined
+          ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs }
+          : {}),
+        fetch:
+          vendor === "github-copilot"
+            ? createCopilotOAuthFetch({
+                tokenManager,
+                baseFetch,
+                compatBaseUrl,
+                enterpriseHost: credential.meta?.enterpriseHost,
+                env: effectiveEnv,
+              })
+            : vendor === "gitlab"
+              ? createGitLabOAuthFetch({
+                  tokenManager,
+                  baseFetch,
+                  compatBaseUrl,
+                  instanceUrl:
+                    credential.meta?.gitlabInstanceUrl?.trim() ||
+                    effectiveEnv["GITLAB_INSTANCE_URL"]?.trim() ||
+                    "https://gitlab.com",
+                })
+              : oauthFetch,
+      }),
+    );
+  }
+  const gitlabApiKeyFetch =
+    vendor === "gitlab"
+      ? createGitLabOAuthFetch({
+          tokenManager: {
+            getToken: () => credential.secret.reveal(),
+            ensureFresh: async () => undefined,
+            refreshOnUnauthorized: async () => false,
+          },
+          baseFetch: modelRequestFetch(options.fetch),
+          compatBaseUrl,
+          instanceUrl:
+            credential.meta?.gitlabInstanceUrl?.trim() ||
+            effectiveEnv["GITLAB_INSTANCE_URL"]?.trim() ||
+            "https://gitlab.com",
+        })
+      : options.fetch;
+  // Apertis passes OpenAI's newer models on to OpenAI and has the Responses API for them (docs.apertis.ai/api). Only there they take
+  // tools and reasoning together. Where it is missing, the same provider goes on over Chat Completions, with reasoning off.
+  if (vendor === "apertis" && openAiApiRefusesTemperature(model))
+    return createOpenAIAdaptiveProvider({
       id: model,
       model,
       baseUrl: compatBaseUrl,
-      apiKey: "omega-managed-oauth",
-      ...(oauthRoute?.defaultHeaders !== undefined ? { defaultHeaders: { ...oauthRoute.defaultHeaders } } : {}),
-      ...chatCompletionsTransportFlags(routeCapabilities),
-      ...vendorToolChoiceNoneOptions(vendor),
+      apiKey: credential.secret.reveal(),
+      env: effectiveEnv,
+      supportsTemperature: false,
       ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
-      ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
-      ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
-      fetch: vendor === "github-copilot"
-        ? createCopilotOAuthFetch({ tokenManager, baseFetch, compatBaseUrl, enterpriseHost: credential.meta?.enterpriseHost, env: effectiveEnv })
-        : vendor === "gitlab"
-          ? createGitLabOAuthFetch({
-              tokenManager,
-              baseFetch,
-              compatBaseUrl,
-              instanceUrl: credential.meta?.gitlabInstanceUrl?.trim() || effectiveEnv["GITLAB_INSTANCE_URL"]?.trim() || "https://gitlab.com"
-            })
-          : oauthFetch
-    }));
-  }
-  const gitlabApiKeyFetch = vendor === "gitlab"
-    ? createGitLabOAuthFetch({
-        tokenManager: {
-          getToken: () => credential.secret.reveal(),
-          ensureFresh: async () => undefined,
-          refreshOnUnauthorized: async () => false
-        },
-        baseFetch: modelRequestFetch(options.fetch),
-        compatBaseUrl,
-        instanceUrl: credential.meta?.gitlabInstanceUrl?.trim() || effectiveEnv["GITLAB_INSTANCE_URL"]?.trim() || "https://gitlab.com"
-      })
-    : options.fetch;
-  // Apertis passes OpenAI's newer models on to OpenAI and has the Responses API for them (docs.apertis.ai/api). Only there they take
-  // tools and reasoning together. Where it is missing, the same provider goes on over Chat Completions, with reasoning off.
-  if (vendor === "apertis" && openAiApiRefusesTemperature(model)) return createOpenAIAdaptiveProvider({
-    id: model, model, baseUrl: compatBaseUrl, apiKey: credential.secret.reveal(), env: effectiveEnv, supportsTemperature: false,
-    ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
-    ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
-    ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
-    ...(options.fetch !== undefined ? { fetch: options.fetch } : {})
-  });
-  const own = vendor === "ollama" || vendor === "lmstudio" ? { ...options, model, vendor, baseUrl: compatBaseUrl, apiKey: credential.secret.reveal() } : undefined;
+      ...(options.firstByteTimeoutMs !== undefined
+        ? { firstByteTimeoutMs: options.firstByteTimeoutMs }
+        : {}),
+      ...(options.streamIdleTimeoutMs !== undefined
+        ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs }
+        : {}),
+      ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+    });
+  const own =
+    vendor === "ollama" || vendor === "lmstudio"
+      ? { ...options, model, vendor, baseUrl: compatBaseUrl, apiKey: credential.secret.reveal() }
+      : undefined;
   const ownLimits = own === undefined ? {} : localServerCallOptions(own); // none in place of a default: loading a model has no fixed time
-  const chat = withLocalContextWindow(withVendorToolChoiceNoneRecovery(vendor, new ChatCompletionsCompatibleProvider({
-    id: model,
-    model,
-    baseUrl: compatBaseUrl,
-    apiKey: credential.secret.reveal(),
-    ...chatCompletionsTransportFlags(routeCapabilities),
-    ...vendorToolChoiceNoneOptions(vendor),
-      ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
-      ...(options.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs } : {}),
-    ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}), ...(gitlabApiKeyFetch !== undefined ? { fetch: gitlabApiKeyFetch } : {}),
-    ...ownLimits
-  })));
+  const chat = withLocalContextWindow(
+    withVendorToolChoiceNoneRecovery(
+      vendor,
+      new ChatCompletionsCompatibleProvider({
+        id: model,
+        model,
+        baseUrl: compatBaseUrl,
+        apiKey: credential.secret.reveal(),
+        ...chatCompletionsTransportFlags(routeCapabilities),
+        ...vendorToolChoiceNoneOptions(vendor),
+        ...(options.firstByteTimeoutMs !== undefined
+          ? { firstByteTimeoutMs: options.firstByteTimeoutMs }
+          : {}),
+        ...(options.streamIdleTimeoutMs !== undefined
+          ? { streamIdleTimeoutMs: options.streamIdleTimeoutMs }
+          : {}),
+        ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
+        ...(gitlabApiKeyFetch !== undefined ? { fetch: gitlabApiKeyFetch } : {}),
+        ...ownLimits,
+      }),
+    ),
+  );
   return own === undefined ? chat : withLocalServerPatience(chat, own);
   function withLocalContextWindow(provider: ModelProvider): ModelProvider {
     if (vendor !== "ollama") return provider;
     const apiKey = credential.secret.reveal();
-    const { totalTimeoutMs, firstByteTimeoutMs, streamIdleTimeoutMs, timeoutMs, fetch: fetchImpl }: LocalServerCallOptions = { ...options, ...ownLimits };
+    const {
+      totalTimeoutMs,
+      firstByteTimeoutMs,
+      streamIdleTimeoutMs,
+      timeoutMs,
+      fetch: fetchImpl,
+    }: LocalServerCallOptions = { ...options, ...ownLimits };
     return withOllamaContextWindow(provider, {
-      model, baseUrl: compatBaseUrl, ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      model,
+      baseUrl: compatBaseUrl,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(apiKey !== "local" ? { apiKey } : {}),
       ...(totalTimeoutMs !== undefined ? { totalTimeoutMs } : {}),
       ...(firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs } : {}),
       ...(streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs } : {}),
-      ...(fetchImpl !== undefined ? { fetch: fetchImpl } : {})
+      ...(fetchImpl !== undefined ? { fetch: fetchImpl } : {}),
     });
   }
 }
@@ -1935,26 +2465,34 @@ export { DEFAULT_MODELS, API_KEY_ENV };
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { ownField, regExpTest } from "../own-fields.js";
 // The stream first-byte pause for the pre-header retry wait in fetchWithRefresh.
-import { globalModelFetch, pauseModelStreamFirstByte } from "@omega/core"; import { modelRequestFetch } from "./model-request-fetch.js";
+import { globalModelFetch, pauseModelStreamFirstByte } from "@omega/core";
+import { modelRequestFetch } from "./model-request-fetch.js";
 // The GitHub Copilot OAuth route sends chat requests with a Copilot API token exchanged for the stored GitHub token.
 import { createCopilotOAuthFetch } from "./copilot-token-exchange.js";
-import {
-  createGoogleAdcTokenSource,
-  resolveGoogleAdcCredential
-} from "./vertex-adc.js";
+import { createGoogleAdcTokenSource, resolveGoogleAdcCredential } from "./vertex-adc.js";
 import { createGitLabOAuthFetch } from "./gitlab-token-exchange.js";
 // Ollama answers with a window the chat fits in.
 import { withOllamaContextWindow } from "./ollama-context.js";
 // The window a local server really holds, which the status line and a long chat are measured against.
 import { withServedContextWindow } from "./served-context-window.js";
-import { localServerCallOptions, withLocalServerPatience, type LocalServerCallOptions } from "./local-server-patience.js";
+import {
+  localServerCallOptions,
+  withLocalServerPatience,
+  type LocalServerCallOptions,
+} from "./local-server-patience.js";
 // The live chat asks these whether the credential a provider sends is still saved.
-import { connectCredentialHeld, providerAccountHeld, providerCredential, withProviderCredential } from "./provider-credential.js";
+import {
+  connectCredentialHeld,
+  providerAccountHeld,
+  providerCredential,
+  withProviderCredential,
+} from "./provider-credential.js";
 import { RenewedSignIn, type SignInPlace } from "./renewed-sign-in.js";
 import { resolveGatewayAuthPath } from "../gateway-auth-store.js";
 import { keyGoesToOtherServer } from "./own-address.js";
 import { otherServerFor } from "./other-server.js";
-import { savedKeyRefusal } from "./saved-key-address.js"; import { toolPictures } from "./tool-pictures.js";
+import { savedKeyRefusal } from "./saved-key-address.js";
+import { toolPictures } from "./tool-pictures.js";
 
 type OAuthTokenManager = ReturnType<typeof createOAuthTokenManager>;
 
@@ -1970,7 +2508,7 @@ function fetchWithSignIn(tokenManager: OAuthTokenManager, baseFetch: typeof fetc
     };
     const attempted = tokenManager.getToken();
     let response = await sendWithCurrent(attempted);
-    if (response.status === 401 && await tokenManager.refreshOnUnauthorized(attempted, signal)) {
+    if (response.status === 401 && (await tokenManager.refreshOnUnauthorized(attempted, signal))) {
       response = await sendWithCurrent(tokenManager.getToken());
     }
     return response;
@@ -1985,7 +2523,7 @@ function accountSignInCredential(
   accountId: string,
   material: SignInMaterial,
   accounts: OmegaProviderStore,
-  renewed?: (access: string) => void
+  renewed?: (access: string) => void,
 ): ConnectCredential {
   const credential: ConnectCredential = {
     vendor,
@@ -1993,21 +2531,25 @@ function accountSignInCredential(
     secret: new RedactedSecret(material.access.reveal().trim(), `${vendor}-providers-v2-oauth`),
     source: "login",
     ...(material.refresh !== undefined ? { refreshToken: material.refresh } : {}),
-    ...(material.expiresAt !== undefined ? { expiresAt: material.expiresAt } : {})
+    ...(material.expiresAt !== undefined ? { expiresAt: material.expiresAt } : {}),
   };
   // A refresh rotates the tokens in providers.json, so the next launch does not spend a refresh token
   // the provider has already rotated. Another process that rotated them first wins.
-  signInPlaces.set(credential, { file: accounts.file, save: async (expected, next) => {
-    const stored = await accounts.resolveSecret(accountId);
-    if (stored?.kind !== "oauth" || stored.refresh?.reveal() !== expected.refreshToken?.reveal()) return;
-    await accounts.replaceSecret(accountId, {
-      kind: "oauth",
-      access: next.secret,
-      ...(next.refreshToken !== undefined ? { refresh: next.refreshToken } : {}),
-      ...(next.expiresAt !== undefined ? { expiresAt: next.expiresAt } : {})
-    });
-    renewed?.(next.secret.reveal().trim());
-  } });
+  signInPlaces.set(credential, {
+    file: accounts.file,
+    save: async (expected, next) => {
+      const stored = await accounts.resolveSecret(accountId);
+      if (stored?.kind !== "oauth" || stored.refresh?.reveal() !== expected.refreshToken?.reveal())
+        return;
+      await accounts.replaceSecret(accountId, {
+        kind: "oauth",
+        access: next.secret,
+        ...(next.refreshToken !== undefined ? { refresh: next.refreshToken } : {}),
+        ...(next.expiresAt !== undefined ? { expiresAt: next.expiresAt } : {}),
+      });
+      renewed?.(next.secret.reveal().trim());
+    },
+  });
   return credential;
 }
 
@@ -2020,17 +2562,25 @@ export async function accountSignIn(
   account: ProviderAccount,
   material: SignInMaterial,
   stores: { readonly accounts: OmegaProviderStore; readonly connect: OmegaConnectStore },
-  options: { readonly env: NodeJS.ProcessEnv; readonly fetch?: typeof fetch }
+  options: { readonly env: NodeJS.ProcessEnv; readonly fetch?: typeof fetch },
 ): Promise<AccountSignIn | undefined> {
   const vendor = account.providerId as ConnectVendor;
   if (vendor === "openai" || vendor === "openai-chatgpt") return undefined;
   try {
-    const credential = ownField(account, "provenance") === "connect-v1"
-      ? (await stores.connect.load()).credentials[vendor]
-      : accountSignInCredential(vendor, account.id, material, stores.accounts);
+    const credential =
+      ownField(account, "provenance") === "connect-v1"
+        ? (await stores.connect.load()).credentials[vendor]
+        : accountSignInCredential(vendor, account.id, material, stores.accounts);
     if (credential?.authMode !== "oauth") return undefined;
-    const tokenManager = createOAuthTokenManager(vendor, credential, { ...options, vendor, store: stores.connect });
-    return { ...tokenManager, fetch: fetchWithSignIn(tokenManager, modelRequestFetch(options.fetch)) };
+    const tokenManager = createOAuthTokenManager(vendor, credential, {
+      ...options,
+      vendor,
+      store: stores.connect,
+    });
+    return {
+      ...tokenManager,
+      fetch: fetchWithSignIn(tokenManager, modelRequestFetch(options.fetch)),
+    };
   } catch {
     return undefined; // Without the addresses to renew it at, the stored token is sent as it is.
   }
@@ -2051,14 +2601,23 @@ const cutOffRenewals = new WeakSet<ConnectCredential>();
  */
 const isRenewalRefused = (error: unknown): boolean =>
   regExpTest(/token refresh failed: (?:40[01] \{|[a-z_]+\b)|\binvalid_grant\b/u, String(error)) &&
-  !regExpTest(/temporarily|server_error|slow_down|rate_limit|too_many|overloaded|unsupported_country/iu, String(error));
+  !regExpTest(
+    /temporarily|server_error|slow_down|rate_limit|too_many|overloaded|unsupported_country/iu,
+    String(error),
+  );
 
 /** What connect.json knows about the end of `credential`, and whether it has a newer one in its place, saved in another window say. */
-function endedRecord(store: OmegaConnectStore, vendor: ConnectVendor, credential: ConnectCredential, held: () => Promise<boolean>) {
+function endedRecord(
+  store: OmegaConnectStore,
+  vendor: ConnectVendor,
+  credential: ConnectCredential,
+  held: () => Promise<boolean>,
+) {
   // A renewal changes the secret, so that tells two entries apart only where nothing renews them.
   const isIt = (saved: ConnectCredential): boolean =>
     credential.refreshToken === undefined
-      ? saved.authMode === credential.authMode && saved.secret.reveal() === credential.secret.reveal()
+      ? saved.authMode === credential.authMode &&
+        saved.secret.reveal() === credential.secret.reveal()
       : isThisSignIn(saved, credential);
   let isReplaced = false;
   return {
@@ -2067,7 +2626,13 @@ function endedRecord(store: OmegaConnectStore, vendor: ConnectVendor, credential
     hasNewer: async () => {
       const saved = (await store.load()).credentials[vendor];
       // From a sign-in to a key, or back, the person decides: another one pays then.
-      if (saved !== undefined && saved.authMode === credential.authMode && saved.ended === undefined && !isIt(saved)) isReplaced = true;
+      if (
+        saved !== undefined &&
+        saved.authMode === credential.authMode &&
+        saved.ended === undefined &&
+        !isIt(saved)
+      )
+        isReplaced = true;
       return isReplaced;
     },
     held: async () => !isReplaced && (await held()),
@@ -2075,3 +2640,11 @@ function endedRecord(store: OmegaConnectStore, vendor: ConnectVendor, credential
 }
 // Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
 import { withShippedModelLimits } from "@omega/core";
+import { noteSignInRoute } from "./proxy-discover.js";
+import { proxyInsteadOf } from "./reuse-sync.js";
+
+/** Whether the environment names a server in OpenAI's place and has the key for it. Then a saved ChatGPT sign-in decides nothing, not even the model. */
+function hasOwnOpenAiServer(vendor: ConnectVendor, env: NodeJS.ProcessEnv): boolean {
+  const name = vendor === "openai" || vendor === "openai-chatgpt" ? API_KEY_ENV[vendor] : undefined;
+  return name !== undefined && Boolean(env.OPENAI_BASE_URL?.trim()) && Boolean(env[name]?.trim());
+}

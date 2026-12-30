@@ -108,7 +108,7 @@ The chat prints six JSON receipts, keyed `model`, `mode`, `permissions`, `privac
 
 ## Every command
 
-The tables list 163 commands in nine groups and use the registry's summaries. In a default chat session, `/help --json` reports `home.inventory.total: 174`, and each registered saved workflow adds one to that total. Some commands run when typed but are not listed:
+The tables list 165 commands in nine groups and use the registry's summaries. In a default chat session, `/help --json` reports `home.inventory.total: 174`, and each registered saved workflow adds one to that total. Some commands run when typed but are not listed:
 
 - The names below come from other terminal agents and do nothing in Omega's line mode, so no menu, palette, completion or `/help all` offers them. Typed, each prints one line that names what to use instead, for example `/yolo → /mode full-access lets Omega act without asking; or start it with omega chat --yolo`, and changes nothing. With `--json`, each prints a receipt with `status: "guidance-only"`.
   - Providers and your account: `/setup-vertex`, `/setup-bedrock`, `/claude-api`, `/usage-credits`, `/upgrade`, `/passes`, `/stickers`, `/privacy-settings`, `/profile`
@@ -146,7 +146,8 @@ In the full-screen terminal, `/keybindings` runs `/keys`, which shows your keys.
 | `/activity` | `/loading`, `/working` | show loading states, active-turn queue behavior, and interrupt commands | instant |
 | `/queue` | `/queued`, `/turn-queue` | show active-turn queued commands and next-turn input (/stop or Esc returns queued items to the composer draft) | instant |
 | `/actions` | `/shortcuts`, `/after-turn` | show after-turn copy, review, verify, and handoff shortcuts | instant |
-| `/usage` | `/stats` | token, cost, turn, context, and background-task usage | instant |
+| `/usage` | `/stats` | token, cost, turn, context, account limits, and background-task usage | instant |
+| `/limits` |  | account usage windows, credits, and live rate limits | instant |
 | `/tokens` |  | token/cost usage alias with context and task counts | instant |
 | `/paste` |  | paste clipboard contents into the next prompt | instant |
 | `/eval` |  | score the last reply against a deterministic judge — `/eval <contains\|exact\|regex> <text>` | instant |
@@ -314,6 +315,7 @@ Run `/tasks` for lane IDs and `/task <id>` for one lane’s result. See [Backgro
 | `/channels` | `/channel`, `/messaging-status`, `/remotes` | ways to hand work off — terminal and manual channels | instant |
 | `/notifications` | `/notify-status`, `/presence` | notification and presence status for terminal, tasks, and messaging | instant |
 | `/login` | `/signin`, `/auth` | how to connect a provider — prints the omega login commands (the full-screen terminal opens the sign-in menu) | instant |
+| `/accounts` | `/pool` | list or manage pooled provider accounts | instant |
 | `/instructions` | `/project-instructions`, `/rules` | show or reload project instruction sources — `/instructions [reload]` | instant |
 | `/sandbox-add-read-dir` | `/add-dir` | record an extra read directory request — `/sandbox-add-read-dir <path>` | instant |
 | `/approve` |  | approve a shell command prefix for this session — `/approve <command>` | instant |
@@ -349,7 +351,7 @@ With `/language auto` the screen copy follows the operating-system locale; it do
 
 <details><summary>Source</summary>
 
-The tables are what `/commands --all --json` prints. The guidance-only commands are the entries of `EXTERNAL_PLATFORM_COMMANDS` (`packages/cli/src/chat/external-platform-surface.ts:656-1227`) that are not marked inventory-only; they are registered at `packages/cli/src/chat/external-platform-surface.ts:1430-1517`, hidden from the registry's palette and completion at `packages/cli/src/chat/external-platform-surface.ts:1859-1862`, and each prints its one line from `CHAT_RETIRED_COMMANDS` (`packages/cli/src/chat/command-retirement.ts:20-54`) or, with `--json`, the receipt built at `packages/cli/src/chat/external-platform-surface.ts:2110-2164`, with `status: "guidance-only"` and no writes. The maintainer commands are `CHAT_MAINTAINER_COMMANDS` (`packages/cli/src/chat/command-retirement.ts:73-84`), listed only when `OMEGA_MAINTAINER` is `1` (`packages/cli/src/chat/command-retirement.ts:87-89`, `packages/cli/src/chat/command-palette.ts:3347-3353`, `packages/cli/src/chat/slash-command-runtime.ts:365-370`). A view you read leaves them out through `isMaintainerCommandHidden` and `offeredCommandLine` (`packages/cli/src/chat/command-retirement.ts:107-145`), which the `--json` receipts skip. In the full-screen terminal, `/keybindings` is an alias of `/keys` (`packages/cli/src/chat/tui/slash.ts:167`). `/agent` only records the preference (`packages/cli/src/chat/agent-control-surface.ts:36-88`), which becomes a line in front of each message (`packages/cli/src/chat/operator-state.ts:348-350`). Line-mode `/login` prints the receipt built at `packages/cli/src/chat/auth-surface.ts:162-209`, with `chatMutatesCredentials: false`; the full-screen terminal opens its sign-in menu instead (`packages/cli/src/chat/tui/slash.ts:1012-1023`).
+The tables are what `/commands --all --json` prints. The guidance-only commands are the entries of `EXTERNAL_PLATFORM_COMMANDS` (`packages/cli/src/chat/external-platform-surface.ts:656-1227`) that are not marked inventory-only; they are registered at `packages/cli/src/chat/external-platform-surface.ts:1430-1517`, hidden from the registry's palette and completion at `packages/cli/src/chat/external-platform-surface.ts:1859-1862`, and each prints its one line from `CHAT_RETIRED_COMMANDS` (`packages/cli/src/chat/command-retirement.ts:20-54`) or, with `--json`, the receipt built at `packages/cli/src/chat/external-platform-surface.ts:2110-2164`, with `status: "guidance-only"` and no writes. The maintainer commands are `CHAT_MAINTAINER_COMMANDS` (`packages/cli/src/chat/command-retirement.ts:73-84`), listed only when `OMEGA_MAINTAINER` is `1` (`packages/cli/src/chat/command-retirement.ts:87-89`, `packages/cli/src/chat/command-palette.ts:3349-3355`, `packages/cli/src/chat/slash-command-runtime.ts:365-370`). A view you read leaves them out through `isMaintainerCommandHidden` and `offeredCommandLine` (`packages/cli/src/chat/command-retirement.ts:107-145`), which the `--json` receipts skip. In the full-screen terminal, `/keybindings` is an alias of `/keys` (`packages/cli/src/chat/tui/slash.ts:167`). `/agent` only records the preference (`packages/cli/src/chat/agent-control-surface.ts:35-87`), which becomes a line in front of each message (`packages/cli/src/chat/operator-state.ts:348-350`). Line-mode `/login` prints the receipt built at `packages/cli/src/chat/auth-surface.ts:162-209`, with `chatMutatesCredentials: false`; the full-screen terminal opens its sign-in menu instead (`packages/cli/src/chat/tui/slash.ts:1012-1023`).
 
 </details>
 
@@ -390,6 +392,7 @@ The full-screen terminal (`omega chat` in a terminal, or `omega chat --tui`) han
 | `/society-mode` | `/societymode`, `/society_mode` | have a team of agents work on each reply — on, off, or auto | alias |
 | `/talk` | `/address` | talk to one agent on the team — `/talk researcher` | TUI only |
 | `/team` |  | see your helpers: who does what, and what they say | TUI only |
+| `/swarm` | `/swarms` | speak to the swarms that work, add agents or start another one | TUI only |
 | `/processes` | `/ps` | show and manage running work (also `/ps`) | TUI only |
 | `/memory` | `/memories` | project memory — facts, conventions, session notes — `/memory search <q>` | same name |
 | `/recall` |  | list project memory, or `/recall <query>` to search | alias |
@@ -443,7 +446,7 @@ A model id the catalog does not know for the chosen vendor is refused at launch,
 
 <details><summary>Source</summary>
 
-The refusal: `packages/cli/src/chat/backend-resolution.ts:387-443`; for a shorthand, the card keeps its clause (`packages/cli/src/chat/startup-runtime.ts:274-285`, `packages/cli/src/chat/startup-runtime.ts:346-350`).
+The refusal: `packages/cli/src/chat/backend-resolution.ts:351-447`; for a shorthand, the card keeps its clause (`packages/cli/src/chat/startup-runtime.ts:274-285`, `packages/cli/src/chat/startup-runtime.ts:346-350`).
 
 </details>
 
@@ -489,7 +492,7 @@ A server that does not answer, or has no models, saves nothing and exits 1 with 
 
 <details><summary>Source</summary>
 
-A pick in `/model` asks for a key when its row is not configured and its vendor takes one (`modelPickNeedsApiKey`, `packages/cli/src/chat/auth-actions.ts:61-68`); the App opens the key field for that vendor and, once the key is stored, switches to the model picked (`packages/cli/src/chat/tui/App.tsx:4018-4023`, `packages/cli/src/chat/tui/App.tsx:8037-8084`, `packages/cli/src/chat/tui/components/ApiKeyOverlay.tsx:119-198`). The vendors that take a key are every Connect vendor but the local servers (`packages/cli/src/chat/auth-actions.ts:28`, `packages/cli/src/connect/vendor-argument.ts:191`). The local-server probe, its timeout and its row text are `packages/cli/src/connect/local-server-probe.ts:153-192` and `packages/cli/src/connect/local-server-probe.ts:275-280`; the model it binds, `packages/cli/src/connect/local-server-probe.ts:295-329`. The chat asks the servers when `/model` or the chooser opens (`packages/cli/src/chat/tui/App.tsx:4947-4952`, `packages/cli/src/chat/tui/App.tsx:2838-2839`, `packages/cli/src/chat/tui/live-controller.ts:4187-4204`), and again on a pick (`packages/cli/src/chat/tui/live-controller.ts:4222-4230`, `packages/cli/src/chat/tui/live-controller.ts:4595-4598`). The row is `packages/cli/src/chat/tui/components/ModelPicker.tsx:114-118`. The setup chooser's closing line is `setupRecapModelLine`, `packages/cli/src/chat/onboarding-wizard.ts:223-248`, and the offline reply's variable notice `packages/cli/src/chat/backend-resolution.ts:92-100`. `omega setup`'s answer for a local server is `packages/cli/src/setup-command.ts:541-600`. The tests drive the real chat and `omega setup` in a terminal against a local Ollama stand-in: `packages/cli/src/chat/tui/model-binds.pty.test.ts`.
+A pick in `/model` asks for a key when its row is not configured and its vendor takes one (`modelPickNeedsApiKey`, `packages/cli/src/chat/auth-actions.ts:61-68`); the App opens the key field for that vendor and, once the key is stored, switches to the model picked (`packages/cli/src/chat/tui/App.tsx:4022-4027`, `packages/cli/src/chat/tui/App.tsx:8041-8088`, `packages/cli/src/chat/tui/components/ApiKeyOverlay.tsx:119-198`). The vendors that take a key are every Connect vendor but the local servers (`packages/cli/src/chat/auth-actions.ts:28`, `packages/cli/src/connect/vendor-argument.ts:191`). The local-server probe, its timeout and its row text are `packages/cli/src/connect/local-server-probe.ts:153-192` and `packages/cli/src/connect/local-server-probe.ts:275-280`; the model it binds, `packages/cli/src/connect/local-server-probe.ts:295-329`. The chat asks the servers when `/model` or the chooser opens (`packages/cli/src/chat/tui/App.tsx:4951-4956`, `packages/cli/src/chat/tui/App.tsx:2838-2839`, `packages/cli/src/chat/tui/live-controller.ts:4187-4204`), and again on a pick (`packages/cli/src/chat/tui/live-controller.ts:4222-4230`, `packages/cli/src/chat/tui/live-controller.ts:4595-4598`). The row is `packages/cli/src/chat/tui/components/ModelPicker.tsx:114-118`. The setup chooser's closing line is `setupRecapModelLine`, `packages/cli/src/chat/onboarding-wizard.ts:223-248`, and the offline reply's variable notice `packages/cli/src/chat/backend-resolution.ts:96-104`. `omega setup`'s answer for a local server is `packages/cli/src/setup-command.ts:541-600`. The tests drive the real chat and `omega setup` in a terminal against a local Ollama stand-in: `packages/cli/src/chat/tui/model-binds.pty.test.ts`.
 
 </details>
 What some of them take in the full-screen terminal:

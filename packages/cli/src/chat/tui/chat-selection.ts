@@ -9,7 +9,7 @@
  * A mark holds on to its words, not to rows of the window: whatever arrives, and also when an answer that is being written gets another form
  * above them (same-words.ts). Words that are not there any more are not shown as marked, and what was marked is still what is copied.
  */
-import { TWO_ROWS_FROM } from "./bottom-rows.js";
+import { bottomRowCount } from "./bottom-rows.js";
 import type { MouseButtonEvent } from "./mouse.js";
 import {
   lineAt,
@@ -586,7 +586,7 @@ export class ChatSelection {
         lines.at(-1)!,
         words,
         this.chat.columns(),
-        lines.length < TWO_ROWS_FROM,
+        bottomRowCount(lines.length, this.chat.columns()) === 1,
       );
       lines[lines.length - 1] = last;
       const said = words.find((word) => last.includes(word));

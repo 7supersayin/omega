@@ -14,7 +14,7 @@
  * snapshot merged with whatever the last async {@link loadModelsDevCatalog} refreshed into memory. So a
  * fresh install shows real lists immediately; a live refresh only widens/updates them.
  */
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ModelLimits } from "@omega/core";
 import type { ConnectVendor } from "./store.js";
@@ -153,12 +153,12 @@ export interface LoadModelsDevOptions {
   /** Override the cache directory (defaults to the Connect home). */
   readonly cacheDir?: string;
   /** Force a network refresh even if the disk cache is fresh. */
-  readonly force?: boolean;
+  readonly force?: boolean; /** The network answered, and what it said is no list. */ readonly onUnreadable?: () => void;
 }
 
 interface DiskCache {
   readonly fetchedAt: number;
-  readonly api: ModelsDevApi;
+  readonly api: ModelsDevApi; /** The file has more than this. */ readonly isWhole?: boolean;
 }
 
 /**
@@ -187,7 +187,7 @@ export async function loadModelsDevCatalog(
   if (options.force !== true) {
     const cached = await readDiskCache(cachePath);
     if (cached !== undefined && now() - cached.fetchedAt < CATALOG_TTL_MS) {
-      return adopt(foldModelsDevApi(cached.api));
+      return adopt(foldModelsDevApi(await savedShorter(cachePath, dir, cached)));
     }
   }
 
@@ -196,7 +196,7 @@ export async function loadModelsDevCatalog(
     try {
       const res = await fetchImpl(MODELS_DEV_URL, networkInit());
       if (res.ok) {
-        const api = (await res.json()) as ModelsDevApi;
+        const api = (await modelsDevBody(res, options.onUnreadable)) as ModelsDevApi;
         await writeDiskCache(cachePath, dir, { fetchedAt: now(), api });
         return adopt(foldModelsDevApi(api));
       }
@@ -208,7 +208,7 @@ export async function loadModelsDevCatalog(
   // Tier 4: a stale disk cache still beats nothing.
   const stale = await readDiskCache(cachePath);
   if (stale !== undefined) {
-    return adopt(foldModelsDevApi(stale.api));
+    return adopt(foldModelsDevApi(await savedShorter(cachePath, dir, stale)));
   }
 
   // Tier 1: bundled snapshot (folded into the same shape).
@@ -249,7 +249,7 @@ async function readDiskCache(cachePath: string): Promise<DiskCache | undefined> 
   try {
     const parsed = (await readModelsDevFile(cachePath)) as Partial<DiskCache>;
     if (typeof parsed.fetchedAt === "number" && parsed.api !== undefined && typeof parsed.api === "object") {
-      return { fetchedAt: parsed.fetchedAt, api: parsed.api };
+      return { fetchedAt: parsed.fetchedAt, api: parsed.api, ...(fromWholeList.has(parsed) ? { isWhole: true } : {}) };
     }
   } catch {
     // missing / malformed cache → undefined
@@ -258,13 +258,17 @@ async function readDiskCache(cachePath: string): Promise<DiskCache | undefined> 
 }
 
 async function writeDiskCache(cachePath: string, dir: string, cache: DiskCache): Promise<void> {
+  const beside = `${cachePath}.${process.pid}.tmp`;
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     // Private like every other file under ~/.omega. `mode` only applies on create, so an
     // existing cache written 0664 by an older release is repaired with an explicit chmod.
-    await writeFile(cachePath, JSON.stringify(cache), { encoding: "utf8", mode: 0o600 });
-    await chmod(cachePath, 0o600);
+    // Beside it first: another place of the same start, or another window, reads the file meanwhile.
+    await writeFile(beside, JSON.stringify(cache), { encoding: "utf8", mode: 0o600 });
+    await chmod(beside, 0o600);
+    await rename(beside, cachePath);
   } catch {
+    await rm(beside, { force: true }).catch(() => undefined);
     // cache write is best-effort; the in-memory refresh already applies for this process
   }
 }
@@ -495,16 +499,15 @@ const SAVED_LIST_HELD_MS = 10_000;
 let savedList: { readonly file: string; readonly version: string; readonly content: Promise<unknown> } | undefined;
 
 /**
- * The saved list of models as JSON. It is about 7 MB, and one start of the chat asks for it in two places at nearly the same
- * time (here and in providers/catalog-registry.ts). Reading it holds the event loop for about 50 ms, so both get what one
- * reading brought. What it holds is only read, never changed. A file that was written since is read again. Fails as reading
- * the file or its JSON does.
+ * The saved list of models as JSON, with the providers of {@link MODELS_DEV_PROVIDERS_READ}. One start of the chat asks for it in two
+ * places at nearly the same time (here and in providers/catalog-registry.ts), so both get what one reading brought. What it holds is only
+ * read, never changed. A file that was written since is read again. Fails as reading the file or its JSON does.
  */
 export async function readModelsDevFile(file: string): Promise<unknown> {
   const { mtimeMs, size, ino } = await stat(file);
   const version = `${mtimeMs} ${size} ${ino}`;
   if (savedList?.file === file && savedList.version === version) return await savedList.content;
-  const mine = { file, version, content: readFile(file, "utf8").then((text) => JSON.parse(text) as unknown) };
+  const mine = { file, version, content: readFile(file).then(savedListIn) };
   savedList = mine;
   const forget = (): void => {
     if (savedList === mine) savedList = undefined;
@@ -517,3 +520,61 @@ export async function readModelsDevFile(file: string): Promise<unknown> {
     throw error;
   }
 }
+
+/**
+ * The providers of models.dev whose models Omega reads: those of {@link MODELS_DEV_VENDOR_MAP}, and those that core's registry knows
+ * (providers/catalog-registry.ts). The whole list has more than 300 and is 7.5 MB; these are a tenth of it. models-dev-size.test.ts fails
+ * when one is missing here.
+ */
+export const MODELS_DEV_PROVIDERS_READ: ReadonlySet<string> = new Set([
+  ...Object.values(MODELS_DEV_VENDOR_MAP),
+  ...["google-vertex", "poe", "huggingface", "baseten", "nebius", "upstage", "ai21", "siliconflow", "sarvam", "deepinfra"],
+  ...["snowflake-cortex", "opencode", "gitlab"],
+]);
+
+/** So big is the file of an earlier version, which holds the whole list. A smaller one is parsed at once. */
+const isWholeList = (bytes: number): boolean => bytes > 2_000_000;
+
+/** A smaller one is read by JSON.parse in a few ms. */
+async function savedListIn(bytes: Buffer): Promise<unknown> {
+  if (!isWholeList(bytes.length)) return JSON.parse(bytes.toString("utf8")) as unknown;
+  let hasMore = false;
+  const read = await jsonMembers(bytes, (key) => key === "fetchedAt" || key === "api", {
+    api: (key) => {
+      const isRead = MODELS_DEV_PROVIDERS_READ.has(key);
+      hasMore ||= !isRead;
+      return isRead;
+    },
+  });
+  if (hasMore) fromWholeList.add(read);
+  return read;
+}
+
+/** What was read from a file that holds more than this: only such a one is written anew. */
+const fromWholeList = new WeakSet<object>();
+
+/** Writes the file of an earlier version once more with what is read of it, so the next start has a tenth to read. */
+async function savedShorter(cachePath: string, dir: string, { isWhole, ...cache }: DiskCache): Promise<ModelsDevApi> {
+  if (isWhole === true) await writeDiskCache(cachePath, dir, cache);
+  return cache.api;
+}
+
+/** What models.dev answered, without the providers that nobody asks for: they would only be parsed, written and parsed again. */
+async function modelsDevBody(response: Response, onUnreadable?: () => void): Promise<unknown> {
+  try {
+    // What stands in for a response in a test can have `json` alone.
+    if (typeof response.arrayBuffer !== "function") return onlyProvidersRead(await response.json());
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (isWholeList(bytes.length)) return await jsonMembers(bytes, (key) => MODELS_DEV_PROVIDERS_READ.has(key));
+    return onlyProvidersRead(JSON.parse(bytes.toString("utf8")));
+  } catch (error) {
+    onUnreadable?.();
+    throw error;
+  }
+}
+
+function onlyProvidersRead(api: unknown): unknown {
+  if (api === null || typeof api !== "object" || Array.isArray(api)) return api;
+  return Object.fromEntries(Object.entries(api).filter(([id]) => MODELS_DEV_PROVIDERS_READ.has(id)));
+}
+import { jsonMembers } from "./json-members.js";

@@ -4,6 +4,7 @@
  */
 import { Box, Text } from "ink";
 import type { ReactNode } from "react";
+import { cellWidth } from "../../../cell-width.js";
 import type { LineRow } from "../../drawn-text.js";
 import { rolesOf } from "../../theme.js";
 import type { WithTheme } from "../../types.js";
@@ -60,45 +61,50 @@ export const codePieces = (
     return pieces;
   });
 
+const LABEL: LineRow = { notCopied: true };
 /** The rows of a {@link CodeCard} above its lines when it names a file. The rows of a running answer are counted with it (live-viewport.ts). */
-export const CODE_NAME_ROWS = 2;
+export const CODE_NAME_ROWS = 1;
 
-/** The lines of a block of code on their surface, under the file name or a quiet language label. */
+/** Free between the first line of code and its language at the right. */
+const LABEL_APART = 3;
+
+/** The lines of a block of code on their surface, under the file name, or with a quiet language label at the right end of the first one. */
 export function CodeCard({
   theme,
   file,
   label,
+  firstCells = Infinity,
   isTight,
   children,
 }: WithTheme & {
   readonly file: string | undefined;
-  /** Readable language label shown softly when no file name is given and the block stands on a surface. */
+  /** Readable language label shown softly when no file name is given and the block stands on a surface. It takes no row. */
   readonly label?: string | undefined;
+  /** The cells that the first line takes: beside a long one there is no label. */
+  readonly firstCells?: number;
   /** Without the empty rows above and below. */
   readonly isTight: boolean;
   readonly children: ReactNode;
 }) {
-  const heading =
-    file !== undefined
-      ? { text: file, tone: "bright" as const, bold: true }
-      : label !== undefined && !isTight && rolesOf(theme).hasSurfaces
-        ? { text: label, tone: "muted" as const, bold: false }
-        : undefined;
+  const { room } = usePlace(undefined);
+  const isBeside =
+    file === undefined &&
+    label !== undefined &&
+    rolesOf(theme).hasSurfaces &&
+    firstCells + LABEL_APART + cellWidth(label) <= room;
   return (
     <Surface theme={theme} isTight={isTight}>
-      {heading === undefined ? null : (
-        <Box flexDirection="column" {...(file === undefined ? ({ notCopied: true } as LineRow) : {})}>
-          <Text
-            bold={heading.bold}
-            color={toneColour(theme, heading.tone, "surface")}
-            wrap="truncate-end"
-          >
-            {heading.text}
-          </Text>
-          <Text> </Text>
-        </Box>
+      {file === undefined ? null : (
+        <Text bold color={toneColour(theme, "bright", "surface")} wrap="truncate-end">
+          {file}
+        </Text>
       )}
       {children}
+      {isBeside ? (
+        <Box position="absolute" width={room} justifyContent="flex-end" {...LABEL}>
+          <Text color={toneColour(theme, "muted", "surface")}>{label}</Text>
+        </Box>
+      ) : null}
     </Surface>
   );
 }

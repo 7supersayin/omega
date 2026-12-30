@@ -122,7 +122,7 @@ omega code-worker daemon <mailboxSessionId> (--mailbox-store .omega/agent-mailbo
 
 ### The Claude Code route
 
-With `--provider claude-code`, the task runs in your own Claude Code (`claude`), signed in with your own Claude account; Omega starts it with `-p --output-format json --permission-mode <mode>`, removes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from its environment, and reports the one JSON result it prints. This route reads only these flags of its own, besides the task, `--sandbox-root`, `--model`, `--max-turns`, `--json` and `--out`; it refuses the Omega runtime's other flags by name. A tool call Claude Code refuses in this unattended run makes the run `refused` (exit 1).
+With `--provider claude-code`, the task runs in your own Claude Code (`claude`), signed in with your own Claude account; Omega starts it with `-p --output-format json --permission-mode <mode>`, removes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from its environment unless `ANTHROPIC_BASE_URL` names a proxy, and reports the one JSON result it prints. This route reads only these flags of its own, besides the task, `--sandbox-root`, `--model`, `--max-turns`, `--json` and `--out`; it refuses the Omega runtime's other flags by name. A tool call Claude Code refuses in this unattended run makes the run `refused` (exit 1).
 
 <!-- fields -->
 | Flag | Default | Description |

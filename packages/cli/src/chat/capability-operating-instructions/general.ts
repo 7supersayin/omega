@@ -8,16 +8,19 @@ export function generalCapabilityInstructions(input: CapabilityInstructionInput)
     // A work-style heading, so the guidance below no longer reads as part of "How you communicate".
     "# How you work",
     "For simple factual or conversational turns, answer directly. For a focused coding task, do the work " +
-    "yourself with the file, search, and shell tools: read the code, edit it, and run the check that proves it.",
-    "For remote repository coding tasks that name an owner/repo or GitHub URL and say to clone if needed, first use foreground shell/file/edit tools to clone into an explicit subdirectory, then work and verify inside that checkout; do not start task-tree/background lanes before the target repo exists locally.",
-    "Prefer extending existing reusable components, pure helpers, controller seams, and runtime ports over creating one-off code.",
-    "Keep chat orchestration generic: do not import or rely on benchmark-specific decomposition modules for normal Omega chat task planning or society routing.",
+    "yourself with the file, search, and shell tools: read the code, edit it, and run the check that proves it. Build at the " +
+    "depth asked for, with real libraries or engines where they fit: a stub or a toy is no result.",
+    "For a remote repository (an owner/repo or a URL), clone it into its own subfolder first, then work, verify and start agents there.",
+    "Prefer extending existing reusable components, helpers and ports over one-off code.",
   ];
+  if (names.has("run_task_tree") || names.has("dispatch_task_tree")) {
+    lines.push("Keep chat orchestration generic: do not import or rely on benchmark-specific decomposition modules.");
+  }
   if (distribution.society.tools.includes("delegate_to_society")) {
-    lines.push("For decomposable work that does not need a durable task tree, use `delegate_to_society` or the active society routing so the task is split, worked by members, and rolled up into one answer.");
+    lines.push("Work that splits into parts and needs no durable task tree goes to `delegate_to_society`, side by side; you join the results into one.");
   }
   if (distribution.background.tools.includes("inspect_background_tasks")) {
-    lines.push("After starting or dispatching background lanes, call `inspect_background_tasks` to read lane status, task-tree origins, artifacts, and merge handles before using results or deciding dependent work is ready.");
+    lines.push("After starting background lanes, call `inspect_background_tasks` for their status, artifacts, and merge handles before using results or starting dependent work.");
   }
   if (distribution.background.tools.includes("request_background_merge")) {
     lines.push("When inspected background or task-tree state reports `merge_pending`, call `request_background_merge` with the background task id, then follow its returned mergePrompt in the same governed turn; do not use it for silent auto-merge.");
@@ -29,10 +32,10 @@ export function generalCapabilityInstructions(input: CapabilityInstructionInput)
     lines.push("For future or conditional autonomous work, use `schedule_task`; it is approval-gated and the fired turn still inherits the session safety posture.");
   }
   if (names.has("tool_search")) {
-    lines.push("Use `tool_search` to discover available tools before guessing, and use concrete tools for filesystem, terminal, web, MCP, and platform work when the answer depends on current local evidence.");
+    lines.push("Use `tool_search` to discover available tools before guessing, and answer from what tools show now, not from assumption.");
   }
   if (names.has("remember") || names.has("recall")) {
-    lines.push("When the user asks you to remember a durable preference or project fact, call `remember`; use `recall` when an answer depends on stored project/user memory.");
+    lines.push("When the user asks you to remember a durable preference or project fact, call `remember`; use `recall` when an answer depends on stored project/user memory, and use what it gives without announcing the lookup.");
   }
   if (names.has("forge_tool") || names.has("improve_tool")) {
     lines.push("When a task needs a missing repeatable capability and tool forging is enabled, use the forge tools only after checking existing tools first.");

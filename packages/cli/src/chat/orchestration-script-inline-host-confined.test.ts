@@ -19,6 +19,7 @@ import {
   createOrchestrationEngineSession
 } from "./orchestration-script-engine.js";
 import { orchestrationRealmReportProblem, createChildProcessInterpreterHost } from "./orchestration-script-host.js";
+import { childProcessInterpreterHostLater } from "./orchestration-script-host-later.js";
 import { ORCHESTRATION_NETWORK_REFUSAL_SOURCE } from "./orchestration-script-network.js";
 import { ORCHESTRATION_NETWORK_MODULES } from "./orchestration-script-scan.js";
 import { ORCHESTRATION_SCRIPT_BOUNDS, resolveOrchestrationScriptLimits } from "./orchestration-script-limits.js";
@@ -156,8 +157,14 @@ describe("the inline host cannot run a user script unconfined in a normal run: (
 
   it("selects the confined child host when a chat run gives no host, in both places that read the option", () => {
     const text = readFileSync(join(CHAT, "orchestration-script-tool.ts"), "utf8");
-    expect(text.match(/\(Object\.hasOwn\(options, "host"\) \? options\.host : undefined\)(?: \?\? |\s*\?\?\s*)createChildProcessInterpreterHost\(\)/g)).toHaveLength(2);
+    expect(text.match(/\(Object\.hasOwn\(options, "host"\) \? options\.host : undefined\)(?: \?\? |\s*\?\?\s*)childProcessInterpreterHostLater\(\)/g)).toHaveLength(2);
     expect(text).not.toMatch(/createInlineInterpreterHost|orchestration-script-inline-host/);
+    // That host is loaded when a script opens it: its file names one module, and opens nothing but the confined child process.
+    const laterText = withoutComments(readFileSync(join(CHAT, "orchestration-script-host-later.ts"), "utf8"));
+    expect([...laterText.matchAll(/(?:from\s+|import\()["']([^"']+)["']/g)].map(([, from]) => from)).toEqual(["./orchestration-script-host.js", "./orchestration-script-host.js"]);
+    expect(laterText.replace(/\s+/g, "")).toContain('kind:"child-process",open:async(input,options)=>(awaitimport("./orchestration-script-host.js")).createChildProcessInterpreterHost().open(input,options),}');
+    expect(laterText.match(/open/g)).toHaveLength(2);
+    expect(childProcessInterpreterHostLater().kind).toBe("child-process");
     expect(createChildProcessInterpreterHost().kind).toBe("child-process");
     const hostText = readFileSync(join(CHAT, "orchestration-script-host.ts"), "utf8");
     expect(hostText).not.toMatch(/from\s+["'][^"']*inline-host/);

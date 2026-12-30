@@ -86,9 +86,9 @@ describe("what broke off", () => {
         fill: theme.rolesOf(look(half)).surface,
       });
       const row = screen.indexOf(head);
-      // Half a row of air above the head and below the last row; between them one surface without a hole.
-      expect([isEdge(screen[row - 1]), isEdge(screen.at(-1))]).toEqual([true, true]);
-      expect(new Set(screen.slice(row, -1).map((cells) => fillIn(cells)?.fill))).toEqual(
+      // One surface without a hole, and no row of it is an edge.
+      expect([isEdge(screen[row - 1]), isEdge(screen.at(-1))]).toEqual([false, false]);
+      expect(new Set(screen.slice(row).map((cells) => fillIn(cells)?.fill))).toEqual(
         new Set([theme.rolesOf(look(half)).surface]),
       );
       const body = screen
@@ -125,10 +125,11 @@ describe("what broke off", () => {
     },
   );
 
-  it("has no empty rows inside in a low window", async () => {
-    const airy = await show(NOT_SENT),
+  it("has no empty rows inside, in a high window as in a low one", async () => {
+    const high = await show(NOT_SENT),
       low = await show(NOT_SENT, 120, "dark", { isLow: true });
-    expect(airy.length - low.length).toBe(2);
+    expect(high.map(wordsIn)).toEqual(low.map(wordsIn));
+    expect(high.map(wordsIn).slice(1)).not.toContain("");
   });
 
   it("takes the parts as the chat says them, where it says them", async () => {
@@ -196,7 +197,7 @@ describe("a notice", () => {
     expect(row[SENTENCE]).toMatchObject({ colour: TOKENS.soft.dark.toLowerCase(), bold: false });
   });
 
-  it("goes on under its sentence, and stands directly below the name of Omega", async () => {
+  it("goes on under its sentence, and stands beside the star of Omega", async () => {
     const screen = await show(
       notice(
         "mcp-7",
@@ -207,9 +208,9 @@ describe("a notice", () => {
       { beginsOmega: true },
     );
     const rows = screen.map(wordsIn);
-    const name = rows.findIndex((row) => row.includes("◆ Omega"));
-    expect(rows[name + 1]).toMatch(/^ {3}Tools {6}The server/u);
-    expect(rows[name + 2]).toMatch(/^ {14}\S/u);
+    const first = rows.findIndex((row) => row.includes("◆"));
+    expect(rows[first]).toMatch(/^ ◆ Tools {6}The server/u);
+    expect(rows[first + 1]).toMatch(/^ {14}\S/u);
   });
 
   it("without a word begins at the margin, and what one can type is blue", async () => {

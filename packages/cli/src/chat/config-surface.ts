@@ -36,7 +36,7 @@ import { CHAT_CONFINED_DELETE_PROGRAMS, CHAT_HOME_SECRET_DIRS, CHAT_SHELL_KERNEL
 import { normalizeChatEffortMode } from "./operator-effort.js";
 import { applyExplicitEffortPosture, applyFastModePosture, readEffortPosture, writeEffortPosture } from "./operator-effort-posture.js";
 import { applyChatEffortSelection, applyChatFastSelection } from "./operator-effort-selection.js";
-import { hasEffortLevels, type ChatEffortRoute } from "./model-effort-profile.js"; import { settingsForPerson } from "./plain-answers.js";
+import { hasEffortLevels, type ChatEffortRoute } from "./model-effort-profile.js"; import { OMEGA_SWARM_WORKTREE_ENV } from "./swarm-worktree-policy.js"; import { settingsForPerson } from "./plain-answers.js";
 import {
   projectChatConfigPath,
   readChatConfigScopes,
@@ -263,7 +263,7 @@ const CONFIG_ENV_VARS = [
   "OMEGA_CHAT_COST_BUDGET_USD",
   "OMEGA_COST_BUDGET_USD",
   // No OMEGA_CHAT_TOKEN_BUDGET: nothing reads it; the token budget is `omega chat --token-budget <n>`.
-  "NO_COLOR",
+  "NO_COLOR", OMEGA_SWARM_WORKTREE_ENV,
   "OMEGA_PROVIDERS_FILE"
 ] as const;
 
@@ -309,7 +309,7 @@ function buildConfigProvenance(input: Pick<ConfigSafetySlashCommandInput, "io" |
     verifyMode: status.config.verifyMode,
     mcpDeferLoading: status.config.mcpDeferLoading,
     telemetry: status.config.telemetry,
-    societyAuto: status.config.societyAuto,
+    societyAuto: status.config.societyAuto, swarmWorktree: status.swarmWorktree?.ok === false ? "not valid" : status.swarmWorktree?.setting,
     preactionDeny: status.preactionDeny,
     tokenBudget: status.sentinelTokenBudget ?? status.config.tokenBudget,
     costBudgetUsd: status.sentinelCostBudgetUsd ?? status.config.costBudgetUsd,
@@ -356,7 +356,7 @@ function buildConfigProvenance(input: Pick<ConfigSafetySlashCommandInput, "io" |
       addFlag("--max-retries");
     } else if (key === "tokenBudget") {
       addFlag("--token-budget");
-    } else if (key === "costBudgetUsd") {
+    } else if (key === "swarmWorktree") { addEnv(OMEGA_SWARM_WORKTREE_ENV); } else if (key === "costBudgetUsd") {
       addEnv("OMEGA_CHAT_COST_BUDGET_USD");
       addEnv("OMEGA_COST_BUDGET_USD");
     } else if (key === "thinking" || key === "effort") {

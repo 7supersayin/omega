@@ -444,7 +444,7 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
     expect(subOut).toContain("Custom");
     expect(subOut).toContain("0% model markup");
     expect(subOut).toContain("Active vCPU-only billing");
-    expect(subOut).toContain("$0.048/vCPU-h");
+    expect(subOut).toContain("$0.03/vCPU-h");
     expect(subOut).toContain("$0.00 paused/idle");
     expect(subOut).not.toContain("$0.015/GiB-h");
     expect(subOut).toContain("$38.40 USD");
@@ -482,7 +482,7 @@ describe("Wave-11 Direct Future AGI Subscription + Multi-Provider OAuth 2.0 Keyr
     expect(subFrame).toContain("your plan · Shared workspaces");
     expect(subFrame).toContain("$38.40 credit left");
     const said = subFrame.replace(/\s+/gu, " ");
-    expect(said).toContain("Omega adds nothing to the price of a model. A cloud computer costs $0.048 for each processor and hour while it works, and nothing while it waits.");
+    expect(said).toContain("Omega adds nothing to the price of a model. A cloud computer costs $0.03 for each processor and hour while it works, and nothing while it waits.");
     expect(subFrame).not.toContain("$0.015/GiB-h");
     for (const columns of [20, 16]) {
       const narrow = stripAnsi(

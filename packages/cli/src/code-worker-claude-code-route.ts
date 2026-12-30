@@ -17,7 +17,7 @@ import { codeWorkerArgumentPosition, codeWorkerEqualsFormMessage, codeWorkerFlag
  * The task runs in the user's own, unmodified Claude Code (`claude`), signed in with the user's own
  * Claude account through Anthropic's flow. Omega starts it in the sandbox root with
  * `-p --output-format json --permission-mode <mode>`, writes the task to its standard input, removes
- * ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN from its environment (so it uses that sign-in), and
+ * ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN from its environment (so it uses that sign-in) unless ANTHROPIC_BASE_URL names a proxy, and
  * reports the one JSON result it prints. Omega reads no Claude credential and sends no request itself.
  *
  * The mode is Claude Code's `default` unless this command line names another (lead ruling 104, Q-d).
@@ -186,7 +186,7 @@ export async function runClaudeCodeCodeWorker(
     binary: found.path,
     task,
     cwd,
-    env: checkedClaudeCodeEnv(loadManagedSettings(env).settings, model, env),
+    env: checkedClaudeCodeEnv(loadManagedSettings(env).settings, model, withPermittedKeys(env)),
     ...permissions,
     ...(model !== undefined ? { model } : {}),
     ...(maxTurns !== undefined ? { maxTurns } : {}),
@@ -266,3 +266,11 @@ import { loadManagedSettings } from "./chat/managed-settings.js";
 import { chatProviderDefaultModel } from "./chat/provider-catalog-data.js";
 import { ModelPolicyRefusedError, requirePermittedModel } from "./model-policy.js";
 import { commandSignInRefusal } from "./sign-in-policy.js";
+import { withoutRefusedEnvKeys } from "./chat/chat-model-memory.js";
+import { keysForbidden } from "./connect/own-address.js";
+
+/** `env` without a key that the person said no to, and without any where the company allows only sign-ins: not even a proxy gets one then. */
+function withPermittedKeys(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const { ANTHROPIC_API_KEY: _key, ANTHROPIC_AUTH_TOKEN: _token, ...without } = env;
+  return keysForbidden(env) ? without : withoutRefusedEnvKeys(env);
+}

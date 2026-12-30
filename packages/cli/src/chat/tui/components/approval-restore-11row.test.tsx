@@ -43,7 +43,7 @@ const saidHidden = (frame: string): number => Number(/Show the rest first, (\d+)
 const hasYes = (frame: string): boolean => /^\s*(?:You +)?(?:❯ )?Yes\b/mu.test(frame);
 
 // The protected ruling-226 fixture is deliberately independent of planner-derived expectations: in a window of 100 columns
-// a row holds 84 cells, so its 4,100 bytes are rows of fourteen words, and a last one: 49 rows, two of them on the question.
+// a row holds 89 cells, so its 4,100 bytes are rows of fourteen words, and a last one: 49 rows, two of them on the question.
 describe("approval preview restores the protected notice slot", () => {
   it("AS11-R226: two source rows plus the line that counts the other 47 in the place of every yes, not three source rows", async () => {
     const command = commandOf(4_100);
@@ -61,8 +61,8 @@ describe("approval preview restores the protected notice slot", () => {
       expect(source).toHaveLength(2);
       expect(plan.body.map((row) => row.text.trim())).toEqual(source);
       expect(command.startsWith(source.join(" "))).toBe(true);
-      expect(frame).toContain("w0025");
-      expect(frame).not.toContain("w0026");
+      expect(frame).toContain("w0026");
+      expect(frame).not.toContain("w0027");
       expect(frame.split("\n").filter((row) => row.replace(/^ *(?:You +)?/u, "").trimEnd() === "Show the rest first, 47 more lines")).toHaveLength(1);
       expect(hasYes(frame)).toBe(false);
       expect(plan.fits).toBe(true);

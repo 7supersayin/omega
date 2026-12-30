@@ -362,3 +362,49 @@ function projectInstructionWorkflowCockpit(
   const receipt = input.getLastWorkflowReceipt?.();
   return receipt !== undefined ? buildWorkflowCockpitSummary(receipt) : undefined;
 }
+
+/** What a folder that is not trusted brings and a chat leaves alone. */
+export interface HeldFromFolder {
+  /** Its instruction files, in discovery order. */
+  readonly instructionFiles: readonly string[];
+  /** Its memory is not known to be the person's own, so it is neither used nor written. */
+  readonly memory: boolean;
+  /** How many skill files it brings. */
+  readonly skills: number;
+  /** It has a store of learned skills too. Nobody opened it, so they are not counted. */
+  readonly storedSkills?: boolean;
+}
+
+/**
+ * One line, for a person, in place of a line for each kind of thing: `AGENTS.md, 9 skills and a memory that may not be yours are not used
+ * until you trust this folder: /trust`. It changes nothing about what is held, and always says that something is and what lets it in. A
+ * script gets the full lines. `stops`: nobody can answer here, so the run ends at the first command. Undefined when nothing is held.
+ */
+export function heldFromFolderLine(held: HeldFromFolder, fix: string, stops = false): string | undefined {
+  const [first, ...others] = held.instructionFiles;
+  const things = [
+    ...(first === undefined ? [] : [others.length === 0 ? first : `${first} and ${others.length} more instruction ${others.length === 1 ? "file" : "files"}`]),
+    ...(held.skills > 0 ? [held.skills === 1 ? "1 skill" : `${held.skills} skills`] : []),
+    ...(held.storedSkills === true ? ["stored skills"] : []),
+    ...(held.memory ? ["a memory that may not be yours"] : []),
+  ];
+  const last = things.at(-1);
+  if (last === undefined) return stops ? `This folder is not trusted yet, so Omega stops where it would run a command. To trust it, type: ${fix}` : undefined;
+  const named = things.length === 1 ? last : `${things.slice(0, -1).join(", ")} and ${last}`;
+  const isOne = things.length === 1 && others.length === 0 && held.skills < 2 && held.storedSkills !== true;
+  const start = first === undefined ? `${named[0]!.toUpperCase()}${named.slice(1)}` : named;
+  const line = `${start} ${isOne ? "is" : "are"} not used until you trust this folder`;
+  return stops ? `${line}, and Omega stops where it would run a command. To trust it, type: ${fix}` : `${line}: ${fix}`;
+}
+
+/** The notice about a memory that is left alone until the folder is trusted (`foreignMemoryNotice`), and no other one. */
+const MEMORY_WAITS_FOR_TRUST = /^(?:\[omega\] )?The memory in (.+?) (?:is not known to be yours: it )?came with this project or from another computer.*It is not used, and nothing is saved in it, until you trust the folder with /su;
+
+/** Whether `notice` only says that. Every other memory notice says something that no other line does, so a person reads it in full. */
+export const isMemoryHeldNotice = (notice: string): boolean => MEMORY_WAITS_FOR_TRUST.test(notice);
+
+/** `notice` in one short line where it stands alone, as in the full screen; any other notice as it is. */
+export function memoryNoticeForPerson(notice: string, fix: string): string {
+  const file = MEMORY_WAITS_FOR_TRUST.exec(notice)?.[1];
+  return file === undefined ? notice : `${file} may not be yours: not used, and nothing is saved in it. ${fix} changes that.`;
+}

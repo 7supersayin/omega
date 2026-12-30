@@ -3,19 +3,49 @@
  * has controls of its own, and a task id says to which one an agent belongs. Core gives the controls no right: they stop,
  * hold and pass on words of the person, and nothing else.
  */
-import { createSocietyTreeControl, type SocietyTreeControl } from "@omega/core";
+import {
+  createSocietyTreeControl,
+  type JsonObject,
+  type SocietyAddMembersOptions,
+  type SocietyAddMembersResult,
+  type SocietyTreeControl,
+} from "@omega/core";
 import type { TuiSocietyControl } from "./tui/society-control.js";
 
 const FROM_THE_BOARD = "from Society Watch";
 
+/** More agents for a swarm that works: parts in the short form of the call, with `files` for one that writes. */
+export type JoinSwarm = (
+  parts: readonly JsonObject[],
+  options?: SocietyAddMembersOptions,
+) => Promise<SocietyAddMembersResult>;
+
 export class SwarmControls {
   private readonly live = new Set<SocietyTreeControl>();
+  private readonly doors = new Map<SocietyTreeControl, JoinSwarm>();
+
+  /** Lets more agents join the swarm that began last. All of them do, or none, with the reason. */
+  readonly join: JoinSwarm = async (parts, options) => {
+    const door = this.doors.get([...this.live].at(-1)!);
+    return door === undefined ? { ok: false, reason: "no swarm is running" } : door(parts, options);
+  };
 
   /** The controls of one swarm for as long as it works. */
-  begin(): { readonly control: SocietyTreeControl; readonly over: () => void } {
+  begin(): {
+    readonly control: SocietyTreeControl;
+    readonly over: () => void;
+    readonly opens: (join: JoinSwarm) => void;
+  } {
     const control = createSocietyTreeControl({ actor: "user" });
     this.live.add(control);
-    return { control, over: () => void this.live.delete(control) };
+    return {
+      control,
+      over: () => {
+        this.live.delete(control);
+        this.doors.delete(control);
+      },
+      opens: (join) => void this.doors.set(control, join),
+    };
   }
 
   /** What the screen takes. `route` is the control of a team that the message itself is routed to. */

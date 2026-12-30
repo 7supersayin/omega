@@ -89,6 +89,7 @@ const ALWAYS_KEPT: ReadonlySet<TeamWatchEvent["kind"]> = new Set([
   "tasks",
   "job",
   "retry",
+  "worktree",
 ]);
 
 /** What stands in the file only: a helper is named once and then by its number, so no line repeats its task. */
@@ -459,8 +460,12 @@ export class TeamLogPlayer {
   }
 }
 
-/** What of an event is kept: a step's output only at its beginning. */
+/** What of an event is kept: a step's output only at its beginning, and no checkout, which may be gone on another day. */
 export function keptOf(event: TeamWatchEvent): TeamWatchEvent {
+  if (event.kind === "worktree") {
+    const { path: _checkout, ...kept } = event;
+    return kept;
+  }
   return event.kind === "step-end" && event.output.length > OUTPUT_CHARS
     ? { ...event, output: `${event.output.slice(0, OUTPUT_CHARS)}\n… the rest stands in the chat` }
     : event;

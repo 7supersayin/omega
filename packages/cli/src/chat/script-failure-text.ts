@@ -10,7 +10,7 @@ import { VENDOR_PROFILES } from "../connect/backend.js";
 import { copilotRefusalIn190 } from "../connect/copilot-token-exchange.js";
 import { ownField } from "../own-fields.js";
 import { waitInWords } from "./asked-wait.js";
-import { accountFailureLines, isAuthError } from "./auth-error-hint.js";
+import { accountFailureLines, isAuthError, proxyNextStep } from "./auth-error-hint.js";
 import { CONTEXT_WINDOW_FULL_FIX, isContextWindowFullError } from "./context-window-full.js";
 import { CUT_ANSWER_KEPT, cutAnswerHeadline } from "./cut-answer.js";
 import {
@@ -32,9 +32,9 @@ import { buildEndpointTurnFailure } from "./own-endpoint-failure.js";
 
 /** A retry can not help a refused or expired credential, so that failure names the sign-in instead of /retry. */
 export const TURN_CREDENTIAL_REFUSED = "The provider refused your sign-in or key.";
-export function turnSignInAgain(): string {
-  const { command, note } = goOnCommand();
-  return `/login shows how to sign in again. Then \`${command}\` picks this session up.${andThen(note)}`;
+export function turnSignInAgain(message = ""): string {
+  const { command, note } = goOnCommand(), proxy = proxyNextStep(message);
+  return `${proxy === undefined ? "" : `${proxy} `}/login shows how to sign in again. Then \`${command}\` picks this session up.${andThen(note)}`;
 }
 
 function hasStatus(message: string, code: string): boolean {
@@ -239,7 +239,7 @@ export function writeTurnFailureBesideOutput(
   else if (refusedModel !== undefined)
     writeBesideAnswer(io, `  ${refusedModel.what}\n  ${refusedModel.inChat}\n`);
   else if (isAuthError(input.message))
-    writeBesideAnswer(io, `  ${TURN_CREDENTIAL_REFUSED}\n  ${turnSignInAgain()}\n`);
+    writeBesideAnswer(io, `  ${TURN_CREDENTIAL_REFUSED}\n  ${turnSignInAgain(input.message)}\n`);
   else {
     const account = accountFailureLines(input.message);
     if (account !== undefined) writeBesideAnswer(io, `  ${account[0]}\n  ${account[1]}\n`);

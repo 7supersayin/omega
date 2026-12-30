@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sanitizeTuiPreferences } from "./preferences.js";
 import { resolveTuiSlash } from "./slash.js";
-import { scrollSpeedIn, usualRows, WheelRows } from "./wheel-step.js";
+import { rowsForPace, scrollSpeedIn, usualRows, WheelRows } from "./wheel-step.js";
 
 describe("the rows for a report of the wheel", () => {
   const terminals = {
@@ -440,5 +440,70 @@ describe("a swipe that still runs when a key sets the place", () => {
       swipe([...times(5, 10), held, ...times(held / 10, 0), ...times(20, 10)]);
       expect(went(), `${held} ms`).toBe(0);
     }
+  });
+});
+
+describe("a hard flick", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  /** Plays reads of the terminal, each with so many reports, and says what was drawn when. */
+  const play = (reads: readonly (readonly [at: number, reports: number])[], { rows = 1, isUsual = true, window = 60 } = {}) => {
+    const drawn: { readonly at: number; readonly rows: number }[] = [];
+    let now = 1000;
+    const wheel = new WheelRows((moved) => void drawn.push({ at: now - 1000, rows: moved }), () => window, () => now);
+    const last = reads.at(-1)![0];
+    for (let ms = 0; ms <= last + 1000; ms += 1) {
+      for (const [at, reports] of reads) if (at === ms) for (let one = 0; one < reports; one += 1) wheel.add(rows, isUsual);
+      now += 1;
+      vi.advanceTimersByTime(1);
+    }
+    return { drawn, went: drawn.reduce((sum, { rows: moved }) => sum + moved, 0), last };
+  };
+  /** As iTerm2 sends it: one report for a row, in a group for each picture of the screen, fewer and fewer. */
+  const flick = (peak: number, ms = 1200): [number, number][] =>
+    Array.from({ length: Math.floor(ms / 17) }, (_, at) => [at * 17, Math.max(1, Math.round(peak * (1 - (at * 17) / ms) ** 2))]);
+  const sent = (reads: readonly (readonly [number, number])[]): number => reads.reduce((sum, [, reports]) => sum + reports, 0);
+
+  it("leaves nothing behind: 100 reports in a second are a picture for each 16 ms at the most, and the last one follows at once", () => {
+    const { drawn, went, last } = play(Array.from({ length: 100 }, (_, at) => [at * 10, 1] as const));
+    expect(went, "whoever reads along goes a row for a report").toBe(100);
+    expect(drawn.length).toBeLessThanOrEqual(64);
+    expect(drawn.at(-1)!.at - last).toBeLessThanOrEqual(17);
+    for (const [at, { at: when }] of drawn.entries()) if (at > 0) expect(when - drawn[at - 1]!.at).toBeGreaterThanOrEqual(16);
+  });
+
+  it("goes up to three times as far as its reports, and a slow swipe just as far", () => {
+    const hard = flick(14);
+    expect(play(hard).went).toBeGreaterThan(1.6 * sent(hard));
+    expect(play(hard).went).toBeLessThanOrEqual(3 * sent(hard));
+    const slow = flick(2);
+    expect(play(slow).went).toBe(sent(slow));
+  });
+
+  it("begins and ends without a jump, and does not run on", () => {
+    const { drawn, last } = play(flick(14));
+    for (const [at, { rows }] of drawn.entries()) if (at > 0) expect(Math.abs(rows - drawn[at - 1]!.rows)).toBeLessThanOrEqual(15);
+    expect(drawn.slice(-8).every(({ rows }) => rows === 1), "row by row at the end").toBe(true);
+    expect(drawn.at(-1)!.at - last).toBeLessThanOrEqual(17);
+  });
+
+  it("never goes more than half of the window in a picture", () => {
+    expect(Math.max(...play([[0, 1], [16, 32], [32, 32], [48, 32]], { window: 40 }).drawn.map(({ rows }) => rows))).toBe(20);
+  });
+
+  it("goes as far as was set, where the person has set it, and as far as a notch where a report is one", () => {
+    const hard = flick(14);
+    expect(play(hard, { isUsual: false, window: 1000 }).went).toBe(sent(hard));
+    expect(play(hard, { rows: 3, window: 1000 }).went).toBe(3 * sent(hard));
+  });
+
+  it("is no flick when Omega stood still and the reports only waited", () => {
+    expect(play([[0, 1], [10, 1], [20, 1], [420, 40]], { window: 1000 }).went).toBe(43);
+  });
+
+  it("grows evenly with the pace", () => {
+    expect([0, 60, 100, 130].map(rowsForPace)).toEqual([1, 1, 1, 1]);
+    expect(rowsForPace(275)).toBeCloseTo(2);
+    expect([420, 5000].map(rowsForPace)).toEqual([3, 3]);
   });
 });

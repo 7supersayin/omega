@@ -12,12 +12,16 @@ import {
   withQuotaAccountFallback,
 } from "./quota-failover.js";
 
-function account(id: string, quotaExhaustedUntil?: number): ProviderAccount {
+function account(
+  id: string,
+  quotaExhaustedUntil?: number,
+  authMethod: ProviderAccount["authMethod"] = "api-key",
+): ProviderAccount {
   return {
     id,
     providerId: "openrouter",
     label: id,
-    authMethod: "api-key",
+    authMethod,
     scope: "local",
     createdAt: "2026-01-01T00:00:00.000Z",
     status: "active",
@@ -47,6 +51,31 @@ describe("quota-aware provider accounts", () => {
       "a",
     ]);
   });
+
+  it.each(["token_invalidated", "token_revoked", "invalid_grant", "refresh_token_reused"] as const)(
+    "revokes only the failed OAuth account and immediately fails over on %s",
+    async (code) => {
+      const markRevoked = vi.fn();
+      const fallback = withQuotaAccountFallback({
+        candidates: [
+          {
+            account: account("oauth-first", undefined, "oauth"),
+            provider: provider("model", async () => {
+              throw Object.assign(new Error(JSON.stringify({ error: { code } })), { status: 401 });
+            }),
+          },
+          {
+            account: account("oauth-second", undefined, "oauth"),
+            provider: provider("model", async () => ({ content: "ok" })),
+          },
+        ],
+        markExhausted: vi.fn(),
+        markRevoked,
+      });
+      await expect(fallback.generate(request)).resolves.toEqual({ content: "ok" });
+      expect(markRevoked).toHaveBeenCalledWith("oauth-first", code);
+    },
+  );
 
   it("marks the failed key and switches to the next key in order", async () => {
     const error = Object.assign(new Error("insufficient_quota"), {
@@ -278,6 +307,15 @@ describe("quota-aware provider accounts", () => {
     const events = await drain();
     expect(events).toHaveLength(1);
     expect(markExhausted).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads reset_at timestamps as the account cooldown", () => {
+    expect(
+      quotaExhaustedUntil({ status: 429, message: "insufficient_quota", reset_at: 20 }, 0),
+    ).toBe(20_000);
+    expect(
+      quotaExhaustedUntil({ status: 429, message: "insufficient_quota", resetAt: 20 }, 0),
+    ).toBe(20_000);
   });
 
   it("uses the default cooldown when a provider gives no reset hint", () => {

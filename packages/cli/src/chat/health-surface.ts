@@ -63,6 +63,7 @@ export interface ChatHealthSlashCommandInput {
   readonly limit?: ChatLimit;
   readonly getBackgroundTasks: () => readonly ChatStatusBackgroundTask[];
   readonly getProviderUsageStatus?: () => ChatUsageStatusInput["providerUsage"];
+  readonly getAccountUsage?: (refresh: boolean) => Promise<{ readonly account?: ChatUsageStatusInput["account"]; readonly rateLimits?: ChatUsageStatusInput["rateLimits"]; readonly fetchedAt?: string; readonly accounts?: ChatUsageStatusInput["accounts"] } | undefined>;
   readonly getGatewayMonthlyQuota?: () => GatewayMonthlyQuota | undefined;
   /** Local society lane counts for the `/framework` society line. Absent ⇒ the line is unchanged. */
   readonly getSocietyLanes?: () => SocietyLaneTreeSummary | undefined;
@@ -86,7 +87,7 @@ export function createHealthSlashCommands<Ctx>(
   input: ChatHealthSlashCommandInput
 ): ChatHealthSlashCommands<Ctx> {
   const usageCommand = (
-    name: "/usage" | "/tokens",
+    name: "/usage" | "/tokens" | "/limits",
     summary: string,
     aliases: readonly string[] = []
   ): ChatSlashCommand<Ctx> => ({
@@ -96,15 +97,27 @@ export function createHealthSlashCommands<Ctx>(
     match: (line) => statusCommandTokenMatches(line, name, aliases),
     source: "builtin",
     run: async (line) => {
-      const parsed = parseJsonOnlyStatusArgs(line, input.json, name);
+      const allowRefresh = name !== "/tokens";
+      const parsed = parseJsonOnlyStatusArgs(line, input.json, name, allowRefresh);
       if (!parsed.ok) {
-        writeOut(input.io, formatJsonOnlyStatusArgumentError(line, parsed.token, parsed.args, parsed.json));
+        writeOut(input.io, formatJsonOnlyStatusArgumentError(line, parsed.token, parsed.args, parsed.json, allowRefresh));
         return;
       }
       const providerUsage = input.getProviderUsageStatus?.();
       const monthlyQuota = input.getGatewayMonthlyQuota?.();
+      const accountUsage = (name === "/usage" || name === "/limits") ? await input.getAccountUsage?.(parsed.refresh) : undefined;
       if (!parsed.json && input.person?.() === true) {
-        writeOut(input.io, usageForPerson({ cost: input.getCost(), limit: input.limit, sentinel: input.getSentinel(), backgroundTasks: input.getBackgroundTasks(), providerUsage, monthlyQuota }));
+        writeOut(input.io, usageForPerson({
+          cost: input.getCost(),
+          limit: input.limit,
+          sentinel: input.getSentinel(),
+          backgroundTasks: input.getBackgroundTasks(),
+          providerUsage,
+          monthlyQuota,
+          ...(accountUsage?.account !== undefined ? { account: accountUsage.account } : {}),
+          ...(accountUsage?.accounts !== undefined ? { accounts: accountUsage.accounts } : {}),
+          ...(accountUsage?.rateLimits !== undefined ? { rateLimits: accountUsage.rateLimits } : {}),
+        }));
         return;
       }
       writeOut(input.io, formatUsageStatus({
@@ -116,6 +129,10 @@ export function createHealthSlashCommands<Ctx>(
         backgroundTasks: input.getBackgroundTasks(),
         ...(providerUsage === undefined ? {} : { providerUsage }),
         ...(monthlyQuota !== undefined ? { monthlyQuota } : {}),
+        ...(accountUsage?.account !== undefined ? { account: accountUsage.account } : {}),
+        ...(accountUsage?.rateLimits !== undefined ? { rateLimits: accountUsage.rateLimits } : {}),
+        ...(accountUsage?.fetchedAt !== undefined ? { fetchedAt: accountUsage.fetchedAt } : {}),
+        ...(accountUsage?.accounts !== undefined ? { accounts: accountUsage.accounts } : {}),
         health: await input.buildHealthSnapshot()
       }));
     }
@@ -123,7 +140,8 @@ export function createHealthSlashCommands<Ctx>(
 
   return {
     usage: [
-      usageCommand("/usage", "token, cost, turn, context, and background-task usage", ["/stats"]),
+      usageCommand("/usage", "token, cost, turn, context, account limits, and background-task usage", ["/stats"]),
+      usageCommand("/limits", "account usage windows, credits, and live rate limits"),
       usageCommand("/tokens", "token/cost usage alias with context and task counts"),
       {
         name: "/health",
@@ -331,13 +349,15 @@ function splitDoctorPerf(line: string): { readonly line: string; readonly perf: 
 function parseJsonOnlyStatusArgs(
   line: string,
   globalJson: boolean,
-  fallbackToken: string
-): { readonly ok: true; readonly json: boolean } | { readonly ok: false; readonly json: boolean; readonly token: string; readonly args: string } {
+  fallbackToken: string,
+  allowRefresh = false
+): { readonly ok: true; readonly json: boolean; readonly refresh: boolean } | { readonly ok: false; readonly json: boolean; readonly token: string; readonly args: string } {
   const args = line.trim().split(/\s+/).slice(1);
   const json = globalJson || args.includes("--json");
-  const extras = args.filter((arg) => arg !== "--json");
+  const refresh = allowRefresh && args.includes("--refresh");
+  const extras = args.filter((arg) => arg !== "--json" && (!allowRefresh || arg !== "--refresh"));
   if (extras.length === 0) {
-    return { ok: true, json };
+    return { ok: true, json, refresh };
   }
   return {
     ok: false,
@@ -347,7 +367,7 @@ function parseJsonOnlyStatusArgs(
   };
 }
 
-function formatJsonOnlyStatusArgumentError(line: string, token: string, args: string, json: boolean): string {
+function formatJsonOnlyStatusArgumentError(line: string, token: string, args: string, json: boolean, allowRefresh = false): string {
   const helpToken = token.slice(1);
   if (json) {
     return `${JSON.stringify({
@@ -357,7 +377,7 @@ function formatJsonOnlyStatusArgumentError(line: string, token: string, args: st
         token,
         reason: "unexpected-arguments",
         ...(args.length > 0 ? { args } : {}),
-        valid: ["--json"],
+        valid: allowRefresh ? ["--json", "--refresh"] : ["--json"],
         next: {
           help: `/help ${helpToken}`,
           commandsJson: `/commands ${helpToken} --json`
@@ -367,7 +387,7 @@ function formatJsonOnlyStatusArgumentError(line: string, token: string, args: st
   }
   return [
     "",
-    `  Command not run: ${token} accepts only --json.`,
+    `  Command not run: ${token} accepts only --json${allowRefresh ? " and --refresh" : ""}.`,
     args.length > 0 ? `  Extra arguments: ${args}` : "  Extra arguments: none",
     `  Try: ${token} --json`,
     `  Search: /help ${helpToken}`,

@@ -1,4 +1,4 @@
-import type { ModelProvider } from "@omega/core";
+import type { ModelProvider, ModelRequest } from "@omega/core";
 import { andThen, goOnCommand } from "./go-on-command.js";
 import type { ModelCallRecord } from "./model-call-account.js";
 import {
@@ -21,6 +21,7 @@ import {
   type TurnUsageTokens,
 } from "./turn-cost.js";
 import { type MayMissVoice, withVoiceNote } from "./voice-words.js";
+import { type CallHold, costOfCall, SpendHolds } from "./spend-holds.js";
 
 /** Dedicated non-zero exit code when `--max-budget-usd` stops a chat session (matches society run budget exit). */
 export const CHAT_HARD_BUDGET_EXIT_CODE = 3;
@@ -336,6 +337,16 @@ export interface ChatHardBudgetController {
   ) => void;
   /** Refuses a call, before any spend, once the cap is reached or on a route the cap cannot price. */
   readonly beforeCall: (pricing: ModelCallPricing) => void;
+  /**
+   * Before {@link beforeCall}: holds what the call may cost until it is over, so that swarms that work at the same time share
+   * one limit. A call for which there is no room now waits; one of an agent that no longer fits is refused. Undefined
+   * where there is nothing to hold.
+   */
+  readonly hold: (
+    pricing: ModelCallPricing,
+    leaf: ModelProvider,
+    request: ModelRequest,
+  ) => CallHold | Promise<CallHold> | undefined;
   /** Adds one finished call to the total. An answered call the cap cannot price stops further calls. */
   readonly recordCall: (call: ModelCallRecord | undefined, pricing: ModelCallPricing) => void;
   /** Adds dollars that were spent outside the model calls, such as for a spoken reply. Undefined when nobody knows how many. */
@@ -373,6 +384,8 @@ export function createChatHardBudgetController(input: {
   readonly person?: boolean;
   /** Whether the chat asks a person with choices, as the full screen does: then no sentence names a command. */
   readonly asks?: boolean;
+  /** Whether the call that is made now is one of an agent: such a call never goes over the limit (spend-holds.ts). */
+  readonly isAgent?: () => boolean;
 }): ChatHardBudgetController {
   let { budgetUsd } = input;
   let totalSpentUsd = input.spentUsd ?? 0;
@@ -459,6 +472,37 @@ export function createChatHardBudgetController(input: {
     if (budgetUsd !== undefined && totalSpentUsd >= budgetUsd) latch();
   };
 
+  const holds = new SpendHolds({
+    left: () => (budgetUsd === undefined ? undefined : budgetUsd - totalSpentUsd),
+    stopped: stopError,
+    refusal: (needUsd, unsureUsd) => {
+      const limitUsd = budgetUsd ?? 0;
+      const higher = higherLimit(limitUsd, totalSpentUsd);
+      const how =
+        input.asks === true
+          ? ""
+          : (input.goOn?.(higher) ??
+            `${GO_ON}start again with a higher limit: --max-budget-usd ${higher}`);
+      const unsure =
+        unsureUsd > 0
+          ? `, and up to ${formatBudgetUsd(unsureUsd)} for calls that broke off`
+          : "";
+      return new ChatHardBudgetExceededError(
+        limitUsd,
+        totalSpentUsd,
+        `Too little is left of the cost limit (${formatBudgetUsd(totalSpentUsd)} of ${formatBudgetUsd(limitUsd)} used${unsure}): the next call of an agent can cost ${formatBudgetUsd(needUsd)}, so it was not sent. ${how}`.trimEnd(),
+      );
+    },
+  });
+  const hold: ChatHardBudgetController["hold"] = (pricing, leaf, request) => {
+    if (budgetUsd === undefined) return undefined;
+    // A route without a known price is refused right after this.
+    const cost = costOfCall(leaf, request, (usage) => limitedCost(pricing, usage)?.usd);
+    return cost === undefined
+      ? undefined
+      : holds.take({ request, cost, isAgent: input.isAgent?.() === true });
+  };
+
   const beforeCall = (pricing: ModelCallPricing): void => {
     assertCanSpend();
     assertPriced(pricing);
@@ -538,6 +582,7 @@ export function createChatHardBudgetController(input: {
     budgetUsd = limitUsd;
     stop = undefined;
     said = "nothing";
+    holds.look();
     return undefined;
   };
 
@@ -603,12 +648,14 @@ export function createChatHardBudgetController(input: {
     askWhereItRuns: async () => await askAbout(contextPricing(), true),
     prepare,
     recordUsage,
+    hold,
     beforeCall,
     recordCall,
     addSpend,
     wrapProvider: createModelCallMeter({
       getContext: input.getContext,
       prepare,
+      hold,
       beforeCall,
       onCall: recordCall,
     }).wrapProvider,

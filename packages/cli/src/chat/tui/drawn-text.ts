@@ -479,9 +479,9 @@ export function markCells(painted: string, from: number, to: number): string {
 
 /**
  * The last painted row with a word behind its text. Where there is no room, the next shorter of `words` is taken, and only
- * then whole parts of the row give way from its end, but never the first. The one row of a low window (`isOnlyRow`) says what
- * Omega may do, what runs and how much context is left before the folder and the model: those three stay, and there is no
- * word where they leave no room for one.
+ * then whole parts of the row give way from its end, but never the first. Where the chat has one row there (`isOnlyRow`), what
+ * Omega may do, what runs and how much context is left stay: the folder, the model and the money before the context give way,
+ * in this order, and there is no word where that leaves no room for one.
  */
 export function withWord(painted: string, words: readonly string[], columns: number, isOnlyRow = false): string {
   const plain = stripVTControlCharacters(painted).trimEnd();
@@ -492,6 +492,15 @@ export function withWord(painted: string, words: readonly string[], columns: num
     const start = cellWidth(plain.slice(0, free.index)), room = free[0].length - 3;
     const word = words.find((one) => cellWidth(` \u00B7 ${one}`) <= room);
     if (word !== undefined) return `${painted}\u001B[${start + 1}G\u001B[0m \u00B7 ${word}`;
+  }
+  const between = isOnlyRow ? / {2,}(?=\S)/u.exec(plain.replace(/^ +/u, (indent) => "\u00A0".repeat(indent.length))) : null;
+  if (between !== null) {
+    const start = cellWidth(plain.slice(0, between.index)), right = between.index + between[0].length;
+    for (const { index } of plain.slice(right).matchAll(/ \u00B7 /gu)) {
+      const from = cellWidth(plain.slice(0, right + index + 3));
+      const after = words.map((word) => ` \u00B7 ${word}`).find((one) => start + cellWidth(one) + 3 <= from);
+      if (after !== undefined) return `${painted}\u001B[${start + 1}G\u001B[0m${after}${" ".repeat(from - start - cellWidth(after))}`;
+    }
   }
   const ends = [...plain.matchAll(/ \u00B7 |(?<=\S) {4,}/gu)].map(({ index }) => index).concat(plain.length);
   // The words of the context are always the same ones (bottom-rows.ts).

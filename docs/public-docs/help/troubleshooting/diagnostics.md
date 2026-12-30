@@ -54,6 +54,7 @@ Each row reads: status, check, what it measured, and the command that fixes it w
 | home folder | ▲ the drive of Omega's home gives every file one owner or the same rights, as a Windows drive in WSL does, so other users of the computer can read and change what Omega saves there. The row appears only then, and not in a container | set `OMEGA_HOME` to a folder on another drive |
 | LangGraph packages | ▲ the Python of the project in this folder (its `.venv`, else `python3`) has a LangGraph release Omega was not tested with; a LangGraph client then may not get the question when a graph pauses, nor a thread's state and history; `omega dev` and `omega serve` try it when they start and say what does not work. The row appears only then | the `pip install` command the row names |
 | AI connection | ▲ no stored vendor or recognized non-empty API-key environment variable is found; an environment-only key counts and is shown as not stored | `omega login` |
+| Claude Code proxy, Codex proxy | only with `omega doctor --proxy`: ▲ the proxy that the tool is set up with does not answer, its address cannot be used, or its settings lie outside your home folder. The row says where the key comes from, never the key, and starts no program that hands one out | the `omega login` command that connects the proxy to Omega |
 | chat default model | ▲ project chat is pinned to the offline `echo` model | `omega doctor --fix` or `omega login` |
 | backend vendor | ▲ the project chat backend is not a vendor the CLI knows | `omega login` |
 | MCP config | ✗ a server in `~/.omega/config.json` has no name, or no command or URL; ▲ servers are declared in the project file, which does not load them | |
@@ -66,7 +67,7 @@ Each row reads: status, check, what it measured, and the command that fixes it w
 
 <details><summary>Source</summary>
 
-The checks and their order: `packages/cli/src/doctor/checks.ts:54-66`, `packages/cli/src/doctor/checks.ts:76-365`, `packages/cli/src/doctor/checks.ts:418-442`. The connected vendors include those stored in `~/.omega/connect.json` and those with a recognized non-empty API-key environment variable; environment-only vendors are shown as not stored (`packages/cli/src/doctor/doctor-command.ts:101-104`, `packages/cli/src/doctor/checks.ts:181-206`). The exit status: `packages/cli/src/doctor/doctor-command.ts:207-219`, `packages/cli/src/doctor/doctor-command.ts:250-256`, `packages/cli/src/doctor/doctor-command.ts:276-280`.
+The checks and their order: `packages/cli/src/doctor/checks.ts:54-66`, `packages/cli/src/doctor/checks.ts:76-365`, `packages/cli/src/doctor/checks.ts:418-442`. The connected vendors include those stored in `~/.omega/connect.json` and those with a recognized non-empty API-key environment variable; environment-only vendors are shown as not stored (`packages/cli/src/doctor/doctor-command.ts:101-104`, `packages/cli/src/doctor/checks.ts:181-206`). The exit status: `packages/cli/src/doctor/doctor-command.ts:207-219`, `packages/cli/src/doctor/doctor-command.ts:253-260`, `packages/cli/src/doctor/doctor-command.ts:280-284`.
 
 </details>
 
@@ -142,7 +143,7 @@ $ cat .omega/chat.config.json
 
 <details><summary>Source</summary>
 
-`echo` answers `Echo: ` and your last message (`packages/core/src/models.ts:612-620`). The check and the repair: `packages/cli/src/doctor/checks.ts:218-242`, `packages/cli/src/doctor/fixes.ts:31-51`, `packages/cli/src/doctor/doctor-command.ts:229-247`.
+`echo` answers `Echo: ` and your last message (`packages/core/src/models.ts:612-620`). The check and the repair: `packages/cli/src/doctor/checks.ts:218-242`, `packages/cli/src/doctor/fixes.ts:31-51`, `packages/cli/src/doctor/doctor-command.ts:229-250`.
 
 </details>
 
@@ -168,7 +169,7 @@ Each check also carries `label`, `measured`, `expected` and, where one exists, `
 
 <details><summary>Source</summary>
 
-`packages/cli/src/doctor/doctor-command.ts:170-178`, `packages/cli/src/doctor/doctor-command.ts:250-256`, `packages/cli/src/doctor/checks.ts:37-51`. The credentials check reads only vendor names, from the connect store and from API-key environment variables (`packages/cli/src/doctor/doctor-command.ts:101-103`, `packages/cli/src/doctor/checks.ts:181-206`).
+`packages/cli/src/doctor/doctor-command.ts:170-178`, `packages/cli/src/doctor/doctor-command.ts:253-260`, `packages/cli/src/doctor/checks.ts:37-51`. The credentials check reads only vendor names, from the connect store and from API-key environment variables (`packages/cli/src/doctor/doctor-command.ts:101-103`, `packages/cli/src/doctor/checks.ts:181-206`).
 
 </details>
 
@@ -212,7 +213,7 @@ It runs the same resolver as `omega chat --model <provider>/<model>`, without se
 
 <details><summary>Source</summary>
 
-`packages/cli/src/providers/providers-command.ts:686-780`, `packages/cli/src/providers/resolve-selection.ts:68`. `omega chat --model` calls the same `resolveModelSelection`: `packages/cli/src/chat/backend-resolution.ts:681-690`.
+`packages/cli/src/providers/providers-command.ts:686-780`, `packages/cli/src/providers/resolve-selection.ts:68`. `omega chat --model` calls the same `resolveModelSelection`: `packages/cli/src/chat/backend-resolution.ts:684-693`.
 
 </details>
 

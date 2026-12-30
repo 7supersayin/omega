@@ -27,7 +27,7 @@ import {
   selectTaskTreeReceipt,
   type ChatTaskTreeReceiptRecord,
 } from "./task-tree-receipts-tool.js";
-import type { TaskTreePlanObserver } from "./task-tree-plan-origin.js";
+import type { TaskTreePlanObserver } from "./task-tree-plan-labels.js";
 import { createTaskTreeRunTool } from "./task-tree-run-tool.js";
 import { createTaskTreeSocietyTool } from "./task-tree-society-tool.js";
 import { createTaskTreeStatusTool } from "./task-tree-status-tool.js";

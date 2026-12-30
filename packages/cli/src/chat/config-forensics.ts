@@ -343,6 +343,7 @@ export const FORENSIC_KEYS = [
   "mcpDeferLoading",
   "telemetry",
   "societyAuto",
+  "swarmWorktree",
   "preactionDeny",
   "tokenBudget",
   "costBudgetUsd",

@@ -1,6 +1,6 @@
 {
   "name": "@future-agi/omega-workspace",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "private": true,
   "description": "Open agent runtime, Society, RSI, harness, benchmarks, providers, SDK, and TUI for Omega.",
   "type": "module",
@@ -141,7 +141,8 @@
     },
     "patchedDependencies": {
       "ink@6.8.0": "patches/ink@6.8.0.patch",
-      "string-width@7.2.0": "patches/string-width@7.2.0.patch"
+      "string-width@7.2.0": "patches/string-width@7.2.0.patch",
+      "string-width@8.2.1": "patches/string-width@8.2.1.patch"
     }
   },
   "packageManager": "pnpm@10.12.1",

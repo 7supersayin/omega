@@ -141,7 +141,7 @@ describe("the page", () => {
   it("closes before something opens, and leads back to the same row of the list", async () => {
     const page = await looked(file("a.ts", "const a = 1;\n", lines));
     const { view, done, asked, press, end } = show(page);
-    expect((view.lastFrame() ?? "").split("\n")).toHaveLength(24);
+    expect((view.lastFrame() ?? "").split("\n")).toHaveLength(25); // one row stands below it
     await press("\r");
     expect(view.lastFrame()).toContain("Show all changed lines, +2 −1");
     await press("\r");

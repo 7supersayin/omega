@@ -1,9 +1,9 @@
 # Installation
 <!-- page: type=how-to status=ready backed-by=examples/docs/get-started/setup.test.ts -->
 
-Install Omega `v1.16.0` from [GitHub](https://github.com/future-agi/omega), npm, PyPI, Homebrew, or GHCR, or build from source.
+Install Omega `v1.17.0` from [GitHub](https://github.com/future-agi/omega), npm, PyPI, Homebrew, or GHCR, or build from source.
 
-## Quick install (GA `v1.16.0`)
+## Quick install (GA `v1.17.0`)
 
 <!-- verified-by: scripts/release/install-remote.test.mjs -->
 ```bash
@@ -23,7 +23,7 @@ npm install @future-agi/omega-core @future-agi/omega-sdk @future-agi/omega-memor
 pip install omega-client
 
 # Prebuilt container images (GHCR)
-docker pull ghcr.io/future-agi/omega-server:1.16.0   # ghcr.io/future-agi/omega-*
+docker pull ghcr.io/future-agi/omega-server:1.17.0   # ghcr.io/future-agi/omega-*
 
 # Standalone GitHub Releases installer (SHA-256 verified; needs Node.js >=22.18.0 and exits non-zero without it or on download failure)
 sh -eu -c 'f=$(mktemp); trap "rm -f \"$f\"" EXIT; curl -fsSL https://raw.githubusercontent.com/future-agi/omega/main/scripts/install-remote.sh -o "$f" && sh "$f" --github'
@@ -154,7 +154,7 @@ Continue to the [Quickstart](quickstart.md).
 <!-- verified-by: scripts/pack-cli.test.mjs -->
 ```text title="pnpm pack:cli --out /tmp/packs (your paths differ)"
 
-> @future-agi/omega-workspace@1.16.0 pack:cli /home/me/omega
+> @future-agi/omega-workspace@1.17.0 pack:cli /home/me/omega
 > node scripts/pack-cli.mjs --out /tmp/packs
 
 pack-cli: step 1/4 (.) pnpm install --frozen-lockfile
@@ -162,8 +162,8 @@ pack-cli: step 2/4 (.) pnpm -r --sort build
 pack-cli: step 3/4 (.) node packages/cli/scripts/bundle.mjs
 pack-cli: step 4/4 (packages/cli/dist-bundle) npm pack --silent --pack-destination /tmp/packs
 pack-cli: the steps' output is in /tmp/packs/pack-cli.log
-CLI tarball: /tmp/packs/omega-cli-1.16.0.tgz
-npm install -g /tmp/packs/omega-cli-1.16.0.tgz
+CLI tarball: /tmp/packs/omega-cli-1.17.0.tgz
+npm install -g /tmp/packs/omega-cli-1.17.0.tgz
 ```
 
 ### One-command install
@@ -224,6 +224,7 @@ State writes, paid-cloud triggers and automatic contacts; the [environment varia
 | `~/.omega/kept/` | `omega chat` and `omega web`, when an answer names a file in Omega's temporary folder or a command throws work away | Copies of those files, by day, readable only by you, and `chats.jsonl`, which says in which chat. Omega never deletes them |
 | `~/.omega/account.json` | `omega account login` | The session of your account on a managed Omega server, readable only by you |
 | `~/.omega/auth.json` | `omega subscribe` | Future AGI Gateway session token and account metadata, readable only by you. Treat it as a secret |
+| `~/claude-profiles/<label>/`; with `OMEGA_HOME` set, `$OMEGA_HOME/claude-profiles/<label>/` | `omega login claude-code --add` | The folder that Claude Code uses as its own (`CLAUDE_CONFIG_DIR`) for the subscription you add: its settings and what else it keeps there, which can include its sign-in. Omega makes the folder readable only by you, reads no sign-in from it and does not delete it. Treat it as a secret. `--config-dir <dir>` uses a folder you name inside your home folder or `OMEGA_HOME`, and makes it if it is missing |
 | `~/.omega/config.json` | `omega mcp`, `omega setup`, `omega theme`, `omega features`, chat's `/mcp` and connector setup, you | User configuration, including user-scope MCP servers, the active TUI theme, the local-server backend/model `omega setup` saves, and the release server `omega update` reads |
 | `~/.omega/AGENTS.md` | you; `omega migrate apply` and chat's `/migrate`, when they copy your personal instructions from another AI CLI | Your own instructions, which every chat reads. Undoing the migration takes out only what it added |
 | `~/.omega/deploy-targets.json` | `omega deploy target add`, `remove` and `use` | The saved deploy targets: each one's control-plane URL, token file path and region, and which is the default. Readable only by you. `deploy-targets.json.lock` is there while a change runs |
@@ -272,7 +273,7 @@ State writes, paid-cloud triggers and automatic contacts; the [environment varia
 | `~/.omega/drive-noted` | any `omega` command, when the drive of this home does not keep users apart | An empty file: Omega has said that once. `omega doctor` always says it |
 | `~/.omega/kept-levels.json` | full-screen `omega chat`, when you choose a permission mode with ⇧⇥ or `/mode` in a trusted folder | The mode of your last chat in each folder, under a hash of the folder's path and a seal that only this computer can make |
 | `~/.omega/first-start.json`, `~/.omega/memory-keys` | any `omega` command, on its first run in this home; the first save of a project's memory | When this release first ran in an existing home, and a hash of each project memory key Omega made for you (never the key), so a chat can tell your own memory from [one that came with a project](../chat/sandbox-and-safety-trust.md) |
-| `~/.omega/memory-facts` | `omega memory put` or `import` in a project whose memory Omega cannot tell is yours | Two keyed hashes for each fact that you saved there yourself with a version after 1.16.0 (never its words), at most 10,000, so that your chats use these facts and nothing else from that memory. Erasing a fact takes it out. If you delete the file, chats stop using these facts. `memory-facts.lock` is there while a change runs |
+| `~/.omega/memory-facts` | `omega memory put` or `import` in a project whose memory Omega cannot tell is yours | Two keyed hashes for each fact that you saved there yourself with a version after 1.15.3 (never its words), at most 10,000, so that your chats use these facts and nothing else from that memory. Erasing a fact takes it out. If you delete the file, chats stop using these facts. `memory-facts.lock` is there while a change runs |
 | `~/.omega/earlier-chats.json` | `omega chat`, once, when this home or this project has something from an earlier version of Omega | When Omega looked at the chats from before, and whether something in this home speaks of a model or a server of your own, so that memory gives [words of such a chat](../chat/sessions-and-context-details.md#words-said-on-a-model-of-your-own-computer) to no other provider by itself. No words, names or addresses. Readable only by you |
 | `~/.omega/profiles.json`, `~/.omega/profiles.key`, `~/.omega/profiles/<name>/` | chat's `/profiles` | Named profiles, and the key that signs their exports. These stay in the base home under `OMEGA_PROFILE`. `profiles/<name>/` holds that profile's own copy of the `~/.omega` files above. A registry that does not parse is moved to `profiles.json.corrupt-<time>` |
 | `~/.omega/gateway.json`, `~/.omega/gateway-pairing.json`, `~/.omega/gateway-identity.json`, `~/.omega/gateway-salt` | `omega gateway connect`, `approve` and `disconnect` | For the managed gateway server, not stored under a profile: bot tokens and webhook secrets in plain text, readable only by you (treat it as a secret), pairing requests, linked identities, and the salt pairing codes are hashed with |
@@ -313,7 +314,7 @@ Chat, shared-store recall and code-worker forge embeddings have different consen
 
 <details><summary>Source</summary>
 
-The chat fallback to Vertex AI and its notice: `packages/cli/src/chat/backend-resolution.ts:501-515`, `packages/cli/src/chat/backend-resolution.ts:186-193`; its model, project and location: `packages/cli/src/chat/vertex-backend.ts:37`, `packages/cli/src/chat/vertex-backend.ts:107`, `packages/cli/src/chat/vertex-backend.ts:116`. The CLI installs its embedder at start (`packages/cli/src/cli-main.ts:935`), behind `OMEGA_SEMANTIC_RECALL=1` (`packages/cli/src/model-resolver.ts:173-190`); the order of the providers: `packages/cli/src/memory-embedder-selection.ts:64-70`; the Vertex AI embedder's model and region, and its notice: `packages/cli/src/model-resolver.ts:118-121`, `packages/cli/src/model-resolver.ts:202-212`; the other providers' notices: `packages/cli/src/memory-embedder-selection.ts:218-395`. The library has no default embedder unless one is installed (`packages/memory/src/memory-embedding-default.ts:106-114`).
+The chat fallback to Vertex AI and its notice: `packages/cli/src/chat/backend-resolution.ts:713-739`, `packages/cli/src/chat/backend-resolution.ts:243-252`; its model, project and location: `packages/cli/src/chat/vertex-backend.ts:37`, `packages/cli/src/chat/vertex-backend.ts:107`, `packages/cli/src/chat/vertex-backend.ts:116`. The CLI installs its embedder at start (`packages/cli/src/cli-main.ts:1020`), behind `OMEGA_SEMANTIC_RECALL=1` (`packages/cli/src/model-resolver.ts:173-190`); the order of the providers: `packages/cli/src/memory-embedder-selection.ts:64-70`; the Vertex AI embedder's model and region, and its notice: `packages/cli/src/model-resolver.ts:118-121`, `packages/cli/src/model-resolver.ts:202-212`; the other providers' notices: `packages/cli/src/memory-embedder-selection.ts:218-395`. The library has no default embedder unless one is installed (`packages/memory/src/memory-embedding-default.ts:106-114`).
 
 </details>
 

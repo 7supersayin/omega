@@ -176,6 +176,15 @@ function changesetsOfChange(root, baseCommit, headCommit, knownPackages, recorde
  * and the date it was decided. Only a well-formed entry is honoured; any other entry is a problem, so
  * the record cannot waive a patch, a dropped package or a lost `Upgrade:` paragraph.
  */
+function stayOnMinorLine(policy, lastVersion) {
+  const decision = policy?.ownerDecisions?.stayOnMinorLine;
+  return Boolean(decision && typeof decision.line === "string" && typeof lastVersion === "string" && decision.line === lastVersion.split(".").slice(0, 2).join("."));
+}
+
+function lowerMinorBump(bump, active) {
+  return active && bump === "minor" ? "patch" : bump;
+}
+
 function ownerLoweredBumps(policy, problems) {
   const entries = policy?.ownerDecisions?.loweredBumps;
   if (entries === undefined) return [];
@@ -237,6 +246,9 @@ export function checkApiChanges({ root = REPO_ROOT, base, head = "HEAD" }) {
   const known = releasablePackagesAcross(stability, baseStability);
   const problems = [];
   const releases = { base: policyAt(root, baseCommit)?.releases ?? [], head: policyAt(root, headCommit)?.releases ?? [] };
+  const headPolicy = policyAt(root, headCommit);
+  const lastVersion = releases.head.length ? releases.head[releases.head.length - 1]?.version : undefined;
+  const stay = stayOnMinorLine(headPolicy, lastVersion);
   problems.push(...releaseRecordProblems(releases.base, releases.head).map((problem) => `${VERSION_POLICY_FILE}: ${problem}`));
   let recorded = null;
   let releasePlans = [];
@@ -278,6 +290,7 @@ export function checkApiChanges({ root = REPO_ROOT, base, head = "HEAD" }) {
   const compatible = changesets.flatMap((changeset) => changeset.compatible.map((record) => ({ ...record, file: changeset.file })));
   const { findings, needed, unusedAnnotations } = assessApiChanges({ entries, before: baseReports, after: headReports, compatible });
   for (const change of tierChanges) needed.set(change.package, maxBump([needed.get(change.package) ?? "none", change.bump]));
+  if (stay) for (const [packageName, bump] of needed) needed.set(packageName, lowerMinorBump(bump, true));
   summary.findings = [...tierChanges, ...findings];
   for (const waiver of unusedAnnotations) {
     problems.push(`${waiver.file}: api-compatible ${waiver.package}${waiver.entry === "." ? "" : waiver.entry.slice(1)}#${waiver.item} matches no changed or newly required stable or evolving item in this change (a removal is never compatible); remove it`);

@@ -27,6 +27,9 @@ import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 const REQUESTED_AT = new Date(Date.now() - 60_000).toISOString();
 const CALLER_REQUESTED_AT = new Date(Date.now() - 120_000).toISOString();
 
+/** A host that holds network "none", so no test here starts `unshare` or asks Docker; sandbox-network-none-notice.test.ts has the other hosts. */
+const NETWORK_HOLDS: NonNullable<ChatPermissionsStatusInput["networkHost"]> = { platform: "darwin", hasExecutable: () => true };
+
 function capture(): { readonly stdout: { write(value: string): boolean }; readonly text: () => string } {
   const buffer: string[] = [];
   return {
@@ -74,7 +77,8 @@ function configSafetySurface<Ctx = void>(
     forbiddenPaths: [".env", ".ssh"],
     tools: [],
     mcpToolNames: new Set(),
-    operator: operatorSnapshot(state)
+    operator: operatorSnapshot(state),
+    networkHost: NETWORK_HOLDS
   });
   const registry = new ChatSlashRegistry<Ctx>().registerAll(createConfigSafetySlashCommands<Ctx>({
     io: { stdout: out.stdout },
@@ -425,7 +429,7 @@ describe("config and permissions chat surface", () => {
     } finally {
       await rm(workspace, { recursive: true, force: true });
     }
-  });
+  }, 30_000); // the file's first look at how the shell is confined, which starts a real sandbox: a busy CI runner has taken over 5 s for it
 
   it("states what shell execution actually honours instead of implying the file-tool roots cover it", async () => {
     const workspace = await mkdtemp(path.join(tmpdir(), "omega-chat-sandbox-enforcement-"));

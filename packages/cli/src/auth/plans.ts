@@ -4,7 +4,7 @@
  * Every rate here matches the single canonical Pricing V2 matrix:
  *   - Plans: Developer ($0) · Team ($29/mo, $312/yr) · Business ($150/mo, $1,620/yr) · Enterprise (from $30K/yr)
  *   - 0% model markup (BYOK & Future AGI Gateway pass-through)
- *   - Active vCPU-only sandbox billing: $0.048/vCPU-h, $0.00 paused/idle (no separate RAM surcharge)
+ *   - Active vCPU-only sandbox billing: $0.03/vCPU-h, $0.00 paused/idle (no separate RAM surcharge)
  */
 
 export type FutureAgiPlanId = "developer" | "team" | "business" | "enterprise";
@@ -30,8 +30,8 @@ export const CANONICAL_COMPUTE_PRICING = {
   byokMarkupLabel: "0% model markup",
   computeBasis: "active-vcpu-only",
   computeBillingLabel: "Active vCPU-only billing",
-  vcpuPerHourUsd: 0.048,
-  vcpuPerHourLabel: "$0.048/vCPU-h",
+  vcpuPerHourUsd: 0.03,
+  vcpuPerHourLabel: "$0.03/vCPU-h",
   pausedIdleUsd: 0,
   pausedIdleLabel: "$0.00 paused/idle"
 } as const;
@@ -42,7 +42,7 @@ export const FUTURE_AGI_PLANS: readonly FutureAgiPlanSpec[] = [
     name: "Developer",
     priceLabel: "$0",
     modelMarkupLabel: "0% model markup",
-    computeLabel: "$0.048/vCPU-h active vCPU-only",
+    computeLabel: "$0.03/vCPU-h active vCPU-only",
     idleLabel: "$0.00 paused/idle",
     includedSummary: "Open-source CLI · signup credits · local & Gateway agents"
   },
@@ -51,7 +51,7 @@ export const FUTURE_AGI_PLANS: readonly FutureAgiPlanSpec[] = [
     name: "Team",
     priceLabel: "$29/mo ($312/yr)",
     modelMarkupLabel: "0% model markup",
-    computeLabel: "$0.048/vCPU-h active vCPU-only",
+    computeLabel: "$0.03/vCPU-h active vCPU-only",
     idleLabel: "$0.00 paused/idle",
     includedSummary: "Shared workspaces · RBAC · 250 elastic burst · team memory",
     highlight: true
@@ -61,7 +61,7 @@ export const FUTURE_AGI_PLANS: readonly FutureAgiPlanSpec[] = [
     name: "Business",
     priceLabel: "$150/mo ($1,620/yr)",
     modelMarkupLabel: "0% model markup",
-    computeLabel: "$0.048/vCPU-h active vCPU-only",
+    computeLabel: "$0.03/vCPU-h active vCPU-only",
     idleLabel: "$0.00 paused/idle",
     includedSummary: "2,500 elastic burst · higher quotas · Security Pack add-on"
   },
@@ -70,7 +70,7 @@ export const FUTURE_AGI_PLANS: readonly FutureAgiPlanSpec[] = [
     name: "Enterprise",
     priceLabel: "from $30K/yr",
     modelMarkupLabel: "0% model markup",
-    computeLabel: "$0.048/vCPU-h active vCPU-only",
+    computeLabel: "$0.03/vCPU-h active vCPU-only",
     idleLabel: "$0.00 paused/idle",
     includedSummary: "Custom contracts · SAML/SCIM · SOC2 audit · dedicated SLA · VPC/BYOC"
   }

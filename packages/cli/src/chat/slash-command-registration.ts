@@ -47,13 +47,13 @@ import {
   type StatusSlashCommandInput
 } from "./status-surface.js";
 import { createStateSlashCommand, type ChatStateSlashCommandInput } from "./state-directory.js";
-import {
-  createSetupSlashCommand,
-  type ChatSetupSlashCommandInput
+import type {
+  ChatSetupSlashCommandInput
 } from "./setup-surface.js";
 import type { WorkflowGuideSlashCommandInput } from "./workflow-guide-surface.js";
 import {
   bugCommandLater,
+  setupCommandLater,
   buildAgentCommandLater,
   changelogCommandLater,
   channelsCommandLater,
@@ -83,6 +83,7 @@ export interface ChatModelSlashCommands<Ctx> {
 
 export interface ChatAuthSlashCommands<Ctx> {
   readonly login: ChatSlashCommand<Ctx>;
+  readonly accounts?: ChatSlashCommand<Ctx>;
   readonly logout: ChatSlashCommand<Ctx>;
 }
 
@@ -246,6 +247,7 @@ export function createBuiltinSlashCommands<Ctx>(
     channelsCommandLater<Ctx>(input.channels),
     notificationsCommandLater<Ctx>(input.notifications),
     input.auth.login,
+    ...(input.auth.accounts !== undefined ? [input.auth.accounts] : []),
     bugCommandLater<Ctx>(input.bug),
     ...(input.pr !== undefined ? [prCommandLater<Ctx>(input.pr)] : []),
     prCommentsCommandLater<Ctx>(input.prComments),
@@ -273,7 +275,7 @@ export function createBuiltinSlashCommands<Ctx>(
     input.health.debug,
     input.capability.skills,
     ...input.configSafety,
-    createSetupSlashCommand<Ctx>(input.setup),
+    setupCommandLater<Ctx>(input.setup),
     ...readinessCommandsLater<Ctx>(readinessInput),
     workflowsCommandLater<Ctx>(input.workflowGuide),
     workflowGuideCommandLater<Ctx>(input.workflowGuide),

@@ -177,8 +177,8 @@ function healthRegistry(json = false, env: NodeJS.ProcessEnv = {}, more: Partial
 
 function parseJson(out: { readonly text: () => string }): unknown {
   const line = out.text().split("\n").find((item) => item.trim().startsWith("{"));
-  expect(line).toBeDefined();
-  return JSON.parse(line!);
+  if (line === undefined) throw new Error("expected JSON output");
+  return JSON.parse(line);
 }
 
 describe("health chat surface", () => {
@@ -221,13 +221,33 @@ describe("health chat surface", () => {
 
     const tokens = healthRegistry(true);
     expect(await tokens.registry.dispatch("/tokens", undefined)).toBe(true);
-    expect(parseJson(tokens.out)).toEqual({
+    expect(parseJson(tokens.out)).toEqual(expect.objectContaining({
       usage: expect.objectContaining({
         turns: 3,
         inputTokens: 120,
         outputTokens: 40
       })
+    }));
+  });
+
+  it("supports /limits and refreshes account windows only on demand", async () => {
+    const calls: boolean[] = [];
+    const { out, registry } = healthRegistry(false, {}, {
+      getAccountUsage: async (refresh) => {
+        calls.push(refresh);
+        return {
+          account: { provider: "openai", plan: "pro", source: "wham", windows: [{ name: "Session (5h)", usedPercent: 42, resetAt: new Date(Date.now() + 3_600_000).toISOString() }] },
+          rateLimits: { buckets: [{ name: "requests", remaining: 7, limit: 10, unit: "requests" }] },
+          fetchedAt: new Date().toISOString()
+        };
+      }
     });
+    expect(await registry.dispatch("/limits --json", undefined)).toBe(true);
+    expect(calls).toEqual([false]);
+    expect(parseJson(out)).toEqual(expect.objectContaining({ usage: expect.objectContaining({ account: expect.objectContaining({ provider: "openai" }), rateLimits: expect.anything() }) }));
+    expect(await registry.dispatch("/usage --refresh", undefined)).toBe(true);
+    expect(calls).toEqual([false, true]);
+    expect(out.text()).toContain("account/plan limits");
   });
 
   it("prints /debug and /framework receipts", async () => {

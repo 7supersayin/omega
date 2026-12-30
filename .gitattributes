@@ -8,3 +8,6 @@ packages/*/bin/*.mjs text eol=lf
 
 # scripts/release/third-party-notices.mjs checks the digest of these texts, so a Windows checkout must not change their line ends.
 scripts/release/licenses/*.txt text eol=lf
+
+# Unified diff patches under patches/ legitimately contain leading-space context lines.
+patches/*.patch -whitespace

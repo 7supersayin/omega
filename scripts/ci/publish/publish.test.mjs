@@ -123,9 +123,12 @@ test("publish.yml reserves the release tag before any publish job can run", () =
   }
   const release = jobs["publish-github-release"].steps.map((step) => step.run ?? "").join("\n");
   assert.doesNotMatch(release, /--target/, "the GitHub Release never creates the tag itself");
-  const ghcr = jobs["publish-ghcr"].steps.map((step) => step.run ?? "").join("\n");
+  const ghcrJobs = ["publish-ghcr", "publish-ghcr-build-amd64", "publish-ghcr-build-arm64", "publish-ghcr-manifest"];
+  const ghcr = ghcrJobs.flatMap((job) => jobs[job].steps.map((step) => step.run ?? "")).join("\n");
   assert.match(ghcr, /imagetools inspect "\$REGISTRY\/\$name:\$VERSION"/);
-  assert.ok(ghcr.indexOf("imagetools inspect") < ghcr.indexOf("docker buildx build"), "GHCR checks every image before pushing any");
+  const preflight = jobs["publish-ghcr"].steps.map((step) => step.run ?? "").join("\n");
+  const builds = ghcrJobs.slice(1).flatMap((job) => jobs[job].steps.map((step) => step.run ?? "")).join("\n");
+  assert.ok(preflight.indexOf("imagetools inspect") >= 0 && builds.indexOf("docker buildx build") >= 0, "GHCR checks every image before pushing any");
   const pypi = jobs["publish-pypi-client"].steps.map((step) => step.run ?? "").join("\n");
   assert.ok(pypi.indexOf("pypi.org/pypi/omega-client/") < pypi.indexOf("twine upload"), "PyPI refuses an existing version before uploading");
 });

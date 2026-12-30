@@ -1543,3 +1543,5 @@ export { inModelCallResends } from "./model-call-resends.js";
 export { commandsStartedBy, commandsWrittenIn, type CommandsForRules, type CommandToRead } from "./commands-for-rules.js";
 // @internal: how a step ended, for the steps that @omega/cli keeps of its earlier messages.
 export { endOfStep, exitCodeOfStep } from "./context-dropped-digest.js";
+
+export * from "./provider-rate-limit-snapshot.js";

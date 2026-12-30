@@ -2,13 +2,13 @@
  * Agents of a team that write.
  *
  * A part of `delegate_to_society` that names `files` writes them (in the long form: the role `implement`, `fix` or `package`
- * and the paths in `scope`), and one such part makes the team a writing one. All its agents work at the same time in ONE copy of the open folder (`society/member-copies.ts` makes it), and what they made comes into
- * the person's folder in one go at the end. One copy, and not one for each: a copy of a project with 3,000 files takes most
- * of a second, so two hundred of them would be minutes before the last agent begins.
+ * and the paths in `scope`), and one such part makes the team a writing one. In a git repository each agent that writes works in a worktree of its own (`society/society-worktrees.ts`), and what they made is joined in a copy of the open folder.
+ * Elsewhere all of them work in that ONE copy (`society/member-copies.ts` makes it): a copy of a project with 3,000 files takes
+ * most of a second, so one for each of two hundred would be minutes. What they made comes into the person's folder in one go.
  *
  * - Each writing agent may change only the files or folders assigned to its part, so nothing is lost and nothing has to be merged. Parts that name the same file are sent back before anything starts. The file tools refuse any file belonging to another part or not assigned to this part.
- * - The agents have no tool that runs a command: a command could write anywhere, and would run what nobody has seen yet. The
- *   chat runs the tests when all parts are together.
+ * - In one copy the agents have no tool that runs a command: it could write anywhere in it. In a worktree of its own an agent runs
+ *   commands, asked about as those of the chat are. The chat runs the tests when all parts are together.
  * - The person is asked as before, once instead of file by file. Where edits ask when the agents are done, one card with every
  *   file stands before the person's folder; where they do not ask, there is none. What a rule forbids or asks about is decided
  *   for each file while it is written, as in the chat, by the name it has in the person's folder (in-the-copy.ts).
@@ -25,6 +25,10 @@ import {
   type JsonObject,
   type JsonValue,
   type LocalSandbox,
+  type SocietyAddedMember,
+  type SocietyAddMembersOptions,
+  type SocietyAddMembersResult,
+  type SocietyTreeControl,
   type ToolApprovalRequest,
   type ToolDefinition,
 } from "@omega/core";
@@ -36,6 +40,13 @@ import {
   societyMemberCopiesNotApplied,
   startSocietyMemberCopies,
 } from "../society/member-copies.js";
+import type { SocietyBoard, SocietyBoardMessage } from "../society/society-board.js";
+import type {
+  SocietyWorktreeLane,
+  SocietyWorktreeNews,
+  SocietyWorktreePart,
+  SocietyWorktrees,
+} from "../society/society-worktrees.js";
 import type {
   FixedSocietyMemberRunner,
   FixedSocietyMemberRunnerInput,
@@ -68,10 +79,12 @@ import {
   noteTaken,
   startOfKept,
 } from "./files-for-later.js";
+import { goesOnFrom } from "./goes-on.js";
 import { placeOnDisk } from "./looking-commands.js";
 import { ensureOmegaDirGitignore } from "./omega-dir-gitignore.js";
 import { isReadBeforeYes } from "./read-before-yes.js";
 import { protectedFileRefusal } from "./refused-anyway.js";
+import type { SwarmWorktreeChoice } from "./swarm-worktree-policy.js";
 import { type TeamFolder, TeamPlaces, whatTheyDo } from "./team-folder.js";
 import { stringifyTerminalSafeJson } from "./terminal-text-sanitizer.js";
 import { isInVain, NOT_WRITTEN } from "./tui/team-words.js";
@@ -101,6 +114,8 @@ export interface TeamWriting {
   readonly keepForUndo?: (files: readonly string[]) => () => void;
   /** Per-chat active writing-file claims and settlement mutex for beside writing swarms. */
   readonly claims?: ActiveWritingClaims;
+  /** Whether each agent that writes works in a git worktree of its own, asked once for each team. `auto` unless given. */
+  readonly worktrees?: () => SwarmWorktreeChoice;
 }
 
 /** What the model is told about parts that write. It stands in the description of `delegate_to_society`. */
@@ -224,6 +239,7 @@ const CHANGES: ReadonlySet<string> = new Set([
   "file_delete",
   "file_move",
 ]);
+const COMMANDS: ReadonlySet<string> = new Set(["shell", "terminal_exec"]);
 /** The most the open folder may hold for a copy of it. */
 const FOLDER_LIMITS = { maxFiles: 100_000, maxBytes: 1024 ** 3 } as const;
 /** As many paths stand in the answer to the model, and on the card. */
@@ -430,7 +446,12 @@ class Owners {
 }
 
 /** Why the parts cannot work side by side, in words for the model that cut them; undefined when they can. */
-export function whyPartsCollide(parts: readonly Part[], folder: string): string | undefined {
+export function whyPartsCollide(
+  parts: readonly Part[],
+  folder: string,
+  /** Each of them has a worktree of its own: what they do to one file is joined afterwards. */
+  mayShare = false,
+): string | undefined {
   const writers = parts.filter(isWriter);
   const without = writers.filter((part) => part.files.length === 0).map((part) => part.id);
   const problems: string[] = [];
@@ -446,7 +467,7 @@ export function whyPartsCollide(parts: readonly Part[], folder: string): string 
       return other === undefined ? [] : [`${file} (${other.id} and ${part.id})`];
     }),
   );
-  if (shared.length > 0) {
+  if (shared.length > 0 && !mayShare) {
     problems.push(
       `${shared.length === 1 ? "One path belongs" : `${shared.length} paths belong`} to two parts: ${firstOf(shared)}. Give each file to one part; what connects them is your own work afterwards.`,
     );
@@ -456,6 +477,18 @@ export function whyPartsCollide(parts: readonly Part[], folder: string): string 
 
 /** A team that writes, from the copy to the files in the person's folder. */
 export interface WritingTeam {
+  /** Whether each agent that writes has a worktree of its own. */
+  readonly isApart: () => boolean;
+  /** Lets more agents join while the team works, those that write with a worktree of their own. */
+  readonly join: (
+    children: readonly JsonObject[],
+    control: SocietyTreeControl,
+    options?: SocietyAddMembersOptions,
+  ) => Promise<SocietyAddMembersResult>;
+  /** The worktrees of the agents, where each has its own; the parts that join later are added here. */
+  readonly swarm: SocietyWorktrees;
+  /** How the agents tell each other what their parts need. Absent where none of them can have a worktree. */
+  readonly board?: SocietyBoard;
   /** The call as the team gets it. */
   readonly input: JsonObject;
   /** For the runner of the agents. */
@@ -491,6 +524,13 @@ export async function startWritingTeam(
   writing: TeamWriting | undefined,
   /** The call as the model wrote it: by it the question before the start named the folder. */
   asWritten: JsonObject = asked,
+  screen: {
+    readonly atOnce?: number;
+    readonly onWorktree?: (news: SocietyWorktreeNews) => void;
+    readonly onMessage?: (message: SocietyBoardMessage) => void;
+    /** The messages of a swarm that has other agents besides these. */
+    readonly board?: SocietyBoard;
+  } = {},
 ): Promise<WritingTeam | NotStarted | undefined> {
   if (!asksForWriters(asked, writing?.copyTools.workspaceRoot ?? process.cwd())) return undefined;
   if (writing === undefined) {
@@ -498,6 +538,8 @@ export async function startWritingTeam(
       "Agents that write cannot be started from here. Write the files yourself, or start parts that only read (without `files`).",
     );
   }
+  const worktrees = writing.worktrees?.();
+  if (worktrees?.ok === false) return notStarted(worktrees.why);
   const frozen = writingScopeBeside();
   const edits = editModeBeside(writing.edits());
   if (edits === "refused") {
@@ -520,25 +562,37 @@ export async function startWritingTeam(
   const folder = frozen?.folder ?? place?.folder ?? open;
   const copyTools = { ...writing.copyTools, workspaceRoot: folder };
   const given = place === undefined ? asked : namedFromItsTop(asked, place);
-  const parts = partsOf(given, folder);
-  const collision = whyPartsCollide(parts, folder);
+  const parts = [...partsOf(given, folder)];
+  // They load with the first team that writes: a chat starts without them.
+  const [{ startSocietyWorktrees, whyNoSocietyWorktrees }, { createSocietyBoard }] =
+    await Promise.all([
+      import("../society/society-worktrees.js"),
+      import("../society/society-board.js"),
+    ]);
+  const canBeApart =
+    worktrees?.policy !== "shared" &&
+    worktrees?.policy !== "none" &&
+    (await whyNoSocietyWorktrees(folder)) === undefined;
+  const collision = whyPartsCollide(parts, folder, canBeApart);
   if (collision !== undefined) return notStarted(collision);
   let releaseClaim = (): void => {};
-  if (frozen !== undefined && writing.claims !== undefined) {
+  /** Keeps the files of these parts from the chat and from other teams, in place of what was claimed before; or says who has one. */
+  const claim = (all: readonly Part[]): string | undefined => {
+    if (frozen === undefined || writing.claims === undefined) return undefined;
     const claimed = writing.claims.acquire({
       id: frozen.id,
       ...(frozen.chatId !== undefined ? { chatId: frozen.chatId } : {}),
       folder,
-      files: parts.filter(isWriter).flatMap((part) => part.files),
-      job: text(ownField(asked, "task")) || parts.map((p) => p.goal).join("; "),
+      files: all.filter(isWriter).flatMap((part) => part.files),
+      job: text(ownField(asked, "task")) || all.map((p) => p.goal).join("; "),
     });
-    if (!claimed.ok) {
-      return notStarted(
-        `Another running agent team (${claimed.ownerId}) is already writing ${firstOf(claimed.conflicts)}. Wait for it to finish, or assign different files.`,
-      );
-    }
+    if (!claimed.ok)
+      return `Another running agent team (${claimed.ownerId}) is already writing ${firstOf(claimed.conflicts)}. Wait for it to finish, or assign different files.`;
     releaseClaim = claimed.release;
-  }
+    return undefined;
+  };
+  const claimedByOther = claim(parts);
+  if (claimedByOther !== undefined) return notStarted(claimedByOther);
   let copies: SocietyMemberCopiesRun;
   const made = {
     isNewFolder: !existsSync(folder),
@@ -579,7 +633,43 @@ export async function startWritingTeam(
     folder,
     ...(place === undefined ? {} : { name: place.name }),
   };
-  const work = inTheCopy(copy);
+  // In a git repository every agent that writes gets a worktree of its own. What they made is joined in the copy, and comes from
+  // there into the folder as before: with one question, and never over a file that the person has changed.
+  const swarm = await startSocietyWorktrees({
+    workspaceRoot: folder,
+    parts: childrenOf(given).map((child, at) => laneOfPart(child, parts[at]!)),
+    ...(worktrees === undefined ? {} : { policy: worktrees.policy }),
+    ...(copyTools.keepsCommandsOutOf === undefined
+      ? {}
+      : { keepsCommandsOutOf: copyTools.keepsCommandsOutOf }),
+    ...(screen.atOnce === undefined ? {} : { atOnce: screen.atOnce }),
+    ...(screen.onWorktree === undefined ? {} : { onChange: screen.onWorktree }),
+  });
+  const isApart = (): boolean => swarm.decision().kind === "per-agent";
+  // No worktree could be made after all: in one copy a file has one agent.
+  const clash = isApart() ? undefined : whyPartsCollide(parts, folder);
+  if (clash !== undefined) {
+    await rm(copies.runDirectory, { recursive: true, force: true });
+    isOver();
+    releaseClaim();
+    return notStarted(clash);
+  }
+  const everyChild = [...childrenOf(given)];
+  // Also for one agent that writes: with the next one that joins each of them has a worktree, and they have to agree.
+  const board =
+    screen.board ??
+    (canBeApart
+      ? createSocietyBoard({
+          parts: parts.map(({ id }) => id),
+          ...(screen.onMessage === undefined ? {} : { onMessage: screen.onMessage }),
+        })
+      : undefined);
+  /** The copy that a part works in: its own worktree while it has one. */
+  const copyOf = (part: Part): CopyOfFolder => ({
+    ...copy,
+    root: swarm.laneOf(part.id)?.root ?? copy.root,
+  });
+  const works: ReturnType<typeof inTheCopy>[] = [];
   const byId = new Map(parts.map((part) => [part.id, part]));
   const owners = new Owners(parts.filter(isWriter), copies.stagingRoot);
   const again = new Set<string>();
@@ -603,13 +693,17 @@ export async function startWritingTeam(
   const toolsOf = (part: Part): readonly ToolDefinition[] =>
     copyTools.tools
       .filter(
-        ({ name }) => ONLY_READS.has(name) || (MAY_WRITE.test(part.role) && CHANGES.has(name)),
+        ({ name }) =>
+          ONLY_READS.has(name) ||
+          (MAY_WRITE.test(part.role) && CHANGES.has(name)) ||
+          // In a worktree of its own a command is in nobody's way, and a kernel keeps it there.
+          (COMMANDS.has(name) && swarm.laneOf(part.id)?.runsCommands === true),
       )
       .map(
         (tool): ToolDefinition => ({
           ...tool,
           execute: async (args, context) => {
-            const own = inItsOwnFiles(tool.name, args, part, owners, copy);
+            const own = inItsOwnFiles(tool.name, args, part, owners, copyOf(part));
             const tooLong =
               tool.name === "file_write" && asTheChat(writing.edits) === "asked"
                 ? textTooLongToShow(
@@ -633,11 +727,14 @@ export async function startWritingTeam(
     runner: FixedSocietyMemberRunner,
     input: FixedSocietyMemberRunnerInput,
   ): Promise<string> => {
-    const context = { ...input.context, workDirectory: copies.stagingRoot };
+    const { root } = copyOf(part);
+    const context = { ...input.context, workDirectory: root };
+    const work = inTheCopy(copyOf(part));
+    works.push(work);
     const run = async (objective: string): Promise<string> =>
       work.run(async () => runner({ ...input, objective, context }));
     if (!isWriter(part)) return run(workOf(part));
-    const files = async (): Promise<readonly string[]> => missingIn(copies.stagingRoot, part.files);
+    const files = async (): Promise<readonly string[]> => missingIn(root, part.files);
     const notThereBefore = new Set(await files());
     const missing = async (): Promise<readonly string[]> =>
       (await files()).filter((file) => notThereBefore.has(file));
@@ -673,18 +770,93 @@ export async function startWritingTeam(
     return answer;
   };
 
+  const isDone = (id: string): boolean => ended.has(id) && ended.get(id) === undefined;
+  /** One group joins after the other: each is checked against all that came before it. */
+  let lastJoin: Promise<unknown> = Promise.resolve();
+  const join: WritingTeam["join"] = async (children, control, options) => {
+    const known = everyChild.length;
+    const asked = withPlainParts(
+      withNamedFiles({ children: [...everyChild, ...children] as JsonValue[] }),
+    );
+    const whole = childrenOf(place === undefined ? asked : namedFromItsTop(asked, place)).slice(
+      known,
+    );
+    const more = partsOf({ children: whole }, folder);
+    const why =
+      whyPartsCollide(more, folder, true) ??
+      // In one copy a file has one agent at a time: whoever comes after one that is done goes on in it.
+      (canBeApart
+        ? undefined
+        : whyPartsCollide([...parts.filter(({ id }) => !isDone(id)), ...more], folder)) ??
+      (await closedFiles(more, copies, copyTools)) ??
+      claim([...parts, ...more]);
+    if (why !== undefined) return { ok: false, reason: why };
+    const added = control.addMembers(
+      whole.map((child, at) => {
+        const part = more[at]!;
+        const proof = text(
+          ownField(withItsFileAsProof(child, folder) as JsonObject, "successCriterion"),
+        );
+        return {
+          id: part.id,
+          goal: part.goal,
+          role: part.role as SocietyAddedMember["role"],
+          scope: part.files.length > 0 ? part.files : [part.id],
+          successCriterion: proof,
+          dependsOn: list(ownField(child, "dependsOn")).map(text),
+        };
+      }),
+      options,
+    );
+    if (!added.ok) {
+      claim(parts);
+      return added;
+    }
+    // In the same moment: none of them has begun yet.
+    everyChild.push(...whole);
+    parts.push(...more);
+    for (const part of more) {
+      byId.set(part.id, part);
+      if (isWriter(part)) writers.push(part);
+      for (const file of isWriter(part) ? part.files : []) owners.take(file, part);
+    }
+    swarm.addParts(
+      whole.map((child, at) => laneOfPart(child, more[at]!)),
+      options?.atOnce,
+    );
+    board?.addParts(
+      more.map(({ id }) => id),
+      true,
+    );
+    return added;
+  };
+
   return {
+    isApart,
+    join: async (children, control, options) => {
+      const joined = lastJoin.then(async () => join(children, control, options));
+      lastJoin = joined.catch(() => undefined);
+      return joined;
+    },
     input: {
       ...given,
       children: childrenOf(given).map((child) => withItsFileAsProof(child, folder)) as JsonValue[],
     },
+    swarm,
+    ...(board === undefined ? {} : { board }),
     copyTools: {
       ...copyTools,
+      worktreeOf: swarm.laneOf,
+      ...(board === undefined ? {} : { board }),
       forPart: ({ id }) => {
         const part = byId.get(id);
         if (part === undefined) return undefined;
         return MAY_WRITE.test(part.role)
-          ? { tools: toolsOf(part), role: WRITER, note: noteForWriter(part) }
+          ? {
+              tools: toolsOf(part),
+              role: WRITER,
+              note: noteForWriter(part, swarm.laneOf(id)),
+            }
           : { tools: toolsOf(part), role: READER_BESIDE_WRITERS, note: PATHS_FROM_THE_TOP };
       },
     },
@@ -695,7 +867,11 @@ export async function startWritingTeam(
       working += 1;
       mostAtOnce = Math.max(mostAtOnce, working);
       try {
-        const answer = await doItsPart(part, runner, input);
+        const answer = await swarm.inWorktree(part.id, async () => doItsPart(part, runner, input), {
+          memberId: input.assignee,
+          teamId: input.societyId,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        });
         ended.set(part.id, undefined);
         return answer;
       } catch (error) {
@@ -725,13 +901,24 @@ export async function startWritingTeam(
     },
     settle: async (answer, stopped, tell) => {
       let came: Arrival;
+      // First into the copy, which is no folder of the person: nobody is asked yet.
+      const joined = await swarm.settle({
+        into: copies.stagingRoot,
+        confirm: async () => true,
+        refuses: (file) => {
+          const starts = goesOnFrom(folder, file);
+          return starts === undefined ? undefined : `agents do not write it: ${starts}`;
+        },
+      });
       try {
         const doBring = (): Promise<Arrival> =>
           bringTheFilesIn(copies, writing, {
             name: place?.name,
             stopped,
             whose: (file) => owners.other(file, NOBODY)?.id,
-            arrived: work.arrived,
+            arrived: async (files) => {
+              for (const work of works) await work.arrived(files);
+            },
           });
         came =
           writing.claims !== undefined
@@ -740,13 +927,21 @@ export async function startWritingTeam(
       } finally {
         releaseClaim();
       }
+      // The branches go when their work is in the folder. Until then they hold it.
+      const branch = await swarm.landed(came.isWell && came.inFolder > 0);
+      // It was not taken: one branch holds the work of all of them now, and their own are gone.
+      if (branch !== undefined)
+        for (const news of joined.members)
+          if (news.worktree.state === "merged")
+            screen.onWorktree?.({ ...news, worktree: { ...news.worktree, branch, state: "kept" } });
       isOver();
       places.isOver(asWritten);
       for (const { file, event } of held)
         if (came.arrived.has(file))
           tell?.(place === undefined ? event : withNames(event, (one) => `${place.name}/${one}`));
       const undone = parts.flatMap(({ id }) => {
-        const why = ended.has(id) ? ended.get(id) : STOPPED;
+        const kept = joined.kept.find(({ part }) => part === id);
+        const why = ended.has(id) ? (ended.get(id) ?? kept?.why) : STOPPED;
         return why === undefined ? [] : [{ part: id, why }];
       });
       const undoneIds = new Set(undone.map(({ part }) => part));
@@ -766,6 +961,35 @@ export async function startWritingTeam(
       return {
         ok: came.isWell && undone.length === 0,
         files: came.files,
+        ...(isApart()
+          ? {
+              worktrees: {
+                merged: joined.merged.length,
+                ...(joined.conflicts.length > 0
+                  ? {
+                      conflicts: joined.conflicts.map(
+                        (one): JsonObject => ({ files: [...one.paths], parts: [...one.parts] }),
+                      ),
+                    }
+                  : {}),
+                ...(joined.kept.length > 0
+                  ? {
+                      kept: joined.kept.map(
+                        (one): JsonObject => ({ ...one, files: [...one.files] }),
+                      ),
+                    }
+                  : {}),
+                ...(joined.leftOut.length > 0
+                  ? {
+                      leftOut: joined.leftOut.map(
+                        (one): JsonObject => ({ ...one, paths: [...one.paths] }),
+                      ),
+                    }
+                  : {}),
+                ...(branch === undefined ? {} : { allOn: branch }),
+              },
+            }
+          : {}),
         parts: {
           asked: parts.length,
           done: parts.length - undone.length,
@@ -786,6 +1010,11 @@ export async function startWritingTeam(
           : {}),
         next: [
           came.next,
+          ...(joined.conflicts.length > 0
+            ? [
+                "The parts in `conflicts` changed the same lines, so neither of them is in the folder. Read both versions with `git show <branch>:<file>` (the branches stand in `kept`), write the file so that it does what both wanted, and say so.",
+              ]
+            : []),
           ...(came.inFolder > 0 && undone.length > 0
             ? [
                 "Complete the parts in `notDone` yourself with real implementations (never stubs), or name them to the person.",
@@ -807,6 +1036,39 @@ export async function startWritingTeam(
       };
     },
   };
+}
+
+/** What the worktrees have to know of a part. */
+const laneOfPart = (child: object, part: Part): SocietyWorktreePart => ({
+  id: part.id,
+  writes: MAY_WRITE.test(part.role) && part.files.length > 0,
+  files: part.files,
+  dependsOn: list(ownField(child, "dependsOn")).map(text),
+  ownWorktree: ownField(child as JsonObject, "ownWorktree") === true,
+});
+
+/** Lets more agents that only read join a swarm that only reads. */
+export async function joinReaders(
+  input: JsonObject,
+  children: readonly JsonObject[],
+  control: SocietyTreeControl,
+  options?: SocietyAddMembersOptions,
+): Promise<SocietyAddMembersResult> {
+  if (children.some((child) => list(ownField(child, "files")).length > 0))
+    return { ok: false, reason: "this swarm only reads: start another one for parts that write" };
+  const before = childrenOf(input);
+  const whole = childrenOf(
+    withPlainParts({ children: [...before, ...children] as JsonValue[] }),
+  ).slice(before.length);
+  return control.addMembers(
+    whole.map((child) => ({
+      id: text(ownField(child, "id")),
+      goal: text(ownField(child, "goal")),
+      role: text(ownField(child, "role")) as SocietyAddedMember["role"],
+      dependsOn: list(ownField(child, "dependsOn")).map(text),
+    })),
+    options,
+  );
 }
 
 /** Its change was refused, so the part is not sent once more. */
@@ -1147,6 +1409,11 @@ function inItsOwnFiles(
     next[name] = file;
     if (ONLY_READS.has(tool) || (name === "from" && ownField(args, "copy") === true)) continue;
     const plain = plainName(file);
+    // A file of its own can be one of another part too, when each of them works in a worktree of its own.
+    if (part.files.some((own) => plain === own || plain.startsWith(`${own}/`))) {
+      changes.push(plain);
+      continue;
+    }
     const other = owners.other(plain, part);
     if (other !== undefined) {
       throw new Error(
@@ -1291,15 +1558,19 @@ const READER_BESIDE_WRITERS =
 const PATHS_FROM_THE_TOP =
   "You work in a copy of the person's folder. Give paths from its top, such as src/main.js.";
 
-const noteForWriter = (part: Part): string =>
+const noteForWriter = (part: Part, lane?: SocietyWorktreeLane): string =>
   [
-    PATHS_FROM_THE_TOP,
+    lane !== undefined
+      ? "Give paths from the top of your worktree, such as src/main.js."
+      : PATHS_FROM_THE_TOP,
     ...(part.files.length > 0
       ? [
-          `Your files are ${firstOf(part.files, 40)}. No other agent writes them, and you write none of theirs. Files of the others appear while you work: do not wait for them.`,
+          `Your files are ${firstOf(part.files, 40)}. No other agent writes them, and you write none of theirs. ${lane !== undefined ? "The others work in worktrees of their own, so you do not see their files: agree with them by messages on what lies between you." : "Files of the others appear while you work: do not wait for them."}`,
         ]
       : []),
-    WRITER_QUALITY_NOTE,
+    lane?.runsCommands === true
+      ? "Write complete, self-contained, syntax-clean files with your file tools; text in your answer reaches nobody's folder. Match every exported symbol and relative import path to the shared task contract, with zero stubs or placeholders. Then run what can check your files, and repair what fails."
+      : WRITER_QUALITY_NOTE,
   ].join(" ");
 
 /** The one question for all files. */

@@ -61,7 +61,7 @@ export type SocietyEvent =
   | { readonly kind: "rollup"; readonly nodeId: string; readonly summary: string }
   // A node's execution check (`verifyNode`) gave its verdict, passed on as the check returned it.
   | { readonly kind: "check"; readonly nodeId: string; readonly ok: boolean; readonly verified?: boolean; readonly reason?: string }
-  | { readonly kind: "final"; readonly text: string };
+  | { readonly kind: "final"; readonly text: string } | SocietyWorktreeEvent;
 
 /**
  * The execution check's reason for an answer with no runnable block in it: there was nothing to run, so the answer is
@@ -141,3 +141,33 @@ export interface SocietyTreeAgent {
   readonly attempts?: number;
 }
 import type { ChildEndReason } from "../chat/child-status.js";
+
+/** The git worktree that an agent of a swarm works in, for the screen and for the one who started the swarm. */
+export interface SocietyMemberWorktree {
+  /** Where it is, or was: a worktree goes when its work is saved on the branch. */
+  readonly worktreePath: string;
+  readonly branch: string;
+  /** What has become of its work so far. */
+  readonly state: "working" | "saved" | "unchanged" | "merged" | "conflict" | "kept";
+  /** The files that it has changed, from the top of the repository: the first {@link WORKTREE_FILES_TOLD} of them. */
+  readonly changedFiles: readonly string[];
+  readonly changedFileCount: number;
+  /** As git says it: `3 files changed, 40 insertions(+), 2 deletions(-)`. Empty while it works, and when nothing changed. */
+  readonly diffStat: string;
+}
+/** So many names of changed files go along with an agent. */
+export const WORKTREE_FILES_TOLD = 50;
+
+/** The worktree of a member, merged into the `SocietyTreeAgent` declared above (declared here so the cited lines keep their numbers). */
+export interface SocietyTreeAgent {
+  /** Absent for a member that only reads, and for one that works in the copy that it shares with others. */
+  readonly worktree?: SocietyMemberWorktree;
+}
+
+/** A member's worktree was made, or its work was saved, merged or held back. */
+export interface SocietyWorktreeEvent {
+  readonly kind: "agent.worktree";
+  readonly nodeId: string;
+  readonly agentId: string;
+  readonly worktree: SocietyMemberWorktree;
+}

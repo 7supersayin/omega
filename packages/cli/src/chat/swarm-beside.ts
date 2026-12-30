@@ -43,8 +43,6 @@ export interface BesideTheChat {
   /** True during the automatic follow-up turn triggered when beside swarms finish (`SWARMS_HAVE_ENDED`). */
   readonly isSwarmsEndedTurn?: () => boolean;
   readonly start: ChatBackgroundRuntime["startExternalLane"];
-  /** Whether the chat has a limit of money. */
-  readonly isLimited: () => boolean;
   /** Runs what goes on beside the turns: it stays the work of this chat, and at the place where the model is now. */
   readonly asWorkOf: <T>(chat: string, work: () => T) => T;
   /** Where the model of the chat is (words-of-chats.ts). */
@@ -251,8 +249,6 @@ export class SwarmsBeside {
           !helpersOnlyRead(binding)
         )
           return tool.execute(input, context);
-        // Under a limit of money one after the other: what the calls under way will cost is not counted before the next one goes out.
-        if (chat.isLimited()) await this.until(() => this.live.size === 0, context.signal);
         // All of them together ask no more often than one large swarm may.
         await this.until(() => this.left() > 0, context.signal);
         return context.signal?.aborted === true

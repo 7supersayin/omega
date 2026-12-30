@@ -411,3 +411,55 @@ function errorSummary(error: unknown): string {
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
 import { GitProgramRefusal } from "./git-programs.js";
+
+/** What {@link snapshotOfCheckout} may be told. */
+export interface SnapshotOptions {
+  /** Patterns from the top of the checkout that are not recorded (git's `glob` pathspecs). */
+  readonly leaveOut?: readonly string[];
+  /** Files from the top of the checkout that are recorded although git ignores them. */
+  readonly alsoIgnored?: readonly string[];
+  /** Commits it stands on besides `HEAD`. */
+  readonly parents?: readonly string[];
+  /** Gives `HEAD` itself where the checkout holds nothing that is not committed. */
+  readonly headWhenClean?: boolean;
+  /** As in `execGit`: one for a few calls right after each other. */
+  readonly readings?: Map<string, Promise<unknown>>;
+  /** What git says of the checkout, for a caller that has asked already. */
+  readonly known?: { readonly gitDir: string; readonly head: string; readonly headTree: string };
+}
+
+/**
+ * A commit of `checkout` as it is now, uncommitted and new files included, as {@link snapshotCheckout} makes it. The checkout
+ * keeps its files, its index, its branch and its stash; only objects are written.
+ */
+export async function snapshotOfCheckout(checkout: string, message: string, options: SnapshotOptions = {}): Promise<string> {
+  const { leaveOut = [], alsoIgnored = [], parents = [], headWhenClean = false, readings, known } = options;
+  const scratchIndex = path.join(tmpdir(), `omega-lane-base-${createIdentifierSuffix()}.index`);
+  const git = async (args: readonly string[]): Promise<string> =>
+    (await execGit(["-C", checkout, ...args], {
+      cwd: checkout,
+      timeoutMs: GIT_SNAPSHOT_TIMEOUT_MS,
+      env: { GIT_INDEX_FILE: scratchIndex },
+      ...(readings !== undefined ? { readings } : {}),
+    })).trim();
+  try {
+    const [gitDir = "", head = "", headTree = ""] = known !== undefined ? [known.gitDir, known.head, known.headTree] : (await gitText(checkout, ["rev-parse", "--absolute-git-dir", "HEAD", "HEAD^{tree}"])).split("\n");
+    const indexPath = path.join(gitDir, "index");
+    if (existsSync(indexPath)) {
+      await copyFile(indexPath, scratchIndex);
+      // A copy is younger than the index. By the time of the index git knows which files it has to read again.
+      const writtenAt = Math.floor((await stat(indexPath)).mtimeMs / 1000);
+      await utimes(scratchIndex, writtenAt, writtenAt);
+    }
+    const without = leaveOut.map((pattern) => `:(top,exclude,glob)${pattern}`);
+    await git(["add", "-A", ...(without.length === 0 ? [] : ["--", ":/", ...without])]);
+    if (alsoIgnored.length > 0) await git(["add", "-f", "--", ...alsoIgnored.map((file) => `:(top,literal)${file}`)]);
+    const tree = await git(["write-tree"]);
+    if (headWhenClean && tree === headTree) return head;
+    return await git([...LANE_BASE_IDENTITY, "commit-tree", tree, ...[head, ...parents].flatMap((parent) => ["-p", parent]), "-m", message]);
+  } finally {
+    await rm(scratchIndex, { force: true }).catch(() => undefined);
+    await rm(`${scratchIndex}.lock`, { force: true }).catch(() => undefined);
+  }
+}
+import { stat, utimes } from "node:fs/promises";

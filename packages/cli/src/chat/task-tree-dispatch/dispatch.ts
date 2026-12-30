@@ -8,7 +8,7 @@ import {
   type OrganismEntryWorkstreamContract,
   type TaskTreePlanningIntent,
 } from "../task-tree-planning-intent.js";
-import type { TaskTreePlanObserver } from "../task-tree-plan-origin.js";
+import type { TaskTreePlanObserver } from "../task-tree-plan-labels.js";
 import {
   allowedDispatchAgents,
   boundedDispatchLaunches,

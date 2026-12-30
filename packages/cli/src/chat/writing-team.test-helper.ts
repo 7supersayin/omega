@@ -9,24 +9,29 @@ import {
   type JsonObject,
   LocalSandbox,
   type ModelRequest,
+  type SocietyTreeStreamEvent,
   OmegaRuntime,
   ProviderRegistry,
   type ToolExecutionContext,
   ToolRegistry,
 } from "@omega/core";
 import { functionModel } from "@omega/core/testing";
+import type { TeamWatch } from "../society/member-watch.js";
 import { chatTools } from "./agent-runtime.js";
 import { makeChatApproveTool } from "./approval-gate.js";
 import {
   createCooperativeDelegateSocietyTool,
   createDelegateSocietyWiring,
 } from "./delegate-society-wiring.js";
+import type { BesideTheChat } from "./swarm-beside.js";
 import { copyPathMiddleware, levelInTheCopy } from "./in-the-copy.js";
 import { createChatLifecycleHooksMiddleware } from "./lifecycle-hooks.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 import type { PermissionProfile } from "./permission-profiles.js";
 import { chatSandboxPolicy } from "./sandbox-policy.js";
 import { teamWriting } from "./society-member-copies.js";
+import type { TeamWriting } from "./writing-team.js";
+import { resolveSwarmWorktreePolicy } from "./swarm-worktree-policy.js";
 import type { TeamPlaces } from "./team-folder.js";
 import { holdToolCallsToRules, toolRuleRequirement } from "./tool-rules-in-force.js";
 import type { ChatConfirmRequest, ChatEditDelta } from "./types.js";
@@ -48,7 +53,10 @@ export const writer = (name: string, more: object = {}): object => ({
 
 export interface Chat {
   /** What the agent of a part does: one step for each request, then it says that it is done. */
-  readonly steps?: (part: string, request: ModelRequest) => readonly Step[];
+  readonly steps?: (
+    part: string,
+    request: ModelRequest,
+  ) => readonly Step[] | Promise<readonly Step[]>;
   readonly answers?: (request: ChatConfirmRequest) => boolean;
   /** The level of the chat, which can change while the agents work. */
   readonly level?: ChatPermissionMode | (() => ChatPermissionMode);
@@ -60,6 +68,15 @@ export interface Chat {
   readonly fails?: (part: string) => string | Error | undefined;
   readonly canWrite?: boolean;
   readonly places?: TeamPlaces;
+  /** `OMEGA_SWARM_WORKTREE`. */
+  readonly worktrees?: string;
+  /** What the screen hears of the agents. */
+  readonly watch?: TeamWatch;
+  readonly onEvent?: (event: SocietyTreeStreamEvent) => void;
+  /** As in the full-screen chat, where agents can join a team that works. */
+  readonly canGrow?: true;
+  /** Whether this computer keeps the commands of an agent in its worktree. */
+  readonly keepsCommands?: boolean;
 }
 
 /** One call of the tool as the chat makes it. */
@@ -84,6 +101,11 @@ export function chatIn(
     hasHooks = false,
     fails = () => undefined,
     places,
+    worktrees,
+    watch,
+    onEvent,
+    canGrow,
+    keepsCommands = true,
   }: Chat = {},
 ) {
   const files = (): string[] => readdirSync(path.join(folder, "src")).sort();
@@ -120,7 +142,7 @@ export function chatIn(
       if (part === LOOKS) return "I have looked.";
       const fault = fails(part);
       if (fault !== undefined) throw fault instanceof Error ? fault : new Error(fault);
-      const step = steps(part, request)[seen.length];
+      const step = (await steps(part, request))[seen.length];
       return step === undefined
         ? "It is written."
         : {
@@ -189,10 +211,14 @@ export function chatIn(
     tools: [],
   };
   const wiring = createDelegateSocietyWiring();
+  // The tool of this test is not the one that goes beside a chat, so nothing here is ever called.
+  if (canGrow === true) wiring.attachBeside({} as BesideTheChat);
   wiring.attachMemberToolResultSink(({ result }) => {
     told.push(result.name);
     changed.push(result.content);
   });
+  if (watch !== undefined) wiring.attachTeamWatchSink(watch);
+  if (onEvent !== undefined) wiring.attachSocietyStreamSink(onEvent);
   wiring.attachMemberBinding({
     runtime,
     baseAgent,
@@ -201,15 +227,19 @@ export function chatIn(
     workspaceId: "w",
     ...(canWrite
       ? {
-          writing: teamWriting({
-            workspaceRoot: folder,
-            tools,
-            level: levelNow,
-            history,
-            confirm,
-            say: (line) => said.push(line),
-            ...(places === undefined ? {} : { places }),
-          }),
+          writing: withCommands(
+            keepsCommands,
+            teamWriting({
+              workspaceRoot: folder,
+              tools,
+              level: levelNow,
+              history,
+              confirm,
+              say: (line) => said.push(line),
+              ...(places === undefined ? {} : { places }),
+              worktrees: () => resolveSwarmWorktreePolicy({ OMEGA_SWARM_WORKTREE: worktrees }),
+            }),
+          ),
         }
       : {}),
   });
@@ -224,6 +254,10 @@ export function chatIn(
     (await tool.execute(args, {} as ToolExecutionContext)) as JsonObject;
   return {
     call,
+    /** Lets more agents join the team that works now. */
+    join: wiring.controls.join,
+    /** The swarms that work now, as `/swarm add` and `add_swarm_agents` find them. */
+    live: wiring.live!,
     callWith,
     tool,
     cards,
@@ -239,3 +273,9 @@ export function chatIn(
     before: () => before,
   };
 }
+
+/** What the chat gives a team, on a computer that keeps commands where they belong, or does not. */
+const withCommands = (areKept: boolean, writing: TeamWriting): TeamWriting => ({
+  ...writing,
+  copyTools: { ...writing.copyTools, keepsCommandsOutOf: () => areKept },
+});

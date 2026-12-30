@@ -11,6 +11,10 @@
 // a declaration a call counts when it reaches another file of ours, `const x = add(...)`, unless it only reads or builds,
 // and so does an assignment.
 // Not seen: a function of the same file that does it, called in a declaration. bundle-direct-imports.test.mjs says so.
+//
+// `const { a } = await import("@omega/core")` at first use is the same case, only later: esbuild keeps every export of what
+// import() names, and with them modules of core that load code in ways the bundle check refuses (load-sites.mjs). Such an
+// import gets a small module that passes on only the names that the file takes.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
@@ -30,6 +34,11 @@ export const OWN_THINGS_ONLY = new Set([
 
 /** These keep what is there at the moment they load, so they load as early as before. */
 export const ACTS_BY_ITS_TIME = new Set(["core/dist/native-fetch.js"]);
+
+/** Index files that nobody loads whole at first use, only the names taken from them. The others stay as they are written. */
+export const NAMED_AT_FIRST_USE = new Set(["@omega/core"]);
+/** The small module in place of one of them: `omega-named:core/dist/index.js?a,b`. */
+const NAMED = "omega-named";
 
 const FROM = /^(?:import|export)\b[^;"']*?\bfrom\s*["']([^"']+)["']|^import\s*["']([^"']+)["']/gmu;
 const DIST = /[\\/]packages[\\/][^\\/]+[\\/]dist[\\/].*\.js$/;
@@ -261,10 +270,97 @@ export function directImportsPlugin({ repoRoot, ownThingsOnly = OWN_THINGS_ONLY 
     return known.acting;
   }
 
+  /**
+   * Each `const … = await import("@omega/core")` of a file with the names it takes: those of `const { a, b: c }`, or for
+   * `const core` those of every `core.a`. One that uses the whole in any other way is not among them.
+   */
+  function takenAtFirstUse(source) {
+    const found = [];
+    const visit = (block) => {
+      if (block.kind === K.Block || block.kind === K.SourceFile)
+        for (const { kind, modifiers, declarationList: list } of block.statements) {
+          if (kind !== K.VariableStatement || modifiers !== undefined) continue;
+          if ((list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) continue;
+          for (const { name, initializer } of list.declarations) {
+            const call =
+              initializer?.kind === K.AwaitExpression ? initializer.expression : undefined;
+            if (call?.expression?.kind !== K.ImportKeyword || call.arguments.length !== 1) continue;
+            const [specifier] = call.arguments;
+            if (!NAMED_AT_FIRST_USE.has(specifier.text)) continue;
+            const names = name.kind === K.Identifier ? readFrom(name, block) : listedIn(name);
+            if (names !== undefined && names.size > 0)
+              found.push({ specifier, names: [...names].sort() });
+          }
+        }
+      ts.forEachChild(block, visit);
+    };
+    visit(source);
+    return found;
+  }
+  /** The names of `{ a, b: c }`. Undefined with a rest, which takes them all, or with a key that is not a plain name. */
+  function listedIn(pattern) {
+    const names = new Set();
+    for (const { dotDotDotToken, propertyName, name } of pattern.elements) {
+      const key = propertyName ?? name;
+      if (dotDotDotToken !== undefined || key?.kind !== K.Identifier) return undefined;
+      names.add(key.text);
+    }
+    return names;
+  }
+  /** The names read as `core.a` in the block that declares `core`. Undefined as soon as the block mentions `core` in any other way. */
+  function readFrom(whole, block) {
+    const names = new Set();
+    let isWhole = false;
+    const visit = (node) => {
+      if (node.kind === K.PropertyAccessExpression && node.expression.text === whole.text) {
+        names.add(node.name.text);
+        return;
+      }
+      if (node.kind === K.Identifier && node.text === whole.text && node !== whole) isWhole = true;
+      ts.forEachChild(node, visit);
+    };
+    visit(block);
+    return isWhole ? undefined : names;
+  }
+
+  /** The files that define these `[name, as]` of an index file, and beside them each that does something. Undefined when a name is not clear. */
+  function definitions(index, names, file) {
+    const by = new Map();
+    for (const [name, as] of names) {
+      const found = definition(index, name);
+      if (found === undefined || found.file === file) return undefined;
+      if (!by.has(found.file)) by.set(found.file, []);
+      by.get(found.file).push(found.name === as ? as : `${found.name} as ${as}`);
+    }
+    for (const act of acting(index)) if (!by.has(act) && act !== file) by.set(act, []);
+    return by;
+  }
+  const written = (by, word, at) =>
+    [...by]
+      .map(([target, names]) =>
+        names.length > 0
+          ? `${word} { ${names.join(", ")} } from ${at(target)};`
+          : `import ${at(target)};`,
+      )
+      .join(" ");
+
+  /** The small module that `omega-named:` stands for. */
+  function named(request) {
+    const [index, names] = request.split("?");
+    const by = definitions(
+      path.join(packages, index),
+      names.split(",").map((name) => [name, name]),
+    );
+    return written(by, "export", (target) => JSON.stringify(target));
+  }
+
   /** The text of a file with its named imports from index files pointed at the defining files. The lines keep their numbers. */
   function direct(file) {
     const known = read(file);
-    if (!known.leadsTo.some((target) => parsed(target).passesOn)) return undefined;
+    const mayTake = [...NAMED_AT_FIRST_USE].some((name) =>
+      known.text.includes(`import("${name}")`),
+    );
+    if (!mayTake && !known.leadsTo.some((target) => parsed(target).passesOn)) return undefined;
     const changes = [];
     const source = parsed(file).source;
     const at = (target) => {
@@ -295,29 +391,10 @@ export function directImportsPlugin({ repoRoot, ownThingsOnly = OWN_THINGS_ONLY 
         node.importClause?.name !== undefined
       )
         continue;
-      const by = new Map();
-      let isClear = true;
-      for (const e of list.elements) {
-        const found = definition(index, (e.propertyName ?? e.name).text);
-        if (found === undefined || found.file === file) {
-          isClear = false;
-          break;
-        }
-        if (!by.has(found.file)) by.set(found.file, []);
-        by.get(found.file).push(
-          found.name === e.name.text ? found.name : `${found.name} as ${e.name.text}`,
-        );
-      }
-      if (!isClear) continue;
-      for (const act of acting(index)) if (!by.has(act) && act !== file) by.set(act, []);
-      const word = isImport ? "import" : "export";
-      const text = [...by]
-        .map(([target, names]) =>
-          names.length > 0
-            ? `${word} { ${names.join(", ")} } from ${at(target)};`
-            : `import ${at(target)};`,
-        )
-        .join(" ");
+      const names = list.elements.map((e) => [(e.propertyName ?? e.name).text, e.name.text]);
+      const by = definitions(index, names, file);
+      if (by === undefined) continue;
+      const text = written(by, isImport ? "import" : "export", at);
       const old = known.text.slice(node.getStart(source), node.end);
       changes.push([
         node.getStart(source),
@@ -325,9 +402,16 @@ export function directImportsPlugin({ repoRoot, ownThingsOnly = OWN_THINGS_ONLY 
         text + "\n".repeat(old.split("\n").length - 1),
       ]);
     }
+    for (const { specifier, names } of mayTake ? takenAtFirstUse(source) : []) {
+      const index = resolve(file, specifier.text);
+      if (index === undefined || !parsed(index).passesOn) continue;
+      if (names.some((name) => definition(index, name) === undefined)) continue;
+      const small = `${NAMED}:${path.relative(packages, index).split(path.sep).join("/")}?${names.join(",")}`;
+      changes.push([specifier.getStart(source), specifier.end, JSON.stringify(small)]);
+    }
     if (changes.length === 0) return undefined;
     let text = known.text;
-    for (const [from, to, next] of changes.reverse())
+    for (const [from, to, next] of changes.sort((one, other) => other[0] - one[0]))
       text = text.slice(0, from) + next + text.slice(to);
     return text;
   }
@@ -338,6 +422,15 @@ export function directImportsPlugin({ repoRoot, ownThingsOnly = OWN_THINGS_ONLY 
     plugin: {
       name: "direct-imports",
       setup(build) {
+        build.onResolve({ filter: new RegExp(`^${NAMED}:`) }, (args) => ({
+          path: args.path.slice(NAMED.length + 1),
+          namespace: NAMED,
+        }));
+        build.onLoad({ filter: /./, namespace: NAMED }, (args) => ({
+          contents: named(args.path),
+          loader: "js",
+          resolveDir: packages,
+        }));
         build.onLoad({ filter: DIST }, (args) => {
           if (!args.path.startsWith(packages) || args.namespace !== "file") return undefined;
           const contents = direct(args.path);

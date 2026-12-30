@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs the TypeScript compiler of the package in the working directory with a heap of at least 9 GB:
+// Runs the TypeScript compiler of the package in the working directory with a heap of at least 8 GB:
 //   node ../../scripts/typecheck-package.mjs -p tsconfig.json --noEmit
 // For a package that needs more than Node's default heap (about 4 GB). A larger heap in the caller's NODE_OPTIONS stays.
 import { spawnSync } from "node:child_process";
@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { getHeapStatistics } from "node:v8";
 
-const HEAP_MB = 9216;
+const HEAP_MB = 8192;
 
 const tsc = createRequire(path.join(process.cwd(), "package.json")).resolve("typescript/bin/tsc");
 // This process has the heap that the compiler would get; an option on the command line would override NODE_OPTIONS.

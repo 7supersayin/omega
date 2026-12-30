@@ -91,7 +91,7 @@ export const KNOWN_TOOLS = words(`
   plan_task_tree dispatch_task_tree run_task_tree drive_task_tree advance_task_tree inspect_task_tree task_tree_receipts
   continue_task_tree run_task_tree_direct run_task_tree_elastic run_task_tree_society
   start_background_task continue_background_task inspect_background_tasks request_background_merge
-  delegate_to_society schedule_task organism_status workflow_status society_status framework_status harness_status
+  delegate_to_society steer_swarm add_swarm_agents send_message read_messages schedule_task organism_status workflow_status society_status framework_status harness_status
   realtime_status safety_status tooling_status component_status
   subagent_spawn subagent_result subagent_session_start subagent_session_status subagent_session_cancel
   subagent_session_replay team_create team_delete team_get team_list team_revisions team_run team_update
@@ -108,7 +108,7 @@ export const KNOWN_TOOLS = words(`
 export const KNOWN_CHAT_COMMANDS: ReadonlySet<string> = new Set(
   [
     ...words(`
-  ? about acceptance access accessibility actions activity add add-dir address after after-turn again agent agents
+  ? about acceptance access accessibility accounts actions activity add add-dir address after after-turn again agent agents
   allowed-tools android animation answer app approve apps architect archive ask attach audit auth autofix-pr autonomy backend
   background bashes batch bg billing blame blocked blockers branch browser btw budget bug build cancel cancel-task capabilities capability
   cd changelog channel channels cheatsheet checkpoint checkpoint-fresh chrome claims claude-api clear cloud cls cockpit code code-review color
@@ -118,10 +118,10 @@ export const KNOWN_CHAT_COMMANDS: ReadonlySet<string> = new Set(
   extensions extra-usage fast feature features feedback fewer-permission-prompts find first-task focus forge forged forget
   fork framework get-started getstarted git glance goal handoff handover hardware-cursor health heapdump help history home hooks ide image ime
   import indicator init insights install-github-app install-slack-app instructions ios keybindings keymap keys language last last-reply
-  learn learned left links lint load loading login logout loop ls m1 m1-blockers m1-progress m1-release map map-refresh manage mcp memories
+  learn learned left limits links lint load loading login logout loop ls m1 m1-blockers m1-progress m1-release map map-refresh manage mcp memories
   memory mention menu merge-task message-box messaging messaging-setup messaging-status migrate mobile mode model models modelswitch
   motion new next next-step notifications notify-status now offload onboard onboarding output-style overview parity passes
-  paste pause perm-profile permission-mode permission-profile permissions personality pin plan platforms plugin plugins
+  paste pause perm-profile permission-mode permission-profile permissions personality pin plan platforms plugin plugins pool
   powerup pr pr-comments pr_comments presence privacy privacy-settings proactive processes profile profiles progress project-instructions
   prompts provider providers ps q queue queued quickstart quit radio raw rc read-only readiness readonly realtime recall
   recap recipe redo regenerate release release-notes release-status reliability reload-plugins reload-skills remaining
@@ -130,7 +130,7 @@ export const KNOWN_CHAT_COMMANDS: ReadonlySet<string> = new Set(
   run-skill-generator run-summary safety sandbox sandbox-add-read-dir save schedule schedules scripts scroll-speed search secret
   security-review send-held sessions settings setup setup-bedrock setup-vertex share shell-setup ship shortcuts side signin
   signout simplify skills skin society society-config society-mode society-settings society_mode societyconfig societymode
-  spinner start start-here state stats status statusline steer steps stickers stop stop-task style subscribe summary talk task task-tree team
+  spinner start start-here state stats status statusline steer steps stickers stop stop-task style subscribe summary swarm swarms talk task task-tree team
   tasks team-onboarding teleport terminal-setup test theme think title today todo todos token tokens tools tour tp traces
   trajectdb transcript trust tty-check tui turn-queue ultraplan ultrareview unarchive undo unpin upgrade usage usage-credits
   verbose verbosity verify vim voice web-setup webhooks whatsnew why wiring workflow workflow-approve workflow-mode workflows

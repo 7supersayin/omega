@@ -1,7 +1,7 @@
 import { messageBoxAtBottom } from "./message-box.js";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"; import { constants } from "node:os";
 import path from "node:path";
-import { createElement, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, render, Text, useInput, useStdin, useStdout } from "ink";
 import { markBinOwnsProcess } from "../../bin-process.js";
 import { stopStartupProgress } from "../../startup-progress.js"; import { showTypingBehindScreen } from "../../typing-held.js";
@@ -38,7 +38,7 @@ import { openChatWorkspace } from "../workspace-root.js";
 /**
  * Text for a failed start. The wording lives in turn-error-copy.ts, which loads `@omega/core`, so it is loaded
  * here only when a start fails. If omega's own files cannot be loaded, that import fails too: then this says so,
- * with the error's code and nothing else from it.
+ * with the error's code, the name of a missing file without its folders, and nothing else from it.
  */
 export async function startupFailureText(
   error: unknown,
@@ -52,9 +52,22 @@ export async function startupFailureText(
       typeof error === "object" && error !== null && Object.hasOwn(error, "code")
         ? (error as { readonly code?: unknown }).code
         : undefined;
+    const message = error instanceof Error ? error.message : String(error);
+    const isMissing =
+      code === "ERR_MODULE_NOT_FOUND" || /Cannot find (?:module|package)/iu.test(message);
+    // Up to the quote that ends the path: the name of a folder may hold spaces and quotes, and no part of it is shown.
+    const missing = /Cannot find (?:module|package) (['"])(.+?)\1(?= imported from |$)/imu
+      .exec(message)?.[2]
+      ?.split(/[\\/]/u)
+      .at(-1)
+      ?.split(/[?#]/u)[0];
+    const name =
+      missing !== undefined && /^[A-Za-z0-9._-]{1,128}$/u.test(missing) ? missing : undefined;
     return [
-      "Startup failed: omega could not load its own files.",
-      "Fix: start omega again; if it repeats, reinstall omega.",
+      `Startup failed: omega could not load its own files${name === undefined ? "" : `: ${name} is missing`}.`,
+      isMissing
+        ? "Fix: run `omega update` to replace the installed files, or reinstall omega, then start again."
+        : "Fix: start omega again; if it repeats, reinstall omega.",
       ...(typeof code === "string" && /^[A-Z0-9_]{1,64}$/u.test(code) ? [`details: ${code}`] : []),
       "[TUI-STARTUP-002]",
     ].join("\n");
@@ -274,7 +287,7 @@ async function readFastBootSeed(args: readonly string[], env: NodeJS.ProcessEnv)
 async function folderQuestion(seed: FastBootSeed, env: NodeJS.ProcessEnv): Promise<FolderQuestion | undefined> {
   if (seed.demo) return undefined;
   try {
-    const answers = readFileSync(path.join(resolveOmegaDir(env), "directory-trust", "decisions.json"), "utf8");
+    const answers = readFileSync(path.join(resolveOmegaDir(env), "directory-trust", "decisions.json")); // MBs after some months: searched as it is
     if (answers.includes(JSON.stringify(realpathSync(seed.workspaceRoot)))) return undefined;
   } catch {
     // no answer was ever saved
@@ -394,6 +407,8 @@ function BootableChatRoot({
   const [keptWords] = useState(() => (kept === undefined ? undefined : keptInBox(kept)));
   // The palette of this screen; an answer about the background that comes while it is up draws it again.
   const [theme, setTheme] = useState(seed.theme);
+  // It hangs on what the terminal says of its colours, which gives another theme, and of the widths of its signs.
+  const lookNow = useMemo(() => seed.look(), [seed, theme, widthVersion()]);
   useEffect(() => {
     if (prepared !== undefined) return;
     return askedBackground()?.onAnswer(() => {
@@ -401,7 +416,7 @@ function BootableChatRoot({
       if (altScreen) guardFirstScreen();
     });
   }, [altScreen, prepared, seed]);
-  const { stdout, write: writeAboveScreen, whenAnswered } = useStdout();
+  const { stdout, write: writeAboveScreen, whenAnswered, paintPending } = useStdout();
   const cols = stdout?.columns ?? 80;
   const rows = stdout?.rows ?? 24;
   // Loading holds the event loop: the words have to stand there before, and the seconds go on between the parts of the app (load-app.ts).
@@ -493,7 +508,7 @@ function BootableChatRoot({
       void (async () => {
         try {
           setHasStar(true);
-          await starGoesOut(starIsAway); // the code that loads next holds the event loop
+          await starGoesOut(starIsAway, paintPending); // the code that loads next holds the event loop
           const { prepareChatTuiLaunch } = await loadChatApp(asked === undefined ? undefined : readFolderSoon).catch((error: unknown) => cannotLoad(error, () => onAppLoaded(writeAboveScreen, true)));
           if (active && !cancelledRef.current) onAppLoaded(writeAboveScreen);
           await inputTurn();
@@ -680,7 +695,7 @@ function BootableChatRoot({
   ) : undefined;
   if (question !== undefined && !seed.fullscreen) return question;
 
-  const look = seed.look();
+  const look = lookNow;
   // The last chats of the folder are known a moment later: their rows are kept, where the chat will put them.
   const hasCard = seed.hadChats && checked?.opening === undefined && checked?.prompt === undefined;
   const size = look === undefined || checked?.opening !== undefined || checked?.prompt !== undefined ? undefined : starSize(seed.show, cols, rows, seed.fullscreen);
@@ -815,10 +830,12 @@ const KEYS_TAKEN_MS = 50;
 /** The app is not drawn later than this for that: about as long as its first picture takes. */
 const LONGEST_STAY_MS = 150;
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-async function starGoesOut(isAway: boolean): Promise<void> {
+async function starGoesOut(isAway: boolean, paintPending: (now?: boolean) => boolean): Promise<void> {
   const until = performance.now() + LONGEST_WAIT_FOR_STAR_MS;
-  while (!isAway && starOnScreen() === "comes" && performance.now() < until) await pause(5);
-  if (starOnScreen() !== "none") await pause(PICTURE_MS);
+  while (!isAway && starOnScreen() === "comes" && performance.now() < until) await pause(1);
+  if (starOnScreen() === "none") return;
+  paintPending(true); // else Ink holds the picture back, and the code that loads next waits for it
+  await inputTurn(); // the terminal gets it, and what was typed meanwhile is read
 }
 
 /**
@@ -874,9 +891,11 @@ export async function tryRunFastChatTui(
   const asked = checked === undefined ? await folderQuestion(seed, env) : undefined;
   const out = process.stdout;
   const altScreen = seed.fullscreen && out.isTTY === true;
+  // The guard must own the terminal before either alternate-screen or raw-mode entry.
+  // guardScreen is idempotent, so App can hand it the final background restoration later.
+  if (out.isTTY === true) guardFirstScreen();
   if (altScreen) {
     out.write(`${enterScreen()}\x1b[H`);
-    guardFirstScreen();
   }
 
   stopStartupProgress();
@@ -1029,6 +1048,7 @@ export async function tryRunFastChatTui(
     { exitOnCtrlC: false },
   );
   unmountInstance = unmount;
+  if (out.isTTY === true) guardFirstScreen(); // idempotent handoff after Ink has drawn the first picture
   // This start never passes through cli-main, which reports an uncaught error for every other command. The sender
   // comes with the chat's own code, which needs it anyway, as soon as the core is there (load-app.ts): on its own it would bring the core
   // in one piece, and no letter that is typed meanwhile would be shown until it is there.
@@ -1071,7 +1091,7 @@ import { keepBeforeChat, neverSaid, sayInChat } from "../before-chat.js";
 import { newLines, noMessageSentYet } from "./whats-new.js";
 import { cardFitsBelow, hasStartPage, rowsAboveStart, showFor, starSize, type StartLook, startLook, startMoves, type StartShow } from "./start-picture.js";
 import { starOnScreen } from "./components/StartStar.js"; import { tuiColourDepth } from "./theme.js";
-import { startFailed } from "../start-is-good.js";
+import { startFailed } from "../start-is-good.js"; import { widthVersion } from "../cell-width.js";
 
 /** The chat's own files cannot be loaded. After two such starts the launcher goes back, and a repaired version may be out. */
 function cannotLoad(error: unknown, look: () => void): never {

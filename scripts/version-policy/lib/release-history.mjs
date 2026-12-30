@@ -22,6 +22,12 @@ export function validatePolicy(policy) {
   if (policy?.semver?.majorZeroException !== false) problems.push("semver.majorZeroException must be false: a breaking change always bumps the major");
   if (!Number.isInteger(policy?.deprecation?.minimumMinorReleases) || policy.deprecation.minimumMinorReleases < 1) problems.push("deprecation.minimumMinorReleases must be an integer of at least 1");
   if (!Number.isInteger(policy?.securityFixes?.previousMajorMonths) || policy.securityFixes.previousMajorMonths < 12) problems.push("securityFixes.previousMajorMonths must be at least 12");
+  const stay = policy?.ownerDecisions?.stayOnMinorLine;
+  if (stay !== undefined) {
+    if (!stay || typeof stay !== "object" || !/^\d+\.\d+$/.test(stay.line ?? "")) problems.push("ownerDecisions.stayOnMinorLine.line must be a major.minor line");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(stay?.decided ?? "")) problems.push("ownerDecisions.stayOnMinorLine.decided must be YYYY-MM-DD");
+    if (typeof stay?.note !== "string" || stay.note.length === 0) problems.push("ownerDecisions.stayOnMinorLine.note must be a non-empty string");
+  }
   const first = policy?.firstPublicRelease?.version;
   if (!isVersion(first ?? "")) problems.push("firstPublicRelease.version must be an x.y.z version");
   const releases = policy?.releases;

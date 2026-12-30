@@ -6,7 +6,7 @@ import type { TaskTreeDispatchStarter } from "../task-tree-dispatch-tool.js";
 import type { TaskTreeDirectRunner } from "../task-tree-direct-tool.js";
 import type { TaskTreeElasticRunner } from "../task-tree-elastic-tool.js";
 import type { TaskTreeNodeArtifactRecorder } from "../task-tree-node-artifacts.js";
-import type { TaskTreePlanObserver } from "../task-tree-plan-origin.js";
+import type { TaskTreePlanObserver } from "../task-tree-plan-labels.js";
 import type { TaskTreeSocietyDelegate } from "../task-tree-society-tool.js";
 import type { TaskTreeDriveRun } from "../task-tree-drive-tool.js";
 import type {

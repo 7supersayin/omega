@@ -23,7 +23,10 @@
       "publish-ghcr": ["packages", "id-token"],
       "reserve-tag": ["contents"],
       "publish-github-release": ["contents"],
-      "publish-private-staging": ["id-token"]
+      "publish-private-staging": ["id-token"],
+      "publish-ghcr-build-amd64": ["packages"],
+      "publish-ghcr-build-arm64": ["packages"],
+      "publish-ghcr-manifest": ["packages"]
     }
   },
   "untrustedTriggers": ["pull_request", "pull_request_review", "pull_request_review_comment", "issues", "issue_comment", "discussion", "discussion_comment", "fork", "watch", "gollum"],

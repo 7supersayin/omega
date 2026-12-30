@@ -21,7 +21,10 @@ import { RedactedSecret } from "../connect/redacted-secret.js";
 /** Who may use an account. `local` never leaves the machine that holds it. */
 export type CredentialScope = "local" | "user" | "workspace" | "org";
 
-export type ProviderAccountStatus = "active" | "expired" | "revoked" | "unverified";
+export type ProviderAccountStatus = "active" | "expired" | "revoked" | "unverified" | "dead";
+
+/** How accounts are selected when a provider has a pool. */
+export type AccountPoolStrategy = "fill_first" | "round_robin" | "least_used" | "random";
 
 /** Where an account's record came from, so a read-only legacy row can be shown as such. */
 export type AccountProvenance =
@@ -51,6 +54,14 @@ export interface ProviderAccount {
   readonly status: ProviderAccountStatus;
   /** Epoch milliseconds until which this account is skipped after a quota exhaustion. */
   readonly quotaExhaustedUntil?: number;
+  /** Epoch milliseconds until which this account is skipped after a transient rate limit. */
+  readonly cooldownUntil?: number;
+  /** Number of completed requests recorded for this account. */
+  readonly requestCount?: number;
+  readonly lastErrorCode?: string;
+  readonly lastErrorReason?: string;
+  /** Non-secret terminal failure reason; re-authentication clears it. */
+  readonly deadReason?: string;
   /** Last 4 characters ONLY — the existing `preview()` contract, never more. */
   readonly hint?: string;
   /** A non-secret principal (the ChatGPT account id sent as a header). */
@@ -88,7 +99,7 @@ export const FORBIDDEN_ACCOUNT_FIELDS: readonly string[] = [
   "refresh",
   "refreshToken",
   "password",
-  "credential"
+  "credential",
 ];
 
 /**

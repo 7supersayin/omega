@@ -39,7 +39,7 @@ export interface ConnectAddressIo extends Omit<ModelRegistryCommandIo, "prompt">
 }
 
 const USAGE =
-  "omega login <address> [--key-stdin | --auth-env NAME | --keyless] [--header Name=Value] [--model <id>] [--id <name>]";
+  "omega login <address> [--key-stdin | --auth-env NAME | --keyless] [--header Name=Value] [--model <id>] [--id <name>] [--default]";
 /** What is passed on to `omega providers add` as it is, each with its value. */
 const PASSED_ON = ["--id", "--label", "--header"] as const;
 
@@ -66,6 +66,7 @@ const FLAGS: Readonly<Record<string, boolean>> = {
   "--replace": false,
   "--discover": false,
   "--json": false,
+  "--default": false,
 };
 
 /** The first flag that is none of these, so that a slip in one is not passed over. Its value is never repeated. */
@@ -235,7 +236,7 @@ export async function connectAddress(
   // What new chats run on is for the person to choose, not for a model that wrote this command.
   const home = chatConfigHome(savedKeyStore(env).dir, env);
   const isDefault =
-    !insideOmega(io) && persistDefaultUserChatBackend(home, id, first, { onlyIfUnset: true });
+    !insideOmega(io) && persistDefaultUserChatBackend(home, id, first, { onlyIfUnset: !args.includes("--default") });
   if (args.includes("--json")) {
     line(JSON.stringify({ connected: { id, address: baseUrl, kind, models: ids, model: first } }));
     return 0;
@@ -348,4 +349,77 @@ export async function checkAdded(
     line(`Give it another key: omega provider rotate ${wordToCopy(id, "NAME")}`);
   if (state === "silent") line("Start it, or check its address with: omega provider list");
   return state === "works" ? 0 : 1; // one that was not tested is not called good, as with a company's key
+}
+
+import { readKeyFile, type ProxyTool, type ToolProxy } from "./connect/proxy-discover.js";
+import type { NotRead } from "./connect/bounded-file.js";
+import { reusableProxy } from "./connect/reuse-sync.js";
+import { shownAddress } from "./connect/service-address.js";
+
+const TOOL_NAME: Readonly<Record<ProxyTool, string>> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+};
+const KEY_FLAGS = ["--key-stdin", "--auth-env", "--key", "--api-key", "--keyless"] as const;
+
+/**
+ * `omega login --from-claude`, `omega login --from-codex`, and `omega login anthropic|openai --reuse` where that tool goes through a proxy: the
+ * same as `omega login <address>` with the address and the key that the tool has. Undefined when the tool names no proxy, so that the
+ * caller can take over its sign-in. The other codes are those of {@link connectAddress}.
+ */
+export async function connectToolProxy(
+  tool: ProxyTool,
+  args: readonly string[],
+  io: ConnectAddressIo = {},
+): Promise<number | undefined> {
+  const env = io.env ?? process.env;
+  const warn = (text: string): void =>
+    void (io.stderr ?? io.stdout ?? process.stderr).write(`${text}\n`);
+  const { proxy, unusable } = reusableProxy(tool, env);
+  if (unusable?.isNotRead === true)
+    warn(`Omega does not read the settings of ${TOOL_NAME[tool]}: ${unusable.why} (${unusable.file}).`);
+  else if (unusable !== undefined) {
+    warn(`${TOOL_NAME[tool]} goes through a proxy, but ${unusable.why} (${unusable.file}). Nothing was saved.`);
+    return 1;
+  }
+  if (proxy === undefined) return undefined;
+  // The key would leave the file of another program. That is for the person to say, not for a model that wrote this command.
+  if (insideOmega(io)) {
+    warn(`Only you can take over the proxy of ${TOOL_NAME[tool]}: run this command in a terminal of your own. Nothing was saved.`);
+    return 1;
+  }
+  if (!args.includes("--json"))
+    warn(`${TOOL_NAME[tool]} goes through a proxy at ${proxy.host} (${proxy.file}). Connecting it to Omega.`);
+  if (KEY_FLAGS.some((flag) => args.some((arg) => arg === flag || arg.startsWith(`${flag}=`))))
+    return await connectAddress(proxy.baseUrl, args, io);
+  if (proxy.keyVariable !== undefined)
+    return await connectAddress(proxy.baseUrl, ["--auth-env", proxy.keyVariable, ...args], io);
+  const inFile = proxy.keyFile === undefined ? undefined : readKeyFile(proxy.keyFile, env);
+  const key = proxy.key ?? (inFile !== undefined && "key" in inFile ? inFile.key : undefined);
+  if (key !== undefined) {
+    const { prompt: _, ...rest } = io;
+    // Never an argument: those are seen by other programs, and stay in histories.
+    return await connectAddress(proxy.baseUrl, ["--key-stdin", ...args], {
+      ...rest,
+      readStdin: async () => key.reveal(),
+    });
+  }
+  const why = keyNotRead(tool, proxy, inFile !== undefined && "why" in inFile ? inFile.why : undefined);
+  if (why !== undefined) {
+    const canAsk = io.prompt !== undefined || (io.isTty ?? process.stdin.isTTY === true);
+    warn(canAsk ? why : `${why} Pipe the key into: omega login ${wordToCopy(shownAddress(proxy.baseUrl), "ADDRESS")} --key-stdin`);
+    if (!canAsk) return 1;
+  }
+  return await connectAddress(proxy.baseUrl, args, io);
+}
+
+function keyNotRead(tool: ProxyTool, { keyFile, keyProgram }: ToolProxy, fileWhy?: NotRead): string | undefined {
+  if (fileWhy === "outside")
+    return `${TOOL_NAME[tool]} has its key from a file outside your home folder, which Omega does not open: ${keyFile}.`;
+  if (fileWhy === "others")
+    return `${TOOL_NAME[tool]} has its key from a file that others on this computer can change, so Omega does not use it: ${keyFile}.`;
+  if (keyFile !== undefined) return `The file that ${TOOL_NAME[tool]} has its key from holds no key: ${keyFile}.`;
+  if (keyProgram !== undefined)
+    return `${TOOL_NAME[tool]} gets its key from a program (${keyProgram}), which Omega does not start by itself.`;
+  return undefined;
 }

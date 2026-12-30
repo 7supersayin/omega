@@ -9882,7 +9882,8 @@ describe("chatCommand (X7 /init + command palette)", () => {
     const text = out.text();
     expect(text).not.toContain("omega-chat-health/v0");
     for (const command of ["/health", "/doctor", "/usage", "/framework", "/debug"]) {
-      expect(text).toContain(`Command not run: ${command} accepts only --json.`);
+      const accepts = command === "/usage" ? "--json and --refresh" : "--json";
+      expect(text).toContain(`Command not run: ${command} accepts only ${accepts}.`);
       expect(text).toContain(`Try: ${command} --json`);
       expect(text).toContain(`Search: /help ${command.slice(1)}`);
     }
@@ -9920,14 +9921,17 @@ describe("chatCommand (X7 /init + command palette)", () => {
         commandError: { protocol: string; input: string; token: string; reason: string; args: string; valid: string[] };
       });
     expect(errors).toHaveLength(invalidLines.length);
-    expect(errors.map((entry) => entry.commandError)).toEqual(invalidLines.map((line) => expect.objectContaining({
-      protocol: "omega-chat-command-error/v0",
-      input: line,
-      token: line.split(/\s+/, 1)[0]!,
-      reason: "unexpected-arguments",
-      args: "extra --json",
-      valid: ["--json"]
-    })));
+    expect(errors.map((entry) => entry.commandError)).toEqual(invalidLines.map((line) => {
+      const token = line.split(/\s+/, 1)[0]!;
+      return expect.objectContaining({
+        protocol: "omega-chat-command-error/v0",
+        input: line,
+        token,
+        reason: "unexpected-arguments",
+        args: "extra --json",
+        valid: token === "/usage" ? ["--json", "--refresh"] : ["--json"]
+      });
+    }));
     expect(provider.userInputs).toEqual([]);
     expect(provider.lastUserInput).toBe("");
   });

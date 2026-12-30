@@ -26,11 +26,11 @@ function run(t, source, nodeOptions) {
 
 const REPORT = `console.log(JSON.stringify({ args: process.argv.slice(2), mb: require("node:v8").getHeapStatistics().heap_size_limit / 2 ** 20 }));`;
 
-test("the compiler gets a heap of at least 9 GB, and a larger one of the caller stays", (t) => {
+test("the compiler gets a heap of at least 8 GB, and a larger one of the caller stays", (t) => {
   for (const [nodeOptions, least, most] of [
-    [undefined, 9216, Number.POSITIVE_INFINITY],
-    ["--max-old-space-size=2048", 9216, 10000],
-    ["--max-old-space-size=12000", 12000, 13000],
+    [undefined, 8192, Number.POSITIVE_INFINITY],
+    ["--max-old-space-size=2048", 8192, 9000],
+    ["--max-old-space-size=10000", 10000, 11000],
   ]) {
     const { stdout, stderr } = run(t, REPORT, nodeOptions);
     assert.equal(stderr, "");

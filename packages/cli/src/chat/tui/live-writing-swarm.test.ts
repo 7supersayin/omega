@@ -8,6 +8,7 @@
  *      settlement approval card, while switching to /mode plan tightens to refused.
  *   4. Main-chat file_write cannot collide with files owned by a running beside writing swarm.
  */
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -28,6 +29,7 @@ import {
   type ModelStreamEvent,
 } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TeamWatchEvent } from "../../society/member-watch.js";
 import { recordDirectoryTrustDecision } from "../directory-trust.js";
 const notifiedDecisions: { readonly message: string; readonly title?: string }[] = [];
 vi.mock("./notify.js", async (importOriginal) => {
@@ -274,6 +276,7 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
   ) {
     const cards: TuiApprovalRequest[] = [];
     const answers: string[] = [];
+    const worktrees: Extract<TeamWatchEvent, { kind: "worktree" }>[] = [];
     let failedEvents = 0;
     let current = "";
     let busy = false;
@@ -293,6 +296,9 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
       },
       onModelOptions: () => {},
       onSocietyTree: () => {},
+      onTeamWatch: (event) => {
+        if (event.kind === "worktree") worktrees.push(event);
+      },
       onSocietyBoardEvent: (ev) => {
         if (
           ev.kind === "agent.task.completed" &&
@@ -317,6 +323,7 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
     return {
       cards,
       answers,
+      worktrees,
       failedEvents: () => failedEvents,
       isBusy: () => busy,
     };
@@ -503,5 +510,62 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
       () => expect(notifiedDecisions.filter((d) => d.message.includes("finished"))).toHaveLength(1),
       { timeout: 10_000 },
     );
+  });
+
+  describe("in a git repository", () => {
+    beforeEach(() => {
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-C", workspace, ...args], { stdio: "ignore" });
+      writeFileSync(path.join(workspace, ".gitignore"), ".omega\n");
+      git("init", "-q", "-b", "main");
+      git("config", "user.name", "Person");
+      git("config", "user.email", "person@example.invalid");
+      git("add", "-A");
+      git("commit", "-qm", "first");
+    });
+    const swarm = async () => {
+      const provider = new GatedWritingModel({
+        files: ["physics.js", "audio.js"],
+        autoReleaseMembers: true,
+      });
+      const chat = await boot(provider, "auto-edit");
+      controller!.submit("Build physics and audio, use 2 agents");
+      return { chat, provider };
+    };
+
+    it("tells the screen each agent's branch, and that it was joined", async () => {
+      const { chat } = await swarm();
+      await vi.waitFor(
+        () => expect(chat.worktrees.filter(({ is }) => is === "merged")).toHaveLength(2),
+        { timeout: 60_000 },
+      );
+      const working = chat.worktrees.filter(({ is }) => is === "working");
+      expect(new Set(working.map(({ branch }) => branch)).size).toBe(2);
+      for (const { branch, path: checkout, of } of working) {
+        expect(branch).toMatch(/^omega\/chat\/swarm-/u);
+        expect(checkout).toContain("omega-chat-worktrees");
+        expect(of.memberId).not.toBe("");
+      }
+    });
+
+    it("starts nobody who writes while the policy is wrong, and does after the file is put right", async () => {
+      const settings = path.join(omegaHome, "config.json");
+      writeFileSync(settings, JSON.stringify({ chat: { swarmWorktree: "yes please" } }));
+      const { provider } = await swarm();
+      await vi.waitFor(
+        () => expect(provider.toolResults.join("")).toContain("must be auto, always or off"),
+        { timeout: 60_000 },
+      );
+      expect(provider.toolResults.join("")).toContain("No agent was started");
+      expect(existsSync(path.join(workspace, "src/physics.js"))).toBe(false);
+
+      // The same chat, without a new start.
+      writeFileSync(settings, JSON.stringify({ chat: { swarmWorktree: "off" } }));
+      controller!.submit("Build physics and audio again, use 2 agents");
+      await vi.waitFor(
+        () => expect(existsSync(path.join(workspace, "src/physics.js"))).toBe(true),
+        { timeout: 60_000 },
+      );
+    });
   });
 });

@@ -116,7 +116,7 @@ const unseenNamed = (lines: readonly string[]): number =>
   Number(/also to (\d+) lines? you have not seen/u.exec(lines.join("").replace(/\s+/gu, " "))?.[1] ?? 0);
 const occurrences = (lines: readonly string[], glyph: string) => lines.reduce(
   (count, line) => count + line.split(glyph).length - 1, 0);
-/** 150 wide signs in a window of 120 columns, beside the number of the line and its sign. */
+/** 200 wide signs in a window of 120 columns, beside the number of the line and its sign. */
 const ROWS_OF_A_LINE = 4;
 /** Twenty lines. */
 const bodyLines = (glyph: string, signs = 100) => Array.from({ length: 20 }, () => glyph.repeat(signs)).join("\n");
@@ -127,7 +127,7 @@ for (const route of ["ENTER", "ONCE", "SESSION"] as const) {
   const id = `AS4-A-REG3001-${route}`;
   it(id, async () => {
     const glyph = cp(0x1f260);
-    const request = await newFile(id, bodyLines(glyph, 150));
+    const request = await newFile(id, bodyLines(glyph, 200));
     expect(request.detail?.split("\n").filter((line) => line.startsWith("+")).length === 20
       && request.hasHiddenControlCharacters !== true,
     `${id}: exact printable twenty line producer schedule is intact`).toBe(true);
@@ -135,7 +135,7 @@ for (const route of ["ENTER", "ONCE", "SESSION"] as const) {
     try {
       await pause();
       const screen = await paint(view.lastFrame() ?? "", 120, 31);
-      const allPainted = occurrences(screen.lines, glyph) === 20 * 150;
+      const allPainted = occurrences(screen.lines, glyph) === 20 * 200;
       arm(); view.stdin.write(route === "ENTER" ? cp(13) : route === "ONCE" ? "1" : "2"); await keyAlone(); await pause();
       measure(id, { allPainted, granted: granted(view.decisions) });
       expect(!allPainted, `${id}: exact schedule has unpainted changed content`).toBe(true);

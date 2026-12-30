@@ -1,5 +1,5 @@
 /** The turns of the full-screen chat, on a real runtime: the second half. */
-import { AsyncLocalStorage } from "node:async_hooks";
+import { SHORT_COMPLETION_GUIDANCE } from "../deferred-tools-provider.js"; import { AsyncLocalStorage } from "node:async_hooks";
 import { createVertexGeminiStreamingProvider, markModelTransportFinal } from "@omega/core";
 import { describe, expect, it, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { chmod, mkdtemp, rm, readFile, writeFile, mkdir } from "node:fs/promises";
@@ -3347,8 +3347,9 @@ describe("live TUI controller (real runtime turn)", () => {
       timeout: 5_000,
     });
     expect(reboundStreamAttempts).toBe(2);
-    expect(reboundMessages).toContain(ALPHA_PARITY_COMPLETION_INSTRUCTIONS);
-    expect(reboundMessages.split(ALPHA_PARITY_COMPLETION_INSTRUCTIONS)).toHaveLength(2);
+    // The guidance goes out in its short form (deferred-tools-provider.ts), once.
+    expect(reboundMessages.split(JSON.stringify(SHORT_COMPLETION_GUIDANCE).slice(1, -1))).toHaveLength(2);
+    expect(reboundMessages).not.toContain(ALPHA_PARITY_COMPLETION_INSTRUCTIONS);
     // Retried in place by the REBOUND provider's own transport wrapper: a reconnect, not a turn retry.
     expect(c.status.some((status) => status.statusLabel?.startsWith("↻ retrying"))).toBe(false);
     expect(

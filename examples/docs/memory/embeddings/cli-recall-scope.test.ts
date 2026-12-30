@@ -27,7 +27,7 @@ test("only the omega CLI's own process installs the default memory embedder", ()
   const agents = main.indexOf('if (command === "agents")');
   const install = main.indexOf("installDefaultMemoryEmbedder(");
   assert.ok(agents >= 0 && install > agents, "the agents branch comes before the default embedder is installed");
-  assert.match(main.slice(agents, install), /runOmegaAgentsCli\(.*\);\s*return;/, "and returns before it");
+  assert.match(main.slice(agents, install), /runOmegaAgentsCli\([\s\S]*?\);\s*return;/, "and returns before it");
   assert.match(read("packages/agent-harness/src/agents/memory-retrieval.ts"), /STORE_OPTIONS = \{ embedder: null,/);
   assert.doesNotMatch(read("packages/agent-harness/src/agents/cli.ts"), /retrieval|OMEGA_SEMANTIC_RECALL/, "the agents CLI never opts in");
   // No source in the packages the project worker, the agent server or Omega Agents load installs one.

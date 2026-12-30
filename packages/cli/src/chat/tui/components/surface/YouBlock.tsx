@@ -10,7 +10,6 @@ import { cellWidth, headOf } from "../../../cell-width.js";
 import { bidiVisualText } from "../../bidi.js";
 import { rolesOf } from "../../theme.js";
 import type { WithTheme } from "../../types.js";
-import { AirRow } from "./AirRow.js";
 import { InMargin, YOU } from "./InMargin.js";
 import { fillOf, usePlace, type Fill } from "./place.js";
 import { endingAt, Row, type Piece } from "./Row.js";
@@ -97,7 +96,7 @@ export interface YouBlockProps extends WithTheme {
   readonly text: string;
   /** Not shown: nobody needs a time beside every message. Older callers still give it. */
   readonly time?: string | undefined;
-  /** A window with few rows: no air inside. */
+  /** Of callers that still give the height of the window: it is as many rows in every one. */
   readonly isLow?: boolean;
   /** Its first moment, or the moment one was brought to it: a little lighter. */
   readonly isNew?: boolean;
@@ -111,7 +110,6 @@ export const YouBlock = memo(function YouBlock({
   theme,
   columns,
   text,
-  isLow = false,
   isNew = false,
   saysWho = false,
   note,
@@ -176,14 +174,10 @@ export const YouBlock = memo(function YouBlock({
     </Box>
   );
   if (!hasBand) return block;
-  const hasAir = !isLow && !saysWho; // the signs of the edges are not read aloud
+  // The band itself tells it from the text around it: an edge above and below would make three rows of one.
   return (
-    <Box flexDirection="column" flexShrink={0}>
-      {hasAir ? <AirRow theme={theme} place={place} fill={fill} isUpper /> : null}
-      <InMargin theme={theme} columns={columns} words={saysWho ? "" : YOU} tone="you">
-        {block}
-      </InMargin>
-      {hasAir ? <AirRow theme={theme} place={place} fill={fill} /> : null}
-    </Box>
+    <InMargin theme={theme} columns={columns} words={saysWho ? "" : YOU} tone="you">
+      {block}
+    </InMargin>
   );
 });

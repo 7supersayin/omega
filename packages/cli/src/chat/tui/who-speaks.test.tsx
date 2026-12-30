@@ -48,7 +48,7 @@ describe("the name of Omega", () => {
       row("assistant", "Shall I?"),
     ];
     expect([...omegaBegins(messages, isDrawn)]).toEqual([messages[2], messages[5]]);
-    expect(drawChat(messages).match(/◆ Omega/gu)).toHaveLength(2);
+    expect(drawChat(messages).match(/◆/gu)).toHaveLength(2);
   });
 
   it("waits for a row that is drawn", () => {
@@ -67,28 +67,43 @@ describe("the name of Omega", () => {
     expect(omegaIsNext([row("user", "hi"), notice], isDrawn)).toBe(false);
   });
 
-  it("where it has a row of its own a sentence stands directly under it, steps and code after an empty row", () => {
+  it("in an ordinary window its star stands beside the first row, of a sentence, of steps and of code, and takes no row", () => {
     const rowsOf = (message: TuiMessage): string[] =>
       drawChat([row("user", "go"), message], 80)
         .split("\n")
         .slice(2)
         .map((line) => line.trimEnd());
-    expect(rowsOf(row("assistant", "Done."))).toEqual(["", "  ◆ Omega", "    Done."]);
-    expect(rowsOf(row("tool", "", { tool: TOOL })).slice(0, 3)).toEqual(["", "  ◆ Omega", ""]);
-    expect(rowsOf(row("assistant", "```\nnpm test\n```")).slice(0, 3)).toEqual([
-      "",
-      "  ◆ Omega",
-      "",
-    ]);
+    expect(rowsOf(row("assistant", "Done."))).toEqual(["", "  ◆ Done."]);
+    expect(rowsOf(row("tool", "", { tool: TOOL })).slice(0, 2)).toEqual(["", expect.stringMatching(/^ {2}◆ \S/u)]);
+    expect(rowsOf(row("assistant", "```\nnpm test\n```"))).toEqual(["", "  ◆ npm test"]);
   });
 
-  it("in a wide window it stands in the margin beside the first row of a sentence, and takes no row", () => {
+  it("never stands beside an empty row, whatever Omega says first", () => {
+    const first: readonly TuiMessage[] = [
+      row("assistant", "Done."),
+      row("system", "Omega asks before it edits files. Commands can also change files outside this folder.", { id: "start-safety-2" }),
+      row("system", "A sentence of the start.", { id: "before-chat-1" }),
+      row("tool", "", { tool: { name: "shell", state: "failed", detail: "npm test", output: "one\ntwo" } }),
+      row("tool", "", { toolGroup: [TOOL, { ...TOOL, state: "failed", output: "no such file" }] }),
+    ];
+    for (const columns of [60, 80, 100, 160])
+      for (const message of first) {
+        const picture = renderToString(
+          <MessageLine theme={plainTuiTheme} message={message} columns={columns} fullscreen beginsOmega />,
+          { columns },
+        );
+        const star = picture.split("\n").find((line) => line.includes("◆"));
+        expect(star, `${columns} ${message.id}\n${picture}`).toMatch(/◆ +(?:Omega +)?[^\s]/u);
+      }
+  });
+
+  it("in a wide window its star stands in the margin beside the first row of a sentence, and takes no row", () => {
     expect(
       drawChat([row("user", "go"), row("assistant", "Done.")])
         .split("\n")
         .slice(2)
         .map((line) => line.trimEnd()),
-    ).toEqual(["", " ◆ Omega     Done."]);
+    ).toEqual(["", "  ◆     Done."]);
   });
 
   it.each([100, 60, 40])(
@@ -123,7 +138,7 @@ describe("the name of Omega", () => {
       expect(lines(lastFrame() ?? "").slice(0, lines(settled).length)).toEqual(
         lines(settled.replace("◆", " ")),
       );
-      expect(settled).toContain("◆ Omega");
+      expect(settled).toContain("◆");
       expect(lastFrame()).not.toContain("◆");
     },
   );
