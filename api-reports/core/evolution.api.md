@@ -3013,6 +3013,11 @@ interface ModelProvider {
     readonly toolResultMedia?: readonly Modality[] | undefined;
 }
 
+// @public (undocumented)
+interface ModelProvider {
+    readonly refreshPromptCache?: (request: ModelRequest) => Promise<ModelUsage | undefined>;
+}
+
 // @public
 type ModelProviderBilling = "free" | "paid";
 
@@ -4575,6 +4580,11 @@ interface RuntimeContextManagerOptions {
     readonly thresholds: MonitorThresholds;
     readonly transcriptSummarizer?: TranscriptSummarizer;
     readonly windowMax?: number;
+}
+
+// @public (undocumented)
+interface RuntimeContextManagerOptions {
+    readonly windowBudget?: boolean;
 }
 
 // @public (undocumented)

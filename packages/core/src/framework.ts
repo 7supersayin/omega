@@ -4447,7 +4447,7 @@ export function gatewayModel(options: OmegaGatewayModelOptions = {}): ModelProvi
     return wrapDefaultSdkModelRetry(adaptive, retry, configuredEnv);
   }
   const provider = new ChatCompletionsCompatibleProvider({
-    ...resolveGatewayToolResultImageBridgeOptions(providerOptions, configuredEnv, resolvedModel),
+    ...resolveGatewayToolResultImageBridgeOptions(withNamedImageInput(providerOptions, configuredEnv), configuredEnv, resolvedModel),
     id: resolvedId,
     model: resolvedModel,
     baseUrl: resolvedBaseUrl,
@@ -9371,9 +9371,9 @@ function carryDefaultRetryTelemetry(provider: ModelProvider, wrapped: ModelProvi
   return wrapped;
 }
 
-import { gatewayRouteReadsImages } from "./model-registry/transport-flags.js";
+import { gatewayRouteReadsImages } from "./model-registry/transport-flags.js"; import { declaredModelCapabilities } from "./model-registry/model-capabilities.js";
 function resolveGatewayToolResultImageBridgeOptions(providerOptions: Record<string, unknown>, configuredEnv: Record<string, string | undefined>, resolvedModel: string): Record<string, unknown> {
-  if (providerOptions.toolResultImageBridge !== undefined || configuredEnv.OMEGA_TOOL_RESULT_IMAGES === "off" || !gatewayRouteReadsImages(resolvedModel)) return providerOptions;
+  if (providerOptions.toolResultImageBridge !== undefined || configuredEnv.OMEGA_TOOL_RESULT_IMAGES === "off" || !(declaredModelCapabilities(configuredEnv, resolvedModel)?.inputModalities?.includes("image") ?? gatewayRouteReadsImages(resolvedModel))) return providerOptions; // the operator's word goes before a guess from the name
   return { ...providerOptions, toolResultImageBridge: "user-message" as const };
 }
 // Declared last so the lines above keep their numbers (docs cite them).
@@ -9672,3 +9672,14 @@ export {
   type SocietyDeliberationTelemetry,
 } from "./society-deliberation.js";
 export * from "./autonomous-runtime.js";
+
+/** `OMEGA_INPUT_MODALITIES=text,image` says that a model Omega does not know reads images, so it gets those a tool returns too. */
+function withNamedImageInput(providerOptions: Record<string, unknown>, env: Readonly<Record<string, string | undefined>>): Record<string, unknown> {
+  const own = (name: string): string | undefined => Object.prototype.hasOwnProperty.call(env, name) ? env[name] : undefined;
+  // A list with an empty or unknown item names nothing here; the CLI refuses it before it comes this far.
+  const listed = (own("OMEGA_INPUT_MODALITIES") ?? "").split(",").map((word) => word.trim().toLowerCase());
+  const named = listed.includes("text") && listed.includes("image") && listed.every((word) => word === "text" || word === "image");
+  return named && ownField(providerOptions, "toolResultImageBridge") === undefined && own("OMEGA_TOOL_RESULT_IMAGES") !== "off"
+    ? { ...providerOptions, toolResultImageBridge: "user-message" as const }
+    : providerOptions;
+}

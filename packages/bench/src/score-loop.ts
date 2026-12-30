@@ -642,7 +642,7 @@ export function createTerminalBenchScoreLoopPlan(
       promotionAllowed: false,
       antiLeakNotes: [
         "Score-loop plans use redacted official evidence summaries and task ids only.",
-        "Exact task instructions, hidden tests, raw terminal logs, and solution files must remain benchmark-private.",
+        "Exact task instructions, raw terminal logs, and solution files must remain private to the task.",
         "Use score-loop findings for scoped repair and attempt-strategy selection, not global memory promotion."
       ]
     },
@@ -2160,7 +2160,7 @@ function repairQueueLesson(
     return "Inspect discovered supplied assets, load or exercise them through the task-shaped verifier, and prove expected asset grounding before accepting the trial.";
   }
   if (issueKinds.includes("local-verifier-overfit")) {
-    return "Assume the local verifier was too weak for the hidden grader; derive stricter adversarial task checks, repair behavior, and rerun proof-grade verification before accepting the trial.";
+    return "Assume the local verifier was too weak; derive stricter adversarial task checks, repair behavior, and rerun proof-grade verification before accepting the trial.";
   }
   if (issueKinds.includes("last-command-failure")) {
     return "Repair implementation behavior from the last failed terminal output, rerun the failing task-shaped command, and only then emit bridge proof.";

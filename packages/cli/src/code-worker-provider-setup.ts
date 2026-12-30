@@ -68,7 +68,7 @@ export interface CodeWorkerProviderSetupIo {
 }
 
 /**
- * Terminal-Bench release turns must use the transport whose native lifecycle can prove that no
+ * Exact release turns must use the transport whose native lifecycle can prove that no
  * request bytes were dispatched. A pooled fetch rejection before response headers is otherwise
  * ambiguous for a non-idempotent Responses POST and must remain fail-closed.
  */
@@ -142,7 +142,7 @@ export async function codeWorkerProviderFromArgs(
     }
   }
   // Standard interactive paths retain the hard per-model-call timeout. The validated
-  // Terminal-Bench child process is the sole exception; a bare gate flag is not sufficient.
+  // The release child process is the sole exception; a bare gate flag is not sufficient.
   const llmTimeoutRaw = valueAfter(args, "--llm-call-timeout-ms") ?? env.OMEGA_TB_LLM_CALL_TIMEOUT_MS ?? env.OMEGA_CODE_WORKER_LLM_TIMEOUT_MS;
   const llmCallTimeoutMs = releasePolicy.releaseGate
     ? undefined
@@ -165,7 +165,7 @@ export async function codeWorkerProviderFromArgs(
   }
   if (providerFlag === "anthropic") {
     // Native Anthropic Messages API — Anthropic's /v1/messages is not OpenAI-compatible, so the
-    // code-worker (and the Terminal-Bench bridge that drives it) needs the dedicated provider.
+    // code-worker (and the bridge that drives it) needs the dedicated provider.
     const anthropicId = valueAfter(args, "--provider-id") ?? "omega-code-worker-model";
     const anthropicModel = valueAfter(args, "--model") ?? env.OMEGA_CODE_WORKER_MODEL ?? "claude-sonnet-4-6";
     const anthropicAuthMode = valueAfter(args, "--auth-mode") ?? env.OMEGA_CODE_WORKER_AUTH_MODE ?? "apiKey";

@@ -6,7 +6,7 @@
  * This is the UPSTREAM PRODUCER for skills (the developer-facing `harness.defineSkill` wrapper is the
  * downstream consumer). It composes existing machinery, it does not rebuild it:
  *   - the held-out eval is `runHeldOutEval` (held-out-eval.ts) — the SAME producer-independent gate the
- *     GAIA/TB harness uses: the skill is EXECUTED (injected `SkillExecutor`) against held-out inputs and
+ *     task harness uses: the skill is EXECUTED (injected `SkillExecutor`) against held-out inputs and
  *     graded against their withheld expected outputs by an injected scorer;
  *   - admission is the ONE promotion kernel (`decidePromotion`) under a strong/execution contract, with
  *     the decision (promote AND refusal) recorded in the durable promotion ledger — mirroring

@@ -434,7 +434,7 @@ function prioritizedControllerAssetSample(tokens: readonly string[], limit: numb
     sample.push(token);
   };
   for (const token of tokens) {
-    if (isGpt2CheckpointOrBpeToken(token)) {
+    if (isModelAssetToken(token)) {
       add(token);
     }
   }
@@ -442,12 +442,6 @@ function prioritizedControllerAssetSample(tokens: readonly string[], limit: numb
     add(token);
   }
   return sample;
-}
-
-function isGpt2CheckpointOrBpeToken(token: string): boolean {
-  return /gpt-?2.*\.ckpt$/i.test(token) ||
-    /(?:^|[_.-])vocab\.bpe$/i.test(token) ||
-    /\.bpe$/i.test(token);
 }
 
 function formatAssetSummary(summary: BridgeControllerAssetSummary): string {
@@ -572,20 +566,6 @@ function generatedArtifactStubRetryInstruction(summary?: BridgeControllerAssetSu
     /(?:^|[_.-])(?:gpt|llm|model|checkpoint|ckpt|weights?|vocab|tokenizer|bpe|merges)(?:[_.-]|$)/i.test(token) ||
     /\.(?:safetensors|ckpt|pt|pth|onnx|gguf|bin|bpe)$/i.test(token)
   );
-  const hasGpt2Assets = sample.some((token) => /gpt-?2.*\.ckpt/i.test(token)) &&
-    sample.some((token) => /(?:^|[_.-])vocab\.bpe$/i.test(token) || /\.bpe$/i.test(token));
-  if (hasGpt2Assets) {
-    return [
-      base,
-      "GPT-2 checkpoint task rule: a valid repair must load the checkpoint/tensor weights and tokenizer assets and run GPT-2-style tokenization plus transformer/logit computation for generation.",
-      "Compact GPT-2 repair workflow: first prove BPE merge loading/encoding on the prompt, checkpoint tensor lookup with sane GPT-2 dimensions and named embedding/layernorm/attention/MLP tensors, a transformer-block operation path, vocabulary-wide logits, autoregressive context growth, and direct decoded text output for at least two prompts; then minify the C source under the byte limit.",
-      "Do not start by writing a smaller placeholder to /app/gpt2.c. Build a semantic probe first, then replace /app/gpt2.c only with code whose mechanism matches that probe.",
-      "If real BPE plus transformer/logit computation cannot fit yet, return the concrete failed verifier command/output and keep repairing instead of claiming OMEGA_TB_VERIFICATION.",
-      "Do not use checkpoint bytes or floats as a seed, entropy source, hash, FNV/FNV-1a asset hash, token-rotation driver, lookup table, sampled offsets, byte-window sampler, byte-level sampler, single-matrix dot-product sampler, minimal byte-level tokenizer, tiny unigram/BPE-frequency heuristic, stream hash, tiny embedding/logit surrogate, or tiny matrix/bigram-prior surrogate; do not select tokens by prompt/token hashes, invented scores, asset-hash token rotation, partial BPE candidates, repeated-token output, separator-heavy output, byte dumps, byte counts, wc -c, or output-shape smoke tests.",
-      "Final verification must run the program in the direct text-output shape the grader uses; od/xxd/hexdump and wc -c proof only hide invalid or semantically wrong generated text and are not acceptable.",
-      "Use direct /app asset paths or a single-quoted bash -lc command when locating assets so shell variables are not expanded before assignment."
-    ].join(" ");
-  }
   if (hasModelAssets) {
     return [
       base,
@@ -644,7 +624,7 @@ function focusInstruction(focus: TerminalBenchOfficialBridgeControllerFocus): st
     return "Focus: dependency/interpreter repair. Do not rely on bare pip or bare pytest. Identify the interpreter used by the failing verifier, install dependencies with that interpreter via python -m pip or python3 -m pip, then rerun the exact failed verifier through the same interpreter before proof. When converting pytest to python -m pytest, preserve every original path, flag, and test selector. If a /tmp Python probe, including /tmp/omega_probe*.py, imports task code from /app and failed with ModuleNotFoundError, the next terminal command must rerun that probe with PYTHONPATH=/app, for example PYTHONPATH=/app python3 -m pytest /tmp/omega_probe_<task>.py or PYTHONPATH=/app python3 /tmp/omega_probe_<task>.py. Do not retry the same /tmp probe without PYTHONPATH=/app.";
   }
   if (focus === "last-command-failure") {
-    return "Focus: the most recent terminal command failed before proof completion. Use the failed output as the primary repair clue, fix implementation behavior, and rerun that task-shaped command. If C/C++ stderr shows undefined references to libm symbols such as sqrt, exp, tanh, or pow, rerun with the math library after the source/object, for example gcc -O3 -o /app/a.out /app/gpt2.c -lm; placing -lm before the source can still fail under GNU ld. If stderr shows shell quoting, here-document, SyntaxError, unclosed string/parenthesis, or invalid command construction, do not rerun the same malformed command shape. Rebuild the verifier as the simplest executable command: prefer writing a short /tmp/omega_verify.py or /tmp/omega_verify.sh file, run a syntax check when available, then execute it as python3 /tmp/omega_verify.py or bash /tmp/omega_verify.sh and use that exact successful command in OMEGA_TB_VERIFICATION.";
+    return "Focus: the most recent terminal command failed before proof completion. Use the failed output as the primary repair clue, fix implementation behavior, and rerun that task-shaped command. If C/C++ stderr shows undefined references to libm symbols such as sqrt, exp, tanh, or pow, rerun with the math library after the source/object, for example gcc -O3 -o /app/a.out /app/program.c -lm; placing -lm before the source can still fail under GNU ld. If stderr shows shell quoting, here-document, SyntaxError, unclosed string/parenthesis, or invalid command construction, do not rerun the same malformed command shape. Rebuild the verifier as the simplest executable command: prefer writing a short /tmp/omega_verify.py or /tmp/omega_verify.sh file, run a syntax check when available, then execute it as python3 /tmp/omega_verify.py or bash /tmp/omega_verify.sh and use that exact successful command in OMEGA_TB_VERIFICATION.";
   }
   if (focus === "verifier-target-mismatch") {
     return "Focus: the verifier command selected no tests or lost the task target. Reconstruct the intended public verifier path/args from the prior failed command and filesystem, then rerun that exact target; do not run bare pytest over an empty directory.";

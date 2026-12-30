@@ -195,7 +195,7 @@ export function createDuckDuckGoSearchPort(options: { readonly fetchImpl?: Searc
   // NEVER throws — a scrape can rate-limit or drift. `ok` says whether the page REALLY answered: HTTP 200
   // with a result link or the no-results block (DDG_HTML_ANSWERED). A 202 (DDG's challenge), another 2xx or a
   // 200 page with neither did not answer, so the caller never reports it as "reached, no results".
-  async function htmlTopUp(query: string, out: WebSearchResult[], count: number, seen: Set<string>): Promise<{ ok: boolean; status?: number; unrecognized?: true }> {
+  async function htmlTopUp(query: string, out: WebSearchResult[], count: number, seen: Set<string>): Promise<{ ok: boolean; status?: number; unrecognized?: true; noRoute?: string }> {
     try {
       const res = await fetchImpl(htmlEndpoint, {
         method: "POST",
@@ -209,7 +209,7 @@ export function createDuckDuckGoSearchPort(options: { readonly fetchImpl?: Searc
       return DDG_HTML_ANSWERED.test(page) ? { ok: true, status: 200 } : { ok: false, status: 200, unrecognized: true };
     } catch (error) {
       if (error instanceof LocalOnlyError) throw error;
-      return { ok: false };
+      return { ok: false, noRoute: noRouteText(error) };
     }
   }
   return {
@@ -222,7 +222,7 @@ export function createDuckDuckGoSearchPort(options: { readonly fetchImpl?: Searc
       // 1. The Instant Answer API — fast, and the ONLY source of the curated abstract for entity queries.
       //    Fail-SOFT here (unlike before): a flaky IA response must not sink the whole search when the HTML
       //    results endpoint can still answer. Its status is kept for the error when the search cannot run.
-      let iaStatus: number | undefined;
+      let iaStatus: number | undefined; let iaNoRoute = "";
       try {
         const params = new URLSearchParams({ q: query, format: "json", no_html: "1", no_redirect: "1", t: "omega" });
         const res = await fetchImpl(`${endpoint}?${params.toString()}`, { headers: { Accept: "application/json" }, ...webRequestSignal() });
@@ -242,12 +242,12 @@ export function createDuckDuckGoSearchPort(options: { readonly fetchImpl?: Searc
           flattenDdgTopics(body.RelatedTopics, out, count, seen);
         }
       } catch (error) {
-        if (error instanceof LocalOnlyError) throw error;
+        if (error instanceof LocalOnlyError) throw error; iaNoRoute = noRouteText(error);
         // fall through to the HTML results endpoint
       }
       // 2. Top up with REAL ranked web results whenever the IA API came up short (the common case for
       //    research-style queries, where the IA API returns nothing). This is what makes keyless search work.
-      let html: { ok: boolean; status?: number; unrecognized?: true } = { ok: false };
+      let html: { ok: boolean; status?: number; unrecognized?: true; noRoute?: string } = { ok: false };
       if (out.length < count) {
         html = await htmlTopUp(query, out, count, seen);
       }
@@ -256,7 +256,7 @@ export function createDuckDuckGoSearchPort(options: { readonly fetchImpl?: Searc
       // HTML page answered with its results or its no-results block.
       if (out.length === 0 && !html.ok) {
         const htmlStatus = `${html.status ?? "error"}${html.unrecognized === true ? " without a results page" : ""}`;
-        throw new Error(`DuckDuckGo search failed (Instant Answer HTTP ${iaStatus ?? "error"}, HTML HTTP ${htmlStatus}). ${KEYLESS_SEARCH_DID_NOT_RUN}`);
+        throw new Error(`DuckDuckGo search failed (Instant Answer HTTP ${iaStatus ?? "error"}, HTML HTTP ${htmlStatus}${iaNoRoute || (html.noRoute ?? "")}). ${KEYLESS_SEARCH_DID_NOT_RUN}`);
       }
       return out.slice(0, count);
     }
@@ -888,3 +888,16 @@ import { replaceTags } from "./linear-text.js";
 import { sameHostFetch } from "./same-host-fetch.js";
 import { LocalOnlyError, localOnlyFetch } from "./local-only.js";
 import { textStart } from "./society-text-cut.js";
+
+/** `: connect ENETUNREACH …` for each address the system had no route to, else nothing. `fetch` keeps them in its causes. */
+function noRouteText(error: unknown): string {
+  const found = new Set<string>();
+  const visit = (value: unknown, depth: number): void => {
+    if (!(value instanceof Error) || depth > 4) return;
+    if (value.message.includes("ENETUNREACH")) found.add(value.message.slice(0, 120));
+    if (value instanceof AggregateError) for (const inner of value.errors.slice(0, 8)) visit(inner, depth + 1);
+    visit(value.cause, depth + 1);
+  };
+  visit(error, 0);
+  return found.size === 0 ? "" : `: ${[...found].join(", ")}`;
+}

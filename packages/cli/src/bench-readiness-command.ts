@@ -1538,7 +1538,7 @@ export async function benchScoreLadderCycleRunCommand(args: string[]): Promise<n
       antiLeakNotes: [
         "Score-ladder cycle receipts bind one rung run-chain receipt to the next ladder plan.",
         "They store artifact ids, paths, statuses, commands, and output digests only.",
-        "They do not store raw Harbor output, task instructions, hidden tests, solution files, or benchmark-private logs."
+        "They do not store raw Harbor output, task instructions, withheld verification cases, solution files, or benchmark-private logs."
       ]
     },
     metadata: cleanCliJson({
@@ -2449,7 +2449,7 @@ export async function benchScoreLoopRepairCycleRunCommand(args: string[]): Promi
       antiLeakNotes: [
         "Repair-cycle receipts bind a validated repair-chain receipt to fresh official rerun commands.",
         "They store command argv, artifact paths, statuses, and output hashes only.",
-        "They do not store raw Harbor output, task instructions, hidden tests, solution files, or worker terminal logs."
+        "They do not store raw Harbor output, task instructions, withheld verification cases, solution files, or worker terminal logs."
       ]
     },
     metadata: cleanCliJson({
@@ -2634,7 +2634,7 @@ export async function benchScoreLoopRepairCycleCompareCommand(args: string[]): P
       promotionAllowed: false,
       antiLeakNotes: [
         "Repair-cycle comparison receipts store score-loop ids, scores, deltas, decisions, and blocker counts only.",
-        "They do not store raw Harbor output, task instructions, hidden tests, solution files, or worker terminal logs."
+        "They do not store raw Harbor output, task instructions, withheld verification cases, solution files, or worker terminal logs."
       ]
     },
     metadata: cleanCliJson({
@@ -2827,7 +2827,7 @@ export async function benchScoreLoopCycleCommand(args: string[]): Promise<number
       promotionAllowed: false,
       antiLeakNotes: [
         "Score-loop cycle plans contain command paths, ids, and redacted controller state only.",
-        "They do not store raw Harbor output, task instructions, hidden tests, or solution files.",
+        "They do not store raw Harbor output, task instructions, withheld verification cases, or solution files.",
         "Use the generated run-chain receipt and next score-loop plan as benchmark-private loop evidence."
       ]
     }
@@ -3163,7 +3163,7 @@ export async function benchScoreLoopCycleRunCommand(args: string[]): Promise<num
       promotionAllowed: false,
       antiLeakNotes: [
         "Cycle-run receipts store command argv, artifact ids, paths, statuses, and output digests only.",
-        "They do not store raw Harbor output, hidden tests, solution files, or task-private logs.",
+        "They do not store raw Harbor output, withheld verification cases, solution files, or task-private logs.",
         "Use the referenced run-chain receipt and next score-loop plan as the auditable benchmark-private loop state."
       ]
     }
@@ -4385,7 +4385,7 @@ function createScoreLoopCyclePlanJson(input: {
       promotionAllowed: false,
       antiLeakNotes: [
         "Score-loop cycle plans contain command paths, ids, and redacted controller state only.",
-        "They do not store raw Harbor output, task instructions, hidden tests, or solution files.",
+        "They do not store raw Harbor output, task instructions, withheld verification cases, or solution files.",
         "Use the generated run-chain receipt and next score-loop plan as benchmark-private loop evidence."
       ]
     }

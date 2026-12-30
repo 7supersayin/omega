@@ -2915,6 +2915,11 @@ interface ModelProvider {
     readonly toolResultMedia?: readonly Modality[] | undefined;
 }
 
+// @public (undocumented)
+interface ModelProvider {
+    readonly refreshPromptCache?: (request: ModelRequest) => Promise<ModelUsage | undefined>;
+}
+
 // @public
 type ModelProviderBilling = "free" | "paid";
 
@@ -3884,6 +3889,11 @@ interface OmegaRuntimeRunOptions {
     readonly typedInput?: string;
 }
 
+// @public (undocumented)
+interface OmegaRuntimeRunOptions {
+    readonly promptCacheKeepAlive?: boolean | PromptCacheKeepAliveOptions;
+}
+
 // @public
 type OmegaSpeechAudioInput = Uint8Array | ArrayBuffer | Blob;
 
@@ -4266,6 +4276,12 @@ interface PressureSignals {
 }
 
 // @public
+interface PromptCacheKeepAliveOptions {
+    readonly intervalMs?: number;
+    readonly maxBeats?: number;
+}
+
+// @public
 type ProposedToolInputSchema = JsonObject & {
     readonly type: "object";
     readonly properties: JsonObject;
@@ -4577,6 +4593,11 @@ interface RuntimeContextManagerOptions {
     readonly thresholds: MonitorThresholds;
     readonly transcriptSummarizer?: TranscriptSummarizer;
     readonly windowMax?: number;
+}
+
+// @public (undocumented)
+interface RuntimeContextManagerOptions {
+    readonly windowBudget?: boolean;
 }
 
 // @public (undocumented)

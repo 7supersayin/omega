@@ -162,7 +162,7 @@ An agent's `toolConcurrency` takes precedence over the runtime's (`packages/core
 > [!WARNING]
 > **Limits.**
 > - `readOnly: true` is also your word that a call is safe beside the turn's other read-only calls; nothing checks it. A read-only tool that keeps state between calls (a cursor, a page token, one shared page or process) needs `metadata: { executionOrder: "serial" }`.
-> - A call that needs approval, a tool with a `repeatPolicy`, and a tool without `readOnly` run alone, whatever `toolConcurrency` says.
+> - A call that needs approval, a tool with a `repeatPolicy`, and a tool without `readOnly` run alone, whatever `toolConcurrency` says. Omega's own file searches, such as `find_files`, have a `repeatPolicy` and still overlap with other reads: only an exact repeat of an earlier call of the turn waits.
 > - Above `toolConcurrency` 1, a reason `approvalRequired` gives when a call is placed is kept for its approval check. After no reason, the check reads the callback again before the call runs, so a stricter posture set since still asks, though the reads beside it may be running. A callback reading earlier results of the turn needs `toolConcurrency: 1`.
 > - A runtime that sets both `approvalRequired` and a `beforeTool` [middleware](../../components/middleware-and-wrappers.md#run-middleware) runs every call alone, because an edit can change whether a call needs approval, unless the middleware declares with `editsArguments` that it leaves the call alone.
 > - `maxToolCalls` passed to `app.run` or `runAgent({ run })` caps each agent run, so every hop of a routed handoff gets the full cap; pass one `toolCallBudget` to cap the whole chain.

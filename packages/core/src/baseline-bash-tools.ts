@@ -22,7 +22,7 @@ import { defineTool, ToolRegistry } from "./tools.js";
 import { createCorePersonalTools, FILE_READ_MAX_BYTES, type CorePersonalToolOptions } from "./personal-tools.js";
 import { COMMAND_OUTPUT_DEFAULT_CHARS, COMMAND_OUTPUT_SANDBOX_KEEP_BYTES, COMMAND_STDERR_DEFAULT_CHARS, spillCommandOutput } from "./command-output-spill.js";
 import { unifiedDiff } from "./unified-diff.js"; import { withBuiltInToolIdentity } from "./built-in-tool-identity.js";
-import { applyFileEdits, type FileEditRequest } from "./file-edit-apply.js"; import { sha256Hex } from "./file-write-replaced.js";
+import { applyFileEdits, type FileEditRequest } from "./file-edit-apply.js"; import { sha256Hex } from "./file-write-replaced.js"; import { syntaxWarningField, syntaxWarningsField } from "./edit-syntax-check.js";
 import { fileMutationKey, withFileMutationLock, withSandboxFileLock } from "./file-mutation-queue.js";
 import { filterPathsByGlob, ripgrepFileListArgs } from "./file-glob.js";
 import { buildGrepArgs, type GrepOutputMode, type GrepToolRequest } from "./file-grep-args.js"; import { allowedGrepOutput, findStart, firstAllowed, posixGrepExitCode, protectedGrepOptions, PROTECTED_POSIX_GREP, protectedFindTests, ProtectedPathsSkipped, protectedRipgrepGlobs, searchPathArgument, searchPathFromRoot, unprotectedFindTests } from "./protected-search.js";
@@ -39,7 +39,7 @@ import type { JsonObject, JsonValue, SandboxRunCommand, SandboxSearchProtection,
 export interface BaselineBashToolOptions {
   /**
    * Cap on returned characters: grep matches and fetch_url bodies (default 20000), and each shell stream (default
-   * 10000, shown as a 6,000-character head and a 4,000-character tail). A shell stream over its cap comes back as its
+   * 10000, shown as a 3,333-character head and a 6,667-character tail). A shell stream over its cap comes back as its
    * head and tail after a notice, and the full output is saved (in the sandbox's `toolOutputDir`, else `.tool-output/`
    * at the root) for the model to read.
    */
@@ -654,7 +654,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
             return { ok: false, error: `could not read ${path}: ${err instanceof Error ? err.message : String(err)}` };
           }
           const outcome = applyFileEdits(content, edits);
-          if (!outcome.ok) return { ok: false, path, error: `${outcome.error} (${path})` };
+          if (!outcome.ok) return { ok: false, path, error: `${outcome.error} (${path})`, ...(outcome.missingEdits === undefined ? {} : await editMissFields(context, path, content, outcome.missingEdits, spill.readToolName)) };
           if (options.editFormatter !== undefined) {
             context.signal?.throwIfAborted();
           }
@@ -740,7 +740,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
             verification,
             replacements,
             edits: outcome.applied.length,
-            ...(editDiagnostics ? { editDiagnostics } : {}),
+            ...(editDiagnostics ? { editDiagnostics } : syntaxWarningField(path, content, finalContent)), // the host's own checker, else a quick look for damage this edit did
             ...(loose.length > 0 ? { matchedLoosely: loose.map((edit) => `edit ${edit.index + 1} matched ignoring ${edit.strictness}`) as JsonValue } : {}),
             // A no-op edit beside real ones is dropped instead of failing the batch; tell the model which.
             ...(outcome.skipped !== undefined ? { skippedEdits: outcome.skipped.map((index) => `edit ${index + 1} skipped: oldString and newString are identical`) } : {}),
@@ -820,7 +820,7 @@ async function applyMultiFilePatch(input: JsonObject, context: ToolExecutionCont
       }
       phase = "apply";
       for (const [key, { path, content }] of overlay) { failedPath = path; context.signal?.throwIfAborted(); await context.sandbox.writeFile(path, content); await rememberFileContent(context.sandbox, path, content, snapshots.get(key)?.content); committed.push(key); }
-      return { ok: true, committed: committed.map((key) => overlay.get(key)!.path), atomic: true };
+      return { ok: true, committed: committed.map((key) => overlay.get(key)!.path), atomic: true, ...syntaxWarningsField([...overlay].map(([key, { path, content }]) => ({ path, before: snapshots.get(key)?.content ?? "", after: content }))) };
     } catch (error) {
       if (phase !== "apply" || committed.length === 0) {
         return { ok: false, phase, committed: committed.map((key) => overlay.get(key)!.path), failedPath, failedWriteMayHaveChanged: phase === "apply", error: error instanceof Error ? error.message : String(error) };
@@ -927,4 +927,14 @@ function resolvedDefaultTimeoutMs(explicit: number | undefined): number {
   if (explicit !== undefined) return explicit;
   const surface = (process.env["OMEGA_CHAT_TOOL_SURFACE"] ?? process.env["OMEGA_TOOL_SURFACE"] ?? "").trim().toLowerCase();
   return surface === "apex" ? APEX_DEFAULT_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+}
+
+import { EditMisses, reportEditMiss } from "./runtime-velocity/edit-ergonomics.js";
+const editMisses = new EditMisses();
+
+/** Which edits of a refused batch missed, and after two misses in a row on the unchanged file, what to do instead. */
+async function editMissFields(context: ToolExecutionContext, path: string, content: string, missingEdits: readonly number[], read: string): Promise<JsonObject> {
+  const key = `${context.runId}\0${await fileMutationKey(context.sandbox, path)}`;
+  const misses = editMisses.miss(key, createHash("sha256").update(content, "utf8").digest("hex"));
+  return { ...reportEditMiss(misses, missingEdits, { read, write: "file_write" }) } as unknown as JsonObject;
 }

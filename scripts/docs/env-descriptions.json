@@ -339,9 +339,17 @@
       "group": "Model endpoints",
       "description": "`off`, `0` or `false` stops OpenRouter providers sending the app attribution headers `HTTP-Referer` and `X-Title` (Omega's documentation URL and `Omega` by default) to `https://openrouter.ai/api/v1`. An `openRouter.appAttribution` option wins over the variable."
     },
+    "OMEGA_CONTEXT_COMPACTION": {
+      "group": "Chat and the terminal CLI",
+      "description": "`0` stops an unattended `omega chat` run (`--json`, a one-shot message or no terminal) replacing older turns with a summary the model writes when the transcript nears the context window; `--no-auto-compact` does the same for one chat. In `omega code-worker chat`, where it is off by default, `1` turns it on when deep context is active, as `--context-compaction` does."
+    },
+    "OMEGA_MODEL_CAPABILITIES_FILE": {
+      "group": "Model endpoints",
+      "description": "A JSON file that says what a model behind the `gateway` backend takes: `{ \"version\": 1, \"models\": { \"<model id>\": { \"input_modalities\": [\"text\", \"image\"] } } }`. With `image`, the model is offered `view_image`; without it, never. It holds for the Chat Completions route. Default `<omega home>/model-capabilities.json`, when that file exists."
+    },
     "OMEGA_OFFLINE": {
       "group": "Network and updates",
-      "description": "`1` stops the CLI fetching its model list over the network (the models.dev catalog and each connected provider's own model list), and keeps the CLI's default memory embedder off, so recall stays lexical whatever embedding keys are set."
+      "description": "`1` stops the CLI fetching its model list over the network (the models.dev catalog and each connected provider's own model list), and keeps the CLI's default memory embedder off, so recall stays lexical whatever embedding keys are set. `omega chat` then offers the model no web tools, also when a host passes its own `fetch`."
     },
     "OMEGA_LOCAL_ONLY": {
       "group": "Chat and the terminal CLI",
@@ -642,6 +650,14 @@
     "OMEGA_PAIR_URL_BASE": {
       "group": "Integrations",
       "description": "Base URL for an approval link in `omega login --pair`. Unset, the headless box prints only the pairing code (`packages/cli/src/chat/pair-login.ts:609`)."
+    },
+    "OMEGA_TRAJECTORY_OUT": {
+      "group": "Chat and the terminal CLI",
+      "description": "File that `omega chat` writes the run to as one ATIF-v1.7 JSON document, with secrets masked. `--trajectory-out` takes precedence. The full-screen chat writes none."
+    },
+    "OMEGA_INPUT_MODALITIES": {
+      "group": "Model endpoints",
+      "description": "What the model of the route reads: `text`, or `text,image`. With `text`, a message with an image is refused before it is sent and an image a tool returned becomes a line of text. Any other value is refused, a list with an empty item (`text,`) included. Unset or empty, Omega uses what it knows about the model."
     },
     "OMEGA_THREADS_SERVER": {
       "group": "Chat and the terminal CLI",
@@ -1142,10 +1158,6 @@
     "OMEGA_TB_VERTEX_TOKEN_FILE": {
       "group": "Benchmarks and Terminal-Bench (internal)",
       "description": "Fallback for `OMEGA_CODE_WORKER_TOKEN_FILE`: a refreshed Vertex access token file."
-    },
-    "OMEGA_TB_CONTEXT_COMPACTION": {
-      "group": "Benchmarks and Terminal-Bench (internal)",
-      "description": "A true value (`1`, `true`, `on` or `yes`, case-insensitive) turns on transcript compaction in the code-worker chat runtime when deep context is active, like `--context-compaction` (`packages/cli/src/code-worker-chat-runtime.ts:381-382`, `:1656-1660`)."
     },
     "OMEGA_TB_ANTHROPIC_PROMPT_CACHING": {
       "group": "Benchmarks and Terminal-Bench (internal)",

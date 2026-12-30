@@ -9905,6 +9905,11 @@ export interface AnthropicMessagesOptions extends OmegaNativeStructuredOutputOpt
     readonly userId?: string;
 }
 
+// @public (undocumented)
+export interface AnthropicMessagesOptions {
+    readonly expectedIdleMs?: number;
+}
+
 // @public
 export class AnthropicMessagesProvider implements ModelProvider {
     get [OMEGA_MODEL_PROVIDER_SERVER_TOOL_ROUTE](): boolean;
@@ -9923,6 +9928,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
     readonly honorsMaxOutputTokens = true;
     get id(): string;
     readonly keepsTurnHints: boolean;
+    refreshPromptCache(request: ModelRequest): Promise<ModelUsage | undefined>;
     readonly requestModel: string;
     stream(unmaskedRequest: ModelRequest): AsyncIterable<ModelStreamEvent>;
     readonly supports: readonly ["text", "image", "file"];
@@ -15170,6 +15176,29 @@ export interface C3bFirewallDecision {
 }
 
 // @public
+export const CACHE_KEEP_ALIVE_INTERVAL_MS = 270000;
+
+// @public
+export const CACHE_KEEP_ALIVE_MAX_BEATS = 12;
+
+// @public (undocumented)
+export interface CacheKeepAlive {
+    stop(): Promise<number>;
+}
+
+// @public (undocumented)
+export interface CacheKeepAliveOptions {
+    readonly intervalMs?: number;
+    readonly lastRequestStartedAtMs: number;
+    readonly maxBeats?: number;
+    // (undocumented)
+    readonly now?: () => number;
+    readonly refresh: (signal: AbortSignal) => Promise<boolean>;
+    // (undocumented)
+    readonly signal?: AbortSignal | undefined;
+}
+
+// @public
 export function cacheRateAdjustmentUsd(usage: {
     readonly inputTokens?: number;
     readonly cacheReadInputTokens?: number;
@@ -15178,7 +15207,29 @@ export function cacheRateAdjustmentUsd(usage: {
 } | undefined, price: OmegaModelPrice | undefined, inputTokens?: number | undefined): number;
 
 // @public
+export interface CacheRates {
+    // (undocumented)
+    readonly read: number;
+    // (undocumented)
+    readonly write: number;
+}
+
+// @public
 export function cacheWrite1hRate(price: OmegaModelPrice): number;
+
+// @public
+export interface CacheWriteTiers {
+    // (undocumented)
+    readonly fiveMinute?: number;
+    // (undocumented)
+    readonly oneHour?: number;
+}
+
+// @public
+export function cacheWriteTiers(usage: Pick<ModelUsage, "cacheWriteInputTokens" | "cacheWrite1hInputTokens"> | undefined): CacheWriteTiers;
+
+// @public
+export type CacheWriteTtl = "5m" | "1h";
 
 // @public
 export const CALENDLY_DEFAULT_TIMEOUT_MS = 30000;
@@ -17073,6 +17124,11 @@ type ChildModelObservers = Pick<OmegaAppRunOptions, "onModelStreamEvent" | "onMo
 export function childRowsToDelete(runId: string, parentOf: ReadonlyMap<string, string>, linksOf: ReadonlyMap<string, readonly string[]>, linkedFrom: ReadonlyMap<string, readonly string[]>): Set<string>;
 
 // @public
+export function chooseCacheWriteTtl(options?: {
+    readonly expectedIdleMs?: number;
+}): CacheWriteTtl;
+
+// @public
 export function chooseEgressAddress(list: SandboxEgressAllowlist, requestedHost: string, resolve: (host: string) => Promise<readonly string[]>): Promise<{
     readonly address: string;
 } | {
@@ -17313,6 +17369,9 @@ export function classifyTbRun(signals: TbRunSignals, diagnosis: TbDiagnosis): Tb
 
 // @public
 export function classifyTbRunFromDiagnosisOnly(signals: TbRunSignals): TbFailureClassification;
+
+// @public
+export function classifyTerminalOutcome(input: TerminalOutcomeInput): TerminalOutcome;
 
 // @public
 export function classifyToolMessageReceiptEvidence(message: Message): "receipts" | "unknown" | "none";
@@ -18642,6 +18701,25 @@ export interface CompactInteractiveWorkerSessionOptions {
     readonly maxSummaryBytes?: number;
     // (undocumented)
     readonly metadata?: JsonObject;
+}
+
+// @public (undocumented)
+export interface CompactionDecision {
+    // (undocumented)
+    readonly action: "wait" | "compact" | "force";
+    // (undocumented)
+    readonly budgetTokens: number;
+    // (undocumented)
+    readonly reason: "below_budget" | "not_paid_back" | "pays_back" | "window" | "hard_cap";
+}
+
+// @public (undocumented)
+export interface CompactionState extends InputBudgetOptions {
+    readonly eviction?: EvictionPlan | undefined;
+    // (undocumented)
+    readonly expectedRequests: number;
+    // (undocumented)
+    readonly usedTokens: number;
 }
 
 // @public
@@ -28026,6 +28104,9 @@ export function decideArchitectureGraphProposalQueueRecord(record: ArchitectureG
 export function decideBrowserApproval(config: BrowserGovernanceConfig, request: BrowserApprovalRequest): Promise<BrowserApprovalDecision>;
 
 // @public
+export function decideCompaction(state: CompactionState): CompactionDecision;
+
+// @public
 export function decideContextAction(state: MonitorState, thresholds: MonitorThresholds, fok?: number | undefined): ContextDecision;
 
 // @public
@@ -28517,6 +28598,9 @@ export const DEFAULT_AGE_UP_MS = 300000;
 
 // @public
 export const DEFAULT_AGENT_PROCESS_MAX_RETRIES = 3;
+
+// @public
+export const DEFAULT_CACHE_WRITE_TTL: CacheWriteTtl;
 
 // @public
 export const DEFAULT_CONFORMANCE_OUTPUT_CAP_BYTES = 1000;
@@ -34259,6 +34343,17 @@ export interface EventWorkflowWaitOptions {
 }
 
 // @public
+export function evictionBreakEvenRequests(plan: EvictionPlan): number;
+
+// @public (undocumented)
+export interface EvictionPlan {
+    readonly droppedTokens: number;
+    // (undocumented)
+    readonly rates: CacheRates;
+    readonly rewrittenTokens: number;
+}
+
+// @public
 export interface EvidenceGroundingResult {
     // (undocumented)
     readonly grounded: boolean;
@@ -35922,6 +36017,7 @@ export type FileEditOutcome = {
     readonly ok: false;
     readonly error: string;
     readonly editIndex: number;
+    readonly missingEdits?: readonly number[];
 };
 
 // @public (undocumented)
@@ -43086,6 +43182,15 @@ export function inModelCallResends<T>(count: number, attempt: () => T): T;
 // @public
 export function innovationPressureFrom(signals: ThreatSignals): number;
 
+// @public (undocumented)
+export interface InputBudgetOptions {
+    readonly replyTokens?: number | undefined;
+    // (undocumented)
+    readonly safetyTokens?: number | undefined;
+    // (undocumented)
+    readonly windowTokens: number;
+}
+
 // @public
 export function inputHashOf(input: JsonValue | undefined): string;
 
@@ -44603,6 +44708,9 @@ export function judgeToolTrajectory(actual: readonly ToolCall[], params: unknown
 
 // @public
 export function judgeToolUse(toolResults: readonly ToolResult[], options: ToolUseJudgeOptions, judgeId?: string, weight?: number, required?: boolean, threshold?: number): ToolUseJudgeResult;
+
+// @public
+export function keepAliveBeatLimit(rates?: CacheRates): number;
 
 // @public (undocumented)
 export interface KeepBestRatchet<T> {
@@ -47284,6 +47392,8 @@ export class LocalSandbox implements Sandbox {
     describeTempDirectory(): SandboxTempDirectoryReport;
     dispose(): Promise<void>;
     protected fileToolReadRoots(): readonly string[];
+    // (undocumented)
+    protected fileToolWriteRoots(): readonly string[];
     inspectCommand(command: SandboxRunCommand, allowedReads?: readonly string[], tell?: {
         readonly filledIn?: boolean;
     }): Promise<SandboxCommandInspection>;
@@ -53018,6 +53128,11 @@ export interface ModelProvider {
     readonly toolResultMedia?: readonly Modality[] | undefined;
 }
 
+// @public (undocumented)
+export interface ModelProvider {
+    readonly refreshPromptCache?: (request: ModelRequest) => Promise<ModelUsage | undefined>;
+}
+
 // @public
 export type ModelProviderBilling = "free" | "paid";
 
@@ -58367,7 +58482,7 @@ export type OmegaAdversarialVerificationReceipt =
     readonly claim: string;
     readonly retries?: number;
 }
-/** Narrow Terminal-Bench deferral. Shape is load-bearing for the official-grader handoff guard. */
+/** Narrow official-grader deferral. Shape is load-bearing for the official-grader handoff guard. */
 | {
     readonly status: "deferred_to_official_grader";
     readonly authority: typeof OMEGA_TERMINAL_BENCH_OFFICIAL_GRADER_RELEASE_AUTHORITY;
@@ -67391,7 +67506,7 @@ export const omegaRuntimeAdapterSchema: {
         };
         RuntimeAdapterAuth: {
             type: string;
-            enum: ("none" | "api_key" | "oauth" | "webhook_secret" | "pairing" | "local_profile" | "service_account")[];
+            enum: ("none" | "oauth" | "api_key" | "webhook_secret" | "pairing" | "local_profile" | "service_account")[];
         };
         RuntimeAdapterRisk: {
             type: string;
@@ -67411,7 +67526,7 @@ export const omegaRuntimeAdapterSchema: {
         };
         RuntimeAdapterInvocationStatus: {
             type: string;
-            enum: ("accepted" | "succeeded" | "failed" | "waiting" | "running" | "proposed" | "cancelled" | "timed_out")[];
+            enum: ("failed" | "accepted" | "succeeded" | "waiting" | "running" | "proposed" | "cancelled" | "timed_out")[];
         };
         RuntimeAdapterCredentialKind: {
             type: string;
@@ -68274,6 +68389,11 @@ export interface OmegaRuntimeRunOptions {
     readonly goalInput?: string;
     readonly saveTurnNotes?: () => boolean;
     readonly typedInput?: string;
+}
+
+// @public (undocumented)
+export interface OmegaRuntimeRunOptions {
+    readonly promptCacheKeepAlive?: boolean | PromptCacheKeepAliveOptions;
 }
 
 // @public (undocumented)
@@ -77493,6 +77613,12 @@ export { PromotionSubjectInput }
 export { PromotionSubjectKind }
 
 // @public
+interface PromptCacheKeepAliveOptions {
+    readonly intervalMs?: number;
+    readonly maxBeats?: number;
+}
+
+// @public
 export interface PromptMessage {
     // (undocumented)
     readonly content: string;
@@ -79177,6 +79303,9 @@ export interface ReadSqlTableSchemasOptions {
 
 // @public
 export function readSubagentModelPolicy(value: unknown): SubagentModelPolicy | undefined;
+
+// @public
+export function readTerminalOutcome(value: unknown): TerminalOutcome | undefined;
 
 // @public
 export function readTranscriptCheckpoint(workspaceRootDir: string, scope?: string): readonly Message[] | undefined;
@@ -83225,6 +83354,9 @@ export function renderSocietyChildHandoffs(handoffs: readonly SocietyChildHandof
 export function renderSql(sql: string, params: readonly unknown[]): string;
 
 // @public
+export function renderStateCapsule(capsule: StateCapsule): string;
+
+// @public
 export function renderSurfaceFact(value: SurfaceParityValue<unknown>): string;
 
 // @public
@@ -86931,6 +87063,11 @@ export interface RuntimeContextManagerOptions {
 }
 
 // @public (undocumented)
+export interface RuntimeContextManagerOptions {
+    readonly windowBudget?: boolean;
+}
+
+// @public (undocumented)
 export class RuntimeCuriosity {
     constructor(options: RuntimeCuriosityOptions);
     hypothesis(id: string): Hypothesis | undefined;
@@ -87562,6 +87699,9 @@ export interface SaasLoaderCommonOptions {
     readonly onSkip?: (skip: SaasDocumentSkip) => void;
     readonly signal?: AbortSignal;
 }
+
+// @public
+export function safeInputBudget(options: InputBudgetOptions): number;
 
 // @public (undocumented)
 export function safeScratchPath(rawPath: unknown): string;
@@ -97675,6 +97815,9 @@ export interface StartBrowserSessionInput {
 }
 
 // @public
+export function startCacheKeepAlive(options: CacheKeepAliveOptions): CacheKeepAlive;
+
+// @public
 export interface StartRealtimeRoomTurnInput {
     readonly metadata?: JsonObject;
     readonly participantId?: string;
@@ -97693,6 +97836,20 @@ export interface StartServiceInput {
     readonly onProgress?: (progress: ServiceStartupProgress) => void;
     readonly ports: readonly ServicePortSpec[];
     readonly readinessTimeoutMs?: number;
+}
+
+// @public
+export interface StateCapsule {
+    // (undocumented)
+    readonly checksRun: readonly string[];
+    // (undocumented)
+    readonly filesChanged: readonly string[];
+    // (undocumented)
+    readonly goal: string;
+    // (undocumented)
+    readonly nextAction?: string | undefined;
+    // (undocumented)
+    readonly unresolvedErrors: readonly string[];
 }
 
 // @public (undocumented)
@@ -101457,6 +101614,9 @@ export interface TenantRouterOwnerCacheOptions {
     ttlMs: number;
 }
 
+// @public
+export const TERMINAL_OUTCOMES: readonly ["completed_with_output", "output_truncated", "empty_reply", "refusal", "budget_exhausted", "tool_error_halted", "timeout_with_artifacts", "aborted"];
+
 // @public (undocumented)
 export interface TerminalBrowserEvidence {
     // (undocumented)
@@ -101627,6 +101787,19 @@ export interface TerminalFilesystemFile {
     readonly path: string;
     // (undocumented)
     readonly sha256: string;
+}
+
+// @public (undocumented)
+export type TerminalOutcome = (typeof TERMINAL_OUTCOMES)[number];
+
+// @public (undocumented)
+export interface TerminalOutcomeInput {
+    readonly declined?: boolean;
+    readonly haltedByToolError?: boolean;
+    readonly hasArtifacts?: boolean;
+    readonly hasOutput: boolean;
+    readonly stopReason?: string | undefined;
+    readonly truncated?: boolean;
 }
 
 // @public

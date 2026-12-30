@@ -81,12 +81,41 @@ export function createRunToolMediaWindow(
   });
   const admission: ToolMediaAdmissionBudget = {
     reserve(parts, options) {
+      // A committed result can carry an image plus an independent audio/file attachment. Keep
+      // image FIFO eviction scoped to image parts so an expired screenshot does not erase audio.
+      const imageParts = options?.replaceable === true ? parts.filter((part) => part.type === "image") : [];
+      const otherParts = options?.replaceable === true ? parts.filter((part) => part.type !== "image") : parts;
+      if (imageParts.length > 0 && otherParts.length > 0) {
+        const fixed = budget.reserve(otherParts);
+        if (!fixed.accepted) return { ...fixed, parts: parts.length };
+        const images = budget.reserve(imageParts, { replaceable: true });
+        if (!images.accepted) {
+          fixed.release();
+          return { ...images, parts: parts.length };
+        }
+        let active = true;
+        const release = (): void => {
+          if (!active) return;
+          active = false;
+          fixed.release();
+          images.release();
+        };
+        const reservation = {
+          accepted: true as const,
+          parts: parts.length,
+          encodedBytes: (fixed.encodedBytes ?? 0) + (images.encodedBytes ?? 0),
+          release,
+        };
+        releases.set(parts, release);
+        return reservation;
+      }
       const reservation = budget.reserve(parts, options);
       if (reservation.accepted) releases.set(parts, reservation.release);
       return reservation;
     },
     snapshot: () => budget.snapshot()
   };
+  Object.defineProperty(admission, "__omegaImageEvictionWindow", { value: true });
   return {
     admission,
     readmit(executed, rewritten) {
@@ -109,11 +138,14 @@ export function createRunToolMediaWindow(
       const annotations = annotationsOf(rewritten.name);
       const reservation = admission.reserve(
         media,
-        annotations?.resultMediaRetention === "recent" ? { replaceable: true } : undefined
+        annotations?.resultMediaRetention === "recent" ||
+        (annotations?.resultMediaRetention !== "run" && media.some((part) => part.type === "image"))
+          ? { replaceable: true }
+          : { replaceable: false }
       );
       if (reservation.accepted) return { ...rewritten, media };
       const metadata: JsonObject = rewritten.metadata ?? {};
-      const count = (key: string): number => (typeof metadata[key] === "number" ? metadata[key] as number : 0);
+      const count = (key: string): number => Object.hasOwn(metadata, key) && typeof metadata[key] === "number" ? metadata[key] as number : 0;
       const required = new Set<string>(annotations?.resultMedia ?? []);
       if (media.some((part) => required.has(part.type))) {
         return {

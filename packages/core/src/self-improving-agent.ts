@@ -189,3 +189,33 @@ export function selfImproveAgentSpec(input: SelfImproveAgentSpecInput): SelfImpr
     applied
   };
 }
+
+import {
+  createCandidatePatchEnvelope,
+  evaluateCertifiedHoldoutGate,
+  rollbackCandidatePatch,
+  type CandidatePatchEnvelope,
+  type CertifiedHoldoutGate,
+  type CertifiedHoldoutGateInput
+} from "./certified-self-improvement.js";
+
+export interface CertifiedSelfImprovementInput {
+  readonly parent: string;
+  readonly candidate: string;
+  readonly maxChangedBytes: number;
+  readonly holdout: CertifiedHoldoutGateInput;
+}
+export interface CertifiedSelfImprovementOutcome {
+  readonly protocol: typeof import("./certified-self-improvement.js").OMEGA_CERTIFIED_SELF_IMPROVEMENT_PROTOCOL;
+  readonly envelope: CandidatePatchEnvelope;
+  readonly gate: CertifiedHoldoutGate;
+  readonly applied: string;
+  readonly rolledBack: boolean;
+}
+export function certifySelfImprovementCandidate(input: CertifiedSelfImprovementInput): CertifiedSelfImprovementOutcome {
+  const envelope = createCandidatePatchEnvelope(input.parent, input.candidate, input.maxChangedBytes);
+  const evidenceBound = input.holdout.parentSha256 === envelope.parentSha256 && input.holdout.candidateSha256 === envelope.candidateSha256;
+  const gate = evaluateCertifiedHoldoutGate({ ...input.holdout, parentSha256: envelope.parentSha256, candidateSha256: envelope.candidateSha256, evidenceBound });
+  if (gate.decision === "promote") return { protocol: gate.protocol, envelope, gate, applied: input.candidate, rolledBack: false };
+  return { protocol: gate.protocol, envelope, gate, applied: rollbackCandidatePatch(input.candidate, envelope), rolledBack: true };
+}
