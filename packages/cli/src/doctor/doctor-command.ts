@@ -199,11 +199,11 @@ export function formatDoctorCheckRows(results: readonly DoctorCheckResult[], ind
   return lines;
 }
 
-export const DOCTOR_USAGE = "usage: omega doctor [--fix] [--online] [--verbose] [--json]\n       omega doctor sandbox [--json]\n       omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]\n       omega doctor --store <path> [--json]\n";
+export const DOCTOR_USAGE = "usage: omega doctor [--fix] [--online] [--proxy] [--verbose] [--json]\n       omega doctor sandbox [--json]\n       omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]\n       omega doctor --store <path> [--json]\n";
 
 /** The first argument `omega doctor` does not take, named; undefined when every argument is one it reads. */
 function doctorArgumentProblem(args: readonly string[]): string | undefined {
-  const unknown = args.find((arg) => arg !== "--fix" && arg !== "--online" && arg !== "--verbose" && arg !== "--json" && arg !== "--help" && arg !== "-h");
+  const unknown = args.find((arg) => arg !== "--fix" && arg !== "--online" && arg !== "--proxy" && arg !== "--verbose" && arg !== "--json" && arg !== "--help" && arg !== "-h");
   if (unknown === undefined) return undefined;
   return unknown.startsWith("-") ? `unknown flag ${unknown}.` : `unexpected argument ${unknown}.`;
 }
@@ -235,6 +235,9 @@ export async function runDoctorCommand(
   const isForPerson = !json && isChatOutputTty(io) && !hasFlag(args, "--verbose");
   if (!json) writeOut(io, isForPerson ? "Looking at your setup ...\n\n" : "omega doctor — checking your setup\n\n"); // before the checks: they can take some seconds
   let { results, chatConfigPath, servers, chosen } = collectMachineDoctorChecks(env, workspaceRoot, io, await doctorBrowserProbe(env));
+  if (hasFlag(args, "--proxy")) {
+    results = [...results, ...(await proxyDoctorChecks(env, io.fetch ?? fetch))];
+  }
   const fixable = results.filter((r): r is DoctorCheckResult & { fix: NonNullable<DoctorCheckResult["fix"]> } => r.fix !== undefined);
 
   const fixLines: string[] = [], repaired: { ok: boolean; said: string }[] = [];
@@ -249,6 +252,7 @@ export async function runDoctorCommand(
     }
     // Re-measure so the printed rows / report describe the post-fix state, not the one just repaired.
     results = collectMachineDoctorChecks(env, workspaceRoot, io, await doctorBrowserProbe(env)).results;
+    if (hasFlag(args, "--proxy")) results = [...results, ...(await proxyDoctorChecks(env, io.fetch ?? fetch))];
   } const langGraph = await checkLangGraphPackages(workspaceRoot, env); if (langGraph !== undefined) results = [...results, langGraph];
   results = withProviderAddressRow(results, env, workspaceRoot); if (online) {
     results = await applyDoctorOnlineMcpChecks(await askedServers(await applyDoctorOnlineCredentialChecks(results, env, io.fetch), servers, { env, workspaceRoot, chosen, fetch: io.fetch }), rawMcpServers(readJsonFile(userChatConfigPath(env)).parsed), env, io.mcpClientFactory);
@@ -313,6 +317,7 @@ async function runDoctorMachineOrServer(
   const problem = doctorArgumentProblem(split.rest);
   if (problem !== undefined) return refuse(problem);
   if (split.rest.includes("--fix")) return refuse("--fix repairs this machine and cannot be combined with --server.");
+  if (split.rest.includes("--proxy")) return refuse("--proxy probes local tool configuration and cannot be combined with --server.");
   if (split.rest.includes("--online")) return refuse("--online checks local credentials and cannot be combined with --server.");
   // The token file: --token-file, else OMEGA_RUNS_TOKEN_FILE (as `omega runs list` reads it); never a profile's.
   const envFile = Object.hasOwn(env, TOKEN_FILE_VARIABLE) ? ownField(env, TOKEN_FILE_VARIABLE) : undefined;
@@ -569,6 +574,7 @@ import { foundLoginDoctorLine } from "../found-logins.js";
 import type { DoctorBrowserProbe } from "./checks.js";
 import { collectGatewayAccessDoctorCheck } from "./access-control.js";
 import { withProviderAddressRow } from "./provider-address.js";
+import { proxyDoctorChecks } from "./proxy-check.js";
 import { runNameRows, splitStoreArgument } from "./run-names.js";
 
 import { managedSettingsFindings } from "../chat/managed-settings-check.js";

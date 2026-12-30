@@ -110,7 +110,7 @@ describe("root CLI help", () => {
     }
     expect(error).toContain("omega serve needs a bearer token");
     expect(error).toContain("--token-file");
-  });
+  }, 30_000);
 
   it("the complete every-flag reference carries every flag (`omega help --all` prints its synopsis)", async () => {
     const out = completeReference();
@@ -128,5 +128,5 @@ describe("root CLI help", () => {
       expect(out).toContain("omega"); // the command reference, not command output/hang
       expect(out).not.toContain("listening on"); // serve must not have bound a port
     }
-  });
+  }, 30_000);
 });

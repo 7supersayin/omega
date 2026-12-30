@@ -260,7 +260,7 @@ export function renderFailedTurnOutput(input: RenderFailedTurnOutputInput): void
   writeOut(input.io, [
     "",
     ...(named !== undefined ? wrapReceiptLine(`  Turn failed. ${named.what}`, columns) : account !== undefined ? wrapReceiptLine(`  Turn failed. ${account[0]}`, columns) : refused || isReplyFormatError(input.message) ? wrapReceiptLine(`  Turn failed. ${refused ? TURN_CREDENTIAL_REFUSED : TURN_REPLY_FORMAT}`, columns) : ["  Turn failed."]),
-    ...(input.answerCut === true && !script ? [`  ${cutAnswerHeadline(input.message)} ${CUT_ANSWER_KEPT}`] : full ? ["  This chat is longer than the model can read at once.", `  ${input.next ?? CONTEXT_WINDOW_FULL_FIX}`] : named !== undefined ? [`  ${named.inChat}`] : refused ? [`  ${turnSignInAgain()}`] : [...(input.askedWaitMs && !script ? [`  The provider asks to wait ${waitInWords(input.askedWaitMs)}.`] : []), account !== undefined ? `  ${account[1]}` : `  Use ${recovery.commands.previewRetry} to preview the last request.`]).flatMap((line) => wrapReceiptLine(line, columns))
+    ...(input.answerCut === true && !script ? [`  ${cutAnswerHeadline(input.message)} ${CUT_ANSWER_KEPT}`] : full ? ["  This chat is longer than the model can read at once.", `  ${input.next ?? CONTEXT_WINDOW_FULL_FIX}`] : named !== undefined ? [`  ${named.inChat}`] : refused ? [`  ${turnSignInAgain(input.message)}`] : [...(input.askedWaitMs && !script ? [`  The provider asks to wait ${waitInWords(input.askedWaitMs)}.`] : []), account !== undefined ? `  ${account[1]}` : `  Use ${recovery.commands.previewRetry} to preview the last request.`]).flatMap((line) => wrapReceiptLine(line, columns))
       .map((line) => style.bold(line)),
     ...secondary,
     ""

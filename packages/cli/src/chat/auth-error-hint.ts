@@ -717,7 +717,7 @@ function withDetails(lines: readonly string[], message?: string, status?: Provid
  * and the withholding notice last. Unclassified errors keep the existing model-selection action.
  * A rejected or revoked credential shows none of the provider's text, which is in `reply` when `message` has words added.
  */
-export function decorateTurnError(message: string, metadata?: ProviderUsageStatus, reply: string = message): string {
+function decoratedTurnError(message: string, metadata?: ProviderUsageStatus, reply: string = message): string {
   const status = mergeProviderUsage(metadata, providerUsageStatusFromError(message));
   const cut = repliesCutCause(message); if (cut !== undefined) return withDetails([`Message failed: ${cut}.`, `Fix: ${REPLIES_CUT_IN_CHAT}`], undefined, status);
   if (isContextWindowFullError(message)) return withDetails([CLASSIFIED_TURN_FAILURE_HEADLINES.window, `Fix: ${windowFullFix(message)}`], undefined, status);
@@ -957,3 +957,40 @@ function heldOpenLines(message: string): readonly [cause: string, fix: string] |
 import { hadBegun, isHeldOpen } from "./held-open-words.js";
 /** Google's answer (HTTP 400) in a country that it does not serve: no model and no other key of Google helps there. */
 export const isCountryRefusal = (message: string): boolean => /\buser location is not supported\b/iu.test(withoutQuotedText(message));
+import { proxyWayOutOf, type ProxyWayOut, vendorOfFailedSignIn } from "../connect/proxy-discover.js";
+import { wordToCopy } from "../copy-line.js";
+
+/**
+ * {@link decoratedTurnError}, whose second line names the person's proxy when a saved sign-in is refused or used up and there is one: signing in
+ * again or waiting is then not the shortest way on. `wayOut` is found by the provider that the failure names.
+ */
+export function decorateTurnError(message: string, metadata?: ProviderUsageStatus, reply: string = message, wayOut: ProxyWayOut | undefined = proxyWayOutOf(message)): string {
+  const text = decoratedTurnError(message, metadata, reply);
+  const [headline = "", fix = "", ...rest] = text.split("\n");
+  const { revoked, auth, usage, limit, quota, rate } = CLASSIFIED_TURN_FAILURE_HEADLINES;
+  const isSignIn = headline === revoked || headline === auth;
+  if (wayOut === undefined) return isSignIn && isClaudePlan(message) ? [headline, `Fix: ${CLAUDE_PLAN_STEP} (/login signs in again).`, ...rest].join("\n") : text;
+  // A provider that is only busy (503, 529) is so for everybody: another way to it does not help.
+  if (!isSignIn && headline !== usage && headline !== limit && headline !== quota && !(headline === rate && hasStatusCode(message, "429"))) return text;
+  const until = /^Fix: (the limit of .+?)\. Choose another model/u.exec(fix)?.[1];
+  const other = isSignIn ? "/login signs in again" : until ?? "or wait until the limit is free again";
+  return [headline, `Fix: ${proxyStep(wayOut)} (${other}).`, ...rest].join("\n");
+}
+
+/** The same step as a sentence of its own, for the chats that have their own words for a refused sign-in. Undefined without a proxy to go to. */
+export function proxyNextStep(message: string): string | undefined {
+  const wayOut = proxyWayOutOf(message);
+  if (wayOut === undefined && !isClaudePlan(message)) return undefined;
+  const step = wayOut === undefined ? CLAUDE_PLAN_STEP : proxyStep(wayOut);
+  return `${step.charAt(0).toUpperCase()}${step.slice(1)}.`;
+}
+
+/** A saved sign-in of a Claude plan was refused, not a key: a new key or the same sign-in again may not help, the person's own Claude Code does. */
+const isClaudePlan = (message: string): boolean => vendorOfFailedSignIn(message) === "anthropic";
+const CLAUDE_PLAN_STEP = "your Claude plan works through your own Claude Code: run `omega login claude-code` in a terminal, then `omega chat --backend claude-code`";
+
+function proxyStep({ host, tool, address, connected }: ProxyWayOut): string {
+  if (connected !== undefined) return `type /model ${connected} to go through your proxy at ${host}`;
+  const owner = tool === "codex" ? "Codex" : "Claude Code";
+  return `${owner} here uses a proxy at ${host}. Connect it with \`omega login ${wordToCopy(address ?? "", "ADDRESS")}\`, then pick a model of it with /model`;
+}

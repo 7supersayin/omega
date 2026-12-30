@@ -77,6 +77,7 @@ export const SLASH_MENU_WORDS: Readonly<
     "/cost": "what this chat has cost so far",
     "/budget": "set how much this chat may cost",
     "/usage": "tokens, cost and turns so far",
+    "/limits": "account usage windows, credits and rate limits",
     "/status": "model, level, folder and cost of this chat",
     "/queue": "messages that wait for the current answer",
     "/stop": "stop the current answer",
@@ -123,7 +124,7 @@ export const SLASH_MENU_WORDS: Readonly<
   },
   agents: {
     "/agents": "see the agents that work for you",
-    "/team": "see your helpers: who does what, and what they say",
+    "/team": "see your helpers: who does what, and what they say", "/swarm": "speak to a running swarm, or make it larger",
     "/background": "start an agent in the background",
     "/tasks": "background tasks and their results",
     "/task": "the result of one background task",
@@ -145,6 +146,7 @@ export const SLASH_MENU_WORDS: Readonly<
   settings: {
     "/model": "choose the AI model",
     "/login": "connect an AI provider by sign-in or key",
+    "/accounts": "list or switch pooled provider accounts",
     "/logout": "sign out and delete a saved key",
     "/provider": "add or list AI providers",
     "/effort": "how hard the model thinks",

@@ -520,8 +520,8 @@ const WORKFLOWS_INVENTORY_OME74: RewordedView = {
  * before chat starts, adding it to the startup command list (20 -> 21 with OMEGA_MAINTAINER=1; 18 -> 19 without).
  */
 const STARTUP_COMMANDS_WITH_MODEL: RewordedView = {
-  now: ["Work now (21):", "/summary · /model · /help"],
-  gone: ["Work now (20):"]
+  now: ["Work now (22):", "/login · /accounts · /logout", "/summary · /model · /help"],
+  gone: ["Work now (20):", "Work now (21):"]
 };
 
 /**
@@ -634,8 +634,8 @@ const PINNED_WITH_MAINTAINER: Readonly<Record<string, string>> = {
   "line fresh /help cheatsheet": "cfd7edfa416b473359c643cada6e7cc9360f70d348686126b0d237b2e8990c5f 7749",
   "line fresh /cheatsheet": "cfd7edfa416b473359c643cada6e7cc9360f70d348686126b0d237b2e8990c5f 7749",
   "line fresh /quickstart --full": "cfd7edfa416b473359c643cada6e7cc9360f70d348686126b0d237b2e8990c5f 7749",
-  "startup fresh /commands --all": "e52bb5fb005be18d3cb3cf13e48f82f73cf07bd033ae657ee17710b6926ff657 647",
-  "startup fresh /help all": "e52bb5fb005be18d3cb3cf13e48f82f73cf07bd033ae657ee17710b6926ff657 647",
+  "startup fresh /commands --all": "bcd7c9bc774934b85e62e7fd2824d2de03b3e559f4bbb27e815e74dc4a6ab60d 659",
+  "startup fresh /help all": "bcd7c9bc774934b85e62e7fd2824d2de03b3e559f4bbb27e815e74dc4a6ab60d 659",
   "startup fresh /actions": "24196d296119ca95489ba109db99ebb9dfade8af78a20d2955d0c3a98e9a136a 2544",
   "startup fresh /home": "bc41f5734300455ad8663c81265934dc31269f4700b48288336e780f065c2379 8614"
 };

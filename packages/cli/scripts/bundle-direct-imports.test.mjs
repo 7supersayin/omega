@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -186,6 +186,48 @@ describe("the step that points imports at the defining files", () => {
   });
 });
 
+describe("an index file that is loaded at first use", () => {
+  const direct = (text) => {
+    write("cli/dist/late.js", text);
+    return step().direct(at("cli/dist/late.js"));
+  };
+
+  it("asks only for the names that the file takes, in either form", () => {
+    expect(
+      direct(
+        'export async function a() {\n  const { small, large: l } = await import("@omega/core");\n  return [small, l];\n}\n',
+      ),
+    ).toContain('await import("omega-named:core/dist/index.js?large,small")');
+    expect(
+      direct(
+        'export async function a() {\n  try {\n    const core = await import("@omega/core");\n    return core\n      .other(core.small);\n  } catch {}\n}\n',
+      ),
+    ).toContain('await import("omega-named:core/dist/index.js?other,small")');
+  });
+
+  it("goes together with the named imports of the same file", () => {
+    const text = direct(
+      'import { small } from "@omega/core";\nexport const a = async () => {\n  const { large } = await import("@omega/core");\n  return large + small;\n};\n',
+    );
+    expect(text).toContain('import { small } from "../../core/dist/small.js";');
+    expect(text).toContain('await import("omega-named:core/dist/index.js?large")');
+    expect(text).not.toContain("@omega/core");
+  });
+
+  it.each([
+    ["hands the whole on", 'const core = await import("@omega/core");\nuse(core, core.small);\n'],
+    ["reads a computed name", 'const core = await import("@omega/core");\nuse(core[name]);\n'],
+    ["exports the whole", 'export const core = await import("@omega/core");\n'],
+    ["takes the rest", 'const { small, ...rest } = await import("@omega/core");\n'],
+    ["keeps it in a variable", 'let core = await import("@omega/core");\nuse(core.small);\n'],
+    ["asks for a name that is not there", 'const { gone } = await import("@omega/core");\n'],
+    ["does not wait for it", 'const later = import("@omega/core");\nuse(later);\n'],
+    ["names another index file", 'const { One } = await import("@omega/core/parts");\n'],
+  ])("stays as it is when the file %s", (_what, text) => {
+    expect(direct(text)).toBeUndefined();
+  });
+});
+
 /** Bundles these start points with the CLI's esbuild. */
 async function bundle(entryPoints, plugins = [step().plugin]) {
   const outdir = path.join(root, `out-${plugins.length}`);
@@ -263,6 +305,26 @@ describe("a bundle with this step", () => {
       "small.js",
       "user.js",
     ]);
+  });
+  it("at first use, brings the names that are taken and the ones that do something, and none of the rest", async () => {
+    mkdirSync(at("cli/node_modules/@omega"), { recursive: true });
+    symlinkSync(at("core"), at("cli/node_modules/@omega/core")); // as pnpm links it, for the bundle without the step
+    write(
+      "cli/dist/user.js",
+      'import { routes } from "@omega/core";\nconst { small } = await import("@omega/core");\nconst core = await import("@omega/core");\nexport const said = [small, core.routes === routes, ...core.routes];\n',
+    );
+    const kept = ({ metafile }) =>
+      Object.values(metafile.outputs)
+        .flatMap(({ inputs }) => Object.entries(inputs))
+        .filter(([, { bytesInOutput }]) => bytesInOutput > 0)
+        .map(([input]) => path.basename(input));
+    const only = { user: entries.user };
+    const [before, after] = [await bundle(only, []), await bundle(only)];
+    expect(before.run("user").said).toEqual([1, true, "ollama"]);
+    expect(after.run("user").said).toEqual([1, true, "ollama"]);
+    expect(kept(before)).toContain("big.js");
+    expect(kept(after)).not.toContain("big.js");
+    expect(kept(after)).toEqual(expect.arrayContaining(["registry.js", "routes.js", "small.js"]));
   });
   it("has what a chat start may load counted per package, and names a package over its limit or without one", async () => {
     const { metafile } = await bundle(entries);

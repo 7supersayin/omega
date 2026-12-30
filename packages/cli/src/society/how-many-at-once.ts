@@ -12,7 +12,7 @@ import {
 export const USUAL_AT_ONCE = 16;
 /** The most that work at once, whatever is asked for or set. More than that make the person wait for the keys they press. */
 export const MOST_AT_ONCE = 32;
-/** Under a limit of money: what the calls under way will cost is known only when they are over. */
+/** Under a limit of money: each call holds the most that it can cost, so with few of them there is room for long answers. */
 export const AT_ONCE_UNDER_A_LIMIT = OMEGA_FAN_OUT_DEFAULT_CONCURRENCY;
 /** A model on this computer answers a few at a time; the others would stand in its queue. */
 export const AT_ONCE_ON_THIS_COMPUTER = 4;

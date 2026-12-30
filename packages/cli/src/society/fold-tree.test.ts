@@ -300,3 +300,30 @@ describe("societyTopology (v2/L2 — persist the structure)", () => {
     expect(memberOf([{ ...late, ok: true }])).not.toHaveProperty("endReason");
   });
 });
+
+describe("the worktree of an agent", () => {
+  const worktree = (state: "working" | "merged") =>
+    ({ worktreePath: "/tmp/w/a", branch: "omega/chat/swarm-1/a", state, changedFiles: ["a.js"], changedFileCount: 1, diffStat: "1 file changed" }) as const;
+  const begin: SocietyEvent[] = [
+    { kind: "plan", nodeId: "root", title: "T" },
+    { kind: "agent.start", nodeId: "root", agentId: "a", label: "a" },
+    { kind: "agent.start", nodeId: "root", agentId: "reader", label: "reader" },
+  ];
+
+  it("stands on the agent as it was told last, also after the agent has ended", () => {
+    const tree = foldSocietyTree([
+      ...begin,
+      { kind: "agent.worktree", nodeId: "root", agentId: "a", worktree: worktree("working") },
+      { kind: "agent.end", nodeId: "root", agentId: "a", ok: true },
+      { kind: "agent.worktree", nodeId: "root", agentId: "a", worktree: worktree("merged") },
+    ]);
+    const [a, reader] = tree.nodes.get("root")!.agents;
+    expect(a).toMatchObject({ status: "ok", worktree: worktree("merged") });
+    expect(reader).not.toHaveProperty("worktree");
+  });
+
+  it("of nobody that is known changes nothing", () => {
+    const before = foldSocietyTree(begin);
+    expect(foldSocietyEvent(before, { kind: "agent.worktree", nodeId: "root", agentId: "nobody", worktree: worktree("working") })).toEqual(before);
+  });
+});

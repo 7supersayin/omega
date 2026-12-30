@@ -252,7 +252,7 @@ describe("SessionPicker mouse (W4-03 / C1 clicked row)", () => {
       stdin.write(`\x1b[${lines.length + 1};1R`);
     };
 
-    clickColRow(10, row1 + 1);
+    clickColRow(5, row1 + 1);
     clickColRow(200, row1 + 1);
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(onResume).not.toHaveBeenCalled();

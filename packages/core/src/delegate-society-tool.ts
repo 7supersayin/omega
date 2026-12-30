@@ -318,7 +318,7 @@ export interface DelegateSocietyOptions {
    *    An executor refuses such a lane by throwing `MemberWriteRefusedError`: the lead reads the reason, and may
    *    send the refused helpers, and no others, again once.
    */
-  readonly memberWorkspaceIsolation?: "shared-workspace" | "read-only-lanes";
+  readonly memberWorkspaceIsolation?: MemberWorkspaceIsolation;
   /**
    * Pluggable tool-capable MEMBER EXECUTOR, forwarded verbatim to the engine
    * (SocietyRuntimeOptions.workerExecutor): each subtask runs through it
@@ -909,7 +909,7 @@ export function createDelegateSocietyTool(
             ? { idGen: callIdentity.idGen }
             : {}),
       };
-
+      if (control !== undefined) setJoiningRules(control, { raisesLimits: termination?.maxSubtaskRuns === undefined, objectiveOf: (member) => objectiveOfJoined(member, memberWorkspaceIsolation) });
       // ----- DRIVE the recursive executor. FAIL-SOFT around any throw. -----
       try {
         const result = await runSocietyTree(
@@ -1453,7 +1453,7 @@ function fanOutChildrenSchema(description: string, maxProposalChildren: number, 
 function prepareFanOutAdmission(
   rawChildren: unknown,
   maxConcurrentSubtasks: number | undefined,
-  memberWorkspaceIsolation: "shared-workspace" | "read-only-lanes",
+  memberWorkspaceIsolation: MemberWorkspaceIsolation,
   bounds: DelegateSocietyBounds,
   membersOnlyRead: boolean,
   hostVerifies: boolean,
@@ -1502,7 +1502,7 @@ function prepareFanOutAdmission(
       maxChildren: admissionCount(bounds, normalized.children.length),
       maxConcurrency: admissionCount(bounds, normalized.children.length),
       // A part that needs another one waits for it in any case; the rest need not wait with it.
-      requireIndependent: !membersOnlyRead,
+      requireIndependent: !membersOnlyRead && memberWorkspaceIsolation !== "own-worktrees",
       requireDisjointScopes,
     },
   });
@@ -1837,7 +1837,7 @@ function fanOutDependencyCycle(children: readonly NormalizedFanOutChild[]): bool
  */
 function composeAdmittedLanes(
   children: readonly NormalizedFanOutChild[],
-  memberWorkspaceIsolation: "shared-workspace" | "read-only-lanes"
+  memberWorkspaceIsolation: MemberWorkspaceIsolation
 ): AdmittedLane[] {
   // The host appends this policy line AFTER the authored goal; `managedSocietyAuthoredObjective` in the
   // host splits on "\nAuthorized scope:", so the authored text must stay first and unmodified.
@@ -1845,7 +1845,7 @@ function composeAdmittedLanes(
     memberWorkspaceIsolation === "read-only-lanes"
       ? "Read-only lane: this member holds no mutating tool; report evidence and leave every change to the root."
       : fanOutChildMayMutate(child)
-        ? "Shared-workspace mutation lane: execute serially and do not change resources outside the authorized scope."
+        ? memberWorkspaceIsolation === "own-worktrees" ? OWN_WORKTREE_LANE : "Shared-workspace mutation lane: execute serially and do not change resources outside the authorized scope."
         : "Read-only lane: do not invoke mutating tools or change workspace state.";
   return children.map((child) => ({
     child,
@@ -2352,3 +2352,23 @@ function advertisedCount(count: number): number | "unlimited" {
 function admissionCount(bounds: DelegateSocietyBounds, proposed: number): number {
   return Number.isFinite(bounds.admissionMaxChildren) ? bounds.admissionMaxChildren : Math.max(1, proposed);
 }
+/**
+ * How the members of an admitted fan-out are kept apart (`memberWorkspaceIsolation`). Besides the two kinds that the option
+ * describes:
+ *
+ *  - `"own-worktrees"`: the host runs every member that may change files in a git worktree of its own, and joins their work
+ *    afterwards. No lane can be in the way of another, so the plan keeps its width, lanes may name the same files, and one may
+ *    depend on another. A conflict is for the host to find when it joins the work.
+ */
+export type MemberWorkspaceIsolation = "shared-workspace" | "read-only-lanes" | "own-worktrees";
+
+const OWN_WORKTREE_LANE = "Own-worktree lane: this member works in a git worktree of its own beside the others; do not change resources outside the authorized scope.";
+
+/** What a member that joins the run is told: the same as one that was admitted with it. */
+function objectiveOfJoined(member: SocietyAddedMember, isolation: MemberWorkspaceIsolation): string {
+  const { id, goal, role } = member;
+  const scope = ownField(member, "scope") ?? [id], dependsOn = ownField(member, "dependsOn") ?? [];
+  const successCriterion = ownField(member, "successCriterion") ?? "answered";
+  return composeAdmittedLanes([{ id, goal, role, scope: [...scope], independent: dependsOn.length === 0, dependsOn: [...dependsOn], successCriterion }], isolation)[0]!.objective;
+}
+import { setJoiningRules, type SocietyAddedMember } from "./society-joining.js";

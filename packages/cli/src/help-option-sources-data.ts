@@ -269,6 +269,7 @@ export const OPTION_SOURCES: readonly OptionSource[] = [
   { options: ["--all"], families: ["deploy"], gate: "run-history: follow the next-page cursors and print every page, up to 50 pages or 10000 runs" },
   { options: ["--task-file"], families: ["subagent"], authored: "the task text" },
   { options: ["--public-key"], families: ["skill"], authored: "a skill publisher's public key" },
+  { options: ["--config-dir"], families: ["login"], authored: "a Claude Code configuration directory associated with a pooled profile" },
   { options: ["--artifact"], families: ["schema"], authored: "the Omega artifact to plan a migration for or to stamp" },
   { options: ["--openapi"], families: ["schema"], authored: "an OpenAPI document for the generated clients" },
   { options: ["--receipt"], families: ["workflow"], authored: "a dispatch-policy promotion receipt (save also builds one from flags)" },

@@ -343,9 +343,34 @@ describe("startupFailureText", () => {
     expect(text).toContain("could not load its own files");
     expect(text).toContain("details: ERR_MODULE_NOT_FOUND");
     expect(text).toContain("[TUI-STARTUP-002]");
+    expect(text).toContain("core.js is missing");
+    expect(text).toContain("omega update");
     expect(text).not.toContain("/home/user");
     for (const other of ["a string", undefined, { code: "not a code /home/user" }]) {
       expect(await startupFailureText(other, cannotLoad)).not.toContain("details:");
     }
+  });
+
+  it.each([
+    [
+      "'/home/user/Jane Doe/omega/core.js' imported from /home/user/Jane Doe/omega/cli.js",
+      "core.js",
+    ],
+    [
+      "'/home/user/Jane O'Doe/omega/core.js'\nRequire stack:\n- /home/user/Jane O'Doe/cli.js",
+      "core.js",
+    ],
+    ["'C:\\Users\\user\\Jane Doe\\omega\\core.js'", "core.js"],
+    ["'ink' imported from /home/user/Jane Doe/omega/cli.js", "ink"],
+    ["/home/user/Jane Doe/omega/core.js", undefined],
+  ])("names a missing file without any part of its folders: %s", async (where, name) => {
+    const error = Object.assign(new Error(`Cannot find module ${where}`), {
+      code: "ERR_MODULE_NOT_FOUND",
+    });
+    const text = await startupFailureText(error, () => Promise.reject(error));
+    expect(text.split("\n")[0]).toBe(
+      `Startup failed: omega could not load its own files${name === undefined ? "" : `: ${name} is missing`}.`,
+    );
+    expect(text).not.toMatch(/Jane|Doe/u);
   });
 });

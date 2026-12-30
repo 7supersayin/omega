@@ -5,6 +5,7 @@
 
 /** Names and aliases no command answered to in 1.9.0. */
 export const SLASH_NAMES_AFTER_1_9_0: ReadonlySet<string> = new Set([
+  "/accounts",
   "/add-repo",
   "/budget",
   "/build",
@@ -17,9 +18,11 @@ export const SLASH_NAMES_AFTER_1_9_0: ReadonlySet<string> = new Set([
   "/ime",
   "/lang",
   "/language",
+  "/limits",
   "/locale",
   "/manage",
   "/message-box",
+  "/pool",
   "/pr",
   "/repo-add",
   "/restart",
@@ -27,7 +30,7 @@ export const SLASH_NAMES_AFTER_1_9_0: ReadonlySet<string> = new Set([
   "/secret",
   "/state",
   "/steps",
-  "/team",
+  "/swarm", "/swarms", "/team",
 ]);
 
 /**

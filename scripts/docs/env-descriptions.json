@@ -41,7 +41,7 @@
     },
     "OMEGA_MODEL_BASE_URL": {
       "group": "Model endpoints",
-      "description": "Base URL of the OpenAI-compatible endpoint that `--provider chat-completions` uses when `--base-url` is not passed. The `omega model` commands and the `@omega/model-chat-provider` and `@omega/model-response-provider` factories read it too. The `gateway` backend of `omega web` requires it, and so does that of `omega chat` unless a stored gateway login or an `AGENTCC_API_KEY` gateway key supplies the endpoint: without one, both refuse to start instead of calling a placeholder URL (`packages/cli/src/chat/backend-resolution.ts:421-427`, `packages/cli/src/web-command.ts:199`)."
+      "description": "Base URL of the OpenAI-compatible endpoint that `--provider chat-completions` uses when `--base-url` is not passed. The `omega model` commands and the `@omega/model-chat-provider` and `@omega/model-response-provider` factories read it too. The `gateway` backend of `omega web` requires it, and so does that of `omega chat` unless a stored gateway login or an `AGENTCC_API_KEY` gateway key supplies the endpoint: without one, both refuse to start instead of calling a placeholder URL (`packages/cli/src/chat/backend-resolution.ts:425-431`, `packages/cli/src/web-command.ts:199`)."
     },
     "OMEGA_MODEL_BASE_URLS": {
       "group": "Model endpoints",
@@ -769,7 +769,7 @@
     },
     "OMEGA_CHAT_LIVE": {
       "group": "Chat and the terminal CLI",
-      "description": "Turns on the `gateway` backend (the OpenAI-compatible endpoint in `OMEGA_MODEL_BASE_URL`) for `omega chat` and `omega web`, but only when no `--backend` is given: an explicit `--backend`, `echo` included, wins (`packages/cli/src/chat/backend-resolution.ts:644-648`, `packages/cli/src/web-command.ts:197`). Any non-empty value turns it on, including `0`. Both commands refuse to start while `OMEGA_MODEL_BASE_URL` is unset or blank, `omega chat` only when no stored gateway login or `AGENTCC_API_KEY` gateway key supplies the endpoint either; `omega web` prints the reason and exits 1 before it opens a port (`packages/cli/src/web-command.ts:199`). With no `--backend`, `omega chat` first looks for a readable Vertex credential and uses Vertex instead when it finds one (`packages/cli/src/chat/backend-resolution.ts:403`)."
+      "description": "Turns on the `gateway` backend (the OpenAI-compatible endpoint in `OMEGA_MODEL_BASE_URL`) for `omega chat` and `omega web`, but only when no `--backend` is given: an explicit `--backend`, `echo` included, wins (`packages/cli/src/chat/backend-resolution.ts:648-652`, `packages/cli/src/web-command.ts:197`). Any non-empty value turns it on, including `0`. Both commands refuse to start while `OMEGA_MODEL_BASE_URL` is unset or blank, `omega chat` only when no stored gateway login or `AGENTCC_API_KEY` gateway key supplies the endpoint either; `omega web` prints the reason and exits 1 before it opens a port (`packages/cli/src/web-command.ts:199`). With no `--backend`, `omega chat` first looks for a readable Vertex credential and uses Vertex instead when it finds one (`packages/cli/src/chat/backend-resolution.ts:407`)."
     },
     "OMEGA_CHAT_COST_BUDGET_USD": {
       "group": "Chat and the terminal CLI",
@@ -954,6 +954,10 @@
     "OMEGA_SOCIETY_FAN_OUT_CONCURRENCY": {
       "group": "Chat and the terminal CLI",
       "description": "How many society members the interactive chat runs at once, whatever is asked for. An integer of at least 1, up to 32; unset, the chat runs 16, or up to 32 when you ask for more. Any other value is a configuration error, not a silent clamp (`packages/cli/src/society/how-many-at-once.ts:47-62`). For `omega society run` and core it is an integer from 1 to 32 (`packages/core/src/fan-out-limits.ts:92`)."
+    },
+    "OMEGA_SWARM_WORKTREE": {
+      "group": "Chat and the terminal CLI",
+      "description": "Whether the agents of a team in `omega chat` that write files each get a git worktree and a branch of their own: `auto` (the default) as soon as several write in the repository, `always` also for one that writes alone, `off` for none, so they share one copy and run no commands. It wins over `swarmWorktree` in the chat settings. With any other value no agent that writes starts, and the refusal names the variable (`packages/cli/src/chat/swarm-worktree-policy.ts`)."
     },
     "OMEGA_SOCIETY_SHARE_TOOLS": {
       "group": "Chat and the terminal CLI",

@@ -387,7 +387,7 @@ const OWN = new Set([
   ...["submit_candidate_resolution", "submit_unresolved_candidate_resolution"],
   ...["component_status", "framework_status", "harness_status", "memory_status"],
   ...["organism_status", "realtime_status", "safety_status", "society_status"],
-  ...["tooling_status", "workflow_status"],
+  ...["tooling_status", "workflow_status", "steer_swarm", "add_swarm_agents"],
 ]);
 const isOwn = (tool: string): boolean =>
   OWN.has(tool) || reservedBuiltInToolNameReason(tool) !== undefined;

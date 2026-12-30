@@ -58,6 +58,44 @@ test("a minor changeset plans the next minor, and nothing pending plans no relea
   assert.match(result.notes, /^# 1\.3\.0 \(2027-03-01\)\n\n## Added\n\n- a thing\. \(@future-agi\/omega-demo\)/);
 });
 
+test("stayOnMinorLine lowers additive minor work to the next patch", (t) => {
+  const repo = released(t);
+  const policy = JSON.parse(readFileSync(path.join(repo.dir, "release/version-policy.json"), "utf8"));
+  policy.ownerDecisions = { stayOnMinorLine: { line: "1.2", decided: "2027-03-01", note: "keep additive work on the patch line" } };
+  writeFiles(repo.dir, {
+    "release/version-policy.json": policy,
+    ".changeset/add.md": changeset({ "@omega/demo": "minor" }, "Added: a thing.")
+  });
+  const result = plan(repo.dir, { version: "1.2.1" });
+  assert.equal(result.version, "1.2.1");
+  assert.equal(result.bump, "patch");
+  assert.equal(check(result, "stay-on-minor-line").result, "pass");
+  assert.deepEqual(result.problems, []);
+});
+
+test("stayOnMinorLine never lowers a stable breaking API finding", (t) => {
+  const repo = released(t);
+  const policy = JSON.parse(readFileSync(path.join(repo.dir, "release/version-policy.json"), "utf8"));
+  policy.ownerDecisions = { stayOnMinorLine: { line: "1.2", decided: "2027-03-01", note: "keep additive work on the patch line" } };
+  writeFiles(repo.dir, {
+    "release/version-policy.json": policy,
+    "api-reports/demo/index.api.md": DEMO_ROOT_REPORT.replace("    // @deprecated (undocumented)\n    readonly legacyName?: string;\n", ""),
+    ".changeset/drop.md": changeset({ "@omega/demo": "minor" }, "Changed: legacyName is gone.")
+  });
+  const result = plan(repo.dir, { version: "1.2.1" });
+  assert.equal(result.version, "1.2.1");
+  assert.match(failures(result), /API changed since 1\.2\.0 in ways that need a major release/);
+});
+
+test("without stayOnMinorLine an additive minor changeset remains a minor", (t) => {
+  const repo = released(t);
+  writeFiles(repo.dir, { ".changeset/add.md": changeset({ "@omega/demo": "minor" }, "Added: a thing.") });
+  const result = plan(repo.dir, { version: "1.3.0" });
+  assert.equal(result.bump, "minor");
+  assert.equal(result.version, "1.3.0");
+  assert.deepEqual(result.problems, []);
+});
+
 test("a Breaking changeset plans the next major and starts the previous line's security window", (t) => {
   const repo = released(t);
   writeFiles(repo.dir, { ".changeset/drop.md": changeset({ "@omega/demo": "major" }, "Breaking: createThing is renamed.\n\nUpgrade: call makeThing.") });

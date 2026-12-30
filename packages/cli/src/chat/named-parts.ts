@@ -276,8 +276,8 @@ export const manyAgentsInWords = (): string =>
   "or names the things to look at, name one part for each agent in `children`. Only `goal` is needed, one short line; what all of " +
   "them have to know stands once in `task`. " +
   `Each part gets an agent of its own. ${USUAL_AT_ONCE} work at the same time, up to ${MOST_AT_ONCE} with \`atOnce\`: the number the person named. The next ones begin as places ` +
-  `get free. ${theyRead()}When the work has ` +
-  "fewer real parts than agents were asked for, name the parts it has and tell the person the number. Small work, and steps that wait " +
+  `get free. ${theyRead()}Cut the work finer until the number ` +
+  "they named is reached, each part with real work of its own; only if even that gives fewer, tell the person the number. Small work, and steps that wait " +
   "for each other, you do yourself. Without `children` two to five parts are thought up first, which takes longer. The " +
   "result holds the answer of each part. ";
 

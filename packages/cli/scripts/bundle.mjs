@@ -37,7 +37,7 @@ import { START_PACK, startParts, writeStartPack } from './start-pack.mjs';
 import { checkLoadSites } from '../../../scripts/release/load-sites.mjs';
 import { thirdPartyNotices, requireThirdPartyNotices } from '../../../scripts/release/third-party-notices.mjs';
 import { HELD_NAME_WARNING } from '../../../scripts/release/held-text-lint.mjs';
-import { GUARD_IMPORT, GUARD_NAME, assertHeldNameGuard, assertPackageScope, prewarmNoopPlugin } from './bundle-held-names.mjs'; import { directImportsPlugin } from './bundle-direct-imports.mjs'; import { layoutBytesPlugin } from './bundle-layout-bytes.mjs'; import { assertChatStart } from './bundle-start-graph.mjs'; import { writeChatParts } from './bundle-chat-parts.mjs'; import { productionReactPlugin } from './bundle-production-react.mjs';
+import { GUARD_IMPORT, GUARD_NAME, assertHeldNameGuard, assertPackageScope, prewarmNoopPlugin } from './bundle-held-names.mjs'; import { directImportsPlugin } from './bundle-direct-imports.mjs'; import { layoutBytesPlugin } from './bundle-layout-bytes.mjs'; import { assertChatStart } from './bundle-start-graph.mjs'; import { writeChatParts } from './bundle-chat-parts.mjs'; import { joinFirstParts } from './bundle-first-parts.mjs'; import { productionReactPlugin } from './bundle-production-react.mjs';
 import { missingFiles, readPackage } from '../../../scripts/release/shipped-imports.mjs';
 import { loadTypeScript } from '../../../scripts/release/rewrite-specifiers.mjs';
 import { hasWideLetter, narrowText } from './narrow-text.mjs';
@@ -517,7 +517,7 @@ async function main() {
     minify: false,
   });
 
-  prewarm.assertApplied(); layoutBytes.assertApplied(); const chatStart = assertChatStart(result.metafile), chatParts = await writeChatParts(result.metafile, repoRoot);
+  prewarm.assertApplied(); layoutBytes.assertApplied(); const joinedParts = await joinFirstParts({ esbuild, metafile: result.metafile, repoRoot }); const chatStart = assertChatStart(result.metafile), chatParts = await writeChatParts(result.metafile, repoRoot);
 
   // What esbuild inlined, for the release SBOM (scripts/release/sbom.mjs). It stays beside the bundle
   // and is not in the package's `files`, so it is never shipped. Paths are relative to the CLI package.
@@ -975,7 +975,7 @@ after the CLI and its workspace dependencies are built.
       `  entry: omega.mjs (${(entrySize / 1048576).toFixed(2)} MB)\n` +
       `  chunks: ${chunkFiles.length - 1}\n` +
       `  total size: ${(totalSize / 1048576).toFixed(2)} MB\n` +
-      `  modules inlined: ${totalInputs.size}\n` + `  a chat start loads: ${chatStart.join('; ')}, in ${chatParts} portions\n` +
+      `  modules inlined: ${totalInputs.size}\n` + `  a chat start loads: ${chatStart.join('; ')}, in ${chatParts} portions; ${joinedParts[0]} parts of the first screen in ${joinedParts[1]} files\n` +
       `  runtime deps: none (normal CLI and TUI bundled)\n` +
       `  lazy Ink TUI chunks: ${tuiChunks.map((file) => path.relative(outDir, file)).join(', ')}\n` +
       `  browser tools (playwright): ${playwrightReferenced ? 'optional dependency; Chromium is a separate step (see README)' : 'not referenced'}\n` +

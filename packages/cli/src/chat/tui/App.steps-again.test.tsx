@@ -91,7 +91,7 @@ it("shows the steps and the rows below the answers of a chat that was opened aga
   }
   h.onMessage({ id: "a-final-1", role: "assistant", text: "The cart works." });
   h.onStatus({ busy: false, statusLabel: "ready" });
-  await vi.waitFor(() => expect(first.screen()).toMatch(/The cart works\.\n\n\s*Ran 2 commands · tests pass/u));
+  await vi.waitFor(() => expect(first.screen()).toMatch(/The cart works\.\n *Ran 2 commands · tests pass/u));
   // Only this message has steps, and still the list opens and not one step.
   await first.press(DOWN, ENTER);
   await vi.waitFor(() => expect(first.screen()).toMatch(/All steps +2.*\n[^]*❯ +2 .*npm test/u));
@@ -113,7 +113,7 @@ it("shows the steps and the rows below the answers of a chat that was opened aga
   await vi.waitFor(() => expect(again.screen()).toContain("One note after them."));
   const rows = again.screen();
   expect(rows).toMatch(
-    /The cart works\.\n\n\s*Ran 2 commands · tests pass[^]*thanks[^]*You are welcome\.[^]*One note/u,
+    /The cart works\.\n *Ran 2 commands · tests pass[^]*thanks[^]*You are welcome\.[^]*One note/u,
   );
   await again.press(DOWN, ENTER);
   await vi.waitFor(() => expect(again.screen()).toMatch(/All steps +2.*\n[^]*❯ +2 .*npm test/u));

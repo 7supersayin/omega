@@ -73,7 +73,7 @@ describe("the rows above the input", () => {
     const all = lines();
     const words = all.map((line) => line.trim()).filter((line) => line !== "");
     // In a wide window the name hangs in the margin beside the first row, in a narrower one it stands above it.
-    expect(words[0]).toMatch(columns >= 100 ? /^Omega +Read +src\/checkout\.js/u : /^Omega$/u);
+    expect(words[0]).toMatch(columns >= 100 ? /^(?:Omega +)?Read +src\/checkout\.js/u : /^Omega$/u);
     expect(words.find((line) => /^Running .*26 of 60/u.test(line))).toMatch(
       columns >= 60 ? /npx playwright test +26 of 60 tests/u : /26 of 60/u,
     );

@@ -13,8 +13,8 @@ export const PAGE_COLUMNS = 120;
 const READ_COLUMNS = 104;
 /** From this width of the window on the names of the two who speak hang in the margin at the left; then no name takes a row. */
 const NAMES_HANG_FROM = 100;
-/** The least margins then: for the names at the left, and one free column at the right. */
-const [NAME_MARGIN, END_MARGIN] = [10, 1] as const;
+/** The least margins then: for "You" or the star of Omega at the left, and one free column at the right. The words have all the rest. */
+const [NAME_MARGIN, END_MARGIN] = [5, 1] as const;
 let hasFrames = false;
 /**
  * Where no surfaces can be drawn there are frames, and the names stand in their edges and in rows of their own at every width. Whoever
@@ -25,8 +25,10 @@ export function pageHasFrames(on: boolean): void {
 }
 export const namesHang = (columns: number): boolean => !hasFrames && columns >= NAMES_HANG_FROM;
 
-/** On wide windows (>= 200 cols) where the right side panel lives, balance chat + panel without leaving a 50-col void on the left. */
+/** From edge to edge of a surface in a wide window. Sentences stay as wide as on a page of {@link PAGE_COLUMNS}. */
 const WIDE_PAGE_COLUMNS = 148;
+/** And beside the right side panel: up to here a wider window gives its columns to the chat, not to a gutter at its left. */
+const WIDEST_CHAT_COLUMNS = 180;
 /** Free gap (3) + max right-side panel (48) + trailing empty column (1). */
 const RIGHT_SIDE_BAND = 52;
 
@@ -34,14 +36,14 @@ const RIGHT_SIDE_BAND = 52;
 function marginsOf(columns: number): readonly [number, number] {
   if (!hasFrames && columns >= FROM_COLUMNS.rightSide) {
     const least = NAME_MARGIN + 2;
-    const chat = Math.min(WIDE_PAGE_COLUMNS, columns - least - RIGHT_SIDE_BAND);
+    const chat = Math.min(WIDEST_CHAT_COLUMNS, columns - least - RIGHT_SIDE_BAND);
     const spread = chat + RIGHT_SIDE_BAND - END_MARGIN;
     const flushLeft = columns - chat - RIGHT_SIDE_BAND;
     const left = flushLeft <= 24 ? Math.max(least, flushLeft) : Math.max(least, Math.floor((columns - spread) / 2));
     return [left, columns - left - chat];
   }
   const [least, end] = namesHang(columns) ? [NAME_MARGIN, END_MARGIN] : columns >= 80 ? [1, 1] : [0, 0];
-  const rest = columns - Math.min(PAGE_COLUMNS, columns - least - end);
+  const rest = columns - Math.min(hasFrames ? PAGE_COLUMNS : WIDE_PAGE_COLUMNS, columns - least - end);
   const left = Math.max(least, Math.floor(rest / 2));
   return [left, rest - left];
 }
@@ -84,7 +86,7 @@ export const answerColumns = (columns: number): number => Math.min(insideMargins
 
 /** The window whose words have so many columns: for parts that stand in a column of their own, beside a picture. */
 export function windowAround(words: number): number {
-  for (let columns = words; columns <= words + 2 * NAME_MARGIN; columns += 1)
+  for (let columns = words; columns <= words + NAME_MARGIN + END_MARGIN + 2 * surfacePad(Infinity); columns += 1)
     if (insideMargins(columns) === words) return columns;
   return words;
 }

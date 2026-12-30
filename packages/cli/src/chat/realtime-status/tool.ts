@@ -1,5 +1,4 @@
 import { withBuiltInToolIdentity, type ToolDefinition } from "@omega/core";
-import { buildChatRealtimeStatus } from "../realtime-status.js";
 import {
   isRealtimeStatusToolInput,
   realtimeStatusToolCommandArgs,
@@ -43,7 +42,7 @@ export function createRealtimeStatusTool(
       const commandArgs = realtimeStatusToolCommandArgs(input);
       const attachment = options.getAttachment();
       const lastWorkflowReceipt = options.getLastWorkflowReceipt?.();
-      const status = await buildChatRealtimeStatus({
+      const status = await (await import("../realtime-status.js")).buildChatRealtimeStatus({
         json: true,
         commandArgs,
         workspaceRoot: options.workspaceRoot,

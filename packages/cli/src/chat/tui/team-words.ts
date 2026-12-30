@@ -183,6 +183,7 @@ export function teamEndOf(
     return { kind: "failed", reason: TOO_MUCH };
   // Nobody did anything wrong, and all others end for the same reason: that is a stop, not so many failures.
   if (isUsageLimitError(summary)) return { kind: "stopped", reason: planUsedUp(summary) };
+  if (AT_COST_LIMIT.test(summary)) return { kind: "stopped", reason: "the cost limit is reached" };
   if (STALLED.test(summary)) return { kind: "failed", reason: "no answer from the model" };
   if (regExpTest(WRONG_KEY, summary))
     return { kind: "failed", reason: "the provider did not accept the key" };
@@ -313,7 +314,9 @@ export function lineCount(text: string): number {
 export const NOT_WRITTEN = "Not written: ";
 function notWritten(summary: string): string | undefined {
   const at = summary.indexOf(NOT_WRITTEN);
-  return at < 0 ? undefined : `not written: ${summary.slice(at + NOT_WRITTEN.length).split("\n", 1)[0]!}`;
+  return at < 0
+    ? undefined
+    : `not written: ${summary.slice(at + NOT_WRITTEN.length).split("\n", 1)[0]!}`;
 }
 
 /** What a second try of the same work cannot heal: the sign-in, an empty account, a request that the provider does not take. */
@@ -325,3 +328,6 @@ export function isInVain(error: string): boolean {
   );
 }
 import { regExpTest } from "../../own-fields.js";
+
+/** How a call is refused at the limit of the chat (hard-budget.ts). Here, so that the lines above keep their numbers. */
+const AT_COST_LIMIT = /(?:Cost limit reached|left of the cost limit) \(/u;

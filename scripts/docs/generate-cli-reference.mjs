@@ -162,9 +162,17 @@ export function readDispatchFamilies(source) {
   const families = [];
   const canonical = new Set();
   const seen = new Set();
-  for (const line of source.slice(start, end).split("\n")) {
-    if (!/^\s*if\s*\(\s*command === "/.test(line)) continue;
-    const literals = [...line.matchAll(/command === "([^"]+)"/g)].map((match) => match[1]);
+  const lines = source.slice(start, end).split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    let header = lines[i];
+    if (!/^\s*if\s*\(\s*command === "/.test(header)) continue;
+    let depth = (header.match(/\(/g) ?? []).length - (header.match(/\)/g) ?? []).length;
+    while (depth > 0 && i + 1 < lines.length) {
+      i += 1;
+      header += "\n" + lines[i];
+      depth += (lines[i].match(/\(/g) ?? []).length - (lines[i].match(/\)/g) ?? []).length;
+    }
+    const literals = [...header.matchAll(/command === "([^"]+)"/g)].map((match) => match[1]);
     const names = literals.filter((name) => !NOT_FAMILIES.has(name));
     if (names.length === 0) continue;
     const [first, ...rest] = names;

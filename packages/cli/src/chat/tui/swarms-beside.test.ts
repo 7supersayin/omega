@@ -219,18 +219,76 @@ describe("swarms beside the chat", () => {
     await until(() => answers().includes("All is known now.") && status.busy === false);
   }, 60_000);
 
-  it("works one after the other under a limit of money, and says so", async () => {
+  it("two swarms work at the same time under a limit of money too", async () => {
     chat = await openSwarmChat({
       replies: [{ calls: [CHECKOUT, LANGUAGES] }, { text: "Both are under way." }],
       hasMoneyLimit: true,
     });
     chat.send(ASK);
-    await chat.until(() => work(FIRST));
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(work(SECOND)).toBe(false);
-    expect(chat.jobs()[1]).toMatchObject({ numbers: { waiting: 2 } });
-    chat.release(...FIRST);
-    await chat.until(() => work(SECOND));
+    await chat.until(() => work([...FIRST, ...SECOND]));
+    expect(chat.jobs().map(({ numbers }) => numbers.working)).toEqual([2, 2]);
+    chat.release(...FIRST, ...SECOND);
+    await chat.until(() => chat!.jobs().every(({ endedAt }) => endedAt !== undefined));
+  }, 60_000);
+
+  it("two swarms share one limit of money: they work at the same time, never spend more, and stop when it is used up", async () => {
+    const LIMIT_USD = 0.1;
+    const goals = (name: string) => Array.from({ length: 12 }, (_, at) => `${name} part ${at}`);
+    const [left, right] = [goals("left"), goals("right")];
+    const paid: { readonly inputTokens: number; readonly outputTokens: number }[] = [];
+    const limits: (number | undefined)[] = [];
+    chat = await openSwarmChat({
+      replies: [
+        {
+          calls: [
+            swarmCall("call-1", "the left half", left),
+            swarmCall("call-2", "the right half", right),
+          ],
+        },
+        { text: "Both are under way." },
+        { text: "The limit is reached." },
+      ],
+      hasMoneyLimit: true,
+      args: ["--max-budget-usd", String(LIMIT_USD)],
+      onCard: () => "once",
+      // Each agent writes all but one token of what it may: an answer that ran into its limit would count as cut off.
+      member: (request, goal) => {
+        limits.push(request.maxOutputTokens);
+        const usage = {
+          inputTokens: 4_000,
+          outputTokens: (request.maxOutputTokens ?? 100_000) - 1,
+        };
+        paid.push(usage);
+        return { content: `${goal} is done`, usage, after: goal };
+      },
+    });
+    chat.send("use a swarm for the left half and another one for the right half");
+    const working = (all: readonly string[]) => all.filter((goal) => chat!.atWork(goal)).length;
+    await chat.until(() => working(left) > 0 && working(right) > 0);
+    chat.release(...left, ...right);
+    await chat.until(
+      () => chat!.jobs().length === 2 && chat!.jobs().every(({ endedAt }) => endedAt !== undefined),
+    );
+    await chat.until(() => chat!.status.busy === false);
+
+    const usdOf = (all: typeof paid) =>
+      all.reduce((sum, one) => sum + (one.inputTokens * 0.15 + one.outputTokens * 0.6) / 1e6, 0);
+    const { chat: own, agents } = chat.model;
+    expect(paid).toHaveLength(agents.length);
+    expect(limits.every((limit) => limit !== undefined && limit >= 1_024)).toBe(true);
+    // The requests of the chat itself, with room for the small ones beside them that nobody lists.
+    expect(
+      usdOf(paid) + usdOf(own.map(() => ({ inputTokens: 400, outputTokens: 40 }))),
+    ).toBeLessThanOrEqual(LIMIT_USD);
+    // Those for whom nothing was left were never sent, and the board says why they stopped.
+    const stopped = chat.jobs().reduce((sum, { numbers }) => sum + numbers.stopped, 0);
+    expect(stopped).toBeGreaterThan(0);
+    expect(stopped + agents.length).toBe(24);
+    expect(chat.jobs().reduce((sum, { numbers }) => sum + numbers.done, 0)).toBe(agents.length);
+    const helpers = [...chat.boards.newest!.current()];
+    expect(helpers.filter(({ reason }) => reason === "the cost limit is reached")).toHaveLength(
+      stopped,
+    );
   }, 60_000);
 
   it("gives a refused call back at once, so the model can go on without it", async () => {
@@ -536,7 +594,6 @@ describe("swarms beside the chat", () => {
         );
         return { ok: true, id };
       },
-      isLimited: () => false,
       asWorkOf: (_chat, work) => work(),
       place: () => "/ws",
       level: () => "full-access",

@@ -10,7 +10,7 @@ const savedForceColor = vi.hoisted(() => {
 });
 
 import { render } from "ink-testing-library";
-import { NOTHING_RUNS } from "../bottom-rows.js";
+import { NOTHING_RUNS, ONE_ROW_FROM_COLUMNS } from "../bottom-rows.js";
 import { StatusBar, cacheExpiryWarning, fmtTokens, fmtCost, permissionModeChipLabel, shortWorkspacePath, workspaceStatusLabel } from "./StatusBar.js";
 import { defaultTuiTheme } from "../theme.js";
 import { TUI_SPINNER_FRAMES } from "../theme.js";
@@ -84,7 +84,7 @@ describe("StatusBar — two rows, always there", () => {
     const frame = plain(lastFrame() ?? "");
     expect(frame).toContain("Opus 4.8");
     expect(frame).not.toContain("claude-opus-4-8");
-    expect(frame.split("\n")).toEqual([expect.stringMatching(/^ *asks first +58% of context left {2}━{20}$/u), expect.stringMatching(/^ +Opus 4\.8$/u)]);
+    expect(frame.split("\n")).toEqual([expect.stringMatching(/^ *asks first +Opus 4\.8 · 58% of context left {2}━{20}$/u)]);
     // No bar chars, no sandbox chip, no idle "ready".
     expect(frame).not.toContain("█");
     expect(frame).not.toContain("░");
@@ -231,7 +231,7 @@ describe("StatusBar — two rows, always there", () => {
       const frame = plain(render(
         <StatusBar theme={defaultTuiTheme} status={baseStatus({ mode })} columns={120} />
       ).lastFrame() ?? "");
-      expect(frame.split("\n")[0]).toMatch(new RegExp(`^ *${words}$`, "u"));
+      expect(frame.split("\n")[0]).toMatch(new RegExp(`^ *${words} {3,}Opus 4\\.8$`, "u"));
       expect(frame).not.toContain("auto-edit");
       expect(frame).toContain("Opus 4.8");
     }
@@ -272,7 +272,7 @@ describe("StatusBar — the numbers", () => {
     expect(row({ contextUsed: 18_000, contextMax: 16_000, contextSegments: parts })).toContain("context not counted yet");
     expect(row({ contextUsed: 18_000, contextMax: 128_000, contextSegments: { ...parts, windowKnown: false } })).not.toMatch(/context|used/u);
     expect(row({ contextUsed: 28_000, contextMax: 128_000, contextSegments: { ...parts, history: 4, request: { tokens: 8_100, isCounted: false }, windowKnown: false } })).toContain("~8k of context used");
-    expect(row({ contextUsed: 28_000, contextMax: 128_000, contextSegments: { ...parts, history: 4, request: { tokens: 8_300, isCounted: true }, windowKnown: false } })).toMatch(/ {2,}8k of context used/u);
+    expect(row({ contextUsed: 28_000, contextMax: 128_000, contextSegments: { ...parts, history: 4, request: { tokens: 8_300, isCounted: true }, windowKnown: false } })).toMatch(/(?<!~)8k of context used/u);
     expect(row({ contextUsed: 18_000, contextMax: 128_000, contextSegments: { ...parts, request: { tokens: 8_000, isCounted: false }, windowKnown: false } })).not.toMatch(/context|used/u);
     expect(row({ contextUsed: 28_000, contextMax: 128_000, contextSegments: { ...parts, estimated: false, history: 12_000, windowKnown: false } })).toContain("28k of context used");
     // The first half second, before anything is read.
@@ -283,7 +283,7 @@ describe("StatusBar — the numbers", () => {
     const gateway = (balanceUsd: number) => ({ gateway: { authenticated: true, userName: "Ada", balanceUsd, sessionSpendUsd: 0.25 } });
     expect(row(gateway(12.5))).toContain("· gateway credit $12.50");
     expect(row(gateway(12.5), true)).toContain("· gateway credit $12.50");
-    expect(row(gateway(0.4)).split("\n")[1]).toMatch(/^ +gateway credit \$0\.40 {2,}/u);
+    expect(row(gateway(0.4))).toMatch(/· gateway credit \$0\.40 {3,}Opus/u); // at the left, and it gives way late
     expect(row(gateway(0))).toContain("gateway credit $0.00");
   });
 
@@ -323,7 +323,7 @@ describe("StatusBar — workspace identity", () => {
       />
     ).lastFrame() ?? "");
     expect(shortWorkspacePath(`${home}/projects/omega`, home)).toBe("~/projects/omega");
-    expect(frame).toMatch(/ {2}omega, feature\/login +Opus 4\.8/u);
+    expect(frame).toMatch(/ {3}omega, feature\/login · Opus 4\.8/u);
     const whole = plain(render(<StatusBar theme={defaultTuiTheme} details status={baseStatus({ workspacePath: `${home}/projects/omega`, branch: "feature/login" })} columns={120} />).lastFrame() ?? "");
     expect(whole).toMatch(/ {2}~\/projects\/omega, feature\/login +Opus 4\.8/u);
     expect(frame).toContain("Opus 4.8");
@@ -339,9 +339,9 @@ describe("StatusBar — workspace identity", () => {
         columns={221}
       />
     ).lastFrame() ?? "");
-    const [, row2 = ""] = homeFrame.split("\n");
-    expect(row2.indexOf("effort max")).toBeGreaterThan(100);
-    expect(row2.indexOf("$0.12")).toBeGreaterThan(100);
+    expect(homeFrame.split("\n")).toHaveLength(1);
+    expect(homeFrame.indexOf("effort max")).toBeGreaterThan(100);
+    expect(homeFrame.indexOf("$0.12")).toBeGreaterThan(100);
     const frame = plain(render(
       <StatusBar theme={defaultTuiTheme} status={baseStatus({ workspacePath: "/work/omega", branch: "main", backgroundWorktrees: 1 })} columns={120} />
     ).lastFrame() ?? "");
@@ -357,7 +357,7 @@ describe("StatusBar — workspace identity", () => {
     expect(narrow).not.toContain("work");
     expect(narrow).toContain("Opus 4.8");
     const wide = plain(render(<StatusBar theme={defaultTuiTheme} status={status} columns={120} settle={settle} />).lastFrame() ?? "");
-    expect(wide).toMatch(/ {2}work, main +/u);
+    expect(wide).toMatch(/ {2}work, main · Opus/u);
     // The chat says above it how the answer ended.
     expect(wide).not.toContain("done in");
   });
@@ -392,14 +392,16 @@ describe("StatusBar — pure helpers still exported for /overview", () => {
   });
 });
 
-describe("StatusBar — two rows at every width, one in a low window", () => {
+describe("StatusBar — one row, and two where the window is too narrow for it", () => {
   const full = baseStatus({ providerId: "anthropic", branch: "main", mode: "on-request", inputTokens: 12500, outputTokens: 840, costUsd: 0.21, costPriced: true, contextUsed: 18000, contextMax: 200000, bgTasks: 1 });
   for (const columns of [160, 100, 96, 80, 60, 40, 30]) {
-    it(`renders exactly two rows at columns=${columns}`, () => {
+    const rows = columns < ONE_ROW_FROM_COLUMNS ? 2 : 1;
+    it(`renders exactly ${rows} at columns=${columns}`, () => {
       const frame = render(<StatusBar theme={defaultTuiTheme} status={full} columns={columns} />).lastFrame() ?? "";
       const lines = frame.split("\n").filter((l) => l.trim().length > 0);
-      expect(lines).toHaveLength(2);
+      expect(lines).toHaveLength(rows);
       expect(plain(frame)).toContain("Opus 4.8");
+      expect(plain(frame)).toMatch(/asks first.*91% (?:of context )?left/su);
       for (const line of lines) expect(plain(line).length).toBeLessThanOrEqual(columns);
       const low = plain(render(<StatusBar theme={defaultTuiTheme} status={full} columns={columns} rows={12} />).lastFrame() ?? "");
       expect(low.split("\n")).toHaveLength(1);
@@ -492,16 +494,16 @@ describe("StatusBar — /statusline off (OMEGA-QA-020)", () => {
     for (const [mode, words] of [["default", "asks first"], ["auto-edit", "edits without asking"], ["plan", "only plans"], ["full-access", "rarely asks"]] as const) {
       const running = { ...NOTHING_RUNS, works: [{ label: "npm run dev", since: Date.now() - 65_000 }] };
       const { lastFrame } = render(<StatusBar theme={defaultTuiTheme} status={{ ...base, statusline: false, mode }} columns={80} running={running} />);
-      expect(told(plain(lastFrame() ?? "").split("\n")[0]!)).toBe(`${words} · npm run dev, 1m · 90% of context left`);
+      expect(told(plain(lastFrame() ?? ""))).toBe(`${words} · npm run dev, 1m · echo · 90% of context left`);
     }
   });
 
-  it("shortens the second row when the flag is off: the folder, the branch and the model stay, and a warning", () => {
+  it("says less when the flag is off: the folder, the branch and the model stay, and a warning", () => {
     const status = { ...base, mode: "default", workspacePath: "/work/shop", branch: "main", usedUsd: 1.84, effort: "high", effortLevels: ["low", "high"] };
-    const row = (more: object): string => told(plain(render(<StatusBar theme={defaultTuiTheme} status={{ ...status, ...more }} columns={100} />).lastFrame() ?? "").split("\n")[1]!);
-    expect(row({})).toBe("shop, main · echo · effort high · $1.84");
-    expect(row({ statusline: false })).toBe("shop, main · echo");
-    expect(row({ statusline: false, gateway: { authenticated: true, balanceUsd: 0.4 } })).toBe("gateway credit $0.40 · shop, main · echo");
+    const row = (more: object): string => told(plain(render(<StatusBar theme={defaultTuiTheme} status={{ ...status, ...more }} columns={100} />).lastFrame() ?? ""));
+    expect(row({})).toBe("asks first · shop, main · echo · effort high · $1.84 · 90% of context left");
+    expect(row({ statusline: false })).toBe("asks first · shop, main · echo · 90% of context left");
+    expect(row({ statusline: false, gateway: { authenticated: true, balanceUsd: 0.4 } })).toBe("asks first · gateway credit $0.40 · shop, main · echo · 90% of context left");
   });
 });
 

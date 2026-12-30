@@ -1,26 +1,13 @@
 import { atMoment, untilMoment } from "./asked-wait.js";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  decorateTurnError,
-  isAuthError,
-  isBareForbidden,
-  isEntitlementError,
-  isModelUnavailableError,
-  isNetworkError,
-  isTlsCertificateVerificationError,
-  isQuotaError,
-  isReasoningRepetitionError,
-  isRateLimitError,
-  isRevokedOAuthError,
-  isTemporaryProviderRequestError,
-  isUsageLimitError,
-  providerTurnDiagnostic,
-  providerUsageStatusFromError,
-  withoutQuotedText
-} from "./auth-error-hint.js";
+import { accountFailureLines, decorateTurnError, isAuthError, proxyNextStep, isBareForbidden, isEntitlementError, isModelUnavailableError, isNetworkError, isTlsCertificateVerificationError, isQuotaError, isReasoningRepetitionError, isRateLimitError, isRevokedOAuthError, isTemporaryProviderRequestError, isUsageLimitError, providerTurnDiagnostic, providerUsageStatusFromError, withoutQuotedText } from "./auth-error-hint.js";
+import { resolveConnectBackend } from "../connect/backend.js";
+import { formatTuiTurnError } from "./tui/turn-error-copy.js";
+import { RedactedSecret } from "../connect/redacted-secret.js";
+import { OmegaConnectStore } from "../connect/store.js";
 
 describe("isAuthError", () => {
   it("detects 401 / auth-error / invalid-credential shapes", () => {
@@ -540,3 +527,118 @@ it.each([
   expect(decorateTurnError(withoutQuotedText(`Model provider m failed: 403 ${body}`))).toContain("the provider did not include a readable reason");
   expect(performance.now() - started).toBeLessThan(5_000);
 }, 120_000);
+
+describe("a proxy beside a sign-in that is refused or used up", () => {
+  const PROXY = "http://127.0.0.1:8317";
+  const TOKEN = ["made", "up", "hint", "token"].join("-");
+  let home = "";
+  beforeEach(() => {
+    home = mkdtempSync(path.join(tmpdir(), "omega-proxy-hint-"));
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+  const env = (more: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ HOME: home, OMEGA_HOME: path.join(home, ".omega"), ...more });
+  const claude = (address = PROXY): void => {
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: address, ANTHROPIC_AUTH_TOKEN: TOKEN } }));
+  };
+  const codex = (): void => {
+    mkdirSync(path.join(home, ".codex"), { recursive: true });
+    writeFileSync(path.join(home, ".codex", "config.toml"), `model_provider = "own"\n[model_providers.own]\nbase_url = "${PROXY}/v1"\n`);
+  };
+  const text = (lines: readonly string[]): string => lines.join("\n");
+  /** The failure of a real request with a saved sign-in, in the words of the chat. */
+  async function failed(vendor: "anthropic" | "openai", status: number, error: object, from = env()): Promise<string[]> {
+    const store = new OmegaConnectStore({ dir: path.join(home, ".omega"), env: from });
+    await store.setCredential({ vendor, authMode: "oauth", secret: new RedactedSecret("ended-sign-in", "test"), source: "login", meta: { chatgptAccountId: "acct" } });
+    const resolved = await resolveConnectBackend({ vendor, store, env: from, fetch: (async () => new Response(JSON.stringify({ error }), { status })) as typeof fetch });
+    if (!resolved.ok) throw new Error(resolved.reason);
+    const agent = { id: "a", name: "a", instructions: "x", model: resolved.model, sandbox: { mode: "none" as const } };
+    const message = await resolved.provider
+      .generate({ agent, messages: [{ role: "user", content: "hi" }], tools: [], modalities: ["text"] })
+      .then(() => "", (thrown: Error) => thrown.message);
+    const lines = decorateTurnError(message).split("\n");
+    // The full-screen chat and a script say the same, by their own ways to this text.
+    const onScreen = formatTuiTurnError(new Error(message)).replace("your plan or key", resolved.model);
+    expect(onScreen.split("\n").slice(0, 2)).toEqual(lines.slice(0, 2));
+    const inScript = accountFailureLines(message);
+    if (inScript !== undefined) expect(inScript[1]).toBe(lines[1]);
+    expect(proxyNextStep(message) !== undefined).toBe(/proxy at|Claude plan/u.test(text(lines)) || status === 529);
+    return lines;
+  }
+  const REVOKED = { type: "authentication_error", message: "OAuth token revoked" };
+  const USED_UP = { type: "usage_limit_reached", message: "The usage limit has been reached" };
+
+  it("names the proxy of Claude Code for a revoked Claude sign-in", async () => {
+    claude();
+    const [headline, fix] = await failed("anthropic", 401, REVOKED);
+    expect(headline).toBe("Message failed: this OAuth session was revoked or replaced.");
+    expect(fix).toBe("Fix: Claude Code here uses a proxy at 127.0.0.1:8317. Connect it with `omega login http://127.0.0.1:8317`, then pick a model of it with /model (/login signs in again).");
+  });
+
+  it("names the proxy of Codex for a ChatGPT plan that is used up, and says until when", async () => {
+    codex();
+    const [headline, fix] = await failed("openai", 429, USED_UP);
+    expect(headline).toBe("Message failed: your provider plan's usage limit has been reached.");
+    expect(fix).toContain("Codex here uses a proxy at 127.0.0.1:8317. Connect it with `omega login http://127.0.0.1:8317/v1`");
+    const [, later] = await failed("openai", 429, { ...USED_UP, resets_in_seconds: 90_000 });
+    expect(later).toMatch(/`omega login .*\(the limit of gpt-6-luna is used up until .+\)\.$/u);
+  });
+
+  it("names the model to choose when the proxy is connected already", async () => {
+    claude();
+    mkdirSync(path.join(home, ".omega"), { recursive: true });
+    writeFileSync(path.join(home, ".omega", "models.json"), JSON.stringify({
+      providers: { "local-8317": { kind: "openai-compatible", baseUrl: `${PROXY}/v1`, auth: "none", defaultModel: "claude-opus-5-6" } },
+      models: [{ id: "claude-opus-5-6", provider: "local-8317" }]
+    }));
+    const [, fix] = await failed("anthropic", 401, REVOKED);
+    expect(fix).toBe("Fix: type /model local-8317/claude-opus-5-6 to go through your proxy at 127.0.0.1:8317 (/login signs in again).");
+  });
+
+  it("does not show the path of an address on another computer, nor any key", async () => {
+    claude("https://proxy.example/team/secret-path");
+    const text = (await failed("anthropic", 401, REVOKED)).join("\n");
+    expect(text).toContain("a proxy at proxy.example");
+    expect(text).not.toMatch(/secret-path|made-up/u);
+  });
+
+  it("changes nothing without a proxy, for a sign-in that goes to a proxy already, and for a provider that is only busy", async () => {
+    const before = "Fix: type /login to sign in again, then resend.";
+    // Without one a Claude plan still works through the person's own Claude Code.
+    expect((await failed("anthropic", 401, REVOKED))[1]).toMatch(/^Fix: your Claude plan works .*`omega login claude-code`.* \(\/login signs in again\)\.$/u);
+    expect((await failed("openai", 401, REVOKED))[1]).toBe(before);
+    claude();
+    expect((await failed("anthropic", 401, REVOKED, env({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4000" })))[1]).toBe(before);
+    expect((await failed("anthropic", 529, { message: "Overloaded" })).join(" ")).not.toContain("proxy");
+    expect(decorateTurnError("Model provider another-one failed: 401")).not.toContain("proxy");
+  });
+});
+
+describe("a sign-in of a Claude plan that is refused", () => {
+  const refused = "Model provider claude-opus-5-6 failed: 401 authentication_error: OAuth token has been revoked";
+  afterEach(() => noteSignInRoute("claude-opus-5-6"));
+
+  it("leads to the person's own Claude Code, also in the words of the full screen and of a script", () => {
+    noteSignInRoute("claude-opus-5-6", () => undefined, "anthropic");
+    for (const message of [refused, `Error: ${refused}`]) {
+      const [headline, fix] = decorateTurnError(message).split("\n");
+      expect(headline).not.toContain("omega login");
+      expect(fix).toBe(
+        "Fix: your Claude plan works through your own Claude Code: run `omega login claude-code` in a terminal, then `omega chat --backend claude-code` (/login signs in again).",
+      );
+      expect(proxyNextStep(message)).toMatch(/^Your Claude plan works .*claude-code`\.$/u);
+    }
+  });
+
+  it("is not said of a key, of a limit that is used up, or where a proxy is the way", () => {
+    expect(decorateTurnError(refused)).not.toContain("Claude plan");
+    noteSignInRoute("claude-opus-5-6", () => undefined, "anthropic");
+    for (const other of ["Model provider openai failed: 401 invalid", "Model provider claude-opus-5-6 failed: 429 rate_limit_error", "Model provider claude-opus-5-6 failed: 529 overloaded_error"])
+      expect(decorateTurnError(other), other).not.toContain("Claude plan");
+    noteSignInRoute("claude-opus-5-6", () => ({ host: "127.0.0.1:8317", tool: "claude-code", address: "http://127.0.0.1:8317" }), "anthropic");
+    expect(decorateTurnError(refused)).toContain("uses a proxy at 127.0.0.1:8317");
+    expect(decorateTurnError(refused)).not.toContain("Claude plan");
+  });
+});
+
+import { noteSignInRoute } from "../connect/proxy-discover.js";

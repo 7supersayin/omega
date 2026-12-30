@@ -260,6 +260,8 @@ function filesWith(pattern: RegExp): string[] {
 }
 
 it("every place that asks in the terminal has it, or stands on the list", () => {
-  expect(filesWith(/(?<!(?:goOn|noAnswer)AfterStop\()createInterface\(/u)).toEqual(Object.keys(OTHERS).sort());
+  expect(filesWith(/(?<!(?:goOn|noAnswer)AfterStop\(\s*)createInterface\(/u)).toEqual(
+    Object.keys(OTHERS).sort(),
+  );
   expect(filesWith(/\bgoOnAfterStop\(/u)).toEqual(Object.keys(ONLY_READS_ON).sort());
 });

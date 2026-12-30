@@ -109,9 +109,19 @@ async function firstScreen() {
     stdinIsTty: true,
     markOwnsProcess: () => {},
   });
+  const before = seen.load;
   const screen = renderToTest(seen.screen as ReactElement);
   await settle();
+  // On a busy machine the loader begins later than that, and what lets it go would go nowhere.
+  await vi.waitFor(() => expect(seen.load).not.toBe(before), { timeout: 5_000 });
   return screen;
+}
+
+/** The loader comes back, and the app stands in the place of the first screen. */
+async function loaded(): Promise<void> {
+  seen.load();
+  await vi.waitFor(() => expect(seen.app).toBeDefined(), { timeout: 5_000 });
+  await settle();
 }
 
 describe("what the last start in this folder left unsent", () => {
@@ -168,8 +178,7 @@ describe("what was typed at the first chat screen when the app replaces it", () 
       await settle(300); // a key right behind an Enter would make it a line break of a paste
     }
     expect(seen.app).toBeUndefined();
-    seen.load();
-    await settle();
+    await loaded();
     const app = seen.app as AppProps;
     expect(app.initialSubmits?.map(({ text }) => text)).toEqual(["first", "second"]);
     expect(app.initialDraft).toBe("not sent yet");
@@ -182,8 +191,7 @@ describe("what was typed at the first chat screen when the app replaces it", () 
     stdin.write("hell");
     // Two rounds of the event loop later, as a key press that waited behind the start is.
     seen.atSessionReady = () => void setImmediate(() => setImmediate(() => stdin.write("o")));
-    seen.load();
-    await settle();
+    await loaded();
     expect((seen.app as AppProps).initialDraft).toBe("hello");
     unmount();
   });
@@ -194,8 +202,7 @@ describe("what was typed at the first chat screen when the app replaces it", () 
       stdin.write(keys);
       await settle();
     }
-    seen.load();
-    await settle();
+    await loaded();
     expect(seen.app as AppProps).toMatchObject({ initialDraft: "acb", initialCursor: 2 });
     unmount();
   });
@@ -205,8 +212,7 @@ describe("a paste at the first chat screen", () => {
   it("is marked by the terminal from the first picture on, and still when the app stands", async () => {
     const { unmount } = await firstScreen();
     expect(seen.steps).toEqual(["marks", "picture"]);
-    seen.load();
-    await settle();
+    await loaded();
     expect(seen.app).toBeDefined();
     expect(seen.steps).toEqual(["marks", "picture"]);
     unmount();
@@ -216,8 +222,7 @@ describe("a paste at the first chat screen", () => {
     const { stdin, unmount } = await firstScreen();
     stdin.write("\u001b[200~npm test\r\u001b[201~");
     await settle(300);
-    seen.load();
-    await settle();
+    await loaded();
     const app = seen.app as AppProps;
     expect(app.initialSubmits).toBeUndefined();
     expect(app.initialDraft?.trim()).toBe("npm test");
@@ -233,8 +238,7 @@ describe("lines that come in one piece while the chat loads", () => {
     stdin.write("say hello\rand then");
     await settle(300);
     expect(lastFrame()).toContain(NOT_SENT);
-    seen.load();
-    await settle();
+    await loaded();
     expect(seen.app).toMatchObject({ initialDraft: "say hello\nand then", linesKept: true });
     expect((seen.app as AppProps).initialSubmits).toBeUndefined();
     unmount();
@@ -247,8 +251,7 @@ describe("lines that come in one piece while the chat loads", () => {
       await settle(300);
     }
     expect(lastFrame()).toContain(NOT_SENT);
-    seen.load();
-    await settle();
+    await loaded();
     expect(seen.app).toMatchObject({ initialDraft: "one\ntwo\nthree", linesKept: true });
     expect((seen.app as AppProps).initialSubmits).toBeUndefined();
     unmount();

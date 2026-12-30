@@ -129,8 +129,7 @@ export const hasStartPage = (columns: number, rows: number): boolean =>
  * So many rows stay empty above the start in the full-screen chat. It comes from the window alone, so the first screen, the question about
  * the folder, the list of models and the chat all have the start in the same place.
  */
-export function rowsAboveStart(size: StarSize | undefined, columns: number, rows: number): number {
-  if (size !== undefined && hasStartPage(columns, rows)) return Math.min(11, rows - 39); // a question of 18 rows has room below the star
+export function rowsAboveStart(_size: StarSize | undefined, _columns: number, rows: number): number {
   return isLowWindow(rows) ? 0 : 1; // as every chat
 }
 

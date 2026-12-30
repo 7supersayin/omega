@@ -334,7 +334,7 @@ describe("the rows of the agents below the message box", () => {
     // Directly below the box, an empty row, then the bottom rows.
     expect(below()).toHaveLength(6);
     expect(below().at(-1)).toBe("");
-    expect(screen().at(-2)).toContain("asks first");
+    expect(screen().at(-1)).toContain("asks first");
   });
 
   it("Down marks the first row and Up leads back, also with half a sentence in the box and while Omega works", async () => {

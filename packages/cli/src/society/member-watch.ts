@@ -7,9 +7,12 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import type { ToolCall, ToolResult } from "@omega/core";
 import { salientToolDetail } from "../chat/tui/tool-format.js";
 import { ownField } from "../own-fields.js";
+import type { SocietyMemberWorktree } from "./contract.js";
+import type { SocietyWorktreeNews } from "./society-worktrees.js";
 
 /** Whose run it is: the team (core's node id), the helper and its part, with the task to tell two of the same name apart. */
 export interface WatchedHelper {
@@ -185,6 +188,16 @@ export type TeamWatchEvent =
       readonly at: number;
       readonly of: WatchedHelper;
       readonly attempt: number;
+    }
+  /** The git worktree that the agent writes in: when it is made, and each time something becomes of the work in it. */
+  | {
+      readonly kind: "worktree";
+      readonly at: number;
+      readonly of: WatchedHelper;
+      readonly branch: string;
+      /** Only while there is a checkout there. */
+      readonly path?: string;
+      readonly is: SocietyMemberWorktree["state"];
     }
   /** What the provider reported for one request; without `of` it was one of Omega itself. */
   | {
@@ -463,6 +476,30 @@ export function tellTasks(
   told: ToldRun = {},
 ): void {
   tell(watch, { kind: "tasks", at: Date.now(), runId, tasks, ...told });
+}
+
+/** States in which somebody can go to the checkout, or has to. */
+const HAS_CHECKOUT: ReadonlySet<SocietyMemberWorktree["state"]> = new Set([
+  "working",
+  "conflict",
+  "kept",
+]);
+
+/** What has become of the worktree of a part, for the agent that has the part. */
+export function tellWorktree(
+  watch: TeamWatch | undefined,
+  { partId, memberId, teamId, worktree }: SocietyWorktreeNews,
+): void {
+  if (watch === undefined || memberId === undefined) return;
+  const { branch, worktreePath, state } = worktree;
+  tell(watch, {
+    kind: "worktree",
+    at: Date.now(),
+    of: { ...(teamId === undefined ? {} : { teamId }), memberId, partId, task: "" },
+    branch,
+    ...(HAS_CHECKOUT.has(state) && existsSync(worktreePath) ? { path: worktreePath } : {}),
+    is: state,
+  });
 }
 
 /** The hooks a helper's run is given so that a watcher hears of its steps. */

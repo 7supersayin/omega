@@ -48,7 +48,7 @@ export function chatCapabilityOperatingInstructionLines(
   const organismRoute = options.organismRoute !== false;
   const deferredToolNames = [...(options.deferredToolNames ?? [])];
   return [
-    ...identityCapabilityInstructions(input, { onDemand: deferredToolNames.length > 0, asksInWords: options.asksInWords === true }),
+    ...identityCapabilityInstructions(input, { onDemand: deferredToolNames.length > 0, asksInWords: options.asksInWords === true, looks: names.has("browser_open") || deferredToolNames.includes("browser_open") }),
     ...generalCapabilityInstructions(input),
     ...webResearchCapabilityInstructions(input),
     ...localDocumentCapabilityInstructions(input),
@@ -123,8 +123,7 @@ function deferredToolInstructions(names: readonly string[]): string[] {
   const families = [...labels, ...otherLabel].join("; ");
   return [
     "# Tools",
-    "Your tool list holds the core coding and research tools; do focused work directly with them. More " +
-    `registered tools load on demand: ${families}. When a task genuinely needs one, call \`tool_search\` ` +
+    `Do focused work directly with the tools you have. More load on demand: ${families}. When a task needs one, call \`tool_search\` ` +
     "with the capability (or `names` for exact tools); matches become callable on your next step.",
   ];
 }

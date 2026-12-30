@@ -1,7 +1,7 @@
 // packages/cli/scripts/held-name-guard.cjs, the hook both bundle entries import first: a planted
 // @omega/* package is refused in both of its modes, and a run without it loads the plant (control).
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -139,7 +139,7 @@ test("the guard leaves every other name alone", async () => {
   });
 });
 
-test("the parts of the bundle are looked up once each, and only beside each other", async () => {
+test("a part of the bundle is taken from beside the others without a look by Node; a link and a missing one are left to Node", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "omega-guard-parts-"));
   try {
     const cli = path.join(dir, "cli");
@@ -150,19 +150,50 @@ test("the parts of the bundle are looked up once each, and only beside each othe
     await put("chunks/shared.mjs", 'export default "part";\n');
     await put("chunks/deep/shared.mjs", 'export default "deep";\n');
     await put("shared.mjs", 'export default "beside";\n');
+    await symlink(path.join(cli, "shared.mjs"), path.join(cli, "chunks", "linked.mjs"));
+    await put("chunks/f.mjs", 'export { default } from "./linked.mjs";\n');
     for (const name of ["chunks/a.mjs", "chunks/b.mjs", "chunks/c.mjs", "chunks/deep/d.mjs", "e.mjs"]) await put(name, 'export { default } from "./shared.mjs";\n');
     await put("probe.cjs", [
-      'const Module = require("node:module"); let asked = 0;',
-      'Module.registerHooks({ resolve(s, c, next) { if (s === "./shared.mjs") asked += 1; return next(s, c); } });',
+      'const Module = require("node:module"); const asked = [];',
+      'Module.registerHooks({ resolve(s, c, next) { if (/shared|linked/.test(s)) asked.push(s); return next(s, c); } });',
       'require("./held-name-guard.cjs");',
-      '(async () => { const out = []; for (const f of ["chunks/a", "chunks/b", "chunks/c", "chunks/deep/d", "e"]) out.push((await import(`./${f}.mjs`)).default);',
+      '(async () => { const out = []; for (const f of ["chunks/a", "chunks/b", "chunks/c", "chunks/deep/d", "e", "chunks/f"]) out.push((await import(`./${f}.mjs`)).default);',
       'let gone; try { await import("./chunks/none.mjs"); } catch (error) { gone = error.code; }',
       "process.stdout.write(JSON.stringify({ asked, out, gone })); })();"
     ].join("\n"));
     const { stdout } = await run(process.execPath, [path.join(cli, "probe.cjs")], { cwd: dir, env: { PATH: process.env.PATH } });
-    // Once for the three parts, once for the file in the folder below, once for the file beside the guard.
-    assert.deepEqual(JSON.parse(stdout), { asked: 3, out: ["part", "part", "part", "deep", "beside"], gone: "ERR_MODULE_NOT_FOUND" });
+    // Not for the three parts. Once for the file in the folder below, once for the file beside the guard, and once for the link.
+    assert.deepEqual(JSON.parse(stdout), {
+      asked: ["./shared.mjs", "./shared.mjs", "./shared.mjs", "./linked.mjs"],
+      out: ["part", "part", "part", "deep", "beside", "beside"],
+      gone: "ERR_MODULE_NOT_FOUND"
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+for (const [label, extra] of [
+  ["Node's in-thread hooks (module.registerHooks)", {}],
+  ["the Node 22.13/22.14 fallback (module.register)", { NO_REGISTER_HOOKS: "1" }],
+]) {
+  test(`a relative symlink outside the shipped package is refused with ${label}`, async () => {
+    await withPlants(async ({ dir, guard }) => {
+      const outside = path.join(dir, "outside.mjs");
+      await writeFile(outside, 'export default "outside";\n');
+      await symlink(outside, path.join(dir, "cli", "escape.mjs"));
+      await writeFile(path.join(dir, "cli", "entry.mjs"), 'export { default } from "./escape.mjs";\n');
+      await writeFile(path.join(dir, "probe-relative.mjs"), [
+        'const { createRequire } = await import("node:module");',
+        'const require = createRequire(import.meta.url);',
+        'if (process.env.NO_REGISTER_HOOKS) delete require("node:module").registerHooks;',
+        'require(process.env.GUARD);',
+        'try { await import("./cli/entry.mjs"); process.stdout.write("loaded"); } catch (error) { process.stdout.write(JSON.stringify({ code: error.code, message: error.message })); }',
+      ].join("\n"));
+      const result = await run(process.execPath, [path.join(dir, "probe-relative.mjs")], { cwd: dir, env: { PATH: process.env.PATH, GUARD: guard, ...extra } });
+      const out = JSON.parse(result.stdout);
+      assert.equal(out.code, "ERR_OMEGA_OUTSIDE_PACKAGE", result.stderr);
+      assert.match(out.message, /outside it/);
+    });
+  });
+}

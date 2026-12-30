@@ -426,13 +426,10 @@ class Vendor {
     this.requests += 1;
     if (step === "refuse" || step === "refuse-unnamed") {
       const message = step === "refuse" ? "messages: bad field" : "bad field";
-      return new Response(
-        JSON.stringify({ error: { type: "invalid_request_error", message } }),
-        {
-          status: 400,
-          headers: { "content-type": "application/json" },
-        },
-      );
+      return new Response(JSON.stringify({ error: { type: "invalid_request_error", message } }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
     }
     if (step === "hang") {
       this.open += 1;
@@ -875,11 +872,18 @@ describe.each(WIRES)("a turn with a team: $name", (wire) => {
   }, 120_000);
 
   it("the cap reached while the team works", async () => {
-    const t = await teamChat(["text"], wire.usage(0).billed.usd * 2.5);
+    const call = wire.usage(0).billed.usd;
+    const cap = call * 2.5;
+    const t = await teamChat(["text"], cap);
     await t.turn(TASK);
-    // Three calls pass the cap; the calls already on their way may finish, and none is sent after them.
-    expect(t.vendor.billed.length).toBeGreaterThanOrEqual(3);
+    // Each call of an agent holds the most that it can cost, so those that are out together never pass the cap.
+    expect(t.vendor.billed.length).toBeGreaterThanOrEqual(1);
+    expect((await t.counted()).cap).toBeLessThanOrEqual(cap);
     await expectBilled(t);
+    // The chat itself goes on with what is left, and only its last call may pass the cap. None is sent after that.
+    for (let turns = 0; turns < 3; turns += 1) await t.turn("go on");
+    expect((await t.counted()).cap).toBeGreaterThanOrEqual(cap);
+    expect((await t.counted()).cap).toBeLessThan(cap + call);
     const sent = t.vendor.side + t.vendor.requests;
     await t.turn("go on");
     expect(t.vendor.side + t.vendor.requests).toBe(sent);
@@ -994,13 +998,21 @@ describe("a spoken reply", () => {
     ((await t.read("/cost --json", "omega-chat-cost")).cost as { children?: unknown[] }).children;
 
   it("counts in /cost and --cost-budget-usd at its own price", async () => {
-    const t = await chat(ANTHROPIC, ["text"], { equal: true, args: ["--cost-budget-usd", "0.019"] });
+    const t = await chat(ANTHROPIC, ["text"], {
+      equal: true,
+      args: ["--cost-budget-usd", "0.019"],
+    });
     await t.turn("hello");
     t.controller.addSpeechCost!({ model, usage: { ...usage, costUsd: 0.002 } });
     const counted = await t.counted();
     expect(counted).toMatchObject({ input: 2100, output: 250 });
-    expect([counted.usd, counted.cap]).toEqual([expect.closeTo(0.011, 6), expect.closeTo(0.011, 6)]);
-    expect(await children(t)).toContainEqual(expect.objectContaining({ id: "speech", model, usd: 0.002 }));
+    expect([counted.usd, counted.cap]).toEqual([
+      expect.closeTo(0.011, 6),
+      expect.closeTo(0.011, 6),
+    ]);
+    expect(await children(t)).toContainEqual(
+      expect.objectContaining({ id: "speech", model, usd: 0.002 }),
+    );
     await t.turn("go on"); // two turns alone cost $0.018
     expect(t.c.messages.map((m) => m.text).join("\n")).toMatch(/budget exceeded/i);
   }, 90_000);
@@ -1022,10 +1034,18 @@ describe("a spoken reply", () => {
   }, 90_000);
 
   it("reads replies aloud with such a voice once the person has chosen it under Down, in this chat only, and says that it is not counted", async () => {
-    const t = await chat(ANTHROPIC, ["text"], { equal: true, cap: 1, canAsk: true, args: ["--session", "here"] });
+    const t = await chat(ANTHROPIC, ["text"], {
+      equal: true,
+      cap: 1,
+      canAsk: true,
+      args: ["--session", "here"],
+    });
     const why = "made up for this test";
     const money = (silent?: string) => t.controller.money!(silent)!;
-    const labels = (silent?: string) => money(silent).question.choices.map(({ label }) => label).join("\n");
+    const labels = (silent?: string) =>
+      money(silent)
+        .question.choices.map(({ label }) => label)
+        .join("\n");
     const told = () => t.c.messages.filter(({ text }) => text === SILENT_UNDER_LIMIT).length;
     expect(labels()).not.toContain("Read replies aloud"); // no voice, or one with a price
     expect(labels(why)).toContain("Read replies aloud"); // before the first reply too
@@ -1057,7 +1077,10 @@ describe("a spoken reply", () => {
       const from = of.c.messages.length;
       of.controller.dispatchSlash!(command);
       await of.quiet();
-      return of.c.messages.slice(from).map(({ text }) => text).join("\n");
+      return of.c.messages
+        .slice(from)
+        .map(({ text }) => text)
+        .join("\n");
     };
     expect(await said("/cost")).not.toContain("voice");
     t.controller.addSpeechCost!({ model, usage: { ...usage, costUsd: 0.002 } });
@@ -1069,13 +1092,23 @@ describe("a spoken reply", () => {
     expect(await said("/cost")).toMatch(/this chat: .* about \$0\.0110, voice not counted\n/u);
     expect(await said("/status")).toContain("voice not counted");
     expect(t.controller.money!()?.line).toMatch(/, voice not counted$/u); // it has spoken, also when it is off now
-    expect((await t.read("/cost --json", "omega-chat-cost")).cost).toMatchObject({ voiceNotCounted: true });
+    expect((await t.read("/cost --json", "omega-chat-cost")).cost).toMatchObject({
+      voiceNotCounted: true,
+    });
     const health = await t.read("/health --json", "sharedHealth");
-    expect(health).toMatchObject({ health: { cost: { voiceNotCounted: true } }, sharedHealth: { cost: { voiceNotCounted: true } } });
+    expect(health).toMatchObject({
+      health: { cost: { voiceNotCounted: true } },
+      sharedHealth: { cost: { voiceNotCounted: true } },
+    });
     await t.turn("go on");
     await t.controller.shutdown?.();
 
-    const again = await chat(ANTHROPIC, ["text"], { equal: true, sessionStore, root: t.root, args });
+    const again = await chat(ANTHROPIC, ["text"], {
+      equal: true,
+      sessionStore,
+      root: t.root,
+      args,
+    });
     expect(used(again)).toMatchObject({ voiceNotCounted: true });
     expect(await said("/cost", again)).toContain(", voice not counted");
     again.controller.dispatchSlash!("/new");
@@ -1088,7 +1121,10 @@ describe("a spoken reply", () => {
     const t = await chat(ANTHROPIC, ["text"], { equal: true });
     await t.turn("hello");
     t.controller.addSpeechCost!({ model: "speech" });
-    expect((await t.read("/cost --json", "omega-chat-cost")).cost).toMatchObject({ voiceNotCounted: true, usd: 0.009 });
+    expect((await t.read("/cost --json", "omega-chat-cost")).cost).toMatchObject({
+      voiceNotCounted: true,
+      usd: 0.009,
+    });
   }, 90_000);
 
   it("says so when its price is not known, and names no dollars for it", async () => {
@@ -1096,9 +1132,13 @@ describe("a spoken reply", () => {
     await t.turn("hello");
     t.controller.addSpeechCost!({ model: "gpt-realtime-9", usage });
     expect((await t.counted()).usd).toBeCloseTo(0.009, 6);
-    expect(await children(t)).toContainEqual(expect.objectContaining({ id: "speech", unpricedReasons: ["price unknown for this model"] }));
+    expect(await children(t)).toContainEqual(
+      expect.objectContaining({ id: "speech", unpricedReasons: ["price unknown for this model"] }),
+    );
     t.controller.addSpeechCost!({ model: "speech" }); // its voice did not tell
-    expect((await t.read("/budget --json", '"uncountedCalls"')).budget).toMatchObject({ uncountedCalls: 2 });
+    expect((await t.read("/budget --json", '"uncountedCalls"')).budget).toMatchObject({
+      uncountedCalls: 2,
+    });
   }, 90_000);
 });
 
@@ -1190,7 +1230,12 @@ describe("a session saved with a total from an earlier version", () => {
     t.controller.dispatchSlash!("/new");
     await t.quiet();
     const statusCountAfterNew = t.c.status.length;
-    const before = (await t.read("/cost --json", "omega-chat-cost")).cost as { inputTokens?: number; outputTokens?: number; estimatedUsd?: number; usd?: number };
+    const before = (await t.read("/cost --json", "omega-chat-cost")).cost as {
+      inputTokens?: number;
+      outputTokens?: number;
+      estimatedUsd?: number;
+      usd?: number;
+    };
     expect(before.inputTokens ?? 0).toBe(0);
     expect(before.estimatedUsd ?? before.usd ?? 0).toBe(0);
     // Late speech callback from the previous session is dropped cleanly:
@@ -1199,7 +1244,12 @@ describe("a session saved with a total from an earlier version", () => {
       usage: { inputTokens: 200, outputTokens: 50, costUsd: 0.42 },
     });
     expect(t.c.status.slice(statusCountAfterNew).some((s) => (s.usedUsd ?? 0) > 0)).toBe(false);
-    const afterLate = (await t.read("/cost --json", "omega-chat-cost")).cost as { inputTokens?: number; outputTokens?: number; estimatedUsd?: number; usd?: number };
+    const afterLate = (await t.read("/cost --json", "omega-chat-cost")).cost as {
+      inputTokens?: number;
+      outputTokens?: number;
+      estimatedUsd?: number;
+      usd?: number;
+    };
     expect(afterLate.inputTokens ?? 0).toBe(0);
     expect(afterLate.estimatedUsd ?? afterLate.usd ?? 0).toBe(0);
     // Speech started in the new session IS credited to the new session:

@@ -34,6 +34,7 @@ export function chatSocietyMemberCopyTools(input: {
       const sandbox = guardCompileCacheFrom(leavingSecretsOut(createReadRootSandbox({ primaryRoot: root, getExtraReadDirs: () => [] }), root));
       return input.wrap !== undefined ? input.wrap(sandbox) : sandbox;
     },
+    keepsCommandsOutOf: (root, places) => commandsAreKeptOutOf(createReadRootSandbox({ primaryRoot: root, getExtraReadDirs: () => [] }), places),
   };
 }
 
@@ -48,8 +49,9 @@ export function teamWriting(input: {
   readonly confirm?: TeamWriting["confirm"];
   readonly say?: TeamWriting["say"];
   readonly claims?: TeamWriting["claims"];
+  readonly worktrees?: TeamWriting["worktrees"];
 }): TeamWriting {
-  const { workspaceRoot, tools, wrap, level, history, places, confirm, say, claims } = input;
+  const { workspaceRoot, tools, wrap, level, history, places, confirm, say, claims, worktrees } = input;
   return {
     copyTools: chatSocietyMemberCopyTools({ workspaceRoot, tools, ...(wrap !== undefined ? { wrap } : {}) }),
     edits: () => (level() === "plan" ? "refused" : level() === "default" ? "asked" : "allowed"),
@@ -58,6 +60,7 @@ export function teamWriting(input: {
     ...(confirm !== undefined ? { confirm } : {}),
     ...(say !== undefined ? { say } : {}),
     ...(claims !== undefined ? { claims } : {}),
+    ...(worktrees !== undefined ? { worktrees } : {}),
   };
 }
 
@@ -65,3 +68,4 @@ export function teamWriting(input: {
 import { noteFilesThatCome } from "./edit-history-recorder.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 import type { TeamWriting } from "./writing-team.js";
+import { commandsAreKeptOutOf } from "./shell-confinement-posture.js";

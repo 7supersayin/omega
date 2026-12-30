@@ -70,7 +70,8 @@ export const CHAT_COMMAND_PALETTE: ReadonlyArray<readonly [name: string, descrip
   ["/cd", "move this chat to another folder — /cd <dir>; asks for trust there and keeps the history"],
   ["/restart", "start Omega again on this chat, on the new version when one is installed"],
   ["/history", "search or inspect the current transcript — /history [query] · --all <query> searches every saved session"],
-  ["/usage", "token, cost, turn, context, and background-task usage"],
+  ["/usage", "token, cost, turn, context, account limits, and background-task usage"],
+  ["/limits", "account usage windows, credits, and live rate limits"],
   ["/tokens", "token/cost usage alias with context and task counts"],
   ["/health", "full chat health report: session, cost, tools, memory, tasks, realtime"],
   ["/doctor", "health check for provider, config, MCP, sandbox, memory, and tasks"],
@@ -92,6 +93,7 @@ export const CHAT_COMMAND_PALETTE: ReadonlyArray<readonly [name: string, descrip
   ["/channels", "ways to hand work off — terminal and manual channels"],
   ["/notifications", "notification and presence status for terminal, tasks, and messaging"],
   ["/login", "how to connect a provider — prints the omega login commands (the full-screen terminal opens the sign-in menu)"],
+  ["/accounts", "list or manage pooled provider accounts"],
   ["/instructions", "show or reload project instruction sources — /instructions [reload]"],
   ["/trust", "trust this folder so Omega reads its AGENTS.md — /trust reset forgets a saved trust"],
   ["/context", "what's in the chat context now, and how to adjust it"],
@@ -658,6 +660,8 @@ interface ChatCommandPaletteRecordBuildOptions {
    * line (the active-turn queue, the full-screen composer's known names), never for a list a user is offered.
    */
   readonly includeMaintainer?: boolean;
+  /** Only the built-in commands of these names. Each record takes a while to make, and a chat's start asks for a few of 200. */
+  readonly only?: readonly string[];
 }
 
 interface ResolvedCommandOutcomeFilter {
@@ -2399,6 +2403,7 @@ const CHAT_COMMAND_CATEGORY_BY_NAME: Record<string, ChatCommandCategory> = {
   "/queue": "core",
   "/actions": "core",
   "/usage": "core",
+  "/limits": "core",
   "/tokens": "core",
   "/cost": "core",
   "/budget": "core",
@@ -2425,6 +2430,7 @@ const CHAT_COMMAND_CATEGORY_BY_NAME: Record<string, ChatCommandCategory> = {
   "/notifications": "setup",
   "/keybindings": "setup",
   "/login": "setup",
+  "/accounts": "setup",
   "/instructions": "setup",
   "/trust": "setup",
   "/setup-bedrock": "setup",
@@ -2615,7 +2621,8 @@ const CHAT_COMMAND_USAGE_BY_NAME: Partial<Record<string, string>> = {
   "/activity": "/activity [--json] | /loading [--json] | /working [--json]",
   "/queue": "/queue [remove <id>|edit <id> <text>|clear] [--json] | /queued [--json] | /turn-queue [--json]",
   "/actions": "/actions [--json] | /shortcuts [--json] | /after-turn [--json]",
-  "/usage": "/usage [--json] | /stats [--json]",
+  "/usage": "/usage [--json] [--refresh] | /stats [--json] [--refresh]",
+  "/limits": "/limits [--json] [--refresh]",
   "/tokens": "/tokens [--json]",
   "/health": "/health [--json] | /reliability [--json]",
   "/framework": "/framework [--json]",
@@ -2664,6 +2671,7 @@ const CHAT_COMMAND_USAGE_BY_NAME: Partial<Record<string, string>> = {
   "/focus": "/focus [--json]",
   "/scroll-speed": "/scroll-speed [--json]",
   "/login": "/login [provider] [--json] | /signin [provider] [--json] | /auth [provider] [--json]",
+  "/accounts": "/accounts [list [--provider <vendor>] | use <id|label> | strategy [<vendor>] <mode> | reset-cooldown [id|label]] [--json] | /pool [args]",
   "/logout": "/logout [provider] [--json] | /signout [provider] [--json]",
   "/setup-bedrock": "/setup-bedrock [--json]",
   "/setup-vertex": "/setup-vertex [--json]",
@@ -2806,6 +2814,7 @@ const CHAT_COMMAND_STATIC_ALIASES_BY_NAME: Partial<Record<string, readonly strin
   "/title": ["/rename"],
   "/why": ["/blame"],
   "/login": ["/signin", "/auth"],
+  "/accounts": ["/pool"],
   "/logout": ["/signout"]
 };
 
@@ -2817,10 +2826,12 @@ const CHAT_COMMAND_STATIC_ACCEPTS_ARGS_BY_NAME: Partial<Record<string, boolean>>
   "/quickstart": true,
   "/terminal-setup": true,
   "/usage": true,
+  "/limits": true,
   "/health": true,
   "/actions": true,
   "/queue": true,
   "/login": true,
+  "/accounts": true,
   "/connect": true,
   "/channels": true,
   "/notifications": true,
@@ -3298,7 +3309,7 @@ export function commandPaletteRecords(
   const includeMaintainer = options.includeMaintainer === true;
   // A person's own command that has the name of a newer built-in: the list names the built-in `/omega:<name>`.
   const owned = new Set(palette.filter((entry) => entry.source === "extension" && SLASH_NAMES_AFTER_1_9_0.has(entry.name)).map((entry) => entry.name));
-  const built = CHAT_COMMAND_PALETTE.filter(([name]) => (includeMaintainer && CHAT_MAINTAINER_COMMANDS.includes(name)) || (includeHidden
+  const built = CHAT_COMMAND_PALETTE.filter(([name]) => options.only === undefined || options.only.includes(name)).filter(([name]) => (includeMaintainer && CHAT_MAINTAINER_COMMANDS.includes(name)) || (includeHidden
     ? !CHAT_MAINTAINER_COMMANDS.includes(name) || chatMaintainerCommandsListed()
     : isDiscoverableCommandToken(name))).map(([name, desc]) => {
     const listed = owned.has(name) ? `${BUILTIN_SLASH_PREFIX}${name.slice(1)}` : name;
@@ -4444,7 +4455,7 @@ function suggestCommandRecords(token: string, rows: readonly ChatCommandPaletteR
 }
 
 /** Another word for the command goes before any name that is only spelled like it. */
-const MEANT_BY_ANOTHER_WORD = 2;
+const MEANT_BY_ANOTHER_WORD = 0.5;
 
 function normalizeCommandToken(value: string): string {
   return value.toLowerCase().replace(/^\//, "").replace(/^user:/, "");

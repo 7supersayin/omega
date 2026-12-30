@@ -495,8 +495,8 @@ describe("ruling 272 — an explicitly chosen theme always wins, whether or not 
     return { colours: [...colours].sort(), rows: rows.length, filled: rows.filter((row) => row.includes(`${ESC}[48;`)).length };
   }
 
-  // An open step's SGR codes, pinned per palette: its check mark in green, the name in the accent, the detail in muted, the elapsed time in dim. No row is filled.
-  const stepOf = (half: "dark" | "light"): string[] => [...new Set([TOKENS.blue, TOKENS.green, TOKENS.soft, TOKENS.dim].map((token) => codeOf(token[half])))].sort();
+  // An open step's SGR codes, pinned per palette: its check mark in green, the name in the accent, the detail in muted, the elapsed time in dim, and the star of Omega beside it. No row is filled.
+  const stepOf = (half: "dark" | "light"): string[] => [...new Set([TOKENS.blue, TOKENS.green, TOKENS.soft, TOKENS.dim, TOKENS.accent].map((token) => codeOf(token[half])))].sort();
   const [DARK_STEP, LIGHT_STEP] = [stepOf("dark"), stepOf("light")]; // the dark ones read on black and on #282c34
   const NEUTRAL_STEP = ["38;2;30;135;74", "38;2;84;105;239"]; // #1e874a #5469ef; the detail and the time in the terminal's own text colour
   const UP = `${ESC}[A`;

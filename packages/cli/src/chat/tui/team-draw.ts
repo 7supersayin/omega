@@ -650,7 +650,9 @@ function leftPart(
     }
   }
   const free = height - rows.length;
-  const about = aboutChosen(board, items[chosen], now, width);
+  const { reader } = view;
+  const isOpen = reader?.kind === "helper" && reader.id === items[chosen]?.helper?.id;
+  const about = aboutChosen(board, items[chosen], now, width, isOpen);
   if (free >= DETAIL_ROWS && tellsMore && about.length > 0)
     rows.push(
       [],
@@ -725,6 +727,8 @@ function aboutChosen(
   item: TeamItem | undefined,
   now: number,
   width: number,
+  /** Its own page stands beside this. */
+  isOpen = false,
 ): readonly Row[] {
   const rows: Row[] = [];
   const say = (label: string, text: string, most = 1): void => {
@@ -740,6 +744,8 @@ function aboutChosen(
     rows.push([{ text: `  ${helper.name}`, bold: true }]);
     if (helper.task !== "") say("Task", helper.task, 4);
     if (helper.may !== undefined) say("May", helper.may);
+    const branch = isOpen ? undefined : worktreeWords(helper, width - 11);
+    if (branch !== undefined) say("Branch", branch);
     if (helper.stepCount > 0) say("Did", countOf(helper.stepCount, "step"));
     const { changes, reads } = filesOf(helper);
     if (changes.length > 0) say("Changed", listOf(changes), 3);
@@ -1659,6 +1665,25 @@ export function lifeOf(
   ].sort((a, b) => a.at - b.at);
 }
 
+const BRANCH = "Branch  ";
+/** What has become of the work on a branch that is still there. */
+const ON_ITS_BRANCH = { working: "", saved: " · saved", conflict: " · conflict, kept", kept: " · kept" };
+
+/**
+ * `omega/chat/swarm-1f/physics-2c · conflict, kept`: where an agent writes, in one row. The branches of a swarm begin alike,
+ * so a long one keeps its end; the checkout stands there only where all of it has room.
+ */
+export function worktreeWords({ worktree }: TeamHelper, width: number): string | undefined {
+  if (worktree === undefined) return undefined;
+  const { branch, path, is } = worktree;
+  // Its branch goes with that.
+  if (is === "merged") return "joined with the work of the others";
+  if (is === "unchanged") return "nothing was changed on it";
+  const words = `${fitPath(branch, width - cells(ON_ITS_BRANCH[is]))}${ON_ITS_BRANCH[is]}`;
+  const whole = path === undefined ? words : `${words} · ${path}`;
+  return cells(whole) <= width ? whole : words;
+}
+
 /** One helper: how it stands, its steps and messages, and below them what can be done with it. */
 function helperReader(
   screen: TeamScreen,
@@ -1680,7 +1705,11 @@ function helperReader(
     ...(helper.tokens === undefined ? [] : [`${tokensOf(helper)} tokens`]),
     ...(doing.startsWith("task “") ? [] : [doing]),
   ].join(" · ");
-  const head = wrap(stands, width, 2).map((text): Row => [{ text }]);
+  const branch = worktreeWords(helper, width - cells(BRANCH));
+  const head = [
+    ...wrap(stands, width, 2).map((text): Row => [{ text }]),
+    ...(branch === undefined ? [] : [[{ text: BRANCH, tone: "soft" }, { text: branch }] as Row]),
+  ];
   const life = lifeOf(board, helper);
   const said = life.map(({ message }) => message?.kind);
   const talked = said.filter((kind) => kind === "question" || kind === "answer" || kind === "said");
@@ -2348,6 +2377,7 @@ function helperPage(
         room,
       ),
     }));
+  const branch = worktreeWords(helper, width);
   const { changes } = filesOf(helper);
   const shared = changes.flatMap((file) =>
     othersIn(board, helper, file).map((other) => `${other.name} changes ${file} too`),
@@ -2360,6 +2390,7 @@ function helperPage(
   const hasJob = life.some(({ message }) => message?.kind === "tasks");
   const facts: readonly Laid[] = [
     ...(helper.task === "" || hasJob ? [] : say("Its job", helper.task, isLow ? 2 : 4)),
+    ...(branch === undefined ? [] : say("Branch", branch, 1)),
     ...(changes.length === 0 ? [] : say("Changed", listOf(changes), 2)),
     ...(shared.length === 0 ? [] : say("Also", shared.join(", "), 2)),
     ...(hasEndedBadly && helper.reason !== undefined

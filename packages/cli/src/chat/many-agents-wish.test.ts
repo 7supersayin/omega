@@ -34,6 +34,11 @@ const MANY = [
   "use 200 agents to build what is in PLAN.md",
   "build it with 40 agents",
   "Look for bugs. Use a swarm",
+  "make a realistic 3D game using a swarm of 100s of agents",
+  "use a swarm of hundreds of agents to build a realistic 3D game",
+  "build it with a swarm of 100 sub-agents",
+  "only 8? add 100 more agents to the swarm",
+  "add another 50 agents",
 ];
 const NOT = [
   "use three agents",
@@ -57,6 +62,11 @@ const NOT = [
   "set up a docker swarm",
   "write a support desk app for 40 agents",
   "start a swarm of drones in the game",
+  "render a swarm of hundreds of drones",
+  "add 3 more agents",
+  "add 200 more users to the table",
+  "add 50 more workers to the pool in config.ts",
+  "add a level with a swarm of 100s of bees",
   "delete the 50 oldest agents in the db",
   "kill the 10 stuck worker processes",
 ];

@@ -157,14 +157,21 @@ export function drawOwnMessage({
 const STAR = "\u25c6";
 /** `\u25c6 Omega` once the turn is finished; while it runs the star is beside the live row and nowhere else. */
 const nameOf = (isDone: boolean): string => (isDone ? `${STAR} Omega` : "Omega");
-const nameWidth = (isDone: boolean): number => cellWidth(nameOf(isDone));
+/** The name as the margin has room for it: the star alone where it is small, and nothing while the star is beside the live row. */
+const nameInMargin = (edge: number, isDone: boolean): string => {
+  const name = nameOf(isDone);
+  return cellWidth(name) + BEFORE_SURFACE <= edge ? name : isDone ? STAR : "";
+};
 
-/** Whether a painted row says already whose words these are: a name in the margin, or the name alone in its row. */
+/**
+ * Whether a painted row says already whose words these are: a name in the margin. Where the names have none, the person's own message at the
+ * top of the window says whose turn it is, and what stands on no band is Omega's: a name over it would take rows from the text.
+ */
 export function isNamed(row: string, columns: number): boolean {
   const plain = stripVTControlCharacters(row);
   return namesHang(columns)
     ? plain.slice(0, surfaceEdge(columns)).trim() !== ""
-    : /^\S? ?Omega$/u.test(plain.trim());
+    : surfacePad(columns) >= 2 || /^\S? ?Omega$/u.test(plain.trim());
 }
 
 /** The first words that one sees of what Omega said, with its name beside them in the margin. The row is as it was painted, only its empty margin is written anew. */
@@ -186,7 +193,8 @@ export function withOmegasName(
     at += code?.length ?? 1;
   }
   const colour = inColour(rolesOf(theme).accent, false) ?? "";
-  return `${RESET}${" ".repeat(Math.max(0, edge - BEFORE_SURFACE - nameWidth(isDone)))}${BOLD}${colour}${nameOf(isDone)}${RESET}${" ".repeat(BEFORE_SURFACE)}${codes.join("")}${row.slice(at)}`;
+  const name = nameInMargin(edge, isDone);
+  return `${RESET}${" ".repeat(Math.max(0, edge - BEFORE_SURFACE - cellWidth(name)))}${BOLD}${colour}${name}${RESET}${" ".repeat(BEFORE_SURFACE)}${codes.join("")}${row.slice(at)}`;
 }
 
 /** The same in a row of its own, where the names have no margin. */

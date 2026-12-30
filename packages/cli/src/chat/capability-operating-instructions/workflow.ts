@@ -17,7 +17,6 @@ export function workflowCapabilityInstructions(input: CapabilityInstructionInput
       claimScope: "workflow/progress/completion work",
       examples: "no settled receipt exists, merge review is pending, continuation is required, lane/organ/route evidence is partial, or organism preflight is dirty",
     }),
-    "Use `workflow_status` for the current session route receipt, then `inspect_task_tree` or `task_tree_receipts` " +
-    "for deeper durable task-tree detail; if it reports merge pending, call `request_background_merge` before finalizing.",
+    "It gives the current session route receipt; `inspect_task_tree` or `task_tree_receipts` have the durable detail. If it reports merge pending, call `request_background_merge` before finalizing.",
   ];
 }

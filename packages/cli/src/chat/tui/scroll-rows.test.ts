@@ -64,11 +64,11 @@ describe("the own message at the top", () => {
     for (const columns of WIDTHS) {
       expect(plain(own(words, columns))).not.toMatch(/click|Shift\+Up|more line/u);
     }
-    expect(plain(own(words, 100))).toMatch(/^ {5}You {5}why is the checkout so slow\? +$/u);
+    expect(plain(own(words, 100))).toMatch(/^You {5}why is the checkout so slow\? +$/u);
     expect(plain(own(words, 60))).toMatch(/^ {3}You {2}why is the checkout so slow\? +$/u);
-    expect(plain(own("a message\n\nof some\nlines", 100))).toMatch(/^ {5}You {5}a message … +$/u);
+    expect(plain(own("a message\n\nof some\nlines", 100))).toMatch(/^You {5}a message … +$/u);
     expect(plain(own("a message\n\nof some lines", 60))).toMatch(/^ {3}You {2}a message … +$/u);
-    expect(plain(own(words.repeat(20), 100))).toMatch(/^ {5}You {5}why is .*… +$/u);
+    expect(plain(own(words.repeat(20), 100))).toMatch(/^You {5}why is .*… +$/u);
     expect(plain(own(words, 30))).toMatch(/^ *You {2}why is the checkout.*…/u);
   });
 
@@ -124,24 +124,24 @@ describe("the own message at the top", () => {
       expect(row.replace(/\u001b\[[\d;]*m/gu, "")).not.toMatch(
         /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u,
       );
-      expect(plain(row)).toMatch(/^ +You {2,}gone helloevil world +$/u);
+      expect(plain(row)).toMatch(/^ *You {2,}gone helloevil world +$/u);
     }
   });
 });
 
 describe("the name of Omega at the first words that one sees", () => {
-  const text = `${" ".repeat(13)}Ask once for the whole cart.`;
+  const text = `${" ".repeat(8)}Ask once for the whole cart.`;
 
-  it("stands in the margin of a wide window, and nothing of the row moves", () => {
+  it("is the star in the margin of a wide window, none while that is beside the live row, and nothing of the row moves", () => {
     for (const isDone of [true, false]) {
       const row = withOmegasName(text, 100, theme, isDone);
       expect(plain(row)).toBe(
-        `${isDone ? " \u25c6 Omega" : "   Omega"}${" ".repeat(5)}Ask once for the whole cart.`,
+        `${isDone ? "  \u25c6" : "   "}${" ".repeat(5)}Ask once for the whole cart.`,
       );
-      expect(isNamed(row, 100)).toBe(true);
+      expect(isNamed(row, 100)).toBe(isDone);
     }
     // The colours that were on before the words are still on.
-    const code = `${" ".repeat(10)}${paint(rolesOf(theme).surface!, "   const a")}\u001b[0m`;
+    const code = `${" ".repeat(5)}${paint(rolesOf(theme).surface!, "   const a")}\u001b[0m`;
     expect(withOmegasName(code, 100, theme, true)).toContain(
       paint(rolesOf(theme).surface!, "   const a"),
     );
@@ -159,11 +159,14 @@ describe("the name of Omega at the first words that one sees", () => {
     expect(drawOmegasName(60, plainTuiTheme, true)).toContain("\u001b[1m\u25c6 Omega");
   });
 
-  it("has a row of its own in a narrow window, as wide as the window", () => {
+  it("takes no row from the text where only the star has a column, and has one of its own in the narrowest window", () => {
     expect(plain(drawOmegasName(60, theme, true))).toBe(" \u25c6 Omega".padEnd(60));
     expect(plain(drawOmegasName(60, theme, false))).toBe("   Omega".padEnd(60));
     expect(
       [" \u25c6 Omega", "   Omega", "   Omega said so"].map((row) => isNamed(row, 60)),
+    ).toEqual([true, true, true]);
+    expect(
+      [" \u25c6 Omega", "   Omega", "   Omega said so"].map((row) => isNamed(row, 30)),
     ).toEqual([true, true, false]);
   });
 });

@@ -1,11 +1,10 @@
 /**
- * The two rows at the bottom of the chat: what Omega may do, what runs and how much context is left; below it where the chat
- * works, the model and the money. No commands stand in them, and one key only: how the list behind them opens, until the
- * person knows it. This file finds the words and what gives way in a narrow window; StatusBar.tsx draws them, on the first
- * screen and in the chat.
+ * The row at the bottom of the chat: what Omega may do and what runs, and at the right where the chat works, the model, the money
+ * and how much context is left. No commands stand in it, and one key only: how the list behind it opens, until the person knows
+ * it. With `/verbose`, whose figures need the room, there are two. This file finds the words and what gives way in a narrow
+ * window; StatusBar.tsx draws them, on the first screen and in the chat.
  *
- *   asks first · npm run dev, 12m · Down: more      62% of context left ━━━━━━━━━━━━────────
- *   shop, main                                            Opus 5.6 · effort high · $1.84
+ *   asks first · npm run dev, 12m · Down: more      shop, main · Opus 5.6 · effort high · $1.84 · 62% of context left
  */
 import { LEVEL_NAMES } from "../plain-mode-words.js";
 import { cellWidth, cutToCells } from "../cell-width.js";
@@ -56,8 +55,15 @@ export const opensBelow = (file: string): BottomPart => ({
 /** Who opened the list this often knows it, and the words go for good. */
 export const LIST_KNOWN_AFTER = 3;
 
-/** Below this height of the window the two rows are one: the rest of the screen needs the row more. */
+/** Below this height of the window nothing takes a second row: the rest of the screen needs it more. */
 export const TWO_ROWS_FROM = 22;
+
+/** In fewer columns one row has no room for the level, what runs, the model and the context together. */
+export const ONE_ROW_FROM_COLUMNS = 60;
+
+/** So many rows stand at the bottom. */
+export const bottomRowCount = (rows: number | undefined, columns: number, details = false): 1 | 2 =>
+  (details || columns < ONE_ROW_FROM_COLUMNS) && (rows === undefined || rows >= TWO_ROWS_FROM) ? 2 : 1;
 
 /** The parts of the left end, then those of the right end; each in the order it had. */
 export const leftThenRight = (parts: readonly BottomPart[]): readonly BottomPart[] => [
@@ -74,6 +80,65 @@ export const CONTEXT_BAR: BottomPart = {
   right: true,
   forms: [[" ".repeat(BAR_CELLS[0]), -3], [" ".repeat(BAR_CELLS[1]), -2]],
 };
+
+/**
+ * When a part of the second row gives way where both share one: before anything that the first one says of what Omega may do, what runs and
+ * what has just ended. How the list opens goes first, then the words around the number of the context, then the folder, which the first row
+ * of the chat says too, the effort, the branch and the money. The model is the last.
+ */
+const GIVES_WAY_IN_ONE: Readonly<Record<string, readonly number[]>> = {
+  more: [1.4, 1.2],
+  context: [2, STAYS],
+  place: [2.6, 3.5],
+  folder: [2.6],
+  effort: [3],
+  fast: [3.2],
+  branch: [3.5],
+  model: [5.8, 63, 67],
+};
+/** A long name of a model has at least so many cells before the row gives it up. */
+const LEAST_OF_MODEL = 16;
+/** These stand at the left, behind what runs; the others of the second row at the right, before the context. */
+const LEFT_IN_ONE: ReadonlySet<string> = new Set(["sentence", "label", "settle"]);
+
+/** The folder and the branch as one part, `shop, main`: when the folder gives way the branch stands alone, and not behind what is before it. */
+function withPlace(parts: readonly BottomPart[]): readonly BottomPart[] {
+  const [folder, branch] = ["folder", "branch"].map((name) => parts.find(({ id }) => id === name)?.forms[0]?.[0]);
+  if (folder === undefined || branch === undefined) return parts;
+  return parts.flatMap((part): readonly BottomPart[] =>
+    part.id === "branch"
+      ? []
+      : part.id === "folder"
+        ? [{ ...part, id: "place", forms: [[`${folder}, ${branch}`, 0], [branch, 0]] }]
+        : [part],
+  );
+}
+
+/** Both rows in one. `last`: how the list behind it opens. */
+export function inOneRow(
+  first: readonly BottomPart[],
+  second: readonly BottomPart[],
+  last: readonly BottomPart[],
+): readonly BottomPart[] {
+  const own = (part: BottomPart): BottomPart => {
+    const goes = GIVES_WAY_IN_ONE[part.id];
+    const { forms } = part;
+    if (goes === undefined)
+      return { ...part, forms: forms.map(([text, givesWay]) => [text, givesWay / 10] as const) };
+    const shortest = forms.at(-1)![0];
+    const all = part.id === "model" ? [...forms.map(([text]) => text), cutToCells(shortest, LEAST_OF_MODEL)] : forms.map(([text]) => text);
+    // The last form has the last number.
+    return { ...part, forms: all.map((text, at) => [text, goes[Math.max(0, goes.length - all.length + at)]!] as const) };
+  };
+  const isLast = ({ id }: BottomPart): boolean => id === "context" || id === "bar";
+  return [
+    ...first.filter((part) => !isLast(part)),
+    ...second.filter(({ id }) => LEFT_IN_ONE.has(id)),
+    ...last.map(own),
+    ...withPlace(second.filter(({ id }) => !LEFT_IN_ONE.has(id))).map((part) => ({ ...own(part), right: true })),
+    ...first.filter(isLast).map((part) => (part.id === "bar" ? part : own(part))),
+  ];
+}
 
 export interface FittedPart {
   readonly id: string;

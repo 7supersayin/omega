@@ -289,8 +289,10 @@ describe("an encrypted chat memory that came with the folder, key and all", () =
     it(`${from}: line mode uses it from the /trust that trusts the folder`, async () => {
       const chat = await project(tracked, true);
       const said = await lineChat(chat, [QUESTION, "/memory", "/trust", "trust", QUESTION]);
-      expect(said.match(/came with this project or from another computer/gu)).toHaveLength(1);
-      expect(said).toContain("came with the project or from another computer"); // the answer to /memory
+      // The start says it in its one line; the whole of it is the answer to /memory.
+      expect(said.match(/a memory that may not be yours/giu)).toHaveLength(1);
+      expect(said).not.toContain("came with this project or from another computer");
+      expect(said).toContain("came with the project or from another computer");
       expect(chat.recalled()[0]).toBe(false);
       expect(chat.recalled().at(-1)).toBe(true);
     }, 120_000);

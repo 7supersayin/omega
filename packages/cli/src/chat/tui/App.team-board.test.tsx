@@ -527,7 +527,7 @@ describe("finding the team", () => {
       await vi.waitFor(() => expect(frame()).toContain("No team in this chat yet."));
     }
     await type("/team help");
-    await vi.waitFor(() => expect(frame()).toMatch(/\/team stop\s+ends them/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/\/team stop\s+ends\s+them/u));
     await type("/team stop");
     await vi.waitFor(() => expect(frame()).toContain("No agent works now."));
     expect(submitted).toEqual([]);
@@ -811,7 +811,7 @@ describe("a helper that asks", () => {
     );
     const cardOf = (frame: string): string =>
       frame
-        .slice(frame.indexOf(asked), frame.lastIndexOf("waiting for your answer"))
+        .slice(frame.indexOf(asked), frame.lastIndexOf("Esc denies")) // the row below the card says whose it is
         .replace(/\n[^\n]* asks\. *│? *(?=\n)/u, "")
         .replace(/\s+/gu, " ");
     expect(cardOf(plain.frame())).toMatch(/❯ No /u);

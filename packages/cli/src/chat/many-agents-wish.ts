@@ -32,13 +32,18 @@ const COUNTED = new RegExp(
   String.raw`(?:^|[.,;:!?\n(–—-]\s*|(?<![\p{L}\d])(?:and|then|please|with|by|across|to)\s+)(?:a\s+)?(${MANY})${FEW_WORDS}\s+${AGENTS}${NOT_INSIDE}(?!\s+(?:are|is|were|was|in|on|at|from|have|has|had)\b)`,
   "giu",
 );
+/** "add 100 more agents", while a team works or after it. Without "more" something is put into a program: "add 20 workers to the pool". */
+const ADDED = new RegExp(
+  String.raw`(?<![\p{L}\d])add\s+(?:me\s+)?(?:another\s+(${MANY})|(${MANY})\s+(?:more|extra))${FEW_WORDS}\s+${AGENTS}${NOT_INSIDE}`,
+  "giu",
+);
 const COUNTED_ELSEWHERE = new RegExp(
   String.raw`(\d[\d.,]*)\s*(?:\p{L}+\s+|[个個]\s*)?${OTHER_AGENTS}|${OTHER_AGENTS}(?:を|를)?\s*(\d[\d.,]*)`,
   "giu",
 );
 /** A swarm is many by itself, but not one of drones, and not the one of Docker. */
 const SWARM =
-  /\b(?:(?:use|launch|start|spawn|spin\s+up|send|as|via|in|with)\s+(?:an?|the|your|as\s+(?:many|big|large)(?:\s+an?)?|several|many)|use)\s+(?:(?!docker)\w+\s+)?swar[mn]s?\b(?!\s+(?:mode|cluster|service|stack|node|manager)|\s+of\s+(?!(?:[\d.,]+\s+)?(?:sub|ai|multi)?[- ]?(?:agents?|helpers?)\b))|\bswarm\s+(?:this|it)\b|(?:^|[.,;:!?\n]\s*)an?\s+swarm\s+of\s+[\d.,]*\s*(?:agents|helpers)\b/iu;
+  /\b(?:(?:use|using|launch|start|spawn|spin\s+up|send|as|via|in|with)\s+(?:an?|the|your|as\s+(?:many|big|large)(?:\s+an?)?|several|many)|use|using)\s+(?:(?!docker)\w+\s+)?swar[mn]s?\b(?!\s+(?:mode|cluster|service|stack|node|manager)|\s+of\s+(?!(?:(?:[\d.,]+s?|dozens|hundreds|thousands)\s+(?:of\s+)?)?(?:sub|ai|multi)?[- ]?(?:agents?|helpers?)\b))|\bswarm\s+(?:this|it)\b|(?:^|[.,;:!?\n]\s*)an?\s+swarm\s+of\s+[\d.,]*\s*(?:agents|helpers)\b/iu;
 const DOCKER = /\b(?:docker|kubernetes|k8s)\b/iu;
 /** Then a plan is wanted, whatever number stands beside it. */
 const TREE =
@@ -63,7 +68,7 @@ const LONGEST = 4_000;
 /** "use 200 agents", "hundreds of agents", "as many swarms as you can". Not "three agents": a plan can have that many. */
 export function wantsManyAgents(text: string): boolean {
   if (text.length > LONGEST || TREE.test(text)) return false;
-  if (says(USES, text)) return true;
+  if (says(USES, text) || says(ADDED, text)) return true;
   if (PLAN.test(text)) return false;
   return (
     (SWARM.test(text) && !DOCKER.test(text)) || says(COUNTED, text) || says(COUNTED_ELSEWHERE, text)
@@ -163,8 +168,8 @@ export function insteadOfAPlan(callId: string | undefined): JsonValue | undefine
     choice:
       `${HANDED_BACK} A plan has 2 to ${STEPS_OF_A_PLAN} steps with one agent each. ` +
       "If the person wants many agents to do this work, call `delegate_to_society` once: one entry in `children` for each " +
-      "agent, a short `goal` each, what all of them have to know in `task`, and `atOnce` with the number they named. If the " +
-      "work has fewer real parts than that, name the parts it has, and tell the person how many agents that is. " +
+      "agent, a short `goal` each, what all of them have to know in `task`, and `atOnce` with the number they named. Cut the " +
+      "work finer until that number is reached, each part with real work of its own; only if even that gives fewer, tell the person how many. " +
       "If they want a plan, or the number is about something else (people, processes, figures in their program), call " +
       "`run_task_tree` again: then it runs.",
   };

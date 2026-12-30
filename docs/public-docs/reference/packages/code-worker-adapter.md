@@ -5,11 +5,11 @@
 
 Product-neutral code worker adapter helpers and admission kit for Omega delegated-work lanes.
 
-Publication receipt: `@future-agi/omega-code-worker-adapter@1.16.0` at `https://registry.npmjs.org/` (2026-12-29T04:58:18.933Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
+Publication receipt: `@future-agi/omega-code-worker-adapter@1.17.0` at `https://registry.npmjs.org/` (2026-12-29T09:46:34.585Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
 
 ```sh
 npm config set @future-agi:registry https://registry.npmjs.org/
-npm install @future-agi/omega-code-worker-adapter@1.16.0
+npm install @future-agi/omega-code-worker-adapter@1.17.0
 ```
 
 ## Entry points
@@ -46,7 +46,7 @@ Installing the package puts these commands on the `PATH`:
 | `claudeCodeRefusalLines` | function | One line per refusal: the call, then the flags of the mode it names, which Claude Code's deny rules, hooks and protected paths can still override; or, under `bypassPermissions`, that no Omega flag allows it. | `packages/code-worker-adapter/src/claude-code-worker.ts` |
 | `claudeCodeRefusalOf` | function | The wider mode a refused call names: in `default`, `plan` and `dontAsk`, `acceptEdits` for an `Edit`, `MultiEdit`, `Write` or `NotebookEdit` call inside `cwd` (as given or by real path) or with no path, and `bypassPermissions` for any other call; in `acceptEdits`, `bypassPermissions` for every call; in `bypassPermissions`, none. | `packages/code-worker-adapter/src/claude-code-worker.ts` |
 | `claudeCodeWorkerArgs` | function | The arguments Omega gives Claude Code: print mode, a JSON result, and always an explicit permission mode, which Claude Code ranks above its own `defaultMode` setting and a mode carried from a parent session. | `packages/code-worker-adapter/src/claude-code-worker.ts` |
-| `claudeCodeWorkerEnv` | function | A copy of `env` without `CLAUDE_CODE_WORKER_REMOVED_ENV`. | `packages/code-worker-adapter/src/claude-code-worker.ts` |
+| `claudeCodeWorkerEnv` | function | A copy of `env` without `CLAUDE_CODE_WORKER_REMOVED_ENV`, or with them when `ANTHROPIC_BASE_URL` names a proxy of the user's. | `packages/code-worker-adapter/src/claude-code-worker.ts` |
 | `createOmegaCodeWorkerAdapterKitResult` | function | — | `packages/code-worker-adapter/src/index.ts` |
 | `createOmegaCodeWorkerAdapterManifest` | function | — | `packages/code-worker-adapter/src/index.ts` |
 | `createOmegaCodeWorkerAdapterSubagentProfile` | function | — | `packages/code-worker-adapter/src/index.ts` |

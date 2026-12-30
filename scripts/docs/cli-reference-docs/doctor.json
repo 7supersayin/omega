@@ -1,5 +1,6 @@
 {
   "flags": {
+    "--proxy": "Also ask the proxy that Claude Code or Codex on this computer is set up with. The row says whether it answers and where its key comes from, never the key, and names the `omega login` command that connects it to Omega. No program that hands out a key is started.",
     "--verbose": "Print every check, also the ones that are fine. Without it a terminal shows only what needs you; a pipe and `--json` always get every check."
   }
 }

@@ -120,8 +120,8 @@ describe("what stands at the right", () => {
     expect(sideRoom(221, 29)).toBeUndefined();
     expect(sideRoom(200, 50)).toEqual({ from: 151, columns: 48 });
     expect(sideRoom(221, 61)).toEqual({ from: 172, columns: 48 });
-    expect(sideRoom(260, 60)).toEqual({ from: 181, columns: 48 });
-    expect(sideRoom(400, 60)).toEqual({ from: 251, columns: 48 });
+    expect(sideRoom(260, 60)).toEqual({ from: 197, columns: 48 });
+    expect(sideRoom(400, 60)).toEqual({ from: 267, columns: 48 });
   });
 
   it("in a low window every job keeps its row, and more than have room are counted", async () => {

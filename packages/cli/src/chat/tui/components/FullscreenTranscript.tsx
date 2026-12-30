@@ -1,8 +1,13 @@
-import { Box, type DOMElement } from "ink";
-import { memo, type ReactNode, type RefObject } from "react";
+import { Box, type DOMElement, Text } from "ink";
+import { memo, type ReactNode, type RefObject, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { cellWidth } from "../../cell-width.js";
 import { CHAT_START } from "../fullscreen-scroll.js";
+import type { MouseButtonEvent } from "../mouse.js";
+import { insideMargins, surfaceEdge, surfaceWidth } from "../page.js";
+import { rolesOf } from "../theme.js";
 import type { TuiMessage, WithTheme } from "../types.js";
-import { MessageLine } from "./MessageLine.js";
+import { toneColour } from "./surface/Words.js";
+import { hasNoRow, isPlainNotice, MessageLine } from "./MessageLine.js";
 
 export interface FullscreenTranscriptProps extends WithTheme {
   /** The messages around what is seen, oldest first. */
@@ -33,6 +38,14 @@ export interface FullscreenTranscriptProps extends WithTheme {
   readonly children?: ReactNode;
 }
 
+/** Two quiet sentences after each other are one block. What draws no row between them does not part them. */
+function followsNotice(messages: readonly TuiMessage[], index: number): boolean {
+  if (messages[index]!.role !== "system" || !isPlainNotice(messages[index]!)) return false;
+  let before = index - 1;
+  while (before >= 0 && messages[before] !== CHAT_START && hasNoRow(messages[before]!)) before -= 1;
+  return before >= 0 && messages[before] !== CHAT_START && isPlainNotice(messages[before]!);
+}
+
 /**
  * The scrolling chat of `--fullscreen`. Its region takes whatever rows the fixed-height root has left (flex-basis 0,
  * so it never pushes the composer). The messages and the running answer sit in an ABSOLUTELY positioned column: out of
@@ -51,12 +64,107 @@ export const FullscreenTranscript = memo(function FullscreenTranscript({ theme, 
         <Box ref={contentRef} position="absolute" width={columns} flexDirection="column">
           {messages.map((message, index) => (
             <Box key={message.id} flexDirection="column" flexShrink={0}>
-              {message === CHAT_START ? start : <MessageLine theme={theme} message={message} columns={columns} fullscreen {...(outputMax !== undefined ? { outputMax } : {})} {...(plain ? { plain: true } : {})} {...(!progressGrouping ? { progressGrouping: false } : {})} {...(saysWho ? { saysWho: true } : {})} {...(isLow ? { isLow: true } : {})} {...(begins?.has(message) === true ? { beginsOmega: true } : {})} {...(messages[index - 1]?.role === "assistant" ? { underAnswer: true } : {})} />}
+              {message === CHAT_START ? start : <MessageLine theme={theme} message={message} columns={columns} fullscreen {...(outputMax !== undefined ? { outputMax } : {})} {...(plain ? { plain: true } : {})} {...(!progressGrouping ? { progressGrouping: false } : {})} {...(saysWho ? { saysWho: true } : {})} {...(isLow ? { isLow: true } : {})} {...(begins?.has(message) === true ? { beginsOmega: true } : {})} {...(messages[index - 1]?.role === "assistant" ? { underAnswer: true } : {})} {...(followsNotice(messages, index) ? { underNotice: true } : {})} />}
             </Box>
           ))}
           {gap > 0 ? <Box key="gap" height={gap} flexShrink={0} /> : null}
           <Box key="running-answer" flexDirection="column" flexShrink={0}>{children}</Box>
         </Box>
+      </Box>
+    </Box>
+  );
+});
+
+/** Asked with every button of the mouse: true when it was for the pill. */
+export interface JumpPill {
+  readonly clicked: (event: MouseButtonEvent) => boolean;
+}
+
+export interface JumpToBottomProps extends WithTheme {
+  /** The chat does not follow its newest row. There is no pill at the newest row. */
+  readonly isUp: boolean;
+  /**
+   * The window and the column in it. The chat also stands still while somebody marks its last rows, and then nothing is out of sight: with
+   * these two the finished layout says whether anything is.
+   */
+  readonly viewportRef?: RefObject<DOMElement | null> | undefined;
+  readonly contentRef?: RefObject<DOMElement | null> | undefined;
+  /**
+   * Whether Omega has said something below that nobody has seen the beginning of (`FullscreenTranscript.hasNewBelow`). The scrolling chat keeps
+   * the one count of it; it is asked when the layout is finished, so the words fit the picture that is painted next.
+   */
+  readonly hasNewBelow: () => boolean;
+  readonly columns: number;
+  readonly onScrollToBottom: () => void;
+  readonly pillRef?: RefObject<JumpPill | null> | undefined;
+}
+
+/** The words of the pill, the longest that have room. */
+export function jumpWords(hasNew: boolean, room: number): string {
+  const forms = hasNew
+    ? ["\u2193 New messages \u00b7 Jump to bottom (End)", "\u2193 New messages (End)", "\u2193 New"]
+    : ["\u2193 Jump to bottom (End)", "\u2193 Bottom (End)", "\u2193 End"];
+  return forms.find((words) => cellWidth(words) <= room) ?? forms.at(-1)!;
+}
+
+/** The cells of a box on the screen, counted from 0. */
+function cellsOf(node: DOMElement): { readonly row: number; readonly column: number; readonly width: number } {
+  let [row, column] = [0, 0];
+  for (let at: DOMElement | undefined = node; at !== undefined; at = at.parentNode) {
+    row += at.yogaNode?.getComputedTop() ?? 0;
+    column += at.yogaNode?.getComputedLeft() ?? 0;
+  }
+  return { row, column, width: node.yogaNode?.getComputedWidth() ?? 0 };
+}
+
+/** Whether rows of the column stand below the window, as it was laid out last; undefined while that is not known. */
+function hidesRows(window: DOMElement | null | undefined, column: DOMElement | null | undefined): boolean | undefined {
+  if (window?.yogaNode === undefined || column?.yogaNode === undefined) return undefined;
+  return column.yogaNode.getComputedTop() + column.yogaNode.getComputedHeight() > window.yogaNode.getComputedHeight();
+}
+
+/**
+ * The way back to the newest row while one reads further up: one line in the empty row between the chat and the message box. It takes no row
+ * of its own, so nothing moves when it comes or goes, and it covers no word. A click on it goes there, as End does.
+ */
+export const JumpToBottom = memo(function JumpToBottom({ theme, isUp, hasNewBelow, columns, onScrollToBottom, pillRef, viewportRef, contentRef }: JumpToBottomProps) {
+  // Ink has laid out a commit before its effects run, so this is the picture that is painted next.
+  const [pill, setPill] = useState<"none" | "back" | "new">("none");
+  useLayoutEffect(() => {
+    const hides = hidesRows(viewportRef?.current, contentRef?.current) ?? isUp;
+    setPill(!isUp || !hides ? "none" : hasNewBelow() ? "new" : "back");
+  });
+  const box = useRef<DOMElement | null>(null);
+  const isPressed = useRef(false);
+  useImperativeHandle(pillRef, () => ({
+    clicked: ({ kind, button, row, col }) => {
+      const at = box.current === null ? undefined : cellsOf(box.current);
+      const isOnIt = at !== undefined && row - 1 === at.row && col - 1 >= at.column && col - 1 < at.column + at.width;
+      if (kind === "press") return (isPressed.current = isOnIt && button === "left");
+      if (!isPressed.current) return false;
+      if (kind !== "drag") {
+        isPressed.current = false;
+        if (isOnIt) onScrollToBottom();
+      }
+      return true;
+    },
+  }), [onScrollToBottom]);
+  if (!isUp || pill === "none") return null;
+  const hasNew = pill === "new";
+  const { raised } = rolesOf(theme);
+  const words = ` ${jumpWords(hasNew, insideMargins(columns) - 2)} `;
+  const before = surfaceEdge(columns) + Math.max(0, (surfaceWidth(columns) - cellWidth(words)) >> 1);
+  return (
+    <Box height={0} flexShrink={0}>
+      <Box ref={box} position="absolute" marginLeft={before} width={cellWidth(words)}>
+        <Text
+          wrap="truncate-end"
+          bold={hasNew}
+          color={toneColour(theme, hasNew ? "accent" : "text", raised === undefined ? undefined : "raised")}
+          {...(raised === undefined ? {} : { backgroundColor: raised })}
+        >
+          {words}
+        </Text>
       </Box>
     </Box>
   );

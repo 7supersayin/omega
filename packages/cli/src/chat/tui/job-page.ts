@@ -101,6 +101,8 @@ export interface PageJobs {
   readonly omegaAsks: () => boolean;
   /** The limit of money that is set for the chat. */
   readonly limitUsd?: (() => number | undefined) | undefined;
+  /** The id under which one can speak to this swarm while it works, and add agents to it: `swarm-1`. */
+  readonly swarmId?: ((job: Job) => string | undefined) | undefined;
 }
 
 export interface PageScreen {
@@ -161,6 +163,8 @@ type Opens =
   | "save talk"
   | "shorten talk"
   | { readonly retry: readonly TeamHelper[] }
+  /** The beginning of a line for the message box, which the person ends. */
+  | { readonly line: string }
   | "stop job"
   | "stop message";
 
@@ -1186,6 +1190,7 @@ function jobActs(paper: Paper, about: About, order: readonly Choice[] = []): rea
         ),
       );
   }
+  acts.push(...swarmActs(paper, job));
   if (board !== undefined) {
     // Above what they told each other: from the first row up that one stays where it was.
     if (hasTalk(board))
@@ -1227,6 +1232,29 @@ function jobActs(paper: Paper, about: About, order: readonly Choice[] = []): rea
   ];
 }
 
+/** To speak to all agents of a swarm that works, and to add some: both are typed in the message box. */
+function swarmActs({ screen, room }: Paper, job: Job): readonly Choice[] {
+  const id = screen.takesWords && job.endedAt === undefined ? screen.jobs.swarmId?.(job) : undefined;
+  if (id === undefined) return [];
+  const into = (line: string): readonly string[] => [`Puts ${line} into your message box`, "In your message box", ""];
+  return [
+    actChoice(
+      "tell swarm",
+      "Tell all of them something",
+      into(`/swarm steer ${id}`),
+      { line: `/swarm steer ${id} ` },
+      room,
+    ),
+    actChoice(
+      "add agents",
+      "Add an agent",
+      into(`/swarm add ${id}`),
+      { line: `/swarm add ${id} ` },
+      room,
+    ),
+  ];
+}
+
 function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content {
   const { screen, room, isAiry } = paper;
   const { job, board } = about;
@@ -1248,7 +1276,9 @@ function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content 
       ? wrap(width, room, 2).map((text): Laid => ({ row: [{ text, tone: "soft" }] }))
       : []),
   ];
-  const right = spentOn(job, board, screen);
+  const swarmId = job.endedAt === undefined ? screen.jobs.swarmId?.(job) : undefined;
+  const spent = spentOn(job, board, screen);
+  const right = swarmId === undefined ? spent : `${swarmId} · ${spent}`;
   const hasOrder = isOrdered(view);
   const parts = search === "" && !hasOrder ? partsOf(job) : undefined;
   if (parts !== undefined) return largePage(paper, about, placed, parts, { right, head, acts });
@@ -2801,6 +2831,7 @@ function take(screen: PageScreen, view: OnPage, choice: Choice): TeamPress {
         },
       };
     }
+    if ("line" in opens) return { view: kept, effect: { kind: "again", text: opens.line } };
     if ("message" in opens)
       return { view: { ...kept, reader: { kind: "message", no: opens.message, scroll: 0 } } };
     return {

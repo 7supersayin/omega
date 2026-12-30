@@ -22,6 +22,7 @@ const RECORDED = JSON.parse(
  */
 const BY_SCATTERED_LETTERS: Readonly<Record<string, string>> = {
   "/cla": "run /claims",
+  "/po": "run /accounts",
   "/vo": "run /voice",
   "/voi": "run /voice",
 };

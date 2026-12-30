@@ -864,7 +864,11 @@ describe.skipIf(process.platform === "win32")(
         vi.spyOn(sessionStore, "update").mockImplementation(async (...args) => {
           if (moment === "the result is saved" && group()?.status === "done") {
             early ??= continued();
-            await early;
+            // Until the follow-up has begun, not until it is over: it saves the tasks as well, and one save waits for the other.
+            await Promise.race([
+              early,
+              vi.waitFor(() => expect(group().status).toBe("running"), { timeout: 10_000 }),
+            ]);
           }
           saved.push(
             restoreBackgroundTaskRecords({ metadata: args[1].metadata } as DurableRunRecord)[0]
@@ -882,7 +886,7 @@ describe.skipIf(process.platform === "win32")(
         if (early === undefined) {
           expect(saved).toContain("done");
           await continued();
-        }
+        } else await early;
         await vi.waitFor(() => expect(runtime.tasks[2]?.worktree).toBeUndefined(), {
           timeout: 10_000,
         });

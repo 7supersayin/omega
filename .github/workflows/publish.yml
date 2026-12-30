@@ -417,7 +417,7 @@ jobs:
           twine upload --non-interactive --repository-url https://upload.pypi.org/legacy/ -u __token__ -p "${MINTED}" "$RUNNER_TEMP/pypi-dist"/*
 
   publish-ghcr:
-    name: publish multi-arch Docker image to GHCR (protected environment)
+    name: approve and preflight GHCR publish
     needs: [guard, reserve-tag]
     if: needs.guard.outputs.should_release == 'true' && needs.guard.outputs.publish_ghcr == 'true'
     runs-on: ubuntu-24.04
@@ -427,29 +427,76 @@ jobs:
       actions: read
       packages: write
       id-token: write
-    # Five multi-arch (QEMU arm64) image builds: v1.0.0 took 41 minutes and v1.0.1 hit a 45-minute limit
-    # on the fifth image, which left the version half-pushed (the existing-tag check then refuses a rerun).
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - name: Check out the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.23.3
           package-manager-cache: false
-
       - name: Verify the owner approved this run for ghcr-publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci/publish/verify-approval.mjs --environment ghcr-publish
+      - name: Verify Dockerfiles and image size budget checks
+        run: |
+          set -euo pipefail
+          node --test scripts/release/docker-image-budget.test.mjs
+          node scripts/release/docker-image-budget.mjs --check-dockerfiles
+      - name: Authenticate to GHCR and refuse existing release tags
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+          OWNER="${REPOSITORY%%/*}"
+          REGISTRY="ghcr.io/${OWNER,,}"
+          IMAGES=(omega-cli omega-server omega-studio omega-sandbox omega-computer)
+          for name in "${IMAGES[@]}"; do
+            if INSPECT=$(docker buildx imagetools inspect "$REGISTRY/$name:$VERSION" 2>&1); then
+              echo "::error::$REGISTRY/$name:$VERSION already exists; refusing to overwrite it"
+              exit 1
+            elif ! grep -qiE 'not found|manifest unknown|404' <<<"$INSPECT"; then
+              echo "::error::could not check whether $REGISTRY/$name:$VERSION exists: $INSPECT"
+              exit 1
+            fi
+          done
 
-      # The images build the CLI from the workspace, and `omega --version` reads its package.json: a push
-      # release's version is planned, never committed, so each workspace manifest carries it for the build.
-      - name: Stamp the release version into the workspace manifests the images are built from
+  publish-ghcr-build-amd64:
+    name: build GHCR amd64 images
+    needs: [guard, reserve-tag, publish-ghcr]
+    if: needs.guard.outputs.should_release == 'true' && needs.guard.outputs.publish_ghcr == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    timeout-minutes: 60
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.23.3
+          package-manager-cache: false
+      - name: Assert native runner architecture
+        env:
+          HOST_ARCH: x86_64
+          DOCKER_ARCH: amd64
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$HOST_ARCH"
+          test "$(docker info --format '{{.Architecture}}')" = "$DOCKER_ARCH"
+      - name: Stamp release version
         env:
           VERSION: ${{ needs.guard.outputs.version }}
         run: |
@@ -465,27 +512,50 @@ jobs:
               writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
             }
           '
-
-      - name: Set up QEMU and buildx builder for multi-arch images
+      - name: Set up native Buildx builder
+        env:
+          ARCH: amd64
         run: |
           set -euo pipefail
-          docker run --privileged --rm "tonistiigi/binfmt:qemu-v9.2.2@sha256:1b804311fe87047a4c96d38b4b3ef6f62fca8cd125265917a9e3dc3c996c39e6" --install arm64
-          docker buildx create --name omega-release --driver docker-container --use || docker buildx use omega-release
+          docker buildx create --name "omega-release-$ARCH" --driver docker-container --use || docker buildx use "omega-release-$ARCH"
           docker buildx inspect --bootstrap
-
-      - name: Verify Dockerfiles and image size budget checks
+      - name: Authenticate to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+      - name: Check all image size budgets before pushing
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+          ARCH: amd64
+          PLATFORM: linux/amd64
+          OMEGA_POSTHOG_KEY: ${{ vars.OMEGA_POSTHOG_KEY }}
+          OMEGA_POSTHOG_HOST: ${{ vars.OMEGA_POSTHOG_HOST }}
         run: |
           set -euo pipefail
-          node --test scripts/release/docker-image-budget.test.mjs
-          node scripts/release/docker-image-budget.mjs --check-dockerfiles
-
-      - name: Authenticate to GHCR and push multi-arch images
+          check_budget() {
+            local name="$1" dockerfile="$2" context="$3"
+            shift 3
+            local check_tag="omega-budget-$name:$VERSION-$ARCH"
+            docker buildx build --platform "$PLATFORM" --load --build-arg "OMEGA_VERSION=$VERSION" "$@" -f "$dockerfile" -t "$check_tag" "$context"
+            node scripts/release/docker-image-budget.mjs --image "$name=$check_tag"
+            docker image rm -f "$check_tag" >/dev/null 2>&1 || true
+          }
+          TELEMETRY_ARGS=(--build-arg "OMEGA_POSTHOG_KEY=$OMEGA_POSTHOG_KEY" --build-arg "OMEGA_POSTHOG_HOST=$OMEGA_POSTHOG_HOST")
+          check_budget omega-cli Dockerfile . "${TELEMETRY_ARGS[@]}"
+          check_budget omega-server docker/agent-server.Dockerfile . "${TELEMETRY_ARGS[@]}"
+          check_budget omega-studio docker/studio.Dockerfile . "${TELEMETRY_ARGS[@]}"
+          check_budget omega-sandbox docker/sandbox.Dockerfile .
+          check_budget omega-computer docker/computer-use/Dockerfile docker/computer-use
+      - name: Build and push architecture digests
         env:
           VERSION: ${{ needs.guard.outputs.version }}
           SOURCE_SHA: ${{ github.sha }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           GH_ACTOR: ${{ github.actor }}
+          ARCH: amd64
+          PLATFORM: linux/amd64
           OMEGA_POSTHOG_KEY: ${{ vars.OMEGA_POSTHOG_KEY }}
           OMEGA_POSTHOG_HOST: ${{ vars.OMEGA_POSTHOG_HOST }}
         run: |
@@ -494,66 +564,225 @@ jobs:
           OWNER="${REPOSITORY%%/*}"
           REGISTRY="ghcr.io/${OWNER,,}"
           CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          IMAGES=(omega-cli omega-server omega-studio omega-sandbox omega-computer)
-          # A version is pushed once: refuse before any push when one image already has :$VERSION,
-          # so :$VERSION and :latest are never overwritten with another commit's image.
-          for name in "${IMAGES[@]}"; do
-            if INSPECT=$(docker buildx imagetools inspect "$REGISTRY/$name:$VERSION" 2>&1); then
-              echo "::error::$REGISTRY/$name:$VERSION already exists; refusing to overwrite it"
-              exit 1
-            elif ! grep -qiE 'not found|manifest unknown|404' <<<"$INSPECT"; then
-              echo "::error::could not check whether $REGISTRY/$name:$VERSION exists: $INSPECT"
-              exit 1
-            fi
-          done
+          mkdir -p "$RUNNER_TEMP/digests/$ARCH"
+          push_digest() {
+            local name="$1" dockerfile="$2" context="$3"
+            shift 3
+            local metadata="$RUNNER_TEMP/$name-metadata.json"
+            docker buildx build --platform "$PLATFORM" \
+              --output "type=image,name=$REGISTRY/$name,push-by-digest=true,name-canonical=true,push=true" \
+              --provenance=true --sbom=true --build-arg "OMEGA_VERSION=$VERSION" \
+              --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+              --label "org.opencontainers.image.created=$CREATED" --label "org.opencontainers.image.source=https://github.com/$REPOSITORY" \
+              "$@" -f "$dockerfile" --metadata-file "$metadata" "$context"
+            digest=$(jq -r '."containerimage.digest" // empty' "$metadata")
+            printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
+            printf '%s\n' "$digest" > "$RUNNER_TEMP/digests/$ARCH/$name"
+          }
+          TELEMETRY_ARGS=(--build-arg "OMEGA_POSTHOG_KEY=$OMEGA_POSTHOG_KEY" --build-arg "OMEGA_POSTHOG_HOST=$OMEGA_POSTHOG_HOST")
+          push_digest omega-cli Dockerfile . "${TELEMETRY_ARGS[@]}"
+          push_digest omega-server docker/agent-server.Dockerfile . "${TELEMETRY_ARGS[@]}"
+          push_digest omega-studio docker/studio.Dockerfile . "${TELEMETRY_ARGS[@]}"
+          push_digest omega-sandbox docker/sandbox.Dockerfile .
+          push_digest omega-computer docker/computer-use/Dockerfile docker/computer-use
+          test "$(find "$RUNNER_TEMP/digests/$ARCH" -maxdepth 1 -type f | wc -l)" -eq 5
+      - name: Keep architecture digests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ghcr-digests-amd64
+          path: ${{ runner.temp }}/digests/
+          if-no-files-found: error
+          retention-days: 7
+
+
+  publish-ghcr-build-arm64:
+    name: build GHCR arm64 images
+    needs: [guard, reserve-tag, publish-ghcr]
+    if: needs.guard.outputs.should_release == 'true' && needs.guard.outputs.publish_ghcr == 'true'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    timeout-minutes: 60
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.23.3
+          package-manager-cache: false
+      - name: Assert native runner architecture
+        env:
+          HOST_ARCH: aarch64
+          DOCKER_ARCH: arm64
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$HOST_ARCH"
+          test "$(docker info --format '{{.Architecture}}')" = "$DOCKER_ARCH"
+      - name: Stamp release version
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+            for (const dir of readdirSync("packages")) {
+              const file = "packages/" + dir + "/package.json";
+              if (!existsSync(file)) continue;
+              const manifest = JSON.parse(readFileSync(file, "utf8"));
+              if (typeof manifest.version !== "string") continue;
+              manifest.version = process.env.VERSION;
+              writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
+            }
+          '
+      - name: Set up native Buildx builder
+        env:
+          ARCH: arm64
+        run: |
+          set -euo pipefail
+          docker buildx create --name "omega-release-$ARCH" --driver docker-container --use || docker buildx use "omega-release-$ARCH"
+          docker buildx inspect --bootstrap
+      - name: Authenticate to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+      - name: Check all image size budgets before pushing
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+          ARCH: arm64
+          PLATFORM: linux/arm64
+          OMEGA_POSTHOG_KEY: ${{ vars.OMEGA_POSTHOG_KEY }}
+          OMEGA_POSTHOG_HOST: ${{ vars.OMEGA_POSTHOG_HOST }}
+        run: |
+          set -euo pipefail
           check_budget() {
             local name="$1" dockerfile="$2" context="$3"
             shift 3
-            local check_tag="omega-budget-$name:$VERSION"
-            docker buildx build \
-              --platform linux/amd64 \
-              --load \
-              --build-arg "OMEGA_VERSION=$VERSION" \
-              "$@" \
-              -f "$dockerfile" \
-              -t "$check_tag" \
-              "$context"
+            local check_tag="omega-budget-$name:$VERSION-$ARCH"
+            docker buildx build --platform "$PLATFORM" --load --build-arg "OMEGA_VERSION=$VERSION" "$@" -f "$dockerfile" -t "$check_tag" "$context"
             node scripts/release/docker-image-budget.mjs --image "$name=$check_tag"
             docker image rm -f "$check_tag" >/dev/null 2>&1 || true
           }
-          push() {
-            local name="$1" dockerfile="$2" context="$3"
-            shift 3
-            local tags=(-t "$REGISTRY/$name:$VERSION")
-            if [[ "$VERSION" != *-* ]]; then tags+=(-t "$REGISTRY/$name:latest"); fi
-            docker buildx build \
-              --platform linux/amd64,linux/arm64 \
-              --push \
-              --provenance=true \
-              --sbom=true \
-              --build-arg "OMEGA_VERSION=$VERSION" \
-              --label "org.opencontainers.image.version=$VERSION" \
-              --label "org.opencontainers.image.revision=$SOURCE_SHA" \
-              --label "org.opencontainers.image.created=$CREATED" \
-              --label "org.opencontainers.image.source=https://github.com/$REPOSITORY" \
-              "$@" \
-              -f "$dockerfile" \
-              "${tags[@]}" \
-              "$context"
-          }
-          # The three Node images take the telemetry build defines (docker/*.Dockerfile build stage only).
           TELEMETRY_ARGS=(--build-arg "OMEGA_POSTHOG_KEY=$OMEGA_POSTHOG_KEY" --build-arg "OMEGA_POSTHOG_HOST=$OMEGA_POSTHOG_HOST")
-          # Check all five image budgets before pushing the first :VERSION tag so a budget failure never leaves partial pushes.
           check_budget omega-cli Dockerfile . "${TELEMETRY_ARGS[@]}"
           check_budget omega-server docker/agent-server.Dockerfile . "${TELEMETRY_ARGS[@]}"
           check_budget omega-studio docker/studio.Dockerfile . "${TELEMETRY_ARGS[@]}"
           check_budget omega-sandbox docker/sandbox.Dockerfile .
           check_budget omega-computer docker/computer-use/Dockerfile docker/computer-use
-          push omega-cli Dockerfile . "${TELEMETRY_ARGS[@]}"
-          push omega-server docker/agent-server.Dockerfile . "${TELEMETRY_ARGS[@]}"
-          push omega-studio docker/studio.Dockerfile . "${TELEMETRY_ARGS[@]}"
-          push omega-sandbox docker/sandbox.Dockerfile .
-          push omega-computer docker/computer-use/Dockerfile docker/computer-use
+      - name: Build and push architecture digests
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+          SOURCE_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+          ARCH: arm64
+          PLATFORM: linux/arm64
+          OMEGA_POSTHOG_KEY: ${{ vars.OMEGA_POSTHOG_KEY }}
+          OMEGA_POSTHOG_HOST: ${{ vars.OMEGA_POSTHOG_HOST }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+          OWNER="${REPOSITORY%%/*}"
+          REGISTRY="ghcr.io/${OWNER,,}"
+          CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          mkdir -p "$RUNNER_TEMP/digests/$ARCH"
+          push_digest() {
+            local name="$1" dockerfile="$2" context="$3"
+            shift 3
+            local metadata="$RUNNER_TEMP/$name-metadata.json"
+            docker buildx build --platform "$PLATFORM" \
+              --output "type=image,name=$REGISTRY/$name,push-by-digest=true,name-canonical=true,push=true" \
+              --provenance=true --sbom=true --build-arg "OMEGA_VERSION=$VERSION" \
+              --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+              --label "org.opencontainers.image.created=$CREATED" --label "org.opencontainers.image.source=https://github.com/$REPOSITORY" \
+              "$@" -f "$dockerfile" --metadata-file "$metadata" "$context"
+            digest=$(jq -r '."containerimage.digest" // empty' "$metadata")
+            printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
+            printf '%s\n' "$digest" > "$RUNNER_TEMP/digests/$ARCH/$name"
+          }
+          TELEMETRY_ARGS=(--build-arg "OMEGA_POSTHOG_KEY=$OMEGA_POSTHOG_KEY" --build-arg "OMEGA_POSTHOG_HOST=$OMEGA_POSTHOG_HOST")
+          push_digest omega-cli Dockerfile . "${TELEMETRY_ARGS[@]}"
+          push_digest omega-server docker/agent-server.Dockerfile . "${TELEMETRY_ARGS[@]}"
+          push_digest omega-studio docker/studio.Dockerfile . "${TELEMETRY_ARGS[@]}"
+          push_digest omega-sandbox docker/sandbox.Dockerfile .
+          push_digest omega-computer docker/computer-use/Dockerfile docker/computer-use
+          test "$(find "$RUNNER_TEMP/digests/$ARCH" -maxdepth 1 -type f | wc -l)" -eq 5
+      - name: Keep architecture digests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ghcr-digests-arm64
+          path: ${{ runner.temp }}/digests/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-ghcr-manifest:
+    name: assemble and verify GHCR manifests
+    needs: [guard, reserve-tag, publish-ghcr, publish-ghcr-build-amd64, publish-ghcr-build-arm64]
+    if: needs.guard.outputs.should_release == 'true' && needs.guard.outputs.publish_ghcr == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    timeout-minutes: 30
+    steps:
+      - name: Set up native Buildx builder
+        run: |
+          set -euo pipefail
+          docker buildx create --name omega-release-manifest --driver docker-container --use || docker buildx use omega-release-manifest
+          docker buildx inspect --bootstrap
+      - name: Download architecture digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ghcr-digests-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      - name: Authenticate to GHCR and assemble verified manifests
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+          OWNER="${REPOSITORY%%/*}"
+          REGISTRY="ghcr.io/${OWNER,,}"
+          IMAGES=(omega-cli omega-server omega-studio omega-sandbox omega-computer)
+          for arch in amd64 arm64; do
+            dir="$RUNNER_TEMP/digests/$arch"
+            test -d "$dir"
+            test "$(find "$dir" -maxdepth 1 -type f | wc -l)" -eq 5
+            for name in "${IMAGES[@]}"; do
+              test -f "$dir/$name"
+              digest=$(cat "$dir/$name")
+              printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
+            done
+          done
+          for name in "${IMAGES[@]}"; do
+            amd64=$(cat "$RUNNER_TEMP/digests/amd64/$name")
+            arm64=$(cat "$RUNNER_TEMP/digests/arm64/$name")
+            docker buildx imagetools create --tag "$REGISTRY/$name:$VERSION" "$REGISTRY/$name@$amd64" "$REGISTRY/$name@$arm64"
+            raw="$RUNNER_TEMP/$name-index.json"
+            for attempt in 1 2 3 4 5; do
+              if docker buildx imagetools inspect "$REGISTRY/$name:$VERSION" --raw >"$raw" 2>"$raw.err"; then break; fi
+              test "$attempt" -lt 5
+              sleep 2
+            done
+            test -s "$raw"
+            jq -e --arg expected "$amd64" '([.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest] as $found | ($found | length) == 1 and $found[0] == $expected)' "$raw"
+            jq -e --arg expected "$arm64" '([.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest] as $found | ($found | length) == 1 and $found[0] == $expected)' "$raw"
+          done
+          if [[ "$VERSION" != *-* ]]; then
+            for name in "${IMAGES[@]}"; do
+              docker buildx imagetools create --tag "$REGISTRY/$name:latest" "$REGISTRY/$name:$VERSION"
+            done
+          fi
 
   publish-github-release:
     name: publish GitHub Release assets (CLI tarball, VS Code package, Homebrew formula)

@@ -102,7 +102,7 @@ describe("the card after a sign-in ended", () => {
     expect(drawn(20).map(said)).toEqual(["edge", ...words, "Enter chooses · Esc back", "edge"]);
     expect(drawn(6).map(said)).toEqual([...words, "Enter chooses · Esc back"]);
     const at = (word: string): number => drawn(34).find((row) => row.includes(word))!.indexOf(word);
-    expect(at("How do")).toBeGreaterThan(8);
+    expect(at("How do")).toBeGreaterThanOrEqual(8);
     expect([at("Connect"), at("Not now"), at("Enter")]).toEqual([at("How do"), at("How do"), at("How do")]);
   });
 

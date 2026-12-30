@@ -8471,6 +8471,32 @@ const SOCIETY_SCHEDULER_SCHEMA_VERSION: 1;
 export const SOCIETY_TRACE_MAX_BYTES: number;
 
 // @public
+interface SocietyAddedMember {
+    readonly dependsOn?: readonly string[];
+    readonly goal: string;
+    readonly id: string;
+    // (undocumented)
+    readonly role: SubtaskRole;
+    readonly scope?: readonly string[];
+    readonly successCriterion?: string;
+}
+
+// @public
+interface SocietyAddMembersOptions {
+    readonly atOnce?: number;
+}
+
+// @public
+type SocietyAddMembersResult = {
+    readonly ok: true;
+    readonly ids: readonly string[];
+} | {
+    readonly ok: false;
+    readonly reason: string;
+    readonly isOver?: true;
+};
+
+// @public
 interface SocietyAnswerQualification {
     readonly enumerationTruncated: boolean;
     readonly failedDelegations: number;
@@ -8707,6 +8733,30 @@ type SocietyIntegrator = (input: SocietyIntegrationInput) => string | Promise<st
 type SocietyIntegratorMode = "rewrite" | "verifier-only";
 
 // @public
+class SocietyJoining {
+    // (undocumented)
+    add(members: readonly SocietyAddedMember[], options?: SocietyAddMembersOptions): SocietyAddMembersResult;
+    arrival(): Promise<void>;
+    // (undocumented)
+    close(): void;
+    // (undocumented)
+    get isOpen(): boolean;
+    left(): readonly OrderedSubtask[];
+    open(ids: Iterable<string>): void;
+    ready(isSettled: (id: string) => boolean): readonly OrderedSubtask[];
+    // (undocumented)
+    rules: SocietyJoiningRules;
+    widthFrom(width: number): number;
+}
+
+// @public
+interface SocietyJoiningRules {
+    // (undocumented)
+    readonly objectiveOf?: (member: SocietyAddedMember) => string;
+    readonly raisesLimits?: boolean;
+}
+
+// @public
 interface SocietyLearningRuntimeOptions {
     readonly applyRoleOptimization?: boolean;
     readonly applySpecialization?: boolean;
@@ -8922,6 +8972,11 @@ interface SocietyRuntimeMemberTaskControl {
     readonly abandoned: (input: SocietyMemberTaskLifecycleInput) => void;
     readonly register: (input: SocietyMemberTaskLifecycleInput, abort: (reason?: unknown) => void) => void;
     readonly unregister: (input: SocietyMemberTaskLifecycleInput) => void;
+}
+
+// @public
+interface SocietyRuntimeMemberTaskControl {
+    readonly joining?: SocietyJoining;
 }
 
 // @public

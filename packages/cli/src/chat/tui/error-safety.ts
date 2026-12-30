@@ -767,7 +767,7 @@ function safeTeamWatch(event: TeamWatchEvent, clean: TeamTextCleaners): TeamWatc
   if (event.kind === "usage") return { ...event, model: clean.row(event.model), ...(event.of !== undefined ? { of: { ...event.of, task: clean.text(event.of.task) } } : {}) };
   const of = { ...event.of, task: clean.text(event.of.task) };
   if (event.kind === "asks" || event.kind === "retry") return { ...event, of };
-  if (event.kind === "result") return { ...event, of, text: clean.text(event.text) };
+  if (event.kind === "result") return { ...event, of, text: clean.text(event.text) }; if (event.kind === "worktree") return { ...event, of, branch: clean.row(event.branch), ...(event.path === undefined ? {} : { path: clean.row(event.path) }) };
   if (event.kind === "ask" || event.kind === "ask-end") {
     const asked = { ...event, of, question: clean.text(event.question), context: clean.text(event.context) };
     return asked.kind === "ask" ? asked : { ...asked, reply: clean.text(asked.reply) };

@@ -178,7 +178,7 @@ export const TUI_NATIVE_COMMANDS: readonly TuiSlashCommandInfo[] = [
   { name: "/workflow", summary: "choose how tasks run — quick answer or a team of agents", aliases: ["/workflow-mode", "/route", "/routing"] },
   { name: "/society-mode", summary: "have a team of agents work on each reply — on, off, or auto", aliases: ["/societymode", "/society_mode"] },
   { name: "/talk", summary: "talk to one agent on the team — /talk researcher", aliases: ["/address"] },
-  { name: "/team", summary: "see your helpers: who does what, and what they say" },
+  { name: "/team", summary: "see your helpers: who does what, and what they say" }, { name: "/swarm", summary: "speak to the swarms that work, add agents or start another one", aliases: ["/swarms"] },
   { name: "/processes", summary: "show and manage running work (also /ps)", aliases: ["/ps"] },
   { name: "/memory", summary: "project memory — facts, conventions, session notes — /memory search <q>", aliases: ["/memories"] },
   { name: "/recall", summary: "list project memory, or /recall <query> to search" },
@@ -918,7 +918,7 @@ function resolveBuiltinTuiSlash(line: string): TuiSlashAction {
       const job = slashArgTail(trimmed), word = teamWordOf(job);
       return word === undefined ? { kind: "team", job } : word === "show" ? { kind: "team" } : { kind: "team", word };
     }
-    case "/processes":
+    case "/swarm": case "/swarms": return slashArgTail(trimmed) === "" ? { kind: "team" } : usageAction("/swarm", trimmed); /* a chat on this machine takes the line before it comes here (swarm-live-controls.ts) */ case "/processes":
     case "/ps":
       return { kind: "processes" };
     // Inspect the governed cross-session memory — "what do you remember about me". `/remember` with NO arg lists
@@ -1484,8 +1484,7 @@ export async function maintainerSlashTokens(): Promise<readonly string[]> {
   }
   const { CHAT_MAINTAINER_COMMANDS, commandPaletteRecords } = await import("../command-palette.js");
   cachedMaintainerTokens = [...new Set(
-    commandPaletteRecords([], { includeMaintainer: true })
-      .filter((record) => CHAT_MAINTAINER_COMMANDS.includes(record.name))
+    commandPaletteRecords([], { includeMaintainer: true, only: CHAT_MAINTAINER_COMMANDS })
       .flatMap((record) => [record.name, ...record.aliases])
       .map((token) => token.toLowerCase())
   )].sort();
@@ -1737,7 +1736,7 @@ function tuiNativeCommandCategory(name: string): ChatCommandCategory {
   if (["/onboard", "/login", "/logout", "/credits"].includes(name)) {
     return "setup";
   }
-  if (["/workflow", "/society-mode", "/talk", "/society-config", "/team", "/processes", "/schedule", "/import", "/diff", "/undo", "/redo"].includes(name)) {
+  if (["/workflow", "/society-mode", "/talk", "/society-config", "/team", "/swarm", "/processes", "/schedule", "/import", "/diff", "/undo", "/redo"].includes(name)) {
     return "workflow";
   }
   if (["/memory", "/recall", "/remember", "/forget", "/dream", "/evolve", "/trajectdb", "/skills"].includes(name)) {
@@ -1815,7 +1814,7 @@ function tuiNativeUsage(name: string): string {
     case "/diff":
       return "/diff [--staged|--base <ref>]";
     case "/team":
-      return "/team | /team <job> | /team stop";
+      return "/team | /team <job> | /team stop"; case "/swarm": return "/swarm | /swarm steer <words> | /swarm add <task> | /swarm new <task>";
     default:
       return name;
   }

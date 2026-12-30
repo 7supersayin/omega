@@ -340,19 +340,17 @@ describe("MessageLine (Ink)", () => {
   const linesOf = (message: TuiMessage, more: Partial<MessageLineProps> = {}): readonly string[] =>
     (render(<MessageLine theme={defaultTuiTheme} message={message} {...more} />).lastFrame() ?? "").split("\n").map((line) => line.trimEnd());
 
-  /** The upper and the lower edge of a block in a window of 80 columns. */
-  const EDGES = ["▄", "▀"].map((half) => ` ${half.repeat(78)}`);
   it("what the person said stands with their name, and no time beside it", () => {
     const at = new Date().setHours(9, 5);
-    expect(linesOf({ id: "u1", role: "user", text: "hello there\nand more of it", at })).toEqual(["", EDGES[0], "    You  hello there", "         and more of it", EDGES[1]]);
-    expect(linesOf({ id: "u1", role: "user", text: "hello there" })).toEqual(["", EDGES[0], "    You  hello there", EDGES[1]]);
+    expect(linesOf({ id: "u1", role: "user", text: "hello there\nand more of it", at })).toEqual(["", "    You  hello there", "         and more of it"]);
+    expect(linesOf({ id: "u1", role: "user", text: "hello there" })).toEqual(["", "    You  hello there"]);
     expect(linesOf({ id: "u1", role: "user", text: "hello there" }, { isLow: true })).toEqual(["", "    You  hello there"]);
   });
 
   it("puts nothing in front of a line of Omega's words, so that they can be copied", () => {
     const text = "One line of an answer that is long enough to be broken.\n\n```sh\nnpm test\n```";
     expect(linesOf({ id: "a1", role: "assistant", text }, { columns: 30 })).toEqual([
-      "", "One line of an answer that is", "long enough to be broken.", "", "▄".repeat(30), "Command", "", "npm test", "▀".repeat(30),
+      "", "One line of an answer that is", "long enough to be broken.", "", "npm test",
     ]);
   });
 
@@ -368,15 +366,15 @@ describe("MessageLine (Ink)", () => {
   it("all words begin in one column, the person's band two columns before it", () => {
     expect(linesOf({ id: "a1", role: "assistant", text: "word ".repeat(40) }, { columns: 80 }).slice(1).every((row) => /^ {4}word/u.test(row) && row.length <= 76)).toBe(true);
     const band = render(<MessageLine theme={defaultTuiTheme} message={{ id: "u1", role: "user", text: "hello" }} columns={80} />).lastFrame() ?? "";
-    expect(band.split("\n")[3]!.replace(/\x1b\[[\d;]*m/gu, "").trimEnd()).toBe(EDGES[1]);
-    expect(band.split("\n")[2]!.replace(/\x1b\[[\d;]*m/gu, "").trimEnd()).toBe("    You  hello");
+    expect(band.split("\n")).toHaveLength(2);
+    expect(band.split("\n")[1]!.replace(/\x1b\[[\d;]*m/gu, "").trimEnd()).toBe("    You  hello");
     expect(linesOf({ id: "a1", role: "assistant", text: "hello" }, { columns: 60 })).toEqual(["", "   hello"]);
     expect(linesOf({ id: "a1", role: "assistant", text: "hello" }, { columns: 39 })).toEqual(["", "hello"]);
   });
 
   it("puts the end of a turn directly under its answer", () => {
     const end: TuiMessage = { id: "run-closed-1", role: "system", text: "✓ Read 3 files in 9s" };
-    expect(linesOf(end, { underAnswer: true })).toEqual(["", "Read 3 files in 9s"]);
+    expect(linesOf(end, { underAnswer: true })).toEqual(["Read 3 files in 9s"]);
     expect(linesOf(end)).toEqual(["", "Read 3 files in 9s"]);
   });
 

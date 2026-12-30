@@ -1,5 +1,5 @@
 import type { ParsedTaskTreeDispatchReceipt } from "./task-tree-continuation-tool.js";
-import { omegaAddedNodeLabel } from "./task-tree-plan-origin.js";
+import { omegaAddedNodeLabel } from "./task-tree-plan-labels.js";
 import type { ChatTaskPlanNode } from "./task-tree-tool.js";
 
 export interface DeriveTaskTreeSocietyParallelTeamsInput {

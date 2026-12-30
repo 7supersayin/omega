@@ -146,6 +146,7 @@ class AccountsOfBothHomes extends OmegaProviderStore {
       version: own.version,
       accounts: [...own.accounts, ...base.accounts.filter((account) => !ids.has(account.id))],
       defaults: Object.freeze({ ...Object.fromEntries(defaults), ...own.defaults }),
+      strategies: own.strategies,
     };
   }
 

@@ -131,6 +131,30 @@ describe("the marks on a painted row", () => {
     expect(withWord(`${kept} · shop`, words, 62, true)).toBe(`${kept} · shop`);
     expect(withWord("  asks first · npm run dev, 12m", words, 40, true)).toBe("  asks first · npm run dev, 12m");
   });
+  it("takes the place of the folder, then the model and the money, in the only row: what runs and the context stay", () => {
+    const words = ["Copied, if your terminal allows it", "Copied?"], left = "  asks first \u00B7 npm run dev, 12m";
+    /** The row as the terminal shows it after the words are written over it. */
+    const seen = (row: string, columns: number): string => {
+      const [painted, over] = withWord(row, words, columns, true).split(/\u001B\[\d+G\u001B\[0m/u) as [string, string?];
+      if (over === undefined) return painted;
+      const at = Number(/\u001B\[(\d+)G/u.exec(withWord(row, words, columns, true))![1]) - 1;
+      return painted.slice(0, at) + over + painted.slice(at + over.length);
+    };
+    const right = "shop, main \u00B7 Opus 5.6 \u00B7 $0.26 \u00B7 62% of context left";
+    expect(seen(`${left}     ${right}`, 85)).toBe(`${left} \u00B7 Copied?        Opus 5.6 \u00B7 $0.26 \u00B7 62% of context left`);
+    expect(seen(`${left}  Opus 5.6 \u00B7 $0.26 \u00B7 62% left`, 60)).toBe(`${left} \u00B7 Copied?   $0.26 \u00B7 62% left`);
+    expect(seen(`${left}${" ".repeat(42)}${right}`, 122)).toBe(`${left} \u00B7 ${words[0]}${" ".repeat(5)}${right}`);
+    for (const context of ["62% of context left", "62% left"])
+      for (let room = 2; room < 50; room += 1) {
+        const row = `${left}${" ".repeat(room)}shop, main \u00B7 Opus 5.6 \u00B7 $0.26 \u00B7 ${context}  \u2501\u2501\u2501\u2501`;
+        const now = seen(row, row.length);
+        expect(now.startsWith(left) && now.endsWith(`${context}  \u2501\u2501\u2501\u2501`), now).toBe(true);
+        expect(now).toContain("Copied");
+        expect(now).toHaveLength(row.length);
+      }
+    // Nothing but the context stands at the right: no word covers it.
+    expect(seen(`${left}   62% left`, 45)).toBe(`${left}   62% left`);
+  });
   it("never covers what Omega may do: a shorter word, or none", () => {
     const row = "  asks first · 100% of context left";
     const words = ["Copied, if your terminal allows it", "Copied?"];

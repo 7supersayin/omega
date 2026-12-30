@@ -5,11 +5,11 @@
 
 Telephony-focused realtime provider adapter for Omega.
 
-Publication receipt: `@future-agi/omega-realtime-telephony-provider@1.16.0` at `https://registry.npmjs.org/` (2026-12-29T04:58:51.632Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
+Publication receipt: `@future-agi/omega-realtime-telephony-provider@1.17.0` at `https://registry.npmjs.org/` (2026-12-29T09:47:04.794Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
 
 ```sh
 npm config set @future-agi:registry https://registry.npmjs.org/
-npm install @future-agi/omega-realtime-telephony-provider@1.16.0
+npm install @future-agi/omega-realtime-telephony-provider@1.17.0
 ```
 
 ## Entry points

@@ -106,7 +106,20 @@ export function createModelCallMeter(options: ModelCallMeterOptions): ModelCallM
   const prepare = (leaf: ModelProvider, request: ModelRequest): Promise<void> | undefined =>
     options.prepare?.(modelCallPricing(leaf, options.getContext(), request));
 
-  const openCall = (leaf: ModelProvider, request: ModelRequest) => {
+  const holdFor = (leaf: ModelProvider, request: ModelRequest) =>
+    options.hold?.(modelCallPricing(leaf, options.getContext(), request), leaf, request);
+
+  const openCall = (leaf: ModelProvider, request: ModelRequest, hold: CallHold | undefined) => {
+    try {
+      return countedCall(leaf, request, hold);
+    } catch (error) {
+      // Refused after all, and never sent.
+      hold?.over({ completed: true, hasBegun: false });
+      throw error;
+    }
+  };
+
+  const countedCall = (leaf: ModelProvider, request: ModelRequest, hold: CallHold | undefined) => {
     const context = options.getContext();
     const asPlanned = modelCallPricing(leaf, context, request);
     const { call: asked } = asPlanned;
@@ -115,35 +128,57 @@ export function createModelCallMeter(options: ModelCallMeterOptions): ModelCallM
     const account = ModelCallAccount.current();
     const billing = openGatewayCallBilling();
     let finished = false;
+    let hasBegun = false;
     return {
       run: billing.run,
-      finish(reported: ModelUsage | undefined, completed: boolean, response?: unknown): void {
+      /** The answer has begun to come. */
+      begins(): void {
+        hasBegun = true;
+      },
+      finish(
+        reported: ModelUsage | undefined,
+        completed: boolean,
+        response?: unknown,
+        error?: unknown,
+      ): void {
         if (finished) return;
         finished = true;
-        // A default can go on with another model during the call (previous-default-model.ts): that one is paid.
-        const pricing = { ...modelCallPricing(leaf, context), ...(asked === undefined ? {} : { call: asked }) };
-        const { call: _asked, ...identity } = pricing;
-        // A gateway can bill a call whose tokens it does not report: its cost still counts.
-        const usage = reported ?? (billing.billed() ? {} : undefined);
-        if (usage === undefined) {
-          if (completed) options.onCall?.(undefined, pricing);
-          return;
+        try {
+          count(reported, completed, response);
+        } finally {
+          // First counted, then given back: in between nobody else looks at the room.
+          hold?.over({ completed, usage: reported, hasBegun, error });
         }
-        const own = withCallTotal({ ...usage });
-        billing.attach(own);
-        markCallUsage(own, { ...asked, ...servedTier(response) });
-        const call: ModelCallRecord = {
-          usage: own,
-          completed,
-          ...identity,
-          ...(isOther ? { otherProvider: true as const } : {}),
-          ...servedModel(response),
-          agentId: typeof request.agent?.id === "string" ? request.agent.id : "other",
-        };
-        options.onCall?.(call, pricing);
-        if (account?.count(call) !== true) options.onUnowned?.(call);
       },
     };
+
+    function count(reported: ModelUsage | undefined, completed: boolean, response: unknown): void {
+      // A default can go on with another model during the call (previous-default-model.ts): that one is paid.
+      const pricing = {
+        ...modelCallPricing(leaf, context),
+        ...(asked === undefined ? {} : { call: asked }),
+      };
+      const { call: _asked, ...identity } = pricing;
+      // A gateway can bill a call whose tokens it does not report: its cost still counts.
+      const usage = reported ?? (billing.billed() ? {} : undefined);
+      if (usage === undefined) {
+        if (completed) options.onCall?.(undefined, pricing);
+        return;
+      }
+      const own = withCallTotal({ ...usage });
+      billing.attach(own);
+      markCallUsage(own, { ...asked, ...servedTier(response) });
+      const call: ModelCallRecord = {
+        usage: own,
+        completed,
+        ...identity,
+        ...(isOther ? { otherProvider: true as const } : {}),
+        ...servedModel(response),
+        agentId: typeof request.agent?.id === "string" ? request.agent.id : "other",
+      };
+      options.onCall?.(call, pricing);
+      if (account?.count(call) !== true) options.onUnowned?.(call);
+    }
   };
 
   const wrapLeaf = (leaf: ModelProvider): ModelProvider => {
@@ -168,16 +203,19 @@ export function createModelCallMeter(options: ModelCallMeterOptions): ModelCallM
       ...(leaf.smokeContract !== undefined ? { smokeContract: leaf.smokeContract } : {}),
       ...(leaf.countTokens !== undefined ? { countTokens: leaf.countTokens.bind(leaf) } : {}),
       [OMEGA_MODEL_PROVIDER_PHYSICAL_MAP]: (map) => wrapLeaf(map(leaf)),
-      async generate(request: ModelRequest): Promise<ModelResponse> {
-        const question = prepare(leaf, request);
+      async generate(asked: ModelRequest): Promise<ModelResponse> {
+        const question = prepare(leaf, asked);
         if (question !== undefined) await question;
-        const call = openCall(leaf, request);
+        const room = holdFor(leaf, asked);
+        const hold = room instanceof Promise ? await room : room;
+        const request = hold?.request ?? asked;
+        const call = openCall(leaf, request, hold);
         try {
           const response = await call.run(() => leaf.generate(request));
           call.finish(tokensReported(response.usage), true, response);
           return response;
         } catch (error) {
-          call.finish(tokensReported(errorUsage(error, request)), false);
+          call.finish(tokensReported(errorUsage(error, request)), false, undefined, error);
           throw error;
         }
       },
@@ -186,15 +224,19 @@ export function createModelCallMeter(options: ModelCallMeterOptions): ModelCallM
     if (leaf.stream !== undefined) {
       const innerStream = leaf.stream.bind(leaf);
       (wrapped as { stream?: ModelProvider["stream"] }).stream = async function* (
-        request: ModelRequest,
+        asked: ModelRequest,
       ): AsyncIterable<ModelStreamEvent> {
-        const question = prepare(leaf, request);
+        const question = prepare(leaf, asked);
         if (question !== undefined) await question;
-        const call = openCall(leaf, request);
+        const room = holdFor(leaf, asked);
+        const hold = room instanceof Promise ? await room : room;
+        const request = hold?.request ?? asked;
+        const call = openCall(leaf, request, hold);
         const reading = createStreamUsageReading();
         let completed = false;
         try {
           for await (const event of readWithin(call.run, () => innerStream(request))) {
+            call.begins();
             reading.accept(event);
             // Counted before the event is passed on, so a cap it reaches stops the next call.
             if (event.kind === "model.stream.completed")
@@ -203,7 +245,12 @@ export function createModelCallMeter(options: ModelCallMeterOptions): ModelCallM
           }
           completed = true;
         } catch (error) {
-          call.finish(tokensReported(errorUsage(error, request)) ?? reading.usage(), false);
+          call.finish(
+            tokensReported(errorUsage(error, request)) ?? reading.usage(),
+            false,
+            undefined,
+            error,
+          );
           throw error;
         } finally {
           // The reader stopped early (an interrupt), or the stream ended with no completed event.
@@ -316,3 +363,16 @@ function field(value: unknown, key: string): unknown {
     ? (value as Record<string, unknown>)[key]
     : undefined;
 }
+
+/** Room under a cost limit, merged into the options declared above (declared here so the cited lines keep their numbers). */
+export interface ModelCallMeterOptions {
+  /** Runs before {@link beforeCall}: what the call may cost is held for it until it is over, or it waits, or it is refused. */
+  readonly hold?:
+    | ((
+        pricing: ModelCallPricing,
+        leaf: ModelProvider,
+        request: ModelRequest,
+      ) => CallHold | Promise<CallHold> | undefined)
+    | undefined;
+}
+import type { CallHold } from "./spend-holds.js";

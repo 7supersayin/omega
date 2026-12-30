@@ -117,8 +117,8 @@ describe("a list", () => {
           .join(""),
       };
     };
-    expect(await at(all, "")).toEqual({ column: 13 + 18, bold: "" });
-    expect(await at(all.slice(0, 1), "/mo")).toEqual({ column: 13 + 18, bold: "mo" });
+    expect(await at(all, "")).toEqual({ column: 8 + 18, bold: "" });
+    expect(await at(all.slice(0, 1), "/mo")).toEqual({ column: 8 + 18, bold: "mo" });
     expect(foundIn("İstanbul", "stan")).toBe("İstanbul"); // small it is one letter longer: a mark at the wrong place would be worse
     expect(
       asWords(foundIn([{ text: "/mo", tone: "omega" }, "del"], "od")).map(({ text, bold }) => [
@@ -189,10 +189,10 @@ describe("a list", () => {
       "Up and Down move · Enter chooses · Esc back",
     ]);
     const asks = still.find((row) => wordsOf(row).includes("Needs you"))!;
-    expect(asks[13]).toMatchObject({ colour: rolesOf(theme).waits, bold: true });
+    expect(asks[8]).toMatchObject({ colour: rolesOf(theme).waits, bold: true });
     // The word of the group stays quiet, also on the marked row.
     const model = still.find((row) => wordsOf(row).includes("This chat"))!;
-    expect([model[13]!.bold, model[24]!.bold]).toEqual([false, true]);
+    expect([model[8]!.bold, model[19]!.bold]).toEqual([false, true]);
     expect(
       (
         await texts(
@@ -222,7 +222,7 @@ describe("a question", () => {
   );
   const beside = async (node: Parameters<typeof screenOf>[0]): Promise<readonly string[]> =>
     (await screenOf(node, 120))
-      .map((row) => [wordsOf(row.slice(0, 10)).trim(), wordsOf(row.slice(10)).trim()])
+      .map((row) => [wordsOf(row.slice(0, 5)).trim(), wordsOf(row.slice(5)).trim()])
       .flatMap(([name, words]) => (name === "" ? [] : [`${name}: ${words}`]));
 
   it("You stands beside the marked answer, moves with the mark, and is nowhere while none is marked", async () => {

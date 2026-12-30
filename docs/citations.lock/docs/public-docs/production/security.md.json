@@ -7,7 +7,7 @@
       "packages/cli/src/chat/omega-runtime.ts:1458": [{ "text": "...(executedVerifierTaskEligibilityEnabled", "sha": "23c9bd0e0482" }],
       "packages/cli/src/chat/privacy-surface.ts:130-176": [{ "text": "", "sha": "df0dd1bd9c93" }],
       "packages/cli/src/chat/privacy-surface.ts:32-54": [{ "text": "const AUTOMATIC_NETWORK_CHECKS = [", "sha": "63b0ba2d8087" }],
-      "packages/cli/src/cli-main.ts:1574": [{ "text": "if (command === \"evaluators\") {", "sha": "064b9284e9fd" }],
+      "packages/cli/src/cli-main.ts:1574": [{ "text": "// a different credential with a different lifetime from `omega login`'s model-vendor connection.", "sha": "d5f51b107fd9" }],
       "packages/cli/src/index.ts:118": [{ "text": "* timer armed before records zero ticks, measured). Painting at these boundaries puts a rising figure", "sha": "c38e6f6893a9" }],
       "packages/cli/src/runtime-adapter-command.ts:1124-1165": [{ "text": "function runtimeAdapterCredentialProviderFromArgs(", "sha": "f0d99e24249e" }],
       "packages/cli/src/runtime-adapter-command.ts:631-647": [{ "text": "const dispatch = await dispatchOmegaRuntimeAdapterBridge(manifestRecord.manifest, cleanObject({", "sha": "ccee1b8a1f68" }],

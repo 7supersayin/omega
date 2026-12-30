@@ -58,6 +58,8 @@ export const textOf = ({ messages }: ModelRequest): string =>
 class ScriptedModel implements ModelProvider {
   readonly id = "fixture";
   readonly supports = ["text"] as const;
+  /** As most services: an agent under a limit of money is told how long its answer may be. */
+  readonly honorsMaxOutputTokens = true;
   /** The requests of the chat itself. */
   readonly chat: ModelRequest[] = [];
   /** The requests of agents. */

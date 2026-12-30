@@ -351,22 +351,17 @@ async function refreshModelsDev(
       outcome = response.ok
         ? { ok: true, reason: "" }
         : { ok: false, reason: `HTTP ${response.status}` };
-      // A body that is not JSON sends `loadModelsDevCatalog` to its stale cache: count that as a failure too.
-      const json = async (): Promise<unknown> => {
-        try {
-          return (await response.json()) as unknown;
-        } catch (error) {
-          outcome = { ok: false, reason: "unreadable answer" };
-          throw error;
-        }
-      };
-      return { ok: response.ok, status: response.status, json } as unknown as Response;
+      return response;
     } catch (error) {
       outcome = { ok: false, reason: failureReason(error) };
       throw error;
     }
   };
-  const catalog = await loadModelsDevCatalog({ env, cacheDir: dir, fetch: recording, force: true });
+  // A body that is not JSON sends `loadModelsDevCatalog` to its stale cache: count that as a failure too.
+  const onUnreadable = (): void => {
+    outcome = { ok: false, reason: "unreadable answer" };
+  };
+  const catalog = await loadModelsDevCatalog({ env, cacheDir: dir, fetch: recording, force: true, onUnreadable });
   if (!outcome.ok) {
     return { outcome: { ok: false, reason: outcome.reason }, catalog };
   }

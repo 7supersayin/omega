@@ -43,6 +43,7 @@ import type { PrSlashCommandInput } from "./pr-surface.js";
 import type { BugSlashCommandInput } from "./bug-surface.js";
 import type { RemoteManagedSlashCommandInput } from "./remote-managed-surface.js";
 import type { RetryStartSlashCommandInput } from "./retry-start-surface.js";
+import type { ChatSetupSlashCommandInput } from "./setup-surface.js";
 
 type Listed = Omit<ChatSlashCommand<never>, "run">;
 
@@ -1132,6 +1133,20 @@ const PRIVACY_CMD: Listed = {
   acceptsArgs: true,
   source: "builtin",
 };
+
+const SETUP_CMD: Listed = {
+  name: "/setup",
+  aliases: ["/onboarding", "/onboard"],
+  summary:
+    "first-run setup status, next step, answer-file bootstrap, questions, preview, apply, progress, smoke, verification, or guided wizard — /setup [status|next|bootstrap|check|questions|plan|apply|progress|smoke|verify|wizard]",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+export const setupCommandLater = <Ctx>(input: ChatSetupSlashCommandInput): ChatSlashCommand<Ctx> =>
+  later<Ctx>(SETUP_CMD, async () => [
+    (await import("./setup-surface.js")).createSetupSlashCommand<Ctx>(input),
+  ]);
 
 export const homeCommandLater = <Ctx>(input: HomeSlashCommandInput): ChatSlashCommand<Ctx> =>
   later<Ctx>(HOME_CMD, async () => [

@@ -112,6 +112,8 @@ export interface TeamBoardSeams {
   readonly openQuestion?: ((card: string | undefined) => void) | undefined;
   /** Shows what a command has printed. */
   readonly openTask?: ((id: string) => void) | undefined;
+  /** The id under which the swarm of a run can be spoken to while it works. */
+  readonly swarmIdOf?: ((runId: string) => string | undefined) | undefined;
 }
 const NO_COMMANDS: readonly TrayEntry[] = [];
 
@@ -317,6 +319,15 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       renew: () => latest.current.jobs?.tick(),
       limitUsd: () => latest.current.limitUsd?.(),
       omegaAsks: () => boards.boards.some(({ omegaAsks }) => omegaAsks !== undefined),
+      swarmId: (job) => {
+        const { swarmIdOf } = latest.current;
+        if (swarmIdOf === undefined) return undefined;
+        for (const { team } of job.agents()) {
+          const id = swarmIdOf(team.runId);
+          if (id !== undefined) return id;
+        }
+        return undefined;
+      },
     };
     view.jobs = jobs;
     /** The board that the open page is about: from the page of everything one gets to others. */

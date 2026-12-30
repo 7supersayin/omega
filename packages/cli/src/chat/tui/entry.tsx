@@ -667,7 +667,7 @@ export async function prepareChatTuiLaunch(
     () => demo
       ? Promise.resolve(undefined)
       : storedChatVendors(managedEnv),
-  );
+  ); const historyRead = demo ? undefined : readHistoryAhead(tuiInputHistoryFilePath(managedEnv), inputTurn);
   // A prior machine-wide login (a usable stored credential in ~/.omega/connect.json) means the user is
   // already set up — used both to skip re-onboarding in fresh projects AND to launch directly on that
   // stored provider when neither `--backend` nor `config.json` specifies one (Day-0 `omega setup` /
@@ -813,7 +813,7 @@ export async function prepareChatTuiLaunch(
     : createLiveTuiController({
         io: controllerIo,
         args: cfgArgs, typedArgs: args, labelsDemo: true, showsUnsavedSignIn: true, ...(storedChoice !== undefined ? { storedChoice } : {}), ...(payerLine !== undefined ? { payerLine } : {}), ...(bringOver !== undefined ? { bringOver } : {}), ...(config !== undefined ? { leftProvider: savedProviderLeft(args, config.backend) } : {}),
-        workspaceRoot: path.resolve(workspaceRoot), keepsLevel: trustCardAnswerable,
+        workspaceRoot: path.resolve(workspaceRoot), keepsLevel: trustCardAnswerable, ...(branch !== undefined ? { branchAtStart: branch } : {}),
         ...(lifecycleObservers.length > 0
           ? { onLifecycleEvent: (event: LiveControllerLifecycleEvent) => {
               for (const observer of lifecycleObservers) observer(event);
@@ -970,6 +970,7 @@ export async function prepareChatTuiLaunch(
     });
   };
 
+  await historyRead;
   return {
     ChatAppComponent: ChatApp,
     CrashBoundaryComponent: TuiCrashBoundary,
@@ -1205,3 +1206,4 @@ import { nameOnScreen, sanitizeExternalTerminalText } from "../terminal-text-san
 import { unlistedProvider } from "../../connect/model-registry-providers.js";
 import { askedBackground, groundOffered } from "./background-question.js"; import { parseChatUserId } from "../chat-user-id.js";
 import { enterScreen, groundIsOffered, leaveScreen, lookIsOn, wearGround } from "./own-ground.js";
+import { readHistoryAhead, tuiInputHistoryFilePath } from "./input-history-store.js";

@@ -233,7 +233,7 @@ describe("StreamingAssistant JSON hold + fence hold (no dumps, no flicker)", () 
     const frame = lastFrame() ?? "";
     expect(frame).toContain("Here is the fix:");
     expect(frame).not.toContain("```");
-    expect(frame).toMatch(/Here is the fix:\n\n *▄+\n +TypeScript *\n\n +const x = 1 *\n *▀+$/u); // as in the finished answer, and no row for a line that has not begun
+    expect(frame).toMatch(/Here is the fix:\n\n +const x = 1 {3,}TypeScript *$/u); // as in the finished answer, and no row for a line that has not begun
     unmount();
   });
 

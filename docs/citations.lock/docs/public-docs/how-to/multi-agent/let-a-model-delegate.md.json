@@ -10,7 +10,7 @@
       "packages/core/src/delegate-society-tool.ts:1510-1520": [{ "text": "if (decision.kind === \"solve\") {", "sha": "e7853a426d6d" }],
       "packages/core/src/delegate-society-tool.ts:1545-1552": [{ "text": "const uncheckable = children.filter((child) => !societyCriterionIsMachineCheckable(child.successCriterion));", "sha": "a4c8a8301b9e" }],
       "packages/core/src/delegate-society-tool.ts:198": [{ "text": "const DEFAULT_DEPTH = 2;", "sha": "c4172ae273e9" }],
-      "packages/core/src/delegate-society-tool.ts:306-321": [{ "text": "/**", "sha": "99d2ea7273af" }],
+      "packages/core/src/delegate-society-tool.ts:306-321": [{ "text": "/**", "sha": "bc6662b21609" }],
       "packages/core/src/delegate-society-tool.ts:494-570": [{ "text": "export function createDelegateSocietyTool(", "sha": "3794165cb931" }],
       "packages/core/src/delegate-society-tool.ts:597-600": [{ "text": ": \"Proactively delegate to an automatically bounded society when a task has 2+ independent \" +", "sha": "331b6bd9197a" }],
       "packages/core/src/delegate-society-tool.ts:681-688": [{ "text": "if (admittedDelegationId !== undefined && refused === undefined) {", "sha": "b8cbdf197636" }],

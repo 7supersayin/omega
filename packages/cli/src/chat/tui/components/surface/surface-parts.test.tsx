@@ -128,7 +128,7 @@ function tooFaint(screen: Screen): readonly string[] {
 }
 
 /** Where surfaces begin and where words begin, as in the drawings. */
-const EDGES = { 200: [12, 15], 100: [10, 13], 60: [0, 3], 40: [0, 2] } as const;
+const EDGES = { 200: [7, 10], 100: [5, 8], 60: [0, 3], 40: [0, 2] } as const;
 /** Where frames stand for surfaces no name hangs, and in a narrow window the words stand one column further in, with as much room. */
 const FRAMED = { ...EDGES, 200: [40, 43], 100: [1, 4], 40: [0, 3] } as const;
 const WIDTHS = [200, 100, 60, 40] as const;
@@ -162,12 +162,12 @@ describe("the page", () => {
         insideMargins(columns),
       ]),
     ).toEqual([
-      [50, 148, 53, 142],
-      [12, 136, 15, 130],
-      [10, 120, 13, 114],
-      [10, 120, 13, 114],
-      [10, 120, 13, 114],
-      [10, 89, 13, 83],
+      [34, 180, 37, 174],
+      [7, 141, 10, 135],
+      [5, 135, 8, 129],
+      [5, 126, 8, 120],
+      [5, 125, 8, 119],
+      [5, 94, 8, 88],
       [1, 97, 4, 91],
       [1, 78, 4, 72],
       [0, 79, 3, 73],
@@ -230,10 +230,8 @@ describe("what the person said", () => {
     const end = endOf(columns, edge);
     const wordsAt = hangs ? at : at + 5;
     const nameAt = hangs ? edge - 5 : at;
-    const [upper, ...rows] = screen;
-    const lower = rows.pop()!;
-    expect(halfFilled(upper!)).toEqual(["▄", edge, end, TOKENS.message.dark]);
-    expect(halfFilled(lower)).toEqual(["▀", edge, end, TOKENS.message.dark]);
+    // Its band begins and ends with its words: no row goes to an edge.
+    const rows = screen;
     if (columns !== 40) expect(rows.map((row) => words(row.slice(wordsAt)))).toEqual(PARTS);
     expect(words(rows[0]).trimStart()).toMatch(/^You +now I get this/u);
     for (const row of rows) {
@@ -255,7 +253,7 @@ describe("what the person said", () => {
     expect(tooFaint(screen)).toEqual([]);
   });
 
-  it("one line stands beside the name, and a low window has no air", async () => {
+  it("one line stands beside the name in one row, in a high window too", async () => {
     const screen = await screenOf(
       <YouBlock theme={DARK} columns={60} text="yes" isLow isNew />,
       60,
@@ -264,7 +262,7 @@ describe("what the person said", () => {
     expect(screen[0]![0]!.fill).toBe(TOKENS.landing.dark);
     expect(
       (await screenOf(<YouBlock theme={DARK} columns={60} text="yes" />, 60)).map(words),
-    ).toEqual(["▄".repeat(60), "   You  yes", "▀".repeat(60)]);
+    ).toEqual(["   You  yes"]);
     const long = "word ".repeat(12).trimEnd();
     expect(
       (await screenOf(<YouBlock theme={DARK} columns={60} text={long} isLow />, 60)).map(words),
@@ -354,7 +352,7 @@ describe("nothing that Omega writes looks like the person's block", () => {
   it("not on a surface: only the person's has that one", async () => {
     const theirs = (screen: Screen) =>
       screen.flat().filter(({ fill }) => fill === TOKENS.message.dark).length;
-    expect(theirs(await drawn(DARK, said))).toBe(89);
+    expect(theirs(await drawn(DARK, said))).toBe(94);
     expect(theirs(await drawn(DARK, { id: "a1", role: "assistant", text: FORGED }))).toBe(0);
   });
 
@@ -398,13 +396,13 @@ describe("the name of Omega", () => {
   );
 
   it.each(WIDTHS)(
-    "%i columns: beside the first words where the window has the room, else above them",
+    "%i columns: its star beside the first words, and it takes no row",
     async (columns) => {
       const [edge, at] = EDGES[columns];
-      const part = (isApart: boolean) => (
+      const part = () => (
         <Box {...wordMargins(columns)}>
           <InWords columns={columns}>
-            <OmegaPart theme={DARK} isApart={isApart}>
+            <OmegaPart theme={DARK}>
               <Text>It is the cart.</Text>
               <Text>Shall I?</Text>
             </OmegaPart>
@@ -412,19 +410,14 @@ describe("the name of Omega", () => {
         </Box>
       );
       const left = " ".repeat(at);
-      for (const isApart of [false, true]) {
-        const screen = await screenOf(part(isApart), columns);
+      {
+        const screen = await screenOf(part(), columns);
         expect(screen.map(words)).toEqual(
           columns >= 100
-            ? [`${" ".repeat(edge - 9)}◆ Omega     It is the cart.`, `${left}Shall I?`]
-            : [
-                `${" ".repeat(at - 2)}◆ Omega`,
-                ...(isApart ? [""] : []),
-                `${left}It is the cart.`,
-                `${left}Shall I?`,
-              ],
+            ? [`${" ".repeat(edge - 3)}◆     It is the cart.`, `${left}Shall I?`]
+            : [`${" ".repeat(at - 2)}◆ It is the cart.`, `${left}Shall I?`],
         );
-        expect(screen).toHaveLength(2 + omegaRows(columns, isApart));
+        expect(screen).toHaveLength(2 + omegaRows(columns));
       }
     },
   );
@@ -600,7 +593,7 @@ describe("a step in its columns", () => {
 
   it("no colour: the same words, without a fill", async () => {
     const [row] = await screenOf(step(100, theme.plainTuiTheme), 100);
-    expect(words(row)).toMatch(/^ {13}Changed {4}src\/cart\.js {25}\+2 -1$/u);
+    expect(words(row)).toMatch(/^ {8}Changed {4}src\/cart\.js {25}\+2 -1$/u);
     expect(row!.every(({ colour, fill }) => colour === undefined && fill === undefined)).toBe(true);
   });
 
@@ -611,13 +604,13 @@ describe("a step in its columns", () => {
     );
     expect(
       row!
-        .slice(57, 60)
+        .slice(52, 55)
         .map(({ sign }) => sign)
         .join(""),
     ).toMatch(/^… {2}$|^. {2}$/u);
     expect(
       row!
-        .slice(60, 68)
+        .slice(55, 63)
         .map(({ sign }) => sign)
         .join(""),
     ).toBe("69 lines");

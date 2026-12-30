@@ -233,6 +233,17 @@ describe("formatTuiTurnError", () => {
 // is being built used to render safeTuiError's one-size tail ("Check the connection and
 // configuration, then retry"), which names neither the cause nor an action.
 describe("formatTuiStartupException", () => {
+  it("classifies a missing late chunk with a redacted basename and update action", () => {
+    const error = Object.assign(new Error("Cannot find module '/opt/omega/chunks/late-paint.mjs'"), { code: "ERR_MODULE_NOT_FOUND" });
+    const text = formatTuiStartupException(error);
+    expect(text).toContain("required file late-paint.mjs");
+    expect(text).toContain("omega update");
+    expect(text).toContain("reinstall omega");
+    expect(text).not.toContain("/opt/omega/chunks");
+    expect(text).not.toContain("/model");
+    expect(text).toContain("[TUI-STARTUP-002]");
+  });
+
   const cases: readonly (readonly [string, string, string, string])[] = [
     ["a missing credential", "setup required: no api key for openrouter", "no usable credential", "omega auth login"],
     ["a permission denial", "EACCES: permission denied, open '/x/.omega/sessions.db'", "OS refused access", "permissions on this folder"],

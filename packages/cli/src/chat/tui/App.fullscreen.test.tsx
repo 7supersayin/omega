@@ -83,7 +83,7 @@ const CODE_ANSWER = "Here is code:\n\n```js\n"
 
 const ESC = String.fromCharCode(27);
 /** The one line about what came below while one reads further up. */
-const NEWS = /^ *New message$/mu;
+const NEWS = /^ *↓ New messages \u00b7 Jump to bottom \(End\) *$/mu;
 const PAGE_UP = `${ESC}[5~`;
 const PAGE_DOWN = `${ESC}[6~`;
 const END = `${ESC}[4~`;
@@ -197,7 +197,7 @@ const CODE_ROW = /^ *const v(\d+) = \1 \* 2; \/\/ ?(x*)$/;
 function expectIntactFrame(rows: readonly string[], label: string): number[] {
   const frame = rows.join("\n");
   const numbers: number[] = [];
-  for (const row of rows.map((one) => one.replace(/^ *(?:◆ Omega +)?/u, ""))) {
+  for (const row of rows.map((one) => one.replace(/^ *(?:◆ (?:Omega)? *)?/u, "").replace(/ {3,}JavaScript$/u, ""))) {
     if (/const v\d+ =/.test(row)) {
       const match = CODE_ROW.exec(row);
       expect(match, `${label}: code row broken: ${JSON.stringify(row)}\n${frame}`).not.toBeNull();
@@ -240,7 +240,7 @@ describe("--fullscreen settled transcript (F35)", () => {
     const harness = await mountFullscreen(80, 24);
     harness.handlers().onMessage({ id: "u-9", role: "user", text: "hello" });
     harness.handlers().onMessage({ id: "start-safety-1", role: "system", text: "Omega asks before it edits files. Commands can also change files outside this folder." });
-    await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toMatch(/^ *You {2}hello\n\n *◆ Omega\n+ *Commands can also change files outside this folder\./mu));
+    await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toMatch(/^ *You {2}hello\n\n *◆ Commands can also change files outside this folder\./mu));
     expect(screen(harness.terminal).join("\n")).not.toContain("asks before it edits");
   });
 
@@ -289,7 +289,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       const you = rowIndex(frame, /^ *You {2,}show code$/);
       expect(you, frame.join("\n")).toBeGreaterThanOrEqual(0);
       const below = frame.slice(you + 1).map((row) => row.trim()).filter((row) => !/^▀*$/u.test(row)).join(" ");
-      expect(below, frame.join("\n")).toMatch(/^◆ Omega +Here is code:/u);
+      expect(below, frame.join("\n")).toMatch(/^◆ +(?:Omega +)?(?:◆ )?Here is code:/u);
       expect([...seen].sort((a, b) => a - b), "every code line was on screen at some scroll position").toEqual(Array.from({ length: 30 }, (_, i) => i));
 
       // PageDown comes back to the newest line.
@@ -493,7 +493,7 @@ describe("--fullscreen settled transcript (F35)", () => {
     harness.stdin.type(ESC);
     await pause(150);
     harness.stdin.type(ESC);
-    await vi.waitFor(() => expect(screen(harness.terminal).at(-4) ?? "", screen(harness.terminal).join("\n")).toContain("a long one"));
+    await vi.waitFor(() => expect(screen(harness.terminal).at(-3) ?? "", screen(harness.terminal).join("\n")).toContain("a long one"));
     expect(shownParagraphs(harness)).toContain(59);
     expect(harness.submitted).toEqual(["a long one"]);
   }, 30_000);
@@ -710,7 +710,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       await pause(10);
       harness.stdin.type(mouse(0, 9, 6, true));
       await pause(60);
-      expect(first(harness)).toMatch(/^ +You .*and the cart\?/u);
+      expect(first(harness)).toMatch(/^ *You .*and the cart\?/u);
       harness.stdin.type(mouse(0, 5, 1));
       await pause(10);
       harness.stdin.type(mouse(0, 5, 1, true));
@@ -761,6 +761,23 @@ describe("--fullscreen settled transcript (F35)", () => {
       expect(text(harness)).not.toMatch(NEWS);
     });
 
+    it("the way back stands there without any news too, takes no row, and a click on it goes to the end", async () => {
+      const harness = await twoTurns(100, 34, []);
+      const boxAt = (): number => find(screen(harness.terminal));
+      const before = boxAt();
+      expect(text(harness)).not.toContain("↓");
+      harness.stdin.type(`${ESC}[1;2A`);
+      await vi.waitFor(() => expect(text(harness)).toMatch(/^ *↓ Jump to bottom \(End\) *$/mu));
+      expect(boxAt()).toBe(before);
+      const row = screen(harness.terminal).findIndex((line) => line.includes("↓ Jump"));
+      const col = screen(harness.terminal)[row]!.indexOf("Jump") + 1;
+      harness.stdin.type(mouse(0, col, row + 1));
+      await pause(10);
+      harness.stdin.type(mouse(0, col, row + 1, true));
+      await vi.waitFor(() => expect(text(harness)).not.toContain("↓"));
+      expect(boxAt()).toBe(before);
+    });
+
     it("stands there while Omega asks, and neither the click nor the key answers", async () => {
       const decided: string[] = [];
       const harness = await twoTurns(100, 34, [], (id, decision) => { decided.push(`${id} ${decision}`); });
@@ -768,7 +785,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       harness.handlers().onApproval({ id: "p1", command: "npm install", risk: "high", factor: "network" });
       await vi.waitFor(() => expect(text(harness)).toContain("npm install"));
       await pause(900);
-      expect(first(harness)).toMatch(/^ +You .*and the cart\?/u);
+      expect(first(harness)).toMatch(/^ *You .*and the cart\?/u);
       harness.stdin.type(`${ESC}[1;2A`);
       await vi.waitFor(() => expect(text(harness)).toContain("two 0"));
       expect(text(harness)).toContain("❯ No");
@@ -819,11 +836,14 @@ describe("--fullscreen settled transcript (F35)", () => {
       await send(harness, mouse(0, from.col, from.row), mouse(32, from.col + 4, from.row), mouse(32, to.col + 3, to.row));
       expect(reversed(harness).startsWith("session cookie"), reversed(harness)).toBe(true);
       expect(copied).toEqual([]);
+      const before = screen(harness.terminal).at(-1)!;
       await send(harness, mouse(0, to.col + 3, to.row, true));
       expect(copied).toEqual([PROSE.slice(PROSE.indexOf("session"), PROSE.indexOf(" back."))]);
       const rows = screen(harness.terminal);
       expect(rows.at(-1), "below the message box, over no text").toMatch(/\S · Copied(?: |$)/u);
       expect(rows.filter((row) => row.includes("Copied"))).toHaveLength(1);
+      const [first, last] = [/^ *\S+/u.exec(before)![0], before.trimEnd().split(/ {2,}| \u00B7 /u).at(-1)!];
+      expect([rows.at(-1)!.startsWith(first), rows.at(-1)!.trimEnd().endsWith(last)], `${before}\n${rows.at(-1)}`).toEqual([true, true]);
       // The next key takes the mark away and is an ordinary key.
       await send(harness, "x");
       expect(reversed(harness)).not.toContain("session");
@@ -832,7 +852,11 @@ describe("--fullscreen settled transcript (F35)", () => {
 
     it("the first mark says once how the terminal itself marks", async () => {
       const copied: string[] = [];
-      const harness = await answered(copied);
+      // The hint is longer than the free room between the two ends of the row in a window of 80 columns: there the short word comes.
+      const harness = await mountFullscreen(140, 30, copied);
+      harness.handlers().onMessage({ id: "a1", role: "assistant", text: ANSWER });
+      await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toContain("for more."));
+      await pause(60);
       const { col, row } = find(harness, "session");
       const mark = async (): Promise<string> => {
         await send(harness, mouse(0, col, row), mouse(32, col + 4, row), mouse(0, col + 4, row, true));
@@ -1138,7 +1162,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       const lines = Array.from({ length: 200 }, (_, i) => `- point ${i}`).join("\n");
       const harness = await answered([], lines, 30, "point 199");
       const report = mouse(64, 60, 20);
-      const box = (): string => screen(harness.terminal).slice(-6).join("\n");
+      const box = (): string => screen(harness.terminal).slice(-4).join("\n"); // the box and the row below it
       const before = box();
       for (const wait of [1, 15, 60]) for (let cut = 1; cut < report.length; cut += 1) {
         for (const piece of [report.slice(0, cut), report.slice(cut)]) { harness.stdin.type(piece); await pause(wait); }
@@ -1205,7 +1229,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       // From its title on, with the row it stands in: nothing may push it either.
       const card = (): string => {
         const { row } = find(harness, "Omega wants");
-        return [`row ${row}`, ...screen(harness.terminal).slice(row - 1).map((line) => line.replace(/waiting \d+s/u, "").replace(/ · Copied.*?(?= {2}|$)/u, (word) => " ".repeat(word.length)).replace(/\s+║$/u, "║").trimEnd())].join("\n");
+        return [`row ${row}`, ...screen(harness.terminal).slice(row - 1, -1).map((line) => line.replace(/waiting \d+s/u, "").replace(/\s+║$/u, "║").trimEnd())].join("\n");
       };
       const before = card();
       await send(harness, mouse(64, 10, 5), mouse(64, 10, 5), mouse(64, 10, 38), mouse(65, 10, 38));
@@ -1249,10 +1273,10 @@ describe("--fullscreen settled transcript (F35)", () => {
       const harness = await longChat();
       harness.stdin.type("half a sentence");
       await vi.waitFor(() => expect(text(harness)).toContain("half a sentence"));
-      const below = screen(harness.terminal).slice(-2); // what Omega may do, and where one works
+      const below = screen(harness.terminal).slice(-1); // what Omega may do, and where one works
       harness.stdin.type(CTRL_F);
       await vi.waitFor(() => expect(text(harness)).toContain("Find in this chat:"));
-      expect(screen(harness.terminal).slice(-2)).toEqual(below);
+      expect(screen(harness.terminal).slice(-1)).toEqual(below);
       harness.stdin.type("SESSION COOKIE");
       await vi.waitFor(() => expect(inverse(harness)).toBe("session cookie"));
       harness.stdin.type(String.fromCharCode(21)); // Ctrl+U

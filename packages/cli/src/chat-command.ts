@@ -233,7 +233,7 @@ import {
   checkpointFailedTurn,
   checkpointInterruptedTurn
 } from "./chat/turn-checkpoint.js"; import { tagOfSentAgain } from "./chat/transcript-turns.js";
-import { formatChatConfigDiagnostics, loadChatConfig, loadChatConfigWithDiagnostics, warningsForChatOutput } from "./chat/config.js";
+import { formatChatConfigDiagnostics, loadChatConfig, loadChatConfigWithDiagnostics, swarmWorktreeNow, warningsForChatOutput } from "./chat/config.js";
 import { withConfiguredChatStateDirectory } from "./chat/state-directory.js";
 import {
   createChatSlashComposition,
@@ -298,10 +298,10 @@ import {
   chatHelpRequested,
   chatWorkspaceRoot
 } from "./chat/startup-runtime.js";
-import {
-  buildChatSetupRequiredGuidance,
-  formatChatSetupRequiredGuidance
-} from "./chat/setup-surface.js";
+// What a chat says while the setup of its project is not finished comes from chat/setup-surface.ts. It is
+// loaded where it is said, below: most chats never say it, and each of them would read a tenth of a
+// megabyte for it before the message box takes a key (packages/cli/scripts/bundle-start-graph.mjs holds
+// that file out of every start).
 import { chatOwnShell, chatSandboxNetworkHost, chatSessionSandboxStartLine, noCommandRunsNoticeOnce, unknownShellConfinementNotice } from "./chat/sandbox-policy.js";
 import { chatProviderBackendId } from "./chat/provider-catalog.js";
 import { buildLineModeAutoModelCandidates, formatAutoModelTurnReceipt, noModelLeftLine, selectAutoModelForTurn } from "./chat/auto-model-selector.js";
@@ -1038,7 +1038,7 @@ async function runChatCommand(
   }
   // Without a limit it only counts, so that `/budget` can say what was used and set one.
   const hardBudget = createChatHardBudgetController({
-    budgetUsd: hardBudgetFlag.budgetUsd,
+    budgetUsd: hardBudgetFlag.budgetUsd, isAgent: () => isInsideSociety() || currentHelper() !== undefined,
     getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() }), spentUsd: carriedSettings().spentUsd, uncountedCalls: carriedSettings().uncountedCalls, person, goOn: (limitUsd) => person ? raiseWithBudget(limitUsd) : hasNoRecord(sessionRecord.id) ? undefined : goOnWithNewLimit(limitUsd, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId)
   });
   const launchSandboxPolicyOptions: ChatSandboxPolicyOptions = {
@@ -1073,7 +1073,7 @@ async function runChatCommand(
   let countUnownedCall: ((call: ModelCallRecord) => void) | undefined; const refusedTeamChanges = createRefusedTeamChanges(true, (mode) => levelInFolder(mode, { workspaceRoot, env: io.env ?? process.env })); let accessQuestion: LineAccessQuestion | undefined; // after a sign-in, key or plan ended (chat/line-access-ended.ts)
   const modelCalls = createModelCallMeter({
     getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() }), prepare: (pricing) => hardBudget.prepare(pricing),
-    beforeCall: (pricing) => hardBudget.beforeCall(pricing),
+    hold: (pricing, leaf, request) => hardBudget.hold(pricing, leaf, request), beforeCall: (pricing) => hardBudget.beforeCall(pricing),
     onCall: (call, pricing) => hardBudget.recordCall(call, pricing),
     onUnowned: (call) => countUnownedCall?.(call), onLeaf: (leaf) => { fitOutputLimit(leaf, args, io.env ?? process.env, io.oneShot === true ? undefined : (line) => { const goOn = pauseChatActivity(io); process.stderr.write(`omega chat: ${line}\n`); goOn(); }); sendOnceAfterText(leaf); withChatProviderPace(leaf, isInsideSociety, resolveExplicitMaxRetries(cfgArgs, io.env ?? process.env) !== 0, io.env ?? process.env, { onRetry: sayLongPause() }); },
   });
@@ -1152,7 +1152,7 @@ async function runChatCommand(
   // A live orchestration-script run shows its progress chip on the turn's activity line and prints a settle line.
   const orchestrationChipLine = createOrchestrationChipLineBridge(autonomyTools.orchestrationRuns);
   const plainStart = !json && speaksToPerson(io, operatorState.verboseMode); // a person gets one safety line below (startSafetyLine)
-  if (!plainStart) process.stderr.write(chatReducedTrustNotice({ workspaceRoot, env: io.env ?? process.env, fullAccess: operatorState.permissionMode === "full-access", nobodyCanAnswer: chatNobodyCanAnswer(io, isTty), answerOnly: io.answerOnly === true })); // ruling 92: one line, in a reduced directory
+  const isTrusted = (): boolean => directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env }), /* a person hears in one line what an untrusted folder brings (heldFromFolderLine); full access from the shell keeps every line */ oneHeldLine = plainStart || (io.answerOnly === true && operatorState.permissionMode !== "full-access" && chatNobodyCanAnswer(io, isTty) !== undefined); let isMemoryHeld = false; const sayOfMemory = (line: string): void => { if (oneHeldLine && !isTrusted() && isMemoryHeldNotice(line)) isMemoryHeld = true; else process.stderr.write(`${line}\n`); }; if (!oneHeldLine) process.stderr.write(chatReducedTrustNotice({ workspaceRoot, env: io.env ?? process.env, fullAccess: operatorState.permissionMode === "full-access", nobodyCanAnswer: chatNobodyCanAnswer(io, isTty), answerOnly: io.answerOnly === true })); // ruling 92: one line, in a reduced directory
   const furtherRules = chatNobodyCanAnswer(io, isTty) === undefined && !json ? rulesThatHoldFurther(promptIo.getPermissionProfile?.(), workspaceRoot, io.env ?? process.env) : undefined; if (furtherRules !== undefined) process.stderr.write(`omega chat: ${furtherRules}\n`); // once after the update
   process.stderr.write(leftOutNotice({ workspaceRoot, env: io.env ?? process.env })); const keptFiles = keptForPerson(workspaceRoot); if (keptFiles !== undefined) process.stderr.write(`omega chat: ${keptFiles}\n`); startupActivity.setLabel("loading chat tools", "MCP, browser, and local tool inventory");
   startupActivity.start();
@@ -1388,11 +1388,11 @@ async function runChatCommand(
   // rationale). Non-TUI chat is the same product surface and must not have a weaker memory.
   const resolvedChatMemoryPath = resolveMemoryStorePath(args, workspaceRoot, chatEnv); const namedMemory = hasFlag(args, "--memory-store"), readNamedMemory = oneShot && namedMemory; // a one-shot run asks no trust question: the file its flag names is read, as `omega run` reads it
   if (io.memory === undefined) {
-    const { ensureMemoryStoreMigrated, upgradeFolderMemoryBeside } = await import("./user-data-migration.js"); await upgradeFolderMemoryBeside(resolvedChatMemoryPath, io.env ?? process.env, (line) => void process.stderr.write(`${line}\n`));
+    const { ensureMemoryStoreMigrated, upgradeFolderMemoryBeside } = await import("./user-data-migration.js"); await upgradeFolderMemoryBeside(resolvedChatMemoryPath, io.env ?? process.env, sayOfMemory);
     await ensureMemoryStoreMigrated(resolvedChatMemoryPath, {
       env: io.env ?? process.env, named: namedMemory, ...(readNamedMemory ? { heldUse: () => "read-only" as const } : {}),
       notice: (line) => {
-        process.stderr.write(`${line}\n`);
+        sayOfMemory(line);
       }
     });
   }
@@ -1609,7 +1609,7 @@ async function runChatCommand(
     ...realtimeTools,
     ...safetyTools,
     ...componentTools,
-  ], io.env ?? process.env)); const learnedSkills = await loadLiveLearnedSkillSet({ workspaceRoot, pluginRoots: pluginDirectories, env: io.env ?? process.env, off: hasFlag(args, "--no-learned-skills"), ...(json ? {} : { note: (text: string) => writeBesideAnswer(io, text) }) }); tools.push(...learnedSkills.registeredTools); toolRuntime.addSearchableTools(learnedSkills.registeredTools); process.stderr.write(withheldSkillsNotice(learnedSkills)); const workspaceTransactions = oneShot ? createSafeWorkspaceTransactions(workspaceRoot) : undefined; if (workspaceTransactions !== undefined) { const snapshotTool = createWorkspaceSnapshotTool(workspaceTransactions); tools.push(snapshotTool); toolRuntime.addSearchableTools([snapshotTool]); } // SW-TOOLS-11 + CLTH transactional workspace checkpoints
+  ], io.env ?? process.env)); let skillNotes: string[] | undefined = []; const learnedSkills = await loadLiveLearnedSkillSet({ workspaceRoot, pluginRoots: pluginDirectories, env: io.env ?? process.env, off: hasFlag(args, "--no-learned-skills"), ...(json ? {} : { note: (text: string) => { if (skillNotes === undefined) writeBesideAnswer(io, text); else skillNotes.push(text); } }) }); const isOneSkillLine = oneHeldLine && !isTrusted() && !hasFlag(args, "--no-learned-skills") && learnedSkills.skipped.length === 0; if (!isOneSkillLine) for (const text of skillNotes) writeBesideAnswer(io, text); skillNotes = undefined; /* a broken skill is still named, and a later load speaks for itself */ tools.push(...learnedSkills.registeredTools); toolRuntime.addSearchableTools(learnedSkills.registeredTools); if (!oneHeldLine) process.stderr.write(withheldSkillsNotice(learnedSkills)); const workspaceTransactions = oneShot ? createSafeWorkspaceTransactions(workspaceRoot) : undefined; if (workspaceTransactions !== undefined) { const snapshotTool = createWorkspaceSnapshotTool(workspaceTransactions); tools.push(snapshotTool); toolRuntime.addSearchableTools([snapshotTool]); } // SW-TOOLS-11 + CLTH transactional workspace checkpoints
 
   // Phase 3C protection: an interactive confirmation gate for destructive/irreversible commands,
   // wired through the runtime's DESIGNED tool-approval seam (`approveTool` on `createOmega`). The
@@ -1715,7 +1715,7 @@ async function runChatCommand(
   // TUI-B08 (X15) — one launch line when trust keeps the instruction files out (it used to be silent). Line mode
   // has no /trust, so it names the flag that re-decides; on stderr, so a --json stream stays one record per line.
   const withheldLine = directoryTrustWithheldLine(directoryTrustWithheldFiles(projectInstructionStatus), "omega chat --trust-directory trusted (at a terminal)");
-  if (withheldLine !== undefined && !plainStart) process.stderr.write(`omega chat: ${withheldLine}\n`);
+  if (withheldLine !== undefined && !oneHeldLine) process.stderr.write(`omega chat: ${withheldLine}\n`); const heldLine = !oneHeldLine || isTrusted() ? undefined : heldFromFolderLine({ instructionFiles: directoryTrustWithheldFiles(projectInstructionStatus), memory: isMemoryHeld, skills: learnedSkills.withheldFiles?.length ?? 0, storedSkills: isOneSkillLine && learnedSkills.stored && (learnedSkills.withheld ?? learnedSkills.projectWithheld) !== undefined }, plainStart ? "/trust" : "omega", !plainStart); if (heldLine !== undefined && !plainStart) process.stderr.write(`${heldLine}\n`);
   let lineRunInput: RunInput | undefined; let onPageLook: OnPageLook | undefined; const unseenPages = new Set<string>();
   const refusedAnswers = person && !oneShot ? createRefusedAnswers((refused) => renderRefusedAnswer(io, refused, chatRichEnabled(rich, operatorState), refusedAnswers?.isPrinted(refused.answer))) : undefined;
   const {
@@ -1995,7 +1995,7 @@ async function runChatCommand(
       tools,
       sessionId,
       workspaceId: projectId,
-      ...(userId !== undefined ? { userId } : {}), ...(resolveSocietyMemberCopiesFromArgs(cfgArgs) ? { memberCopies: chatSocietyMemberCopyTools({ workspaceRoot, tools }) } : {}), writing: teamWriting({ workspaceRoot, tools, places: swarm.places, level: runtimePermissionMode, history: { undoStack: editUndoStack, redoStack: editRedoStack, reply: () => editReply }, ...(isTty && io.nobodyAnswers !== true ? { confirm: refusedTeamChanges.watch((request) => requestChatConfirmation(promptIo, isTty, request)) } : {}), say: (line) => { process.stderr.write(`\n${line}\n`); } }),
+      ...(userId !== undefined ? { userId } : {}), ...(resolveSocietyMemberCopiesFromArgs(cfgArgs) ? { memberCopies: chatSocietyMemberCopyTools({ workspaceRoot, tools }) } : {}), writing: teamWriting({ workspaceRoot, tools, places: swarm.places, worktrees: () => swarmWorktreeNow(workspaceRoot, io.env ?? process.env), level: runtimePermissionMode, history: { undoStack: editUndoStack, redoStack: editRedoStack, reply: () => editReply }, ...(isTty && io.nobodyAnswers !== true ? { confirm: refusedTeamChanges.watch((request) => requestChatConfirmation(promptIo, isTty, request)) } : {}), say: (line) => { process.stderr.write(`\n${line}\n`); } }),
     });
   };
   const goOnWith = (nextProvider: ModelProvider, nextModel: string | undefined): void => {
@@ -2059,11 +2059,11 @@ async function runChatCommand(
     const networkNoneNotice = await chatSessionSandboxStartLine(workspaceRoot, (project) => chatSandboxNetworkHost(project, io.sandboxNetworkHost), chatOwnShell(workspaceRoot, toolRuntime, io), chatOrchestrationScriptsRequested(args, io.env ?? process.env));
     if (networkNoneNotice !== undefined && (!plainStart || networkNoneNotice.includes("this project's"))) writeOut(io, `  ${networkNoneNotice}\n`); sandboxLine = networkNoneNotice;
   }
-  if (plainStart) writeOut(io, `  ${startSafetyLine({ mode: levelInFolder(operatorState.permissionMode, { workspaceRoot, env: io.env ?? process.env }), trusted: directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env }), sandboxLine, place: startWithoutQuestion(workspaceRoot, io.env ?? process.env), withheldFiles: directoryTrustWithheldFiles(projectInstructionStatus), trustFix: "/trust" })}\n`); const gitLeftAlone = saysGitLeftAlone(workspaceRoot);
+  if (plainStart) writeOut(io, `  ${startSafetyLine({ mode: levelInFolder(operatorState.permissionMode, { workspaceRoot, env: io.env ?? process.env }), trusted: directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env }), sandboxLine, place: startWithoutQuestion(workspaceRoot, io.env ?? process.env), withheldFiles: directoryTrustWithheldFiles(projectInstructionStatus), held: heldLine, trustFix: "/trust" })}\n`); const gitLeftAlone = saysGitLeftAlone(workspaceRoot);
   if (!json && isTty && restoredTurns === 0 && !setupCompleted && io.oneShot !== true && (!plainStart || keylessFallback)) {
     // Setup-mode guidance is only needed before setup is complete; the Sandbox: line above remains useful afterward.
     const setupBackend = chatProviderBackendId(valueAfter(cfgArgs, "--backend"));
-    writeOut(io, formatChatSetupRequiredGuidance(buildChatSetupRequiredGuidance({
+    const { buildChatSetupRequiredGuidance, formatChatSetupRequiredGuidance } = await import("./chat/setup-surface.js"); writeOut(io, formatChatSetupRequiredGuidance(buildChatSetupRequiredGuidance({
       workspaceRoot,
       projectId,
       config,
@@ -4326,7 +4326,7 @@ import { requestLedgerFromCalls, type ChatLedgerCall } from "./chat/request-ledg
 import { ModelCallAccount, type ModelCallRecord } from "./chat/model-call-account.js";
 import { priceModelCalls } from "./chat/model-call-cost.js";
 import { createModelCallMeter } from "./chat/model-call-meter.js";
-import { SwarmOfChat } from "./chat/swarm-of-chat.js";
+import { SwarmOfChat } from "./chat/swarm-of-chat.js"; import { currentHelper } from "./society/member-watch.js";
 import { LaneReports, tellPlan } from "./chat/tui/team-lanes.js";
 import { ownField } from "./own-fields.js";
 import { normalizeChatEffortMode } from "./chat/operator-effort.js";
@@ -4557,3 +4557,4 @@ import { hasNoRecord, notSavedExitLine, notSavedLine, takeChatSaveNews } from ".
 import { noAnswerFrom, ownServerName } from "./chat/own-server.js"; import { plainTroubleText } from "./chat/turn-output.js";
 import { ownEndpointInUse } from "./chat/own-endpoint-failure.js"; import { failedTurnProgressRecord, type FailedTurnProgress } from "./chat/failed-turn-progress.js";
 import { waitsForReply } from "./chat/child-status.js";
+import { heldFromFolderLine, isMemoryHeldNotice } from "./chat/project-instructions.js"; // last, so no line above moves
