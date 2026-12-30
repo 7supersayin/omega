@@ -7213,6 +7213,8 @@ interface OmegaRuntimeOptions extends RuntimeMiddlewareOptions, ContextRepairPol
     readonly proceduralInstructionApprovals?: Pick<MemoryPromotionQueue, "get" | "receipts">;
     readonly providers?: ProviderRegistry;
     readonly redactToolResultSecrets?: boolean;
+    // (undocumented)
+    readonly reliabilityGuard?: boolean | ReliabilityGuardOptions;
     readonly responsesChaining?: boolean;
     readonly rotDetector?: RotDetector;
     readonly routePolicyStore?: ModelRoutePolicyStore;
@@ -7328,6 +7330,8 @@ interface OmegaRuntimeRunOptions {
     readonly priorToolOffers?: readonly string[];
     readonly promptCacheKey?: string;
     readonly receiptCarry?: SocietyReceiptCarry;
+    // (undocumented)
+    readonly reliabilityGuard?: boolean | ReliabilityGuardOptions;
     readonly requestBodyLimitBytes?: number | false;
     readonly shellJobs?: RunShellJobs;
     readonly signal?: AbortSignal;
@@ -8747,6 +8751,13 @@ interface RelevanceJudgment {
 
 // @public (undocumented)
 type RelevanceRecommendation = "admit-full" | "summarize" | "pointer" | "reject";
+
+// @public
+interface ReliabilityGuardOptions {
+    readonly maxFinishReminders?: number;
+    readonly remindUnchecked?: boolean;
+    readonly repeatedFailureThreshold?: number;
+}
 
 // @public
 interface RememberReceipt {

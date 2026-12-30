@@ -217,6 +217,8 @@ function readEditBatch(input: JsonObject): FileEditRequest[] {
 export function createBaselineBashTools(options: BaselineBashToolOptions = {}): ToolDefinition[] {
   options = ownOptions(options, "createBaselineBashTools options"); const maxOut = options.maxOutputChars ?? DEFAULT_OUTPUT_CHARS; // P-POLL: own options only, failing closed
   const timeoutMs = resolvedDefaultTimeoutMs(options.defaultTimeoutMs);
+  // Keep edit miss counters scoped to this toolkit instance; separate runs must not inherit retries.
+  const editMisses = new EditMisses();
   const findFilesTimeoutMs = options.findFilesTimeoutMs ?? timeoutMs;
   const baseCwd = options.cwd ?? ".";
   const configuredShell = options.shell; const shellName = describedShellName(configuredShell?.executable ?? process.env.OMEGA_SHELL);
@@ -654,7 +656,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
             return { ok: false, error: `could not read ${path}: ${err instanceof Error ? err.message : String(err)}` };
           }
           const outcome = applyFileEdits(content, edits);
-          if (!outcome.ok) return { ok: false, path, error: `${outcome.error} (${path})`, ...(outcome.missingEdits === undefined ? {} : await editMissFields(context, path, content, outcome.missingEdits, spill.readToolName)) };
+          if (!outcome.ok) return { ok: false, path, error: `${outcome.error} (${path})`, ...(outcome.missingEdits === undefined ? {} : await editMissFields(editMisses, context, path, content, outcome.missingEdits, spill.readToolName)) };
           if (options.editFormatter !== undefined) {
             context.signal?.throwIfAborted();
           }
@@ -930,10 +932,8 @@ function resolvedDefaultTimeoutMs(explicit: number | undefined): number {
 }
 
 import { EditMisses, reportEditMiss } from "./runtime-velocity/edit-ergonomics.js";
-const editMisses = new EditMisses();
-
 /** Which edits of a refused batch missed, and after two misses in a row on the unchanged file, what to do instead. */
-async function editMissFields(context: ToolExecutionContext, path: string, content: string, missingEdits: readonly number[], read: string): Promise<JsonObject> {
+async function editMissFields(editMisses: EditMisses, context: ToolExecutionContext, path: string, content: string, missingEdits: readonly number[], read: string): Promise<JsonObject> {
   const key = `${context.runId}\0${await fileMutationKey(context.sandbox, path)}`;
   const misses = editMisses.miss(key, createHash("sha256").update(content, "utf8").digest("hex"));
   return { ...reportEditMiss(misses, missingEdits, { read, write: "file_write" }) } as unknown as JsonObject;

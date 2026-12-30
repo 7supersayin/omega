@@ -15342,6 +15342,30 @@ export function callLimitStoreFromByteStore(store: ByteStore, options?: {
     readonly namespace?: string;
 }): CallLimitStore;
 
+// @public (undocumented)
+export interface CandidatePatchEnvelope {
+    // (undocumented)
+    readonly candidate: string;
+    // (undocumented)
+    readonly candidateSha256: string;
+    // (undocumented)
+    readonly changedBytes: number;
+    // (undocumented)
+    readonly maxChangedBytes: number;
+    // (undocumented)
+    readonly parent: string;
+    // (undocumented)
+    readonly parentSha256: string;
+    // (undocumented)
+    readonly protocol: typeof OMEGA_CERTIFIED_SELF_IMPROVEMENT_PROTOCOL;
+    // (undocumented)
+    readonly provenance: {
+        readonly parentSha256: string;
+        readonly candidateSha256: string;
+        readonly envelopeSha256: string;
+    };
+}
+
 // @public
 export interface CandidateVersion {
     readonly baseVersion: string;
@@ -16789,6 +16813,113 @@ type CellValue = string | number | boolean | null;
 // @public
 export type CertificateKind = "execute" | "anchor" | "formal" | "none";
 
+// @public (undocumented)
+export interface CertifiedHoldoutGate {
+    // (undocumented)
+    readonly alpha: number;
+    // (undocumented)
+    readonly at?: string;
+    // (undocumented)
+    readonly candidateLabel?: string;
+    // (undocumented)
+    readonly candidateSha256?: string;
+    // (undocumented)
+    readonly comparedTasks: number;
+    // (undocumented)
+    readonly decision: "promote" | "reject";
+    // (undocumented)
+    readonly discordantPairs: number;
+    // (undocumented)
+    readonly eValue: number;
+    // (undocumented)
+    readonly fingerprint: string;
+    // (undocumented)
+    readonly improvements: readonly string[];
+    // (undocumented)
+    readonly invalidated: readonly string[];
+    // (undocumented)
+    readonly maxRegressions: number;
+    // (undocumented)
+    readonly minDiscordantPairs: number;
+    // (undocumented)
+    readonly mixtureStakes: readonly number[];
+    // (undocumented)
+    readonly parentSha256?: string;
+    // (undocumented)
+    readonly protocol: typeof OMEGA_CERTIFIED_SELF_IMPROVEMENT_PROTOCOL;
+    // (undocumented)
+    readonly reasons: readonly string[];
+    // (undocumented)
+    readonly regressions: readonly string[];
+    // (undocumented)
+    readonly threshold: number;
+    // (undocumented)
+    readonly unchanged: readonly string[];
+    // (undocumented)
+    readonly unmatched: readonly string[];
+}
+
+// @public (undocumented)
+export interface CertifiedHoldoutGateInput {
+    // (undocumented)
+    readonly alpha?: number;
+    // (undocumented)
+    readonly at?: string;
+    // (undocumented)
+    readonly baseline: Readonly<Record<string, CertifiedHoldoutResult>>;
+    // (undocumented)
+    readonly candidate: Readonly<Record<string, CertifiedHoldoutResult>>;
+    // (undocumented)
+    readonly candidateLabel?: string;
+    // (undocumented)
+    readonly candidateSha256?: string;
+    // (undocumented)
+    readonly evidenceBound?: boolean;
+    // (undocumented)
+    readonly maxRegressions?: number;
+    // (undocumented)
+    readonly minDiscordantPairs?: number;
+    // (undocumented)
+    readonly mixtureStakes?: readonly number[];
+    // (undocumented)
+    readonly parentSha256?: string;
+}
+
+// @public (undocumented)
+export interface CertifiedHoldoutResult {
+    // (undocumented)
+    readonly passed: boolean;
+    // (undocumented)
+    readonly score?: number;
+    readonly valid?: boolean;
+}
+
+// @public (undocumented)
+export interface CertifiedSelfImprovementInput {
+    // (undocumented)
+    readonly candidate: string;
+    // (undocumented)
+    readonly holdout: CertifiedHoldoutGateInput;
+    // (undocumented)
+    readonly maxChangedBytes: number;
+    // (undocumented)
+    readonly parent: string;
+}
+
+// @public (undocumented)
+export interface CertifiedSelfImprovementOutcome {
+    // (undocumented)
+    readonly applied: string;
+    // (undocumented)
+    readonly envelope: CandidatePatchEnvelope;
+    // (undocumented)
+    readonly gate: CertifiedHoldoutGate;
+    // (undocumented)
+    readonly protocol: OMEGA_CERTIFIED_SELF_IMPROVEMENT_PROTOCOL;
+    // (undocumented)
+    readonly rolledBack: boolean;
+}
+
 // @public
 export interface CertifyResult {
     readonly authoredCheck?: string;
@@ -16800,6 +16931,9 @@ export interface CertifyResult {
     // (undocumented)
     readonly verdict: CertVerdict;
 }
+
+// @public (undocumented)
+export function certifySelfImprovementCandidate(input: CertifiedSelfImprovementInput): CertifiedSelfImprovementOutcome;
 
 // @public (undocumented)
 export type CertVerdict = "pass" | "fail" | "insufficient";
@@ -22631,6 +22765,9 @@ export function createCalendlyTools(options: CalendlyToolsOptions): ToolDefiniti
 
 // @public (undocumented)
 export function createCallbackOmegaSecretProvider(options: OmegaCallbackSecretProviderOptions): OmegaSecretProvider;
+
+// @public (undocumented)
+export function createCandidatePatchEnvelope(parent: string, candidate: string, maxChangedBytes: number): CandidatePatchEnvelope;
 
 // @public
 export function createCanonicalAgentController(options: CanonicalAgentControllerOptions): CanonicalAgentController;
@@ -28602,6 +28739,12 @@ export const DEFAULT_AGENT_PROCESS_MAX_RETRIES = 3;
 // @public
 export const DEFAULT_CACHE_WRITE_TTL: CacheWriteTtl;
 
+// @public (undocumented)
+export const DEFAULT_CERTIFIED_ALPHA = 0.005;
+
+// @public (undocumented)
+export const DEFAULT_CERTIFIED_MIXTURE_STAKES: readonly [0.2, 0.25];
+
 // @public
 export const DEFAULT_CONFORMANCE_OUTPUT_CAP_BYTES = 1000;
 
@@ -33860,6 +34003,9 @@ export function evaluateAnswerRelevancy(options: AnswerRelevancyOptions): Promis
 
 // @public
 export function evaluateC3bCustodyFirewall(change: DataOnlyFileChange): C3bFirewallDecision;
+
+// @public (undocumented)
+export function evaluateCertifiedHoldoutGate(input: CertifiedHoldoutGateInput): CertifiedHoldoutGate;
 
 // @public
 export function evaluateClthFusionTrigger(config: ClthFusionConfig | undefined, phase1: ClthFusionPhase1Outcome): ClthFusionTriggerDecision;
@@ -47381,6 +47527,24 @@ export function localOnlyProviderBlockReason(provider: ModelProvider, env?: Read
 
 export { localOnlyRedirectError }
 
+// @public (undocumented)
+export interface LocalReplayReport {
+    // (undocumented)
+    readonly baseline: Readonly<Record<string, CertifiedHoldoutResult>>;
+    // (undocumented)
+    readonly candidate: Readonly<Record<string, CertifiedHoldoutResult>>;
+    // (undocumented)
+    readonly gate: CertifiedHoldoutGate;
+}
+
+// @public (undocumented)
+export interface LocalReplayTask<T> {
+    // (undocumented)
+    readonly evaluate: (value: T) => boolean;
+    // (undocumented)
+    readonly id: string;
+}
+
 // @public
 export class LocalSandbox implements Sandbox {
     constructor(rootOrPolicy?: string | LocalSandboxPolicy);
@@ -57181,6 +57345,9 @@ export const OMEGA_CAPABILITY_RUNTIME_MESH_PLAN_PROTOCOL: "omega-capability-runt
 
 // @public
 export const OMEGA_CAUSAL_ATTRIBUTION_PROTOCOL: "omega-causal-attribution/v0";
+
+// @public (undocumented)
+export const OMEGA_CERTIFIED_SELF_IMPROVEMENT_PROTOCOL: "omega-certified-self-improvement/v1";
 
 // @public
 export const OMEGA_CITATION_BINDING_PROTOCOL: "omega-citation-binding/v1";
@@ -68193,6 +68360,8 @@ export interface OmegaRuntimeOptions extends RuntimeMiddlewareOptions, ContextRe
     readonly proceduralInstructionApprovals?: Pick<MemoryPromotionQueue, "get" | "receipts">;
     readonly providers?: ProviderRegistry;
     readonly redactToolResultSecrets?: boolean;
+    // (undocumented)
+    readonly reliabilityGuard?: boolean | ReliabilityGuardOptions;
     readonly responsesChaining?: boolean;
     readonly rotDetector?: RotDetector;
     readonly routePolicyStore?: ModelRoutePolicyStore;
@@ -68308,6 +68477,8 @@ export interface OmegaRuntimeRunOptions {
     readonly priorToolOffers?: readonly string[];
     readonly promptCacheKey?: string;
     readonly receiptCarry?: SocietyReceiptCarry;
+    // (undocumented)
+    readonly reliabilityGuard?: boolean | ReliabilityGuardOptions;
     readonly requestBodyLimitBytes?: number | false;
     readonly shellJobs?: RunShellJobs;
     readonly signal?: AbortSignal;
@@ -82808,7 +82979,40 @@ export interface RelevanceSignals {
 export function reliabilityFailsFast(disposition: OmegaReliabilityDisposition): boolean;
 
 // @public
+export type ReliabilityFinalState = "no_changes" | "checked" | "check_failing" | "unchecked" | "changed";
+
+// @public
+export interface ReliabilityGuardOptions {
+    readonly maxFinishReminders?: number;
+    readonly remindUnchecked?: boolean;
+    readonly repeatedFailureThreshold?: number;
+}
+
+// @public
 export function reliabilityPolicyCanHalt(policy?: OmegaReliabilityPolicy): boolean;
+
+// @public
+export interface ReliabilitySummary {
+    // (undocumented)
+    readonly checksFailed: number;
+    // (undocumented)
+    readonly checksPassed: number;
+    readonly editOscillations: number;
+    // (undocumented)
+    readonly failedToolCalls: number;
+    // (undocumented)
+    readonly fileChanges: number;
+    // (undocumented)
+    readonly finalState: ReliabilityFinalState;
+    // (undocumented)
+    readonly finishReminders: number;
+    // (undocumented)
+    readonly protocol: "omega-reliability-summary/v1";
+    readonly repeatedFailures: number;
+    readonly steers: number;
+    // (undocumented)
+    readonly toolCalls: number;
+}
 
 // @public (undocumented)
 export interface Remedy {
@@ -84955,6 +85159,9 @@ export function rollbackAgentReleaseA2ATrustRepairQualityPolicyApplication(appli
 export function rollbackAgentSpecModification(applied: AppliedAgentSpecModification): AgentSpec;
 
 // @public (undocumented)
+export function rollbackCandidatePatch(current: string, envelope: CandidatePatchEnvelope): string;
+
+// @public (undocumented)
 export function rollbackCapabilityPackAppliedFiles(record: CapabilityPackInstallRecord, options?: CapabilityPackApplyOptions): Promise<CapabilityPackApplyResult>;
 
 // @public
@@ -86178,6 +86385,9 @@ export interface RunInput {
 export interface RunInput {
     readonly recallText?: string;
 }
+
+// @public (undocumented)
+export function runLocalReplayHarness<T>(tasks: readonly LocalReplayTask<T>[], baseline: T, candidate: T, gate?: Omit<CertifiedHoldoutGateInput, "baseline" | "candidate">): LocalReplayReport;
 
 // @public (undocumented)
 export function runLocalRsi<G>(seed: readonly Lineage<G>[], options: RunLocalRsiOptions<G>): Promise<RunLocalRsiResult<G>>;
@@ -106146,6 +106356,9 @@ export interface VerifyBeforeFinishPolicy {
     readonly maxContinuations: number;
     readonly mode?: "shell_and_files" | "any_mutation";
 }
+
+// @public (undocumented)
+export function verifyCandidatePatchEnvelope(envelope: unknown): envelope is CandidatePatchEnvelope;
 
 // @public (undocumented)
 export function verifyCapabilityPackAppliedFiles(record: CapabilityPackInstallRecord, options?: CapabilityPackApplyOptions): Promise<CapabilityPackVerificationResult>;

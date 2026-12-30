@@ -1,7 +1,9 @@
+import { pathSegment } from "./path-segment.js";
 /** Small, transport-neutral resilience layer for archive reads.
  * URL safety and egress approval remain the caller's responsibility.
  */
-export type ArchiveFailureCode = "archive_temporarily_unavailable" | "no_archived_snapshot" | "archive_redirect";
+export type ArchiveFailureCode =
+  "archive_temporarily_unavailable" | "no_archived_snapshot" | "archive_redirect";
 
 export class ArchiveReadError extends Error {
   readonly code: ArchiveFailureCode;
@@ -25,7 +27,10 @@ type ArchiveFetch = (
   init?: { readonly signal?: AbortSignal; readonly headers?: Record<string, string> },
 ) => Promise<ArchiveResponse>;
 
-type ArchiveRequestInit = { readonly signal?: AbortSignal; readonly headers?: Record<string, string> };
+type ArchiveRequestInit = {
+  readonly signal?: AbortSignal;
+  readonly headers?: Record<string, string>;
+};
 
 export interface ArchiveResilienceOptions {
   readonly fetch: ArchiveFetch;
@@ -68,14 +73,18 @@ interface InFlight {
   settled: boolean;
 }
 
-const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 const transientStatus = (status: number): boolean => status === 429 || status >= 500;
 const transientError = (error: unknown): boolean => {
-  const code = typeof error === "object" && error !== null && "code" in error
-    ? String((error as { code?: unknown }).code)
-    : "";
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code)
+      : "";
   const message = error instanceof Error ? error.message : String(error);
-  return /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/iu.test(`${code} ${message}`);
+  return /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/iu.test(
+    `${code} ${message}`,
+  );
 };
 
 function abortReason(signal: AbortSignal): unknown {
@@ -114,13 +123,14 @@ export function createArchiveResilientFetcher(options: ArchiveResilienceOptions)
   };
 
   const responseFromPayload = (payload: ArchivePayload): ArchiveResponse => {
-    const body = payload.status === 204 || payload.status === 205 || payload.status === 304
-      ? null
-      : new Blob([new Uint8Array(payload.bytes)]);
+    const body =
+      payload.status === 204 || payload.status === 205 || payload.status === 304
+        ? null
+        : new Blob([new Uint8Array(payload.bytes)]);
     return new Response(body, {
       status: payload.status,
       statusText: payload.statusText,
-      headers: payload.headers.map(([name, value]) => [name, value] as [string, string])
+      headers: payload.headers.map(([name, value]) => [name, value] as [string, string]),
     });
   };
 
@@ -159,7 +169,11 @@ export function createArchiveResilientFetcher(options: ArchiveResilienceOptions)
 
   /** Reserve both the concurrency slot and pacing timestamp before the first await. */
   const reserve = (host: string): Promise<() => void> => {
-    const state = states.get(host) ?? { active: 0, lastStarted: Number.NEGATIVE_INFINITY, queue: [] };
+    const state = states.get(host) ?? {
+      active: 0,
+      lastStarted: Number.NEGATIVE_INFINITY,
+      queue: [],
+    };
     states.set(host, state);
     const start = (): Promise<() => void> => {
       const now = Date.now();
@@ -187,7 +201,9 @@ export function createArchiveResilientFetcher(options: ArchiveResilienceOptions)
     };
     if (state.active < maxConcurrent) return start();
     return new Promise<() => void>((resolve) => {
-      state.queue.push(() => { void start().then(resolve); });
+      state.queue.push(() => {
+        void start().then(resolve);
+      });
     });
   };
 
@@ -196,20 +212,24 @@ export function createArchiveResilientFetcher(options: ArchiveResilienceOptions)
       readonly arrayBuffer?: () => Promise<ArrayBuffer>;
       readonly statusText?: string;
     };
-    const bytes = response.bytes !== undefined
-      ? await response.bytes()
-      : candidate.arrayBuffer !== undefined
-        ? new Uint8Array(await candidate.arrayBuffer())
-        : new TextEncoder().encode(await response.text());
+    const bytes =
+      response.bytes !== undefined
+        ? await response.bytes()
+        : candidate.arrayBuffer !== undefined
+          ? new Uint8Array(await candidate.arrayBuffer())
+          : new TextEncoder().encode(await response.text());
     const headers: Array<readonly [string, string]> = [];
-    const sourceHeaders = response.headers as (ArchiveResponse["headers"] & {
-      readonly entries?: () => Iterable<readonly [string, string]>;
-    }) | undefined;
+    const sourceHeaders = response.headers as
+      | (ArchiveResponse["headers"] & {
+          readonly entries?: () => Iterable<readonly [string, string]>;
+        })
+      | undefined;
     if (sourceHeaders?.entries !== undefined) {
       for (const [name, value] of sourceHeaders.entries()) headers.push([name, value]);
     } else {
       const contentLength = response.headers?.get("content-length");
-      if (contentLength !== null && contentLength !== undefined) headers.push(["content-length", contentLength]);
+      if (contentLength !== null && contentLength !== undefined)
+        headers.push(["content-length", contentLength]);
     }
     if (!headers.some(([name]) => name.toLowerCase() === "content-length")) {
       headers.push(["content-length", String(bytes.byteLength)]);
@@ -218,11 +238,15 @@ export function createArchiveResilientFetcher(options: ArchiveResilienceOptions)
       status: response.status,
       statusText: candidate.statusText ?? "",
       headers,
-      bytes: bytes.slice()
+      bytes: bytes.slice(),
     };
   };
 
-  const execute = async (url: string, init: ArchiveRequestInit, controller: AbortController): Promise<ArchivePayload> => {
+  const execute = async (
+    url: string,
+    init: ArchiveRequestInit,
+    controller: AbortController,
+  ): Promise<ArchivePayload> => {
     const host = new URL(url).host;
     let attempt = 0;
     for (;;) {
@@ -234,11 +258,15 @@ export function createArchiveResilientFetcher(options: ArchiveResilienceOptions)
         if (controller.signal.aborted) throw abortReason(controller.signal);
         if (!transientStatus(payload.status)) {
           // Redirect responses are terminal and are intentionally not turned into temporary errors.
-          if (payload.status < 300 || payload.status >= 400) putCached(`${url}\n${JSON.stringify(init.headers ?? {})}`, payload);
+          if (payload.status < 300 || payload.status >= 400)
+            putCached(`${url}\n${JSON.stringify(init.headers ?? {})}`, payload);
           return payload;
         }
         if (attempt >= retries) {
-          throw new ArchiveReadError("archive_temporarily_unavailable", `Archive temporarily unavailable (HTTP ${payload.status}).`);
+          throw new ArchiveReadError(
+            "archive_temporarily_unavailable",
+            `Archive temporarily unavailable (HTTP ${payload.status}).`,
+          );
         }
       } catch (error) {
         if (controller.signal.aborted) throw abortReason(controller.signal);
@@ -254,14 +282,17 @@ export function createArchiveResilientFetcher(options: ArchiveResilienceOptions)
         release();
       }
       if (controller.signal.aborted) throw abortReason(controller.signal);
-      const delay = Math.min(5_000, baseDelay * (2 ** attempt)) + Math.floor(random() * baseDelay);
+      const delay = Math.min(5_000, baseDelay * 2 ** attempt) + Math.floor(random() * baseDelay);
       attempt += 1;
       await sleep(delay);
       if (controller.signal.aborted) throw abortReason(controller.signal);
     }
   };
 
-  const subscribe = (entry: InFlight, signal: AbortSignal | undefined): Promise<ArchiveResponse> => {
+  const subscribe = (
+    entry: InFlight,
+    signal: AbortSignal | undefined,
+  ): Promise<ArchiveResponse> => {
     if (signal?.aborted) return Promise.reject(abortReason(signal));
     entry.subscribers += 1;
     return new Promise<ArchiveResponse>((resolve, reject) => {
@@ -303,10 +334,12 @@ export function createArchiveResilientFetcher(options: ArchiveResilienceOptions)
       const created: InFlight = { controller, key, promise, subscribers: 0, settled: false };
       entry = created;
       inFlight.set(key, created);
-      promise.finally(() => {
-        created.settled = true;
-        if (inFlight.get(key) === created) inFlight.delete(key);
-      }).catch(() => undefined);
+      promise
+        .finally(() => {
+          created.settled = true;
+          if (inFlight.get(key) === created) inFlight.delete(key);
+        })
+        .catch(() => undefined);
     }
     return subscribe(entry, signal);
   };
@@ -321,11 +354,18 @@ export interface ArchiveSnapshot {
 export async function readArchiveSnapshot(
   targetUrl: string,
   asOfDate: string,
-  request: (url: string, init?: { readonly signal?: AbortSignal; readonly headers?: Record<string, string> }) => Promise<ArchiveResponse>,
+  request: (
+    url: string,
+    init?: { readonly signal?: AbortSignal; readonly headers?: Record<string, string> },
+  ) => Promise<ArchiveResponse>,
   readText: (response: ArchiveResponse) => Promise<string> = (response) => response.text(),
 ): Promise<ArchiveSnapshot> {
   const day = /^\d{4}-\d{2}-\d{2}$/u.test(asOfDate) ? asOfDate.replaceAll("-", "") : "";
-  if (day.length === 0) throw new ArchiveReadError("no_archived_snapshot", "No archived snapshot: asOfDate must be YYYY-MM-DD.");
+  if (day.length === 0)
+    throw new ArchiveReadError(
+      "no_archived_snapshot",
+      "No archived snapshot: asOfDate must be YYYY-MM-DD.",
+    );
   const query = new URLSearchParams({
     url: targetUrl,
     output: "json",
@@ -335,16 +375,43 @@ export async function readArchiveSnapshot(
     limit: "-1",
   });
   const response = await request(`https://web.archive.org/cdx/search/cdx?${query}`);
-  if (response.status === 404) throw new ArchiveReadError("no_archived_snapshot", "No archived snapshot was found.");
+  if (response.status === 404)
+    throw new ArchiveReadError("no_archived_snapshot", "No archived snapshot was found.");
   if (response.status >= 300 && response.status < 400) {
-    throw new ArchiveReadError("archive_redirect", `Archive index redirected (HTTP ${response.status}); no snapshot was read.`);
+    throw new ArchiveReadError(
+      "archive_redirect",
+      `Archive index redirected (HTTP ${response.status}); no snapshot was read.`,
+    );
   }
-  if (!response.ok) throw new ArchiveReadError("archive_temporarily_unavailable", `Archive temporarily unavailable (HTTP ${response.status}).`);
+  if (!response.ok)
+    throw new ArchiveReadError(
+      "archive_temporarily_unavailable",
+      `Archive temporarily unavailable (HTTP ${response.status}).`,
+    );
   let rows: unknown;
-  try { rows = JSON.parse(await readText(response)); } catch { throw new ArchiveReadError("archive_temporarily_unavailable", "Archive returned an unreadable index."); }
-  if (!Array.isArray(rows) || rows.length < 2) throw new ArchiveReadError("no_archived_snapshot", "No archived snapshot was found.");
-  const candidates = rows.slice(1).filter((row): row is unknown[] => Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "string");
-  if (candidates.length === 0) throw new ArchiveReadError("no_archived_snapshot", "No archived snapshot was found.");
-  const row = candidates.reduce((latest, candidate) => String(candidate[0]) > String(latest[0]) ? candidate : latest);
-  return { snapshotUrl: `https://web.archive.org/web/${row[0]}id_/${row[1]}`, capturedAt: row[0] as string };
+  try {
+    rows = JSON.parse(await readText(response));
+  } catch {
+    throw new ArchiveReadError(
+      "archive_temporarily_unavailable",
+      "Archive returned an unreadable index.",
+    );
+  }
+  if (!Array.isArray(rows) || rows.length < 2)
+    throw new ArchiveReadError("no_archived_snapshot", "No archived snapshot was found.");
+  const candidates = rows
+    .slice(1)
+    .filter(
+      (row): row is unknown[] =>
+        Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "string",
+    );
+  if (candidates.length === 0)
+    throw new ArchiveReadError("no_archived_snapshot", "No archived snapshot was found.");
+  const row = candidates.reduce((latest, candidate) =>
+    String(candidate[0]) > String(latest[0]) ? candidate : latest,
+  );
+  return {
+    snapshotUrl: `https://web.archive.org/web/${pathSegment(row[0] as string, "archive capture timestamp")}id_/${pathSegment(row[1] as string, "archive original URL")}`,
+    capturedAt: row[0] as string,
+  };
 }
