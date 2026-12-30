@@ -8,19 +8,19 @@
       "packages/core/src/mcp.ts:4612-4655": [{ "text": "function mcpToolAnnotations(tool: McpTool, options: ImportMcpToolsOptions): ToolAnnotations {", "sha": "d10b7038319b" }],
       "packages/core/src/openapi.ts:2067-2091": [{ "text": "function riskForOperation(operation: JsonObject, method: HttpMethod): ToolRiskLevel {", "sha": "c93496fb86e7" }],
       "packages/core/src/openapi.ts:384-395": [{ "text": "const operationPolicy = context.classifyOperation?.(info);", "sha": "f3d76cb5271c" }],
-      "packages/core/src/runtime.ts:7234-7261": [{ "text": "finalizationPending = true;", "sha": "860cf9636740" }],
-      "packages/core/src/runtime.ts:7263-7303": [{ "text": "completionAuditActive,", "sha": "a7fa2b4289d9" }],
-      "packages/core/src/runtime.ts:7309-7318": [{ "text": "const sharedBudgetDenied = options.toolCallBudget !== undefined", "sha": "e28e5ed54ce0" }],
-      "packages/core/src/runtime.ts:7323-7366": [{ "text": "metadata: {", "sha": "46b146b7b84a" }],
-      "packages/core/src/runtime.ts:7367-7415": [{ "text": "content: JSON.stringify(result.content)", "sha": "5b84643955bb" }],
-      "packages/core/src/runtime.ts:7652-7667": [{ "text": "// reading a schema error about fields it did send.", "sha": "a441febd8e17" }],
-      "packages/core/src/runtime.ts:7754-7800": [{ "text": "// The journal keys a step by the model's own call. When beforeTool edited the arguments,", "sha": "b6af18619a06" }],
-      "packages/core/src/runtime.ts:7871-7928": [{ "text": "}", "sha": "b7e2210d4a23" }],
-      "packages/core/src/runtime.ts:7955-8003": [{ "text": "...journaledMiddlewareEdits(existing.metadata), ...(replayedApprovalEdit(existing.metadata)?.trace ?? {})", "sha": "a50cc501193e" }],
-      "packages/core/src/runtime.ts:8542-8602": [{ "text": "await settleAbortedPreExecutionStart(error);", "sha": "a792b18f88f7" }],
-      "packages/core/src/runtime.ts:8666-8675": [{ "text": "let result: ToolResult; defineRunTranscript(toolContext, toolTurnTranscript);", "sha": "1e1c1babbb61" }],
+      "packages/core/src/runtime.ts:7234-7261": [{ "text": "admittedToolCalls += admittedToolCallsThisTurn;", "sha": "69cd59515ee0" }],
+      "packages/core/src/runtime.ts:7263-7303": [{ "text": "// observable behavior is byte-identical to the original sequential loop.", "sha": "7359fa755678" }],
+      "packages/core/src/runtime.ts:7309-7318": [{ "text": "}", "sha": "eabfd56f8ac2" }],
+      "packages/core/src/runtime.ts:7323-7366": [{ "text": ": `Tool call skipped: this run reached its maximum of ${maxToolCalls} planned tool calls.`;", "sha": "e1c31e23e183" }],
+      "packages/core/src/runtime.ts:7367-7415": [{ "text": "name: result.name, callId: result.id, ok: false, toolWithdrawn: true", "sha": "c36966134f48" }],
+      "packages/core/src/runtime.ts:7652-7667": [{ "text": "...(argumentsEditedBy.length > 0 ? { argumentsEditedBy: [...argumentsEditedBy] } : {}),", "sha": "772c378287e0" }],
+      "packages/core/src/runtime.ts:7754-7800": [{ "text": "toolResult: result", "sha": "9fee4a8240cb" }],
+      "packages/core/src/runtime.ts:7871-7928": [{ "text": "taskId: journalTaskId, epochId: journalEpochId, stepId: responseIdentity.stepId", "sha": "27d5e63d2012" }],
+      "packages/core/src/runtime.ts:7955-8003": [{ "text": "journalStepId: existing.stepId,", "sha": "25b4753e9fa1" }],
+      "packages/core/src/runtime.ts:8542-8602": [{ "text": "}", "sha": "64841054f41e" }],
+      "packages/core/src/runtime.ts:8666-8675": [{ "text": ": this.toolMaxTimeoutMs !== undefined", "sha": "ce07ef4c148e" }],
       "packages/core/src/tools.ts:641-661": [{ "text": "if (tool && this.options.validateInput) {", "sha": "42cc1ebad54a" }],
-      "packages/core/src/tools.ts:955-960": [{ "text": "const failed: ToolResult = {", "sha": "e864a5483ca5" }]
+      "packages/core/src/tools.ts:955-960": [{ "text": "name,", "sha": "fd06c7f479cd" }]
     }
   }
 }

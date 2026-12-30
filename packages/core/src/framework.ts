@@ -9371,9 +9371,36 @@ function carryDefaultRetryTelemetry(provider: ModelProvider, wrapped: ModelProvi
   return wrapped;
 }
 
-import { gatewayRouteReadsImages } from "./model-registry/transport-flags.js"; import { declaredModelCapabilities } from "./model-registry/model-capabilities.js";
+import { gatewayRouteReadsImages } from "./model-registry/transport-flags.js"; import { readFileSync } from "node:fs"; import path from "node:path"; import { omegaUserConfigPath } from "./mcp-config.js";
+const GATEWAY_MODEL_INPUT_MODALITIES = ["text", "image"] as const;
+function declaredGatewayModelCapabilities(env: Record<string, string | undefined>, model: string): { readonly inputModalities?: readonly (typeof GATEWAY_MODEL_INPUT_MODALITIES)[number][] } | undefined {
+  const named = env.OMEGA_MODEL_CAPABILITIES_FILE?.trim();
+  const file = named ? path.resolve(named) : path.join(path.dirname(omegaUserConfigPath(env)), "model-capabilities.json");
+  let text: string;
+  try { text = readFileSync(file, "utf8"); } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!named && (code === "ENOENT" || code === "EACCES" || code === "EPERM")) return undefined;
+    throw new Error(`The model capabilities file ${file} could not be read (${code ?? "unknown error"}).`);
+  }
+  try {
+    const doc = JSON.parse(text) as unknown;
+    if (doc === null || typeof doc !== "object" || Array.isArray(doc)) throw new Error("must be a JSON object");
+    const models = ownField(doc as Record<string, unknown>, "models");
+    if (models === null || typeof models !== "object" || Array.isArray(models)) throw new Error("models: must be an object keyed by model id");
+    if (!Object.hasOwn(models, model)) return undefined;
+    const entry = ownField(models as Record<string, unknown>, model);
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) throw new Error(`models[${JSON.stringify(model)}]: must be an object`);
+    const modalities = ownField(entry as Record<string, unknown>, "input_modalities");
+    if (modalities === undefined) return {};
+    if (!Array.isArray(modalities) || !modalities.includes("text") || !modalities.every((item) => GATEWAY_MODEL_INPUT_MODALITIES.includes(item as never))) throw new Error(`models[${JSON.stringify(model)}].input_modalities: must be a list of "text" and "image" that holds "text"`);
+    return { inputModalities: modalities as (typeof GATEWAY_MODEL_INPUT_MODALITIES)[number][] };
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("The model capabilities file ")) throw error;
+    throw new Error(`The model capabilities file ${file} is not valid: ${error instanceof Error ? error.message : String(error)}.`);
+  }
+}
 function resolveGatewayToolResultImageBridgeOptions(providerOptions: Record<string, unknown>, configuredEnv: Record<string, string | undefined>, resolvedModel: string): Record<string, unknown> {
-  if (providerOptions.toolResultImageBridge !== undefined || configuredEnv.OMEGA_TOOL_RESULT_IMAGES === "off" || !(declaredModelCapabilities(configuredEnv, resolvedModel)?.inputModalities?.includes("image") ?? gatewayRouteReadsImages(resolvedModel))) return providerOptions; // the operator's word goes before a guess from the name
+  if (providerOptions.toolResultImageBridge !== undefined || configuredEnv.OMEGA_TOOL_RESULT_IMAGES === "off" || !(declaredGatewayModelCapabilities(configuredEnv, resolvedModel)?.inputModalities?.includes("image") ?? gatewayRouteReadsImages(resolvedModel))) return providerOptions; // the operator's word goes before a guess from the name
   return { ...providerOptions, toolResultImageBridge: "user-message" as const };
 }
 // Declared last so the lines above keep their numbers (docs cite them).

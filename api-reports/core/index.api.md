@@ -17504,7 +17504,7 @@ export function classifyTbRun(signals: TbRunSignals, diagnosis: TbDiagnosis): Tb
 // @public
 export function classifyTbRunFromDiagnosisOnly(signals: TbRunSignals): TbFailureClassification;
 
-// @public
+// @public (undocumented)
 export function classifyTerminalOutcome(input: TerminalOutcomeInput): TerminalOutcome;
 
 // @public
@@ -45364,6 +45364,9 @@ export interface LayeredMemoryPolicy {
 
 // @public
 export function layersNeeded(n: number, spanOfControl?: number): number;
+
+// @public
+export function leadingWhitespace(line: string): string;
 
 // @public
 export function leafChunks(chunks: readonly HierarchicalChunk[]): HierarchicalChunk[];
@@ -79476,7 +79479,7 @@ export interface ReadSqlTableSchemasOptions {
 // @public
 export function readSubagentModelPolicy(value: unknown): SubagentModelPolicy | undefined;
 
-// @public
+// @public (undocumented)
 export function readTerminalOutcome(value: unknown): TerminalOutcome | undefined;
 
 // @public
@@ -82841,6 +82844,9 @@ export type RegressionSuiteMode = "failed" | "all";
 
 // @public (undocumented)
 export function rehearseContextVersionRepairOptimizationPlan(plan: ContextVersionRepairOptimizationPlan, options?: ContextVersionRepairRehearsalOptions): ContextVersionRepairRehearsal;
+
+// @public
+export function reindentToFile(newString: string, patternLines: readonly string[], fileLines: readonly string[], first: number): string | undefined;
 
 // @public
 export function reinforce(record: OmegaToolSkillRecord, hintId: string, ok: boolean): OmegaToolSkillRecord;
@@ -102005,11 +102011,17 @@ export type TerminalOutcome = (typeof TERMINAL_OUTCOMES)[number];
 
 // @public (undocumented)
 export interface TerminalOutcomeInput {
+    // (undocumented)
     readonly declined?: boolean;
+    // (undocumented)
     readonly haltedByToolError?: boolean;
+    // (undocumented)
     readonly hasArtifacts?: boolean;
+    // (undocumented)
     readonly hasOutput: boolean;
-    readonly stopReason?: string | undefined;
+    // (undocumented)
+    readonly stopReason?: string;
+    // (undocumented)
     readonly truncated?: boolean;
 }
 

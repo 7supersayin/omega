@@ -22,7 +22,7 @@ import {
   type RuntimeModelRetryOptions
 } from "./model-transient-retry.js";
 import { buildPreFinishVerifyPrompt, isLikelyReadOnlyToolCall, modelCallBudgetGuidance, RuntimeToolGuidanceTracker, SuccessfulCallMemory, toolResultLooksLikeError, type ObservedToolCallOutcome } from "./runtime-tool-guidance.js"; import { noteRestoredToolMessages, noteToolMessage } from "./finished-calls.js";
-import { EpistemicLedger } from "./epistemic-ledger.js"; import { ReliabilityGuard, reliabilitySummaryToJson, resolveReliabilityGuardOptions, type ReliabilityGuardOptions } from "./reliability-guard.js";
+import { EpistemicLedger } from "./epistemic-ledger.js"; import type { ReliabilityGuard, ReliabilityGuardOptions } from "./reliability-guard.js";
 import { PidBudgetController } from "./pid-budget-controller.js";
 import { extractTurnTelemetryForPid, filterHeadlessAutonomousTools, shouldDeferParallelMutations } from "./clth-headless-policy.js";
 import { WorkspaceTransactionManager } from "./workspace-transactions.js";
@@ -2390,7 +2390,7 @@ export class OmegaRuntime {
    */
   readonly guardrailChecks: GuardrailCheckRegistry; private readonly compactTurnHints: boolean; private readonly strictGuardrails: boolean; // the resolved `strictGuardrails` option
   private readonly modelRetry: ResolvedRuntimeModelRetryPolicy;
-  private readonly preFinishCheck: boolean; private readonly reliabilityGuard: Required<ReliabilityGuardOptions> | undefined;
+  private readonly preFinishCheck: boolean; private readonly reliabilityGuardOption: unknown; private reliabilityGuard: Required<ReliabilityGuardOptions> | undefined;
 
   /** Resolves every option to its default; see {@link OmegaRuntimeOptions}. An approval, permission, risk or guardrail option (`approveTool`, `approvalRiskThreshold`, `approvalRequired`, `unannotatedTools`, `preActionAuthorizer`, `syscallTable`, `syscallPrincipal`, `guardrailChecks`) that only `Object.prototype` holds counts as absent, so its default applies. */
   constructor(options: OmegaRuntimeOptions = {}) {
@@ -2513,7 +2513,7 @@ export class OmegaRuntime {
     this.curiosity = options.curiosity;
     this.foraging = options.foraging;
     this.pressure = options.pressure;
-    this.toolSkill = options.toolSkill; this.reliabilityGuard = resolveReliabilityGuardOptions(ownField(options, "reliabilityGuard"));
+    this.toolSkill = options.toolSkill; this.reliabilityGuardOption = ownField(options, "reliabilityGuard");
     this.guardrailChecks = new GuardrailCheckRegistry(runtimeGateOption(options, "guardrailChecks")); this.strictGuardrails = options.strictGuardrails !== false; this.compactTurnHints = options.compactTurnHints === true; // the caller's own checks only (PPOLL-RUNTIME-OPTS)
     this.modelRetry = resolveRuntimeModelRetryOptions(ownField(options, "modelRetry"));
     this.preFinishCheck = ownField(options, "preFinishCheck") !== false;
@@ -2684,6 +2684,13 @@ export class OmegaRuntime {
     agent: AgentSpec, input: RunInput, options: OmegaRuntimeRunOptions, agentMiddleware: RuntimeCallControls["middleware"],
     checkedSessionId: ReturnType<typeof runtimeSessionId>, checkedCurrentDate?: string, checkedRunScope?: RunScope
   ): Promise<RunOutput> {
+    const [{ ReliabilityGuard, reliabilitySummaryToJson, resolveReliabilityGuardOptions }, { classifyTerminalOutcome: classifyTerminalOutcomeImpl, hasVisibleOutput }, { TruncatedOutputs }, { keepCacheAliveForTools, pruneGate }] = await Promise.all([
+      import("./reliability-guard.js"),
+      import("./runtime-velocity/terminal-outcome.js"),
+      import("./runtime-velocity/output-shaping.js"),
+      import("./runtime-velocity/cache-economics.js"),
+    ]);
+    this.reliabilityGuard = resolveReliabilityGuardOptions(this.reliabilityGuardOption);
     // A provider may share a response object across concurrent runs with different route schemas.
     const capturedResponseHandoffs: ResponseHandoffCaptures = new WeakMap();
     const requestedModel = ownField(options, "model"); const inputAuthoredByOwner = ownDataTrueOption(options, "inputAuthoredByOwner"), typedInput = ownDataTextOption(options, "typedInput"), goalInput = ownDataTextOption(options, "goalInput"), savesTurnNotes = turnNotesDecision(options); // read before any copy of the options can turn an accessor into data
@@ -6211,7 +6218,7 @@ export class OmegaRuntime {
         }
         // A middleware replacement (or jump output) is answer text too: it is held to the same limit.
         if (outputByteLimit !== undefined && afterModel !== undefined) response = capModelResponse(middlewareJump?.output !== undefined ? withoutOutputByteCut(response) : response, middlewareJump?.output !== undefined ? outputByteLimit : turnByteLimit!);
-        response = carryResponseHandoff(response, withCanonicalToolArguments(response, (name) => this.tools.get(name)), capturedResponseHandoffs); repairInvalidHandoffResponse(agent, response, capturedResponseHandoffs);
+        response = carryResponseHandoff(response, withCanonicalToolArguments(response, (name) => this.tools.get(name), { preserveAliasesFor: new Set(["shell", "terminal_exec"]) }), capturedResponseHandoffs); repairInvalidHandoffResponse(agent, response, capturedResponseHandoffs);
         if (verifierDraftForTurn !== undefined) await verifierDraftForTurn.reconcile(response); // Settle before ANY tool/finalization exit.
         // The provider's own cap marker, recorded on the turn. A byte cut also ends the answer, but it never asks for another model call.
         turnProviderTruncation = modelResponseOutputTruncation(response);
@@ -10390,7 +10397,7 @@ export class OmegaRuntime {
         // check) is `unverified`; a turn-limit final answer is still checked (`verified` or `refuted`).
         ...(activeAdversarialVerify !== undefined ? { verificationVerdict: runVerificationVerdict(answerVerificationReceipt) } : {}),
         metadata: {
-          terminalOutcome: classifyTerminalOutcome({ hasOutput: hasVisibleOutput(qualifiedContent) || handoff !== undefined, declined: finalResponse?.decline !== undefined, truncated: outputTruncation !== undefined || contextWindowStop !== undefined, stopReason, haltedByToolError: reliabilitySignals.some((signal) => signal.disposition === "fail_fast"), hasArtifacts: toolResults.some((result) => result.ok && toolIsMutating(this.tools.get(result.name))) }), ...(cacheReads > 0 ? { promptCacheKeepAlive: { reads: cacheReads, usage: { ...cacheReadUsage } } } : {}), ...truncatedOutputsMetadata(truncatedOutputs), ...(selectorUsageUnknown > 0 ? { memorySelectionUsage: { unknownCalls: selectorUsageUnknown } } : {}), ...memorySelectionSkippedMetadata(memorySelectionSkipped),
+          terminalOutcome: classifyTerminalOutcomeImpl({ hasOutput: hasVisibleOutput(qualifiedContent) || handoff !== undefined, declined: finalResponse?.decline !== undefined, truncated: outputTruncation !== undefined || contextWindowStop !== undefined, stopReason, haltedByToolError: reliabilitySignals.some((signal) => signal.disposition === "fail_fast"), hasArtifacts: toolResults.some((result) => result.ok && toolIsMutating(this.tools.get(result.name))) }), ...(cacheReads > 0 ? { promptCacheKeepAlive: { reads: cacheReads, usage: { ...cacheReadUsage } } } : {}), ...truncatedOutputsMetadata(truncatedOutputs), ...(selectorUsageUnknown > 0 ? { memorySelectionUsage: { unknownCalls: selectorUsageUnknown } } : {}), ...memorySelectionSkippedMetadata(memorySelectionSkipped),
           ...(selectorCalls > 0 ? { usageItems: { selector: { calls: selectorCalls, ...selectorUsage } } } : {}),
           ...(outputTruncation !== undefined ? { outputTruncated: true, outputTruncation } : {}),
           // The run asked for a tool that the model can not be made to call, and the reply called none.
@@ -14871,9 +14878,7 @@ async function storedMemoryRecords(memory: MemoryStore, ids: readonly string[]):
 }
 
 // Declared last so the lines above keep their numbers (docs cite them).
-import { classifyTerminalOutcome, hasVisibleOutput, type TerminalOutcome } from "./runtime-velocity/terminal-outcome.js";
-import { TruncatedOutputs } from "./runtime-velocity/output-shaping.js";
-import { keepCacheAliveForTools, pruneGate, type PromptCacheKeepAliveOptions, type SentRequest } from "./runtime-velocity/cache-economics.js";
+import type { TruncatedOutputs } from "./runtime-velocity/output-shaping.js"; import type { PromptCacheKeepAliveOptions, SentRequest } from "./runtime-velocity/cache-economics.js";
 export interface OmegaRuntimeRunOptions {
   /**
    * Reads the run's cached prefix again every 270 seconds while its tools run, so that a tool longer than five minutes does
@@ -14885,6 +14890,20 @@ export interface OmegaRuntimeRunOptions {
 }
 
 /** `metadata.truncatedOutputs`: how many command outputs were cut and saved, and how many of those a later call opened. */
+export const TERMINAL_OUTCOMES = ["completed_with_output", "output_truncated", "empty_reply", "refusal", "budget_exhausted", "tool_error_halted", "timeout_with_artifacts", "aborted"] as const;
+export type TerminalOutcome = (typeof TERMINAL_OUTCOMES)[number];
+export interface TerminalOutcomeInput { readonly hasOutput: boolean; readonly declined?: boolean; readonly truncated?: boolean; readonly stopReason?: string; readonly haltedByToolError?: boolean; readonly hasArtifacts?: boolean; }
+const TERMINAL_LIMITS: ReadonlySet<string> = new Set(["deadline", "turn_limit", "model_call_limit"]);
+export function classifyTerminalOutcome(input: TerminalOutcomeInput): TerminalOutcome {
+  if (input.declined === true) return "refusal";
+  if (input.haltedByToolError === true) return "tool_error_halted";
+  if (input.stopReason === "deadline" && input.hasArtifacts === true) return "timeout_with_artifacts";
+  if (input.stopReason !== undefined && TERMINAL_LIMITS.has(input.stopReason)) return "budget_exhausted";
+  if (input.truncated === true) return "output_truncated";
+  return input.hasOutput ? "completed_with_output" : "empty_reply";
+}
+export function readTerminalOutcome(value: unknown): TerminalOutcome | undefined { return TERMINAL_OUTCOMES.find((outcome) => outcome === value); }
+
 function truncatedOutputsMetadata(outputs: TruncatedOutputs): JsonObject {
   const counts = outputs.counts();
   return counts === undefined ? {} : { truncatedOutputs: { saved: counts.saved, reread: counts.reread } };

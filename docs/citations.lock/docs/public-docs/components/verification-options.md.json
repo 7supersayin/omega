@@ -11,7 +11,7 @@
       "packages/core/src/evidence-ledger.ts:1384-1448": [{ "text": "export function structuredRowEvidenceRevisionInstruction(gate: StructuredRowEvidenceGateResult): string {", "sha": "10c7edbe0614" }],
       "packages/core/src/evidence-ledger.ts:743-1138": [{ "text": "export function createEvidenceLedger(): EvidenceLedger {", "sha": "97476d5f20fb" }],
       "packages/core/src/exploration-control.ts:26-162": [{ "text": "/** The outcome of one attempt, as the controller observes it. The verdict + distance come from the proof gate. */", "sha": "fb899d2ecb64" }],
-      "packages/core/src/held-out-answer-verifier.ts:51-151": [{ "text": "export interface HeldOutGateOptions<T> {", "sha": "dbcdc70b1a34" }],
+      "packages/core/src/held-out-answer-verifier.ts:51-151": [{ "text": "export interface HeldOutGateOptions<T> {", "sha": "b727d291a938" }],
       "packages/core/src/held-out-eval.ts:59-133": [{ "text": "export interface RunHeldOutEvalOptions<TTask extends HeldOutTask> {", "sha": "204c5c9856e4" }],
       "packages/core/src/interpretation-diversity.ts:179-188": [{ "text": "export function interpretationsFromEnumeration(", "sha": "57f652d242d5" }],
       "packages/core/src/interpretation-diversity.ts:88-117": [{ "text": "export interface SelectInterpretationOptions {", "sha": "d890b974e238" }],

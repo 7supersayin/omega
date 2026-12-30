@@ -22,7 +22,6 @@ The live test runs this page's code on a real model: `OMEGA_DOCS_LIVE=1 OMEGA_VE
 
 ## Before you start
 
-- A built checkout: `pnpm install && pnpm build` at the repository root.
 - Read [Tools](../../components/tools.md), in particular [parallel calls](../../components/tools-options.md#parallel-calls-readonly-and-metadata).
 
 ## Steps
@@ -30,7 +29,7 @@ The live test runs this page's code on a real model: `OMEGA_DOCS_LIVE=1 OMEGA_VE
 <!-- steps -->
 ### Mark the lookup read-only
 
-A call may run in parallel only when its tool says it changes nothing:
+A call runs in parallel only when its tool says it changes nothing:
 
 <!-- include: examples/docs/how-to/tools/ht2/run-read-only-tools-in-parallel.ts#L4-L21 -->
 ```ts
@@ -55,12 +54,11 @@ export function createTools(timeline: string[]) {
 ```
 
 <!-- annotations -->
-1. `readOnly: true` is your promise that a call changes nothing. The runtime does not check it.
-2. Stands in for a slow network call.
+1. `readOnly: true` is your promise that a call changes nothing. 2. Stands in for a slow network call.
 
 ### Leave the write unannotated
 
-A tool without `readOnly` runs alone. The calls before it finish first, and later calls start only after it ends:
+A tool without `readOnly` runs alone; earlier calls finish first:
 
 <!-- include: examples/docs/how-to/tools/ht2/run-read-only-tools-in-parallel.ts#L23-L37 -->
 ```ts

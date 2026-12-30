@@ -17,11 +17,11 @@
       "packages/core/src/permissions.ts:736-742": [{ "text": "/** Marks a grant `revoked`, so it no longer covers calls, and records the reason. */", "sha": "12c073abc160" }],
       "packages/core/src/permissions.ts:766-799": [{ "text": "async resolveToolApproval(", "sha": "c0ae28867aee" }],
       "packages/core/src/runtime-middleware.ts:448-475": [{ "text": "export class RuntimeToolCallLimiter {", "sha": "1100264dd786" }],
-      "packages/core/src/runtime.ts:3068-3093": [{ "text": "};", "sha": "bac334279918" }],
-      "packages/core/src/runtime.ts:4622-4629": [{ "text": "}", "sha": "cf63f1ce43e3" }],
-      "packages/core/src/runtime.ts:7304-7318": [{ "text": "};", "sha": "9a35d4298d0c" }],
-      "packages/core/src/runtime.ts:7319-7322": [{ "text": "name: call.name,", "sha": "e2f33317eb85" }],
-      "packages/core/src/runtime.ts:9746-9782": [{ "text": "lastAction: (responseToolCalls(response, capturedResponseHandoffs) ?? []).map((call) => call.name).join(\", \") || \"model response\",", "sha": "2483a9e1417f" }]
+      "packages/core/src/runtime.ts:3068-3093": [{ "text": "}", "sha": "900082fafc92" }],
+      "packages/core/src/runtime.ts:4622-4629": [{ "text": "const finalizeAtTurnLimit = (turn: number): void => {", "sha": "0d1f28262304" }],
+      "packages/core/src/runtime.ts:7304-7318": [{ "text": "})", "sha": "8c8572744a54" }],
+      "packages/core/src/runtime.ts:7319-7322": [{ "text": "budgetRefusedOfferedToolNames.add(call.name);", "sha": "af8c2ffdc050" }],
+      "packages/core/src/runtime.ts:9746-9782": [{ "text": "// measured exactly. Retained hints already live in `messages` and its estTokens;", "sha": "24f74a1a2aae" }]
     }
   }
 }

@@ -631,7 +631,6 @@ export * from "./protected-authored-check.js";
 export * from "./protected-subgoal-sanitizer.js";
 export * from "./self-improving-agent.js";
 export * from "./certified-self-improvement.js";
-export * from "./skills/skill-evolution.js";
 export * from "./tool-skill.js";
 export * from "./skill-library.js";
 export * from "./intrinsic-curiosity.js";
@@ -1675,11 +1674,4 @@ export {
   type StateCapsule,
   safeInputBudget,
 } from "./runtime-velocity/compaction-controller.js";
-export {
-  classifyTerminalOutcome,
-  readTerminalOutcome,
-  TERMINAL_OUTCOMES,
-  type TerminalOutcome,
-  type TerminalOutcomeInput,
-} from "./runtime-velocity/terminal-outcome.js";
 

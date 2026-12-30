@@ -12,16 +12,16 @@
       "packages/core/src/pre-action-authorization.ts:49": [{ "text": "/** A port consulted before a tool executes. Must not throw — return a deny on uncertainty (fail-closed). */", "sha": "1ced17c12597" }],
       "packages/core/src/pre-action-authorization.ts:50": [{ "text": "export interface OmegaPreActionAuthorizer {", "sha": "9fd6e3937053" }],
       "packages/core/src/pre-action-authorization.ts:80": [{ "text": "export function createDefaultDenyPreActionAuthorizer(", "sha": "a92ad714e544" }],
-      "packages/core/src/runtime.ts:11873-11878": [{ "text": "if (!annotations || (unannotatedTools === \"ask\" &&", "sha": "6eb23c5432be" }],
-      "packages/core/src/runtime.ts:6185-6272": [{ "text": "if (settlement.decision.status === \"block\") {", "sha": "0865d0df4e0d" }],
-      "packages/core/src/runtime.ts:7058-7088": [{ "text": "if (!declinedToolTurn) appendAssistantMessage({", "sha": "e7a23c91619c" }],
-      "packages/core/src/runtime.ts:7323-7341": [{ "text": "metadata: {", "sha": "e8bc674bfc28" }],
-      "packages/core/src/runtime.ts:7323-7366": [{ "text": "metadata: {", "sha": "46b146b7b84a" }],
-      "packages/core/src/runtime.ts:7785-7789": [{ "text": "taskId: journalTaskId,", "sha": "496545bc5b7f" }],
-      "packages/core/src/runtime.ts:7871": [{ "text": "}", "sha": "d10b36aa74a5" }],
-      "packages/core/src/runtime.ts:7871-7928": [{ "text": "}", "sha": "b7e2210d4a23" }],
-      "packages/core/src/runtime.ts:7893-7902": [{ "text": "}", "sha": "2946db185565" }],
-      "packages/core/src/runtime.ts:7955": [{ "text": "...journaledMiddlewareEdits(existing.metadata), ...(replayedApprovalEdit(existing.metadata)?.trace ?? {})", "sha": "7066b65c24d1" }]
+      "packages/core/src/runtime.ts:11873-11878": [{ "text": "function toolApprovalReason(", "sha": "9bbb032a03d4" }],
+      "packages/core/src/runtime.ts:6185-6272": [{ "text": "model: agent.model,", "sha": "4ba8c54daf32" }],
+      "packages/core/src/runtime.ts:7058-7088": [{ "text": "if (!this.unboundedTurns && turn + 1 >= this.maxTurns) {", "sha": "2028ff5a3130" }],
+      "packages/core/src/runtime.ts:7323-7341": [{ "text": ": `Tool call skipped: this run reached its maximum of ${maxToolCalls} planned tool calls.`;", "sha": "0780b33f641e" }],
+      "packages/core/src/runtime.ts:7323-7366": [{ "text": ": `Tool call skipped: this run reached its maximum of ${maxToolCalls} planned tool calls.`;", "sha": "e1c31e23e183" }],
+      "packages/core/src/runtime.ts:7785-7789": [{ "text": "let readJournalClaimId: string | undefined;", "sha": "f942221bc111" }],
+      "packages/core/src/runtime.ts:7871": [{ "text": "taskId: journalTaskId, epochId: journalEpochId, stepId: responseIdentity.stepId", "sha": "72ef04407d10" }],
+      "packages/core/src/runtime.ts:7871-7928": [{ "text": "taskId: journalTaskId, epochId: journalEpochId, stepId: responseIdentity.stepId", "sha": "27d5e63d2012" }],
+      "packages/core/src/runtime.ts:7893-7902": [{ "text": "repeatGuardResults.clear();", "sha": "0e648caa910b" }],
+      "packages/core/src/runtime.ts:7955": [{ "text": "journalStepId: existing.stepId,", "sha": "023e8f84a1eb" }]
     }
   }
 }

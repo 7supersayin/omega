@@ -22,7 +22,7 @@ import { defineTool, ToolRegistry } from "./tools.js";
 import { createCorePersonalTools, FILE_READ_MAX_BYTES, type CorePersonalToolOptions } from "./personal-tools.js";
 import { COMMAND_OUTPUT_DEFAULT_CHARS, COMMAND_OUTPUT_SANDBOX_KEEP_BYTES, COMMAND_STDERR_DEFAULT_CHARS, spillCommandOutput } from "./command-output-spill.js";
 import { unifiedDiff } from "./unified-diff.js"; import { withBuiltInToolIdentity } from "./built-in-tool-identity.js";
-import { applyFileEdits, type FileEditRequest } from "./file-edit-apply.js"; import { sha256Hex } from "./file-write-replaced.js"; import { syntaxWarningField, syntaxWarningsField } from "./edit-syntax-check.js";
+import { applyFileEdits, type FileEditRequest } from "./file-edit-apply.js"; import { sha256Hex } from "./file-write-replaced.js";
 import { fileMutationKey, withFileMutationLock, withSandboxFileLock } from "./file-mutation-queue.js";
 import { filterPathsByGlob, ripgrepFileListArgs } from "./file-glob.js";
 import { buildGrepArgs, type GrepOutputMode, type GrepToolRequest } from "./file-grep-args.js"; import { allowedGrepOutput, findStart, firstAllowed, posixGrepExitCode, protectedGrepOptions, PROTECTED_POSIX_GREP, protectedFindTests, ProtectedPathsSkipped, protectedRipgrepGlobs, searchPathArgument, searchPathFromRoot, unprotectedFindTests } from "./protected-search.js";
@@ -218,7 +218,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
   options = ownOptions(options, "createBaselineBashTools options"); const maxOut = options.maxOutputChars ?? DEFAULT_OUTPUT_CHARS; // P-POLL: own options only, failing closed
   const timeoutMs = resolvedDefaultTimeoutMs(options.defaultTimeoutMs);
   // Keep edit miss counters scoped to this toolkit instance; separate runs must not inherit retries.
-  const editMisses = new EditMisses();
+  const editMisses = new LocalEditMisses();
   const findFilesTimeoutMs = options.findFilesTimeoutMs ?? timeoutMs;
   const baseCwd = options.cwd ?? ".";
   const configuredShell = options.shell; const shellName = describedShellName(configuredShell?.executable ?? process.env.OMEGA_SHELL);
@@ -656,6 +656,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
             return { ok: false, error: `could not read ${path}: ${err instanceof Error ? err.message : String(err)}` };
           }
           const outcome = applyFileEdits(content, edits);
+          const { syntaxWarningField } = await import("./edit-syntax-check.js");
           if (!outcome.ok) return { ok: false, path, error: `${outcome.error} (${path})`, ...(outcome.missingEdits === undefined ? {} : await editMissFields(editMisses, context, path, content, outcome.missingEdits, spill.readToolName)) };
           if (options.editFormatter !== undefined) {
             context.signal?.throwIfAborted();
@@ -788,6 +789,7 @@ import { ownOptions } from "./own-options.js";
 // The read that never takes a field from Object.prototype (PPOLL-RUNTIME). At the end so that no line above it moves (the docs cite this file by line number).
 import { declaredField } from "./declared-field.js";
 async function applyMultiFilePatch(input: JsonObject, context: ToolExecutionContext): Promise<JsonValue> {
+  const { syntaxWarningsField } = await import("./edit-syntax-check.js");
   const raw = declaredField(input, "operations");
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 32 || Object.keys(input).some((key) => key !== "operations")) return { ok: false, error: "Use only 1..32 operations" };
   const keyed = await Promise.all(raw.map(async (value) => { if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected operation object"); const op = value as JsonObject, path = reqString(op, "path"); return { op, path, key: await fileMutationKey(context.sandbox, path) }; }));
@@ -931,9 +933,23 @@ function resolvedDefaultTimeoutMs(explicit: number | undefined): number {
   return surface === "apex" ? APEX_DEFAULT_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
 }
 
-import { EditMisses, reportEditMiss } from "./runtime-velocity/edit-ergonomics.js";
+const LOCAL_EDIT_MISSES_BEFORE_REWRITE = 2;
+class LocalEditMisses {
+  readonly #misses = new Map<string, { readonly content: string; readonly count: number }>();
+  miss(key: string, content: string): number {
+    const last = this.#misses.get(key);
+    const count = last?.content === content ? last.count + 1 : 1;
+    this.#misses.delete(key); this.#misses.set(key, { content, count });
+    if (this.#misses.size > 256) this.#misses.delete(this.#misses.keys().next().value!);
+    return count;
+  }
+}
+function reportEditMiss(consecutiveMisses: number, missingEdits: readonly number[], tools: { readonly read: string; readonly write: string }): { readonly failedEdits: readonly number[]; readonly consecutiveMisses: number; readonly hint?: string } {
+  return { failedEdits: missingEdits.map((index) => index + 1), consecutiveMisses, ...(consecutiveMisses >= LOCAL_EDIT_MISSES_BEFORE_REWRITE ? { hint: consecutiveMisses + " edits in a row did not match this file. Do not guess again: read it with " + tools.read + ", then copy the exact lines into a new edit, or write the whole corrected file with " + tools.write + "." } : {}) };
+}
+
 /** Which edits of a refused batch missed, and after two misses in a row on the unchanged file, what to do instead. */
-async function editMissFields(editMisses: EditMisses, context: ToolExecutionContext, path: string, content: string, missingEdits: readonly number[], read: string): Promise<JsonObject> {
+async function editMissFields(editMisses: LocalEditMisses, context: ToolExecutionContext, path: string, content: string, missingEdits: readonly number[], read: string): Promise<JsonObject> {
   const key = `${context.runId}\0${await fileMutationKey(context.sandbox, path)}`;
   const misses = editMisses.miss(key, createHash("sha256").update(content, "utf8").digest("hex"));
   return { ...reportEditMiss(misses, missingEdits, { read, write: "file_write" }) } as unknown as JsonObject;

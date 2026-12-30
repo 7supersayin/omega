@@ -4,20 +4,20 @@
   "docs": {
     "docs/public-docs/tutorials/sql-analyst.md": {
       "packages/core/src/framework.ts:2989-2999": [{ "text": "* ```", "sha": "6237f4160371" }],
-      "packages/core/src/runtime.ts:10991": [{ "text": "return toolApprovalReason(tool, this.approvalRiskThreshold, this.unannotatedTools) ?? this.approvalRequired?.(tool, call);", "sha": "d4af17aa4c19" }],
-      "packages/core/src/runtime.ts:11866-11899": [{ "text": "function toolApprovalReason(", "sha": "f2b9ad0f57f5" }],
-      "packages/core/src/runtime.ts:11884-11887": [{ "text": "if (approvalPolicyField(policy, \"mode\") === \"always\") {", "sha": "4e4af5e69486" }],
-      "packages/core/src/runtime.ts:11985-12006": [{ "text": "function rejectedToolResult(call: ToolCall, decision: ToolApprovalDecision): ToolResult {", "sha": "55ef13c9b991" }],
+      "packages/core/src/runtime.ts:10991": [{ "text": "}));", "sha": "5afe8aa33b5c" }],
+      "packages/core/src/runtime.ts:11866-11899": [{ "text": "...(ownField(record, \"ownerId\") !== undefined ? { ownerId: ownField(record, \"ownerId\")! } : {}), // own ids only (P-POLL PP-48)", "sha": "8826fb472b66" }],
+      "packages/core/src/runtime.ts:11884-11887": [{ "text": ": undefined;", "sha": "88a6e8cb8e9c" }],
+      "packages/core/src/runtime.ts:11985-12006": [{ "text": "if (posture === \"plan\") return { refusedBy: \"plan_mode\", promptShown: false };", "sha": "2e438ec1f8e9" }],
       "packages/core/src/runtime.ts:1888": [{ "text": "* Release policy checked against each agent's contract before the first model call. A refusal fails", "sha": "b6a4db50ae37" }],
       "packages/core/src/runtime.ts:2368": [{ "text": "/** The resolved `dualProcess` option; see {@link OmegaRuntimeOptions.dualProcess}. */", "sha": "556c96fa18a2" }],
-      "packages/core/src/runtime.ts:5165-5176": [{ "text": "// own router if the caller also configured dual-process, or default to a safe neutral signal.", "sha": "f66c21c84630" }],
-      "packages/core/src/runtime.ts:5307-5311": [{ "text": "turn,", "sha": "e504f7bf3d7e" }],
-      "packages/core/src/runtime.ts:6591-6599": [{ "text": "// turn into finalization/`OmegaFinalResponseRequiredError` instead of ever reaching here.", "sha": "eab4227c3056" }],
-      "packages/core/src/runtime.ts:7839-7853": [{ "text": "idempotencyKey,", "sha": "2f8488d07fe6" }],
-      "packages/core/src/runtime.ts:8676-8683": [{ "text": "taskId: journalExecution.taskId,", "sha": "69e94ed73e47" }],
-      "packages/core/src/runtime.ts:8792-8841": [{ "text": "...(runCall === call ? {} : { toolSuspensionArguments: runCall.arguments })", "sha": "48f19b7962cf" }],
-      "packages/core/src/runtime.ts:8843-8849": [{ "text": "const checkedWrappedArguments = new Set<string>([canonicalJson(runCall.arguments)]);", "sha": "7f3230f8dd6d" }],
-      "packages/core/src/tools.ts:955-991": [{ "text": "const failed: ToolResult = {", "sha": "b088897c6098" }]
+      "packages/core/src/runtime.ts:5165-5176": [{ "text": "// ── /Context-manager: assemble ──────────────────────────────────────", "sha": "0cfd126a8546" }],
+      "packages/core/src/runtime.ts:5307-5311": [{ "text": "", "sha": "cc59eaa81f0f" }],
+      "packages/core/src/runtime.ts:6591-6599": [{ "text": "", "sha": "b0ebb83d2984" }],
+      "packages/core/src/runtime.ts:7839-7853": [{ "text": "): Promise<void> => {", "sha": "a4d048b3d045" }],
+      "packages/core/src/runtime.ts:8676-8683": [{ "text": "// Re-read the live provider capability immediately before execution. A provider may be", "sha": "57aa83b2dd4f" }],
+      "packages/core/src/runtime.ts:8792-8841": [{ "text": "idempotencyKey: journalExecution.idempotencyKey, stepKind: \"activity\", status: \"failed\", input: journalExecution.identity.input,", "sha": "6c886374b83c" }],
+      "packages/core/src/runtime.ts:8843-8849": [{ "text": "} catch { /* The original tool error remains authoritative when a trace sink fails. */ }", "sha": "f7b5d3441039" }],
+      "packages/core/src/tools.ts:955-991": [{ "text": "name,", "sha": "5ffb21d6fa3a" }]
     }
   }
 }

@@ -454,15 +454,26 @@ export function canonicalToolArguments(
  * the reply, so the approval gate, the middleware, the transcript and the tool all see the same arguments. The same
  * object comes back when nothing changes.
  */
+export interface CanonicalToolArgumentsOptions {
+  /** Tool names whose original argument keys must reach strict validation unchanged. */
+  readonly preserveAliasesFor?: ReadonlySet<string>;
+}
+
 export function withCanonicalToolArguments(
   response: ModelResponse,
   toolNamed: (name: string) => Pick<ToolDefinition, "inputSchema"> | undefined,
+  options: CanonicalToolArgumentsOptions = {},
 ): ModelResponse {
   const calls = response.toolCalls;
   if (!Array.isArray(calls) || calls.length === 0) return response;
   let changed = false;
   const next = calls.map((call) => {
-    if (call.argumentsError !== undefined || !ALIASES.has(call.name)) return call;
+    if (
+      call.argumentsError !== undefined ||
+      !ALIASES.has(call.name) ||
+      options.preserveAliasesFor?.has(call.name) === true
+    )
+      return call;
     const args = canonicalToolArguments(
       call.name,
       call.arguments,

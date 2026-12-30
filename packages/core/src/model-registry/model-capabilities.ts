@@ -70,7 +70,8 @@ export function declaredModelCapabilities(
   try {
     text = readFileSync(file, "utf8");
   } catch (error) {
-    if (!named && (error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!named && (code === "ENOENT" || code === "EACCES" || code === "EPERM")) return undefined;
     throw new Error(
       `The model capabilities file ${file} could not be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"}).`,
     );
