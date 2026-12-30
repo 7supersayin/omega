@@ -107,7 +107,7 @@
       "packages/cli/src/chat/tui/live-controller.ts:9665-9699": [{ "text": "publishTurnRequests();", "sha": "f02105e7ea7e" }],
       "packages/cli/src/chat/tui/live-controller.ts:993-1018": [{ "text": "// hands this function the gateway command's own argv, and embedding callers construct it", "sha": "7f7b9a65c9f8" }],
       "packages/cli/src/chat/tui/mock-controller.ts:68-111": [{ "text": "// Society routing (Phase F): when on, `submit` scripts a multi-agent society turn — a live tree that grows", "sha": "152307168eb4" }],
-      "packages/cli/src/chat/tui/slash.ts:857-901": [{ "text": "const mode = parseSwitchArgument(trimmed);", "sha": "eba33ef33864" }],
+      "packages/cli/src/chat/tui/slash.ts:854-898": [{ "text": "const mode = parseSwitchArgument(trimmed);", "sha": "eba33ef33864" }],
       "packages/cli/src/chat/tui/team-draw.ts:1-4": [{ "text": "/**", "sha": "365f2e743288" }],
       "packages/cli/src/chat/tui/team-log.ts:1-6": [{ "text": "/**", "sha": "4c0b7f1891ec" }],
       "packages/cli/src/chat/tui/team-rows.ts:1-9": [{ "text": "/**", "sha": "08bbd1eedaf8" }],

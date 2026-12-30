@@ -225,7 +225,7 @@ More errors are listed under [Societies and subagents](../../help/troubleshootin
 
 <details><summary>Source</summary>
 
-The variables a sandbox with `inheritEnv: false` passes (`packages/core/src/sandbox.ts:7167-7203`); a program that cannot start (`packages/core/src/subagents.ts:1247-1269`); the failed and timed-out sessions, tested in `examples/docs/how-to/multi-agent/hma2/supervise-coding-agent.test.ts:57-86`.
+The variables a sandbox with `inheritEnv: false` passes (`packages/core/src/sandbox.ts:7163-7199`); a program that cannot start (`packages/core/src/subagents.ts:1247-1269`); the failed and timed-out sessions, tested in `examples/docs/how-to/multi-agent/hma2/supervise-coding-agent.test.ts:57-86`.
 
 </details>
 
