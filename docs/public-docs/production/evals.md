@@ -1058,6 +1058,7 @@ Regression suite: regressions.eval.json (1 failed case)
 - names-order: passed score=1.000 trace=<trace id>
 - gives-status: failed score=0.500 trace=<trace id>; failed: output.contains
   output: Echo: Where is order B-200?
+  reason: output.contains: Output contained 0/2 expected text fragment(s). Expected any of: "shipped", "processing".
 (exit 1)
 $ omega eval --spec chat.agent.json --suite omega.eval.json --provider chat-completions --provider-id local-llama --model openai/gpt-oss-120b
 Warning: OMEGA_MODEL_API_KEY is not set; sending requests without a key.
@@ -1427,7 +1428,7 @@ model call throws in case b: a passed: Output contained 1/1 expected text fragme
 
 - **An invalid suite is refused before any case runs**, with the path of the first bad field. That covers no cases, an unknown judge kind, and a `tool.sequence` mode that is not exactly `exact`, `prefix` or `subsequence`. `assertEvalSuite` and `validateJudges` run the checks; `parseEvalSuite` runs them on parsed JSON. A suite with no judges at either level and no near-miss keys still scores 1 per case when its agent runs complete.
 - **Judge-key validation checks each suite and case object separately.** For each suite or case object without its own `judges` key, `parseEvalSuite` / `assertEvalSuite` reject `judge` in any letter case, a differently cased `judges`, or a key one case-sensitive edit from `judges` (insertion, deletion, substitution or adjacent transposition). The error names the JSON path and includes `did you mean "judges"?`. Objects with their own `judges` key keep extra keys, and unrelated metadata stays allowed.
-- **A judge missing a required parameter throws** after its case has run, and the suite rejects.
+- **A judge missing a required parameter throws** after its case ran. `omega eval` refuses it before any case runs.
 - **A tool that throws fails a judge, not the run.** The call is recorded with `ok: false`, and `tool.success_rate` sees it.
 - **An agent with `tools: []` is offered no registered tool**, as on `app.run`, in evals and simulations alike. A call it makes to one anyway is refused and recorded with `ok: false`.
 - **A model call that throws fails its case, not the suite.** The case gets `error` with the message and score 0, each of its judges fails with the reason `run failed: <message>`, and the other cases still run. `omega eval` prints the error on the case's line and exits 1. An agent the runtime refuses to run at all, such as one whose model has no registered provider, still rejects the suite with `Agent contract blocked: ...` before any case runs.

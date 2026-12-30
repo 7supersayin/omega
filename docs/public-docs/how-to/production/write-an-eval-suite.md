@@ -107,7 +107,7 @@ Each case is a fresh run of the spec: its instructions become the system prompt 
 
 ### Read why a case failed
 
-`--json` adds the answer each case got, and each judge's `score` and `reason`:
+Under a failed case, the output shows its answer and a `reason:` line. `--json` has the answer of every case, and each judge's `score` and `reason` in full:
 
 <!-- verified-by: examples/docs/how-to/production/hp2/write-an-eval-suite/check.test.ts -->
 ```bash
@@ -161,6 +161,7 @@ Result: failed (2/3 cases, score 0.889)
 - return-window: passed score=1.000 trace=<trace id>
 - damaged-item: failed score=0.667 trace=<trace id>; failed: asks-for-photo
   output: Sorry it arrived cracked. You can return it within 30 days of delivery.
+  reason: asks-for-photo: Output contained 0/2 expected text fragment(s). Expected any of: "photo", "picture".
 - refund-method: passed score=1.000 trace=<trace id>
 (exit 1)
 $ omega eval ... --json > result.json

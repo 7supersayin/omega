@@ -7,6 +7,8 @@
       "packages/cli/src/cli-main.ts:10735-10762": [{ "text": "...input.result.turnResults.map((turn) => {", "sha": "23b3a048d9c6" }],
       "packages/cli/src/contract-registries.ts:143-156": [{ "text": "export async function projectRuntimeCapabilities(input: {", "sha": "739f39f37882" }],
       "packages/cli/src/eval-ci-gate.ts:45-46": [{ "text": "export function evalSuiteExitCode(result: EvalSuiteResult, failOnRegression: boolean): number {", "sha": "971d2f080a30" }],
+      "packages/cli/src/eval-judge-preflight.ts:35-73": [{ "text": "export function assertSuiteJudgesRun(suite: EvalSuite, route: ModelRoute): void {", "sha": "ddb14bf865f6" }],
+      "packages/cli/src/eval-judge-preflight.ts:94-110": [{ "text": "function assertJudgeScores(judge: EvalJudgeSpec, where: string): void {", "sha": "06875c772759" }],
       "packages/cli/src/release-command.ts:1440-1443": [{ "text": "const refusal = await agentReleasePromotionRefusal(release, environment ?? release.environment, valueAfter(args, \"--capabilities\"));", "sha": "0297c0c7c515" }],
       "packages/cli/src/release-command.ts:1494-1502": [{ "text": "try {", "sha": "2db4c50d5502" }],
       "packages/cli/src/release-command.ts:1519-1534": [{ "text": "payload: {", "sha": "d454e3ef2aca" }],
