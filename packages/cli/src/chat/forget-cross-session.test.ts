@@ -68,11 +68,30 @@ describe("/forget in a later session", () => {
 
     const plan = await planForgetTargets(store, "tractor", sessionB);
     expect(plan.direct.map((record) => record.content)).toEqual(["I drive a green tractor"]);
-    expect(plan.derived.length).toBeGreaterThan(0);
+    // The recalled copy of session A and the exact words of another chat of this project, as the one line the preview gives them.
+    expect(plan.derived.map((record) => record.content)).toEqual([
+      "what memory kept of 2 messages that say it too (the messages stay in their chats)",
+    ]);
 
     const report = await forgetUserFactsReport(store, "tractor", sessionB);
     expect(report.failed).toEqual([]);
-    expect(report.erased).toHaveLength(2);
+    expect(report.erased.map((one) => one.content)).toEqual([
+      "I drive a green tractor",
+      "what memory kept of 2 messages that say it too (the messages stay in their chats)",
+    ]);
+    // What went, and what an undo brings back: the fact (of the whole project, no session) and those two messages.
+    expect(
+      (report.snapshots ?? [])
+        .map(
+          (record) =>
+            `${record.workspaceId}/${record.sessionId ?? "project"}/${record.agentId}: ${record.content}`,
+        )
+        .sort(),
+    ).toEqual([
+      "proj-x/project/chat: I drive a green tractor",
+      "proj-x/sess-a/chat: Known facts about the user:\n- I drive a green tractor\n\nWhat do I drive?",
+      "proj-x/sess-other/other-agent: I drive a green tractor",
+    ]);
 
     // The recalled copy and the exact words of another chat of this project go; an assistant's own paraphrase stays,
     // as in any other chat (forget-past-turns.test.ts). Another project's copy is never this project's.

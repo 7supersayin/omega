@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Terminal } from "@xterm/headless";
+import { isPostureRefusal } from "@omega/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render } from "ink-testing-library";
 import { makeChatApproveTool } from "./approval-gate.js";
@@ -268,27 +269,25 @@ for (const card of cardTypes) {
   });
 }
 
-// REG2-001. Above the real unifiedDiff budget, the hunk-only fallback is not a review.
-for (const hidden of [false, true]) for (const key of ["ENTER", "ONCE", "SESSION"] as const) {
-  const id = `AS3-REG2001-${hidden ? "HIDDEN" : "PRINTABLE"}-${key}`;
+// REG2-001. Above the real unifiedDiff budget, the hunk-only fallback is not a review:
+// the real gate refuses such a write before any card, so no key can grant it.
+for (const hidden of [false, true]) {
+  const id = `AS3-REG2001-${hidden ? "HIDDEN" : "PRINTABLE"}`;
   it(id, async () => {
     const current = Array.from({ length: 1001 }, (_, index) => `old${index}`).join("\n");
     const proposed = Array.from({ length: 1001 }, (_, index) => `replacement${index}`
       + (hidden && index === 1000 ? cp(0x200b) : "")).join("\n");
-    const request = await writeRequest(id, proposed, current);
-    const noChangedContent = !request.detail?.includes("replacement1000");
-    expect(request.kind === "file_edit" && request.detail !== undefined,
-      `${id}: real oversized rewrite reached edit confirmation`).toBe(true);
-    const view = mount(request, 120, 40);
-    try {
-      await pause();
-      const screen = await painted(view.lastFrame() ?? "", 120, 40);
-      arm(); view.stdin.write(key === "ENTER" ? cp(13) : key === "ONCE" ? "1" : "2"); await keyAlone(); await pause();
-      if (key === "SESSION") { arm(); view.stdin.write(cp(13)); await enterCounts(); }
-      const granted = view.decisions.some((decision) => decision !== "deny");
-      measure(id, { noChangedContent, warning: screen.warning, granted });
-      expect.soft(screen.warning === hidden, `${id}: warning provenance survives the diff budget fallback`).toBe(true);
-      expect(!granted, `${id}: undisplayable changed content never counts as fully reviewed`).toBe(true);
-    } finally { view.unmount(); }
+    const input = producerInput("WRITEADDED", "fixture");
+    let asked = 0;
+    const result = await makeChatApproveTool({ isTty: true, color: false, confirm: async () => { asked += 1; return true; } },
+      true, fixtureSandbox({ ...input, current, workspace: directory }), false, () => [],
+      undefined, undefined, undefined, undefined,
+      directoryTrustAutoApprovalGate({ workspaceRoot: directory, env: { OMEGA_HOME: directory } }))(
+      asBuiltInCall({ ...input.request, arguments: { path: "fixture.txt", content: proposed } }));
+    measure(id, { asked, approved: result.approved });
+    expect(asked, `${id}: nobody is asked about a change the card cannot show`).toBe(0);
+    expect(result.approved, `${id}: undisplayable changed content never counts as fully reviewed`).toBe(false);
+    expect(isPostureRefusal(result), `${id}: refused as a limit of the card`).toBe(true);
+    expect(result.reason, `${id}: the refusal says why`).toMatch(/too large to show/u);
   });
 }

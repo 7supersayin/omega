@@ -166,7 +166,8 @@ describe("interactive line source (real PTY)", () => {
     const run = await drive([
       ["wait", "Omega asks before it", 60], ["sleep", 1.5],
       ["send", "! sleep 30\r"], ["wait", "running sleep 30", 20], ["sleep", 1],
-      ["send", "\u0003"], ["sleep", 1],
+      // The box of the command closes, stopped, and the prompt reads again.
+      ["send", "\u0003"], ["wait", "\u2514\u2500", 10], ["wait", "\u001b[?2004h", 10],
       ["send", "still here\r"], ["wait", "Echo: still here", 20],
       ["send", "/exit\r"], ["wait", "ended", 20]
     ]);
@@ -193,7 +194,8 @@ describe("interactive line source (real PTY)", () => {
       ["send", "slow-turn t2\r"], ["sleep", 3],
       ["send", "\u0003"], ["wait", "interrupted", 15], ["sleep", 1],
       // The reply after an interrupt carries a steering preamble before the typed text.
-      ["send", "after t3\r"], ["wait", "Stub: ", 30], ["sleep", 1],
+      // The prompt asks for marked pastes again each time it reads a line: the turn is over.
+      ["send", "after t3\r"], ["wait", "Stub: ", 30], ["wait", "\u001b[?2004h", 10],
       ["send", "/exit\r"], ["wait", "ended", 20]
     ], { OMEGA_MODEL_BASE_URL: baseUrl, OMEGA_MODEL_API_KEY: "stub-key", OMEGA_MODEL: "stub-model" }, {
       args: ["--backend", "gateway", "--model", "stub-model"],
