@@ -25,8 +25,14 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
 });
 
-async function firstBranch(given: { readonly branchAtStart?: string }): Promise<string | undefined> {
-  const provider: ModelProvider = { id: "fixture", supports: ["text"], generate: async () => ({ content: "ok" }) };
+async function firstBranch(given: {
+  readonly branchAtStart?: string;
+}): Promise<string | undefined> {
+  const provider: ModelProvider = {
+    id: "fixture",
+    supports: ["text"],
+    generate: async () => ({ content: "ok" }),
+  };
   controller = createLiveTuiController({
     io: { provider, memory: new InMemoryMemoryStore(), workspace: folder },
     args: ["--model", "fixture", "--no-society-auto"],
@@ -36,9 +42,16 @@ async function firstBranch(given: { readonly branchAtStart?: string }): Promise<
   const branches: string[] = [];
   const nothing = (): void => {};
   const events: TuiEventHandlers = {
-    onMessage: nothing, onStreamDelta: nothing, onStreamEnd: nothing, onTool: nothing, onThinking: nothing,
+    onMessage: nothing,
+    onStreamDelta: nothing,
+    onStreamEnd: nothing,
+    onTool: nothing,
+    onThinking: nothing,
     onStatus: ({ branch }) => void (branch !== undefined && branches.push(branch)),
-    onApproval: nothing, onModelOptions: nothing, onSocietyTree: nothing, onExit: nothing,
+    onApproval: nothing,
+    onModelOptions: nothing,
+    onSocietyTree: nothing,
+    onExit: nothing,
   };
   await controller.start(events);
   return branches[0];

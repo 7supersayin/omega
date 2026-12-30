@@ -1,12 +1,27 @@
 // The parts of the first screen, joined into a few files: the same program runs, in the same order, and nothing asks for a part that is gone.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as esbuild from "esbuild";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MOMENTS, doesSomething, fromJoined, groupsOf, joinFirstParts, loadsOfOthers } from "./bundle-first-parts.mjs";
+import {
+  MOMENTS,
+  doesSomething,
+  fromJoined,
+  groupsOf,
+  joinFirstParts,
+  loadsOfOthers,
+} from "./bundle-first-parts.mjs";
 import { FIRST_SCREEN } from "./start-pack.mjs";
 
 const SOURCES = {
@@ -30,7 +45,8 @@ let root;
 beforeEach(() => {
   root = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-first-parts-")));
   mkdirSync(path.join(root, DIST, "chat"), { recursive: true });
-  for (const [name, text] of Object.entries(SOURCES)) writeFileSync(path.join(root, DIST, name), text);
+  for (const [name, text] of Object.entries(SOURCES))
+    writeFileSync(path.join(root, DIST, name), text);
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -52,7 +68,11 @@ async function bundled() {
   return metafile;
 }
 const run = (...args) => {
-  const { stdout, stderr } = spawnSync(process.execPath, [path.join(root, "out/omega.mjs"), ...args], { encoding: "utf8" });
+  const { stdout, stderr } = spawnSync(
+    process.execPath,
+    [path.join(root, "out/omega.mjs"), ...args],
+    { encoding: "utf8" },
+  );
   return stdout + stderr;
 };
 const parts = () => readdirSync(path.join(root, "out/chunks")).sort();
@@ -105,7 +125,9 @@ describe("the parts of the first screen", () => {
     rmSync(path.join(root, "out"), { recursive: true });
     const wide = await bundled();
     await join(wide, everything);
-    expect(loadsOfOthers(wide.outputs, moments).get(names[0]) - before.get(names[0])).toBeGreaterThan(100);
+    expect(
+      loadsOfOthers(wide.outputs, moments).get(names[0]) - before.get(names[0]),
+    ).toBeGreaterThan(100);
   });
 
   it("stop the bundle when another start point got more than the cap after all", async () => {
@@ -118,30 +140,53 @@ describe("the parts of the first screen", () => {
 
   it("stay alone when they do something as they load and others need them", () => {
     const does = (text) => doesSomething(text, ts);
-    expect(does('import { a } from "./a.mjs"; var b = a(); class C {} function d() {} export { b, C, d };')).toBe(false);
+    expect(
+      does(
+        'import { a } from "./a.mjs"; var b = a(); class C {} function d() {} export { b, C, d };',
+      ),
+    ).toBe(false);
     expect(does('import { a } from "./a.mjs"; a(); export {};')).toBe(true);
     expect(does("if (process.stdin.isTTY) hold();")).toBe(true);
   });
 
   it("leave a record that names every file and what it needs", async () => {
     const metafile = await bundled();
-    const held = Object.values(metafile.outputs).flatMap(({ inputs }) => Object.keys(inputs)).sort();
+    const held = Object.values(metafile.outputs)
+      .flatMap(({ inputs }) => Object.keys(inputs))
+      .sort();
     await join(metafile);
     const { outputs } = metafile;
-    expect(Object.values(outputs).flatMap(({ inputs }) => Object.keys(inputs)).sort()).toEqual(held);
-    expect(Object.keys(outputs).filter((file) => file.includes("/chunks/")).map((file) => path.basename(file)).sort()).toEqual(parts());
+    expect(
+      Object.values(outputs)
+        .flatMap(({ inputs }) => Object.keys(inputs))
+        .sort(),
+    ).toEqual(held);
+    expect(
+      Object.keys(outputs)
+        .filter((file) => file.includes("/chunks/"))
+        .map((file) => path.basename(file))
+        .sort(),
+    ).toEqual(parts());
     for (const { imports } of Object.values(outputs))
-      for (const made of imports) if (made.external !== true) expect(outputs).toHaveProperty([made.path]);
+      for (const made of imports)
+        if (made.external !== true) expect(outputs).toHaveProperty([made.path]);
     // What is loaded later keeps its name, and is found by the module it stands for.
-    expect(Object.values(outputs).map(({ entryPoint }) => entryPoint)).toContain(`${DIST}/chat/screen.js`);
+    expect(Object.values(outputs).map(({ entryPoint }) => entryPoint)).toContain(
+      `${DIST}/chat/screen.js`,
+    );
   });
 
   it("keep the line that names a module above its code, for the checks of a release", async () => {
     const metafile = await bundled();
     await join(metafile);
-    const text = parts().map((name) => readFileSync(path.join(root, "out/chunks", name), "utf8")).join("\n");
+    const text = parts()
+      .map((name) => readFileSync(path.join(root, "out/chunks", name), "utf8"))
+      .join("\n");
     for (const name of ["ui.js", "words.js", "chat/screen.js"])
-      expect(text.split(`\n// ${DIST}/${name}\n`).length + Number(text.startsWith(`// ${DIST}/${name}\n`))).toBe(2);
+      expect(
+        text.split(`\n// ${DIST}/${name}\n`).length +
+          Number(text.startsWith(`// ${DIST}/${name}\n`)),
+      ).toBe(2);
     expect(text).not.toContain("omega-part-of");
     expect(text).not.toContain("out/chunks/");
   });
@@ -157,24 +202,36 @@ describe("the parts of the first screen", () => {
   it("are not joined when a file would then wait for itself", async () => {
     const metafile = await bundled();
     const of = (name) =>
-      Object.entries(metafile.outputs).find(([, { inputs }]) => Object.hasOwn(inputs, `${DIST}/${name}`))[0];
+      Object.entries(metafile.outputs).find(([, { inputs }]) =>
+        Object.hasOwn(inputs, `${DIST}/${name}`),
+      )[0];
     // `screen` needs `ui`, and that needs `base`: the first and the last cannot be one file.
     await expect(
-      joinFirstParts({ esbuild, metafile, repoRoot: root, groups: [[of("base.js"), of("chat/screen.js")]] }),
+      joinFirstParts({
+        esbuild,
+        metafile,
+        repoRoot: root,
+        groups: [[of("base.js"), of("chat/screen.js")]],
+      }),
     ).rejects.toThrow(/needs a file that needs it/);
   });
 
   it("say which start point the bundle does not have", async () => {
     const { outputs } = await bundled();
-    expect(() => groupsOf(outputs, { moments: [["index"], ["gone"]] })).toThrow(/no part for packages\/cli\/dist\/gone\.js/);
+    expect(() => groupsOf(outputs, { moments: [["index"], ["gone"]] })).toThrow(
+      /no part for packages\/cli\/dist\/gone\.js/,
+    );
   });
 });
 
 it("an import is taken from the new file, by the name it has there", () => {
   const joined = new Map([["chunk-A.mjs", { to: "first-1.mjs", before: "p3_" }]]);
-  const written = 'import {\n  a,\n  b as c\n} from "./chunk-A.mjs";\nimport "./chunk-A.mjs";\nimport {\n  d\n} from "./chunk-B.mjs";\n';
+  const written =
+    'import {\n  a,\n  b as c\n} from "./chunk-A.mjs";\nimport "./chunk-A.mjs";\nimport {\n  d\n} from "./chunk-B.mjs";\n';
   expect(fromJoined(written, joined)).toBe(
     'import {\n  p3_a as a,\n  p3_b as c\n} from "./first-1.mjs";\nimport "./first-1.mjs";\nimport {\n  d\n} from "./chunk-B.mjs";\n',
   );
-  expect(fromJoined('import {\n  a\n} from "./chunks/chunk-A.mjs";', joined)).toBe('import {\n  p3_a as a\n} from "./chunks/first-1.mjs";');
+  expect(fromJoined('import {\n  a\n} from "./chunks/chunk-A.mjs";', joined)).toBe(
+    'import {\n  p3_a as a\n} from "./chunks/first-1.mjs";',
+  );
 });

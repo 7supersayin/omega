@@ -75,6 +75,16 @@ function parseAt(text, file, where) {
   }
 }
 
+function stayOnMinorLine(policy, last) {
+  const decision = policy?.ownerDecisions?.stayOnMinorLine;
+  if (!decision || !last || typeof decision.line !== "string") return false;
+  return decision.line === last.version.split(".").slice(0, 2).join(".");
+}
+
+function lowerMinorBump(bump, active) {
+  return active && bump === "minor" ? "patch" : bump;
+}
+
 function reportsFromTree(tree, entries) {
   const reports = new Map();
   for (const [key, record] of entries) {
@@ -206,8 +216,11 @@ export function planRelease({ root = REPO_ROOT, tree = workingTree(root), versio
   } else {
     plan.kind = line === undefined ? "next" : "line";
     if (line !== undefined) plan.line = String(line);
-    const bump = maxBump(valid.flatMap((changeset) => Object.values(changeset.packages)));
+    const stay = stayOnMinorLine(policy, last);
+    const requestedBump = maxBump(valid.flatMap((changeset) => Object.values(changeset.packages)));
+    const bump = lowerMinorBump(requestedBump, stay);
     plan.bump = bump;
+    if (stay) checks.push({ check: "stay-on-minor-line", result: "pass", detail: `owner decision keeps non-breaking minor work on ${last.version.split(".").slice(0, 2).join(".")}.y; ${requestedBump} is treated as ${bump}` });
     plan.version = bump === "none" ? null : bumpVersion(last.version, bump);
     const breakingSources = [...breakingChangesets.map((c) => `${c.file}: ${c.summary}`), ...changelog.entries.map((entry) => `CHANGELOG.md Unreleased Breaking: ${entry.split("\n", 1)[0].slice(0, 100)}`), ...packageEntries];
     if (breakingSources.length && bump !== "major") {
@@ -235,7 +248,8 @@ export function planRelease({ root = REPO_ROOT, tree = workingTree(root), versio
         const compatible = valid.flatMap((changeset) => changeset.compatible.map((record) => ({ ...record, file: changeset.file })));
         const { findings: apiFindings, needed } = assessApiChanges({ entries, before: released.reports, after: now, compatible });
         const findings = [...tierChanges, ...apiFindings];
-        const need = maxBump([...needed.values(), ...tierChanges.map((change) => change.bump)]);
+        const requestedNeed = maxBump([...needed.values(), ...tierChanges.map((change) => change.bump)]);
+        const need = lowerMinorBump(requestedNeed, stay);
         plan.apiNeeds = need;
         plan.apiFindings = findings.length;
         if (bumpRank(bump) < bumpRank(need)) {

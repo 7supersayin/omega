@@ -20,6 +20,7 @@
 //   node scripts/check-no-proto-reads.mjs --update-baseline  # rewrite the baseline from the current findings
 
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProjectProgram, findingKey, projectFileNames, scannerOptions, scanSourceFile } from "./lib/proto-reads.mjs";
@@ -212,12 +213,15 @@ export function scanProjects(root, config) {
   const findings = [];
   const filesScanned = [];
   const paths = config.workspaceSources === false ? undefined : workspacePaths(root);
-  let oldProgram;
+  const plans = scanPlan(root, config);
+  const allFiles = [...new Set(plans.flatMap(({ files }) => files))];
+  if (allFiles.length === 0) return { findings, filesScanned };
+  // TypeScript retains every program graph it creates. Build one shared graph for the complete
+  // scan instead of one graph per package; this keeps the CI heap bounded without dropping files.
+  const first = plans[0].project;
+  const program = createProjectProgram(resolve(root, first.tsconfig), allFiles.map((file) => resolve(root, file)), { paths, baseUrl: root });
   const optionCache = new Map();
-  for (const { project, files } of scanPlan(root, config)) {
-    // A project may name its own field list, and a gate file may add fields (gateFileFields).
-    const program = createProjectProgram(resolve(root, project.tsconfig), undefined, { paths, baseUrl: root, oldProgram });
-    oldProgram = program;
+  for (const { project, files } of plans) {
     const wanted = new Set(files);
     for (const sourceFile of program.getSourceFiles()) {
       const file = relative(root, sourceFile.fileName);
@@ -291,11 +295,31 @@ export function baselineFrom(findings, previous) {
   };
 }
 
+function scanProjectsChunked(root, config) {
+  const findings = [];
+  const filesScanned = [];
+  const script = fileURLToPath(import.meta.url);
+  for (let index = 0; index < config.projects.length; index += 1) {
+    const child = spawnSync(process.execPath, [script, "--project-index", String(index)], {
+      cwd: root,
+      env: { ...process.env, OMEGA_NO_PROTO_ROOT: root },
+      encoding: "utf8",
+      maxBuffer: 128 * 1024 * 1024,
+    });
+    if (child.status !== 0) throw new Error(child.stderr || `no-proto project ${index} exited ${child.status}`);
+    const report = JSON.parse(child.stdout);
+    findings.push(...report.findings);
+    filesScanned.push(...report.filesScanned);
+  }
+  findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column);
+  return { findings, filesScanned };
+}
+
 export function runCheck(root, { useBaseline = true } = {}) {
   const config = JSON.parse(readFileSync(resolve(root, CONFIG_PATH), "utf8"));
   const configProblems = validateConfig(config);
   const gaps = coverageGaps(root, config);
-  const { findings, filesScanned } = scanProjects(root, config);
+  const { findings, filesScanned } = scanProjectsChunked(root, config);
   let baseline = { protocol: BASELINE_PROTOCOL, entries: [] };
   if (useBaseline) baseline = JSON.parse(readFileSync(resolve(root, BASELINE_PATH), "utf8"));
   const problems = [...configProblems, ...(useBaseline ? validateBaseline(baseline, config) : [])];
@@ -327,11 +351,16 @@ const directRun = process.argv[1] !== undefined && resolve(process.argv[1]) === 
 if (directRun) {
   const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
   const args = new Set(process.argv.slice(2));
-  if (args.has("--update-baseline")) {
+  if (args.has("--project-index")) {
+    const config = JSON.parse(readFileSync(resolve(root, CONFIG_PATH), "utf8"));
+    const index = Number(process.argv[process.argv.indexOf("--project-index") + 1]);
+    const result = scanProjects(root, { ...config, projects: [config.projects[index]] });
+    process.stdout.write(JSON.stringify(result));
+  } else if (args.has("--update-baseline")) {
     const config = JSON.parse(readFileSync(resolve(root, CONFIG_PATH), "utf8"));
     let previous;
     try { previous = JSON.parse(readFileSync(resolve(root, BASELINE_PATH), "utf8")); } catch { previous = undefined; }
-    const { findings } = scanProjects(root, config);
+    const { findings } = scanProjectsChunked(root, config);
     writeFileSync(resolve(root, BASELINE_PATH), `${JSON.stringify(baselineFrom(findings, previous), null, 2)}\n`);
     console.log(`no-proto-reads: wrote ${findings.length} entries to ${BASELINE_PATH}`);
   } else {

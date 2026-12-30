@@ -9,7 +9,7 @@ import { isNewerRelease } from "../../cli-version.js";
  * lines of the next release: no comments inside.
  */
 export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = {
-  "1.18.0": [
+  "1.17.1": [
     "Speak to a running swarm, or add agents to it",
     "Each writing agent has its own git worktree",
     "Say 100 agents: Omega cuts the work to match",

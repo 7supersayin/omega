@@ -1,5 +1,5 @@
 ---
-"@omega/cli": minor
+"@omega/cli": patch
 ---
 
 Added: `omega doctor --proxy` asks the proxy that Claude Code or Codex is set up with, says where its key comes from without showing it, and names the `omega login` command that connects it to Omega.

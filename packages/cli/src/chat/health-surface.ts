@@ -63,7 +63,7 @@ export interface ChatHealthSlashCommandInput {
   readonly limit?: ChatLimit;
   readonly getBackgroundTasks: () => readonly ChatStatusBackgroundTask[];
   readonly getProviderUsageStatus?: () => ChatUsageStatusInput["providerUsage"];
-  readonly getAccountUsage?: (refresh: boolean) => Promise<{ readonly account?: ChatUsageStatusInput["account"]; readonly rateLimits?: ChatUsageStatusInput["rateLimits"]; readonly fetchedAt?: string } | undefined>;
+  readonly getAccountUsage?: (refresh: boolean) => Promise<{ readonly account?: ChatUsageStatusInput["account"]; readonly rateLimits?: ChatUsageStatusInput["rateLimits"]; readonly fetchedAt?: string; readonly accounts?: ChatUsageStatusInput["accounts"] } | undefined>;
   readonly getGatewayMonthlyQuota?: () => GatewayMonthlyQuota | undefined;
   /** Local society lane counts for the `/framework` society line. Absent ⇒ the line is unchanged. */
   readonly getSocietyLanes?: () => SocietyLaneTreeSummary | undefined;

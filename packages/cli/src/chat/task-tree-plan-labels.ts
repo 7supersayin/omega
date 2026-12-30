@@ -15,20 +15,28 @@ export interface ChatTaskPlanNodeOrigin {
 
 const ADDED_NODE_REASONS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^capabilities(?:-\d+)?$/u, "maps Omega's own capability stack for a request about Omega"],
-  [/^runtime-organs(?:-\d+)?$/u, "maps Omega's runtime organs (tool forge, realtime, session continuity) for a request about Omega"],
+  [
+    /^runtime-organs(?:-\d+)?$/u,
+    "maps Omega's runtime organs (tool forge, realtime, session continuity) for a request about Omega",
+  ],
   [/^external-research(?:-\d+)?$/u, "gathers current outside context the plan did not cover"],
   [/^inspect(?:-\d+)?$/u, "inspects the context before the planned work"],
   [/^implement(?:-\d+)?$/u, "adds the implementation lane the request calls for"],
   [/^review(?:-\d+)?$/u, "reviews the lanes' evidence before the final answer"],
   [/^coordinate(?:-\d+)?$/u, "records a coordinator decision over the lanes' evidence"],
   [/^integrate(?:-\d+)?$/u, "joins the lanes' evidence into one final answer"],
-  [/-workstream(?:-\d+)?$/u, "a workstream of Omega's organism-entry contract for a request about Omega"],
+  [
+    /-workstream(?:-\d+)?$/u,
+    "a workstream of Omega's organism-entry contract for a request about Omega",
+  ],
 ];
 
 /** Why Omega added a node with this id, for its `added by Omega: <why>` label. */
 export function omegaAddedNodeReason(nodeId: string): string {
-  return ADDED_NODE_REASONS.find(([pattern]) => pattern.test(nodeId))?.[1] ??
-    "Omega's organism-entry coverage for a request about Omega";
+  return (
+    ADDED_NODE_REASONS.find(([pattern]) => pattern.test(nodeId))?.[1] ??
+    "Omega's organism-entry coverage for a request about Omega"
+  );
 }
 
 /** The node's `added by Omega: <why>` label, or `undefined` for a node the planner made. */
@@ -43,10 +51,13 @@ export function omegaAddedNodeLabel(node: ChatTaskPlanNode): string | undefined 
  */
 export function labelOmegaAddedPlanNodes(planned: ChatTaskPlan, final: ChatTaskPlan): ChatTaskPlan {
   if (final.mode !== "tree") return final;
-  const plannerTitles = new Map(planned.mode === "tree" ? planned.nodes.map((node) => [node.id, node.title] as const) : []);
+  const plannerTitles = new Map(
+    planned.mode === "tree" ? planned.nodes.map((node) => [node.id, node.title] as const) : [],
+  );
   let changed = false;
   const nodes = final.nodes.map((node): ChatTaskPlanNode => {
-    if (plannerTitles.get(node.id) === node.title || omegaAddedNodeLabel(node) !== undefined) return node;
+    if (plannerTitles.get(node.id) === node.title || omegaAddedNodeLabel(node) !== undefined)
+      return node;
     changed = true;
     const labelled: ChatTaskPlanNode & ChatTaskPlanNodeOrigin = {
       ...node,

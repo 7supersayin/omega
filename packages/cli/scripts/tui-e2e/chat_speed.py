@@ -28,7 +28,7 @@ def numbered():
     out = []
     for b in range(12):
         for i in range(6): count[0] += 1; out.append(f"L{count[0]:05d} some words of a **paragraph** with `code` in it and a [link](https://example.com/{count[0]}) that go on for a while\n\n")
-        out.append("```ts\n"); 
+        out.append("```ts\n");
         for i in range(8): count[0] += 1; out.append(f"const L{count[0]:05d} = compute({i}, 'text', [1, 2, 3]); // comment\n")
         out.append("```\n\n")
         for i in range(5): count[0] += 1; out.append(f"- L{count[0]:05d} an item of a list with words\n")
@@ -82,7 +82,7 @@ class Pty:
         self.tail = b""
     def write(self, data): self.inp.append((time.perf_counter() - self.t0, data)); os.write(self.fd, data)
     def pump(self, seconds, until=None, every=None):
-        end = time.perf_counter() + seconds; nxt = time.perf_counter(); 
+        end = time.perf_counter() + seconds; nxt = time.perf_counter();
         while time.perf_counter() < end:
             if until and until(): return True
             if every and time.perf_counter() >= nxt:
@@ -265,7 +265,7 @@ if __name__ == "__main__":
         home = make_home("fresh"); settle(home)
         for k in kinds:
             rows = []
-            for _ in range(RUNS): set_catalog(home, k); rows.append(startup(home)); 
+            for _ in range(RUNS): set_catalog(home, k); rows.append(startup(home));
             out[k] = table(rows)
         shutil.rmtree(home, ignore_errors=True)
     elif SCEN.startswith("owner"):

@@ -1336,6 +1336,11 @@ export async function resolveConnectBackend(
   // Tier 1: stored OAUTH (see the precedence note on the docstring above).
   // When an explicit OPENAI_BASE_URL + OPENAI_API_KEY override is active, honor it instead of
   // routing traffic to chatgpt.com/backend-api/codex via stored OAuth.
+  // A providers-v2 pool is authoritative when present, so a legacy singleton cannot shadow it.
+  const pooledStoreForResolution = new OmegaProviderStore({ env, dir: store.dir });
+  const pooledAccountsForResolution = await pooledStoreForResolution.accountsFor(vendor).catch(() => []);
+  const hasPooledAccounts = pooledAccountsForResolution.length > 0;
+
   const explicitOpenAiBaseUrlOverride =
     // The same question decides the usual model above: a sign-in that is not
     // sent says nothing about the models of the server that gets the request.

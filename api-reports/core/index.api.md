@@ -16337,6 +16337,9 @@ export function captureLearningFromTraceLearningTrend(agent: AgentSpec, engine: 
 // @public (undocumented)
 export function captureLearningFromWorkflowEvalRunRecord(agent: AgentSpec, engine: ContinualLearningEngine, record: WorkflowEvalRunRecord, options?: LearningFeedbackOptions): Promise<LearningFeedbackCaptureResult>;
 
+// @public (undocumented)
+export function captureProviderRateLimitSnapshot(provider: string, model: string, response: Response, now?: number): ProviderRateLimitSnapshot | undefined;
+
 // @public
 export function captureSnapshot(input: CaptureSnapshotInput): Promise<ArtifactRef>;
 
@@ -17043,6 +17046,9 @@ export function classifyToolMessageReceiptEvidence(message: Message): "receipts"
 
 // @public
 export function cleanMcpApprovalReason(reason: unknown): string | undefined;
+
+// @public (undocumented)
+export function clearProviderRateLimitSnapshots(): void;
 
 // @public (undocumented)
 const clearThread: unique symbol;
@@ -37993,6 +37999,9 @@ export function getOmegaSchemaArtifactDefinition(kind: OmegaSchemaArtifactKind):
 // @public
 export function getPreviousState<State extends JsonValue = JsonValue>(): State | undefined;
 
+// @public (undocumented)
+export function getProviderRateLimitSnapshot(provider: string, model: string): ProviderRateLimitSnapshot | undefined;
+
 // @public
 export function getStreamWriter(name?: string): StreamWriter;
 
@@ -45736,6 +45745,9 @@ export interface ListProcessesFilter {
     readonly kind?: AgentProcessKind;
     readonly status?: AgentProcessStatus;
 }
+
+// @public (undocumented)
+export function listProviderRateLimitSnapshots(): readonly ProviderRateLimitSnapshot[];
 
 // @public
 export function listRemoteSandboxProviders(): string[];
@@ -76721,6 +76733,34 @@ export class ProviderFileReferenceError extends Error {
 
 // @public
 export function providerMessageText(message: Message): ProviderTextPiece;
+
+// @public
+export interface ProviderRateLimitBucket {
+    // (undocumented)
+    readonly limit?: number;
+    // (undocumented)
+    readonly name: string;
+    // (undocumented)
+    readonly remaining?: number;
+    // (undocumented)
+    readonly resetAt?: number;
+    // (undocumented)
+    readonly usedPercent?: number;
+}
+
+// @public (undocumented)
+export interface ProviderRateLimitSnapshot {
+    // (undocumented)
+    readonly buckets: readonly ProviderRateLimitBucket[];
+    // (undocumented)
+    readonly capturedAt: number;
+    // (undocumented)
+    readonly cooldownUntil?: number;
+    // (undocumented)
+    readonly model: string;
+    // (undocumented)
+    readonly provider: string;
+}
 
 // @public
 export class ProviderRegistry {

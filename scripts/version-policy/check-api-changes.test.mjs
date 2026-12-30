@@ -74,6 +74,41 @@ test("an addition needs a minor: a patch changeset is not enough", (t) => {
   assert.deepEqual(minor.problems, []);
 });
 
+test("stayOnMinorLine treats an additive minor API change as patch work", (t) => {
+  const repo = fixtureRepo(demoRepoFiles());
+  t.after(repo.cleanup);
+  const policy = versionPolicy([{ version: "1.0.0", date: "2027-01-01", commit: repo.base }]);
+  policy.ownerDecisions = { stayOnMinorLine: { line: "1.0", decided: "2027-03-01", note: "keep additive work on the patch line" } };
+  writeFiles(repo.dir, { "release/version-policy.json": policy });
+  commit(repo.dir, "record release and owner decision");
+  git(repo.dir, "checkout", "-q", "-b", "feature");
+  writeFiles(repo.dir, {
+    "api-reports/demo/index.api.md": addFunction,
+    ".changeset/describe.md": changeset({ "@omega/demo": "minor" }, "Added: describeThing prints a Thing.")
+  });
+  commit(repo.dir, "feature");
+  const summary = checkApiChanges({ root: repo.dir, base: "main" });
+  assert.deepEqual(summary.problems, []);
+  assert.deepEqual(summary.packages["@omega/demo"], { needs: "patch", offered: "minor" });
+});
+
+test("stayOnMinorLine still fails closed for a stable breaking API change", (t) => {
+  const repo = fixtureRepo(demoRepoFiles());
+  t.after(repo.cleanup);
+  const policy = versionPolicy([{ version: "1.0.0", date: "2027-01-01", commit: repo.base }]);
+  policy.ownerDecisions = { stayOnMinorLine: { line: "1.0", decided: "2027-03-01", note: "keep additive work on the patch line" } };
+  writeFiles(repo.dir, { "release/version-policy.json": policy });
+  commit(repo.dir, "record release and owner decision");
+  git(repo.dir, "checkout", "-q", "-b", "feature");
+  writeFiles(repo.dir, {
+    "api-reports/demo/index.api.md": removeThingVersion,
+    ".changeset/drop-version.md": changeset({ "@omega/demo": "minor" }, "Changed: THING_VERSION is gone.")
+  });
+  commit(repo.dir, "feature");
+  const summary = checkApiChanges({ root: repo.dir, base: "main" });
+  assert.match(failures(summary), /the API changes need major, the added changesets bump only minor/);
+});
+
 test("an experimental entry may break with a minor changeset", (t) => {
   const removed = apiReport("@omega/demo", ["// @public\nexport function tryOtherIdea(): number;"]);
   const summary = scenario(t, { "api-reports/demo/lab.api.md": removed }, {

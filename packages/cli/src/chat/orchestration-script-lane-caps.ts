@@ -1,7 +1,17 @@
-import { ORCHESTRATION_SCRIPT_BOUNDS, type OrchestrationScriptLimits } from "./orchestration-script-limits.js";
+import {
+  ORCHESTRATION_SCRIPT_BOUNDS,
+  type OrchestrationScriptLimits,
+} from "./orchestration-script-limits.js";
 
 /** The fields an agent request from the engine may carry. */
-const ORCHESTRATION_REQUEST_FIELDS: readonly string[] = Object.freeze(["i", "agent", "prompt", "key", "label", "occ"]);
+const ORCHESTRATION_REQUEST_FIELDS: readonly string[] = Object.freeze([
+  "i",
+  "agent",
+  "prompt",
+  "key",
+  "label",
+  "occ",
+]);
 
 /**
  * The lane caps of a run. The parent checks each of them before it starts a lane, and the approval card can show
@@ -23,13 +33,15 @@ export interface OrchestrationRunLaneCaps {
 }
 
 /** The lane caps for a run with these limits: the lane counts come from the limits, the size caps are fixed. */
-export function orchestrationRunLaneCaps(limits: OrchestrationScriptLimits): OrchestrationRunLaneCaps {
+export function orchestrationRunLaneCaps(
+  limits: OrchestrationScriptLimits,
+): OrchestrationRunLaneCaps {
   return {
     maxLanesPerRun: limits.maxAgents,
     maxConcurrentLanes: limits.maxConcurrency,
     maxPromptBytes: ORCHESTRATION_SCRIPT_BOUNDS.promptBytes,
     maxLabelChars: ORCHESTRATION_SCRIPT_BOUNDS.labelChars,
     maxKeyChars: ORCHESTRATION_SCRIPT_BOUNDS.keyChars,
-    requestFields: ORCHESTRATION_REQUEST_FIELDS
+    requestFields: ORCHESTRATION_REQUEST_FIELDS,
   };
 }

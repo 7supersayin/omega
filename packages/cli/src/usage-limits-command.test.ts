@@ -11,31 +11,102 @@ import { usageLimitsCommand } from "./usage-limits-command.js";
 
 describe("usageLimitsCommand", () => {
   it("includes secret-free pooled account status in JSON and text", async () => {
-    pooledMock.mockResolvedValueOnce([{
-      id: "acct-1", label: "Work", providerId: "anthropic", authMethod: "apiKey",
-      active: true, status: "cooldown", strategy: "round_robin", cooldownUntil: Date.now() + 5000,
-      requestCount: 2,
-    }]);
-    fetchMock.mockResolvedValueOnce({ session: {}, account: { provider: "proxy" }, rateLimits: { buckets: [] }, fetchedAt: "2026-12-29T00:00:00.000Z" });
+    pooledMock.mockResolvedValueOnce([
+      {
+        index: 0,
+        id: "acct-1",
+        label: "Work",
+        providerId: "anthropic",
+        authMethod: "api-key",
+        active: true,
+        status: "cooldown",
+        strategy: "round_robin",
+        cooldownUntil: Date.now() + 5000,
+        requestCount: 2,
+      },
+    ]);
+    fetchMock.mockResolvedValueOnce({
+      session: {},
+      account: { provider: "proxy" },
+      rateLimits: { buckets: [] },
+      fetchedAt: "2026-12-29T00:00:00.000Z",
+    });
     let json = "";
-    await usageLimitsCommand(["--json"], { env: {}, getPooledAccounts: async () => [{
-      id: "acct-1", label: "Work", providerId: "anthropic", authMethod: "apiKey", active: true,
-      status: "cooldown", strategy: "round_robin", cooldownUntil: Date.now() + 5000, requestCount: 2,
-    }], stdout: { write: (value) => { json += value; return true; } } });
+    await usageLimitsCommand(["--json"], {
+      env: {},
+      getPooledAccounts: async () => [
+        {
+          index: 0,
+          id: "acct-1",
+          label: "Work",
+          providerId: "anthropic",
+          authMethod: "api-key",
+          active: true,
+          status: "cooldown",
+          strategy: "round_robin",
+          cooldownUntil: Date.now() + 5000,
+          requestCount: 2,
+        },
+      ],
+      stdout: {
+        write: (value) => {
+          json += value;
+          return true;
+        },
+      },
+    });
     const parsed = JSON.parse(json) as { accounts: Array<Record<string, unknown>> };
     expect(parsed.accounts).toHaveLength(1);
-    expect(parsed.accounts[0]).toMatchObject({ id: "acct-1", label: "Work", provider: "anthropic", health: "cooldown", strategy: "round_robin" });
+    expect(parsed.accounts[0]).toMatchObject({
+      id: "acct-1",
+      label: "Work",
+      provider: "anthropic",
+      health: "cooldown",
+      strategy: "round_robin",
+    });
     expect(json).not.toMatch(/(?:Bearer\s|sk-[A-Za-z0-9]|supersecret|made-up)/iu);
-    pooledMock.mockResolvedValueOnce([{
-      id: "acct-2", label: "Team", providerId: "openai", authMethod: "oauth",
-      active: false, status: "ok", strategy: "fill_first", requestCount: 0,
-    }]);
-    fetchMock.mockResolvedValueOnce({ session: {}, account: { provider: "proxy" }, rateLimits: { buckets: [] }, fetchedAt: "2026-12-29T00:00:00.000Z" });
+    pooledMock.mockResolvedValueOnce([
+      {
+        index: 1,
+        id: "acct-2",
+        label: "Team",
+        providerId: "openai",
+        authMethod: "oauth",
+        active: false,
+        status: "ok",
+        strategy: "fill_first",
+        requestCount: 0,
+      },
+    ]);
+    fetchMock.mockResolvedValueOnce({
+      session: {},
+      account: { provider: "proxy" },
+      rateLimits: { buckets: [] },
+      fetchedAt: "2026-12-29T00:00:00.000Z",
+    });
     let text = "";
-    await usageLimitsCommand([], { env: {}, getPooledAccounts: async () => [{
-      id: "acct-2", label: "Team", providerId: "openai", authMethod: "oauth", active: false,
-      status: "ok", strategy: "fill_first", requestCount: 0,
-    }], stdout: { write: (value) => { text += value; return true; } } });
+    await usageLimitsCommand([], {
+      env: {},
+      getPooledAccounts: async () => [
+        {
+          index: 1,
+          id: "acct-2",
+          label: "Team",
+          providerId: "openai",
+          authMethod: "oauth",
+          active: false,
+          status: "ok",
+          strategy: "fill_first",
+          requestCount: 0,
+        },
+      ],
+      stdout: {
+        write: (value) => {
+          text += value;
+          return true;
+        },
+      },
+    });
     expect(text).toContain("Accounts");
     expect(text).toContain("Team");
     expect(text).not.toMatch(/(?:Bearer\s|sk-[A-Za-z0-9]|supersecret|made-up)/iu);

@@ -34,7 +34,9 @@ export const MOMENTS = [
   ["chat/tui/fast-boot"],
 ];
 /** The start points that bundle-start-graph.mjs counts for the first screen. */
-const COUNTED = CHAT_START[0].entries.map((entry) => entry.slice("cli/dist/".length, -".js".length));
+const COUNTED = CHAT_START[0].entries.map((entry) =>
+  entry.slice("cli/dist/".length, -".js".length),
+);
 /** So much more, in bytes, may any start point beside the first screen load. Most of them load megabytes. */
 export const MOST_EXTRA = 64_000;
 /** Parts that nearly the same start points need find each other first. */
@@ -76,7 +78,10 @@ function inOrder(outputs, files) {
 /** What loads with each start point beside the first screen, in bytes of program text, by its name. */
 export function loadsOfOthers(outputs, moments = MOMENTS) {
   const ofTheScreen = new Set(
-    moments.flat().filter((name) => !FOR_OTHERS_TOO.has(name)).map((name) => `${DIST}/${name}.js`),
+    moments
+      .flat()
+      .filter((name) => !FOR_OTHERS_TOO.has(name))
+      .map((name) => `${DIST}/${name}.js`),
   );
   const loads = new Map();
   for (const [start, { entryPoint }] of Object.entries(outputs)) {
@@ -133,21 +138,31 @@ export function groupsOf(
   );
   const parts = [];
   const place = new Map();
+  // omega.mjs and the other files of the package's folder keep their names.
   for (const [moment, starts] of moments.entries())
     for (const file of inOrder(outputs, starts.map(fileOf)))
-      // omega.mjs and the other files of the package's folder keep their names.
       if (!place.has(file) && path.posix.basename(path.posix.dirname(file)) === "chunks") {
         place.set(file, parts.length);
         parts.push({ file, kind: `${moment} ${ofTheScreen.has(file)}` });
       }
 
-  const load = (file) => new Set(inOrder(outputs, [file]).map((needed) => place.get(needed)).filter((at) => at !== undefined));
+  const load = (file) =>
+    new Set(
+      inOrder(outputs, [file])
+        .map((needed) => place.get(needed))
+        .filter((at) => at !== undefined),
+    );
   const weigh = (all, without) => {
     let bytes = 0;
     for (const at of all) if (!without.has(at)) bytes += outputs[parts[at].file].bytes;
     return bytes;
   };
-  const forTheScreen = new Set(moments.flat().filter((name) => !FOR_OTHERS_TOO.has(name)).map(fileOf));
+  const forTheScreen = new Set(
+    moments
+      .flat()
+      .filter((name) => !FOR_OTHERS_TOO.has(name))
+      .map(fileOf),
+  );
   const others = [...startPoints.values()]
     .filter((start) => !forTheScreen.has(start))
     .map((start) => ({ loads: load(start), extra: 0 }))
@@ -170,7 +185,11 @@ export function groupsOf(
   const priceOf = (one, two) => {
     const own = [...one.own, ...two.own];
     const needs = new Set([...one.needs, ...two.needs]);
-    if (groups.some((group) => group !== one && group !== two && has(needs, group.own) && has(group.needs, own)))
+    if (
+      groups.some(
+        (group) => group !== one && group !== two && has(needs, group.own) && has(group.needs, own),
+      )
+    )
       return undefined;
     let most = 0;
     if (one.shared)
@@ -183,20 +202,30 @@ export function groupsOf(
       for (;;) {
         const { [one]: first } = groups;
         const best = groups
-          .filter((second) => second !== first && second.kind === first.kind && !first.isAlone && !second.isAlone)
+          .filter(
+            (second) =>
+              second !== first && second.kind === first.kind && !first.isAlone && !second.isAlone,
+          )
           .map((second) => ({ second, price: priceOf(first, second) }))
           .filter(({ price }) => price !== undefined && price <= mostExtra * step)
           .sort((a, b) => a.price - b.price || a.second.own[0] - b.second.own[0])[0];
         if (best === undefined) break;
         const { second } = best;
-        const now = { ...first, own: [...first.own, ...second.own], needs: new Set([...first.needs, ...second.needs]) };
+        const now = {
+          ...first,
+          own: [...first.own, ...second.own],
+          needs: new Set([...first.needs, ...second.needs]),
+        };
         for (const other of others)
           if (has(other.loads, now.own)) {
             other.extra += weigh(now.needs, other.loads);
             for (const at of now.needs) other.loads.add(at);
           }
-        for (const group of groups) if (has(group.needs, now.own)) for (const at of now.needs) group.needs.add(at);
-        groups = groups.map((group) => (group === first ? now : group)).filter((group) => group !== second);
+        for (const group of groups)
+          if (has(group.needs, now.own)) for (const at of now.needs) group.needs.add(at);
+        groups = groups
+          .map((group) => (group === first ? now : group))
+          .filter((group) => group !== second);
         one = groups.indexOf(now);
       }
   // A group behind those it needs: whoever needs another one loads more than that.
@@ -252,7 +281,10 @@ function needsItself(outputs, start) {
  */
 export async function joinFirstParts({ esbuild, metafile, repoRoot, groups, ...how }) {
   const { outputs } = metafile;
-  const { moments = MOMENTS, mostExtra = groups === undefined ? MOST_EXTRA : Number.POSITIVE_INFINITY } = how;
+  const {
+    moments = MOMENTS,
+    mostExtra = groups === undefined ? MOST_EXTRA : Number.POSITIVE_INFINITY,
+  } = how;
   const loadedBefore = loadsOfOthers(outputs, moments);
   if (groups === undefined) {
     const ts = loadTypeScript();
@@ -268,7 +300,9 @@ export async function joinFirstParts({ esbuild, metafile, repoRoot, groups, ...h
   const joined = new Map();
   let count = 0;
   for (const group of groups) {
-    const own = new Map(group.map((file, at) => [path.posix.basename(file), { file, before: `p${at}_` }]));
+    const own = new Map(
+      group.map((file, at) => [path.posix.basename(file), { file, before: `p${at}_` }]),
+    );
     const handsOn = [...own].map(([part, { file, before }]) =>
       outputs[file].exports.length === 0
         ? `import "./${part}";`
@@ -276,7 +310,11 @@ export async function joinFirstParts({ esbuild, metafile, repoRoot, groups, ...h
     );
     const { outputFiles } = await esbuild.build({
       absWorkingDir: repoRoot,
-      stdin: { contents: handsOn.join("\n"), resolveDir: chunks, sourcefile: "omega-first-parts.js" },
+      stdin: {
+        contents: handsOn.join("\n"),
+        resolveDir: chunks,
+        sourcefile: "omega-first-parts.js",
+      },
       outfile: path.join(chunks, "joined.mjs"),
       write: false,
       bundle: true,
@@ -306,7 +344,10 @@ export async function joinFirstParts({ esbuild, metafile, repoRoot, groups, ...h
       ],
     });
     const text = fromJoined(
-      outputFiles[0].text.replace(NAMED, "").replace(KEPT, "// $1").replace(/\n{3,}/g, "\n\n"),
+      outputFiles[0].text
+        .replace(NAMED, "")
+        .replace(KEPT, "// $1")
+        .replace(/\n{3,}/g, "\n\n"),
       joined,
     );
     const to = `first-${createHash("sha256").update(text).digest("hex").slice(0, 8).toUpperCase()}.mjs`;
@@ -324,7 +365,9 @@ export async function joinFirstParts({ esbuild, metafile, repoRoot, groups, ...h
       bytes: Buffer.byteLength(text),
       inputs,
       imports: [...imports.values()],
-      exports: [...own.values()].flatMap(({ file: part, before }) => outputs[part].exports.map((name) => before + name)),
+      exports: [...own.values()].flatMap(({ file: part, before }) =>
+        outputs[part].exports.map((name) => before + name),
+      ),
     };
     for (const [part, { file: was, before }] of own) joined.set(part, { to, before, was, file });
     count += group.length;
@@ -333,7 +376,9 @@ export async function joinFirstParts({ esbuild, metafile, repoRoot, groups, ...h
   // Whoever needs a joined part takes it from the new file.
   const folder = path.dirname(chunks);
   const files = [folder, chunks].map(async (where) =>
-    (await readdir(where)).filter((name) => name.endsWith(".mjs")).map((name) => path.join(where, name)),
+    (await readdir(where))
+      .filter((name) => name.endsWith(".mjs"))
+      .map((name) => path.join(where, name)),
   );
   for (const file of (await Promise.all(files)).flat()) {
     if (joined.has(path.basename(file))) continue;
@@ -384,7 +429,9 @@ export async function joinFirstParts({ esbuild, metafile, repoRoot, groups, ...h
 
 /** No file of the bundle names a part that is gone, and none of the new files waits for itself. */
 async function assertJoined({ outputs, joined, folder, chunks }) {
-  const gone = new Set([...joined].filter(([, { was }]) => outputs[was] === undefined).map(([part]) => part));
+  const gone = new Set(
+    [...joined].filter(([, { was }]) => outputs[was] === undefined).map(([part]) => part),
+  );
   for (const where of [folder, chunks])
     for (const name of await readdir(where)) {
       if (!name.endsWith(".mjs")) continue;
@@ -392,7 +439,9 @@ async function assertJoined({ outputs, joined, folder, chunks }) {
         /["'`]\.\/(?:chunks\/)?([A-Za-z0-9_-]+\.mjs)["'`]/g,
       ))
         if (gone.has(part))
-          throw new Error(`${name} still asks for ${part}, which was joined with others (scripts/bundle-first-parts.mjs)`);
+          throw new Error(
+            `${name} still asks for ${part}, which was joined with others (scripts/bundle-first-parts.mjs)`,
+          );
     }
   for (const file of new Set([...joined.values()].map((now) => now.file)))
     if (needsItself(outputs, file))
@@ -401,4 +450,6 @@ async function assertJoined({ outputs, joined, folder, chunks }) {
 
 const named = new Set(MOMENTS.flat());
 if (named.size !== FIRST_SCREEN.length || FIRST_SCREEN.some((name) => !named.has(name)))
-  throw new Error("MOMENTS in bundle-first-parts.mjs and FIRST_SCREEN in start-pack.mjs name different parts");
+  throw new Error(
+    "MOMENTS in bundle-first-parts.mjs and FIRST_SCREEN in start-pack.mjs name different parts",
+  );

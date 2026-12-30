@@ -19,7 +19,10 @@ const write = (io: UsageLimitsCommandIo, text: string): void => {
 function formatPooledAccountsText(accounts: readonly Record<string, unknown>[]): string {
   if (accounts.length === 0) return "Accounts\n  none\n";
   const rows = accounts.map((row) => {
-    const reset = typeof row.resetInMs === "number" ? ` reset in ${Math.ceil(Math.max(0, row.resetInMs) / 1000)}s` : "";
+    const reset =
+      typeof row.resetInMs === "number"
+        ? ` reset in ${Math.ceil(Math.max(0, row.resetInMs) / 1000)}s`
+        : "";
     return `  ${String(row.label)} (${String(row.id)}) ${String(row.provider)} ${String(row.authMethod)} ${String(row.health)}${row.active === true ? " active" : ""} ${String(row.strategy)}${reset}`;
   });
   return `Accounts\n${rows.join("\n")}\n`;
@@ -59,15 +62,16 @@ export async function usageLimitsCommand(
   }
   const env = io.env ?? process.env;
   const report = await fetchAccountUsageLimits({ refresh: parsed.refresh, env });
-  const pooled = io.getPooledAccounts === undefined
-    ? await (async () => {
-        const [{ OmegaProviderStore }, { listPooledAccountStatuses }] = await Promise.all([
-          import("./providers/provider-store.js"),
-          import("./providers/account-pool.js"),
-        ]);
-        return await listPooledAccountStatuses(new OmegaProviderStore({ env }));
-      })()
-    : await io.getPooledAccounts(env);
+  const pooled =
+    io.getPooledAccounts === undefined
+      ? await (async () => {
+          const [{ OmegaProviderStore }, { listPooledAccountStatuses }] = await Promise.all([
+            import("./providers/provider-store.js"),
+            import("./providers/account-pool.js"),
+          ]);
+          return await listPooledAccountStatuses(new OmegaProviderStore({ env }));
+        })()
+      : await io.getPooledAccounts(env);
   const now = Date.now();
   const accounts = pooled.map((row) => {
     const cooldownUntil = row.cooldownUntil;
@@ -95,7 +99,10 @@ export async function usageLimitsCommand(
       typeof session.inputTokens === "number" || typeof session.outputTokens === "number"
         ? `tokens in ${session.inputTokens ?? 0} · out ${session.outputTokens ?? 0}`
         : "tokens unavailable";
-    write(io, `Session\n  ${sessionTokens}\n${formatAccountUsageLimitsText(stableReport)}\n${formatPooledAccountsText(accounts)} `);
+    write(
+      io,
+      `Session\n  ${sessionTokens}\n${formatAccountUsageLimitsText(stableReport)}\n${formatPooledAccountsText(accounts)} `,
+    );
   }
   return 0;
 }

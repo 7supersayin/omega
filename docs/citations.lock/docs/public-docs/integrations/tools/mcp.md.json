@@ -4,9 +4,9 @@
   "docs": {
     "docs/public-docs/integrations/tools/mcp.md": {
       "packages/cli/src/chat/mcp-bridge.ts:694": [{ "text": "namePrefix: `${serverName}_`,", "sha": "b0911cf76398" }],
-      "packages/cli/src/cli-main.ts:1578": [{ "text": "}", "sha": "d10b36aa74a5" }],
-      "packages/cli/src/cli-main.ts:1604": [{ "text": "process.exitCode = await optimizeSpec(args.slice(1));", "sha": "41162a18be8e" }],
-      "packages/cli/src/cli-main.ts:5973": [{ "text": "return;", "sha": "8beaabe25ab7" }],
+      "packages/cli/src/cli-main.ts:1578": [{ "text": "\"./auth-command.js\"", "sha": "9ef103184c98" }],
+      "packages/cli/src/cli-main.ts:1604": [{ "text": "});", "sha": "29576b54e255" }],
+      "packages/cli/src/cli-main.ts:5973": [{ "text": "}", "sha": "d10b36aa74a5" }],
       "packages/cli/src/mcp-command.ts:129-159": [{ "text": "out(unknownFlagError(\"omega mcp list\", unknown, MCP_LIST_FLAGS, \"listed\"));", "sha": "ec80737dd893" }],
       "packages/cli/src/mcp-command.ts:200-278": [{ "text": "if (sub === \"add\") {", "sha": "ab4655d8fee3" }],
       "packages/cli/src/mcp-command.ts:30-41": [{ "text": "/**", "sha": "70f2e5317dc0" }],
@@ -30,9 +30,9 @@
       "packages/core/src/mcp.ts:4509-4531": [{ "text": "const annotations = mcpToolAnnotations(tool, options);", "sha": "40b72a006151" }],
       "packages/core/src/mcp.ts:4568-4572": [{ "text": "throw error;", "sha": "f7b4d10d3e79" }],
       "packages/core/src/mcp.ts:4869-4931": [{ "text": "duration: \"per-call\"", "sha": "c0812bd3262c" }],
-      "packages/core/src/models.ts:1687-1690": [{ "text": "// OpenAI-compatible function names must match ^[a-zA-Z0-9_-]+$ (no dots),", "sha": "7b9668ca6345" }],
-      "packages/core/src/models.ts:3203-3208": [{ "text": "const toolNames = chatCompletionsToolNameMaps(request.tools, `responses:${this.id}`, commitToolNames);", "sha": "264f13e46069" }],
-      "packages/core/src/models.ts:5333-5341": [{ "text": "// Anthropic tool names must match ^[a-zA-Z0-9_-]{1,128}$, but Omega tools use dotted namespaces", "sha": "e716b7b89017" }],
+      "packages/core/src/models.ts:1687-1690": [{ "text": "tools: [...toolList.map((tool) => ({", "sha": "0995fcaf0e52" }],
+      "packages/core/src/models.ts:3203-3208": [{ "text": "drop: { readonly dropRetention?: boolean; readonly dropChain?: boolean },", "sha": "db1bda2ad039" }],
+      "packages/core/src/models.ts:5333-5341": [{ "text": "", "sha": "432f7cfebe34" }],
       "packages/core/src/runtime.ts:11159-11175": [{ "text": "const asked: ToolApprovalDecision = this.approveTool", "sha": "d4a31e2a4d3d" }],
       "packages/core/src/runtime.ts:2458": [{ "text": "this.approvalRiskThreshold = runtimeGateOption(options, \"approvalRiskThreshold\") ?? \"high\";", "sha": "cc2d202d1b3f" }]
     }
