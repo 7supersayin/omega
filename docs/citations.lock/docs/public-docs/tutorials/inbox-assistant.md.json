@@ -8,7 +8,7 @@
       "packages/cli/src/chat/approval-gate.ts:1755-1898": [{ "text": "async function approveNonShellTool(", "sha": "e58d38683584" }],
       "packages/cli/src/chat/approval-gate.ts:1921-1967": [{ "text": "function assessNonShellToolApproval(request: ToolApprovalRequest, reducedNetworkCall = false): NonShellToolApprovalAssessment {", "sha": "2fa2a9a69bd0" }],
       "packages/cli/src/chat/approval-gate.ts:852-869": [{ "text": "if (mode === \"full-access\" && !keepsRule(request)) { // a rule that nobody typed is asked about there too: it holds in every later chat", "sha": "de5b6d9f2fd2" }],
-      "packages/cli/src/chat/command-palette.ts:205": [{ "text": "[\"/resume\", \"load another session transcript into this chat — /resume <n|session-id> · omega chat --continue reopens the last\"],", "sha": "8d5730f377ce" }],
+      "packages/cli/src/chat/command-palette.ts:206": [{ "text": "[\"/mode\", \"what Omega can do without asking — /mode [default|auto-edit|plan|full-access]\"],", "sha": "60a526fa650a" }],
       "packages/cli/src/chat/connectors.ts:286-295": [{ "text": "export function withdrawnConnectorNote(connector: WithdrawnConnector): string {", "sha": "2d4e38308762" }],
       "packages/cli/src/chat/mcp-bridge.ts:693-697": [{ "text": "importMcpTools(client, {", "sha": "05505d628515" }],
       "packages/cli/src/durable-task-command.ts:67-72": [{ "text": "/**", "sha": "fa618fb67b51" }],
