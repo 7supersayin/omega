@@ -9997,7 +9997,7 @@
         "packages/cli/src/cli-model-providers.ts:136",
         "packages/cli/src/cli-model-providers.ts:146",
         "packages/cli/src/code-worker-provider-setup.ts:112",
-        "packages/cli/src/connect/backend.ts:2644",
+        "packages/cli/src/connect/backend.ts:2645",
         "packages/cli/src/connect/model-list-refresh.ts:423",
         "packages/cli/src/connect/own-address.ts:71",
         "packages/cli/src/connect/own-server-host.ts:43",

@@ -100,7 +100,7 @@
       "packages/cli/src/code-worker-spend-argv.ts:193-244": [{ "text": "export function normalizeCodeWorkerSpendArgv(args: readonly string[]): string[] {", "sha": "da58fbc61443" }],
       "packages/cli/src/connect/backend.ts:1251-1262": [{ "text": "};", "sha": "750502a9b00b" }],
       "packages/cli/src/connect/backend.ts:1314-1316": [{ "text": ": {", "sha": "65628ccf4cdb" }],
-      "packages/cli/src/connect/backend.ts:1529-1552": [{ "text": "secret: new RedactedSecret(fileKey, `${vendor}-apiKey-key-file`),", "sha": "f9b95382ee17" }, { "text": "secret: new RedactedSecret(fileKey, `${vendor}-apiKey-key-file`),", "sha": "f9b95382ee17" }],
+      "packages/cli/src/connect/backend.ts:1529-1552": [{ "text": "authMode: \"apiKey\",", "sha": "e8b9c115bb2d" }, { "text": "authMode: \"apiKey\",", "sha": "e8b9c115bb2d" }],
       "packages/cli/src/connect/backend.ts:829-835": [{ "text": "replaySafe,", "sha": "5666b211fd9a" }],
       "packages/cli/src/connect/backend.ts:890-893": [{ "text": "/** The outcome of resolving a backend: a usable provider, or a typed reason it could not be built. */", "sha": "9db3cdaad759" }],
       "packages/cli/src/connect/model-aliases.ts:17-58": [{ "text": "const MODEL_ALIASES: Partial<Record<ConnectVendor, Readonly<Record<string, string>>>> = {", "sha": "6e5da1a762e2" }],

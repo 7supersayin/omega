@@ -1347,7 +1347,7 @@ export async function resolveConnectBackend(
     : new OmegaProviderStore({ env, dir: store.dir });
   const allConfiguredAccounts = await providerStore.accountsFor(vendor).catch(() => []);
   const hasNativeOAuthPool = allConfiguredAccounts.some(
-    (account) => account.provenance === "providers-v2" && account.authMethod.includes("oauth"),
+    (account) => ownField(account, "provenance") === "providers-v2" && account.authMethod.includes("oauth"),
   );
 
   const resolvePooledAccounts = async (oauthOnly: boolean): Promise<ConnectBackendResolution | undefined> => {
@@ -1409,13 +1409,14 @@ export async function resolveConnectBackend(
         }
         if (credential === undefined) continue;
         const resolved = credentialResolution(credential, "store");
-        if (resolved.ok)
+        if (resolved.ok) {
+          const resolvedPrincipal = ownField(resolved, "principal");
           candidates.push({
             account,
-            provider: resolved.provider,
-            authMode: resolved.authMode,
-            ...(resolved.principal !== undefined ? { principal: resolved.principal } : {}),
+            provider: resolved.provider, authMode: resolved.authMode,
+            ...(resolvedPrincipal !== undefined ? { principal: resolvedPrincipal } : {}),
           });
+        }
         else if (savedKeyRefusal(vendor, { signIn: credential.authMode === "oauth", meta: credential.meta }, env) !== undefined)
           notSent ??= resolved;
       }
@@ -1470,13 +1471,13 @@ export async function resolveConnectBackend(
             return false;
           },
         });
+        const primaryPrincipal = ownField(candidates[0]!, "principal");
         return {
           ok: true,
-          provider,
-          authMode: primaryAuthMode,
+          provider, authMode: primaryAuthMode,
           source: "store",
           model,
-          ...(candidates[0]!.principal !== undefined ? { principal: candidates[0]!.principal } : {}),
+          ...(primaryPrincipal !== undefined ? { principal: primaryPrincipal } : {}),
         };
       }
       if (notSent !== undefined) return notSent;
