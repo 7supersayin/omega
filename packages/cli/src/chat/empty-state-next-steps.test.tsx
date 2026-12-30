@@ -136,7 +136,7 @@ describe("GATE-RW-205 — empty-state control receipts give a next step", () => 
       await resumedController.start(resumed.handlers);
       resumedController.undoEdits?.();
       const undo = resumed.messages.find((m) => m.text.includes("Nothing to undo"));
-      expect(undo?.text).toContain("Edits made before this chat was resumed are not tracked by /undo");
+      expect(undo?.text).toContain("Edits made before this chat was resumed are not tracked by /undo; git can bring them back.");
       // After /new the live session is a fresh one: the plain receipt again.
       resumedController.dispatchSlash?.("/new");
       await vi.waitFor(() => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ToolResult } from "@omega/core";
+import { sandboxHomeShorthandRefusal, type ToolResult } from "@omega/core";
 import { previewToolResult, replacedChangeNotice } from "./tool-output-preview.js";
 import { approvalDeclineReason, sandboxPolicyRefusalReason } from "../approval-decline-copy.js";
 import { toolCardBody } from "./tool-card-body.js";
@@ -626,6 +626,14 @@ describe("a tool that did not run", () => {
     // And none of the boilerplate meant for a dropped command.
     expect(text).not.toContain("TUI-TOOL-001");
     expect(text).not.toContain("couldn't complete");
+    expect(text).not.toContain("Check the connection and configuration");
+  });
+
+  it("renders the sandbox's refusal of a ~ path as a tool that did not run", () => {
+    const text = output("file_read", sandboxHomeShorthandRefusal("~/notes.txt")!);
+
+    expect(text).toContain("was blocked by the sandbox, so it did not run. [TUI-TOOL-004]");
+    expect(text).toContain('"~" is not expanded: ~/notes.txt. Use a workspace-relative path.');
     expect(text).not.toContain("Check the connection and configuration");
   });
 

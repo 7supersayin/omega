@@ -491,8 +491,7 @@ describe("(v) an invalid --user is refused at launch", () => {
   });
 });
 
-// BASE (8c31dd53) literals: what the chat built with no user flag. A line or TUI turn's run input also carries
-// memoryText (the text the turn recalls and stores, added after BASE); the saved session's input has none.
+// BASE (8c31dd53) literals: what the chat built with no user flag.
 const BASE = {
   policyOff: '{"enabled":true,"scopes":["session","workspace"],"topK":8,"writeUserMessages":true,"writeAssistantMessages":true,"tags":["conversation"]}',
   policyFixed50: '{"enabled":true,"scopes":["session","workspace"],"topK":10,"contextBudget":2048,"retrieval":{"replyPromotion":true,"replyPromotionRadius":1,"selectionRerank":"deterministic-v1","selectionRerankPool":50,"answerTimeSelection":false},"writeUserMessages":true,"writeAssistantMessages":true,"tags":["conversation"]}',
@@ -505,10 +504,10 @@ const BASE = {
   workflowRunInput: '{"input":"hello there","sessionId":"s-base","workspaceId":"acme"}',
   sessionMetadata: '{"chatSessionId":"s-base","transcript":[],"chatSessionProtocol":"omega-chat-session-transcript/v0","projectId":"acme"}',
   sessionInput: '{"input":"","sessionId":"s-base","workspaceId":"acme"}',
-  lineRunInput: '{"input":"hello there","sessionId":"base-line","workspaceId":"acme","memoryText":"hello there"}',
+  lineRunInput: '{"input":"hello there","sessionId":"base-line","workspaceId":"acme"}',
   lineSessionInput: '{"input":"","sessionId":"base-line","workspaceId":"acme"}',
   lineSessionKeys: "chatSessionId,chatSessionProtocol,projectId,transcript,workflowReceipt",
-  tuiRunInput: '{"input":"hello there","sessionId":"base-tui","workspaceId":"acme","memoryText":"hello there"}',
+  tuiRunInput: '{"input":"hello there","sessionId":"base-tui","workspaceId":"acme"}',
   tuiSessionInput: '{"input":"","sessionId":"base-tui","workspaceId":"acme"}',
   tuiPreSearch: '{"text":"hello there","scopes":["workspace"],"workspaceId":"acme"}',
   tuiRuntimeRecallPrefix: '{"text":"hello there","scopes":["session","workspace"],"workspaceId":"acme","agentId":"omega-chat","sessionId":"base-tui","retrieval":',

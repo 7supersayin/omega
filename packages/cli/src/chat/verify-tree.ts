@@ -1712,3 +1712,24 @@ export function createVerifyTreeController(options: {
   };
 }
 import { readJsonFileSync } from "../json-file.js";
+
+/** One turn's {@link captureWorkspaceDiffBaseline}, taken only when asked for. */
+export interface TurnDiffBaseline {
+  /** Takes the snapshot on the first call, before a step that can change files; later calls share it. */
+  readonly before: () => Promise<string | undefined>;
+  /** The snapshot, when a step asked for one; undefined for a turn that only answered or read. */
+  readonly taken: () => Promise<string | undefined>;
+}
+
+/**
+ * The turn-start snapshot for the verify receipt, taken just before the turn's first step that can change files rather than
+ * at every turn: `git stash create` refreshes the index under its lock and writes objects, which an answer alone never needs.
+ * `isOn` is asked then, so a mode set during the turn counts.
+ */
+export function turnDiffBaseline(workspaceRoot: string, isOn: () => boolean): TurnDiffBaseline {
+  let snapshot: Promise<string | undefined> | undefined;
+  return {
+    before: () => (snapshot ??= isOn() ? captureWorkspaceDiffBaseline(workspaceRoot) : Promise.resolve(undefined)),
+    taken: () => snapshot ?? Promise.resolve(undefined),
+  };
+}

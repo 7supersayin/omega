@@ -1894,7 +1894,7 @@ export class LocalSandbox implements Sandbox {
   /** What a search under `searchPath` must leave out ({@link Sandbox.searchProtection}), from the rules `readFile` is checked against. Throws as `readFile` does when `searchPath` itself is protected. */ async searchProtection(searchPath: string): Promise<SandboxSearchProtection | undefined> { const resolved = this.resolveInsideRoot(searchPath); await this.assertPathAntiLeakAllowed("read", searchPath, resolved); await this.assertCanonicalPathInsideRoot(searchPath, resolved, true); return withLeftOut(withReadOnlySearchPath(await searchProtectionOf(this.root, resolved, ownFieldOf(this.antiLeak, "forbiddenPaths"), forbiddenNamesOf(this.antiLeak)), await matchAntiLeakPath(this.root, resolved, [], false, readOnlyNamesOf(this.antiLeak)) !== undefined), this.antiLeak, path.relative(this.root, resolved)); }
   private resolveInsideRoot(inputPath: string): string {
     const shorthand = sandboxHomeShorthandRefusal(inputPath);
-    if (shorthand !== undefined) throw new Error(shorthand);
+    if (shorthand !== undefined) throw sandboxRefusal(shorthand);
     const resolved = path.resolve(this.root, inputPath);
     if (!isPathInsideRoot(this.root, resolved)) {
       throw sandboxRefusal(`Sandbox path escapes root: ${inputPath}`);
@@ -1904,7 +1904,7 @@ export class LocalSandbox implements Sandbox {
 
   private resolveReadablePath(inputPath: string): { readonly resolved: string; readonly allowedRoot: string } {
     const shorthand = sandboxHomeShorthandRefusal(inputPath);
-    if (shorthand !== undefined) throw new Error(shorthand);
+    if (shorthand !== undefined) throw sandboxRefusal(shorthand);
     const resolved = path.resolve(this.root, inputPath);
     if (isPathInsideRoot(this.root, resolved)) {
       return { resolved, allowedRoot: this.root };

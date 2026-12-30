@@ -78,7 +78,12 @@ export function memoryWriteFailureNotice(warnings: MemoryWriteWarnings): string 
     (part): part is string => part !== undefined,
   );
   if (parts.length === 0) return undefined;
-  return `⚠ ${parts.join("; ")}. The memory file may be unreadable or not a memory store; chat goes on without saving to it.`;
+  // Only a write that failed for no reason it names can be a file that is unreadable or no memory store.
+  const unexplained = parts.some((part) => part.endsWith(": write failed"));
+  const goesOn = unexplained
+    ? "The memory file may be unreadable or not a memory store; chat goes on without saving to it."
+    : "Chat goes on without saving to it.";
+  return `⚠ ${parts.join("; ")}. ${goesOn}`;
 }
 
 interface MemoryWarningRoute {

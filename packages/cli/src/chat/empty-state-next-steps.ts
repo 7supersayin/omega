@@ -61,11 +61,12 @@ export const CHAT_EMPTY_STATE_RECEIPTS: Readonly<Record<ChatEmptyStateControl, C
 /**
  * /undo with an empty stack in a session resumed from disk. The undo history lives in the
  * process, so edits made before the resume are still on disk but cannot be undone here; say so
- * instead of implying nothing was ever edited.
+ * instead of implying nothing was ever edited. /rewind --files reads the same in-process history, so only git is
+ * named as the way back.
  */
 export const CHAT_UNDO_AFTER_RESUME_RECEIPT: ChatEmptyStateReceipt = {
-  why: "nothing to undo — edits made before this session was resumed are not tracked by /undo",
-  forPerson: "Nothing to undo. Edits made before this chat was resumed are not tracked by /undo.",
+  why: "nothing to undo: edits made before this session was resumed are not tracked by /undo. Git can bring them back",
+  forPerson: "Nothing to undo. Edits made before this chat was resumed are not tracked by /undo; git can bring them back.",
   next: ["/diff", "/redo", "Ask: revert a change", "/undo"]
 };
 

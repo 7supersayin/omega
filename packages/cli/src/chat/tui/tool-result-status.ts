@@ -147,6 +147,11 @@ function parseJsonObject(text: string): unknown | undefined {
   }
 }
 
+/** A call that has not started yet: queued, or held on an approval card nobody has answered. It is neither running nor settled. */
+export function isPendingToolState(state: TuiToolState): state is "queued" | "awaiting-approval" {
+  return state === "queued" || state === "awaiting-approval";
+}
+
 /** Derive the status shown by the TUI from runtime success plus the tool payload's semantic outcome. */
 export function deriveToolResultState(result: StructuredToolResultStatus): SettledToolState {
   if (result.ok !== true) return "failed";

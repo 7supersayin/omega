@@ -16,7 +16,7 @@ import {
 import { chatCommand } from "../chat-command.js";
 
 const RESUMED =
-  "Nothing to undo (edits made before this session was resumed are not tracked by /undo).";
+  "Nothing to undo: edits made before this session was resumed are not tracked by /undo. Git can bring them back.";
 const FRESH =
   "Nothing to undo: no change of Omega's file tools is left. What a shell command changed, /rewind --files or git can bring back.";
 

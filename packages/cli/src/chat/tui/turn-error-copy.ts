@@ -368,7 +368,7 @@ const SKIPPED_RE = /^Tool call skipped:\s/u;
  * messages — `Sandbox byte-read maxBytes must be…`, `Sandbox destination already exists…`,
  * `Sandbox copy source is a directory…` — are genuine failures and keep the failure card.
  */
-const SANDBOX_DENIED_RE = /^Sandbox (?:anti-leak policy\b|path escapes root\b|command is (?:denied by policy|refused)\b|command is not in commandAllowlist\b|command-approval\b)/u;
+const SANDBOX_DENIED_RE = /^Sandbox (?:anti-leak policy\b|path escapes root\b|paths are relative to the workspace and "~" is not expanded\b|command is (?:denied by policy|refused)\b|command is not in commandAllowlist\b|command-approval\b)/u;
 
 /** A sandbox rule that kept a READ outside the folder: the only refusal a granted read directory can change. */
 const SANDBOX_READ_OUTSIDE_RE = /^Sandbox path escapes root\b/u;

@@ -431,7 +431,6 @@ The identity of a run decides which tenant-bound records it may recall and whose
 <!-- /fields -->
 
 - `recallText` (default unset): bare query (non-blank, `<= 12,000` chars) used for memory recall and the support gate when `input` wraps a prompt template; invalid values are ignored (`recallTextIgnored`).
-- `memoryText` (default unset): the user's own words when `input` also carries turn-only context; memory stores them instead of `input`, unless blank or not found verbatim in the turn.
 
 `RunInput.traceParent` joins a caller trace by its `traceId` and parents exported root spans to its `spanId`, without changing memory scopes or tenant identity. Omit it to generate a new trace id; supply it when a request handler should connect this run to an upstream span. Its `sampled` flag and optional `traceState` are forwarded in outgoing tool trace headers, but the flag does not override the trace sink's sampling policy. The SDK run path does not validate W3C syntax, so malformed ids reach recorded or exported context: validate inbound context first.
 

@@ -267,6 +267,17 @@ describe("/browser arguments", () => {
     expect(out.text()).toContain("Extra arguments: zzbogus");
   });
 
+  it("names in its refusal every word it takes, the same as its JSON list", async () => {
+    const human = capture();
+    await createBrowserSlashCommands({ io: human.io, json: false })[0]!.run("/browser zzbogus", undefined);
+    const json = capture();
+    await createBrowserSlashCommands({ io: json.io, json: true })[0]!.run("/browser zzbogus", undefined);
+    const valid = (JSON.parse(json.text().trim()) as { commandError: { valid: string[] } }).commandError.valid;
+    expect(valid).toEqual(expect.arrayContaining(["show", "tools", "take", "profile save", "--json"]));
+    const accepts = /only accepts (.+)\.\n/u.exec(human.text())?.[1] ?? "";
+    expect(accepts.split(/, | and /u)).toEqual(valid);
+  });
+
   it("keeps the bare, status and --json forms", async () => {
     const out = capture();
     const commands = createBrowserSlashCommands({ io: out.io, json: false });

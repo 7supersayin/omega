@@ -326,7 +326,7 @@ import {
   responseScopeFidelityRevisionInstruction,
 } from "../response-scope-fidelity.js";
 import { withHostMemoryWrites, withMaskedMemoryWrites } from "../memory-masked-notice.js"; import { takeToolSecretNotice } from "../tool-secret-notice.js";
-import { personWrote } from "../undo-once.js"; import { howFilesAreLeft } from "../undo-plan.js"; import { beginReply, undoKeeps } from "../edit-history-recorder.js"; import { describeEditStep, fileUndoState, named, stepEditHistory, stepSingleFile } from "../edit-history-step.js"; import { UNDO_PLAN_CHANGED, isSameUndoPlan, isSaidWithFiles, nameOfPassed, notesOnCommands, notesOnPassed, onOneLine, planUndo, type UndoPlan } from "../undo-plan.js"; import { PassedMessages } from "../passed-messages.js"; import { takeHelperNotice } from "../helper-notice.js"; import { leftOutOfFacts, leftOutOfTurn, savedLine, savedInTurn } from "./left-out-of-memory.js";
+import { personWrote } from "../undo-once.js"; import { howFilesAreLeft } from "../undo-plan.js"; import { beginReply, undoKeeps } from "../edit-history-recorder.js"; import { typedInputOption } from "../typed-input.js"; import { describeEditStep, fileUndoState, named, stepEditHistory, stepSingleFile } from "../edit-history-step.js"; import { UNDO_PLAN_CHANGED, isSameUndoPlan, isSaidWithFiles, nameOfPassed, notesOnCommands, notesOnPassed, onOneLine, planUndo, type UndoPlan } from "../undo-plan.js"; import { PassedMessages } from "../passed-messages.js"; import { takeHelperNotice } from "../helper-notice.js"; import { leftOutOfFacts, leftOutOfTurn, savedLine, savedInTurn } from "./left-out-of-memory.js";
 import { SchedulerService, nextFireOf, scheduledLineRefusal, scheduledPromptRefusal, scheduledTaskNotRunText, scheduledWorkflowLine, waitingWorkflowNotice, waitsForItsWorkflow, type ScheduledTask, type ScheduledTaskNotRun, type ScheduledWorkflowTarget, type ScheduleTrigger } from "../scheduler.js";
 import { resolvesToSavedWorkflow } from "../saved-workflow-lane.js";
 import { setMcpSecret } from "../mcp-secrets.js";
@@ -1371,7 +1371,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // review (the turn's reproducer, red→green and diff) answers only for these: a delegated member or
   // elastic lane shares the turn's abort signal, never its RunInput. Replaced with the guard at each
   // submission, so a stale turn's runs never match.
-  let foregroundTurnRunInputs = new WeakSet<RunInput>();
+  let foregroundTurnRunInputs = new WeakSet<RunInput>(); const typedTextOfTurn = new WeakMap<RunInput, string>(); // what the person typed for a turn's first pass (typedInputOption)
   // Whether the skeptic's turn review for the CURRENT turn carried a real workspace diff. False when
   // git could not produce one (no work tree, a failed or timed-out diff): then red→green must not
   // waive the fresh-context critic, because the skeptic judged from transcript excerpts alone.
@@ -1387,8 +1387,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // submission and awaited before the turn's first run, so the skeptic's diff is anchored to where
   // the turn began even if the agent commits, amends or resets during it.
   let turnBaseRevision: Promise<string | undefined> = Promise.resolve(undefined), turnBeganAt = 0;
-  // The working tree at turn start, so the verify receipt counts only this turn's changes.
-  let turnDiffBaseline: Promise<string | undefined> = Promise.resolve(undefined);
+  // The working tree before the turn's first step that can change files, so the verify receipt counts only this turn's changes.
+  let turnDiffBaseline =turnDiffBaselineOf(options.workspaceRoot, () => false);
   let browserCompletionGuard = createBrowserCompletionGuard("");
   let browserGroundingLedger = createBrowserGroundingLedger();
   let evidenceLedger = createEvidenceLedger();
@@ -3488,7 +3488,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // Phase V — scheduler: a deps-injected service (file-backed) + a wall-clock tick + the App-supplied fire handler
   // (which enqueues the prompt as a real turn). Lazily built so the controller's scheduler methods work pre-start.
   let schedulerService: SchedulerService | undefined;
-  let scheduledFireHandler: ((prompt: string, origin: "scheduled", taskId: string, workflow?: ScheduledWorkflowTarget) => unknown) | undefined;
+  let scheduledFireHandler: ((prompt: string, origin: "scheduled", taskId: string, workflow?: ScheduledWorkflowTarget) => void) | undefined;
   let isReservedWorkflowCommand = (_command: string): boolean => false;
   // Until startup binds the registry, no fired scheduled workflow is run.
   let runsSavedWorkflowFn: ((line: string, command: string) => boolean) | undefined; // none until the commands are there
@@ -8378,7 +8378,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           foregroundTurnRunInputs.add(input); foregroundTurnRunInputs.add(sentInput);
           // Settled before any tool can run: a turn that commits must still be diffed from its start.
           await turnBaseRevision;
-          await turnDiffBaseline;
+          // The verify receipt's snapshot is taken later, before the first step that can change files (onToolExecutionStarted).
           const priorToolOffers = [
             ...disabledMcpToolOffers,
             ...mcpBridgeToolOutages(liveMcpDiagnostics()).flatMap(({ withheldTools }) => withheldTools)
@@ -8390,7 +8390,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             sentInput,
             {
             signal,
-            ...chatPromptCacheOptions(currentSessionId()), ...(ownOutputLimit === undefined ? {} : { modelSettings: { maxOutputTokens: ownOutputLimit } }),
+            ...chatPromptCacheOptions(currentSessionId()), ...(ownOutputLimit === undefined ? {} : { modelSettings: { maxOutputTokens: ownOutputLimit } }), ...typedInputOption(sentInput.input, typedTextOfTurn.get(input) ?? ""),
             // A reply cut mid-stream by the connection is sent once more and replaces the half-shown text
             // (core's opt-in post-output resend; replaceableStreamDraft below withdraws the cut text). Core still
             // refuses the resend for provider-side tools, approval grants and non-idempotent requests. Off when
@@ -8626,7 +8626,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 ...(whole.length > 0 ? { whole } : {}),
                 call: callWord(call.name, call.arguments),
               });
-              if (canChange) await unfinishedTurn.begins(stepsOfTurn); // it stands on the disk before it runs
+              if (canChange) { await turnDiffBaseline.before(); await unfinishedTurn.begins(stepsOfTurn); } // it stands on the disk before it runs
             },
             onToolExecutionSettled: (result, { call }) => {
               const recorded = instructionFileEvents.record(instructionSessionId, result, call);
@@ -9413,10 +9413,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       refusedAnswers.newTurn(); typedInTurn = [];
       turnRepairsCode = false;
       turnBaseRevision = readWorkspaceBaseRevision(options.workspaceRoot); turnBeganAt = Date.now();
-      // The controller is built with the runtime on the first turn, so an unknown mode still captures.
-      turnDiffBaseline = liveVerifyTree?.getMode() !== "off"
-        ? captureWorkspaceDiffBaseline(options.workspaceRoot)
-        : Promise.resolve(undefined);
+      // Asked when a step needs it, by which time the controller is built; an unknown mode still captures.
+      turnDiffBaseline = turnDiffBaselineOf(
+        options.workspaceRoot, () => liveVerifyTree?.getMode() !== "off",
+      );
       browserCompletionGuard = createBrowserCompletionGuard(routeText);
       browserGroundingLedger = createBrowserGroundingLedger();
       browserGroundingLedger.record(routeText);
@@ -10288,7 +10288,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 ]);
               },
             });
-            // Lead ruling 108: the members read why the last turn's FORGED_TOOL markers were refused.
+            await turnDiffBaseline.before(); // members change files too. Lead ruling 108: they read why the last turn's FORGED_TOOL markers were refused.
             const forgeRefusals = strictTaskToolCap ? [] : forgedToolStore.takeRefused();
             const forgeFeedback = forgeRefusals.length > 0 ? forgedToolRefusalFeedback(forgeRefusals) : undefined;
             const society = societyRoute === "elastic"
@@ -10653,10 +10653,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           const controlledHistory = [...turnHistory, ...(statusControl !== undefined ? [statusControl] : []), ...namesOfFiles, ...(isLeftOpen && !isTheirs && chatAtWorkElsewhere(currentSessionId(), options.io.env ?? process.env) !== undefined ? [GOES_ON_ELSEWHERE] : []), ...(isResumed && hasSteps(history, wordsOfChats.admitsHelper) ? [GOES_ON] : [])];
           const liveReceiptSession = sessionStore === undefined ? undefined : liveChatSessionRef(sessionStore);
           const runInput: RunInput = {
-            input: turnInput, sessionId: liveReceiptSession?.sessionId ?? activeSessionId, workspaceId, ...(typedTurnText.trim().length > 0 ? { memoryText: typedTurnText } : {}),
+            input: turnInput, sessionId: liveReceiptSession?.sessionId ?? activeSessionId, workspaceId,
             ...(userId !== undefined ? { userId } : {}),
             ...(controlledHistory.length > 0 ? { history: controlledHistory.map((message) => withTurnOrigin(message)) } : {}), ...turnOriginRunFields(textWithUnseenNames === undefined ? turnRow : { ...turnRow, content: textWithUnseenNames }, turnInput),
-          };
+          }; typedTextOfTurn.set(runInput, typedTurnText);
           // Include transient recall before the first provider call. Subsequent load_skill results
           // refresh the same counts from onToolResult before the runtime asks the model again.
           contextHudFields();
@@ -12840,7 +12840,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             }
             const turnFilesChanged = extractChangedFilesFromToolResults(settledRun.toolResults, options.workspaceRoot);
             const turnToolsUsed = [...new Set(settledRun.toolResults.map((r) => r.name))];
-            const diffBaseline = await turnDiffBaseline;
+            const diffBaseline = await turnDiffBaseline.taken();
             const verifyReceipt = liveVerifyTree !== undefined && liveVerifyTree.getMode() !== "off"
               ? await liveVerifyTree.evaluateTurn({
                   workspaceRoot: options.workspaceRoot,
@@ -15963,7 +15963,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       chatSecrets.set(envVarName, value);
       return mentionSandbox === undefined ? "waiting" : giveChatSecret(mentionSandbox, envVarName, value) ? "given" : "refused";
     },
-    onScheduledFire(cb: (prompt: string, origin: "scheduled", taskId: string, workflow?: ScheduledWorkflowTarget) => unknown) {
+    onScheduledFire(cb: (prompt: string, origin: "scheduled", taskId: string, workflow?: ScheduledWorkflowTarget) => void) {
       scheduledFireHandler = cb;
     }
   };
@@ -16027,7 +16027,7 @@ import { requestTokens } from "../request-size.js";
 import { createTrajectDbBridge, formatPriorTrajectoriesHint, type TrajectDbBridge } from "../trajectdb-bridge.js"; import { filterUserFacingLessons } from "../memory-recall-clean.js";
 import { ownField } from "../../own-fields.js"; import { ChatTurnPrompts, keepsOneSystemPrompt } from "../stable-prompt.js"; import { ChatBefore } from "../chat-before.js";
 import {
-  captureWorkspaceDiffBaseline,
+  turnDiffBaseline as turnDiffBaselineOf,
   createVerifyTreeController,
   extractChangedFilesFromToolResults,
   extractShellWrittenFilesFromToolResults,

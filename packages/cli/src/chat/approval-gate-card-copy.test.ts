@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalSandbox, type ToolApprovalRequest } from "@omega/core";
 import { makeChatApproveTool } from "./approval-gate.js";
-import { describeApprovalFactor } from "./approval-risk-gloss.js";
+import { DELETE_CAN_BE_UNDONE, describeApprovalFactor } from "./approval-risk-gloss.js";
 import { approvalEnterDefault } from "./tui/components/approval-default-tier.js";
 import { chatSandboxPolicy } from "./sandbox-policy.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
@@ -80,9 +80,37 @@ describe("file_delete card", () => {
       grants: [],
     });
     expect(describeApprovalFactor("file_delete_recursive")).toMatch(
-      /directory and every file under it/,
+      /folder and every file under it/,
     );
     expect(approvalEnterDefault({ ...asked[0]!, risk: "high", fromLocalGate: true })).toBe("deny");
+  });
+
+  it("asks about a recursive delete of a plain file as about a file, which /undo can bring back", async () => {
+    const ws = workspace();
+    const asked: ChatConfirmRequest[] = [];
+    writeFileSync(path.join(ws, "note.txt"), "n");
+    const approve = makeChatApproveTool(
+      { workspace: ws, env: {}, confirm: async (request) => (asked.push(request), true) },
+      true, new LocalSandbox(chatSandboxPolicy(ws, { confineShell: "off" })), false, () => [], () => true,
+    );
+    await approve(call("file_delete", { path: "note.txt", recursive: true }));
+    expect(asked[0]).toMatchObject({ command: "delete note.txt", factor: "file_delete", detail: DELETE_CAN_BE_UNDONE });
+    expect(describeApprovalFactor(asked[0]!.factor!)).not.toMatch(/irreversible|folder/u);
+  });
+
+  it("keeps the recursive card where it cannot see what the path is", async () => {
+    const ws = workspace();
+    const asked: ChatConfirmRequest[] = [];
+    mkdirSync(path.join(ws, "d"));
+    const sandbox = new LocalSandbox(chatSandboxPolicy(ws, { confineShell: "off" }));
+    // The look at the folder takes too long.
+    Object.defineProperty(sandbox, "listEntriesBounded", { value: () => Promise.reject(new Error("deadline")) });
+    const approve = makeChatApproveTool(
+      { workspace: ws, env: {}, confirm: async (request) => (asked.push(request), true) },
+      true, sandbox, false, () => [],
+    );
+    await approve(call("file_delete", { path: "d", recursive: true }));
+    expect(asked[0]).toMatchObject({ command: "delete d and everything under it", factor: "file_delete_recursive" });
   });
 
   it("keeps the plain card for a non-recursive delete", async () => {

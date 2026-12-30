@@ -56,7 +56,7 @@ import { ORCHESTRATION_RUN_NOT_FOUND, ORCHESTRATION_RUN_NOT_FOUND_NEXT_STEP, orc
 import { CHAT_SUBAGENTS, type ChatSubAgentDescriptor } from "./subagents.js"; import { currentApprovalOwner, withApprovalOwnerSignal } from "./approval-owner-scope.js";
 import { askingForToolCall } from "./approval-call-scope.js";
 import { fileMoveOverwriteDetail, fileMoveOverwriteTarget, planFileMoveOverwrite, type FileMoveOverwritePlan } from "./approval-file-move.js";
-import { DELETE_CAN_BE_UNDONE, DELETE_IS_FINAL, describeApprovalFactor } from "./approval-risk-gloss.js"; import { deleteOfFolder, isFolder } from "./folder-to-delete.js";
+import { DELETE_CAN_BE_UNDONE, DELETE_IS_FINAL, describeApprovalFactor } from "./approval-risk-gloss.js"; import { deleteOfFolder, folderOrNot } from "./folder-to-delete.js";
 import { writeTargetInsideWorkspace } from "./approval-write-scope.js"; import { placeElsewhere, programElsewhere } from "./other-computer.js"; import { approvalToolSource, approvalToolSourceLabel, toolHintsCount, vouchedReadOnly } from "./approval-tool-source.js"; import { ownField, ownJsonCopy, regExpExec, regExpTest, regExpTester } from "../own-fields.js";
 import { approvalDeclineMetadata, approvalDeclineReason, ORCHESTRATION_SCRIPT_DENIED_NEXT_STEP, sandboxPolicyRefusalReason, SCRIPT_STARTED_NAME } from "./approval-decline-copy.js"; import { goesOnFrom } from "./goes-on.js"; import { goesThroughClosed, refusalWords } from "./refusal-words.js"; import { commandsAreApart, endingOthersRefusal, filesToOpen, outsideWriteRefusal, protectedFileRefusal, placesNotRead, temporaryFilesRefusal, wordsForStartOutside } from "./refused-anyway.js"; import { errorOfTheCall } from "./call-error.js";
 import { declineElicitation, cancelElicitation, type ElicitationRequest, type ElicitationResult } from "./elicitation.js";
@@ -185,6 +185,10 @@ async function approveFileWrite(
       // Once, all edits in the folder the card names for the rest of the chat, or deny, like `approveFileEdit`:
       // the two edit-style cards look the same and must offer the same choices.
       const preview = writeApprovalPreviewWithCount(pathArg, isNew ? undefined : current, proposed, Number.POSITIVE_INFINITY);
+      // A change too large to show cannot be reviewed: nobody is asked, and as a limit of the card it is no declined write.
+      if (several === undefined && isUnreviewableApprovalPreview(preview.text)) {
+        return { approved: false, reason: FILE_WRITE_UNREVIEWABLE_REASON(pathArg), reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "card-limit" } };
+      }
       ({ approved, cause } = await confirmOutcome(io, several !== undefined ? {
         command: several.command, risk: "high", factor: "file_edit", kind: "file_edit", tool: String(request.toolName), detail: several.detail,
         grants: ["session"], yes: several.card, onApprovalScope: laneLocalApprovalGrant(several.keep), onAnswerForAll: several.answered, workspaceContained: true
@@ -202,10 +206,6 @@ async function approveFileWrite(
         // The TUI opens an edit card on "once" only when this is true (approval-default-tier.ts).
         ...(outside?.card ?? editWorkspaceScope(sandbox, pathArg))
       }));
-      // A change too large to show was never reviewed, whatever the surface answered.
-      if (approved && several === undefined && isUnreviewableApprovalPreview(preview.text)) {
-        return { approved: false, reason: FILE_WRITE_UNREVIEWABLE_REASON(pathArg), reviewerId: CHAT_CONFIRM_REVIEWER };
-      }
     } else {
       const grants = several === undefined ? editGrants(offer) : { grants: ["session"] as const, yes: several.card, onApprovalScope: laneLocalApprovalGrant(several.keep) }, forChat = grants.onApprovalScope !== undefined;
       approved = await confirmOnLine(io, { command: several?.command ?? `write ${pathArg}`, risk: "high", factor: "file_edit", ...grants },
@@ -264,7 +264,7 @@ function editWorkspaceScope(sandbox: LocalSandbox, pathArg: string): { readonly 
 const FILE_WRITE_DECLINED_REASON = (pathArg: string): string =>
   `Declined: the operator did not confirm the write to ${pathArg || "(unknown path)"}.`;
 const FILE_WRITE_UNREVIEWABLE_REASON = (pathArg: string): string =>
-  `Declined: the write to ${pathArg || "(unknown path)"} is too large to show for review.`;
+  `Not written: the change to ${pathArg || "the file"} is too large to show on a card for a yes. Nobody was asked. Make it in smaller changes, each with edit_file, or write a new file in parts with file_write and mode "append".`;
 
 /**
  * F4 — `edit_file` is reviewed as the CHANGE it makes. It used to fall through to the generic tool gate,
@@ -942,10 +942,10 @@ function makeChatApproveToolBase(
       const pathArg = stringField(request.arguments, "path") ?? "";
       let approved: boolean;
       let cause: ChatConfirmDeclineCause | undefined;
-      const folderWords = (await isFolder(sandbox, pathArg)) ? deleteOfFolder(request.arguments) : undefined;
+      const isFolder = await folderOrNot(sandbox, pathArg), folderWords = isFolder === true ? deleteOfFolder(request.arguments) : undefined;
       const resumeActivity = pauseChatActivity(io);
-      // A recursive delete names everything that goes with the path, and the card opens on deny (approval-default-tier.ts).
-      const recursive = ownField(request.arguments, "recursive") === true;
+      // A recursive delete names everything that goes with the path, and the card opens on deny (approval-default-tier.ts); not of what was seen to be a file or a link.
+      const recursive = ownField(request.arguments, "recursive") === true && isFolder !== false;
       const confirmRequest: ChatConfirmRequest = {
         command: recursive ? `delete ${pathArg} and everything under it` : `delete ${pathArg}`, risk: "high", factor: recursive ? "file_delete_recursive" : "file_delete", grants: [],
         detail: lane === undefined && pathArg.length > 0 && undoKeeps?.(pathArg) === true ? DELETE_CAN_BE_UNDONE : folderWords?.detail ?? DELETE_IS_FINAL,
@@ -975,11 +975,11 @@ function makeChatApproveToolBase(
         };
     }
     // A move or copy that replaces an existing file destroys it like a delete: the card names and shows
-    // the file and offers once or deny only (no remembered grant skips it).
+    // the file and offers once or deny only (no remembered grant skips it). /undo keeps it as it keeps a deleted file, and a move's source too.
     const moveOverwrite = builtIn === "file_move" ? fileMoveOverwriteTarget(request.arguments) : undefined;
     const moveOverwritePlan = moveOverwrite !== undefined ? await planFileMoveOverwrite(sandbox, moveOverwrite) : undefined;
     if (moveOverwritePlan !== undefined) {
-      return askedByRule(flagged, () => approveFileMoveOverwrite(request, io, isTty, sandbox, moveOverwritePlan, undoKeeps?.(moveOverwritePlan.target.to, true) === true));
+      const { from, to, copy } = moveOverwritePlan.target; return askedByRule(flagged, () => approveFileMoveOverwrite(request, io, isTty, sandbox, moveOverwritePlan, undoKeeps?.(to) === true && (copy || undoKeeps?.(from) === true)));
     }
     // X5: a file_write is diff-reviewed (apply/reject) in an interactive session; non-interactively it
     // requires an explicit confirmation handler and otherwise fails closed.

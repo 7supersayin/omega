@@ -876,8 +876,7 @@ export interface ChatTuiController {
   fireSchedulerEvent?(name: string): readonly ScheduledTask[];
   /** Phase V — register the handler that runs a fired task's prompt (the App enqueues it as a turn). */
   /** `origin` is "scheduled" for every fired prompt: the host fired it, and it is not the operator's turn. */
-  /** The handler returns `false` when it ran nothing for the fire (refused, or coalesced into a queued copy). */
-  onScheduledFire?(cb: (prompt: string, origin: "scheduled", taskId: string, workflow?: ScheduledWorkflowTarget) => unknown): void;
+  onScheduledFire?(cb: (prompt: string, origin: "scheduled", taskId: string, workflow?: ScheduledWorkflowTarget) => void): void;
   /** List this project's persisted sessions (for the resume picker, SE1). */
   listSessions?(): Promise<readonly ChatSessionSummary[]>;
   /** The chats of this folder in which these words were said, by id, each with a piece of that text. */

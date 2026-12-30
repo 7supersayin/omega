@@ -6,6 +6,7 @@ import { DEFAULT_MOTION_LEVEL, type MotionLevel } from "../motion.js";
 import { fitOrchestrationChipText, isOrchestrationChipRow } from "../../orchestration-script-chip.js";
 import { screenToolDetail, screenToolName } from "../plain-screen.js";
 import { cardState } from "../step-words.js";
+import { isPendingToolState } from "../tool-result-status.js";
 
 /**
  * An animated braille spinner. Isolated into its own component so the hook +
@@ -98,7 +99,7 @@ export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, c
         const state = cardState(tool);
         return (
           <Box key={tool.id}>
-            {tool.state === "queued" || tool.state === "awaiting-approval" ? (
+            {isPendingToolState(tool.state) ? (
               <Text color={theme.dim}>
                 {"· "}
                 {screenToolName(tool.name)}

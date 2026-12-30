@@ -234,7 +234,7 @@ describe("live controller — a declined write binds its turn, and the next mess
   }, 45_000);
 
   // A recurring fire that lands while its prompt is still queued is coalesced into that copy (App.tsx
-  // onScheduledFire returns false). Only one scheduled turn then runs, so only one may be counted:
+  // onScheduledFire, turnQueue.mergeScheduled). Only one scheduled turn then runs, so only one may be counted:
   // the operator typing the same words afterwards is the operator's turn and lifts the decline.
   it("a fire coalesced into its queued copy is not counted as a second scheduled turn", async () => {
     ws = await mkdtemp(path.join(tmpdir(), "omega-declined-turn-"));
@@ -268,8 +268,7 @@ describe("live controller — a declined write binds its turn, and the next mess
     const turnQueue = tuiTurnQueueOf(live)!;
     // What the App does with a fire while busy: one queued copy per prompt; a repeat fire is coalesced.
     live.onScheduledFire?.((prompt, _origin, taskId) => {
-      if (turnQueue.mergeScheduled(prompt, taskId)) return false;
-      return turnQueue.add(prompt, undefined, { scheduledTaskId: taskId }).accepted;
+      if (!turnQueue.mergeScheduled(prompt, taskId)) turnQueue.add(prompt, undefined, { scheduledTaskId: taskId });
     });
 
     live.submit("turn one: write pal.test.js");

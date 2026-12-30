@@ -2736,7 +2736,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         // The steps of an agent stand on its page: of sixteen agents they would push the chat away in seconds.
         const isOnItsPage = fullscreenRef.current && /^(?:society|elastic):/u.test(tool.name);
         const isRow = tally.step(tool) || (verboseRef.current && !isOnItsPage) || drawn.has(tool.id);
-        if (tool.state !== "queued" && tool.state !== "running") drawn.delete(tool.id);
+        if (!isPendingToolState(tool.state) && tool.state !== "running") drawn.delete(tool.id);
         else if (isRow) drawn.add(tool.id);
         if (!isRow) return;
         // Of an agent: these come from many at the same time, and none of them belongs to a place in Omega's own answer.
@@ -3248,12 +3248,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         const command = `${workflow.command}${workflow.args.length > 0 ? ` ${workflow.args}` : ""}`;
         dispatch({ type: "system", text: `⏰ scheduled workflow starting: ${command}` });
         controller.dispatchSlash?.(command);
-        return true;
+        return;
       }
       const refusal = scheduledLineRefusal(prompt);
       if (refusal !== undefined) {
         dispatch({ type: "system", text: refusal });
-        return false;
+        return;
       }
       if (busyRef.current || controllerBusyRef.current) { // the second task of one tick: the first is not painted yet, and a second submit would stop it
         // Settle lane — a recurring schedule shorter than the turn it waits behind used to add one
@@ -3261,19 +3261,18 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         // copy per prompt is all a schedule can mean: a fire that finds its prompt still queued is
         // coalesced into it — silently, since the first fire already announced it. The copy records
         // this task too, so cancelling another task that shares the prompt leaves it queued.
-        if (turnQueue.mergeScheduled(prompt, taskId)) { return false; }
+        if (turnQueue.mergeScheduled(prompt, taskId)) { return; }
         // Tagged with its task, so `/schedule cancel` (or `k` in /processes) takes this copy back out.
         const queued = turnQueue.add(prompt, undefined, { scheduledTaskId: taskId });
         dispatch({ type: "system", text: queued.accepted
           ? `⏰ scheduled task queued — runs after the current turn: ${prompt}`
           : formatTuiTurnQueueAddRefusal(queued) });
-        return queued.accepted;
+        return;
       }
       if (controller.holdScheduled?.(prompt) === true) return;
       dispatch({ type: "system", text: `⏰ scheduled task firing: ${prompt}` });
       dispatch({ type: "localEcho", text: prompt });
       controller.submit(prompt);
-      return true;
     });
   }, [controller, turnQueue]);
 
@@ -9434,6 +9433,7 @@ function mayHoldKey({ text, held = "", pastes }: ComposerDraft): boolean {
 import { accessProfileIsOn } from "./access-profile.js";
 import { describeLiveActivity } from "./live-activity.js";
 import { createRunTally, type RunTally, type RunTallyOptions } from "./run-status.js";
+import { isPendingToolState } from "./tool-result-status.js";
 import { RunStatus } from "./components/RunStatus.js";
 import { VIM_KEYS } from "./vim-mode.js";
 import { StepsView, stepsRequest, type StepsRequest } from "./components/StepsView.js";

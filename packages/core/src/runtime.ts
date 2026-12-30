@@ -107,7 +107,7 @@ import { resolveSubagentModel, type SubagentModelPolicy, type SubagentModelSelec
 import { takeSubagentChildScope } from "./subagent-model-scope.js";
 import type { OmegaSpeechProvider } from "./speech.js";
 import { planAudioPartTranscription, type OmegaAudioPartTranscription } from "./speech-audio-parts.js";
-import { projectSemanticGoal } from "./semantic-goal.js"; import { runInputMemoryText } from "./run-input-memory-text.js";
+import { projectSemanticGoal } from "./semantic-goal.js";
 import { createRuntimeStreamHold, runtimeHasOutputCheck } from "./runtime-stream-hold.js";
 import { adversarialVerificationEvidence } from "./runtime-adversarial-evidence.js";
 import {
@@ -3975,11 +3975,11 @@ export class OmegaRuntime {
           : resumedTurnMessages(pendingToolTurn.messages.slice(0, -1), initial.messages);
         throwIfRuntimeAborted(runSignal); if (this.screenUntrustedToolResults && pendingToolTurn === undefined) noteRunInjectionFromMessages(context, messages); // a flagged result in the caller's history taints the run
         const followUps = approvalFollowUpsOf(messages), latestUserContent = [...messages].reverse().find((message) => message.role === "user" && !followUps.has(message))?.content; rememberConversationUserTurns(messages, pendingToolTurn === undefined);
-        const semanticGoal = projectSemanticGoal(latestUserContent ?? input.input); const storedUserTurn = runInputMemoryText(input, latestUserContent); // the automatic user write stores RunInput.memoryText when the turn holds it
+        const semanticGoal = projectSemanticGoal(latestUserContent ?? input.input);
         const pendingAssistant = pendingToolTurn?.messages.at(-1);
         const pendingResponse: ModelResponse | undefined = pendingAssistant === undefined
           ? undefined : { content: pendingAssistant.content, toolCalls: [...pendingAssistant.toolCalls!] };
-        return { initial, messages, semanticGoal, storedUserTurn, pendingResponse };
+        return { initial, messages, semanticGoal, pendingResponse };
       };
       const originalInitialInput = earlyRecall ? undefined : await prepareInitialInput();
       if (earlyRecall) throwIfRuntimeAborted(runSignal);
@@ -4181,7 +4181,7 @@ export class OmegaRuntime {
         }
       });
       const prepared = originalInitialInput ?? await prepareInitialInput(recallMemory);
-      const { messages, semanticGoal, storedUserTurn, pendingResponse } = prepared;
+      const { messages, semanticGoal, pendingResponse } = prepared;
       let initial = prepared.initial, blockEditScreened = false;
       // The run started right after the user answered the agent's question proposing a specific action (the rule is on
       // `actionFollowThroughProposal`); undefined otherwise. The send-back below also needs that action to be a mutating tool offered in the turn.
@@ -10303,7 +10303,7 @@ export class OmegaRuntime {
           ...(ownField(runScope, "userId") !== undefined ? { ownerId: ownField(runScope, "userId")! } : {}),
           ...(ownField(runScope, "orgId") !== undefined ? { orgId: ownField(runScope, "orgId")! } : {}),
           ...(ownField(runScope, "workspaceId") !== undefined ? { workspaceId: ownField(runScope, "workspaceId")! } : {}),
-          content: storedUserTurn ?? userNote,
+          content: userNote,
           tags: agent.memory.tags ?? ["conversation"],
           importance: 0.3,
           metadata: { runId, ...(automaticSessionBound ? {} : { sessionId, omegaAutomaticWrite: true }), ...automaticTurnRole("user"), ...(sourceTimestamps && inputAcceptedAtMs !== undefined ? { source: { timestamp: new Date(inputAcceptedAtMs).toISOString() } } : {}) }
@@ -12642,7 +12642,7 @@ function inputTraceSnapshot(value: unknown, ancestors = new Set<object>()): unkn
  * getter supplies them; spreading alone loses the conversation and metadata for multipart input.
  */
 function guardedRunInput(input: RunInput, scope: RunScope, fields: {
-  [K in Exclude<keyof RunInput, keyof RunScope | "currentDate" | "recallText" | "memoryText">]: RunInput[K] // currentDate, recallText and memoryText are ordinary own fields: the extension copy below carries them
+  [K in Exclude<keyof RunInput, keyof RunScope | "currentDate" | "recallText">]: RunInput[K] // currentDate and recallText are ordinary own fields: the extension copy below carries them
 }): RunInput {
   const copy: Record<PropertyKey, unknown> = {}; // Public sandbox factories receive an ordinary object.
   for (const [key, value] of Object.entries(scope)) setOwn(copy, key, value);

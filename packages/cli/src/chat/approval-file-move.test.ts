@@ -1,8 +1,13 @@
+import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { LocalSandbox, ToolApprovalRequest } from "@omega/core";
+import { LocalSandbox, type ToolApprovalRequest } from "@omega/core";
 import { makeChatApproveTool } from "./approval-gate.js";
-import { FILE_MOVE_UNDO_MAX_BYTES } from "./approval-file-move.js";
+import { FILE_MOVE_PREVIEW_MAX_BYTES } from "./approval-file-move.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
+import { undoKeeps } from "./edit-history-recorder.js";
+import { chatSandboxPolicy } from "./sandbox-policy.js";
 import type { ChatConfirmRequest } from "./types.js";
 
 type Files = Map<string, Uint8Array>;
@@ -64,7 +69,7 @@ function move(args: Record<string, unknown>): ToolApprovalRequest {
 }
 
 /** `undoKeeps`: whether /undo of the chat can bring the replaced file back (edit-history-recorder.ts records the move). */
-function gate(files: Files, answer: boolean, undoKeeps = true) {
+function gate(files: Files, answer: boolean, undoKeeps: boolean | ((path: string) => boolean) = true) {
   const prompts: ChatConfirmRequest[] = [];
   const kept: string[] = [];
   const approve = makeChatApproveTool(
@@ -81,7 +86,7 @@ function gate(files: Files, answer: boolean, undoKeeps = true) {
     () => [],
     (path) => {
       kept.push(path);
-      return undoKeeps;
+      return typeof undoKeeps === "function" ? undoKeeps(path) : undoKeeps;
     },
   );
   return { approve, prompts, kept };
@@ -107,7 +112,7 @@ describe("file_move overwrite approval", () => {
     expect(card.detail).toContain("tgt.txt already exists and will be replaced.");
     expect(card.detail).toContain("target orig");
     expect(card.detail).toContain("/undo restores the source and tgt.txt.");
-    expect(kept).toEqual(["tgt.txt"]);
+    expect(kept).toEqual(["tgt.txt", "src.txt"]);
   });
 
   it("says the replaced content is lost when /undo cannot bring it back", async () => {
@@ -169,10 +174,10 @@ describe("file_move overwrite approval", () => {
     expect(prompts[0]!.factor).not.toBe("file_move_overwrite");
   });
 
-  it("says a binary or oversized destination cannot be undone", async () => {
+  it("says /undo brings back a binary or oversized destination it keeps, without showing it", async () => {
     for (const destination of [
       Uint8Array.from([0xff, 0xfe, 0x00, 0x89]),
-      new Uint8Array(FILE_MOVE_UNDO_MAX_BYTES + 1).fill(0x61),
+      new Uint8Array(FILE_MOVE_PREVIEW_MAX_BYTES + 1).fill(0x61),
     ]) {
       const files: Files = new Map([
         ["src.bin", utf8("s")],
@@ -180,7 +185,8 @@ describe("file_move overwrite approval", () => {
       ]);
       const { approve, prompts } = gate(files, true);
       await approve(move({ from: "src.bin", to: "tgt.bin", overwrite: true }));
-      expect(prompts[0]!.detail).toContain("cannot be undone");
+      expect(prompts[0]!.detail).toContain("its content is not shown");
+      expect(prompts[0]!.detail).toContain("/undo restores the source and tgt.bin.");
     }
   });
 
@@ -201,7 +207,8 @@ describe("file_move overwrite approval", () => {
       memorySandbox(files, new Set(["tgt.txt"])),
       false,
       () => [],
-      () => true,
+      // What the chat's undoKeeps says of a file it cannot read (see the test on the disk below).
+      () => false,
     );
     await approve(move({ from: "src.txt", to: "tgt.txt", overwrite: true }));
     expect(prompts[0]!.factor).toBe("file_move_overwrite");
@@ -209,7 +216,7 @@ describe("file_move overwrite approval", () => {
     expect(prompts[0]!.detail).toContain("cannot be undone");
   });
 
-  it("says a binary source cannot be undone, even for a text destination", async () => {
+  it("says /undo brings back a text destination replaced by a binary source", async () => {
     const files: Files = new Map([
       ["src.bin", Uint8Array.from([0xff, 0x00])],
       ["tgt.txt", utf8("target orig\n")],
@@ -217,7 +224,7 @@ describe("file_move overwrite approval", () => {
     const { approve, prompts } = gate(files, true);
     await approve(move({ from: "src.bin", to: "tgt.txt", overwrite: true }));
     expect(prompts[0]!.detail).toContain("target orig");
-    expect(prompts[0]!.detail).toContain("cannot be undone");
+    expect(prompts[0]!.detail).toContain("/undo restores the source and tgt.txt.");
   });
 
   it("shows the replaced file on the line-mode card with once or deny only", async () => {
@@ -282,5 +289,35 @@ describe("file_move overwrite approval", () => {
     expect(prompts).toHaveLength(0);
     expect(decision.approved).toBe(false);
     expect(decision.reason).toContain("Source and destination are the same file");
+  });
+
+  it("on the disk, says what the chat's /undo keeps: a large binary file, but not one it cannot read", async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-move-undo-")));
+    try {
+      writeFileSync(path.join(root, "src.txt"), "s");
+      writeFileSync(path.join(root, "big.bin"), Buffer.alloc(FILE_MOVE_PREVIEW_MAX_BYTES * 2, 0xff));
+      writeFileSync(path.join(root, "locked.txt"), "t");
+      const prompts: ChatConfirmRequest[] = [];
+      const approve = makeChatApproveTool(
+        { confirm: async (request) => (prompts.push(request), false) },
+        true,
+        new LocalSandbox(chatSandboxPolicy(root, { confineShell: "off" })),
+        false,
+        () => [],
+        (file, isChange) => undoKeeps(root, file, isChange),
+      );
+      await approve(move({ from: "src.txt", to: "big.bin", overwrite: true }));
+      expect(prompts[0]!.detail).toContain("/undo restores the source and big.bin.");
+      // A reader that may read every file (root) reads this one too.
+      if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        chmodSync(path.join(root, "locked.txt"), 0o000);
+        await approve(move({ from: "src.txt", to: "locked.txt", overwrite: true }));
+        expect(prompts[1]!.factor).toBe("file_move_overwrite");
+        expect(prompts[1]!.detail).toContain("cannot be undone");
+      }
+    } finally {
+      if (existsSync(path.join(root, "locked.txt"))) chmodSync(path.join(root, "locked.txt"), 0o600);
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

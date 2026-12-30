@@ -151,14 +151,14 @@ function laidOut(json: string): string | undefined {
  * The change as compact diff lines. A notebook saved on one line would be one removed and one added line, both cut long
  * before the changed cell, so it is compared with one value per line.
  */
-function changeLines(path: string, before: string, after: string, maxLines: number): string {
+function changeLines(path: string, before: string, after: string, maxLines: number, changedMiddle = false): string {
   if (/\.ipynb$/iu.test(path) && [before, after].some((text) => !text.trim().includes("\n"))) {
     const from = laidOut(before);
     const to = from === undefined ? undefined : laidOut(after);
     const diff = from === undefined || to === undefined ? "" : compactUnifiedDiff(unifiedDiff(path, from, to), maxLines - 1);
     if (diff.length > 0) return `${NOTEBOOK_LAID_OUT}\n${diff}`;
   }
-  return compactUnifiedDiff(unifiedDiff(path, before, after), maxLines);
+  return compactUnifiedDiff(unifiedDiff(path, before, after, { changedMiddle }), maxLines);
 }
 
 /**
@@ -273,11 +273,12 @@ export function writeApprovalPreviewWithCount(
       maskedSpanCount: maskedSpanCount + joined.maskedSpanCount
     };
   }
-  // Past the diff budget (≈1000×1000 lines) unifiedDiff returns "": say so rather than dump the file. That line is
-  // not a review, so the card never unlocks a grant for it (REG2-001), whatever maxLines asked for.
+  // Else only the changed middle of a long file is diffed. Past the diff budget (≈1000×1000 changed lines) unifiedDiff returns "": say so
+  // rather than dump the file. That line is not a review, so the card never unlocks a grant for it (REG2-001), whatever maxLines asked for.
+  const middle = diff.length > 0 ? diff : changeLines(path, current, proposed, maxLines, true);
   return {
-    text: diff.length > 0
-      ? diff
+    text: middle.length > 0
+      ? middle
       : `@@ rewrites the file · ${current.split("\n").length} → ${proposed.split("\n").length} lines (too large to diff here) @@`,
     maskedSpanCount: 0
   };

@@ -10,6 +10,7 @@ import { scrollSpeedIn } from "./wheel-step.js";
 import { ownField } from "../../own-fields.js";
 import type { ChatWorkflowRouteOverride } from "../workflow-route-override.js"; import { parseReviewScope } from "../git-diff.js"; import { isWorkflowGuideArgument } from "../workflow-guide-aliases.js"; import { SKILLS_LIFECYCLE_SUBCOMMANDS } from "../skills-lifecycle-subcommands.js";
 import { parseBrowserCommandIntent } from "./browser-command-intent.js";
+import { asksToLeave } from "./exit-epilogue.js";
 import {
   CHAT_COMMAND_CATEGORY_LABELS,
   CHAT_COMMAND_TURN_EFFECT_LABELS,
@@ -717,7 +718,8 @@ function resolveBuiltinTuiSlash(line: string): TuiSlashAction {
     case "/exit":
     case "/quit":
     case "/q":
-      return noArgumentAction(token, trimmed, { kind: "exit" });
+      // One rule with the start-up screen (fast-boot.tsx) and the exit text: asksToLeave owns it.
+      return asksToLeave(trimmed) ? { kind: "exit" } : usageAction(token, trimmed, `${token} (no arguments)`);
     case "/trust": {
       // TUI-B08 (X15) — the directory trust card on demand, and the in-app undo the card's footer names. Any other
       // argument is answered with the usage line, never a guess — `--json` too: a receipt flag must never reset.

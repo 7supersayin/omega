@@ -30,6 +30,24 @@ describe("memory write warnings", () => {
       memoryWriteFailureNotice({ session: "not saved to session memory: write failed" }),
     ).toContain("not saved to session memory: write failed");
   });
+
+  it("guesses at an unreadable file only for a write that failed for no reason it names", () => {
+    const UNREADABLE = "The memory file may be unreadable or not a memory store";
+    expect(memoryWriteFailureNotice({ session: "not saved to session memory: write failed" })).toBe(
+      `⚠ not saved to session memory: write failed. ${UNREADABLE}; chat goes on without saving to it.`,
+    );
+    for (const reason of ["the project is busy", "its folder is not writable", "the memory file is held until you trust the folder"]) {
+      expect(memoryWriteFailureNotice({ project: `not saved to project memory: ${reason}` })).toBe(
+        `⚠ not saved to project memory: ${reason}. Chat goes on without saving to it.`,
+      );
+    }
+    expect(
+      memoryWriteFailureNotice({
+        session: "not saved to session memory: write failed",
+        project: "not saved to project memory: the project is busy",
+      }),
+    ).toContain(UNREADABLE);
+  });
 });
 
 describe("memory store warnings while the TUI owns the screen", () => {

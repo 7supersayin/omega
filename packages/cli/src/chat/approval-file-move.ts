@@ -1,10 +1,9 @@
 import type { JsonObject, LocalSandbox } from "@omega/core";
 import { ownField } from "../own-fields.js";
-import type { ChatEditDelta } from "./types.js";
 import { stringField } from "./utils.js";
 
-/** Largest file the move-overwrite undo snapshot keeps in memory. */
-export const FILE_MOVE_UNDO_MAX_BYTES = 1024 * 1024;
+/** Largest file whose content the move-overwrite card shows. */
+export const FILE_MOVE_PREVIEW_MAX_BYTES = 1024 * 1024;
 const PREVIEW_MAX_LINES = 12;
 const PREVIEW_MAX_CHARS = 1200;
 
@@ -29,18 +28,18 @@ type FileSnapshot =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "opaque" };
 
-/** Reads a file for an undo snapshot: text only when it round-trips byte-for-byte and fits the cap. */
+/** Reads a file for the card: text only when it round-trips byte-for-byte and fits the cap. */
 async function snapshotFile(sandbox: LocalSandbox, filePath: string): Promise<FileSnapshot> {
   if (typeof sandbox.readFileBytes !== "function") return { kind: "opaque" };
   let bytes: Uint8Array;
   try {
-    bytes = await sandbox.readFileBytes(filePath, FILE_MOVE_UNDO_MAX_BYTES + 1);
+    bytes = await sandbox.readFileBytes(filePath, FILE_MOVE_PREVIEW_MAX_BYTES + 1);
   } catch (error) {
     // Only a path that is not a file means nothing is replaced; any other refusal (permissions,
     // anti-leak) may still be overwritten by the move, so it gets the strict card.
     return isNotAFile(error) ? { kind: "missing" } : { kind: "opaque" };
   }
-  if (bytes.byteLength > FILE_MOVE_UNDO_MAX_BYTES) return { kind: "opaque" };
+  if (bytes.byteLength > FILE_MOVE_PREVIEW_MAX_BYTES) return { kind: "opaque" };
   try {
     const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     return Buffer.from(text, "utf8").equals(Buffer.from(bytes))
@@ -61,8 +60,6 @@ export interface FileMoveOverwritePlan {
   readonly target: FileMoveOverwriteTarget;
   /** Clipped text of the file that will be replaced, or undefined when it is not text. */
   readonly destinationPreview?: string;
-  /** The undo deltas, oldest first, when both files can be snapshotted; undefined when they cannot. */
-  readonly deltas?: readonly ChatEditDelta[];
 }
 
 /**
@@ -77,16 +74,9 @@ export async function planFileMoveOverwrite(
   if (destination.kind === "missing") return undefined;
   // `a.txt` -> `./a.txt`, or `A.TXT` -> `a.txt` on a case-insensitive disk: nothing else is replaced.
   if (await sameFile(sandbox, target.from, target.to)) return undefined;
-  const source = await snapshotFile(sandbox, target.from);
-  const preview =
-    destination.kind === "text" ? { destinationPreview: clipPreview(destination.text) } : {};
-  if (destination.kind !== "text" || source.kind !== "text") return { target, ...preview };
-  // `/undo` pops newest first: the source comes back before the replaced destination, so no step loses data.
-  const deltas: ChatEditDelta[] = [
-    { path: target.to, before: destination.text, after: source.text },
-  ];
-  if (!target.copy) deltas.push({ path: target.from, before: source.text, after: null });
-  return { target, ...preview, deltas };
+  return destination.kind === "text"
+    ? { target, destinationPreview: clipPreview(destination.text) }
+    : { target };
 }
 
 async function sameFile(sandbox: LocalSandbox, from: string, to: string): Promise<boolean> {
@@ -98,7 +88,10 @@ async function sameFile(sandbox: LocalSandbox, from: string, to: string): Promis
   }
 }
 
-/** The card body: what is replaced, its current content, and whether `/undo` can bring it back. */
+/**
+ * The card body: what is replaced, its current content, and whether `/undo` can bring it back. `undoAvailable` comes
+ * from the chat's edit history (edit-history-recorder.ts `undoKeeps`), which keeps the files of a move.
+ */
 export function fileMoveOverwriteDetail(
   plan: FileMoveOverwritePlan,
   undoAvailable: boolean,
@@ -108,10 +101,10 @@ export function fileMoveOverwriteDetail(
   lines.push(
     plan.destinationPreview !== undefined
       ? `current content of ${to}:\n${plan.destinationPreview}`
-      : `${to} is binary, unreadable or larger than ${FILE_MOVE_UNDO_MAX_BYTES / (1024 * 1024)} MiB; its content is not shown.`,
+      : `${to} is binary, unreadable or larger than ${FILE_MOVE_PREVIEW_MAX_BYTES / (1024 * 1024)} MiB; its content is not shown.`,
   );
   lines.push(
-    undoAvailable && plan.deltas !== undefined
+    undoAvailable
       ? copy
         ? `/undo restores ${to}.`
         : `/undo restores the source and ${to}.`

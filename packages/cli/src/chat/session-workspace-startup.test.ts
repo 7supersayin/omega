@@ -18,11 +18,12 @@ import {
   findChatSessionRecord,
   openChatSessionStore,
   persistSessionTitle,
+  persistTranscriptToRecord,
   resolveSessionRecord,
   resolveSessionStorePath,
   restoreSessionTitle,
 } from "./session-controls.js";
-import { chatSessionStoreV2Root } from "./session-store-v2.js";
+import { ChatSessionStoreV2, chatSessionStoreV2Root } from "./session-store-v2.js";
 import { chatSessionNotSavedNotice, createChatSessionRuntime } from "./session-runtime.js";
 
 const agent: AgentSpec = {
@@ -178,6 +179,30 @@ describe("session records", () => {
     expect((await store.get(pending.id))?.id).toBe(other.id);
     await persistSessionTitle(store, pending.id, "again");
     expect(restoreSessionTitle((await store.get(other.id))!)).toBe("again");
+  });
+
+  it("saves, checks and clears a transcript under the chat's own id after its record merged into another process's", async () => {
+    const store = openChatSessionStore([], dir, { notify: () => undefined }) as ChatSessionStoreV2;
+    const pending = await resolveSessionRecord(store, agent, "foo", "proj");
+    const other = await store.create({ agent, input: pending.input, metadata: pending.metadata ?? {} });
+    const rows = [{ role: "user" as const, content: "hello" }, { role: "assistant" as const, content: "hi" }];
+    expect((await persistTranscriptToRecord(store, pending.id, rows)).saved).toBe(true);
+    expect((await store.get(other.id))?.metadata?.["transcript"]).toHaveLength(2);
+
+    // Every call that takes the chat's id finds the record it was merged into.
+    expect(store.chatFile(pending.id).file).toBe(store.chatFile(other.id).file);
+    const mark = await store.fileMark(pending.id);
+    expect(mark).not.toBe("");
+    expect(mark).toBe(await store.fileMark(other.id));
+    await store.update(pending.id, { metadata: { probe: "kept" } });
+    expect(await store.holdsMetadata(pending.id, { probe: "kept" })).toBe(true);
+    await expect(store.removeToolOutputs(pending.id)).resolves.toBeUndefined();
+    expect(await store.erasedAt(pending.id)).toBeUndefined();
+
+    const emptied = await store.clearWithoutRoom(pending.id, "2026-01-01T00:00:00.000Z");
+    expect(emptied?.id).toBe(other.id);
+    expect(emptied?.metadata?.["transcript"]).toEqual([]);
+    expect(existsSync(store.chatFile(other.id).file)).toBe(false);
   });
 
   it("keeps a separate record when the other process's session belongs to another user", async () => {

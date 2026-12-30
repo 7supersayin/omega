@@ -1635,8 +1635,6 @@ These go with one run: as the second argument of `runAgent` or `app.run`, or in 
 
 `RunInput.recallText` gives memory recall and the memory support gate the bare question when `input` wraps it in a prompt template, such as instructions, formatting rules or a history preamble. It is absent by default, and the model still receives the full `input`. Set it, or `recallText` in the options of `app.run` or a session's `run`, when the template's words would otherwise enter the recall query. A value that is not a non-blank string of at most 12,000 characters is ignored, and the recall detail reports `recallTextIgnored` without the value.
 
-`RunInput.memoryText` names the user's own words when `input` also carries context for this turn only, such as recalled facts or attached file bodies. The automatic memory write of the user turn stores it instead of the whole `input`. It is used only when it is a non-blank string found verbatim in the turn the model received, so a turn an input guardrail rewrote is stored as checked. Omega chat sets it to the line the user typed.
-
 `RunInput.traceParent` joins a caller's W3C trace and parents the exported run span to the caller's `spanId`; without it, the runtime generates a new trace id. Supply it when a run continues an incoming request, using already-validated `traceId`, `spanId`, `sampled` and optional `traceState`; it does not override sink sampling. The SDK reads this object without W3C format validation, so malformed ids are not rejected here and can break trace correlation: validate at ingress rather than passing raw headers.
 
 <details><summary>Source</summary>

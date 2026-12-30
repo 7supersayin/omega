@@ -135,7 +135,7 @@ describe("empty /undo in a resumed session", () => {
     const base = { io: { stdout: out.stdout }, workspaceRoot: root, undoStack: [] as ChatEditDelta[], redoStack: [] as ChatEditDelta[], resumedSession: () => true, ...(workflow ? { getLastWorkflowReceipt: editWorkflowReceipt } : {}) };
     const [undo] = createEditHistorySlashCommands({ ...base, json: false });
     await undo?.run("/undo", undefined as never);
-    expect(out.text()).toContain("\n  Nothing to undo (edits made before this session was resumed are not tracked by /undo).\n");
+    expect(out.text()).toContain("\n  Nothing to undo: edits made before this session was resumed are not tracked by /undo. Git can bring them back.\n");
     expect(out.text()).toContain("  next: /diff -> /redo -> Ask: revert a change -> /undo\n");
     expect(out.text()).not.toContain("no edits applied this session");
 

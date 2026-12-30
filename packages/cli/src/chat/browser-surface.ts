@@ -187,6 +187,9 @@ export function runBrowserStatus(
 
 /** Words `/browser` takes; the full-screen terminal answers its autonomy verbs (`auto`, `approve`) itself. */
 const BROWSER_COMMAND_VERBS: ReadonlySet<string> = new Set(["status", "show", "tools", "take", "give", "close"]);
+/** Everything `/browser` accepts, for its refusal: the words above, the two profile forms and the receipt flag. */
+const BROWSER_ARGUMENTS: readonly string[] = [...BROWSER_COMMAND_VERBS, "profile save", "profile clear", "--json"];
+const BROWSER_ARGUMENTS_IN_WORDS = `${BROWSER_ARGUMENTS.slice(0, -1).join(", ")} and ${BROWSER_ARGUMENTS.at(-1)!}`;
 
 export function createBrowserSlashCommands<Ctx>(input: {
   readonly io: ChatCommandIo;
@@ -219,7 +222,7 @@ export function createBrowserSlashCommands<Ctx>(input: {
         if (!isProfileCommand && (words.length > 1 || (verb !== undefined && !BROWSER_COMMAND_VERBS.has(verb)))) {
           writeOut(input.io, formatUnexpectedArgumentsError({
             line, token: "/browser", args: words.join(" "), json: input.json || /(^|\s)--json(\s|$)/.test(line),
-            accepts: "status, take, give, close, profile save, profile clear and --json", valid: [...BROWSER_COMMAND_VERBS, "profile save", "profile clear", "--json"],
+            accepts: BROWSER_ARGUMENTS_IN_WORDS, valid: BROWSER_ARGUMENTS,
             examples: ["/browser", "/browser take", "/browser --json"]
           }));
           return;

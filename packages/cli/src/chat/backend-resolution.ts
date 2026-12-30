@@ -301,10 +301,10 @@ export function resolveGatewayLaunchModel(args: readonly string[], env: NodeJS.P
   if (backend === undefined) {
     const storedGateway = loadGatewayAuth(env);
     if (storedGateway !== undefined) {
-      return resolveGatewayModelId(
-        { OMEGA_MODEL: requestedModel?.trim() || storedGateway.defaultModel || env.OMEGA_MODEL?.trim() || "openai/gpt-5-mini" },
-        requestedModel
-      );
+      const named =
+        requestedModel?.trim() || storedGateway.defaultModel || env.OMEGA_MODEL?.trim();
+      return named
+        ? resolveGatewayModelId({ OMEGA_MODEL: named }, requestedModel) : unnamedGatewayLaunchModel(env, gatewayCompletionsBaseUrl(storedGateway.gatewayUrl));
     }
   }
   if (chatProviderBackendId(backend) !== "gateway" && !liveGatewayRequested(env, backend)) return undefined;
@@ -319,7 +319,7 @@ export function resolveGatewayLaunchModel(args: readonly string[], env: NodeJS.P
     if (oneKey.configured && oneKey.baseUrl !== undefined) {
       if (fromEnv || normalizedRequestedModel) return resolveGatewayModelId({ OMEGA_MODEL: fromEnv }, normalizedRequestedModel);
       // Unnamed: the default resolveChatBackend starts on (gatewayDefault), as the chat that this header belongs to.
-      return resolveGatewayDefault({ ...env, OMEGA_MODEL_BASE_URL: oneKey.baseUrl }, () => undefined, (id) => ({ id }) as unknown as ModelProvider, true).model;
+      return unnamedGatewayLaunchModel(env, oneKey.baseUrl);
     }
   }
   return resolveGatewayModelId(env, normalizedRequestedModel);
@@ -962,3 +962,8 @@ function savedModelOf(
 }
 import type { SavedModel } from "./previous-default-model.js"; // last, so no line above moves
 import { removeSavedModel } from "./config.js";
+
+/** A gateway launch that names no model: the default resolveChatBackend starts a chat on (gatewayDefault). */
+function unnamedGatewayLaunchModel(env: NodeJS.ProcessEnv, baseUrl: string): string {
+  return resolveGatewayDefault({ ...env, OMEGA_MODEL_BASE_URL: baseUrl }, () => undefined, (id) => ({ id }) as unknown as ModelProvider, true).model;
+}

@@ -205,11 +205,7 @@ function formatEditHistoryNothingReceipt(
   const afterResume = command === "undo" && resumedSession;
   const receipt = afterResume ? CHAT_UNDO_AFTER_RESUME_RECEIPT : CHAT_EMPTY_STATE_RECEIPTS[command];
   const next = `  next: ${receipt.next.join(" -> ")}`;
-  const nothing = command === "redo"
-    ? "  Nothing to redo."
-    : afterResume
-      ? "  Nothing to undo (edits made before this session was resumed are not tracked by /undo)."
-      : "  Nothing to undo: no change of Omega's file tools is left. What a shell command changed, /rewind --files or git can bring back.";
+  const nothing = `  ${receipt.why.charAt(0).toUpperCase()}${receipt.why.slice(1)}.`;
   if (workflow === undefined) {
     return json
       ? `${JSON.stringify({

@@ -103,6 +103,11 @@ describe("what asks to leave", () => {
     expect(asksToLeave("/exit now")).toBe(false);
   });
 
+  it("is the same rule on the start-up screen and in the live chat", () => {
+    for (const line of ["/exit", "/q --json", "/Quit  --JSON", "/exit --json now", "/quit now", "/q please", "/exit\t--json"])
+      expect(resolveTuiSlash(line).kind === "exit", line).toBe(asksToLeave(line));
+  });
+
   it("is no other line", () => {
     for (const line of ["/exit-notes", "/quota", ":Q", "exit the loop", "how do I quit?", ""])
       expect(asksToLeave(line), line).toBe(false);
