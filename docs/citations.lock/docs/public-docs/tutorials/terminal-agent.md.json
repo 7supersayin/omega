@@ -51,7 +51,7 @@
       "packages/cli/src/chat/turn-checkpoint.ts:473-481": [{ "text": "export async function checkpointCompletedTurn(input: CompletedTurnCheckpointInput): Promise<CompletedTurnCheckpointResult> {", "sha": "8a5fe0f6b6bd" }],
       "packages/cli/src/chat/turn-checkpoint.ts:493-498": [{ "text": "const entry: Parameters<MemoryStore[\"put\"]>[0] = {", "sha": "239f4fef0c52" }],
       "packages/cli/src/chat/workflow-organism-entry-provider.ts:227-263": [{ "text": "const args: JsonObject = {", "sha": "08dd0eba98a1" }],
-      "packages/cli/src/connect/backend.ts:1621-1632": [{ "text": "// Tier 5 — LOCAL keyless server (Ollama / LM Studio): no key is required. Resolve with a placeholder token", "sha": "cc89dad3d323" }],
+      "packages/cli/src/connect/backend.ts:1635-1646": [{ "text": "// Tier 5 — LOCAL keyless server (Ollama / LM Studio): no key is required. Resolve with a placeholder token", "sha": "cc89dad3d323" }],
       "packages/cli/src/connect/vendor-metadata.ts:10-13": [{ "text": "export interface VendorProfile {", "sha": "aef459821b06" }],
       "packages/cli/src/society/elastic-turn.ts:466": [{ "text": "const result = await runElasticSociety({", "sha": "0a55606de4d7" }],
       "packages/core/src/sandbox-shell-confinement.ts:451-503": [{ "text": "const platform = input.platform ?? process.platform;", "sha": "1f1dc537d9ec" }],
