@@ -37,7 +37,7 @@
       "packages/core/src/sandbox.ts:1122": [{ "text": "* disagree with the sandbox. Violations found here are not reported to `onViolation`: nothing ran.", "sha": "2e06157fa984" }],
       "packages/core/src/sandbox.ts:1133-1207": [{ "text": "/**", "sha": "adfaa8c3ad3a" }],
       "packages/core/src/sandbox.ts:1604-1893": [{ "text": "}", "sha": "c641e1017a6d" }],
-      "packages/core/src/sandbox.ts:1895-1940": [{ "text": "private resolveInsideRoot(inputPath: string): string {", "sha": "55c974fa0730" }],
+      "packages/core/src/sandbox.ts:1895-1940": [{ "text": "private resolveInsideRoot(inputPath: string): string {", "sha": "38d437025f1a" }],
       "packages/core/src/sandbox.ts:1956-1984": [{ "text": "if (!this.antiLeak) {", "sha": "5a05a36493d5" }],
       "packages/core/src/sandbox.ts:2002": [{ "text": "return undefined;", "sha": "4fb378f2ec55" }],
       "packages/core/src/sandbox.ts:2012-2027": [{ "text": "const refuse = (outcome: string): Error =>", "sha": "9637a9c672c0" }],

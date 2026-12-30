@@ -143,7 +143,7 @@
       "packages/core/src/sandbox.ts:1491": [{ "text": "if (ask && (await Reflect.apply(own, this.policy, [held, ownCopy<OmegaWorkerCommandApproverContext>({ command: lineGrade.line, program: heldLine })])) !== true) {", "sha": "7cd27c162c1a" }],
       "packages/core/src/sandbox.ts:1604-1765": [{ "text": "}", "sha": "e2d835119823" }],
       "packages/core/src/sandbox.ts:1812-1877": [{ "text": "}", "sha": "7228a08c6d2d" }],
-      "packages/core/src/sandbox.ts:1895-1940": [{ "text": "private resolveInsideRoot(inputPath: string): string {", "sha": "55c974fa0730" }],
+      "packages/core/src/sandbox.ts:1895-1940": [{ "text": "private resolveInsideRoot(inputPath: string): string {", "sha": "38d437025f1a" }],
       "packages/core/src/sandbox.ts:2000-2029": [{ "text": "private async assertCommandApprovalAllowed(command: SandboxRunCommand, ask: boolean): Promise<{ readonly line: string; readonly approved: boolean; readonly pending?: OmegaWorkerCommandApproval; readonly unread?: boolean } | undefined> {", "sha": "2ae26d08ca44" }],
       "packages/core/src/sandbox.ts:2025": [{ "text": "if ((await Reflect.apply(own, this.policy, [approval, ownCopy<OmegaWorkerCommandApproverContext>({ command: line })])) !== true) {", "sha": "87b9ff2d5bc4" }],
       "packages/core/src/sandbox.ts:2042-2059": [{ "text": "const tokens = ownFieldOf(this.antiLeak, \"forbiddenCommandTokens\");", "sha": "336d2ce4ba37" }],

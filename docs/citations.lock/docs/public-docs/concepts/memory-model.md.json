@@ -13,7 +13,7 @@
       "packages/core/src/framework.ts:2834-2852": [{ "text": "}", "sha": "75a3db7d221a" }],
       "packages/core/src/framework.ts:7677-7688": [{ "text": "if (Array.isArray(value)) {", "sha": "2d0685c8bfe9" }],
       "packages/core/src/framework.ts:7762-7765": [{ "text": "optionKeys.some((key) => key in value)", "sha": "7fbf10ae4421" }],
-      "packages/core/src/runtime.ts:10298-10311": [{ "text": "const userNote = typedInput === undefined ? semanticGoal : hostTextUnchecked(inputGuard, agent, pendingToolTurn !== undefined) ? \"\" : projectSemanticGoal(typedInput); if (automaticMemoryWrites && agent.memory?.writeUserMessages && savesTurnNotes() && (typedInput === undefined || userNote !== \"\")) {", "sha": "c6a30f90e5f6" }],
+      "packages/core/src/runtime.ts:10298-10311": [{ "text": "const userNote = typedInput === undefined ? semanticGoal : hostTextUnchecked(inputGuard, agent, pendingToolTurn !== undefined) ? \"\" : projectSemanticGoal(typedInput); if (automaticMemoryWrites && agent.memory?.writeUserMessages && savesTurnNotes() && (typedInput === undefined || userNote !== \"\")) {", "sha": "61020525714a" }],
       "packages/core/src/runtime.ts:10332-10347": [{ "text": "if (automaticMemoryWrites && agent.memory?.writeAssistantMessages && finalResponse && savesTurnNotes()) {", "sha": "80d514ad72ca" }],
       "packages/core/src/runtime.ts:10976-10977": [{ "text": "scope: record.scope,", "sha": "c6efeaa131b1" }],
       "packages/core/src/runtime.ts:11242": [{ "text": "const contextPack = await assembleRunContextPack({", "sha": "c1bb05447590" }],

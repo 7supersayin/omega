@@ -178,7 +178,7 @@
       "packages/core/src/types.ts:2862-2866": [{ "text": "/**", "sha": "7b5dba13124e" }],
       "packages/core/src/types.ts:2867-2870": [{ "text": "* server tool is refused when the spec is validated or run. A `tools` allow list governs function tools only; it does", "sha": "38d43d0dca60" }],
       "packages/core/src/types.ts:2871-2877": [{ "text": "*/", "sha": "7205c864fc73" }],
-      "packages/core/src/types.ts:3001-3021": [{ "text": "/** The per-call concurrency check, merged into the {@link ToolDefinition} declared above. */", "sha": "b8155c5776d9" }],
+      "packages/core/src/types.ts:2995-3015": [{ "text": "/** The per-call concurrency check, merged into the {@link ToolDefinition} declared above. */", "sha": "b8155c5776d9" }],
       "packages/core/src/workflow-command.ts:178-226": [{ "text": "export function workflowToolCommand(results: readonly Pick<ToolResult, \"ok\" | \"content\" | \"name\">[], declaresCommand: (name: string) => boolean): WorkflowToolCommand | undefined {", "sha": "b8db4c2ec23e" }, { "text": "export function workflowToolCommand(results: readonly Pick<ToolResult, \"ok\" | \"content\" | \"name\">[], declaresCommand: (name: string) => boolean): WorkflowToolCommand | undefined {", "sha": "b8db4c2ec23e" }],
       "packages/core/src/workflow-command.ts:266-275": [{ "text": "const value = step.kind === \"tool\" ? (step.toolResult?.ok === true && toolDeclared(step.toolResult.name) ? step.toolResult.content : undefined) : outputIsData ? undefined : step.output;", "sha": "edc72d3efc6d" }, { "text": "const value = step.kind === \"tool\" ? (step.toolResult?.ok === true && toolDeclared(step.toolResult.name) ? step.toolResult.content : undefined) : outputIsData ? undefined : step.output;", "sha": "edc72d3efc6d" }]
     }

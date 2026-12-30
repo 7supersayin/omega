@@ -61,7 +61,7 @@
       "packages/core/src/runtime.ts:1986-1996": [{ "text": "* a blocked tool result. When absent, no pre-action check runs.", "sha": "dc6839269105" }],
       "packages/core/src/runtime.ts:2483-2515": [{ "text": "throw new TypeError('OmegaRuntime toolJournal.legacyUnscopedMarkers must be \"ignore\" or \"accept\" when set.');", "sha": "132791cea7ff" }],
       "packages/core/src/runtime.ts:2535-2567": [{ "text": "private async resolveRoutedProviderId(agent: AgentSpec, traceId: string, runId: string, trace = this.isolatedInputTrace(traceId, runId), signal?: AbortSignal): Promise<string> {", "sha": "832e88e62fa6" }],
-      "packages/core/src/runtime.ts:3944-3987": [{ "text": "const guardRunTool = async (stage: \"tool_call\" | \"tool_result\", value: JsonValue, call: ToolCall, noted?: TurnCallNotes): Promise<{ value: JsonValue; denied?: { guardrailId: string; reason: string } }> => {", "sha": "94a1c7d5798c" }],
+      "packages/core/src/runtime.ts:3944-3987": [{ "text": "const guardRunTool = async (stage: \"tool_call\" | \"tool_result\", value: JsonValue, call: ToolCall, noted?: TurnCallNotes): Promise<{ value: JsonValue; denied?: { guardrailId: string; reason: string } }> => {", "sha": "8438cedd72f1" }],
       "packages/core/src/runtime.ts:3945-3958": [{ "text": "if (this.guardrailChecks.empty && !(agent.guardrails ?? []).some((g) => g.builtin !== undefined)) return { value };", "sha": "37afacf6d9b6" }],
       "packages/core/src/runtime.ts:3996-4010": [{ "text": "if (hardBudgetEnabled) {", "sha": "8487a9f9b8c7" }],
       "packages/core/src/runtime.ts:4001-4033": [{ "text": "// once). It is added only when that budget could refuse something the bound ledger admits, and", "sha": "948323f39620" }],

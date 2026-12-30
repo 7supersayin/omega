@@ -23,7 +23,7 @@
       "packages/core/src/sandbox.ts:1172-1173": [{ "text": "// A confined command cannot create `$HOME/.npm`, so npm's cache goes in the private temp directory.", "sha": "584ef6089563" }],
       "packages/core/src/sandbox.ts:1186-1190": [{ "text": "const verdict = await this.guardCommandLine(command, cwd, env, (words) => programs.push(words), pathDirectories);", "sha": "32c2f17e59c1" }],
       "packages/core/src/sandbox.ts:1284": [{ "text": "command, args, ...(unixSocketsBlocked ? { denyUnixSockets: true } : {})", "sha": "870b414ba2c6" }],
-      "packages/core/src/sandbox.ts:1895-1903": [{ "text": "private resolveInsideRoot(inputPath: string): string {", "sha": "6a364145f8dc" }],
+      "packages/core/src/sandbox.ts:1895-1903": [{ "text": "private resolveInsideRoot(inputPath: string): string {", "sha": "5fba7f056e66" }],
       "packages/core/src/sandbox.ts:1922-1940": [{ "text": "private async assertCanonicalPathInsideRoot(requested: string, resolved: string, mustExist: boolean): Promise<void> {", "sha": "a28676517fc1" }],
       "packages/core/src/sandbox.ts:1949-1985": [{ "text": "private async assertPathAntiLeakAllowed(", "sha": "b30cd414cf11" }],
       "packages/core/src/sandbox.ts:2002-2021": [{ "text": "return undefined;", "sha": "ac39947ebce0" }],
