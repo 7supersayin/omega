@@ -14,7 +14,9 @@ import { createLiveTuiController } from "./live-controller.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
 
 /** Every `git stash create` of the chat: what it returned, and whether the turn's new file was there yet. */
-const stashes = vi.hoisted(() => [] as { readonly snapshot: string; readonly sawNewFile: boolean }[]);
+const stashes = vi.hoisted(
+  () => [] as { readonly snapshot: string; readonly sawNewFile: boolean }[],
+);
 const NEW_FILE = "added.txt";
 
 vi.mock("../git-exec.js", async (importOriginal) => {
@@ -24,14 +26,21 @@ vi.mock("../git-exec.js", async (importOriginal) => {
     execGit: async (args: readonly string[], options: GitExecOptions): Promise<string> => {
       const out = await real.execGit(args, options);
       if (args[0] === "stash" && args[1] === "create" && options.cwd !== undefined) {
-        stashes.push({ snapshot: out.trim(), sawNewFile: existsSync(path.join(options.cwd, NEW_FILE)) });
+        stashes.push({
+          snapshot: out.trim(),
+          sawNewFile: existsSync(path.join(options.cwd, NEW_FILE)),
+        });
       }
       return out;
     },
   };
 });
 
-const SIDE_AGENTS = ["harness-skeptic", "omega-executed-spec-verifier", "chat-model-skeptic-verifier"];
+const SIDE_AGENTS = [
+  "harness-skeptic",
+  "omega-executed-spec-verifier",
+  "chat-model-skeptic-verifier",
+];
 const SKEPTIC =
   'VERDICT: CORRECT\n{"deliverables":[],"statedCheck":null,"properties":[],"examples":[],"requiredMechanisms":[],"mechanismGroundings":[],"sizeLimits":[]}';
 
@@ -43,7 +52,8 @@ describe("the verify receipt's snapshot of the working tree", () => {
     OMEGA_HOME: path.join(workspace, ".omega"),
     OMEGA_BRAIN_DIR: path.join(workspace, "brain"),
   });
-  const git = (...args: string[]): string => execFileSync("git", ["-C", workspace, ...args], { encoding: "utf8" });
+  const git = (...args: string[]): string =>
+    execFileSync("git", ["-C", workspace, ...args], { encoding: "utf8" });
 
   beforeEach(async () => {
     stashes.length = 0;
@@ -68,7 +78,11 @@ describe("the verify receipt's snapshot of the working tree", () => {
   });
 
   it("is not taken for a turn that only answers, and is taken once, before the first write, for a turn that writes", async () => {
-    const write: ToolCall = { id: "write-1", name: "file_write", arguments: { path: NEW_FILE, content: "new\n" } };
+    const write: ToolCall = {
+      id: "write-1",
+      name: "file_write",
+      arguments: { path: NEW_FILE, content: "new\n" },
+    };
     const provider = functionModel({
       id: "fixture",
       stream: true,
@@ -94,7 +108,13 @@ describe("the verify receipt's snapshot of the working tree", () => {
     };
     controller = createLiveTuiController({
       io: { provider, sessionStore: new InMemoryDurableRunStore(), workspace, env: env() },
-      args: ["--model", "fixture", "--brain-dir", path.join(workspace, "brain"), "--no-society-auto"],
+      args: [
+        "--model",
+        "fixture",
+        "--brain-dir",
+        path.join(workspace, "brain"),
+        "--no-society-auto",
+      ],
       workspaceRoot: workspace,
     });
     await controller.start(handlers);

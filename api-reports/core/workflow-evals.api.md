@@ -4416,7 +4416,6 @@ interface RunInput {
 
 // @public (undocumented)
 interface RunInput {
-    readonly memoryText?: string;
     readonly recallText?: string;
 }
 
@@ -4760,7 +4759,7 @@ type RuntimeModelStreamEventHandler = (event: ModelStreamEvent, context: Runtime
     readonly turn: number;
     readonly model: string;
     readonly streaming?: boolean;
-    readonly provisional?: boolean; /** Set only on an event forwarded from a nested agent: `["tool:<callId>"]`, `["member:<memberId>"]`, outermost first. */
+    readonly provisional?: boolean /** Set only on an event forwarded from a nested agent: `["tool:<callId>"]`, `["member:<memberId>"]`, outermost first. */;
     readonly ns?: readonly string[];
 }) => Promise<void> | void;
 
@@ -5997,7 +5996,7 @@ interface ToolResult {
     // (undocumented)
     readonly effect?: ToolEffectDisposition;
     // (undocumented)
-    readonly error?: string;
+    readonly error?: string /** Set by the runtime on a failed result: whether the call may have changed something. A value a tool or a hook puts here does not count. */;
     // (undocumented)
     readonly id: string;
     readonly media?: readonly ContentPart[];

@@ -36,7 +36,11 @@ describe("memory write warnings", () => {
     expect(memoryWriteFailureNotice({ session: "not saved to session memory: write failed" })).toBe(
       `⚠ not saved to session memory: write failed. ${UNREADABLE}; chat goes on without saving to it.`,
     );
-    for (const reason of ["the project is busy", "its folder is not writable", "the memory file is held until you trust the folder"]) {
+    for (const reason of [
+      "the project is busy",
+      "its folder is not writable",
+      "the memory file is held until you trust the folder",
+    ]) {
       expect(memoryWriteFailureNotice({ project: `not saved to project memory: ${reason}` })).toBe(
         `⚠ not saved to project memory: ${reason}. Chat goes on without saving to it.`,
       );

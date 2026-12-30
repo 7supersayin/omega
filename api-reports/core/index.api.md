@@ -39229,7 +39229,7 @@ export interface HandoffPendingApproval {
     // (undocumented)
     readonly userId?: string;
     // (undocumented)
-    readonly workspaceId?: string;
+    readonly workspaceId?: string /** The source agent's run id, saved when the route sets an `onHandoff`, which sees it at resume. */;
 }
 
 // @public
@@ -84491,7 +84491,6 @@ export interface RunInput {
 
 // @public (undocumented)
 export interface RunInput {
-    readonly memoryText?: string;
     readonly recallText?: string;
 }
 
@@ -85582,7 +85581,7 @@ export type RuntimeModelStreamEventHandler = (event: ModelStreamEvent, context: 
     readonly turn: number;
     readonly model: string;
     readonly streaming?: boolean;
-    readonly provisional?: boolean; /** Set only on an event forwarded from a nested agent: `["tool:<callId>"]`, `["member:<memberId>"]`, outermost first. */
+    readonly provisional?: boolean /** Set only on an event forwarded from a nested agent: `["tool:<callId>"]`, `["member:<memberId>"]`, outermost first. */;
     readonly ns?: readonly string[];
 }) => Promise<void> | void;
 
@@ -100548,7 +100547,7 @@ export interface ToolResult {
     // (undocumented)
     readonly effect?: ToolEffectDisposition;
     // (undocumented)
-    readonly error?: string;
+    readonly error?: string /** Set by the runtime on a failed result: whether the call may have changed something. A value a tool or a hook puts here does not count. */;
     // (undocumented)
     readonly id: string;
     readonly media?: readonly ContentPart[];
@@ -102970,6 +102969,7 @@ export function unifiedDiff(filePath: string, oldText: string, newText: string, 
 
 // @public
 export interface UnifiedDiffOptions {
+    readonly changedMiddle?: boolean;
     readonly context?: number;
     readonly editRanges?: readonly (readonly [number, number, number, number])[];
     readonly path?: string;

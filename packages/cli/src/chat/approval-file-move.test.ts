@@ -69,7 +69,11 @@ function move(args: Record<string, unknown>): ToolApprovalRequest {
 }
 
 /** `undoKeeps`: whether /undo of the chat can bring the replaced file back (edit-history-recorder.ts records the move). */
-function gate(files: Files, answer: boolean, undoKeeps: boolean | ((path: string) => boolean) = true) {
+function gate(
+  files: Files,
+  answer: boolean,
+  undoKeeps: boolean | ((path: string) => boolean) = true,
+) {
   const prompts: ChatConfirmRequest[] = [];
   const kept: string[] = [];
   const approve = makeChatApproveTool(
@@ -295,7 +299,10 @@ describe("file_move overwrite approval", () => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-move-undo-")));
     try {
       writeFileSync(path.join(root, "src.txt"), "s");
-      writeFileSync(path.join(root, "big.bin"), Buffer.alloc(FILE_MOVE_PREVIEW_MAX_BYTES * 2, 0xff));
+      writeFileSync(
+        path.join(root, "big.bin"),
+        Buffer.alloc(FILE_MOVE_PREVIEW_MAX_BYTES * 2, 0xff),
+      );
       writeFileSync(path.join(root, "locked.txt"), "t");
       const prompts: ChatConfirmRequest[] = [];
       const approve = makeChatApproveTool(
@@ -316,7 +323,8 @@ describe("file_move overwrite approval", () => {
         expect(prompts[1]!.detail).toContain("cannot be undone");
       }
     } finally {
-      if (existsSync(path.join(root, "locked.txt"))) chmodSync(path.join(root, "locked.txt"), 0o600);
+      if (existsSync(path.join(root, "locked.txt")))
+        chmodSync(path.join(root, "locked.txt"), 0o600);
       rmSync(root, { recursive: true, force: true });
     }
   });

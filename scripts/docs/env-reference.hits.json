@@ -11,7 +11,7 @@
     "readOnlyByExamples": 6,
     "literalOnlyNotShown": 164,
     "readSites": 834,
-    "namedSites": 932
+    "namedSites": 929
   },
   "describedButNotFound": [
     "OMEGA_CODE_WORKER_OAUTH_CLIENT_ID",
@@ -164,12 +164,12 @@
       "packages/studio-adapter-bridge/src/runtimes.ts:9"
     ],
     "OMEGA_CHAT_BUDGET_EXCEEDED": [
-      "packages/cli/src/chat-command.ts:2665",
+      "packages/cli/src/chat-command.ts:4457",
       "packages/cli/src/chat/hard-budget.ts:35",
       "packages/cli/src/chat/hard-budget.ts:106"
     ],
     "OMEGA_CHAT_BUDGET_UNPRICED_ROUTE": [
-      "packages/cli/src/chat-command.ts:1033"
+      "packages/cli/src/chat-command.ts:1578"
     ],
     "OMEGA_CHAT_START_RELEASE": [
       "packages/studio/src/chat/send.ts:79"
@@ -192,7 +192,7 @@
       "packages/cli/src/output-mask-stream.ts:2139"
     ],
     "OMEGA_CONTEXT_WINDOW_EXCEEDED": [
-      "packages/core/src/runtime.ts:964"
+      "packages/core/src/runtime.ts:1389"
     ],
     "OMEGA_CREDENTIAL_CUSTODY_REFUSED": [
       "packages/core/src/credential-custody-contracts.ts:166",
@@ -224,7 +224,7 @@
     ],
     "OMEGA_FINAL_RESPONSE_REQUIRED": [
       "packages/core/src/agent-memory-recall-base.fixture.ts:540",
-      "packages/core/src/runtime.ts:927"
+      "packages/core/src/runtime.ts:1348"
     ],
     "OMEGA_FIXED_SOCIETY_CLASSIC_NEEDLE": [
       "packages/cli/src/chat/organism-acceptance-fixtures/provider.ts:252"
@@ -267,7 +267,7 @@
       "packages/cli/src/hub/registry/client.ts:130"
     ],
     "OMEGA_INPUT_JSONL_INVALID": [
-      "packages/cli/src/chat-command.ts:2700"
+      "packages/cli/src/chat-command.ts:4513"
     ],
     "OMEGA_INPUT_UNREADABLE": [
       "packages/cli/src/chat/terminal-io.ts:533"
@@ -292,7 +292,7 @@
       "packages/studio/src/worker/spawn.ts:34"
     ],
     "OMEGA_MCP_CALL_DENIED": [
-      "packages/core/src/runtime.ts:11902"
+      "packages/core/src/runtime.ts:18333"
     ],
     "OMEGA_MCP_HOST_PROCESS": [
       "packages/agent-harness/src/agents/mcp.ts:92"
@@ -328,7 +328,7 @@
       "packages/core/src/handoff-route-budget.ts:183",
       "packages/core/src/runtime-middleware.ts:316",
       "packages/core/src/runtime-middleware.ts:349",
-      "packages/core/src/runtime.ts:4717"
+      "packages/core/src/runtime.ts:6646"
     ],
     "OMEGA_MODEL_FETCH_TEST_STAND_IN": [
       "packages/core/src/model-http-fetch.ts:50"
@@ -369,10 +369,10 @@
       "packages/cli/src/output-mask-stream.ts:2129"
     ],
     "OMEGA_OUTPUT_SCHEMA_MISMATCH": [
-      "packages/cli/src/chat-command.ts:3866"
+      "packages/cli/src/chat-command.ts:6512"
     ],
     "OMEGA_PAUSE_TURN_LIMIT": [
-      "packages/core/src/runtime.ts:994"
+      "packages/core/src/runtime.ts:1422"
     ],
     "OMEGA_PROCESS_CLAIM_BUSY": [
       "packages/core/src/process-claim.ts:48"
@@ -415,7 +415,7 @@
     ],
     "OMEGA_SANDBOX_IGNORED_PATHS_UNLISTED": [
       "packages/cli/src/exit-listeners.ts:38",
-      "packages/core/src/sandbox.ts:448"
+      "packages/core/src/sandbox.ts:575"
     ],
     "OMEGA_SANDBOX_LINUX_GROUPS_EXPOSED": [
       "packages/cli/src/chat/health-surface.ts:385",
@@ -629,7 +629,7 @@
       "packages/agent-harness/src/agent/create-harness-agent.ts:1018",
       "packages/core/src/runtime-middleware.ts:316",
       "packages/core/src/runtime-middleware.ts:347",
-      "packages/core/src/runtime.ts:4656"
+      "packages/core/src/runtime.ts:6541"
     ],
     "OMEGA_UNDERSTANDING_NO_OUTPUT": [
       "packages/core/src/understand-first.ts:330"
@@ -657,7 +657,7 @@
       "packages/core/src/workflow-path-warnings.ts:36"
     ],
     "OMEGA_WRAP_MODEL_CALL_IN_FLIGHT": [
-      "packages/core/src/runtime.ts:6059"
+      "packages/core/src/runtime.ts:8770"
     ],
     "PINECONE_API_KEY": [
       "packages/cli/src/connect/project-provider-boundary.ts:74"
@@ -711,7 +711,7 @@
         "packages/studio/src/keys/routes.ts:134"
       ],
       "named": [
-        "packages/cli/src/chat/backend-resolution.ts:544",
+        "packages/cli/src/chat/backend-resolution.ts:769",
         "packages/cli/src/chat/managed-settings.ts:1023",
         "packages/cli/src/mcp-command.ts:308",
         "packages/cli/src/sign-in-policy.ts:111",
@@ -2151,7 +2151,7 @@
         "packages/bench/src/cognee-h2h-score.ts:245",
         "packages/bench/src/memory-eval-embedder.ts:149",
         "packages/cli/src/auth-command.ts:2401",
-        "packages/cli/src/chat/backend-resolution.ts:190",
+        "packages/cli/src/chat/backend-resolution.ts:239",
         "packages/cli/src/chat/vertex-backend.ts:107",
         "packages/cli/src/cli-model-providers.ts:119",
         "packages/cli/src/connect/backend.ts:909",
@@ -3264,8 +3264,8 @@
         "packages/sandbox-hosted-provider/src/omega.ts:514"
       ],
       "named": [
-        "packages/cli/src/chat-command.ts:1216",
-        "packages/cli/src/chat-command.ts:3941",
+        "packages/cli/src/chat-command.ts:1960",
+        "packages/cli/src/chat-command.ts:6639",
         "packages/cli/src/chat-command/env-key-question.ts:46",
         "packages/cli/src/chat/managed-settings.ts:1025",
         "packages/cli/src/chat/network-reconnect.ts:145",
@@ -3644,7 +3644,7 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/chat/backend-resolution.ts:751",
+        "packages/cli/src/chat/backend-resolution.ts:1088",
         "packages/cli/src/chat/line-model-target.ts:379",
         "packages/cli/src/chat/unnamed-model.ts:100",
         "packages/cli/src/web-command.ts:197"
@@ -4110,14 +4110,14 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/chat/backend-resolution.ts:246",
+        "packages/cli/src/chat/backend-resolution.ts:307",
         "packages/cli/src/chat/gateway-billed-cost.ts:603",
         "packages/cli/src/chat/gateway-billed-cost.ts:604"
       ],
-      "named": [
-        "packages/cli/src/chat-command.ts:830"
-      ],
-      "literals": []
+      "named": [],
+      "literals": [
+        "packages/cli/src/chat-command.ts:1272"
+      ]
     },
     "OMEGA_CONTRACT_VERIFIER": {
       "group": "Undocumented",
@@ -4316,7 +4316,7 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/chat/verify-tree.ts:333"
+        "packages/cli/src/chat/verify-tree.ts:345"
       ],
       "named": [],
       "literals": []
@@ -5008,7 +5008,7 @@
       "reads": [
         "packages/cli/src/auth-command.ts:1042",
         "packages/cli/src/auth-command.ts:1043",
-        "packages/cli/src/chat/backend-resolution.ts:231",
+        "packages/cli/src/chat/backend-resolution.ts:285",
         "packages/cli/src/chat/provider-catalog.ts:88",
         "packages/cli/src/chat/provider-catalog.ts:89",
         "packages/cli/src/gateway-cli-commands.ts:112",
@@ -5132,8 +5132,8 @@
         "packages/agent-server/src/acp-server.ts:1132",
         "packages/agent-server/src/deploy/local-revision-mac.ts:63",
         "packages/agent-server/src/deploy/local-revision-mac.ts:232",
-        "packages/cli/src/chat-command.ts:1781",
-        "packages/cli/src/chat/approval-gate.ts:2383",
+        "packages/cli/src/chat-command.ts:2862",
+        "packages/cli/src/chat/approval-gate.ts:4532",
         "packages/cli/src/chat/edit-undo-copy.ts:82",
         "packages/cli/src/chat/omega-dir.ts:73",
         "packages/cli/src/chat/omega-dir.ts:133",
@@ -5642,12 +5642,13 @@
         "packages/core/src/pid-budget-controller.ts:177"
       ],
       "named": [
-        "packages/cli/src/chat-command.ts:831",
         "packages/cli/src/chat/left-out-output-limit.ts:21",
         "packages/cli/src/chat/left-out-output-limit.ts:59",
         "packages/cli/src/chat/left-out-output-limit.ts:100"
       ],
-      "literals": []
+      "literals": [
+        "packages/cli/src/chat-command.ts:1278"
+      ]
     },
     "OMEGA_MAX_STDIN_BYTES": {
       "group": "Undocumented",
@@ -5790,9 +5791,9 @@
       ],
       "reads": [
         "packages/agent-server/src/acp-server.ts:1350",
-        "packages/cli/src/chat/backend-resolution.ts:305",
-        "packages/cli/src/chat/backend-resolution.ts:312",
-        "packages/cli/src/chat/backend-resolution.ts:369",
+        "packages/cli/src/chat/backend-resolution.ts:400",
+        "packages/cli/src/chat/backend-resolution.ts:409",
+        "packages/cli/src/chat/backend-resolution.ts:501",
         "packages/cli/src/chat/gateway-billed-cost.ts:481",
         "packages/cli/src/cli-main.ts:7940",
         "packages/cli/src/cli-main.ts:7968",
@@ -5843,7 +5844,7 @@
       ],
       "reads": [
         "packages/agent-server/src/acp-server.ts:1387",
-        "packages/cli/src/chat/backend-resolution.ts:244",
+        "packages/cli/src/chat/backend-resolution.ts:301",
         "packages/cli/src/chat/ended-access.ts:395",
         "packages/cli/src/chat/gateway-billed-cost.ts:586",
         "packages/core/src/clth-fusion.ts:164"
@@ -5854,7 +5855,7 @@
         "packages/cli/src/bench-readiness-command.ts:622",
         "packages/cli/src/bench-schedule-command.ts:544",
         "packages/cli/src/benchmark-readiness-next-commands.ts:4",
-        "packages/cli/src/chat/backend-resolution.ts:44",
+        "packages/cli/src/chat/backend-resolution.ts:60",
         "packages/cli/src/chat/provider-catalog-data.ts:47",
         "packages/cli/src/cli-main.ts:6343",
         "packages/cli/src/cli-main.ts:7941",
@@ -5887,10 +5888,10 @@
       "reads": [
         "packages/agent-server/src/acp-server.ts:1386",
         "packages/cli/src/chat/backend-credential-present.ts:26",
-        "packages/cli/src/chat/backend-resolution.ts:51",
-        "packages/cli/src/chat/backend-resolution.ts:244",
-        "packages/cli/src/chat/backend-resolution.ts:313",
-        "packages/cli/src/chat/backend-resolution.ts:380",
+        "packages/cli/src/chat/backend-resolution.ts:67",
+        "packages/cli/src/chat/backend-resolution.ts:300",
+        "packages/cli/src/chat/backend-resolution.ts:410",
+        "packages/cli/src/chat/backend-resolution.ts:528",
         "packages/cli/src/chat/gateway-billed-cost.ts:533",
         "packages/cli/src/chat/model-surface.ts:386",
         "packages/cli/src/chat/previous-default-model.ts:394",
@@ -5938,12 +5939,12 @@
       "reads": [
         "packages/cli/src/chat/gateway-billed-cost.ts:603",
         "packages/cli/src/chat/gateway-billed-cost.ts:606",
-        "packages/core/src/framework.ts:4395"
+        "packages/core/src/framework.ts:5579"
       ],
-      "named": [
-        "packages/cli/src/chat-command.ts:830"
-      ],
-      "literals": []
+      "named": [],
+      "literals": [
+        "packages/cli/src/chat-command.ts:1272"
+      ]
     },
     "OMEGA_MODEL_EFFORT": {
       "group": "Undocumented",
@@ -6054,7 +6055,7 @@
         "packages/cli/src/run-spec-file.ts:171",
         "packages/cli/src/society/elastic-turn.ts:821",
         "packages/cli/src/society/tool-member-runner.ts:839",
-        "packages/core/src/framework.ts:4373",
+        "packages/core/src/framework.ts:5552",
         "packages/core/src/model-transient-retry.ts:288",
         "packages/core/src/models.ts:7255"
       ],
@@ -6968,8 +6969,8 @@
       "reads": [
         "packages/cli/src/auth-command.ts:1243",
         "packages/cli/src/auth-command.ts:2984",
-        "packages/cli/src/chat/backend-resolution.ts:710",
-        "packages/cli/src/chat/backend-resolution.ts:711",
+        "packages/cli/src/chat/backend-resolution.ts:1020",
+        "packages/cli/src/chat/backend-resolution.ts:1023",
         "packages/cli/src/chat/custom-providers/path.ts:5",
         "packages/cli/src/chat/key-stores.ts:11",
         "packages/cli/src/chat/key-stores.ts:47",
@@ -7155,7 +7156,7 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/chat-command.ts:1244",
+        "packages/cli/src/chat-command.ts:2013",
         "packages/cli/src/cli-main.ts:1689"
       ],
       "named": [],
@@ -9211,8 +9212,8 @@
         "packages/core/src/trajectdb-client.ts:656"
       ],
       "named": [
-        "packages/cli/src/chat-command.ts:1789",
-        "packages/cli/src/chat-command.ts:1805",
+        "packages/cli/src/chat-command.ts:2871",
+        "packages/cli/src/chat-command.ts:2898",
         "packages/core/src/default-trace-sink.ts:122"
       ],
       "literals": []
@@ -9592,7 +9593,7 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/chat/verify-tree.ts:329"
+        "packages/cli/src/chat/verify-tree.ts:339"
       ],
       "named": [],
       "literals": []
@@ -9604,10 +9605,10 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/chat/verify-tree.ts:329"
+        "packages/cli/src/chat/verify-tree.ts:339"
       ],
       "named": [
-        "packages/cli/src/chat/verify-tree.ts:36"
+        "packages/cli/src/chat/verify-tree.ts:34"
       ],
       "literals": []
     },

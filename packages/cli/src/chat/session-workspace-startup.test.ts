@@ -184,8 +184,15 @@ describe("session records", () => {
   it("saves, checks and clears a transcript under the chat's own id after its record merged into another process's", async () => {
     const store = openChatSessionStore([], dir, { notify: () => undefined }) as ChatSessionStoreV2;
     const pending = await resolveSessionRecord(store, agent, "foo", "proj");
-    const other = await store.create({ agent, input: pending.input, metadata: pending.metadata ?? {} });
-    const rows = [{ role: "user" as const, content: "hello" }, { role: "assistant" as const, content: "hi" }];
+    const other = await store.create({
+      agent,
+      input: pending.input,
+      metadata: pending.metadata ?? {},
+    });
+    const rows = [
+      { role: "user" as const, content: "hello" },
+      { role: "assistant" as const, content: "hi" },
+    ];
     expect((await persistTranscriptToRecord(store, pending.id, rows)).saved).toBe(true);
     expect((await store.get(other.id))?.metadata?.["transcript"]).toHaveLength(2);
 

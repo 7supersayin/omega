@@ -3,8 +3,12 @@ import { expect, it } from "vitest";
 import { typedInputOption } from "./typed-input.js";
 
 it("names the typed line that the turn holds, also in a text part", () => {
-  expect(typedInputOption("Known facts:\n- x\n\nwhat do I drive?", "what do I drive?")).toEqual({ typedInput: "what do I drive?" });
-  expect(typedInputOption([{ type: "text", text: "facts\n\nhello" }], "hello")).toEqual({ typedInput: "hello" });
+  expect(typedInputOption("Known facts:\n- x\n\nwhat do I drive?", "what do I drive?")).toEqual({
+    typedInput: "what do I drive?",
+  });
+  expect(typedInputOption([{ type: "text", text: "facts\n\nhello" }], "hello")).toEqual({
+    typedInput: "hello",
+  });
 });
 
 it("names nothing when nothing was typed, or the turn asks with words of its own", () => {

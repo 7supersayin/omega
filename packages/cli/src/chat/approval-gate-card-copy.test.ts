@@ -91,10 +91,18 @@ describe("file_delete card", () => {
     writeFileSync(path.join(ws, "note.txt"), "n");
     const approve = makeChatApproveTool(
       { workspace: ws, env: {}, confirm: async (request) => (asked.push(request), true) },
-      true, new LocalSandbox(chatSandboxPolicy(ws, { confineShell: "off" })), false, () => [], () => true,
+      true,
+      new LocalSandbox(chatSandboxPolicy(ws, { confineShell: "off" })),
+      false,
+      () => [],
+      () => true,
     );
     await approve(call("file_delete", { path: "note.txt", recursive: true }));
-    expect(asked[0]).toMatchObject({ command: "delete note.txt", factor: "file_delete", detail: DELETE_CAN_BE_UNDONE });
+    expect(asked[0]).toMatchObject({
+      command: "delete note.txt",
+      factor: "file_delete",
+      detail: DELETE_CAN_BE_UNDONE,
+    });
     expect(describeApprovalFactor(asked[0]!.factor!)).not.toMatch(/irreversible|folder/u);
   });
 
@@ -104,13 +112,21 @@ describe("file_delete card", () => {
     mkdirSync(path.join(ws, "d"));
     const sandbox = new LocalSandbox(chatSandboxPolicy(ws, { confineShell: "off" }));
     // The look at the folder takes too long.
-    Object.defineProperty(sandbox, "listEntriesBounded", { value: () => Promise.reject(new Error("deadline")) });
+    Object.defineProperty(sandbox, "listEntriesBounded", {
+      value: () => Promise.reject(new Error("deadline")),
+    });
     const approve = makeChatApproveTool(
       { workspace: ws, env: {}, confirm: async (request) => (asked.push(request), true) },
-      true, sandbox, false, () => [],
+      true,
+      sandbox,
+      false,
+      () => [],
     );
     await approve(call("file_delete", { path: "d", recursive: true }));
-    expect(asked[0]).toMatchObject({ command: "delete d and everything under it", factor: "file_delete_recursive" });
+    expect(asked[0]).toMatchObject({
+      command: "delete d and everything under it",
+      factor: "file_delete_recursive",
+    });
   });
 
   it("keeps the plain card for a non-recursive delete", async () => {

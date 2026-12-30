@@ -59,18 +59,25 @@ async function fetchWith(config: ChatConfig, env: NodeJS.ProcessEnv = {}): Promi
 }
 
 it("the gate refuses only what is no http(s) address before the card; a private address is asked about", () => {
-  const refusal = (url: string) => webFetchTargetRefusal(extractWebFetchTargets("web_fetch", { url })[0]!);
+  const refusal = (url: string) =>
+    webFetchTargetRefusal(extractWebFetchTargets("web_fetch", { url })[0]!);
   expect(refusal("http://10.0.0.5/")).toBeUndefined();
   expect(refusal(base)).toBeUndefined();
   expect(refusal("file:///etc/hosts")).toBe("web_fetch requires an absolute http(s) URL.");
 });
 
 it("fetches an address in a range of chat.webFetch.allowCidrs", { timeout: 30_000 }, async () => {
-  expect(await fetchWith({ webFetch: { allowCidrs: ["127.0.0.1/32"] } })).toContain("a page of the own network");
+  expect(await fetchWith({ webFetch: { allowCidrs: ["127.0.0.1/32"] } })).toContain(
+    "a page of the own network",
+  );
 });
 
-it("fetches an address in a range of OMEGA_WEB_FETCH_ALLOW_CIDRS", { timeout: 30_000 }, async () => {
-  expect(await fetchWith({}, { OMEGA_WEB_FETCH_ALLOW_CIDRS: "127.0.0.1/32" })).toContain("a page of the own network");
+it("fetches an address in a range of OMEGA_WEB_FETCH_ALLOW_CIDRS", {
+  timeout: 30_000,
+}, async () => {
+  expect(await fetchWith({}, { OMEGA_WEB_FETCH_ALLOW_CIDRS: "127.0.0.1/32" })).toContain(
+    "a page of the own network",
+  );
 });
 
 it("refuses that address without the setting, and names it", { timeout: 30_000 }, async () => {

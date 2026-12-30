@@ -1011,7 +1011,6 @@ interface RunInput {
 
 // @public (undocumented)
 interface RunInput {
-    readonly memoryText?: string;
     readonly recallText?: string;
 }
 
@@ -1192,7 +1191,7 @@ interface ToolResult {
     // (undocumented)
     readonly effect?: ToolEffectDisposition;
     // (undocumented)
-    readonly error?: string;
+    readonly error?: string /** Set by the runtime on a failed result: whether the call may have changed something. A value a tool or a hook puts here does not count. */;
     // (undocumented)
     readonly id: string;
     readonly media?: readonly ContentPart[];
