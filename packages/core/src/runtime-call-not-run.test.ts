@@ -12,7 +12,6 @@ import { createCoreAgentToolkit } from "./baseline-bash-tools.js";
 import {
   APPROVAL_REJECTION_CONTINUATION_INSTRUCTION as NOTE_AFTER_A_NO,
   refusalNote,
-  toolCallDidNotRun,
 } from "./tool-approval-rejection.js";
 import { ToolRegistry } from "./tools.js";
 import type { AgentSpec, Message, ToolApprovalDecision, ToolCall, ToolResult } from "./types.js";
@@ -303,14 +302,6 @@ describe("a refusal by a rule", () => {
   it("from a tool that reads outside the folder: no lesson", async () => {
     const { results } = await run([[read("../elsewhere.txt")]], () => YES);
     expect(results[0]!.error).toMatch(/^Sandbox path escapes root/u);
-    expect(failureMemoryFromToolResult(results[0]!)).toBeUndefined();
-  });
-
-  it("from a tool that names a path with ~: not counted, no lesson", async () => {
-    const { results, seen } = await run([[read("~/notes.txt")]], () => YES);
-    expect(seen).toEqual([]);
-    expect(results[0]!.error).toMatch(/"~" is not expanded: ~\/notes\.txt/u);
-    expect(toolCallDidNotRun(results[0]!)).toBe(true);
     expect(failureMemoryFromToolResult(results[0]!)).toBeUndefined();
   });
 });

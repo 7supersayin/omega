@@ -1893,8 +1893,6 @@ export class LocalSandbox implements Sandbox {
   }
   /** What a search under `searchPath` must leave out ({@link Sandbox.searchProtection}), from the rules `readFile` is checked against. Throws as `readFile` does when `searchPath` itself is protected. */ async searchProtection(searchPath: string): Promise<SandboxSearchProtection | undefined> { const resolved = this.resolveInsideRoot(searchPath); await this.assertPathAntiLeakAllowed("read", searchPath, resolved); await this.assertCanonicalPathInsideRoot(searchPath, resolved, true); return withLeftOut(withReadOnlySearchPath(await searchProtectionOf(this.root, resolved, ownFieldOf(this.antiLeak, "forbiddenPaths"), forbiddenNamesOf(this.antiLeak)), await matchAntiLeakPath(this.root, resolved, [], false, readOnlyNamesOf(this.antiLeak)) !== undefined), this.antiLeak, path.relative(this.root, resolved)); }
   private resolveInsideRoot(inputPath: string): string {
-    const shorthand = sandboxHomeShorthandRefusal(inputPath);
-    if (shorthand !== undefined) throw sandboxRefusal(shorthand);
     const resolved = path.resolve(this.root, inputPath);
     if (!isPathInsideRoot(this.root, resolved)) {
       throw sandboxRefusal(`Sandbox path escapes root: ${inputPath}`);
@@ -1903,8 +1901,6 @@ export class LocalSandbox implements Sandbox {
   }
 
   private resolveReadablePath(inputPath: string): { readonly resolved: string; readonly allowedRoot: string } {
-    const shorthand = sandboxHomeShorthandRefusal(inputPath);
-    if (shorthand !== undefined) throw sandboxRefusal(shorthand);
     const resolved = path.resolve(this.root, inputPath);
     if (isPathInsideRoot(this.root, resolved)) {
       return { resolved, allowedRoot: this.root };
@@ -8074,16 +8070,6 @@ function withSpawnObserverOf(original: SandboxRunCommand, copy: SandboxRunComman
 }
 function notifySandboxSpawn(command: SandboxRunCommand, spawn: SandboxSpawn): void {
   try { sandboxSpawnObservers.get(command)?.(spawn); } catch { /* an observer cannot change or fail the command */ }
-}
-
-/**
- * Why a sandbox path that starts with `~` is refused, or `undefined` when it does not. Sandbox paths
- * are workspace-relative and `~` is never expanded, so `~/notes.txt` would otherwise land in a folder
- * named `~` inside the workspace while the caller meant the home directory.
- */
-export function sandboxHomeShorthandRefusal(inputPath: string): string | undefined {
-  if (!/^~(?:$|[\\/])/u.test(inputPath)) return undefined;
-  return `Sandbox paths are relative to the workspace and "~" is not expanded: ${inputPath}. Use a workspace-relative path.`;
 }
 
 // The remote line preflight's program lists. At the end so that no line above it moves (the docs cite this file by line number).
