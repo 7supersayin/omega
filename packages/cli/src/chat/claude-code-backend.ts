@@ -513,7 +513,7 @@ export async function runClaudeCodeAuthLogin(
     options.method === "console" ? "--console" : options.method === "sso" ? "--sso" : "--claudeai";
   const spawnLogin = options.spawnLogin ?? defaultSpawnClaudeLogin;
   const run = await spawnLogin(found.path, ["auth", "login", methodFlag], {
-    env: claudeCodeChatEnv(commandEnv),
+    env: claudeCodeLoginEnv(commandEnv),
   });
   const status = await probeClaudeCodeAuthStatus({
     env: commandEnv,
@@ -1515,6 +1515,13 @@ import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 function claudeCodeSignInEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const copy: NodeJS.ProcessEnv = { ...env };
   for (const name of CLAUDE_CODE_CHAT_REMOVED_ENV) delete copy[name];
+  return copy;
+}
+
+/** `env` for `claude auth login`: it signs in to Anthropic itself, so the address of a proxy stays out as its key does. */
+function claudeCodeLoginEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const copy = claudeCodeSignInEnv(env);
+  delete copy["ANTHROPIC_BASE_URL"];
   return copy;
 }
 

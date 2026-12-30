@@ -17,7 +17,7 @@ Each release line, and the date its fixes end, is listed here as releases are pu
 
 <details><summary>Source</summary>
 
-Release package names and membership are in `release/distribution.json`; workspace manifests are not publication receipts. The rules as data: `release/version-policy.json:1-284`.
+Release package names and membership are in `release/distribution.json`; workspace manifests are not publication receipts. The rules as data: `release/version-policy.json:1-289`.
 </details>
 
 ## The version promise
@@ -79,7 +79,7 @@ Every tier, with the reason for it: `release/export-stability.json:1-27`. The fl
 
 <details><summary>Source</summary>
 
-The window: `release/version-policy.json:46-50`. The dry-run's check: `scripts/version-policy/release-plan.mjs:247-251`.
+The window: `release/version-policy.json:46-50`. The dry-run's check: `scripts/version-policy/release-plan.mjs:261-265`.
 
 </details>
 
@@ -93,7 +93,7 @@ Report a vulnerability as [SECURITY.md](../../../SECURITY.md) describes.
 
 <details><summary>Source</summary>
 
-The window: `release/version-policy.json:51-54`. How each line's end date follows from the releases: `scripts/version-policy/lib/release-history.mjs:118-136`. What the dry-run's `--line` checks: `scripts/version-policy/release-plan.mjs:143-150`. How a maintenance branch reads the release record and what its release commit already shipped: `scripts/version-policy/lib/release-line.mjs:1-17`.
+The window: `release/version-policy.json:51-54`. How each line's end date follows from the releases: `scripts/version-policy/lib/release-history.mjs:124-142`. What the dry-run's `--line` checks: `scripts/version-policy/release-plan.mjs:153-160`. How a maintenance branch reads the release record and what its release commit already shipped: `scripts/version-policy/lib/release-line.mjs:1-17`.
 
 </details>
 
@@ -350,7 +350,7 @@ Some protocol ids, strings that end in a version such as `/v1`, are declared in 
 
 <details><summary>Source</summary>
 
-`scripts/docs/gates/changelog-currency.mjs:1-24`. The release notes: `scripts/version-policy/release-plan.mjs:122-140`. The changelogs they copy and count: `scripts/version-policy/release-plan.mjs:488-519`. What is fenced code: `scripts/version-policy/lib/changelog.mjs:11-40`. The forms a changelog may not use: `scripts/version-policy/lib/changelog.mjs:100-141`. When an entry counts as a changeset's: `scripts/version-policy/release-plan.mjs:327-338`. Where the links point, and the warning: `scripts/version-policy/release-plan.mjs:389-448`. The publish's refusal: `scripts/ci/publish/guard.mjs:63-106`.
+`scripts/docs/gates/changelog-currency.mjs:1-24`. The release notes: `scripts/version-policy/release-plan.mjs:132-150`. The changelogs they copy and count: `scripts/version-policy/release-plan.mjs:502-533`. What is fenced code: `scripts/version-policy/lib/changelog.mjs:11-40`. The forms a changelog may not use: `scripts/version-policy/lib/changelog.mjs:100-141`. When an entry counts as a changeset's: `scripts/version-policy/release-plan.mjs:341-352`. Where the links point, and the warning: `scripts/version-policy/release-plan.mjs:403-462`. The publish's refusal: `scripts/ci/publish/guard.mjs:63-106`.
 
 </details>
 

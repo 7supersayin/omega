@@ -16337,7 +16337,7 @@ export function captureLearningFromTraceLearningTrend(agent: AgentSpec, engine: 
 // @public (undocumented)
 export function captureLearningFromWorkflowEvalRunRecord(agent: AgentSpec, engine: ContinualLearningEngine, record: WorkflowEvalRunRecord, options?: LearningFeedbackOptions): Promise<LearningFeedbackCaptureResult>;
 
-// @public (undocumented)
+// @public
 export function captureProviderRateLimitSnapshot(provider: string, model: string, response: Response, now?: number): ProviderRateLimitSnapshot | undefined;
 
 // @public
@@ -17047,7 +17047,7 @@ export function classifyToolMessageReceiptEvidence(message: Message): "receipts"
 // @public
 export function cleanMcpApprovalReason(reason: unknown): string | undefined;
 
-// @public (undocumented)
+// @public
 export function clearProviderRateLimitSnapshots(): void;
 
 // @public (undocumented)
@@ -37999,7 +37999,7 @@ export function getOmegaSchemaArtifactDefinition(kind: OmegaSchemaArtifactKind):
 // @public
 export function getPreviousState<State extends JsonValue = JsonValue>(): State | undefined;
 
-// @public (undocumented)
+// @public
 export function getProviderRateLimitSnapshot(provider: string, model: string): ProviderRateLimitSnapshot | undefined;
 
 // @public
@@ -45746,7 +45746,7 @@ export interface ListProcessesFilter {
     readonly status?: AgentProcessStatus;
 }
 
-// @public (undocumented)
+// @public
 export function listProviderRateLimitSnapshots(): readonly ProviderRateLimitSnapshot[];
 
 // @public
@@ -76748,7 +76748,7 @@ export interface ProviderRateLimitBucket {
     readonly usedPercent?: number;
 }
 
-// @public (undocumented)
+// @public
 export interface ProviderRateLimitSnapshot {
     // (undocumented)
     readonly buckets: readonly ProviderRateLimitBucket[];

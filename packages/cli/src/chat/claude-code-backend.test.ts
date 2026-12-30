@@ -1118,6 +1118,25 @@ describe("a proxy that the person set up for Claude Code", () => {
     expect(login["ANTHROPIC_BASE_URL"]).toBeUndefined();
   });
 
+  it("signs in to Claude itself when the environment names the proxy, which the chat goes on using", async () => {
+    const from = env({ ANTHROPIC_BASE_URL: PROXY, ANTHROPIC_API_KEY: TOKEN });
+    let login: NodeJS.ProcessEnv = {};
+    await runClaudeCodeAuthLogin({
+      env: from,
+      ...located,
+      spawnLogin: async (_, __, options) => {
+        login = options.env;
+        return { exitCode: 0 };
+      },
+      execCommand: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" }),
+    });
+    expect(login).toEqual(env());
+    expect((await turn(from)).env).toMatchObject({
+      ANTHROPIC_BASE_URL: PROXY,
+      ANTHROPIC_API_KEY: TOKEN,
+    });
+  });
+
   it("starts on a model that the proxy has, and takes any that is typed", async () => {
     const options = (...names: string[]) => ({ modelPicker: { options: names.map((model) => ({ model })) } });
     proxied(options("gpt-6.3-astra", "claude-sonnet-5-6"));

@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto";
+import { randomBytes, scryptSync } from "node:crypto";
 import { profileConnectStore } from "./profiles.js";
 import { readCodexCredential } from "../connect/foreign-readers.js";
 import { otherServerFor } from "../connect/other-server.js";
 import { discoverLocalToolProxies } from "../connect/proxy-discover.js";
 import { RedactedSecret } from "../connect/redacted-secret.js";
 import type { ConnectCredential } from "../connect/store.js";
-
+const CACHE_KEY_SALT = randomBytes(16);
 export interface UsageWindow {
   readonly name: string;
   readonly usedPercent?: number;
@@ -182,7 +182,7 @@ function endpoint(base: string, path: string): string {
 function credentialFingerprint(token: string | undefined): string {
   return token === undefined
     ? "none"
-    : createHash("sha256").update(token, "utf8").digest("hex").slice(0, 16);
+    : scryptSync(token, CACHE_KEY_SALT, 8).toString("hex");
 }
 function providerName(
   provider: string | undefined,

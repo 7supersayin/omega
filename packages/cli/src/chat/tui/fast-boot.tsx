@@ -38,7 +38,7 @@ import { openChatWorkspace } from "../workspace-root.js";
 /**
  * Text for a failed start. The wording lives in turn-error-copy.ts, which loads `@omega/core`, so it is loaded
  * here only when a start fails. If omega's own files cannot be loaded, that import fails too: then this says so,
- * with the error's code and nothing else from it.
+ * with the error's code, the name of a missing file without its folders, and nothing else from it.
  */
 export async function startupFailureText(
   error: unknown,
@@ -53,18 +53,21 @@ export async function startupFailureText(
         ? (error as { readonly code?: unknown }).code
         : undefined;
     const message = error instanceof Error ? error.message : String(error);
-    if (code === "ERR_MODULE_NOT_FOUND" || /Cannot find (?:module|package)/iu.test(message)) {
-      const token = /Cannot find (?:module|package)\s+['"]?([^'"\s]+)/iu.exec(message)?.[1]?.split(/[\\/]/u).at(-1)?.split(/[?#]/u)[0];
-      const name = token !== undefined && /^[A-Za-z0-9._-]{1,128}$/u.test(token) ? token : "required chunk";
-      return [
-        `Startup failed: omega could not load required file ${name}.`,
-        "Fix: run `omega update` to replace the installed files, or reinstall omega, then start again.",
-        "[TUI-STARTUP-002]",
-      ].join("\n");
-    }
+    const isMissing =
+      code === "ERR_MODULE_NOT_FOUND" || /Cannot find (?:module|package)/iu.test(message);
+    // Up to the quote that ends the path: the name of a folder may hold spaces and quotes, and no part of it is shown.
+    const missing = /Cannot find (?:module|package) (['"])(.+?)\1(?= imported from |$)/imu
+      .exec(message)?.[2]
+      ?.split(/[\\/]/u)
+      .at(-1)
+      ?.split(/[?#]/u)[0];
+    const name =
+      missing !== undefined && /^[A-Za-z0-9._-]{1,128}$/u.test(missing) ? missing : undefined;
     return [
-      "Startup failed: omega could not load its own files.",
-      "Fix: start omega again; if it repeats, reinstall omega.",
+      `Startup failed: omega could not load its own files${name === undefined ? "" : `: ${name} is missing`}.`,
+      isMissing
+        ? "Fix: run `omega update` to replace the installed files, or reinstall omega, then start again."
+        : "Fix: start omega again; if it repeats, reinstall omega.",
       ...(typeof code === "string" && /^[A-Z0-9_]{1,64}$/u.test(code) ? [`details: ${code}`] : []),
       "[TUI-STARTUP-002]",
     ].join("\n");

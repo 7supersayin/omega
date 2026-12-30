@@ -37,7 +37,9 @@ describe("the bench family's lazy bindings", () => {
     }
 
     const declared = new Map<string, Set<string>>();
-    for (const match of SOURCE.matchAll(/let \{([^}]*)\} = \{\} as typeof import\("([^"]+)"\)/gu)) {
+    for (const match of SOURCE.matchAll(
+      /let \{([^}]*)\}\s*=\s*\{\} as typeof import\("([^"]+)"\)/gu,
+    )) {
       if (!filled.has(match[2]!)) continue; // families main() fills in their own dispatch branch
       declared.set(match[2]!, new Set([...(declared.get(match[2]!) ?? []), ...names(match[1]!)]));
     }

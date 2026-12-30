@@ -123,6 +123,8 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
     derived: ["compile-cache.<process id>"]
   },
   [cli("gateway-auth-store.ts")]: { writes: ["auth.json"] },
+  // Makes a folder for each Claude subscription that is added; Claude Code itself writes the files in it. It lies in the home folder, or in $OMEGA_HOME when that is set.
+  [cli("chat/claude-code-backend.ts")]: { writes: ["claude-profiles"], derived: ["<label>"] },
   // omega doctor reads the files of the home and of the project to check them, and names the home in what it says.
   [cli("doctor/doctor-command.ts")]: {
     writes: [],

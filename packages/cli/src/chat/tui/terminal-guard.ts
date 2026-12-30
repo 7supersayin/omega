@@ -5,9 +5,8 @@
  * switches everything back and writes what the chat had last kept for the shell. Not on Windows, which has no `sh`.
  */
 import type { Writable } from "node:stream";
-import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
-import { ON_WINDOWS, spawn } from "../../own-programs.js";
+import { ON_WINDOWS, spawn, spawnSync } from "../../own-programs.js";
 import { MARKING_DISABLE } from "./mouse.js";
 import { KEYBOARD_ENHANCE_DISABLE } from "./terminal-input.js";
 
@@ -24,8 +23,10 @@ const PICTURES = "\\p";
 /**
  * `$1`: what switches the terminal back. Lines on stdin: words for `printf %b`, what gives pictures back (first, on the screen where they stand), or
  * `done`. It outlives a hang-up. All of it is one print: the shell says "Killed" at the same moment, and that would stand in the middle.
+ * After `done` it changes nothing: another guard has taken its place while the chat still reads single keys, or the chat has given the terminal
+ * back itself and the shell may be reading already.
  */
-const SCRIPT = `trap '' HUP INT QUIT TERM; saved=$2; [ -n "$saved" ] || saved=$(stty -g < /dev/tty 2>/dev/null || true); restore_tty() { if [ -n "$saved" ] && stty "$saved" < /dev/tty 2>/dev/null; then :; else stty sane < /dev/tty 2>/dev/null || true; fi; }; words=; pictures=; while IFS= read -r line; do case "$line" in '${DONE}') restore_tty; exit 0;; '${PICTURES}'*) pictures="\${line#??}";; *) words=$line;; esac; done; restore_tty; printf '%b%b%b' "$pictures" "$1" "$words" > /dev/tty`;
+const SCRIPT = `trap '' HUP INT QUIT TERM; saved=$2; [ -n "$saved" ] || saved=$(stty -g < /dev/tty 2>/dev/null || true); restore_tty() { if [ -n "$saved" ] && stty "$saved" < /dev/tty 2>/dev/null; then :; else stty sane < /dev/tty 2>/dev/null || true; fi; }; words=; pictures=; while IFS= read -r line; do case "$line" in '${DONE}') exit 0;; '${PICTURES}'*) pictures="\${line#??}";; *) words=$line;; esac; done; restore_tty; printf '%b%b%b' "$pictures" "$1" "$words" > /dev/tty`;
 
 /** Text for `printf %b`: one line, and nothing in it is an order to the shell. */
 function printfText(text: string): string {
@@ -55,7 +56,10 @@ function terminalSettings(): string | undefined {
   let tty: number | undefined;
   try {
     tty = openSync("/dev/tty", "r");
-    const result = nodeSpawnSync("stty", ["-g"], { stdio: [tty, "pipe", "ignore"], encoding: "utf8" });
+    const result = spawnSync("stty", ["-g"], {
+      stdio: [tty, "pipe", "ignore"],
+      encoding: "utf8",
+    });
     const saved = typeof result.stdout === "string" ? result.stdout.trim() : "";
     return /^[0-9a-f:]+$/iu.test(saved) ? saved : undefined;
   } catch {
