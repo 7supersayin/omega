@@ -28,6 +28,7 @@ import {
 import {
   buildServiceNetworkCreateArgs,
   closedAddresses,
+  createServiceNetwork,
   serviceNetworkName,
 } from "./service-network.js";
 
@@ -317,8 +318,109 @@ describe("the arguments of a service", () => {
       gateway: "10.1.2.65",
       nobody: "10.1.2.126",
     });
-    for (const subnet of [undefined, "fd00::/64", "10.0.0.0/30", "nothing"])
+    for (const subnet of [undefined, "0.0.0.0/26", "fd00::/64", "10.0.0.0/30", "nothing"])
       expect(closedAddresses(subnet)).toBeUndefined();
+  });
+
+  it("falls back to the runtime's default subnet pool when --subnet 0.0.0.0/26 is taken literally", async () => {
+    const created: { args: readonly string[]; subnet: string }[] = [];
+    let current:
+      | {
+          id: string;
+          subnet: string;
+          wayOut?: string;
+          options: Record<string, string>;
+          labels: Record<string, string>;
+        }
+      | undefined;
+    const removed: string[] = [];
+    let seq = 0;
+    const cli = async (args: readonly string[]) => {
+      if (args[0] === "network" && args[1] === "inspect") {
+        if (current === undefined)
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: "Error: No such network",
+            timedOut: false,
+            spawnFailed: false,
+          };
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify([
+            {
+              Id: current.id,
+              Labels: current.labels,
+              Options: current.options,
+              IPAM: {
+                Config: [
+                  {
+                    Subnet: current.subnet,
+                    ...(current.wayOut
+                      ? { AuxiliaryAddresses: { DefaultGatewayIPv4: current.wayOut } }
+                      : {}),
+                  },
+                ],
+              },
+            },
+          ]),
+          stderr: "",
+          timedOut: false,
+          spawnFailed: false,
+        };
+      }
+      if (args[0] === "network" && args[1] === "create") {
+        seq += 1;
+        const subnetIdx = args.indexOf("--subnet");
+        const requested = subnetIdx >= 0 ? args[subnetIdx + 1]! : "172.19.0.0/16";
+        const auxIdx = args.indexOf("--aux-address");
+        const wayOut = auxIdx >= 0 ? args[auxIdx + 1]!.split("=")[1] : undefined;
+        const options: Record<string, string> = {};
+        const labels: Record<string, string> = {};
+        for (let i = 0; i < args.length; i += 1) {
+          if (args[i] === "--opt") {
+            const [k, v] = args[i + 1]!.split("=");
+            options[k!] = v!;
+          }
+          if (args[i] === "--label") {
+            const [k, v] = args[i + 1]!.split("=");
+            labels[k!] = v!;
+          }
+        }
+        current = {
+          id: seq.toString(16).padStart(64, "0"),
+          subnet: requested,
+          wayOut,
+          options,
+          labels,
+        };
+        created.push({ args, subnet: requested });
+        return {
+          exitCode: 0,
+          stdout: current.id + "\n",
+          stderr: "",
+          timedOut: false,
+          spawnFailed: false,
+        };
+      }
+      if (args[0] === "network" && args[1] === "rm") {
+        removed.push(args[2]!);
+        if (current?.id === args[2]) current = undefined;
+        return {
+          exitCode: 0,
+          stdout: args[2] + "\n",
+          stderr: "",
+          timedOut: false,
+          spawnFailed: false,
+        };
+      }
+      return { exitCode: 0, stdout: "", stderr: "", timedOut: false, spawnFailed: false };
+    };
+    const id = await createServiceNetwork(cli, owner, "none", "docker");
+    expect(id).toBe(current!.id);
+    expect(created.map((c) => c.subnet)).toEqual(["0.0.0.0/26", "172.19.0.0/16", "172.19.0.0/16"]);
+    expect(removed).toHaveLength(2);
+    expect(current!.wayOut).toBe("172.19.255.254");
   });
 
   it("tell nothing of the owner in the network's name", () => {

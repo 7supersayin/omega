@@ -61,12 +61,17 @@ interface ClosedAddresses {
   readonly nobody: string;
 }
 
+const isUnspecifiedSubnet = (subnet: string | undefined): boolean =>
+  subnet !== undefined && /^0\./u.test(subnet);
+
 /** The first address of a subnet for the bridge, and the last one for nobody. */
 export function closedAddresses(subnet: string | undefined): ClosedAddresses | undefined {
   const [, a, b, c, d, size] = /^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/u.exec(subnet ?? "") ?? [];
   const bits = Number(size);
   if (size === undefined || bits < 8 || bits > 29) return undefined;
-  const base = [a, b, c, d].reduce((sum, part) => sum * 256 + Number(part), 0);
+  const octets = [a, b, c, d].map(Number);
+  if (octets[0] === 0 || octets.some((part) => part > 255)) return undefined;
+  const base = octets.reduce((sum, part) => sum * 256 + part, 0);
   const written = (address: number): string =>
     [24, 16, 8, 0].map((shift) => Math.floor(address / 2 ** shift) % 256).join(".");
   return {
@@ -186,6 +191,7 @@ function isIsolated(
   if (ownField(network.labels, EGRESS_LABEL) !== egress) return false;
   if (runtime === "podman") return ownField(network.options, "isolate") === "true";
   return (
+    !isUnspecifiedSubnet(network.subnet) &&
     ownField(network.options, ICC) === "false" &&
     (egress !== "none" || (ownField(network.options, MASQUERADE) === "false" && isClosed(network)))
   );
@@ -219,9 +225,17 @@ export async function createServiceNetwork(
     if (found === "unavailable" || !isOwned(found, owner)) throw notMade(detail);
     return found;
   };
-  // An older runtime does not choose a small network by itself; then it is one of the usual size.
-  const open = async (): Promise<InspectedNetwork | undefined> =>
-    (runtime === "docker" ? await make(SUBNET_SIZE) : undefined) ?? (await make());
+  // An older runtime does not choose a small network by itself (or takes 0.0.0.0/26 literally); then it is one of the usual size.
+  const open = async (): Promise<InspectedNetwork | undefined> => {
+    if (runtime === "docker") {
+      const sized = await make(SUBNET_SIZE);
+      if (sized !== undefined) {
+        if (!isUnspecifiedSubnet(sized.subnet)) return sized;
+        await cli(["network", "rm", sized.id]);
+      }
+    }
+    return make();
+  };
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     const network = await open();
     if (network === undefined) break;
