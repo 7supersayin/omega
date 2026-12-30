@@ -3942,7 +3942,7 @@ export interface HandoffPendingApproval {
     // (undocumented)
     readonly userId?: string;
     // (undocumented)
-    readonly workspaceId?: string /** The source agent's run id, saved when the route sets an `onHandoff`, which sees it at resume. */;
+    readonly workspaceId?: string;
 }
 
 // @public (undocumented)
@@ -8010,7 +8010,7 @@ type RuntimeModelStreamEventHandler = (event: ModelStreamEvent, context: Runtime
     readonly turn: number;
     readonly model: string;
     readonly streaming?: boolean;
-    readonly provisional?: boolean /** Set only on an event forwarded from a nested agent: `["tool:<callId>"]`, `["member:<memberId>"]`, outermost first. */;
+    readonly provisional?: boolean; /** Set only on an event forwarded from a nested agent: `["tool:<callId>"]`, `["member:<memberId>"]`, outermost first. */
     readonly ns?: readonly string[];
 }) => Promise<void> | void;
 
@@ -9455,7 +9455,7 @@ interface ToolResult {
     // (undocumented)
     readonly effect?: ToolEffectDisposition;
     // (undocumented)
-    readonly error?: string /** Set by the runtime on a failed result: whether the call may have changed something. A value a tool or a hook puts here does not count. */;
+    readonly error?: string;
     // (undocumented)
     readonly id: string;
     readonly media?: readonly ContentPart[];

@@ -1223,7 +1223,7 @@ A provider you write is an object with these fields. Only `id`, `supports` and `
 | `generate` | `(request: ModelRequest) => Promise<ModelResponse>` | Yes | — | Makes one model call and resolves with the whole response: text, tool calls, usage. |
 | `stream` | `(request: ModelRequest) => AsyncIterable<ModelStreamEvent>` | No | — | Makes one model call as a stream of events. Optional; the runtime's `streaming` option decides whether it is used. |
 | `countTokens` | `(request: ModelRequest) => Promise<{ inputTokens: number }>` | No | — | Counts the input tokens the provider would send for `request`, without making a model call. Optional; use `countModelInputTokens` to call it and get a typed error when it is absent. Wrappers forward it to the provider they wrap; counting uses no model-call limit, spend reservation or rate-limiter token. |
-| `[OMEGA_MODEL_PROVIDER_PHYSICAL_MAP]` | `( map: ModelProviderPhysicalMapper, ) => ModelProvider` | No | — | On a composite provider (retry, failover, router), rebuilds it with `map` applied to each provider it wraps, so a spend budget can meter every underlying call. Plain providers omit it. |
+| `[OMEGA_MODEL_PROVIDER_PHYSICAL_MAP]` | `(map: ModelProviderPhysicalMapper) => ModelProvider` | No | — | On a composite provider (retry, failover, router), rebuilds it with `map` applied to each provider it wraps, so a spend budget can meter every underlying call. Plain providers omit it. |
 | `[OMEGA_MODEL_PROVIDER_SPEND_BINDING]` | `ModelProviderSpendBinding` | No | — | The spend-budget ledger this provider is bound to, set by `createSpendBudgetedModelProvider` and kept by wrappers. |
 
 <!-- /fields -->
