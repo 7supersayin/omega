@@ -3215,6 +3215,66 @@ describe("zero-setup provider key files (<omega home>/<vendor>.key)", () => {
     expect(result.authMode).toBe("oauth");
   });
 
+  it("pooled OAuth accounts keep top precedence over env API key and key file", async () => {
+    const providerStore = new OmegaProviderStore({ dir: home, env: {} as NodeJS.ProcessEnv });
+    await providerStore.addAccount({
+      providerId: "openai",
+      label: "work-sub",
+      authMethod: "oauth",
+      binding: { kind: "chatgpt-account", id: "acct_pool_1" },
+      meta: { chatgptAccountId: "acct_pool_1" },
+      material: { kind: "oauth", access: new RedactedSecret("oai-pool-token-1", "test") },
+    });
+    await providerStore.addAccount({
+      providerId: "openai",
+      label: "team-sub",
+      authMethod: "oauth",
+      binding: { kind: "chatgpt-account", id: "acct_pool_2" },
+      meta: { chatgptAccountId: "acct_pool_2" },
+      material: { kind: "oauth", access: new RedactedSecret("oai-pool-token-2", "test") },
+    });
+    writeFileSync(path.join(home, "openai.key"), "sk-oai-keyfile\n");
+    const store = new OmegaConnectStore({ dir: home, env: {} as NodeJS.ProcessEnv });
+    const result = await resolveConnectBackend({
+      vendor: "openai",
+      store,
+      env: { OPENAI_API_KEY: "sk-oai-env" } as NodeJS.ProcessEnv,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.source).toBe("store");
+    expect(result.authMode).toBe("oauth");
+  });
+
+  it("connect.json OAuth plus an added pooled OAuth account keeps top precedence over env API key", async () => {
+    const store = new OmegaConnectStore({ dir: home, env: {} as NodeJS.ProcessEnv });
+    await store.setCredential({
+      vendor: "openai",
+      authMode: "oauth",
+      secret: new RedactedSecret("oai-connect-token", "openai-oauth"),
+      meta: { chatgptAccountId: "acct_connect_1" },
+    });
+    const providerStore = new OmegaProviderStore({ dir: home, env: {} as NodeJS.ProcessEnv });
+    await providerStore.addAccount({
+      providerId: "openai",
+      label: "second-sub",
+      authMethod: "oauth",
+      binding: { kind: "chatgpt-account", id: "acct_pool_2" },
+      meta: { chatgptAccountId: "acct_pool_2" },
+      material: { kind: "oauth", access: new RedactedSecret("oai-pool-token-2", "test") },
+      makeDefault: false,
+    });
+    const result = await resolveConnectBackend({
+      vendor: "openai",
+      store,
+      env: { OPENAI_API_KEY: "sk-oai-env" } as NodeJS.ProcessEnv,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.source).toBe("store");
+    expect(result.authMode).toBe("oauth");
+  });
+
   it("an alias-suffixed key file (qwen-dashscope.key) authenticates its vendor", async () => {
     const store = new OmegaConnectStore({ dir: home, env: {} as NodeJS.ProcessEnv });
     writeFileSync(path.join(home, "qwen-dashscope.key"), "sk-dashscope-LIVE\n");

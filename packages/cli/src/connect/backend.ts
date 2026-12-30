@@ -1336,16 +1336,167 @@ export async function resolveConnectBackend(
   // Tier 1: stored OAUTH (see the precedence note on the docstring above).
   // When an explicit OPENAI_BASE_URL + OPENAI_API_KEY override is active, honor it instead of
   // routing traffic to chatgpt.com/backend-api/codex via stored OAuth.
-  // A providers-v2 pool is authoritative when present, so a legacy singleton cannot shadow it.
-  const pooledStoreForResolution = new OmegaProviderStore({ env, dir: store.dir });
-  const pooledAccountsForResolution = await pooledStoreForResolution.accountsFor(vendor).catch(() => []);
-  const hasPooledAccounts = pooledAccountsForResolution.length > 0;
-
   const explicitOpenAiBaseUrlOverride =
     // The same question decides the usual model above: a sign-in that is not
     // sent says nothing about the models of the server that gets the request.
     hasOwnOpenAiServer(vendor, env); const keyBesideAccount = agreedKeyBeside(store.dir, vendor, storedUsable, env);
-  if (storedUsable !== undefined && !hasPooledAccounts && storedUsable.authMode === "oauth" && !explicitOpenAiBaseUrlOverride && !keyBesideAccount) {
+  const givesWay = (authMode: ConnectCredential["authMode"]): boolean => agreedKeyBeside(store.dir, vendor, { authMode }, env); // below, an account that the agreed key replaces is passed over
+
+  const providerStore = env["OMEGA_PROVIDERS_FILE"]?.trim()
+    ? new OmegaProviderStore({ env })
+    : new OmegaProviderStore({ env, dir: store.dir });
+  const allConfiguredAccounts = await providerStore.accountsFor(vendor).catch(() => []);
+  const hasNativeOAuthPool = allConfiguredAccounts.some(
+    (account) => account.provenance === "providers-v2" && account.authMethod.includes("oauth"),
+  );
+
+  const resolvePooledAccounts = async (oauthOnly: boolean): Promise<ConnectBackendResolution | undefined> => {
+    try {
+      const configuredAccounts = allConfiguredAccounts.filter((account) => {
+        const mode: ConnectCredential["authMode"] = account.authMethod.includes("oauth") ? "oauth" : "apiKey";
+        if (oauthOnly && mode !== "oauth") return false;
+        return !givesWay(mode);
+      });
+      // An explicitly agreed key displaces the OAuth default for this run, so the remaining
+      // API-key account becomes the billing anchor. Otherwise the configured default keeps its
+      // billing boundary even while cooling down, expired, or revoked.
+      const defaultAccount = allConfiguredAccounts[0];
+      const defaultMethod = oauthOnly
+        ? configuredAccounts[0]?.authMethod
+        : defaultAccount !== undefined &&
+            configuredAccounts.some((account) => account.id === defaultAccount.id)
+          ? defaultAccount.authMethod
+          : configuredAccounts[0]?.authMethod;
+      // Rotate only between accounts billed the same way as the configured default (its sign-in, or its key), even while the
+      // default is cooling down: a plan sign-in that runs out never moves the turn onto a metered key, or back.
+      const sameBillingAccounts = configuredAccounts.filter((account) => account.authMethod === defaultMethod);
+      const strategy = await providerStore.getStrategy(vendor);
+      const healthyAccounts = selectPooledAccounts(sameBillingAccounts, strategy);
+      const healthyIds = new Set(healthyAccounts.map((account) => account.id));
+      const coolingAccounts = quotaAccountsToTry(sameBillingAccounts).filter((account) => !healthyIds.has(account.id));
+      const accounts = [...healthyAccounts, ...coolingAccounts];
+      let notSent: ConnectBackendResolution | undefined;
+      const candidates: Array<{
+        readonly account: (typeof accounts)[number];
+        readonly provider: ModelProvider;
+        readonly authMode: ConnectCredential["authMode"];
+        readonly principal?: ConnectCredentialPrincipal;
+      }> = [];
+      const expectedSecrets = new Map<string, { readonly kind: "api-key" | "oauth"; readonly secret: string }>();
+      for (const account of accounts) {
+        const material = await providerStore.resolveSecret(account.id);
+        let credential: ConnectCredential | undefined;
+        if (material?.kind === "api-key") {
+          const rawKey = material.secret.reveal().trim();
+          if (rawKey.length > 0) {
+            expectedSecrets.set(account.id, { kind: "api-key", secret: rawKey });
+            credential = {
+              vendor,
+              authMode: "apiKey",
+              secret: new RedactedSecret(rawKey, `${vendor}-providers-v2`),
+              source: "manual",
+            };
+          }
+        }
+        if (material?.kind === "oauth") {
+          const rawAccess = material.access.reveal().trim();
+          if (rawAccess.length > 0) {
+            expectedSecrets.set(account.id, { kind: "oauth", secret: rawAccess });
+            credential = accountSignInCredential(vendor, account.id, material, providerStore, (access) => {
+              expectedSecrets.set(account.id, { kind: "oauth", secret: access });
+            });
+          }
+        }
+        if (credential === undefined) continue;
+        const resolved = credentialResolution(credential, "store");
+        if (resolved.ok)
+          candidates.push({
+            account,
+            provider: resolved.provider,
+            authMode: resolved.authMode,
+            ...(resolved.principal !== undefined ? { principal: resolved.principal } : {}),
+          });
+        else if (savedKeyRefusal(vendor, { signIn: credential.authMode === "oauth", meta: credential.meta }, env) !== undefined)
+          notSent ??= resolved;
+      }
+      if (candidates.length > 0) {
+        // The same rule on the credentials actually built, so no account can change who pays without the person choosing it.
+        const primaryAuthMode = candidates[0]!.authMode;
+        const provider = withQuotaAccountFallback({
+          candidates: candidates.filter((candidate) => candidate.authMode === primaryAuthMode),
+          markExhausted: async (accountId, until) => {
+            await providerStore.markQuotaExhausted(accountId, until);
+          },
+          markRevoked: async (accountId, reason) => {
+            await providerStore.markRevoked(accountId, reason);
+          },
+          verifyCredential: async (accountId) => {
+            const expected = expectedSecrets.get(accountId);
+            if (expected === undefined) return false;
+            const storedAccount = await providerStore.account(accountId).catch(() => undefined);
+            if (storedAccount === undefined || storedAccount.status === "revoked") return false;
+            const current = await providerStore.resolveSecret(accountId).catch(() => undefined);
+            if (current === undefined || current.kind !== expected.kind) return false;
+            const currentSecret =
+              current.kind === "api-key"
+                ? current.secret.reveal().trim()
+                : current.access.reveal().trim();
+            return currentSecret.length > 0 && currentSecret === expected.secret;
+          },
+        });
+        // The provider itself asks before each request whether the account it is about to use is still saved.
+        withProviderCredential(provider, {
+          vendor,
+          source: "store",
+          authMode: primaryAuthMode,
+          place: "accounts",
+          account: candidates[0]!.account,
+          elsewhere: providerCredential(candidates[0]!.provider)?.elsewhere,
+          meta: providerCredential(candidates[0]!.provider)?.meta,
+          ...(primaryAuthMode === "apiKey"
+            ? { models: async () => await providerCredential(candidates[0]!.provider)?.models?.() }
+            : {}),
+          held: async () => {
+            for (const { account, authMode } of candidates) {
+              if (
+                await providerAccountHeld(
+                  providerStore,
+                  account.id,
+                  authMode === "oauth" ? undefined : expectedSecrets.get(account.id)?.secret,
+                )
+              )
+                return true;
+            }
+            return false;
+          },
+        });
+        return {
+          ok: true,
+          provider,
+          authMode: primaryAuthMode,
+          source: "store",
+          model,
+          ...(candidates[0]!.principal !== undefined ? { principal: candidates[0]!.principal } : {}),
+        };
+      }
+      if (notSent !== undefined) return notSent;
+    } catch {
+      // Best-effort fallback; continue to next tier.
+    }
+    return undefined;
+  };
+
+  if (
+    hasNativeOAuthPool &&
+    !explicitOpenAiBaseUrlOverride &&
+    !givesWay("oauth") &&
+    (storedUsable?.authMode === "oauth" || allConfiguredAccounts[0]?.authMethod.includes("oauth"))
+  ) {
+    const pooledOAuth = await resolvePooledAccounts(true);
+    if (pooledOAuth !== undefined) return pooledOAuth;
+  }
+
+  if (storedUsable !== undefined && storedUsable.authMode === "oauth" && !explicitOpenAiBaseUrlOverride && !keyBesideAccount) {
     return credentialResolution(storedUsable, "store");
   }
 
@@ -1363,8 +1514,6 @@ export async function resolveConnectBackend(
     };
     return credentialResolution(credential, "env", async () => true);
   }
-  const givesWay = (authMode: ConnectCredential["authMode"]): boolean =>
-    agreedKeyBeside(store.dir, vendor, { authMode }, env); // below, an account that the agreed key replaces is passed over
 
   // Tier 3: the zero-setup key file (`<store dir>/<vendor>.key`). Read from the store's own dir so
   // OMEGA_HOME / OMEGA_PROFILE scoping — and test isolation — match connect.json exactly.
@@ -1398,147 +1547,8 @@ export async function resolveConnectBackend(
   // Tier 4b: accounts stored via `omega providers add <vendor>` in providers.json (v2 provider store)
   // or `omega login --provider <vendor>` in auth.json. Build every usable account in default-first
   // order so a quota response can move the request to the next key without another /login.
-  try {
-    const providerStore = env["OMEGA_PROVIDERS_FILE"]?.trim()
-      ? new OmegaProviderStore({ env })
-      : new OmegaProviderStore({ env, dir: store.dir });
-    const allConfiguredAccounts = await providerStore.accountsFor(vendor);
-    // The configured default owns the billing boundary even while it is cooling down, expired, or revoked. Never
-    // infer the route from the first currently healthy account: an OAuth default must not silently move onto a key.
-    const configuredAccounts = allConfiguredAccounts.filter(
-      (account) => !givesWay(account.authMethod.includes("oauth") ? "oauth" : "apiKey"),
-    );
-    // An explicitly agreed key displaces the OAuth default for this run, so the remaining
-    // API-key account becomes the billing anchor. Otherwise the configured default keeps its
-    // billing boundary even while cooling down, expired, or revoked.
-    const defaultAccount = allConfiguredAccounts[0];
-    const defaultMethod =
-      defaultAccount !== undefined &&
-      configuredAccounts.some((account) => account.id === defaultAccount.id)
-        ? defaultAccount.authMethod
-        : configuredAccounts[0]?.authMethod;
-    // Rotate only between accounts billed the same way as the configured default (its sign-in, or its key), even while the
-    // default is cooling down: a plan sign-in that runs out never moves the turn onto a metered key, or back.
-    const sameBillingAccounts = configuredAccounts.filter(
-      (account) => account.authMethod === defaultMethod,
-    );
-    const strategy = await providerStore.getStrategy(vendor);
-    const healthyAccounts = selectPooledAccounts(sameBillingAccounts, strategy);
-    const healthyIds = new Set(healthyAccounts.map((account) => account.id));
-    const coolingAccounts = quotaAccountsToTry(sameBillingAccounts).filter(
-      (account) => !healthyIds.has(account.id),
-    );
-    const accounts = [...healthyAccounts, ...coolingAccounts];
-    let notSent: ConnectBackendResolution | undefined;
-    const candidates: Array<{
-      readonly account: (typeof accounts)[number];
-      readonly provider: ModelProvider;
-      readonly authMode: ConnectCredential["authMode"];
-    }> = [];
-    const expectedSecrets = new Map<
-      string,
-      { readonly kind: "api-key" | "oauth"; readonly secret: string }
-    >();
-    for (const account of accounts) {
-      const material = await providerStore.resolveSecret(account.id);
-      let credential: ConnectCredential | undefined;
-      if (material?.kind === "api-key") {
-        const rawKey = material.secret.reveal().trim();
-        if (rawKey.length > 0) {
-          expectedSecrets.set(account.id, { kind: "api-key", secret: rawKey });
-          credential = {
-            vendor,
-            authMode: "apiKey",
-            secret: new RedactedSecret(rawKey, `${vendor}-providers-v2`),
-            source: "manual",
-          };
-        }
-      }
-      if (material?.kind === "oauth") {
-        const rawAccess = material.access.reveal().trim();
-        if (rawAccess.length > 0) {
-          expectedSecrets.set(account.id, { kind: "oauth", secret: rawAccess });
-          credential = accountSignInCredential(
-            vendor,
-            account.id,
-            material,
-            providerStore,
-            (access) => {
-              expectedSecrets.set(account.id, { kind: "oauth", secret: access });
-            },
-          );
-        }
-      }
-      if (credential === undefined) continue;
-      const resolved = credentialResolution(credential, "store");
-      if (resolved.ok)
-        candidates.push({ account, provider: resolved.provider, authMode: resolved.authMode });
-      else if (
-        savedKeyRefusal(
-          vendor,
-          { signIn: credential.authMode === "oauth", meta: credential.meta },
-          env,
-        ) !== undefined
-      )
-        notSent ??= resolved;
-    }
-    if (candidates.length > 0) {
-      // The same rule on the credentials actually built, so no account can change who pays without the person choosing it.
-      const primaryAuthMode = candidates[0]!.authMode;
-      const provider = withQuotaAccountFallback({
-        candidates: candidates.filter((candidate) => candidate.authMode === primaryAuthMode),
-        markExhausted: async (accountId, until) => {
-          await providerStore.markQuotaExhausted(accountId, until);
-        },
-        markRevoked: async (accountId, reason) => {
-          await providerStore.markRevoked(accountId, reason);
-        },
-        verifyCredential: async (accountId) => {
-          const expected = expectedSecrets.get(accountId);
-          if (expected === undefined) return false;
-          const storedAccount = await providerStore.account(accountId).catch(() => undefined);
-          if (storedAccount === undefined || storedAccount.status === "revoked") return false;
-          const current = await providerStore.resolveSecret(accountId).catch(() => undefined);
-          if (current === undefined || current.kind !== expected.kind) return false;
-          const currentSecret =
-            current.kind === "api-key"
-              ? current.secret.reveal().trim()
-              : current.access.reveal().trim();
-          return currentSecret.length > 0 && currentSecret === expected.secret;
-        },
-      });
-      // The provider itself asks before each request whether the account it is about to use is still saved.
-      withProviderCredential(provider, {
-        vendor,
-        source: "store",
-        authMode: primaryAuthMode,
-        place: "accounts",
-        account: candidates[0]!.account,
-        elsewhere: providerCredential(candidates[0]!.provider)?.elsewhere,
-        meta: providerCredential(candidates[0]!.provider)?.meta,
-        ...(primaryAuthMode === "apiKey"
-          ? { models: async () => await providerCredential(candidates[0]!.provider)?.models?.() }
-          : {}),
-        held: async () => {
-          for (const { account, authMode } of candidates) {
-            if (
-              await providerAccountHeld(
-                providerStore,
-                account.id,
-                authMode === "oauth" ? undefined : expectedSecrets.get(account.id)?.secret,
-              )
-            )
-              return true;
-          }
-          return false;
-        },
-      });
-      return { ok: true, provider, authMode: primaryAuthMode, source: "store", model };
-    }
-    if (notSent !== undefined) return notSent;
-  } catch {
-    // Best-effort fallback; continue to keyring / local / refusal.
-  }
+  const pooledAccountResolution = await resolvePooledAccounts(false);
+  if (pooledAccountResolution !== undefined) return pooledAccountResolution;
 
   try {
     const keyring = loadAuthKeyring(env);
