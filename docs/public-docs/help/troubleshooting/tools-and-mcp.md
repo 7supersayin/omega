@@ -216,7 +216,7 @@ A stale call refused for withdrawal displays `Tool <name>: tool withdrawn. Check
 
 <details><summary>Source</summary>
 
-Outage row: `packages/cli/src/chat/status-formatters.ts:156-158`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:225-243` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6603-6608`, `packages/cli/src/chat/tui/live-controller.ts:6616-6624`, `packages/cli/src/chat/tui/live-controller.ts:6640-6648`, and `packages/cli/src/chat/tui/error-safety.ts:88-91`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:6152`.
+Outage row: `packages/cli/src/chat/status-formatters.ts:157-159`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:225-243` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6603-6608`, `packages/cli/src/chat/tui/live-controller.ts:6616-6624`, `packages/cli/src/chat/tui/live-controller.ts:6640-6648`, and `packages/cli/src/chat/tui/error-safety.ts:88-91`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:6152`.
 
 </details>
 
@@ -274,7 +274,7 @@ After a successful user-scope probe, exit and restart `omega chat --no-tui`. Che
 
 <details><summary>Source</summary>
 
-Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1166-1177`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:966-988`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
+Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1166-1177`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:967-989`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
 
 </details>
 

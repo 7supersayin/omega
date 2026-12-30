@@ -217,7 +217,7 @@ What follows `--continue` decides which session opens:
 
 <details><summary>Source</summary>
 
-Title matching: `packages/cli/src/chat-command.ts:687-714`. Quarantine and index rebuild: `packages/cli/src/chat/session-store-v2.ts:11-14`. A compaction that is stopped, returns an empty summary or races another change folds nothing: `packages/cli/src/chat/slash-command-composition.ts:1991-2261`.
+Title matching: `packages/cli/src/chat-command.ts:687-714`. Quarantine and index rebuild: `packages/cli/src/chat/session-store-v2.ts:11-14`. A compaction that is stopped, returns an empty summary or races another change folds nothing: `packages/cli/src/chat/slash-command-composition.ts:2038-2308`.
 
 </details>
 

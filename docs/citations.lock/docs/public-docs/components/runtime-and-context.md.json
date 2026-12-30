@@ -10,7 +10,7 @@
       "packages/core/src/framework.ts:4688-4718": [{ "text": "id: options.id ?? \"structured-responses\",", "sha": "9d5c0ddda33a" }],
       "packages/core/src/framework.ts:5501-5513": [{ "text": "instructions: appendOutputContract(agent.instructions, output),", "sha": "f7395ae86a5d" }],
       "packages/core/src/learning.ts:1561-1576": [{ "text": "async captureSignal(agent: AgentSpec, signal: LearningSignal): Promise<LearningItem | undefined> {", "sha": "614bcfbc8153" }],
-      "packages/core/src/models.ts:1306-1308": [{ "text": "method: \"POST\",", "sha": "73c3c57c1f02" }],
+      "packages/core/src/models.ts:1307-1309": [{ "text": "headers,", "sha": "11dd1b2137c3" }],
       "packages/core/src/runtime.ts:10924": [{ "text": "response = await promiseWithAbort(operation, physicalRequest.signal, () => new Error(`Runtime model request aborted for provider ${provider.id}.`));", "sha": "c6952157cf44" }],
       "packages/core/src/runtime.ts:11756-11764": [{ "text": "function throwIfRuntimeAborted(signal: AbortSignal | undefined): void {", "sha": "e88ff0cdeae8" }, { "text": "function throwIfRuntimeAborted(signal: AbortSignal | undefined): void {", "sha": "e88ff0cdeae8" }],
       "packages/core/src/runtime.ts:11833-11864": [{ "text": "function promiseWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined, errorFactory: () => Error): Promise<T> {", "sha": "31bda947828f" }, { "text": "function promiseWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined, errorFactory: () => Error): Promise<T> {", "sha": "31bda947828f" }],

@@ -5,8 +5,8 @@
     "examples/cookbook/09-budget-capped-agent/README.md": {
       "packages/core/src/model-list-prices.ts:127-134": [{ "text": "entry([\"vertex:gemini-3.5-flash\", \"vertex:gemini-3.5-flash@global\"],", "sha": "b4450ba497f4" }],
       "packages/core/src/model-output-reserve.ts:75-77": [{ "text": "export function deriveOutputReserveTokens(provider: ModelProvider): number | undefined {", "sha": "659a11612c00" }],
-      "packages/core/src/models.ts:1137-1154": [{ "text": "* DeepSeek, Mistral, local servers). Supports text and images, tool calls and streaming.", "sha": "0000f0f0c4f9" }],
-      "packages/core/src/models.ts:1190-1243": [{ "text": "// A provider pointed at OpenRouter reads limits as the OpenRouter route, so a routing variant", "sha": "917e5afc2889" }],
+      "packages/core/src/models.ts:1138-1155": [{ "text": "* `chatCompletionsModel` and `createProviderFromModel` build one.", "sha": "ae6d6975c282" }],
+      "packages/core/src/models.ts:1191-1244": [{ "text": "// (`openai/gpt-5.5:nitro`) reads its base model's limits; any other host keeps the id as is.", "sha": "53f4cda59054" }],
       "packages/core/src/runtime.ts:3209-3231": [{ "text": "let acceptedExecutedSpecObservation: AcceptedExecutedSpecObservation | undefined;", "sha": "a998b3f099ae" }],
       "packages/core/src/runtime.ts:3944-3958": [{ "text": "const guardRunTool = async (stage: \"tool_call\" | \"tool_result\", value: JsonValue, call: ToolCall, noted?: TurnCallNotes): Promise<{ value: JsonValue; denied?: { guardrailId: string; reason: string } }> => {", "sha": "bdc4e87d9b86" }],
       "packages/core/src/runtime.ts:3944-4038": [{ "text": "const guardRunTool = async (stage: \"tool_call\" | \"tool_result\", value: JsonValue, call: ToolCall, noted?: TurnCallNotes): Promise<{ value: JsonValue; denied?: { guardrailId: string; reason: string } }> => {", "sha": "14e6dd1ad2a0" }],
