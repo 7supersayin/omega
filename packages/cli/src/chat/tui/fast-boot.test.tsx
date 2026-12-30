@@ -352,11 +352,17 @@ describe("startupFailureText", () => {
   });
 
   it.each([
-    ["'/home/Jane Doe/omega/core.js' imported from /home/Jane Doe/omega/cli.js", "core.js"],
-    ["'/home/Jane O'Doe/omega/core.js'\nRequire stack:\n- /home/Jane O'Doe/cli.js", "core.js"],
-    ["'C:\\Users\\Jane Doe\\omega\\core.js'", "core.js"],
-    ["'ink' imported from /home/Jane Doe/omega/cli.js", "ink"],
-    ["/home/Jane Doe/omega/core.js", undefined],
+    [
+      "'/home/user/Jane Doe/omega/core.js' imported from /home/user/Jane Doe/omega/cli.js",
+      "core.js",
+    ],
+    [
+      "'/home/user/Jane O'Doe/omega/core.js'\nRequire stack:\n- /home/user/Jane O'Doe/cli.js",
+      "core.js",
+    ],
+    ["'C:\\Users\\user\\Jane Doe\\omega\\core.js'", "core.js"],
+    ["'ink' imported from /home/user/Jane Doe/omega/cli.js", "ink"],
+    ["/home/user/Jane Doe/omega/core.js", undefined],
   ])("names a missing file without any part of its folders: %s", async (where, name) => {
     const error = Object.assign(new Error(`Cannot find module ${where}`), {
       code: "ERR_MODULE_NOT_FOUND",

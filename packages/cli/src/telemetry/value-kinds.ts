@@ -108,7 +108,7 @@ export const KNOWN_TOOLS = words(`
 export const KNOWN_CHAT_COMMANDS: ReadonlySet<string> = new Set(
   [
     ...words(`
-  ? about acceptance access accessibility actions activity add add-dir address after after-turn again agent agents
+  ? about acceptance access accessibility accounts actions activity add add-dir address after after-turn again agent agents
   allowed-tools android animation answer app approve apps architect archive ask attach audit auth autofix-pr autonomy backend
   background bashes batch bg billing blame blocked blockers branch browser btw budget bug build cancel cancel-task capabilities capability
   cd changelog channel channels cheatsheet checkpoint checkpoint-fresh chrome claims claude-api clear cloud cls cockpit code code-review color
@@ -121,7 +121,7 @@ export const KNOWN_CHAT_COMMANDS: ReadonlySet<string> = new Set(
   learn learned left limits links lint load loading login logout loop ls m1 m1-blockers m1-progress m1-release map map-refresh manage mcp memories
   memory mention menu merge-task message-box messaging messaging-setup messaging-status migrate mobile mode model models modelswitch
   motion new next next-step notifications notify-status now offload onboard onboarding output-style overview parity passes
-  paste pause perm-profile permission-mode permission-profile permissions personality pin plan platforms plugin plugins
+  paste pause perm-profile permission-mode permission-profile permissions personality pin plan platforms plugin plugins pool
   powerup pr pr-comments pr_comments presence privacy privacy-settings proactive processes profile profiles progress project-instructions
   prompts provider providers ps q queue queued quickstart quit radio raw rc read-only readiness readonly realtime recall
   recap recipe redo regenerate release release-notes release-status reliability reload-plugins reload-skills remaining

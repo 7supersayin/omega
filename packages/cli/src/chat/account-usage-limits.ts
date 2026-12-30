@@ -180,9 +180,9 @@ function endpoint(base: string, path: string): string {
   return `${base.replace(/\/$/u, "")}${path}`;
 }
 function credentialFingerprint(token: string | undefined): string {
-  return token === undefined
-    ? "none"
-    : scryptSync(token, CACHE_KEY_SALT, 8).toString("hex");
+  if (token === undefined) return "none";
+  // Keyed per-process digest for in-memory cache invalidation only.
+  return scryptSync(token, CACHE_KEY_SALT, 8).toString("hex");
 }
 function providerName(
   provider: string | undefined,
