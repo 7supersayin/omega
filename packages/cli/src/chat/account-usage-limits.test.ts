@@ -611,3 +611,83 @@ it("bounds malformed cooldowns and clamps negative OpenRouter usage before forma
   });
   expect(text).toContain("[░░░░░░░░░░]");
 });
+
+it("explains proxy and API-key routes clearly without hitting vendor OAuth endpoints while keeping captured headers", async () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  clearProviderRateLimitSnapshots();
+  captureProviderRateLimitSnapshot(
+    "anthropic",
+    "claude-sonnet-4-6",
+    new Response("", {
+      headers: {
+        "anthropic-ratelimit-requests-limit": "50",
+        "anthropic-ratelimit-requests-remaining": "48",
+      },
+    }),
+  );
+  try {
+    const viaEnvProxy = await fetchAccountUsageLimits({
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" },
+      token: "proxy-key",
+      fetch: fetchMock,
+      refresh: true,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(viaEnvProxy.account.source).toBe("proxy via 127.0.0.1:8317");
+    expect(viaEnvProxy.account.unavailableReason).toContain("127.0.0.1:8317");
+    expect(viaEnvProxy.account.unavailableReason).toContain(
+      "does not expose vendor OAuth quota windows",
+    );
+    expect(viaEnvProxy.rateLimits.buckets[0]).toMatchObject({
+      name: "requests",
+      limit: 50,
+      remaining: 48,
+    });
+
+    const viaApiKeyCred = await fetchAccountUsageLimits({
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      env: {},
+      credential: {
+        vendor: "anthropic",
+        authMode: "apiKey",
+        secret: new RedactedSecret("sk-ant-api-test-key", "test"),
+        source: "manual",
+      },
+      fetch: fetchMock,
+      refresh: true,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(viaApiKeyCred.account.source).toBe("anthropic-api-key");
+    expect(viaApiKeyCred.account.unavailableReason).toContain(
+      "API key authentication does not expose vendor OAuth quota windows",
+    );
+    expect(viaApiKeyCred.rateLimits.buckets[0]).toMatchObject({
+      name: "requests",
+      limit: 50,
+      remaining: 48,
+    });
+
+    const via401Fallback = await fetchAccountUsageLimits({
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      env: {},
+      token: "non-oauth-proxy-token",
+      fetch: async () => new Response("unauthorized", { status: 401 }),
+      refresh: true,
+    });
+    expect(via401Fallback.account.unavailableReason).toContain("HTTP 401");
+    expect(via401Fallback.account.unavailableReason).toContain(
+      "requires a direct Anthropic OAuth sign-in",
+    );
+    expect(via401Fallback.rateLimits.buckets[0]).toMatchObject({
+      name: "requests",
+      limit: 50,
+      remaining: 48,
+    });
+  } finally {
+    clearProviderRateLimitSnapshots();
+  }
+});

@@ -3,13 +3,13 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/help/troubleshooting/running-agents.md": {
-      "packages/cli/src/cli-main.ts:10214-10215": [{ "text": ": undefined,", "sha": "85d0a574b3d9" }],
+      "packages/cli/src/cli-main.ts:10214-10215": [{ "text": "`Trace events: ${workflowApprovalDisplayText(String(input.traceEvents))}`,", "sha": "e67da8bc1efb" }],
       "packages/cli/src/cli-main.ts:1520-1539": [{ "text": "process.exitCode = await gatewayWhoamiCommand(args.slice(1), {", "sha": "274448263de4" }],
       "packages/cli/src/cli-main.ts:1791-1806": [{ "text": "if (command === \"threads\") {", "sha": "198c421efa46" }],
-      "packages/cli/src/cli-main.ts:5986-5988": [{ "text": "learnedPolicy,", "sha": "876b3c284378" }],
-      "packages/cli/src/cli-main.ts:6190": [{ "text": "readonly controlFilePath?: string;", "sha": "33374f9f7cf3" }],
-      "packages/cli/src/cli-main.ts:8897": [{ "text": "}", "sha": "d10b36aa74a5" }],
-      "packages/cli/src/cli-main.ts:8914": [{ "text": "requiredTools: plan.requiredTools,", "sha": "098a3306de24" }],
+      "packages/cli/src/cli-main.ts:5986-5988": [{ "text": "args: string[],", "sha": "dc104037dc36" }],
+      "packages/cli/src/cli-main.ts:6190": [{ "text": "async function delegatedWorkMailboxMaybeStreamHostedWorkerControlAnswer(input: {", "sha": "10a3f80f560c" }],
+      "packages/cli/src/cli-main.ts:8897": [{ "text": "if (command === \"repair-regression\") {", "sha": "8429c7be6f55" }],
+      "packages/cli/src/cli-main.ts:8914": [{ "text": "}", "sha": "d10b36aa74a5" }],
       "packages/cli/src/cli-main.ts:927-929": [{ "text": "// command that never touches memory pays nothing and a machine without Vertex access degrades", "sha": "33455f908676" }],
       "packages/cli/src/connect/models-dev.ts:183": [{ "text": "const offline = env.OMEGA_OFFLINE === \"1\" || env.OMEGA_MODELS_DEV_REFRESH === \"0\";", "sha": "947bc87740ee" }],
       "packages/cli/src/json-file.ts:44-55": [{ "text": "export function jsonSyntaxReason(text: string): string {", "sha": "b1629ec23596" }],

@@ -9,7 +9,7 @@
       "packages/cli/src/auth-command.ts:2234-2238": [{ "text": "return 0;", "sha": "4d531f073698" }],
       "packages/cli/src/cli-main.ts:1589-1603": [{ "text": "process.exitCode = promptInterruptedExit({ stdout: process.stdout }, error);", "sha": "3ba65fc80ff2" }],
       "packages/cli/src/cli-main.ts:786-789": [{ "text": "type DelegatedWorkMailboxWorkerEventParseError,", "sha": "4d75d28dc6b8" }],
-      "packages/cli/src/cli-main.ts:7870-7936": [{ "text": "});", "sha": "25f2d43d8e7c" }],
+      "packages/cli/src/cli-main.ts:7870-7936": [{ "text": "memory: new InMemoryMemoryStore(),", "sha": "2d8283a5a164" }],
       "packages/cli/src/connect/store.ts:142-143": [{ "text": "const DIR_MODE = 0o700;", "sha": "b1a61ab22064" }],
       "packages/cli/src/connect/store.ts:180-211": [{ "text": "/**", "sha": "6a6b291fb587" }],
       "packages/core/src/harness-os/tenant-lease/sqlite-store.ts:387-398": [{ "text": "function importNodeSqlite(): SqliteModule {", "sha": "10fc90d8d565" }],

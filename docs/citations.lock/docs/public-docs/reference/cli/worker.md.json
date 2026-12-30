@@ -4,13 +4,13 @@
   "docs": {
     "docs/public-docs/reference/cli/worker.md": {
       "packages/cli/src/cli-main.ts:1589-1603": [{ "text": "process.exitCode = promptInterruptedExit({ stdout: process.stdout }, error);", "sha": "3ba65fc80ff2" }],
-      "packages/cli/src/cli-main.ts:6053-6061": [{ "text": "args: string[],", "sha": "1746398af3f6" }],
-      "packages/cli/src/cli-main.ts:6074-6102": [{ "text": "}", "sha": "bc56c0af2e91" }],
-      "packages/cli/src/cli-main.ts:6101": [{ "text": "const workerId = value.slice(0, index).trim();", "sha": "0797eef98cef" }],
-      "packages/cli/src/cli-main.ts:6159-6181": [{ "text": "readonly delivery: AgentMailboxDelivery;", "sha": "c2ae8fd91e4b" }],
-      "packages/cli/src/cli-main.ts:6213-6219": [{ "text": "}): Promise<AgentMailboxDelivery | undefined> {", "sha": "35f5b4daa8f9" }],
-      "packages/cli/src/cli-main.ts:8879-8953": [{ "text": "if (command === \"repair-get\") {", "sha": "3bfb9278e352" }],
-      "packages/cli/src/cli-main.ts:9045-9055": [{ "text": ");", "sha": "d29a716de686" }],
+      "packages/cli/src/cli-main.ts:6053-6061": [{ "text": "config: JsonObject | undefined,", "sha": "2ef3e4f687ed" }],
+      "packages/cli/src/cli-main.ts:6074-6102": [{ "text": "", "sha": "f9fc1a7713ce" }],
+      "packages/cli/src/cli-main.ts:6101": [{ "text": "}", "sha": "d10b36aa74a5" }],
+      "packages/cli/src/cli-main.ts:6159-6181": [{ "text": "}): CreateAgentMailboxDeliveryInput {", "sha": "2e8f99086db9" }],
+      "packages/cli/src/cli-main.ts:6213-6219": [{ "text": "readonly auth: ServerAuth;", "sha": "a368ab2cdbc3" }],
+      "packages/cli/src/cli-main.ts:8879-8953": [{ "text": "}", "sha": "7b43acac7fda" }],
+      "packages/cli/src/cli-main.ts:9045-9055": [{ "text": "/**", "sha": "a291f813c372" }],
       "packages/cli/src/worker-exit-code.ts:13-18": [{ "text": "/** Every drained run finished; nothing failed. */", "sha": "ae3f663e81fc" }],
       "packages/cli/src/worker-exit-code.ts:46-77": [{ "text": "export function workerExitVerdict(input: {", "sha": "5f2624c1975b" }],
       "packages/core/src/runs.ts:1230-1252": [{ "text": "return claimed;", "sha": "87b644a74cf2" }]

@@ -1909,6 +1909,16 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     return;
   }
 
+  if (command === "usage" || command === "limits") {
+    const { usageLimitsCommand } = await import("./usage-limits-command.js");
+    process.exitCode = await usageLimitsCommand(args.slice(1), {
+      stdout: process.stdout,
+      stderr: process.stderr,
+      env: process.env,
+    });
+    return;
+  }
+
   throw new Error(`Unknown command: ${command}`);
 }
 

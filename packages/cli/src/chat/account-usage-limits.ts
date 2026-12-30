@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { profileConnectStore } from "./profiles.js";
 import { readCodexCredential } from "../connect/foreign-readers.js";
+import { otherServerFor } from "../connect/other-server.js";
+import { discoverLocalToolProxies } from "../connect/proxy-discover.js";
 import { RedactedSecret } from "../connect/redacted-secret.js";
 import type { ConnectCredential } from "../connect/store.js";
 
@@ -190,6 +192,39 @@ function providerName(
 }
 function safeStatus(status: number): string {
   return `account usage request returned HTTP ${status}`;
+}
+function envProxyHost(provider: string, env: NodeJS.ProcessEnv): string | undefined {
+  if (provider === "anthropic") return otherServerFor("anthropic", env)?.host;
+  if (provider === "openai") {
+    const raw = (Object.hasOwn(env, "OPENAI_BASE_URL") ? env.OPENAI_BASE_URL : undefined)?.trim();
+    if (!raw) return undefined;
+    const address =
+      URL.canParse(raw) && ["http:", "https:"].includes(new URL(raw).protocol)
+        ? raw
+        : `https://${raw}`;
+    const host = URL.canParse(address) ? new URL(address).host.toLowerCase() : "";
+    return host === "" || host === "api.openai.com" || host === "chatgpt.com" ? undefined : host;
+  }
+  return undefined;
+}
+function localToolProxyHost(provider: string, env: NodeJS.ProcessEnv): string | undefined {
+  const tool = provider === "anthropic" ? "claude" : provider === "openai" ? "codex" : undefined;
+  if (tool === undefined) return undefined;
+  try {
+    return discoverLocalToolProxies(env).proxies.find((proxy) => proxy.tool === tool)?.host;
+  } catch {
+    return undefined;
+  }
+}
+function oauthAuthFailureReason(
+  provider: "openai" | "anthropic",
+  status: number,
+  proxyHost: string | undefined,
+): string {
+  const label = provider === "anthropic" ? "Anthropic" : "OpenAI";
+  if (proxyHost !== undefined)
+    return `Proxy route (${proxyHost}) does not expose vendor OAuth quota windows (HTTP ${status}); showing captured response-header limits instead.`;
+  return `Vendor OAuth quota windows unavailable (HTTP ${status} — requires a direct ${label} OAuth sign-in, not an API or proxy key); showing captured response-header limits instead.`;
 }
 
 async function jsonRequest(
@@ -609,7 +644,12 @@ function cacheKey(
 ): string {
   const accountId =
     options.accountId ?? credential?.meta?.chatgptAccountId ?? credential?.meta?.accountId ?? "";
-  return `${providerName(options.provider, credential)}|${options.baseUrl ?? ""}|${options.model ?? ""}|${accountId}|credential:${credentialFingerprint(token)}|${localOnly(env) ? "local" : "remote"}`;
+  const proxyTag =
+    options.baseUrl === undefined
+      ? (envProxyHost(providerName(options.provider, credential), env) ?? "")
+      : "";
+  const authTag = credential?.authMode ?? "";
+  return `${providerName(options.provider, credential)}|${options.baseUrl ?? ""}|${proxyTag}|${authTag}|${options.model ?? ""}|${accountId}|credential:${credentialFingerprint(token)}|${localOnly(env) ? "local" : "remote"}`;
 }
 
 /** Fetch account quota only when explicitly called. Results are cached for 30 seconds unless refresh is set. */
@@ -730,8 +770,45 @@ export async function fetchAccountUsageLimits(
   }
   const accountId = options.accountId ?? credential?.meta?.chatgptAccountId;
   const timeoutMs = Math.min(MAX_TIMEOUT_MS, options.timeoutMs ?? MAX_TIMEOUT_MS);
+  const activeEnvProxyHost =
+    options.baseUrl === undefined ? envProxyHost(provider, env) : undefined;
+  const discoveredProxyHost =
+    options.baseUrl === undefined ? localToolProxyHost(provider, env) : undefined;
+  const nonOAuthStoredCredential =
+    (Object.hasOwn(options, "token") ? options.token : undefined) === undefined &&
+    options.baseUrl === undefined &&
+    credential !== undefined &&
+    credential.authMode !== "oauth";
   let value: AccountUsageLimitsSnapshot;
-  if (
+  if ((provider === "openai" || provider === "anthropic") && activeEnvProxyHost !== undefined) {
+    value = {
+      account: {
+        provider,
+        source: `proxy via ${activeEnvProxyHost}`,
+        windows: [],
+        unavailableReason: `Proxy route (${activeEnvProxyHost}) does not expose vendor OAuth quota windows; showing captured response-header limits instead.`,
+      },
+      rateLimits: emptyRate,
+      fetchedAt,
+    };
+  } else if ((provider === "openai" || provider === "anthropic") && nonOAuthStoredCredential) {
+    value = {
+      account: {
+        provider,
+        source:
+          discoveredProxyHost !== undefined
+            ? `proxy via ${discoveredProxyHost}`
+            : `${provider}-api-key`,
+        windows: [],
+        unavailableReason:
+          discoveredProxyHost !== undefined
+            ? `Proxy route (${discoveredProxyHost}) does not expose vendor OAuth quota windows; showing captured response-header limits instead.`
+            : "API key authentication does not expose vendor OAuth quota windows; showing captured response-header limits instead.",
+      },
+      rateLimits: emptyRate,
+      fetchedAt,
+    };
+  } else if (
     token === undefined &&
     (provider === "openai" ||
       provider === "openai-chatgpt" ||
@@ -742,9 +819,12 @@ export async function fetchAccountUsageLimits(
     value = {
       account: {
         provider,
-        source: "local",
+        source: discoveredProxyHost !== undefined ? `proxy via ${discoveredProxyHost}` : "local",
         windows: [],
-        unavailableReason: `No credentials configured for ${provider}; showing captured response-header limits instead.`,
+        unavailableReason:
+          discoveredProxyHost !== undefined
+            ? `Proxy route (${discoveredProxyHost}) does not expose vendor OAuth quota windows; showing captured response-header limits instead.`
+            : `No credentials configured for ${provider}; showing captured response-header limits instead.`,
       },
       rateLimits: emptyRate,
       fetchedAt,
@@ -769,15 +849,26 @@ export async function fetchAccountUsageLimits(
           emptyRate,
         )
       : emptyRate;
+    const authStatus =
+      result.response !== undefined &&
+      (result.response.status === 401 || result.response.status === 403)
+        ? result.response.status
+        : undefined;
     value =
       result.body !== undefined && result.error === undefined
         ? { account: parseCodex(result.body, "openai-oauth"), rateLimits: rate, fetchedAt }
         : {
             account: {
               provider: "openai",
-              source: "openai-oauth",
+              source:
+                authStatus !== undefined && discoveredProxyHost !== undefined
+                  ? `proxy via ${discoveredProxyHost}`
+                  : "openai-oauth",
               windows: [],
-              unavailableReason: result.error ?? "OpenAI account usage unavailable.",
+              unavailableReason:
+                authStatus !== undefined
+                  ? oauthAuthFailureReason("openai", authStatus, discoveredProxyHost)
+                  : (result.error ?? "OpenAI account usage unavailable."),
             },
             rateLimits: rate,
             fetchedAt,
@@ -801,15 +892,26 @@ export async function fetchAccountUsageLimits(
           emptyRate,
         )
       : emptyRate;
+    const authStatus =
+      result.response !== undefined &&
+      (result.response.status === 401 || result.response.status === 403)
+        ? result.response.status
+        : undefined;
     value =
       result.body !== undefined && result.error === undefined
         ? { account: parseAnthropic(result.body), rateLimits: rate, fetchedAt }
         : {
             account: {
               provider: "anthropic",
-              source: "anthropic-oauth",
+              source:
+                authStatus !== undefined && discoveredProxyHost !== undefined
+                  ? `proxy via ${discoveredProxyHost}`
+                  : "anthropic-oauth",
               windows: [],
-              unavailableReason: `${result.error ?? "Anthropic account usage unavailable."}; showing captured response-header limits instead.`,
+              unavailableReason:
+                authStatus !== undefined
+                  ? oauthAuthFailureReason("anthropic", authStatus, discoveredProxyHost)
+                  : `${result.error ?? "Anthropic account usage unavailable."}; showing captured response-header limits instead.`,
             },
             rateLimits: rate,
             fetchedAt,

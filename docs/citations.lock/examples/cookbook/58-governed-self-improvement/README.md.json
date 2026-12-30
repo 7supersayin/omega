@@ -3,11 +3,11 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "examples/cookbook/58-governed-self-improvement/README.md": {
-      "packages/cli/src/cli-main.ts:2260-2285": [{ "text": "// The model stream feeds the event records in every caller; the abort signal exists only under the bin.", "sha": "78feaa880003" }],
-      "packages/cli/src/cli-main.ts:2290-2294": [{ "text": "const answer = withOutputTruncationNotice(renderContent(output.content), output);", "sha": "986a6b5c5599" }],
-      "packages/cli/src/cli-main.ts:6155-6159": [{ "text": "", "sha": "a8d2c8f7720d" }],
-      "packages/cli/src/cli-main.ts:6208-6212": [{ "text": "readonly claimerId: string;", "sha": "899f36939785" }],
-      "packages/cli/src/cli-main.ts:6259-6263": [{ "text": "return (", "sha": "3206ca73df8a" }],
+      "packages/cli/src/cli-main.ts:2260-2285": [{ "text": "// Keep the loop alive to write the terminal record if abort or close stalls without an I/O handle.", "sha": "98e98c1e71f7" }],
+      "packages/cli/src/cli-main.ts:2290-2294": [{ "text": ")", "sha": "f1da6156a4c9" }],
+      "packages/cli/src/cli-main.ts:6155-6159": [{ "text": "readonly toId?: string;", "sha": "535e8541cf71" }],
+      "packages/cli/src/cli-main.ts:6208-6212": [{ "text": "}", "sha": "a49a9b9bcab6" }],
+      "packages/cli/src/cli-main.ts:6259-6263": [{ "text": "}", "sha": "09a9a45a1a4b" }],
       "packages/cli/src/eval-registry-store.ts:55-69": [{ "text": "if (!args.includes(\"--record-run\")) {", "sha": "8867d7196784" }],
       "packages/cli/src/learn-command.ts:151-193": [{ "text": "async function readResultsFile(filePath: string, io: LearnCommandIo): Promise<Record<string, OmegaHoldoutResult> | undefined> {", "sha": "e0250b890131" }],
       "packages/cli/src/learn-command.ts:42-65": [{ "text": "if (command === \"gate\") {", "sha": "ff2ed4c8b5bd" }],

@@ -9,7 +9,7 @@
       "packages/cli/src/cli-main.ts:1515-1534": [{ "text": "return;", "sha": "d6abd5b7b2d9" }],
       "packages/cli/src/cli-main.ts:1519": [{ "text": "const { gatewayWhoamiCommand } = await import(\"./gateway-cli-commands.js\");", "sha": "f302e6e1a665" }],
       "packages/cli/src/cli-main.ts:1754-1806": [{ "text": "if (command === \"plugins\" || command === \"plugin\") {", "sha": "4c916a68949e" }],
-      "packages/cli/src/cli-main.ts:9706": [{ "text": "{", "sha": "021fb596db81" }],
+      "packages/cli/src/cli-main.ts:9706": [{ "text": "readonly id = \"omega-bench-smoke\";", "sha": "0fcb050b9d62" }],
       "packages/cli/src/contract-registries.ts:143-156": [{ "text": "export async function projectRuntimeCapabilities(input: {", "sha": "739f39f37882" }],
       "packages/cli/src/contract-registries.ts:26-60": [{ "text": "* Tools the CLI registers for every agent run. `omega run` and `omega workflow", "sha": "47b58f7151bd" }],
       "packages/core/src/agent-contract.ts:1201-1209": [{ "text": "function contractStatus(issues: readonly AgentContractIssue[]): AgentContractStatus {", "sha": "c94333ab2805" }],

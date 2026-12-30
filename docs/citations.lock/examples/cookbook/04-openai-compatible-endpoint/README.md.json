@@ -5,7 +5,7 @@
     "examples/cookbook/04-openai-compatible-endpoint/README.md": {
       "packages/cli/src/chat/backend-resolution.ts:125-128": [{ "text": "(vendor) =>", "sha": "d67f97ba8d31" }],
       "packages/cli/src/chat/backend-resolution.ts:449-462": [{ "text": "undefined;", "sha": "0be1d109b323" }, { "text": "undefined;", "sha": "0be1d109b323" }],
-      "packages/cli/src/cli-main.ts:7788-7801": [{ "text": "break;", "sha": "240e7b0d1019" }],
+      "packages/cli/src/cli-main.ts:7788-7801": [{ "text": "{", "sha": "a4c7a47b4876" }],
       "packages/core/src/framework.ts:4354-4364": [{ "text": "supports: provider.supports,", "sha": "d4135a19ca9d" }],
       "packages/core/src/model-registry/builtin-providers.ts:400-412": [{ "text": "{", "sha": "2d58c5967bc7" }],
       "packages/core/src/models.ts:10194": [{ "text": "", "sha": "e3b0c44298fc" }],

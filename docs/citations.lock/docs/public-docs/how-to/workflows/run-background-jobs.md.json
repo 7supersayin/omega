@@ -5,9 +5,9 @@
     "docs/public-docs/how-to/workflows/run-background-jobs.md": {
       "packages/cli/src/cli-main.ts:1737-1787": [{ "text": "({ mcpCommand } = await import(\"./mcp-command.js\"));", "sha": "4487fa6cfe54" }],
       "packages/cli/src/cli-main.ts:1738": [{ "text": "process.exitCode = await mcpCommand(args.slice(1));", "sha": "633c8d3e9f92" }],
-      "packages/cli/src/cli-main.ts:6091-6201": [{ "text": "}", "sha": "cd5c9f8b195b" }],
-      "packages/cli/src/cli-main.ts:6101": [{ "text": "const workerId = value.slice(0, index).trim();", "sha": "0797eef98cef" }],
-      "packages/cli/src/cli-main.ts:6213-6219": [{ "text": "}): Promise<AgentMailboxDelivery | undefined> {", "sha": "35f5b4daa8f9" }],
+      "packages/cli/src/cli-main.ts:6091-6201": [{ "text": "const existing = routes.get(route.workerId);", "sha": "c439037a6434" }],
+      "packages/cli/src/cli-main.ts:6101": [{ "text": "}", "sha": "d10b36aa74a5" }],
+      "packages/cli/src/cli-main.ts:6213-6219": [{ "text": "readonly auth: ServerAuth;", "sha": "a368ab2cdbc3" }],
       "packages/core/src/agent-contract.ts:1007-1014": [{ "text": "} catch {", "sha": "94db75ae7fb3" }],
       "packages/core/src/agent-contract.ts:478-484": [{ "text": "export function assertAgentContractReady(contract: AgentContract): void {", "sha": "e4f2f27a03bd" }],
       "packages/core/src/runs.ts:1093-1145": [{ "text": "} catch (error) {", "sha": "2e882987f196" }, { "text": "} catch (error) {", "sha": "2e882987f196" }],
