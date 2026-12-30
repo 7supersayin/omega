@@ -394,7 +394,7 @@
       "source": "packages/core/src/index.ts",
       "summary": "The package root.",
       "summaryKind": "value names",
-      "valueCount": 6832,
+      "valueCount": 6831,
       "values": [
         "A2AClientError",
         "A2AHttpClient",
@@ -6462,7 +6462,6 @@
         "sameTenancy",
         "sampleBetaPosterior",
         "sandboxExecutePort",
-        "sandboxHomeShorthandRefusal",
         "sandboxNetworkFix",
         "sandboxNetworkFixParts",
         "sandboxNetworkRefusedError",

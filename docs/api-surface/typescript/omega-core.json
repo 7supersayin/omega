@@ -10689,7 +10689,6 @@
   {"id":"typescript:omega-core/index/safeScratchPath","kind":"function","signature":"8b9a6697953a50f3","doc":"e3b0c44298fc1c14","documented":false,"deprecated":false,"edition":"oss","importPaths":["@omega/core"]},
   {"id":"typescript:omega-core/index/sameSocietyWorkDirectoryEntry","kind":"function","signature":"b6c04043dded8db5","doc":"13b5f960b5c435bd","documented":true,"deprecated":false,"edition":"oss","importPaths":["@omega/core"]},
   {"id":"typescript:omega-core/index/sampleBetaPosterior","kind":"function","signature":"62e4dd3a3fabc0e7","doc":"d98207c2d9877d6f","documented":true,"deprecated":false,"edition":"oss","importPaths":["@omega/core"]},
-  {"id":"typescript:omega-core/index/sandboxHomeShorthandRefusal","kind":"function","signature":"9c87729153922688","doc":"d9e217b1113b7a77","documented":true,"deprecated":false,"edition":"oss","importPaths":["@omega/core"]},
   {"id":"typescript:omega-core/index/sandboxNetworkFix","kind":"function","signature":"fbb41a3f56e832ba","doc":"20a57fe8d997fe04","documented":true,"deprecated":false,"edition":"oss","importPaths":["@omega/core"]},
   {"id":"typescript:omega-core/index/sandboxNetworkFixParts-function","kind":"function","signature":"5400cc144c3de5e8","doc":"98f8568acbafc6df","documented":true,"deprecated":false,"edition":"oss","importPaths":["@omega/core"]},
   {"id":"typescript:omega-core/index/sandboxNetworkRefusedError","kind":"function","signature":"67593f8aaf06fa26","doc":"38efa3e0c5fc5281","documented":true,"deprecated":false,"edition":"oss","importPaths":["@omega/core"]},

@@ -34,7 +34,8 @@ describe("no-argument commands refuse unknown arguments", () => {
     expect(resolveTuiSlash("/stop --json")).toEqual({ kind: "interrupt" });
     expect(resolveTuiSlash("/exit")).toEqual({ kind: "exit" });
     // `/exit`, `/quit` and `/q` leave whatever follows them (as on the start-up screen, exit-epilogue.ts asksToLeave).
-    for (const line of ["/exit zzbogus", "/quit zzbogus", "/q now"]) expect(resolveTuiSlash(line), line).toEqual({ kind: "exit" });
+    for (const line of ["/exit zzbogus", "/quit zzbogus", "/q now"])
+      expect(resolveTuiSlash(line), line).toEqual({ kind: "exit" });
     expect(resolveTuiSlash("/ps --json")).toEqual({ kind: "processes" });
     expect(resolveTuiSlash("/skills")).toEqual({ kind: "skills" });
     expect(resolveTuiSlash("/overview")).toEqual({ kind: "overview" });

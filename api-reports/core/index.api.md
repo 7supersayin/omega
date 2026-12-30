@@ -86519,9 +86519,6 @@ export interface SandboxExecutePortOptions {
 export type SandboxFactory = (agent: AgentSpec, input: RunInput, context: RuntimeContext) => Sandbox | Promise<Sandbox>;
 
 // @public
-export function sandboxHomeShorthandRefusal(inputPath: string): string | undefined;
-
-// @public
 export interface SandboxIsolatedVerificationAttempt {
     deleteFile(path: string): Promise<void>;
     dispose(): Promise<void>;
