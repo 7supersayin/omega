@@ -468,7 +468,7 @@ The same parts reach Anthropic as a base64 image block, and the Gemini API route
 
 <details><summary>Source</summary>
 
-How each route writes an image part: OpenAI's Responses API (`packages/core/src/models.ts:8485-8494`), Anthropic (`packages/core/src/models.ts:5847-5856`) and Chat Completions (`packages/core/src/models.ts:7885-7894`), each tested against its vendor's wire format in `examples/docs/how-to/models/hm1/send-images-and-files/image-input.test.ts`. A provider that cannot take a part's modality is refused before the model call (`packages/core/src/runtime.ts:10294-10297`).
+How each route writes an image part: OpenAI's Responses API (`packages/core/src/models.ts:8490-8499`), Anthropic (`packages/core/src/models.ts:5852-5861`) and Chat Completions (`packages/core/src/models.ts:7890-7899`), each tested against its vendor's wire format in `examples/docs/how-to/models/hm1/send-images-and-files/image-input.test.ts`. A provider that cannot take a part's modality is refused before the model call (`packages/core/src/runtime.ts:10294-10297`).
 
 </details>
 

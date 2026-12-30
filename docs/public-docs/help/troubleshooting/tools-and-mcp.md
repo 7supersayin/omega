@@ -208,7 +208,7 @@ Launch `omega chat` in a terminal with full-screen mode enabled. In an affected 
 
 | Run in full-screen chat | What to look for | What to do next |
 | --- | --- | --- |
-| `/mcp` and `/tools --mcp` | `MCP <name>: <state> — withheld tools: <names>. /mcp reconnect <name> retries the connection in full-screen chat.` Here `<state>` is `dead` or `restarting`. A startup bridge failure can instead show `unavailable` in `/mcp`. | For a user entry, [probe and reconnect](#probe-and-reconnect-an-mcp-server). For plugin or project entries, [check the configuration source](#mcp-probe-cannot-find-the-server). |
+| `/mcp` and `/tools --mcp` | `MCP <name>: <state> — withheld tools: <names>. /mcp reconnect <name> retries the connection in full-screen chat.` Here `<state>` is `dead` or `restarting`. A startup bridge failure can instead show `unavailable` in `/mcp`. A server whose tools loaded shows `connected`. | For a user entry, [probe and reconnect](#probe-and-reconnect-an-mcp-server). For plugin or project entries, [check the configuration source](#mcp-probe-cannot-find-the-server). |
 | `/processes` | On a `dead` row, `breaker open — do not retry for <n>s` or `breaker cooldown elapsed — retry permitted`. | Cooldown expiry permits a retry; it does not reconnect the server. [Probe the server](#probe-and-reconnect-an-mcp-server) to find the connection problem before reconnecting. |
 | `/mcp reconnect <name>` | For an enabled user entry, the named retry clears that server's retry delay. On success look for `reconnected "<name>" → +<n> tools` (or `tool`), `ready` in `/processes` and the expected names in `/tools --mcp`. | If it fails, chat names the server and the reason, such as `MCP "<name>" — command "<command>" not found on PATH`, with `[TUI-MCP-006]` at the end: do what the line says. If you see only `MCP reconnect couldn't complete. Check the connection and configuration, then retry.` (with `/verbose` on it also shows its code, `TUI-MCP-006`) or `reconnect added no new tools`, [run the probe](#probe-and-reconnect-an-mcp-server). If the probe passes but a tool is missing, check [per-tool selection](../../chat/mcp-plugins-and-skills.md#keep-a-tool-out-of-the-session). |
 
@@ -216,7 +216,7 @@ A stale call refused for withdrawal displays `Tool <name>: tool withdrawn. Check
 
 <details><summary>Source</summary>
 
-Outage row: `packages/cli/src/chat/status-formatters.ts:156-158`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:225-243` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6548-6553`, `packages/cli/src/chat/tui/live-controller.ts:6561-6569`, `packages/cli/src/chat/tui/live-controller.ts:6585-6593`, and `packages/cli/src/chat/tui/error-safety.ts:88-91`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:6097`.
+Outage row: `packages/cli/src/chat/status-formatters.ts:157-159`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:225-243` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6603-6608`, `packages/cli/src/chat/tui/live-controller.ts:6616-6624`, `packages/cli/src/chat/tui/live-controller.ts:6640-6648`, and `packages/cli/src/chat/tui/error-safety.ts:88-91`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:6152`.
 
 </details>
 
@@ -228,7 +228,7 @@ Time spent on MCP servers never causes `startup timed out after 30s` (`TUI-START
 
 <details><summary>Source</summary>
 
-The wait for servers: `packages/cli/src/chat/tui/live-controller.ts:962`, `packages/cli/src/chat/tui/live-controller.ts:5115-5126`; the waiting line: `packages/cli/src/chat/tui/live-controller.ts:15791-15805`; the line naming them: `packages/cli/src/chat/mcp-bridge.ts:1205-1217`; the 30 seconds: `packages/cli/src/chat/mcp-bridge.ts:640`. The startup limit: `packages/cli/src/chat/tui/live-controller.ts:960`, `packages/cli/src/chat/tui/live-controller.ts:964-975`, `packages/cli/src/chat/tui/live-controller.ts:5089-5106`. Returned messages: `packages/cli/src/chat/tui/App.tsx:2638`.
+The wait for servers: `packages/cli/src/chat/tui/live-controller.ts:972`, `packages/cli/src/chat/tui/live-controller.ts:5162-5173`; the waiting line: `packages/cli/src/chat/tui/live-controller.ts:15917-15931`; the line naming them: `packages/cli/src/chat/mcp-bridge.ts:1210-1222`; the 30 seconds: `packages/cli/src/chat/mcp-bridge.ts:645`. The startup limit: `packages/cli/src/chat/tui/live-controller.ts:970`, `packages/cli/src/chat/tui/live-controller.ts:974-985`, `packages/cli/src/chat/tui/live-controller.ts:5136-5153`. Returned messages: `packages/cli/src/chat/tui/App.tsx:2646`.
 
 </details>
 
@@ -238,7 +238,7 @@ For a user-configured server, `/mcp disable <name>` reports `✓ disabled "<name
 
 <details><summary>Source</summary>
 
-Disable and enable receipts: `packages/cli/src/chat/tui/mcp-toggle.ts:87-113`. Disabled-entry reconnect response: `packages/cli/src/chat/tui/live-controller.ts:6494-6501`. Live unload: `packages/cli/src/chat/tui/live-controller.ts:6860-6883`.
+Disable and enable receipts: `packages/cli/src/chat/tui/mcp-toggle.ts:87-113`. Disabled-entry reconnect response: `packages/cli/src/chat/tui/live-controller.ts:6549-6556`. Live unload: `packages/cli/src/chat/tui/live-controller.ts:6915-6938`.
 
 </details>
 
@@ -250,7 +250,7 @@ A strike is a failed connection attempt or a thrown call error whose message sta
 
 <details><summary>Source</summary>
 
-Inventory and availability: `packages/cli/src/chat/mcp-bridge.ts:124-164`, `packages/cli/src/chat/mcp-bridge.ts:268-276`. Strike count: `packages/cli/src/chat/mcp-supervisor.ts:43-48`, `packages/cli/src/chat/mcp-supervisor.ts:194-225`. Transport matching and calls: `packages/cli/src/chat/mcp-bridge.ts:168-199`, `packages/cli/src/chat/mcp-bridge.ts:293-310`, `packages/cli/src/chat/mcp-bridge.ts:910-918`.
+Inventory and availability: `packages/cli/src/chat/mcp-bridge.ts:124-164`, `packages/cli/src/chat/mcp-bridge.ts:273-281`. Strike count: `packages/cli/src/chat/mcp-supervisor.ts:43-48`, `packages/cli/src/chat/mcp-supervisor.ts:194-225`. Transport matching and calls: `packages/cli/src/chat/mcp-bridge.ts:168-199`, `packages/cli/src/chat/mcp-bridge.ts:298-315`, `packages/cli/src/chat/mcp-bridge.ts:915-923`.
 
 </details>
 
@@ -274,7 +274,7 @@ After a successful user-scope probe, exit and restart `omega chat --no-tui`. Che
 
 <details><summary>Source</summary>
 
-Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1164-1175`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:956-978`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
+Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1166-1177`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:967-989`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
 
 </details>
 
@@ -304,7 +304,7 @@ If the entry is not in the user list, check for a [project entry](#probe-a-proje
 
 <details><summary>Source</summary>
 
-Missing name response and reconnect scope: `packages/cli/src/mcp-command.ts:584-591`, `packages/cli/src/chat/tui/live-controller.ts:6478-6481`.
+Missing name response and reconnect scope: `packages/cli/src/mcp-command.ts:584-591`, `packages/cli/src/chat/tui/live-controller.ts:6533-6536`.
 
 </details>
 
@@ -330,7 +330,7 @@ Plugin `list` and `verify`: `packages/cli/src/plugin-command.ts:346-367`, `packa
 
 ## Report an MCP outage
 
-If you still cannot recover the tool, run `omega doctor --json` and see [Get help](../get-help.md#file-a-bug-report). Include the server name, plugin ID or configuration scope, mode, exact output (including `TUI-MCP-006` if shown), and any run, trace or call IDs available. For a full-screen-only failure, send the `/mcp`, `/tools --mcp` and `/processes` output rather than a line-mode trace. Remove private values before sharing.
+If you still cannot recover the tool, run `omega doctor --json` and see [Get help](../get-help.md#file-a-bug-report). Include the server name, plugin ID or configuration scope, mode, exact output (including any `⚠ MCP` note), and any run, trace or call IDs available. For a full-screen-only failure, send the `/mcp`, `/tools --mcp` and `/processes` output rather than a line-mode trace. Remove private values before sharing.
 
 ## Tool approval is required, but no approval handler is configured.
 

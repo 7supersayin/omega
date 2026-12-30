@@ -3,7 +3,7 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/integrations/memory/index.md": {
-      ".github/workflows/ci.yml:1910-1918": [{ "text": "- name: Run the workspace tests of this shard", "sha": "bb8790ba6d64" }],
+      ".github/workflows/ci.yml:1911-1919": [{ "text": "- name: Run the workspace tests of this shard", "sha": "bb8790ba6d64" }],
       ".github/workflows/ci.yml:67-469": [{ "text": "verify-static:", "sha": "14217cb7e603" }],
       "package.json:69": [{ "text": "\"verify\": \"pnpm lint && pnpm format --check && pnpm check:product-boundary && pnpm check:repository-hygiene && pnpm check:benchmark-claims && pnpm check:contract-drift && pnpm check:weak-identifiers && pnpm check:env-contract && pnpm check:no-proto-reads && pnpm build && pnpm check:guide-examples && pnpm check:memory-citations && pnpm check:memory-snippets && pnpm typecheck && if [ \\\"${OMEGA_VERIFY_SKIP_WORKSPACE_TESTS:-}\\\" = 1 ]; then echo 'pnpm verify: OMEGA_VERIFY_SKIP_WORKSPACE_TESTS=1, so pnpm test is skipped (CI runs it in the workspace-tests shards)'; else pnpm test; fi\",", "sha": "5287be35241c" }],
       "packages/core/src/framework.ts:1714-1715": [{ "text": "* identity across calls with `app.session()`, and get validated JSON with `app.runJson`. The same app", "sha": "b9363563682d" }],
@@ -13,10 +13,10 @@
       "packages/core/src/framework.ts:5235-5256": [{ "text": "", "sha": "c1c91622ec1f" }],
       "packages/core/src/index.ts:101": [{ "text": "// node-hour). Transport re-exported through the module, so this is ONE barrel line.", "sha": "a089a91db9f6" }],
       "packages/core/src/index.ts:44": [{ "text": "export * from \"@omega/memory/conformance\";", "sha": "1f5078b45ce0" }, { "text": "export * from \"@omega/memory/conformance\";", "sha": "1f5078b45ce0" }],
-      "packages/core/src/models.ts:1345-1347": [{ "text": "const toolCalls = rawToolCalls.map((call): ToolCall => {", "sha": "304d31b5f688" }],
-      "packages/core/src/models.ts:3341": [{ "text": ": ({", "sha": "7339f3fb2175" }],
-      "packages/core/src/models.ts:5123": [{ "text": "}", "sha": "d10b36aa74a5" }],
-      "packages/core/src/models.ts:8232-8241": [{ "text": "thoughtSignatureFallback,", "sha": "14775779ce8f" }],
+      "packages/core/src/models.ts:1347-1349": [{ "text": "const fn = toolCall.function as JsonObject | undefined;", "sha": "0c3b15058f8f" }],
+      "packages/core/src/models.ts:3345": [{ "text": "parameters: tool.inputSchema,", "sha": "42e54d6d09d2" }],
+      "packages/core/src/models.ts:5128": [{ "text": "await refresh;", "sha": "5cfc125ad179" }],
+      "packages/core/src/models.ts:8237-8246": [{ "text": "));", "sha": "402248994467" }],
       "packages/core/src/runtime.ts:12036-12060": [{ "text": "function rejectedToolResult(call: ToolCall, decision: ToolApprovalDecision, effect: ToolEffectDisposition): ToolResult {", "sha": "c62738b60d1b" }],
       "packages/core/src/runtime.ts:2421": [{ "text": "this.memory = options.memory ?? new InMemoryMemoryStore({ writeGate: resolveRuntimeMemoryWriteGate(options.memoryWriteGate) ?? false });", "sha": "6ebfce41cdae" }],
       "packages/core/src/runtime.ts:7227-7229": [{ "text": "appendAssistantMessage({ role: \"assistant\", content: response.content, toolCalls: responseToolCalls(response, capturedResponseHandoffs)!,", "sha": "bc14046ff9a1" }],

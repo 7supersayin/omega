@@ -76,7 +76,7 @@ From the command line:
 
 <details><summary>Source</summary>
 
-The gates and verdict: `packages/core/src/models.ts:7511-7614`, `packages/core/src/models.ts:7660-7670`. The package command's exit code: `packages/model-provider-adapter/src/cli.ts:78`. The CLI's exit codes: `packages/cli/src/model-command.ts:627-632`, `packages/cli/src/model-command.ts:708-713`.
+The gates and verdict: `packages/core/src/models.ts:7516-7619`, `packages/core/src/models.ts:7665-7675`. The package command's exit code: `packages/model-provider-adapter/src/cli.ts:78`. The CLI's exit codes: `packages/cli/src/model-command.ts:627-632`, `packages/cli/src/model-command.ts:708-713`.
 
 </details>
 
@@ -222,7 +222,7 @@ A skipped suite says why in its test name, so a green run does not hide what did
 
 <details><summary>Source</summary>
 
-The rest of `pnpm verify` in the parts of CI's `verify` job: `.github/workflows/ci.yml:67-469`. Its `pnpm test`, split into shards in the `workspace-tests` job: `.github/workflows/ci.yml:1910-1918`. Suites that skip by name: `packages/memory/src/backends/memory-redis.docker.test.ts:156-157`, `packages/memory/src/backends/memory-pinecone.live.test.ts:115-120`, `packages/memory/src/backends/memory-faiss.optdep.test.ts:62`. The memory package runs every `*.test.ts`: `packages/memory/vitest.config.ts:5`.
+The rest of `pnpm verify` in the parts of CI's `verify` job: `.github/workflows/ci.yml:67-469`. Its `pnpm test`, split into shards in the `workspace-tests` job: `.github/workflows/ci.yml:1911-1919`. Suites that skip by name: `packages/memory/src/backends/memory-redis.docker.test.ts:156-157`, `packages/memory/src/backends/memory-pinecone.live.test.ts:115-120`, `packages/memory/src/backends/memory-faiss.optdep.test.ts:62`. The memory package runs every `*.test.ts`: `packages/memory/vitest.config.ts:5`.
 
 </details>
 

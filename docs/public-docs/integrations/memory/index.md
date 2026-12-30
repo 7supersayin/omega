@@ -369,7 +369,7 @@ The Evidence column above says what ran for each backend:
 
 <details><summary>Source</summary>
 
-CI's `workspace-tests` job runs every package's tests, the `pnpm test` that `pnpm verify` ends with, split into shards (`.github/workflows/ci.yml:1910-1918`); the parts of the `verify` job run the rest of `pnpm verify` (`.github/workflows/ci.yml:67-469`, `package.json:69`). The docs examples and displayed outputs run in parallel jobs. A docker suite skips by name when no server answers, for example `packages/memory/src/backends/memory-redis.docker.test.ts:156-157`; the service fakes sit beside their drivers and are not exported (`packages/memory/src/backends/index.ts:1-11`).
+CI's `workspace-tests` job runs every package's tests, the `pnpm test` that `pnpm verify` ends with, split into shards (`.github/workflows/ci.yml:1911-1919`); the parts of the `verify` job run the rest of `pnpm verify` (`.github/workflows/ci.yml:67-469`, `package.json:69`). The docs examples and displayed outputs run in parallel jobs. A docker suite skips by name when no server answers, for example `packages/memory/src/backends/memory-redis.docker.test.ts:156-157`; the service fakes sit beside their drivers and are not exported (`packages/memory/src/backends/index.ts:1-11`).
 
 </details>
 
@@ -959,7 +959,7 @@ if (process.argv[1] === import.meta.filename) await main();
 
 <details><summary>Source</summary>
 
-Admission by `ownerId` for `user`-scoped records is `packages/memory/src/types.ts:702-709`, so a question that names another user recalls nothing. The `anthropic-version` value is the one Omega's own Anthropic provider sends (`packages/core/src/models.ts:3341`, `packages/core/src/models.ts:5123`).
+Admission by `ownerId` for `user`-scoped records is `packages/memory/src/types.ts:702-709`, so a question that names another user recalls nothing. The `anthropic-version` value is the one Omega's own Anthropic provider sends (`packages/core/src/models.ts:3345`, `packages/core/src/models.ts:5128`).
 
 </details>
 
@@ -980,7 +980,7 @@ Admission by `ownerId` for `user`-scoped records is `packages/memory/src/types.t
 
 <details><summary>Source</summary>
 
-Each driver's `search` loads every record under its prefix, for example `packages/memory/src/backends/memory-qdrant.ts:362-380`; pgvector's loads the rows of the query's scopes and tenant (`packages/memory/src/backends/memory-pgvector.ts:647-664`). In `@omega/memory`, only the in-memory and file stores redact their operation log (`packages/memory/src/stores/memory.ts:2112-2115`, implemented at `packages/memory/src/stores/memory.ts:2773` and `packages/memory/src/stores/memory.ts:3634`), and SQLite + vector, which keeps none, reports none redacted (`packages/memory/src/backends/memory-sqlite-vector.ts:282-290`); the receipt flag is set at `packages/memory/src/memory-deletion.ts:169-177`. A routed handoff passes the first agent's messages, its tool calls included, to the next agent as history (`packages/core/src/framework.ts:5142-5176`). The Chat Completions provider keeps a tool call's `extra_content`, where Gemini puts the thought signature (`packages/core/src/models.ts:1345-1347`), the runtime keeps those tool calls in the run's messages (`packages/core/src/runtime.ts:7227-7229`), and the provider sends the signature back when it replays the call (`packages/core/src/models.ts:8232-8241`). The task tree's memory is `packages/core/src/verified-tree-memory.ts:1-13`, and the society's plane composes `LayeredMemory` (`packages/core/src/shared-memory-plane.ts:1-20`).
+Each driver's `search` loads every record under its prefix, for example `packages/memory/src/backends/memory-qdrant.ts:362-380`; pgvector's loads the rows of the query's scopes and tenant (`packages/memory/src/backends/memory-pgvector.ts:647-664`). In `@omega/memory`, only the in-memory and file stores redact their operation log (`packages/memory/src/stores/memory.ts:2112-2115`, implemented at `packages/memory/src/stores/memory.ts:2773` and `packages/memory/src/stores/memory.ts:3634`), and SQLite + vector, which keeps none, reports none redacted (`packages/memory/src/backends/memory-sqlite-vector.ts:282-290`); the receipt flag is set at `packages/memory/src/memory-deletion.ts:169-177`. A routed handoff passes the first agent's messages, its tool calls included, to the next agent as history (`packages/core/src/framework.ts:5142-5176`). The Chat Completions provider keeps a tool call's `extra_content`, where Gemini puts the thought signature (`packages/core/src/models.ts:1347-1349`), the runtime keeps those tool calls in the run's messages (`packages/core/src/runtime.ts:7227-7229`), and the provider sends the signature back when it replays the call (`packages/core/src/models.ts:8237-8246`). The task tree's memory is `packages/core/src/verified-tree-memory.ts:1-13`, and the society's plane composes `LayeredMemory` (`packages/core/src/shared-memory-plane.ts:1-20`).
 
 </details>
 

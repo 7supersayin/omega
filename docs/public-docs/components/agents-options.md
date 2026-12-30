@@ -121,7 +121,7 @@ Use `providerDefaults` when `runAgent` builds a provider from a `vendor:model` s
 
 <details><summary>Source</summary>
 
-`packages/core/src/framework.ts:2907-2919`, `packages/core/src/models.ts:7210`, `packages/core/src/models.ts:7256`, `packages/core/src/models.ts:7292-7306`.
+`packages/core/src/framework.ts:2907-2919`, `packages/core/src/models.ts:7215`, `packages/core/src/models.ts:7261`, `packages/core/src/models.ts:7297-7311`.
 
 </details>
 
@@ -129,7 +129,7 @@ Set `responsesChaining` to `true` to continue an OpenAI Responses call within th
 
 <details><summary>Source</summary>
 
-`packages/core/src/runtime.ts:2456`, `packages/core/src/runtime.ts:10632-10660`, `packages/core/src/openai-responses-state.ts:115-141`, `packages/core/src/models.ts:3165-3177`.
+`packages/core/src/runtime.ts:2456`, `packages/core/src/runtime.ts:10632-10660`, `packages/core/src/openai-responses-state.ts:115-141`, `packages/core/src/models.ts:3169-3181`.
 
 </details>
 
@@ -1830,7 +1830,7 @@ Pass a nonempty secret as `handoffPendingKey` when you save a gated handoff for 
 
 <details><summary>Source</summary>
 
-`packages/core/src/framework.ts:612-614`, `packages/core/src/framework.ts:651-652`, `packages/core/src/runtime.ts:1463-1468`, `packages/core/src/framework.ts:4558-4564`, `packages/core/src/runtime.ts:5489`, `packages/core/src/types.ts:391-399`, `packages/core/src/models.ts:1700-1702`, `packages/core/src/models.ts:5491-5509`, `packages/core/src/models.ts:3352-3354`, `packages/core/src/bedrock-converse.ts:171`, `packages/core/src/parallel-tool-calls.ts:4-8`.
+`packages/core/src/framework.ts:612-614`, `packages/core/src/framework.ts:651-652`, `packages/core/src/runtime.ts:1463-1468`, `packages/core/src/framework.ts:4558-4564`, `packages/core/src/runtime.ts:5489`, `packages/core/src/types.ts:391-399`, `packages/core/src/models.ts:1703-1705`, `packages/core/src/models.ts:5496-5514`, `packages/core/src/models.ts:3356-3358`, `packages/core/src/bedrock-converse.ts:171`, `packages/core/src/parallel-tool-calls.ts:4-8`.
 
 </details>
 
@@ -1984,7 +1984,7 @@ The run checks the choice before any model call. A malformed policy or id, an id
 
 <details><summary>Source</summary>
 
-`packages/core/src/framework.ts:612-614`, `packages/core/src/framework.ts:651-652`, `packages/core/src/framework.ts:688-694`, `packages/core/src/framework.ts:608-611`, `packages/core/src/runtime.ts:1463-1468`, `packages/core/src/framework.ts:2787-2794`, `packages/core/src/framework.ts:2808-2815`, `packages/core/src/framework.ts:2834-2852`, `packages/core/src/framework.ts:1885-1893`, `packages/core/src/framework.ts:4635-4641`, `packages/core/src/runtime.ts:5489`, `packages/core/src/models.ts:5272-5277`, `packages/core/src/bedrock-converse.ts:171`, `packages/core/src/parallel-tool-calls.ts:4-8`.
+`packages/core/src/framework.ts:612-614`, `packages/core/src/framework.ts:651-652`, `packages/core/src/framework.ts:688-694`, `packages/core/src/framework.ts:608-611`, `packages/core/src/runtime.ts:1463-1468`, `packages/core/src/framework.ts:2787-2794`, `packages/core/src/framework.ts:2808-2815`, `packages/core/src/framework.ts:2834-2852`, `packages/core/src/framework.ts:1885-1893`, `packages/core/src/framework.ts:4635-4641`, `packages/core/src/runtime.ts:5489`, `packages/core/src/models.ts:5277-5282`, `packages/core/src/bedrock-converse.ts:171`, `packages/core/src/parallel-tool-calls.ts:4-8`.
 
 </details>
 
@@ -2145,7 +2145,7 @@ Use `deniedTools` to exclude named tools from one agent, even with `toolAccess: 
 
 <details><summary>Source</summary>
 
-Declaration: `packages/core/src/types.ts:1138-1142`; marker selection and defaults: `packages/core/src/models.ts:5260`, `packages/core/src/models.ts:5305-5311`, `packages/core/src/models.ts:5504-5513`; retained hints: `packages/core/src/runtime.ts:12958-12969`; validation: `packages/core/src/schema.ts:1397`, `packages/core/src/schema.ts:2630-2634`.
+Declaration: `packages/core/src/types.ts:1138-1142`; marker selection and defaults: `packages/core/src/models.ts:5265`, `packages/core/src/models.ts:5310-5316`, `packages/core/src/models.ts:5509-5518`; retained hints: `packages/core/src/runtime.ts:12958-12969`; validation: `packages/core/src/schema.ts:1397`, `packages/core/src/schema.ts:2630-2634`.
 
 </details>
 

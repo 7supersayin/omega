@@ -164,7 +164,7 @@ Send each delta to the browser as a server-sent event instead of writing it to t
 <!-- tab: Another vendor -->
 The handlers work with every provider that has a `stream()` method: `openai:`, `anthropic:`, `google:` and the other Chat Completions routes, and local servers. The table in [Which providers stream](../../components/streaming.md#which-providers-stream) lists them. On Vertex AI, use `createVertexGeminiStreamingProvider` for text as it is written.
 <!-- tab: Thinking summaries -->
-`createVertexGeminiStreamingProvider` also sends Gemini's thinking summaries as `model.stream.reasoning` events, kept apart from the answer. Add a branch for that kind to show them in another style. No other built-in provider emits them.
+`createVertexGeminiStreamingProvider` also sends Gemini's thinking summaries as `model.stream.reasoning` events, kept apart from the answer. Add a branch for that kind to show them in another style. The Chat Completions routes send a `reasoning_content` or `reasoning` delta the same way.
 <!-- tab: One model call in a loop -->
 To read one model call in a `for await` loop, without an agent run, iterate `streamModelResponse(provider, request)`. It yields the same events, starting with `model.stream.started`. See [Stream without an agent](../../components/streaming.md#stream-without-an-agent).
 <!-- /tabs -->
@@ -176,7 +176,7 @@ To read one model call in a `for await` loop, without an agent run, iterate `str
 
 <details><summary>Source</summary>
 
-Providers yield each tool call after the vendor's stream has ended: `packages/core/src/models.ts:1478-1498`, `packages/core/src/models.ts:2966-2979`. Only the native Vertex AI provider emits reasoning events: `packages/core/src/vertex-gemini-stream.ts:320-323`. `streamModelResponse` is an async generator that yields `model.stream.started`, then the provider's events: `packages/core/src/streaming.ts:45-151`.
+Providers yield each tool call after the vendor's stream has ended: `packages/core/src/models.ts:1481-1501`, `packages/core/src/models.ts:2970-2983`. Only the native Vertex AI provider emits reasoning events: `packages/core/src/vertex-gemini-stream.ts:320-323`. `streamModelResponse` is an async generator that yields `model.stream.started`, then the provider's events: `packages/core/src/streaming.ts:45-151`.
 
 </details>
 

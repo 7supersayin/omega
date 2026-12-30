@@ -496,7 +496,7 @@ The context types, and every field a tool receives (`packages/core/src/types.ts:
 
 <details><summary>Source</summary>
 
-The contract check and the failed-result rule (`packages/core/src/runtime.ts:3158-3179`, `packages/core/src/tools.ts:644-662`); the tool result for a thrown error (`packages/core/src/types.ts:2150-2154`); the final-response error (`packages/core/src/runtime.ts:905-940`); the abort messages (`packages/core/src/runtime.ts:11756-11764`, `packages/core/src/runtime.ts:11833-11864`, `packages/core/src/streaming.ts:385-393`); the vendor error (`packages/core/src/models.ts:1306-1308`), and `createOmega` registering providers as given, with no retry wrapper (`packages/core/src/framework.ts:5501-5513`).
+The contract check and the failed-result rule (`packages/core/src/runtime.ts:3158-3179`, `packages/core/src/tools.ts:644-662`); the tool result for a thrown error (`packages/core/src/types.ts:2150-2154`); the final-response error (`packages/core/src/runtime.ts:905-940`); the abort messages (`packages/core/src/runtime.ts:11756-11764`, `packages/core/src/runtime.ts:11833-11864`, `packages/core/src/streaming.ts:385-393`); the vendor error (`packages/core/src/models.ts:1307-1309`), and `createOmega` registering providers as given, with no retry wrapper (`packages/core/src/framework.ts:5501-5513`).
 
 </details>
 
