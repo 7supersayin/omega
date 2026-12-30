@@ -10793,6 +10793,12 @@ import { carryCappedCacheReport, noteCappedCacheReport } from "./spend-usage.js"
 import { wellFormedJson } from "./well-formed-json.js";
 import { textStart } from "./society-text-cut.js";
 
+/** Provider-specific failure code for event metadata. */
+function providerCodeOf(error: Error): { readonly code?: string } {
+  const code = (error as { readonly providerCode?: unknown }).providerCode;
+  return typeof code === "string" ? { code } : {};
+}
+
 function toolNamed(request: ModelRequest | undefined, name: string): ModelToolSchema | undefined {
   return request?.tools?.find((tool) => tool.name === name);
 }
