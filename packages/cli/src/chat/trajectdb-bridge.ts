@@ -19,7 +19,6 @@ import {
   appendFileSync,
   closeSync,
   existsSync,
-  fstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -65,8 +64,8 @@ export const TRAJECTDB_REPLAY_MAX_RECORDS = 64;
 /** A reconnect replay has a wall-clock budget even when the pending queue is very large. */
 export const TRAJECTDB_REPLAY_BUDGET_MS = 5_000;
 const MAX_LOCAL_JSONL_READ_BYTES = 8 * 1024 * 1024;
-/** Only the end of the queue is read, so a damaged or huge one cannot stall the start of a chat. */
-const MAX_PENDING_REMOTE_READ_BYTES = 4 * 1024 * 1024;
+/** An entry of the queue is far shorter. A longer line is damaged: it is let go while it is read, so it cannot stall the start of a chat. */
+const MAX_PENDING_REMOTE_LINE_CHARS = 64 * 1024;
 const MAX_IN_MEMORY_TRAJECTORY_CACHE = 200;
 
 /**
@@ -81,6 +80,7 @@ interface PendingRemoteLine {
 function pendingRemotePath(storePath: string): string {
   return `${storePath}.pending.jsonl`;
 }
+/** The whole queue is read, a piece at a time: a turn that was never sent can stand in front of any number that were. */
 function readPendingRemote(pathname: string): Map<string, string> {
   const ids = new Map<string, string>();
   const apply = (line: string): void => {
@@ -101,22 +101,19 @@ function readPendingRemote(pathname: string): Map<string, string> {
       const heldPath = held.entry(file.name);
       fd = openSync(heldPath, "r");
       const chunk = Buffer.alloc(64 * 1024);
-      let carry = "";
-      let bytes: number;
+      const decoder = new TextDecoder(); // a letter can stand across two pieces
+      let rest = "";
       let offset = 0;
-      do {
+      for (let bytes = -1; bytes !== 0; offset += bytes) {
         bytes = readSync(fd, chunk, 0, chunk.length, offset);
-        offset += bytes;
-        if (bytes === 0) break;
-        carry += chunk.subarray(0, bytes).toString("utf8");
-        let newline = carry.indexOf("\n");
-        while (newline >= 0) {
-          apply(carry.slice(0, newline));
-          carry = carry.slice(newline + 1);
-          newline = carry.indexOf("\n");
-        }
-      } while (bytes > 0);
-      apply(carry);
+        const lines = (
+          rest + decoder.decode(chunk.subarray(0, bytes), { stream: bytes !== 0 })
+        ).split("\n");
+        rest = lines.pop() ?? "";
+        if (rest.length > MAX_PENDING_REMOTE_LINE_CHARS) rest = "";
+        for (const line of lines) apply(line);
+      }
+      apply(rest);
       held.refuseMovedReadSync();
     } finally {
       if (fd !== undefined) closeSync(fd);
@@ -126,20 +123,6 @@ function readPendingRemote(pathname: string): Map<string, string> {
     /* an absent or unreadable queue is empty */
   }
   return ids;
-}
-/** The last `most` bytes. A turn's `done` stands behind it, so a turn that is read is never one that was sent already. */
-function endOfFile(pathname: string, most: number): string {
-  const fd = openSync(pathname, "r");
-  try {
-    const { size } = fstatSync(fd),
-      bytes = Buffer.alloc(Math.min(size, most));
-    let got = 0;
-    for (let count = -1; got < bytes.length && count !== 0; got += count)
-      count = readSync(fd, bytes, got, bytes.length - got, size - bytes.length + got);
-    return bytes.subarray(0, got).toString("utf8");
-  } finally {
-    closeSync(fd);
-  }
 }
 function queuePendingRemote(pathname: string, id: string, to: string): Promise<void> {
   const file = new PinnedStoreFile(pathname);
@@ -1129,7 +1112,6 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
   let remoteRetryAt: number | undefined;
   const pendingPath = pendingRemotePath(storePath);
   const pendingRemote = readPendingRemote(pendingPath);
-  const replayedTo = new Set<string>();
   /** Prevent concurrent health probes from replaying the same server's queue twice. */
   const replayInFlight = new Set<string>();
   const erasedIds = (): ReadonlySet<string> =>
@@ -1142,9 +1124,6 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
   const erasedForRemote = (id: string): boolean => erasedIds().has(id);
   const rememberPending = async (record: ChatTrajectoryRecord, url: string): Promise<void> => {
     if (pendingRemote.has(record.id) || erasedForRemote(record.id)) return;
-    // A newly queued local turn must make the next healthy probe replay again, even if the prior
-    // probe drained every record it could see and marked this server as already replayed.
-    replayedTo.delete(url);
     pendingRemote.set(record.id, serverDigest(url));
     try {
       await queuePendingRemote(pendingPath, record.id, serverDigest(url));
@@ -1184,9 +1163,9 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       connected = true;
       lastProbeError = undefined;
       remoteRetryAt = undefined;
-      if (!replayedTo.has(normalized) && !replayInFlight.has(normalized)) {
+      // The queue alone says whether a turn still waits. No server is kept as done: a turn can be queued after a replay, or during one.
+      if (!replayInFlight.has(normalized)) {
         replayInFlight.add(normalized);
-        let replayFailed = false;
         const server = serverDigest(normalized);
         try {
           // Never let a reconnect storm turn a health probe into an unbounded queue drain. The
@@ -1207,10 +1186,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
           const erased = ofServer.length === 0 ? new Set<string>() : erasedIds();
           const own = ofServer.filter((id) => held.has(id) || erased.has(id));
           for (const id of own.slice(0, TRAJECTDB_REPLAY_MAX_RECORDS)) {
-            if (Date.now() >= deadline) {
-              replayFailed = true;
-              break;
-            }
+            if (Date.now() >= deadline) break;
             const record = held.get(id);
             if (erasedForRemote(id)) {
               await finishPending(id);
@@ -1220,10 +1196,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
             try {
               sentTo.add(normalized);
               const remaining = deadline - Date.now();
-              if (remaining <= 0) {
-                replayFailed = true;
-                break;
-              }
+              if (remaining <= 0) break;
               let timer: ReturnType<typeof setTimeout> | undefined;
               try {
                 await Promise.race([
@@ -1245,15 +1218,8 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
             } catch {
               // Keep the ID queued: a healthy probe does not guarantee that this ingest succeeded.
               // A later probe or process restart must be able to retry the turn.
-              replayFailed = true;
             }
           }
-          if (
-            !replayFailed &&
-            own.length <= TRAJECTDB_REPLAY_MAX_RECORDS &&
-            own.length === ofServer.length
-          )
-            replayedTo.add(normalized);
         } finally {
           replayInFlight.delete(normalized);
         }

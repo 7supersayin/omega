@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatSlashRegistry } from "../chat-slash-registry.js";
 import { mergeChatConfigs, pickChatConfig } from "./config.js";
 import { noteErasedTurns } from "./deleted-chat-turns.js";
@@ -894,6 +894,74 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
     expect(calls).toEqual([first.id, first.id, later.id, later.id]);
   });
 
+  /** A server that is up or down, and can keep the caller waiting: each id that reached it, once per time. */
+  const outageServer = () => {
+    const state = { up: true, hold: undefined as Promise<void> | undefined };
+    const got: string[] = [];
+    const transport: TrajectDbRemoteTransport = {
+      health: async () => state.up,
+      ingest: async (_url, record) => {
+        if (!state.up) throw new Error("offline");
+        await state.hold;
+        got.push(record.id);
+      },
+      searchHybrid: async () => [],
+    };
+    const home = makeTempDir("omega-tdb-outage-home-");
+    const open = (workspaceRoot: string) =>
+      createTrajectDbBridge({
+        workspaceRoot,
+        env: { ...process.env, HOME: home, OMEGA_HOME: path.join(home, ".omega") },
+        storePath: path.join(home, "trajectories.jsonl"),
+        url: "http://outage.test",
+        autoDetect: false,
+        now: () => 0,
+        transport,
+      });
+    return { state, got, open };
+  };
+  it("replays a turn queued after a replay that left the turns of another folder waiting", async () => {
+    const { state, got, open } = outageServer();
+    const [here, there] = [
+      makeTempDir("omega-tdb-outage-here-"),
+      makeTempDir("omega-tdb-outage-there-"),
+    ];
+    state.up = false;
+    const foreign = await open(there).recordTurn(turn(there, "of another folder"));
+    state.up = true;
+    const bridge = open(here);
+    await bridge.probeAndConnect("http://outage.test");
+    expect(got).toEqual([]);
+    state.up = false;
+    const mine = await bridge.recordTurn(turn(here, "queued in the outage"));
+    state.up = true;
+    await bridge.probeAndConnect("http://outage.test");
+    expect(got).toEqual([mine.id]);
+    await open(there).probeAndConnect("http://outage.test");
+    expect(got).toEqual([mine.id, foreign.id]);
+  });
+  it("replays a turn queued while a replay is still running", async () => {
+    const { state, got, open } = outageServer();
+    const ws = makeTempDir("omega-tdb-outage-during-ws-");
+    state.up = false;
+    const first = await open(ws).recordTurn(turn(ws, "waits for the restart"));
+    state.up = true;
+    let release = (): void => undefined;
+    state.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const bridge = open(ws);
+    const replay = bridge.probeAndConnect("http://outage.test");
+    await vi.waitFor(() => expect(bridge.servers?.()).toEqual(["http://outage.test"]));
+    state.up = false;
+    const during = await bridge.recordTurn(turn(ws, "queued during the replay"));
+    release();
+    await replay;
+    expect(got).toEqual([first.id]);
+    state.up = true;
+    await bridge.probeAndConnect("http://outage.test");
+    expect(got).toEqual([first.id, during.id]);
+  });
   it("keeps a pending turn when a healthy replay attempt fails", async () => {
     const home = makeTempDir("omega-tdb-replay-failed-home-");
     const ws = makeTempDir("omega-tdb-replay-failed-ws-");
@@ -994,6 +1062,9 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
     });
     expect(await second.warmupAutoDetect()).toBe(true);
     expect(secondCalls).toHaveLength(64);
+    await second.probeAndConnect("http://replay-cap.test");
+    expect(new Set(secondCalls).size).toBe(70);
+    expect(secondCalls).toHaveLength(70);
   });
 
   /** A chat of `ws` whose server is up, or not, and the ids that reached it. */
@@ -1069,6 +1140,17 @@ describe("TrajectDB bridge chat-turn delivery under load", () => {
     expect(sent).toEqual([old.id, fresh.id]);
   });
 
+  it("keeps the turns around a damaged line that is longer than a piece of the queue", async () => {
+    const home = makeTempDir("omega-tdb-replay-damaged-home-");
+    const ws = makeTempDir("omega-tdb-replay-damaged-ws-");
+    const queue = path.join(home, "trajectories.jsonl.pending.jsonl");
+    const sent: string[] = [];
+    const before = await chatOf(home, ws, false, sent).recordTurn(turn(ws, "before the damage"));
+    writeFileSync(queue, `${readFileSync(queue, "utf8")}${"ü".repeat(4 * 1024 * 1024)}\n`);
+    const after = await chatOf(home, ws, false, sent).recordTurn(turn(ws, "after the damage"));
+    expect(await chatOf(home, ws, true, sent).warmupAutoDetect()).toBe(true);
+    expect(sent).toEqual([before.id, after.id]);
+  });
   it.runIf(existsSync("/proc/self/fd"))("leaves no folder open when nothing waits", () => {
     const home = makeTempDir("omega-tdb-replay-open-home-"),
       ws = makeTempDir("omega-tdb-replay-open-ws-");
